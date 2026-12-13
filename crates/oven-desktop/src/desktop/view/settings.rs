@@ -215,7 +215,12 @@ impl Desktop {
                         b.child(t.muted(self.t(Key::WaitForTurn)))
                     })
                     .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
-                        b.child(self.action("save", self.t(Key::SaveModel), true, cx, Chat::send))
+                        let label = if c.error().is_some() {
+                            Key::Retry
+                        } else {
+                            Key::SaveModel
+                        };
+                        b.child(self.action("save", self.t(label), true, cx, Chat::send))
                     }),
             )
     }

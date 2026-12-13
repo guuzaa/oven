@@ -29,6 +29,27 @@ fn byte(s: &str, units: usize) -> usize {
     s.len()
 }
 
+fn line_range(text: &str, caret: usize) -> Range<usize> {
+    let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+    start..end
+}
+
+fn word_boundary(text: &str, caret: usize, forward: bool) -> usize {
+    if forward {
+        text[caret..]
+            .split_word_bound_indices()
+            .find(|(_, part)| !part.trim().is_empty())
+            .map_or(text.len(), |(i, part)| caret + i + part.len())
+    } else {
+        text[..caret]
+            .split_word_bound_indices()
+            .rev()
+            .find(|(_, part)| !part.trim().is_empty())
+            .map_or(0, |(i, _)| i)
+    }
+}
+
 impl Field {
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
@@ -116,6 +137,11 @@ impl Field {
         } else {
             k.modifiers.control
         };
+        let word = if cfg!(target_os = "macos") {
+            k.modifiers.alt && !cmd
+        } else {
+            k.modifiers.control && !k.modifiers.alt
+        };
         let sel = self.selection();
         let prev = || {
             self.text[..self.cursor]
@@ -146,8 +172,26 @@ impl Field {
                     self.replace_text_in_range(None, "", w, cx)
                 }
             }
-            (_, "home") | (true, "left") => self.select(0, shift, w, cx),
-            (_, "end") | (true, "right") => self.select(self.text.len(), shift, w, cx),
+            (_, "left" | "right") if word => self.select(
+                word_boundary(&self.text, self.cursor, k.key == "right"),
+                shift,
+                w,
+                cx,
+            ),
+            (_, "backspace" | "delete") if word => {
+                if sel.is_empty() {
+                    self.anchor = word_boundary(&self.text, self.cursor, k.key == "delete");
+                }
+                self.replace_text_in_range(None, "", w, cx)
+            }
+            (true, "home") | (true, "up") => self.select(0, shift, w, cx),
+            (true, "end") | (true, "down") => self.select(self.text.len(), shift, w, cx),
+            (false, "home") | (true, "left") => {
+                self.select(line_range(&self.text, self.cursor).start, shift, w, cx)
+            }
+            (false, "end") | (true, "right") => {
+                self.select(line_range(&self.text, self.cursor).end, shift, w, cx)
+            }
             (false, "up" | "down")
                 if self.hint == Key::Draft
                     || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
@@ -401,7 +445,30 @@ impl Render for Field {
 }
 #[cfg(test)]
 mod tests {
-    use super::byte;
+    use super::{byte, line_range, word_boundary};
+
+    #[test]
+    fn line_navigation_includes_empty_and_final_lines() {
+        let text = "中文\n\n🦀a\n";
+        assert_eq!(line_range(text, 6), 0..6);
+        assert_eq!(line_range(text, 7), 7..7);
+        assert_eq!(line_range(text, 12), 8..13);
+        assert_eq!(line_range(text, 14), 14..14);
+    }
+
+    #[test]
+    fn word_navigation_skips_space_and_preserves_graphemes() {
+        let text = "café  👩‍💻 测试";
+        let emoji = text.find('👩').unwrap();
+        let after = emoji + "👩‍💻".len();
+        assert_eq!(word_boundary(text, 0, true), "café".len());
+        assert_eq!(word_boundary(text, "café".len(), true), after);
+        assert_eq!(word_boundary(text, after + 1, false), emoji);
+        assert_eq!(word_boundary(text, emoji, false), 0);
+        assert_eq!(word_boundary(text, text.len(), true), text.len());
+        assert_eq!(word_boundary(text, 0, false), 0);
+    }
+
     #[test]
     fn ime_offsets() {
         assert_eq!(byte("中🦀文", 3), 7);

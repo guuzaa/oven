@@ -12,6 +12,26 @@ fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mu
 impl Desktop {
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
+            return;
+        }
+        if let Some(c) = self.active.and_then(|i| self.chats.get(&i))
+            && [
+                &c.composer.draft,
+                &c.prompt.answer,
+                &c.setup.provider,
+                &c.setup.key,
+                &c.setup.endpoint,
+                &c.setup.model,
+                &c.setup.window,
+                &c.setup.output,
+                &c.model,
+            ]
+            .iter()
+            .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
+        {
+            return;
+        }
         if self.session_menu.take().is_some() {
             cx.notify();
             if k.key == "escape" {
@@ -24,7 +44,7 @@ impl Desktop {
         } else {
             k.modifiers.control
         };
-        if self.search.read(cx).composing() {
+        if self.search.read(cx).focus.is_focused(w) && self.search.read(cx).composing() {
             return;
         }
         if self.search.read(cx).focus.is_focused(w) && !cmd {
@@ -78,22 +98,6 @@ impl Desktop {
         }
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
-        if [
-            &c.composer.draft,
-            &c.prompt.answer,
-            &c.setup.provider,
-            &c.setup.key,
-            &c.setup.endpoint,
-            &c.setup.model,
-            &c.setup.window,
-            &c.setup.output,
-            &c.model,
-        ]
-        .iter()
-        .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
-        {
-            return;
-        }
         if cmd {
             match k.key.as_str() {
                 "n" => {
@@ -129,6 +133,7 @@ impl Desktop {
                 c.back(cx);
                 self.refocus = true
             }
+            "escape" if c.todos_open => c.todos_open = false,
             "escape" => c.cancel(),
             "tab" if c.panel == Panel::Setup => {
                 cycle_focus(&c.setup.fields(), k.modifiers.shift, w, cx);

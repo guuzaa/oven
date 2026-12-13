@@ -2,6 +2,7 @@ mod conversation;
 mod markdown;
 pub(in crate::desktop) mod patch;
 mod preferences;
+mod progress;
 mod settings;
 mod sidebar;
 pub(in crate::desktop) mod trace;

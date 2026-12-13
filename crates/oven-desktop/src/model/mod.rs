@@ -19,6 +19,7 @@ pub struct Frame {
     pub pending: Option<Prompt>,
     pub live: Vec<Arc<Row>>,
     pub step: Option<usize>,
+    pub recovering: bool,
     // Latest provider response in this window. Timings are not persisted in chat history.
     pub response: Option<ResponseMetrics>,
     // A new allocation identifies a new occurrence, even for identical messages.

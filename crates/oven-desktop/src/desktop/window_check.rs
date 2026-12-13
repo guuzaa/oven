@@ -1,9 +1,9 @@
 //! Native smoke check. Only the mode switch reaches the worker. Simulated
 //! conversation frames exercise the real chat list without submitting a prompt.
-use super::{Desktop, Item, Panel};
+use super::{ChatId, Desktop, Item, Panel};
 use crate::model::{Row, RowKind};
-use gpui::{Context, px};
-use oven_app::{AgentMode, AppPhase, TurnId};
+use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, Window, px};
+use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
 use std::sync::Arc;
 
 #[derive(Default, Debug)]
@@ -15,6 +15,11 @@ pub(crate) enum WindowCheck {
     Folded,
     Expanded,
     Question,
+    Away(UserRequestId),
+    Returned(UserRequestId),
+    Reading,
+    Updated,
+    Latest,
     Patch,
     Timeline,
     Providers,
@@ -25,14 +30,20 @@ pub(crate) enum WindowCheck {
 }
 
 impl WindowCheck {
-    pub fn advance(&mut self, desktop: &mut Desktop, cx: &mut Context<Desktop>) -> Option<bool> {
+    pub fn advance(
+        &mut self,
+        desktop: &mut Desktop,
+        w: &mut Window,
+        cx: &mut Context<Desktop>,
+    ) -> Option<bool> {
         if desktop.navigation.loading() {
             return None;
         }
-        if desktop.error.is_some() || desktop.chats.len() != 1 {
+        if desktop.error.is_some() || desktop.chats.is_empty() {
             return Some(false);
         }
-        let chat = desktop.chats.values_mut().next()?;
+        let active = desktop.active?;
+        let chat = desktop.chats.get_mut(&active)?;
         if chat.error().is_some() {
             return Some(false);
         }
@@ -56,6 +67,12 @@ impl WindowCheck {
                     turn_id: TurnId::next(),
                 };
                 frame.step = Some(1);
+                frame.levels.todos.items = vec![oven_app::TodoItem {
+                    id: "review".into(),
+                    content: "检查项目".into(),
+                    status: oven_app::TodoStatus::InProgress,
+                }];
+                chat.todos_open = true;
                 Arc::make_mut(&mut frame.history).rows =
                     vec![Arc::new(Row::new(RowKind::User, "检查项目"))];
                 let mut thought = Row::new(RowKind::Thinking(None), "检查输入\n读取文件");
@@ -115,7 +132,7 @@ impl WindowCheck {
                     return Some(false);
                 }
                 let mut frame = chat.frame.clone();
-                frame.levels.phase = AppPhase::Running {
+                frame.levels.phase = AppPhase::Awaiting {
                     turn_id: TurnId::next(),
                 };
                 frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
@@ -142,9 +159,83 @@ impl WindowCheck {
                 {
                     return None;
                 }
+                let request = chat.pending()?.id;
+                chat.prompt
+                    .answer
+                    .update(cx, |field, cx| field.set("回答🦀".into(), cx));
+                chat.switch_panel(Panel::Files);
+                let root = chat.root.clone();
+                desktop.open(root, None, cx);
+                Self::Away(request)
+            }
+            Self::Away(request) => {
+                if chat.pending().is_some() {
+                    return Some(false);
+                }
+                let original = desktop.chats.iter().find_map(|(&id, c)| {
+                    c.pending().is_some_and(|p| p.id == request).then_some(id)
+                })?;
+                desktop.activate(original, cx);
+                Self::Returned(request)
+            }
+            Self::Returned(request) => {
+                if chat.panel != Panel::Chat
+                    || chat.pending()?.id != request
+                    || chat.prompt.answer.read(cx).text != "回答🦀"
+                    || !chat.prompt.answer.read(cx).focus.is_focused(w)
+                {
+                    return Some(false);
+                }
+                if !check_answer(desktop, active, request, w, cx) {
+                    return Some(false);
+                }
+                let chat = desktop.chats.get_mut(&active)?;
                 let mut frame = chat.frame.clone();
                 frame.pending = None;
+                frame.levels.phase = AppPhase::Running {
+                    turn_id: TurnId::next(),
+                };
+                Arc::make_mut(&mut frame.history).rows = (0..1000)
+                    .map(|i| {
+                        Arc::new(Row::new(
+                            if i % 2 == 0 {
+                                RowKind::User
+                            } else {
+                                RowKind::Assistant
+                            },
+                            format!("消息 {i}"),
+                        ))
+                    })
+                    .collect();
+                frame.live = vec![Arc::new(Row::new(RowKind::Assistant, "第一段"))];
+                chat.update(frame, cx);
+                chat.list.scroll_to(gpui::ListOffset {
+                    item_ix: 400,
+                    offset_in_item: px(0.),
+                });
+                Self::Reading
+            }
+            Self::Reading => {
+                chat.list.bounds_for_item(400)?;
+                let mut frame = chat.frame.clone();
+                Arc::make_mut(&mut frame.live[0])
+                    .body
+                    .push_str(&"继续输出\n".repeat(40));
+                chat.update(frame, cx);
+                Self::Updated
+            }
+            Self::Updated => {
+                if chat.list.is_following_tail() || chat.list.logical_scroll_top().item_ix != 400 {
+                    return Some(false);
+                }
+                chat.list.set_follow_mode(gpui::FollowMode::Tail);
+                Self::Latest
+            }
+            Self::Latest => {
+                chat.list.bounds_for_item(1000)?;
+                let mut frame = chat.frame.clone();
                 frame.levels.phase = AppPhase::Idle;
+                frame.live.clear();
                 chat.update(frame, cx);
                 chat.switch_panel(Panel::Patch);
                 chat.patch
@@ -227,4 +318,95 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+// Route synthetic commands to a private receiver so this check cannot contact a model.
+fn check_answer(
+    desktop: &mut Desktop,
+    id: ChatId,
+    request: UserRequestId,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> bool {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let chat = desktop.chats.get_mut(&id).unwrap();
+    let worker = std::mem::replace(&mut chat.tx, tx);
+    let answer = chat.prompt.answer.clone();
+    answer.update(cx, |field, cx| {
+        field.replace_and_mark_text_in_range(None, "zhong", Some(5..5), w, cx);
+    });
+    let key = |name| KeyDownEvent {
+        keystroke: Keystroke::parse(name).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    };
+    desktop.key(&key("enter"), w, cx);
+    desktop.key(&key("escape"), w, cx);
+    if rx.try_recv().is_ok() || !answer.read(cx).composing() {
+        return false;
+    }
+    answer.update(cx, |field, cx| {
+        field.replace_text_in_range(None, "中文", w, cx)
+    });
+    desktop.key(&key("enter"), w, cx);
+    desktop.key(&key("enter"), w, cx);
+    let chat = desktop.chats.get_mut(&id).unwrap();
+    let Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Answer(AnswerResponse::Answered { answer: text }),
+    }) = rx.try_recv()
+    else {
+        return false;
+    };
+    if request_id != request
+        || text != "回答🦀中文"
+        || rx.try_recv().is_ok()
+        || chat.pending().is_some()
+    {
+        return false;
+    }
+    // The same ID after an acknowledgement means the answer wasn't accepted.
+    let mut frame = chat.frame.clone();
+    frame.commands_processed += 1;
+    chat.update(frame, cx);
+    if chat.pending().is_none_or(|p| p.id != request) || answer.read(cx).text != "回答🦀中文"
+    {
+        return false;
+    }
+
+    // A new request must clear the previous draft. Enter alone cannot approve it.
+    let approval = UserRequestId::next();
+    let mut frame = chat.frame.clone();
+    frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
+        oven_app::ToolEvent::ApprovalRequested {
+            request_id: approval,
+            call_id: oven_app::ToolCallId::next(),
+            name: "example".into(),
+            view: oven_app::ToolView::named("example"),
+        },
+    ));
+    chat.update(frame, cx);
+    if !answer.read(cx).text.is_empty() {
+        return false;
+    }
+    desktop.key(&key("enter"), w, cx);
+    if rx.try_recv().is_ok() {
+        return false;
+    }
+    desktop.key(&key("up"), w, cx);
+    desktop.key(&key("enter"), w, cx);
+    let chat = desktop.chats.get_mut(&id).unwrap();
+    chat.tx = worker;
+    let Ok(Command::Respond {
+        request_id,
+        response: UserResponse::Approval(oven_app::ApprovalDecision::Approved),
+    }) = rx.try_recv()
+    else {
+        return false;
+    };
+    let mut frame = chat.frame.clone();
+    frame.commands_processed += 1;
+    frame.pending = None;
+    chat.update(frame, cx);
+    request_id == approval && rx.try_recv().is_err()
 }

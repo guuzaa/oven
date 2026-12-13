@@ -18,7 +18,8 @@ integrations.
 If prompted, choose a provider and enter an API key. Review the model ID
 and base URL before choosing **Save and use**. This activates the model
 and updates the user configuration shared with the CLI. Use the model
-button below the draft to switch later.
+button below the draft to switch later. If setup fails, correct the fields
+and choose **Retry**. The form keeps your entries while it stays open.
 
 Open **Settings → Environment** to see the shell, Git, ripgrep and Cargo
 paths visible to the desktop process. This checks executable files without
@@ -69,6 +70,13 @@ and requests confirmation for command execution.
 | Find a project or chat | ⌘F | Ctrl+F |
 | Send or open the first search result | Enter | Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
+| Move to the start or end of the current line | ⌘← / ⌘→ | Home / End |
+| Move to the start or end of the draft | ⌘↑ / ⌘↓ | Ctrl+Home / Ctrl+End |
+| Move by word | Option+← / → | Ctrl+← / → |
+| Delete by word | Option+Backspace / Delete | Ctrl+Backspace / Delete |
+
+Hold Shift while moving to extend a selection. Line shortcuts use explicit
+line breaks. Word movement uses Unicode boundaries.
 
 The **Projects** sidebar groups open and saved chats under their folders.
 Click a folder to expand or collapse it. Several folders can stay open at
@@ -94,9 +102,19 @@ and have their own copy button. Use Page Up and Page Down in the conversation
 or file list. During a pending request these keys scroll the question.
 Hold Shift to scroll the options independently.
 
+While a turn is running, the line above the composer shows its activity.
+When the agent writes a checklist, expand **Checklist** to see item status.
+The count excludes cancelled items. Esc collapses the list. A pending
+request takes its place until answered. If streaming events are lost,
+Oven discards the incomplete output, resumes at the next model step and
+refreshes from saved history when the turn settles.
+
 When Oven asks a question, click a response,
 use the arrow keys and Enter, or type a free answer. Approvals require
-an explicit choice. Esc leaves composition to the input method, closes
+an explicit choice. Returning to a waiting chat brings its request back
+into view. An unaccepted response keeps its draft until the request ID
+changes. Holding Enter or Esc does not repeat submission or cancellation.
+Esc leaves composition to the input method, closes
 an open panel or menu, then cancels the active turn when in the chat.
 
 **Changes** (文件变更) groups successful file_edit and file_write calls by path. It
@@ -165,14 +183,19 @@ pending request. It runs as part of `cargo test` without a model request.
 The loopback model test starts with an empty home. It exercises a failed
 setup, a corrected provider URL, model selection, a question across two
 chats, streaming, writer exclusion, restore, cancellation and a follow-up.
-It also checks saved project metadata and parses the trace after shutdown.
+It also closes a worker during a streaming response, checks the cancelled
+trace and reopens the saved session. The lag test overflows the bounded
+event queue and checks resubscription and history recovery.
 
 The window check requires a directory. It opens the project, changes mode
 and waits for the worker update. It then renders an in-memory conversation in the native window,
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. It verifies separate scrolling
-for a long question and its answer choices, opens a 5,760-line simulated
-patch and displays the trace and settings panels. This sends no model request and
+for a long question and its answer choices. It switches between two chats,
+simulates marked text and confirmation through GPUI, checks single submission
+and explicit approval, and verifies the reading position during an update
+to a 1,000-message conversation. It also opens a 5,760-line simulated patch
+and displays the trace and settings panels. This sends no model request and
 does not save the simulated chat. Use a clean directory since startup loads
 project configuration, records it in recent projects and creates a trace.
 

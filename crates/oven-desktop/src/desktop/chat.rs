@@ -82,6 +82,7 @@ pub(super) struct Chat {
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     pub(super) panel: Panel,
+    pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
 }
 impl Chat {
@@ -120,6 +121,7 @@ impl Chat {
             activity,
             panel,
             model,
+            todos_open: false,
             mode_cursor: None,
             feedback: Default::default(),
             commands_sent: 0,
@@ -197,7 +199,9 @@ impl Chat {
                 && self.commands_sent == self.frame.commands_processed)
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
-        let previous = self.pending().map(|p| p.id);
+        // A reply in flight hides the card, but the draft still belongs to
+        // the same request until the runtime confirms a different ID.
+        let previous = self.frame.pending.as_ref().map(|p| p.id);
         let processed = frame.commands_processed == self.commands_sent;
         if processed || frame.pending.as_ref().map(|p| p.id) != self.feedback.replying {
             self.feedback.replying = None;
@@ -224,13 +228,7 @@ impl Chat {
                 .draft
                 .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
         }
-        if frame
-            .pending
-            .as_ref()
-            .map(|p| p.id)
-            .filter(|id| Some(*id) != self.feedback.replying)
-            != previous
-        {
+        if frame.pending.as_ref().map(|p| p.id) != previous {
             self.prompt.selected = None;
             self.prompt.question = ScrollHandle::new();
             self.prompt.options = ScrollHandle::new();
@@ -256,6 +254,9 @@ impl Chat {
         }
         if !Arc::ptr_eq(&self.frame.history.files, &frame.history.files) {
             self.files.refresh(&frame.history.files);
+        }
+        if frame.pending.is_some() || frame.levels.todos.is_empty() {
+            self.todos_open = false;
         }
         if frame.pending.is_some() || frame.levels.phase.is_active() {
             self.mode_cursor = None;
@@ -348,6 +349,7 @@ impl Chat {
         match self.panel {
             Panel::Setup => self.submit_setup(cx),
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
+            Panel::Chat if self.feedback.replying.is_some() => {}
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
             Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
@@ -355,7 +357,14 @@ impl Chat {
     }
 
     fn submit_setup(&mut self, cx: &App) {
-        if self.setup.configuring || !self.frame.levels.phase.is_idle() {
+        if self.setup.configuring
+            || !self.frame.levels.phase.is_idle()
+            || self
+                .setup
+                .fields()
+                .iter()
+                .any(|field| field.read(cx).composing())
+        {
             return;
         }
         match self.setup.arguments(cx) {
@@ -366,7 +375,11 @@ impl Chat {
 
     fn submit_answer(&mut self, cx: &App) {
         if let Some(p) = self.pending() {
-            let text = self.prompt.answer.read(cx).text.trim();
+            let field = self.prompt.answer.read(cx);
+            if field.composing() {
+                return;
+            }
+            let text = field.text.trim();
             if p.free && !text.is_empty() {
                 self.respond(UserResponse::Answer(AnswerResponse::Answered {
                     answer: text.into(),
@@ -378,7 +391,10 @@ impl Chat {
     }
 
     fn submit_message(&mut self, cx: &mut App) {
-        if !self.frame.levels.phase.is_idle() || self.composer.submission.is_some() {
+        if !self.frame.levels.phase.is_idle()
+            || self.composer.submission.is_some()
+            || self.composer.draft.read(cx).composing()
+        {
             return;
         }
         if self.frame.levels.provider.needs_setup() {

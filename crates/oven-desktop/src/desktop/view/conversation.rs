@@ -408,6 +408,9 @@ impl Desktop {
         if c.mode_cursor.is_some() {
             footer = footer.child(self.modes(c, cx).shadow_sm());
         }
+        if pending.is_none() && c.mode_cursor.is_none() && !c.composer.mentions.open() {
+            footer = footer.children(self.progress(c, cx));
+        }
         let (mode, icon, _) = mode_info(c.frame.levels.mode);
         let mut controls = bar().gap_1();
         if pending.is_none() {
@@ -473,19 +476,16 @@ impl Desktop {
                     .text_color(rgb(t.muted))
                     .child(Icon::Down.draw(13.)),
                 );
-        } else if phase.is_active() {
-            let status = Activity::status(&c.frame, self.lang);
-            controls = controls
-                .child(div().size(px(7.)).rounded_full().bg(rgb(t.accent)))
-                .child(t.muted(status).flex_1().min_w_0().truncate());
         }
-        if !phase.is_active() {
-            controls = controls.child(div().flex_1());
-        }
-        if pending.is_some_and(|p| p.free) {
+        controls = controls.child(div().flex_1());
+        if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
             controls = controls.child(
-                self.action("answer", self.t(Key::Answer), true, cx, Chat::send)
-                    .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
+                self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
+                    if c.panel == Panel::Chat && c.pending().is_some_and(|p| p.id == request) {
+                        c.send(cx)
+                    }
+                })
+                .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
         // Keep one fixed slot at the trailing edge, including while a request is pending.

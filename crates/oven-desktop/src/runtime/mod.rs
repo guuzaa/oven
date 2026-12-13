@@ -9,7 +9,10 @@ use crate::{i18n::Key, model::*};
 use oven_app::*;
 pub use projects::{ProjectHistory, SavedChat, recent, saved};
 use std::{path::PathBuf, time::Duration};
-use tokio::sync::{broadcast::error::TryRecvError, mpsc, watch};
+use tokio::sync::{
+    broadcast::{Receiver, error::TryRecvError},
+    mpsc, watch,
+};
 pub use workers::{Preference, Workers};
 
 #[derive(Debug)]
@@ -49,11 +52,14 @@ pub async fn connect(
     };
     let mut events = app.subscribe_bounded();
     let mut state = app.watch_state();
-    let pending = || {
+    let pending = |state: &AppState| {
         app.pending_request()
+            .filter(|(turn, _)| Some(*turn) == state.levels.phase.turn_id())
             .and_then(|(_, event)| Prompt::from_event(event))
     };
-    let mut projection = Projection::new(app.state(), pending(), app.startup_notice());
+    let initial = app.state();
+    let prompt = pending(&initial);
+    let mut projection = Projection::new(initial, prompt, app.startup_notice());
     let (send, mut commands) = mpsc::unbounded_channel();
     let (tx, frames) = watch::channel(projection.snapshot());
     let _ = ready.send(Ok(Connection { send, frames }));
@@ -69,26 +75,30 @@ pub async fn connect(
             event=events.recv()=>match event{
                 Ok(e)=>projection.event(&e.kind),
                 Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
-                Err(_)=>{events=app.subscribe_bounded();projection.lagged()}
+                Err(_)=>{events=events.resubscribe();projection.lagged()}
             }
         }
         tokio::time::sleep(Duration::from_millis(16)).await;
-        loop {
-            match events.try_recv() {
-                Ok(e) => projection.event(&e.kind),
-                Err(TryRecvError::Lagged(_)) => {
-                    events = app.subscribe_bounded();
-                    projection.lagged();
-                    break;
-                }
-                Err(_) => break,
-            }
-        }
+        drain_events(&mut events, &mut projection);
         let current = state.borrow_and_update().clone();
-        projection.reconcile(&current, pending());
+        projection.reconcile(&current, pending(&current));
         tx.send_replace(projection.snapshot());
     }
     app.shutdown().await;
+}
+
+fn drain_events(events: &mut Receiver<std::sync::Arc<AppEvent>>, projection: &mut Projection) {
+    loop {
+        match events.try_recv() {
+            Ok(e) => projection.event(&e.kind),
+            Err(TryRecvError::Lagged(_)) => {
+                *events = events.resubscribe();
+                projection.lagged();
+                break;
+            }
+            Err(_) => break,
+        }
+    }
 }
 
 #[cfg(test)]

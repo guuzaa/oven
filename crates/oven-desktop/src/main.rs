@@ -92,7 +92,8 @@ fn main() -> anyhow::Result<()> {
                                     cx.background_executor()
                                         .timer(Duration::from_millis(100))
                                         .await;
-                                    let result = view.update(cx, |s, cx| check.advance(s, cx));
+                                    let result =
+                                        view.update_in(cx, |s, w, cx| check.advance(s, w, cx));
                                     match result {
                                         Ok(Some(success)) => {
                                             passed.set(success);

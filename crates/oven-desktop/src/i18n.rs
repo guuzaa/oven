@@ -139,6 +139,12 @@ catalog! {
     AnswerHint:"输入其他回答…","Type a different answer…";
     Latest:"回到最新消息","Jump to latest";
     Running:"执行中…","Working…";
+    Checklist:"任务清单","Checklist";
+    TodoDone:"已完成","Done";
+    TodoActive:"进行中","In progress";
+    TodoPending:"待办","Pending";
+    TodoCancelled:"已取消","Cancelled";
+    Recovering:"部分流式内容缺失，轮次结束后将刷新记录","Stream interrupted. History will refresh when the turn ends.";
     WaitingModel:"等待模型响应","Waiting for model";
     Thought:"思考过程","Reasoning";
     Thinking:"正在思考","Thinking";

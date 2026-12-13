@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Desktop
+- Follow live activity above the draft and expand the task checklist. Returning to a waiting chat restores the request and any unsent answer.
+- Keep a rejected answer for retry, ignore held Enter and Esc keys, and discard incomplete streaming fragments after a subscription gap.
+- Navigate multiline drafts by line or word, extend selections with Shift and delete whole words with Option on macOS or Ctrl on Windows.
 - Inspect shell and tool paths in Settings. Failed submissions restore the draft when the input is still empty.
 - Read long questions above the composer and page through the options independently without moving the conversation.
 - Open **Changes → Git diff** to review and copy tracked changes under the project relative to HEAD.

@@ -138,6 +138,9 @@ impl Activity {
         if f.pending.is_some() {
             return lang.get(Key::Waiting).into();
         }
+        if f.recovering {
+            return lang.get(Key::Recovering).into();
+        }
         let stage = match f.live.iter().rev().find(|r| r.running).map(|r| &r.kind) {
             Some(RowKind::Tool(summary)) => return Self::tool_label(summary, lang),
             Some(RowKind::Thinking(_)) => Key::Thinking,

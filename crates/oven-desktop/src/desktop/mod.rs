@@ -157,9 +157,12 @@ impl Desktop {
     }
 
     fn activate(&mut self, i: ChatId, cx: &mut Context<Self>) {
-        let Some(chat) = self.chats.get(&i) else {
+        let Some(chat) = self.chats.get_mut(&i) else {
             return;
         };
+        if chat.pending().is_some() {
+            chat.switch_panel(Panel::Chat);
+        }
         let root = chat.root.clone();
         self.navigation.cancel();
         if let Some(previous) = self.active {
