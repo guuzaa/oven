@@ -27,6 +27,8 @@ pub(crate) enum WindowCheck {
     Providers,
     Preset,
     Custom,
+    InvalidEndpoint,
+    Rejected,
     Models,
     Settings,
 }
@@ -46,7 +48,12 @@ impl WindowCheck {
         }
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
-        if chat.error().is_some() && !matches!(self, Self::Diagnostic) {
+        if chat.error().is_some()
+            && !matches!(
+                self,
+                Self::Diagnostic | Self::InvalidEndpoint | Self::Rejected
+            )
+        {
             return Some(false);
         }
         *self = match *self {
@@ -338,6 +345,70 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
+                for (field, value) in [
+                    (&chat.setup.provider, "fixture"),
+                    (&chat.setup.key, "dummy"),
+                    (&chat.setup.model, "local"),
+                    (&chat.setup.endpoint, "http://example:bad"),
+                    (&chat.composer.draft, "第一条消息"),
+                ] {
+                    field.update(cx, |f, cx| f.set(value.to_owned(), cx));
+                }
+                if setup_command(chat, cx).is_some() || chat.error().is_none() {
+                    return Some(false);
+                }
+                desktop.refocus = true;
+                Self::InvalidEndpoint
+            }
+            Self::InvalidEndpoint => {
+                let field = chat.setup.endpoint.read(cx);
+                let viewport = chat.setup.scroll.bounds();
+                if !field.focus.is_focused(w)
+                    || field.bounds().top() < viewport.top()
+                    || field.bounds().bottom() > viewport.bottom()
+                {
+                    return Some(false);
+                }
+                chat.setup
+                    .endpoint
+                    .update(cx, |f, cx| f.set("http://127.0.0.1/v1".into(), cx));
+                if !setup_command(chat, cx).is_some_and(|s| s.contains("api_key=dummy")) {
+                    return Some(false);
+                }
+                let mut frame = chat.frame.clone();
+                frame.commands_processed += 1;
+                frame.error = Some(Arc::new("API key rejected".to_owned().into()));
+                chat.update(frame, cx);
+                Self::Rejected
+            }
+            Self::Rejected => {
+                if chat.panel != Panel::Setup
+                    || chat.setup.configuring
+                    || chat.error().is_none()
+                    || chat.setup.key.read(cx).text != "dummy"
+                    || chat.setup.endpoint.read(cx).text != "http://127.0.0.1/v1"
+                    || chat.setup.model.read(cx).text != "local"
+                {
+                    return Some(false);
+                }
+                chat.setup
+                    .key
+                    .update(cx, |f, cx| f.set("corrected".into(), cx));
+                if !setup_command(chat, cx).is_some_and(|s| s.contains("api_key=corrected")) {
+                    return Some(false);
+                }
+                let mut frame = chat.frame.clone();
+                frame.commands_processed += 1;
+                frame.error = None;
+                frame.notice = Some(("已保存".into(), std::time::Instant::now()));
+                frame.levels.provider.has_api_key = true;
+                chat.update(frame, cx);
+                if chat.panel != Panel::Chat
+                    || !chat.setup.key.read(cx).text.is_empty()
+                    || chat.composer.draft.read(cx).text != "第一条消息"
+                {
+                    return Some(false);
+                }
                 chat.frame.levels.models = ["openai/example", "deepseek/example"]
                     .into_iter()
                     .map(|id| oven_app::ModelChoice {
@@ -348,7 +419,6 @@ impl WindowCheck {
                     })
                     .collect();
                 chat.frame.levels.model = "openai/example".into();
-                chat.frame.levels.provider.has_api_key = true;
                 chat.switch_panel(Panel::Models);
                 Self::Models
             }
@@ -475,4 +545,19 @@ fn check_answer(
     chat.frame.commands_processed += 1;
     matches!(rx.try_recv(),Ok(Command::Cancel{turn_id}) if Some(turn_id)==turn)
         && rx.try_recv().is_err()
+}
+
+// Capture form submissions without writing any configuration or contacting a provider.
+fn setup_command(chat: &mut super::Chat, cx: &mut Context<Desktop>) -> Option<String> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let worker = std::mem::replace(&mut chat.tx, tx);
+    chat.send(cx);
+    chat.send(cx);
+    chat.tx = worker;
+    match rx.try_recv().ok()? {
+        Command::Submit {
+            input: oven_app::Input::Slash { name, args },
+        } if name == "setup" && rx.try_recv().is_err() => Some(args),
+        _ => None,
+    }
 }

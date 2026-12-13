@@ -4395,6 +4395,7 @@ dependencies = [
  "toml 1.1.8+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "unicode-segmentation",
+ "url",
  "windows-sys 0.61.2",
 ]
 

@@ -183,6 +183,7 @@ impl Chat {
         self.feedback.local = Some(error.into());
     }
     pub(super) fn dismiss_error(&mut self) {
+        self.setup.invalid = None;
         self.feedback.dismiss(self.frame.error.clone());
     }
     pub(super) fn pending(&self) -> Option<&Prompt> {
@@ -388,7 +389,10 @@ impl Chat {
         }
         match self.setup.arguments(cx) {
             Ok(args) => self.setup.configuring = self.slash("setup", args),
-            Err(key) => self.feedback.local = Some(key.into()),
+            Err((key, field)) => {
+                self.setup.invalid = Some(field.clone());
+                self.feedback.local = Some(key.into());
+            }
         }
     }
 

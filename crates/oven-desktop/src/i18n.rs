@@ -93,8 +93,9 @@ catalog! {
     Provider:"例如 my-proxy","e.g. my-proxy";
     ApiCredential:"API Key","API key";
     Endpoint:"https://…/v1","https://…/v1";
-    InvalidProvider:"请填写服务商和 API Key，字段内不能包含空格","Enter a provider and API key without spaces.";
-    InvalidUrl:"请填写以 https:// 或 http:// 开头的服务地址。","Enter a base URL starting with https:// or http://.";
+    InvalidProvider:"请填写服务商名称，不能包含空格、/、: 或 =。","Enter a provider name without spaces, /, : or =.";
+    InvalidCredential:"请填写 API Key，不能包含空格。","Enter an API key without spaces.";
+    InvalidUrl:"请填写有效的 HTTP 或 HTTPS 服务地址，不能包含查询参数或片段。","Enter a valid HTTP or HTTPS base URL without a query or fragment.";
     Connecting:"正在连接模型服务…","Connecting to provider…";
     WaitForTurn:"本轮结束后可保存","Save when the turn finishes";
     Save:"保存配置","Save settings";

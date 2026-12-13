@@ -19,7 +19,15 @@ If prompted, choose a provider and enter an API key. Review the model ID
 and base URL before choosing **Save and use**. This activates the model
 and updates the user configuration shared with the CLI. Use the model
 button below the draft to switch later. If setup fails, correct the fields
-and choose **Retry**. The form keeps your entries while it stays open.
+and choose **Retry**. Oven scrolls to the first invalid field. Tab and
+Shift+Tab keep the focused field in view. The form keeps your entries while
+it stays open and clears the API key on success or when you leave the form.
+The message draft stays in the chat.
+
+If the model list request returns HTTP 401 or 403, Oven keeps the previous
+configuration. Check the key and its permission to list models. Providers
+that time out or lack a model list can still use a manually entered model.
+Send a message to confirm the model can respond.
 
 Open **Settings → Environment** to see the shell, Git, ripgrep and Cargo
 paths visible to the desktop process. This checks executable files without
@@ -188,7 +196,8 @@ pending request. It runs as part of `cargo test` without a model request.
 The loopback model test starts with an empty home. It exercises a failed
 setup, a corrected provider URL, model selection, a question across two
 chats, streaming, writer exclusion, restore, cancellation and a follow-up.
-It also closes a worker during a streaming response, checks the cancelled
+It verifies that a rejected replacement leaves the saved configuration and
+working model intact. It also closes a worker during a streaming response, checks the cancelled
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
@@ -203,7 +212,9 @@ for a long question and its answer choices. It switches between two chats,
 simulates marked text and confirmation through GPUI, checks single submission
 and explicit approval, and verifies the reading position during an update
 to a 1,000-message conversation. It also opens a 5,760-line simulated patch
-and displays the trace and settings panels. This sends no model request and
+and displays the trace and settings panels. The setup check captures form
+submissions locally, simulates a rejected key and a successful retry, and
+checks focus, scrolling and draft retention. This sends no model request and
 does not save the simulated chat. Use a clean directory since startup loads
 project configuration, records it in recent projects and creates a trace.
 

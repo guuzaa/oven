@@ -78,6 +78,7 @@ fn serve(listener: TcpListener) {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         let get = line.starts_with("GET ");
+        let reject = line.starts_with("GET /reject/");
         let mut len = 0;
         loop {
             line.clear();
@@ -90,6 +91,14 @@ fn serve(listener: TcpListener) {
         }
         let mut body = vec![0; len];
         reader.read_exact(&mut body).unwrap();
+        if reject {
+            write!(
+                stream,
+                "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\nrejected"
+            )
+            .unwrap();
+            continue;
+        }
         if get {
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"data\":[{{\"id\":\"local\"}}]}}").unwrap();
             continue;
@@ -173,13 +182,21 @@ async fn run() {
     assert_eq!(conn.frames.borrow().error, None);
     assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
     assert_eq!(conn.frames.borrow().levels.context_window, Some(64000));
+    let config = std::env::current_dir().unwrap().join(".oven/config.toml");
+    let original = std::fs::read(&config).unwrap();
+    conn.send.send(slash("setup",format!("name=fixture api_key=invalid base_url=http://{url}/reject protocol=completions model=wrong"))).unwrap();
+    conn.frames
+        .wait_for(|f| f.commands_processed >= 3 && f.error.is_some())
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
+    assert_eq!(std::fs::read(config).unwrap(), original);
+
     conn.send
         .send(slash("model", "fixture/local".into()))
         .unwrap();
     conn.frames
-        .wait_for(|f| {
-            f.error.is_some() || (f.commands_processed >= 3 && f.levels.model == "fixture/local")
-        })
+        .wait_for(|f| f.commands_processed >= 4 && f.levels.model == "fixture/local")
         .await
         .unwrap();
     assert_eq!(conn.frames.borrow().error, None);

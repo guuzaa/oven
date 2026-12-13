@@ -113,7 +113,12 @@ impl Desktop {
                 .gap_1()
                 .flex_shrink_0()
                 .child(t.muted(self.t(label)))
-                .child(t.field(input, w, cx))
+                .child(
+                    t.field(input, w, cx)
+                        .when(setup.invalid.as_ref() == Some(input), |f| {
+                            f.border_color(rgb(t.bad))
+                        }),
+                )
         };
         let mut form = column()
             .w_full()
@@ -197,6 +202,7 @@ impl Desktop {
             .child(
                 div()
                     .id("setup-scroll")
+                    .track_scroll(&setup.scroll)
                     .size_full()
                     .overflow_y_scroll()
                     .child(column().items_center().px_6().py_4().child(form)),

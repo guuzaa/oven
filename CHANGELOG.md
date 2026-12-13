@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Desktop
+- Focus and scroll to invalid provider fields. Retry setup without losing the first message draft.
+- Keep the previous model and saved configuration when the edited provider rejects model discovery with HTTP 401 or 403. This also applies to shared `/setup` commands.
 - Review failed edits alongside successful changes in order. Copy a file’s diff without error messages.
 - Read brief notices in the header and copy full errors while keeping approvals and answers accessible in small windows.
 - Clear an active search with Esc after focus moves away. Repeated presses send a single cancellation per turn.

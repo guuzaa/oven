@@ -451,11 +451,13 @@ and `provider_models` is the real `GET /models`. `verify` sends one token so
 `oven model add` can fail before it saves.
 
 Switching providers at runtime (`set_provider`) fills missing fields from the
-saved entry and the vendor presets, validates that a key is present, and only
-then rebuilds the whole router — a bad key never destroys the working one, and a
-subagent holding the old router finishes its request on it instead of racing the
-mutation. After the swap the model list is refreshed from `list_models()` with a
-short timeout; an auth error surfaces as `API key rejected: …`.
+saved entry and the vendor presets, checks for a key and builds a candidate
+router. Before activating or saving it, Oven requests the edited provider's
+model list with a timeout of at most five seconds. An explicit authentication
+failure reports `API key rejected` and leaves the current configuration and
+router intact. Other discovery failures fall back to known and declared models.
+Oven retains cached choices from other providers. During a successful swap,
+subagents holding the old router finish their requests on it.
 
 ## Tools, MCP and skills
 

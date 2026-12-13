@@ -196,7 +196,13 @@ impl Runtime {
         let model = self.agent.model().to_string();
         let router = self.agent.router();
         let config = self.shared.config().clone();
-        let (models, _) = refresh_model_choices(router.as_ref(), &model, &config).await;
+        let dynamic = discover_models(router.as_ref(), &config)
+            .await
+            .unwrap_or_default();
+        let vendor = ModelId::from(model.as_str())
+            .vendor()
+            .map_or_else(|| router.provider_name(), ProviderName::from);
+        let models = merge_model_choices(router.known_models(), dynamic, &model, &vendor);
         self.shared
             .state
             .send_modify(|state| state.levels.models = models);
@@ -513,10 +519,13 @@ impl Runtime {
             .active_provider_config()
             .expect("active provider inserted before build");
         let model = active.effective_model();
-        if let Err(e) = crate::core::provider::build_client(active) {
-            self.emit_error(e.to_string());
-            return;
-        }
+        let candidate = match crate::core::provider::build_client(active) {
+            Ok(client) => client,
+            Err(e) => {
+                self.emit_error(e.to_string());
+                return;
+            }
+        };
         // Rebuild the whole router rather than upserting one entry: the swap
         // is a single snapshot replacement, so a subagent holding the old
         // router finishes its request on it instead of racing the mutation.
@@ -527,6 +536,30 @@ impl Runtime {
                 return;
             }
         };
+        // Probe only the provider being edited. A different saved provider may
+        // reject discovery and must not decide whether this change is accepted.
+        let mut dynamic = match discover_models(candidate.as_ref(), &next).await {
+            Ok(models) => models,
+            Err(body) => {
+                self.emit_error(format!("API key rejected: {body}"));
+                return;
+            }
+        };
+        for info in &mut dynamic {
+            info.id = info.slug();
+        }
+        let vendor = active.effective_provider_name();
+        let mut models = merge_model_choices(router.known_models(), dynamic, &model, &vendor);
+        let mut seen: HashSet<_> = models.iter().map(|m| m.id.clone()).collect();
+        for choice in &self.shared.state.borrow().levels.models {
+            if ModelId::from(choice.id.as_str())
+                .vendor()
+                .is_some_and(|v| !vendor.matches_vendor(v))
+                && seen.insert(choice.id.clone())
+            {
+                models.push(choice.clone());
+            }
+        }
         *self.shared.config() = next.clone();
         self.agent.replace_router(router);
         self.agent.set_model(model.clone());
@@ -537,19 +570,12 @@ impl Runtime {
         self.shared.state.send_modify(|state| {
             state.levels.provider = provider;
             state.levels.configured_providers = configured_providers;
+            state.levels.models = models;
         });
         self.sync_state();
-        let router = self.agent.router();
-        let (models, auth_error) = refresh_model_choices(router.as_ref(), &model, &next).await;
-        self.shared
-            .state
-            .send_modify(|state| state.levels.models = models);
         self.emit(AppEventKind::Notification {
             text: summarize_setup(&overlay, saved.as_deref()),
         });
-        if let Some(body) = auth_error {
-            self.emit_error(format!("API key rejected: {body}"));
-        }
     }
 
     async fn rewind(&mut self) {
@@ -738,25 +764,18 @@ fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
     text
 }
 
-async fn refresh_model_choices(
+// Model discovery is optional. An explicit authentication failure is the
+// only discovery result that should prevent saving a new configuration.
+async fn discover_models(
     provider: &dyn Provider,
-    current_model: &str,
     config: &AppConfig,
-) -> (Vec<ModelChoice>, Option<String>) {
+) -> Result<Vec<ModelInfo>, String> {
     let timeout = config.request_timeout().min(Duration::from_secs(5));
-    let known = provider.known_models();
-    let (dynamic, auth_error) = match tokio::time::timeout(timeout, provider.list_models()).await {
-        Ok(Ok(list)) => (list, None),
-        Ok(Err(ProviderError::Auth(body))) => (Vec::new(), Some(body)),
-        _ => (Vec::new(), None),
-    };
-    let current_provider = ModelId::from(current_model)
-        .vendor()
-        .map_or_else(|| provider.provider_name(), ProviderName::from);
-    (
-        merge_model_choices(known, dynamic, current_model, &current_provider),
-        auth_error,
-    )
+    match tokio::time::timeout(timeout, provider.list_models()).await {
+        Ok(Ok(list)) => Ok(list),
+        Ok(Err(ProviderError::Auth(body))) => Err(body),
+        _ => Ok(Vec::new()),
+    }
 }
 
 fn merge_model_choices(

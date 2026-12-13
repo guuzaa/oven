@@ -254,7 +254,14 @@ impl Desktop {
         };
         let c = &self.chats[&i];
         let input = match c.panel {
-            Panel::Setup => c.setup.fields().first().copied(),
+            Panel::Setup => {
+                if let Some(field) = &c.setup.invalid {
+                    c.setup.reveal(field, w);
+                    Some(field)
+                } else {
+                    c.setup.fields().first().copied()
+                }
+            }
             Panel::Models => Some(&c.model),
             Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,

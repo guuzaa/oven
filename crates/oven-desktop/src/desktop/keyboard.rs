@@ -1,5 +1,5 @@
 use super::*;
-fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) {
+fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) -> usize {
     let current = fields.iter().position(|f| f.read(cx).focus.is_focused(w));
     let next = if reverse {
         (current.unwrap_or(0) + fields.len() - 1) % fields.len()
@@ -7,6 +7,7 @@ fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mu
         current.map_or(0, |i| (i + 1) % fields.len())
     };
     fields[next].read(cx).focus.clone().focus(w, cx);
+    next
 }
 
 impl Desktop {
@@ -138,7 +139,9 @@ impl Desktop {
             "escape" if c.todos_open => c.todos_open = false,
             "escape" => c.cancel(),
             "tab" if c.panel == Panel::Setup => {
-                cycle_focus(&c.setup.fields(), k.modifiers.shift, w, cx);
+                let fields = c.setup.fields();
+                let next = cycle_focus(&fields, k.modifiers.shift, w, cx);
+                c.setup.reveal(fields[next], w);
             }
             "enter" if !k.modifiers.shift => {
                 c.send(cx);

@@ -51,6 +51,10 @@ fn word_boundary(text: &str, caret: usize, forward: bool) -> usize {
 }
 
 impl Field {
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.scroll.bounds()
+    }
+
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             focus: cx.focus_handle(),
