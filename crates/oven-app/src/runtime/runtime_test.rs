@@ -968,7 +968,12 @@ async fn setup_registers_without_dropping_existing_vendor() {
         None,
     );
 
-    wait_setup(&handle, "/setup name=xai api_key=xai-key").await;
+    let notice = wait_setup(
+        &handle,
+        "/setup name=xai api_key=xai-key base_url=http://127.0.0.1:1/v1",
+    )
+    .await;
+    assert!(notice.contains("base_url=http://127.0.0.1:1/v1"));
     wait_setup(&handle, "/setup name=deepseek api_key=sk-test").await;
 
     let providers = handle.configured_providers();

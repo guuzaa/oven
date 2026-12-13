@@ -1,18 +1,30 @@
 use oven_app::{dirs, session};
 use oven_llm::Role;
 use oven_proto::Record;
-use std::path::Path;
+use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 use tokio::io::{AsyncBufReadExt, BufReader};
-pub async fn saved(root: &Path) -> anyhow::Result<Vec<(String, String)>> {
+pub struct SavedChat {
+    pub id: String,
+    pub title: String,
+    pub modified: SystemTime,
+}
+pub type ProjectHistory = HashMap<PathBuf, Vec<SavedChat>>;
+
+// Scan the shared sessions directory once for the entire tree, without opening
+// a project or starting any of its integrations.
+pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
+    let mut found: ProjectHistory = roots
+        .iter()
+        .map(|root| (root.clone(), Vec::new()))
+        .collect();
     let Some(dir) = dirs::sessions_dir() else {
-        return Ok(vec![]);
+        return Ok(found);
     };
-    if !dir.is_dir() {
-        return Ok(vec![]);
+    if roots.is_empty() || !dir.is_dir() {
+        return Ok(found);
     }
-    let root = session::canonical_root(root);
     let mut entries = tokio::fs::read_dir(&dir).await?;
-    let mut found = vec![];
+
     'entries: while let Some(entry) = entries.next_entry().await? {
         let path = entry.path();
         if path.extension().is_none_or(|x| x != "jsonl") {
@@ -29,27 +41,44 @@ pub async fn saved(root: &Path) -> anyhow::Result<Vec<(String, String)>> {
             continue;
         };
         let mut lines = BufReader::new(file).lines();
-        let mut matches_root = false;
+        let mut project = None;
         while let Ok(Some(line)) = lines.next_line().await {
             if line.trim().is_empty() {
                 continue;
             }
             match serde_json::from_str::<Record>(&line) {
-                Ok(Record::SessionMeta(m)) if m.working_dir.as_ref() == Some(&root) => {
-                    matches_root = true
+                Ok(Record::SessionMeta(m)) => {
+                    project = m
+                        .working_dir
+                        .map(PathBuf::from)
+                        .filter(|root| found.contains_key(root));
+                    if project.is_none() {
+                        continue 'entries;
+                    }
                 }
-                Ok(Record::Message { message, .. })
-                    if matches_root && message.role == Role::User =>
-                {
-                    found.push((id.to_owned(), message.text().chars().take(64).collect()));
+                Ok(Record::Message { message, .. }) if message.role == Role::User => {
+                    if let Some(chats) = project.as_ref().and_then(|root| found.get_mut(root)) {
+                        let modified = entry
+                            .metadata()
+                            .await
+                            .and_then(|m| m.modified())
+                            .unwrap_or(SystemTime::UNIX_EPOCH);
+                        chats.push(SavedChat {
+                            id: id.to_owned(),
+                            title: message.text().chars().take(64).collect(),
+                            modified,
+                        });
+                    }
                     break;
                 }
-                _ if !matches_root => continue 'entries,
+                _ if project.is_none() => continue 'entries,
                 _ => {}
             }
         }
     }
-    found.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    for entries in found.values_mut() {
+        entries.sort_unstable_by_key(|c| std::cmp::Reverse(c.modified))
+    }
     Ok(found)
 }
 
@@ -95,7 +124,6 @@ async fn session_roots() -> Vec<std::path::PathBuf> {
     paths.into_iter().take(6).map(|(_, root)| root).collect()
 }
 
-use std::path::PathBuf;
 fn index_path() -> std::io::Result<PathBuf> {
     dirs::config_home()
         .map(|p| p.join("desktop-projects.json"))

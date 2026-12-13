@@ -57,7 +57,8 @@ impl FileChange {
 
 #[derive(Default)]
 pub struct History {
-    pub rows: Vec<Row>,
+    // Cloning the list to append the pending input must not copy tool bodies.
+    pub rows: Vec<Arc<Row>>,
     pub files: Arc<Vec<FileChange>>,
 }
 impl History {
@@ -71,14 +72,16 @@ impl History {
             }
             for block in &msg.content {
                 match block {
-                    ContentBlock::Text { text } if !text.is_empty() => result.rows.push(Row::new(
-                        if msg.role == Role::User {
-                            RowKind::User
-                        } else {
-                            RowKind::Assistant
-                        },
-                        text,
-                    )),
+                    ContentBlock::Text { text } if !text.is_empty() => {
+                        result.rows.push(Arc::new(Row::new(
+                            if msg.role == Role::User {
+                                RowKind::User
+                            } else {
+                                RowKind::Assistant
+                            },
+                            text,
+                        )))
+                    }
                     ContentBlock::ToolUse(call) => {
                         let view = present_tool(call.name(), call.input());
                         calls.insert(call.id(), (call, view));
@@ -121,7 +124,7 @@ impl History {
                                 files[index].append(&diff);
                             }
                         }
-                        result.rows.push(row);
+                        result.rows.push(Arc::new(row));
                     }
                     _ => {}
                 }

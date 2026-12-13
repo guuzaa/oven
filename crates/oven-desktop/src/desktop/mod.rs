@@ -20,13 +20,14 @@ pub struct Desktop {
     focus: FocusHandle,
     chats: Vec<Chat>,
     active: Option<usize>,
-    saved: Vec<(PathBuf, Vec<(String, String)>)>,
+    saved: runtime::ProjectHistory,
     loading: bool,
     error: Option<Caption>,
     tools: Vec<(&'static str, bool)>,
     recent: Vec<PathBuf>,
     last_chat: std::collections::HashMap<PathBuf, usize>,
-    project_menu: bool,
+    expanded: std::collections::HashSet<PathBuf>,
+    filtering: bool,
     preferences: preferences::Preferences,
     search: Entity<Field>,
     lang: Locale,
@@ -51,7 +52,8 @@ impl Desktop {
             search,
             lang: *cx.global::<Locale>(),
             recent: vec![],
-            project_menu: false,
+            expanded: Default::default(),
+            filtering: false,
             last_chat: Default::default(),
             preferences: preferences::Preferences::new(cx),
             sidebar_open: true,
@@ -60,12 +62,31 @@ impl Desktop {
             focus,
             chats: vec![],
             active: None,
-            saved: vec![],
+            saved: Default::default(),
             loading: false,
             error: None,
             tools: runtime::tools(),
             refocus: false,
         };
+        // Relative timestamps should advance even when all chats are idle.
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if view
+                    .update(cx, |s, cx| {
+                        if s.sidebar_open && (!s.expanded.is_empty() || s.filtering) {
+                            cx.notify()
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let task = desktop.workers.rt.spawn(runtime::recent());
         cx.spawn(async move |view, cx| {
             if let Ok(recent) = task.await {
@@ -75,7 +96,7 @@ impl Desktop {
                             s.recent.push(root)
                         }
                     }
-                    s.recent.truncate(12);
+                    s.load_history(s.recent.clone(), cx);
                     cx.notify()
                 });
             }
@@ -121,15 +142,17 @@ impl Desktop {
             self.chats[previous].mode_cursor = None
         }
         self.preferences.open = false;
-        self.project_menu = false;
         let root = self.chats[i].root.clone();
         self.last_chat.insert(root.clone(), i);
-        if self.recent.first() != Some(&root) || self.active.is_none() {
-            self.recent.retain(|p| p != &root);
+        self.expanded.insert(root.clone());
+        if !self.recent.contains(&root) {
             self.recent.insert(0, root.clone());
-            self.recent.truncate(12);
+            self.load_history(vec![root.clone()], cx);
+        }
+        if self.active.is_none_or(|j| self.chats[j].root != root) {
             self.persist(runtime::Preference::Project(root), Key::RecentFailed, cx);
         }
+        self.clear_search(cx);
         self.active = Some(i);
         self.refocus = true;
         self.error = None;
@@ -146,8 +169,6 @@ impl Desktop {
         }
     }
     fn switch_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.project_menu = false;
-        self.search.update(cx, |f, cx| f.set(String::new(), cx));
         let root = root.canonicalize().unwrap_or(root);
         if let Some(&i) = self.last_chat.get(&root) {
             self.activate(i, cx)
@@ -156,7 +177,6 @@ impl Desktop {
         }
     }
     fn choose(&mut self, cx: &mut Context<Self>) {
-        self.project_menu = false;
         cx.notify();
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -200,23 +220,6 @@ impl Desktop {
         cx.notify();
         let workers = &self.workers;
         let rx = workers.open(root.clone(), id.clone());
-        let dir = root.clone();
-        let dir_copy = dir.clone();
-        let saved = workers.rt.spawn(async move { runtime::saved(&dir).await });
-        cx.spawn(async move |view, cx| {
-            let result = saved.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = view.update(cx, |s, cx| {
-                match result {
-                    Ok(entries) => {
-                        s.saved.retain(|(path, _)| path != &dir_copy);
-                        s.saved.push((dir_copy, entries));
-                    }
-                    Err(e) => s.error = Some(e.to_string().into()),
-                }
-                cx.notify()
-            });
-        })
-        .detach();
         cx.spawn(async move |view, cx| {
             let result = rx.await.map_err(anyhow::Error::from).and_then(|r| r);
 
@@ -256,6 +259,13 @@ impl Desktop {
                     provider.update(cx, |s, cx| s.set(name.clone(), cx))
                 }
                 s.chats.push(Chat {
+                    modified: s
+                        .saved
+                        .get(&root)
+                        .and_then(|entries| {
+                            entries.iter().find(|item| Some(&item.id) == id.as_ref())
+                        })
+                        .map(|item| item.modified),
                     root,
                     tx: conn.send,
                     files: FileList::new(&frame.history.files),
@@ -271,12 +281,13 @@ impl Desktop {
                     selected: None,
                     mode_cursor: None,
                     replied: None,
+                    question: ScrollHandle::new(),
                     options: ScrollHandle::new(),
+                    configuring: false,
                     reading: Reading::default(),
                     changes: Reading::default(),
                     last: String::new(),
                 });
-                s.search.update(cx, |f, cx| f.set(String::new(), cx));
                 s.activate(i, cx);
                 Some((i, conn.frames))
             }) else {
@@ -293,7 +304,7 @@ impl Desktop {
                         chat.update(frame, cx);
                         if s.active == Some(i)
                             && !s.preferences.open
-                            && !s.project_menu
+                            && !s.filtering
                             && (old != chat.panel
                                 || pending != chat.frame.pending.as_ref().map(|p| p.id))
                         {
@@ -318,10 +329,34 @@ impl Desktop {
     }
 }
 impl Desktop {
-    pub fn ready(&self) -> bool {
-        !self.loading && self.error.is_none()
-    }
-    pub fn count(&self) -> usize {
-        self.chats.len()
+    // Exercise a full GUI -> worker -> snapshot round trip without a model request.
+    pub fn check_window(
+        &mut self,
+        requested: &mut Option<oven_app::AgentMode>,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        if self.loading {
+            return None;
+        }
+        if self.error.is_some() || self.chats.len() != 1 {
+            return Some(false);
+        }
+        let chat = &mut self.chats[0];
+        if chat.frame.error.is_some() {
+            return Some(false);
+        }
+        if let Some(mode) = *requested {
+            return (chat.frame.levels.mode == mode).then_some(true);
+        }
+        let next = if chat.frame.levels.mode == oven_app::AgentMode::Plan {
+            oven_app::AgentMode::Agent
+        } else {
+            oven_app::AgentMode::Plan
+        };
+        chat.panel = Panel::Chat;
+        chat.select_mode(next);
+        *requested = Some(next);
+        cx.notify();
+        None
     }
 }

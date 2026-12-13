@@ -120,6 +120,7 @@ impl Desktop {
     fn request(&self, c: &Chat, p: &crate::model::Prompt, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut choices = column()
+            .flex_shrink_0()
             .id("options")
             .track_scroll(&c.options)
             .max_h(px(112.))
@@ -181,11 +182,13 @@ impl Desktop {
             .child(
                 div()
                     .id("question")
+                    .track_scroll(&c.question)
                     .max_h(px(86.))
                     .overflow_y_scroll()
                     .px_2()
                     .child(p.text.render(self.lang)),
             )
+            .child(div().h(px(1.)).mx_2().my_1().bg(rgb(t.line)))
             .child(choices)
             .when(p.free, |b| b.child(t.muted(self.t(Key::FreeAnswer)).px_2()))
     }
@@ -195,7 +198,7 @@ impl Desktop {
         let phase = &c.frame.levels.phase;
         let pending = c.frame.pending.as_ref();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
-        if c.list.is_scrolled_to_end() == Some(false) && c.list.item_count() > 0 {
+        if !c.list.is_following_tail() && c.list.item_count() > 0 {
             footer = footer.child(
                 bar().justify_center().child(
                     self.action("latest", self.t(Key::Latest), false, cx, |c, _| {

@@ -36,7 +36,23 @@ impl Desktop {
             .child(
                 bar()
                     .mt_2()
-                    .child(self.action("save", self.t(Key::Save), true, cx, Chat::send))
+                    .when(c.configuring, |b| b.child(t.muted(self.t(Key::Connecting))))
+                    .when(!c.frame.levels.phase.is_idle(), |b| {
+                        b.child(t.muted(self.t(Key::WaitForTurn)))
+                    })
+                    .when(!c.configuring && c.frame.levels.phase.is_idle(), |b| {
+                        b.child(self.action(
+                            "save",
+                            self.t(if c.frame.error.is_some() {
+                                Key::Retry
+                            } else {
+                                Key::Save
+                            }),
+                            true,
+                            cx,
+                            Chat::send,
+                        ))
+                    })
                     .child(self.panel_button("model-list", self.t(Key::Models), Panel::Models, cx)),
             );
         column().flex_1().child(

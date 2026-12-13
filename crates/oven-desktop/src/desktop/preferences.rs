@@ -21,7 +21,7 @@ impl Preferences {
 }
 impl Desktop {
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
-        self.project_menu = false;
+        self.clear_search(cx);
         if self.preferences.open {
             return;
         }

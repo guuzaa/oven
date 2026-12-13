@@ -8,7 +8,7 @@ mod ui;
 use desktop::Desktop;
 use gpui::{prelude::*, *};
 use runtime::Workers;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
 fn main() -> anyhow::Result<()> {
     // Finder doesn't inherit the terminal's PATH. Set it before starting threads.
@@ -40,6 +40,13 @@ fn main() -> anyhow::Result<()> {
         .filter(|p| p.is_dir())
         .map(std::path::absolute)
         .transpose()?;
+    anyhow::ensure!(
+        !window_check || project.is_some(),
+        "--window-check requires a project directory"
+    );
+    let checked = Rc::new(Cell::new(false));
+    let passed = checked.clone();
+    let quit_status = checked.clone();
     let lang = runtime::preferences::load();
     let workers = Arc::new(Workers::new(rt));
     let owner = workers.clone();
@@ -50,6 +57,14 @@ fn main() -> anyhow::Result<()> {
             let shutdown = owner.clone();
             cx.on_app_quit(move |_| {
                 shutdown.shutdown();
+                // AppKit may terminate directly, without returning from Application::run.
+                if window_check {
+                    if !quit_status.get() {
+                        eprintln!("Window check failed before the mode update");
+                        std::process::exit(1);
+                    }
+                    println!("Oven window ready, project and mode update verified");
+                }
                 async {}
             })
             .detach();
@@ -66,12 +81,23 @@ fn main() -> anyhow::Result<()> {
                         let desktop = Desktop::new(owner, project, w, cx);
                         if window_check {
                             cx.spawn(async move |view, cx| {
-                                cx.background_executor().timer(Duration::from_secs(3)).await;
-                                let _ = view.update(cx, |s, cx| {
-                                    assert!(s.ready(), "window failed to load");
-                                    println!("Oven window ready, {} sessions", s.count());
-                                    cx.quit()
-                                });
+                                let mut requested = None;
+                                for _ in 0..100 {
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(100))
+                                        .await;
+                                    let result =
+                                        view.update(cx, |s, cx| s.check_window(&mut requested, cx));
+                                    match result {
+                                        Ok(Some(success)) => {
+                                            passed.set(success);
+                                            break;
+                                        }
+                                        Ok(None) => continue,
+                                        Err(_) => break,
+                                    }
+                                }
+                                let _ = view.update(cx, |_, cx| cx.quit());
                             })
                             .detach();
                         }
@@ -83,5 +109,11 @@ fn main() -> anyhow::Result<()> {
             cx.activate(true);
         });
     workers.shutdown();
+    if window_check {
+        anyhow::ensure!(
+            checked.get(),
+            "window failed to open project or receive a mode update"
+        );
+    }
     Ok(())
 }

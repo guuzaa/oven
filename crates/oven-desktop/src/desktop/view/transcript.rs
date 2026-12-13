@@ -1,67 +1,8 @@
+use super::markdown::{Styles, markdown};
 use super::{Icon, Key, Row, RowKind, Style, Theme, bar, column};
 use crate::model::FileChange;
 use gpui::{prelude::*, *};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use std::{collections::HashSet, ops::Range};
-
-type Styles = Vec<(Range<usize>, HighlightStyle)>;
-fn markdown(source: &str, t: Theme) -> (String, Styles) {
-    let mut text = String::new();
-    let mut styles = vec![];
-    let mut bold = 0;
-    let mut italic = false;
-    let mut code = false;
-    for event in Parser::new(source) {
-        match event {
-            Event::Start(Tag::Strong | Tag::Heading { .. }) => bold += 1,
-            Event::End(TagEnd::Strong) => bold -= 1,
-            Event::End(TagEnd::Heading(_)) => {
-                bold -= 1;
-                text.push('\n')
-            }
-            Event::Start(Tag::Emphasis) => italic = true,
-            Event::End(TagEnd::Emphasis) => italic = false,
-            Event::Start(Tag::CodeBlock(_)) => code = true,
-            Event::End(TagEnd::CodeBlock) => code = false,
-            Event::Start(Tag::Item) => text.push_str("•  "),
-            Event::End(TagEnd::Paragraph | TagEnd::Item) | Event::HardBreak | Event::SoftBreak => {
-                text.push('\n')
-            }
-            Event::End(TagEnd::Link) => {}
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                text.push_str(&dest_url);
-                text.push(' ')
-            }
-            Event::Rule => text.push_str("────────\n"),
-            e @ (Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_)) => {
-                let inline = matches!(e, Event::Code(_));
-                let (Event::Text(value)
-                | Event::Code(value)
-                | Event::Html(value)
-                | Event::InlineHtml(value)) = e
-                else {
-                    unreachable!()
-                };
-                let start = text.len();
-                text.push_str(&value);
-                if bold > 0 || italic || code || inline {
-                    styles.push((
-                        start..text.len(),
-                        HighlightStyle {
-                            font_weight: (bold > 0).then_some(FontWeight::BOLD),
-                            font_style: italic.then_some(FontStyle::Italic),
-                            background_color: (code || inline).then(|| rgb(t.faint).into()),
-                            color: (code || inline).then(|| rgb(t.accent).into()),
-                            ..Default::default()
-                        },
-                    ));
-                }
-            }
-            _ => {}
-        }
-    }
-    (text, styles)
-}
+use std::collections::HashSet;
 
 fn diff(source: &str, t: Theme) -> Styles {
     let mut start = 0;
@@ -139,12 +80,20 @@ impl FileList {
         if let Some(j) = part {
             let body = file.chunks[j].clone();
             let highlights = diff(&body, t);
-            return reading.text(index, body, highlights, (t, true), div().px_6(), view);
+            return reading.text(
+                (index, 0),
+                body,
+                highlights,
+                (t, true),
+                div().w_full().px_6(),
+                view,
+            );
         }
         let path = file.path.clone();
         let open = self.expanded.contains(&path);
         let copy = files.clone();
         div()
+            .w_full()
             .px_6()
             .py_2()
             .flex()
@@ -194,7 +143,7 @@ impl FileList {
 #[derive(Default)]
 pub struct Reading {
     expanded: HashSet<usize>,
-    selection: Option<(usize, usize, usize, String)>,
+    selection: Option<((usize, usize), usize, usize, String)>,
 }
 impl Reading {
     pub fn copy(&self, cx: &mut App) {
@@ -241,7 +190,14 @@ impl Reading {
                     .py_3()
                     .gap_1()
                     .child(copy)
-                    .child(self.text(index, row.body.clone(), vec![], (t, false), bubble, view))
+                    .child(self.text(
+                        (index, 0),
+                        row.body.clone(),
+                        vec![],
+                        (t, false),
+                        bubble,
+                        view,
+                    ))
                     .into_any_element()
             }
             RowKind::Assistant | RowKind::Stopped => {
@@ -254,9 +210,44 @@ impl Reading {
                     })
                     .child(div().flex_1())
                     .child(copy);
-                let block = column().w_full().px_6().py_2().gap_1().child(header);
-                let (body, styles) = markdown(&row.body, t);
-                self.text(index, body, styles, (t, false), block, view)
+                let mut message = column()
+                    .id(("message", index))
+                    .w_full()
+                    .px_6()
+                    .py_2()
+                    .gap_1()
+                    .child(header);
+                for (part, block) in markdown(&row.body, t).into_iter().enumerate() {
+                    let code = block.language.is_some();
+                    let mut container = column().w_full();
+                    if let Some(language) = block.language {
+                        let source = block.text.clone();
+                        container = container.bg(rgb(t.faint)).rounded_lg().my_1().child(
+                            bar()
+                                .pl_3()
+                                .pr_1()
+                                .child(t.muted(language).flex_1().truncate())
+                                .child(
+                                    t.button(("copy-code", part), lang.get(Key::Copy), false)
+                                        .child(Icon::Copy.draw(14.))
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                source.clone(),
+                                            ))
+                                        }),
+                                ),
+                        );
+                    }
+                    message = message.child(self.text(
+                        (index, part),
+                        block.text,
+                        block.styles,
+                        (t, code),
+                        container,
+                        view.clone(),
+                    ));
+                }
+                message.into_any_element()
             }
             RowKind::Tool(summary) => {
                 let expanded = self.expanded.contains(&index);
@@ -303,13 +294,13 @@ impl Reading {
                         })
                         .into_any_element();
                 }
-                self.text(index, row.body.clone(), vec![], (t, true), block, view)
+                self.text((index, 0), row.body.clone(), vec![], (t, true), block, view)
             }
         }
     }
     fn text(
         &self,
-        index: usize,
+        index: (usize, usize),
         body: String,
         mut styles: Styles,
         presentation: (Theme, bool),
@@ -415,10 +406,12 @@ mod tests {
     #[test]
     fn formatted_ranges_preserve_unicode() {
         let t = super::Theme::new(gpui::WindowAppearance::Light);
-        let (text, ranges) = markdown(
+        let blocks = markdown(
             "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
             t,
         );
+        let text = &blocks[0].text;
+        let ranges = &blocks[0].styles;
         assert!(text.contains("中文 和 code"));
         assert!(ranges.iter().any(|(r, _)| &text[r.clone()] == "中文"));
         let edits = "- 旧\n+ 新";

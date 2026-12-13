@@ -6,9 +6,10 @@ pub enum Icon {
     Oven,
     Folder,
     New,
-    Chat,
+    FolderOpen,
+    FolderAdd,
     Search,
-    History,
+    Filter,
     Language,
     Sidebar,
     Files,
@@ -31,11 +32,13 @@ impl Icon {
             Self::Oven => {
                 "M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM3 9h18M7 6h.2M10 6h.2M16 6h1M7 13h10v4H7Z"
             }
-            Self::Folder => "M3 7V5q0-1 2-1h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18",
+            Self::Folder => "M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z",
+            Self::FolderOpen => "M3 19V6q0-2 2-2h5l2 3h6q2 0 2 2M3 19l4-8h16l-4 8Z",
+            Self::FolderAdd => "M10 20H5q-2 0-2-2V6q0-2 2-2h5l2 3h7q2 0 2 2v3M17 14v8m-4-4h8",
             Self::New => "M12 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6M10 14l1-4 8-8 3 3-8 8Z",
-            Self::Chat => "M8 4h9q4 0 4 4v6q0 4-4 4H9l-5 3v-5q-1-1-1-3V8q0-4 5-4Z",
+
             Self::Search => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
-            Self::History => "M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l4 2",
+            Self::Filter => "M3 6h18M7 12h10M10 18h4",
             Self::Language => {
                 "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
             }

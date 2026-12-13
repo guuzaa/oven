@@ -444,15 +444,14 @@ impl Runtime {
         if let Some(name) = overlay.name.clone() {
             if let Some(saved) = self.shared.config().providers.get(&name).cloned() {
                 overlay.fill_missing(&saved);
-                let mut presets = ProviderConfig {
-                    name: Some(name),
-                    ..Default::default()
-                };
-                presets.apply_name_presets();
-                overlay.fill_missing(&presets);
-            } else {
-                overlay.apply_name_presets();
             }
+            // Explicit setup values take priority, even on first use of a vendor.
+            let mut presets = ProviderConfig {
+                name: Some(name),
+                ..Default::default()
+            };
+            presets.apply_name_presets();
+            overlay.fill_missing(&presets);
         } else if let Some(current) = self.shared.config().active_provider_config().cloned() {
             overlay.fill_missing(&current);
             overlay.name = current.name;

@@ -1,4 +1,5 @@
 mod conversation;
+mod markdown;
 mod preferences;
 mod settings;
 mod sidebar;
@@ -151,7 +152,7 @@ impl Desktop {
         if !std::mem::take(&mut self.refocus) {
             return;
         }
-        if self.project_menu || self.preferences.open {
+        if self.preferences.open {
             self.focus.focus(w, cx);
             return;
         }

@@ -7,25 +7,18 @@ impl Desktop {
         } else {
             k.modifiers.control
         };
-        if self.project_menu && k.key == "escape" {
-            self.project_menu = false;
-            self.refocus = true;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
         if self.search.read(cx).composing() {
             return;
         }
         if self.search.read(cx).focus.is_focused(w) && !cmd {
             if k.key == "enter" {
-                let first = self.active.and_then(|i| self.matches(i, cx).next());
-                if let Some((target, _)) = first {
-                    self.select_session(target, cx)
+                let first = self.groups(cx).into_iter().flat_map(|g| g.chats).next();
+                if let Some(item) = first {
+                    self.select_session(item.target, cx)
                 }
                 cx.stop_propagation()
             } else if k.key == "escape" {
-                self.search.update(cx, |f, cx| f.set(String::new(), cx));
+                self.clear_search(cx);
                 self.refocus = true;
                 cx.notify();
                 cx.stop_propagation()
@@ -62,11 +55,10 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.project_menu && !cmd {
+        if cmd && k.key == "f" {
+            self.show_search(w, cx);
+            cx.stop_propagation();
             return;
-        }
-        if cmd {
-            self.project_menu = false
         }
         if cmd && k.key == "o" {
             self.choose(cx);
@@ -90,11 +82,6 @@ impl Desktop {
         }
         if cmd {
             match k.key.as_str() {
-                "f" => {
-                    c.mode_cursor = None;
-                    self.sidebar_open = true;
-                    self.search.read(cx).focus.clone().focus(w, cx);
-                }
                 "n" => {
                     let root = c.root.clone();
                     self.open(root, None, cx)
@@ -144,6 +131,27 @@ impl Desktop {
             "enter" if !k.modifiers.shift => {
                 c.send(cx);
                 self.refocus = true
+            }
+            "pageup" | "pagedown" if matches!(c.panel, Panel::Chat | Panel::Files) => {
+                let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
+                if c.panel == Panel::Chat && c.frame.pending.is_some() {
+                    let handle = if k.modifiers.shift {
+                        &c.options
+                    } else {
+                        &c.question
+                    };
+                    let mut offset = handle.offset();
+                    offset.y = (offset.y - handle.bounds().size.height * direction)
+                        .clamp(-handle.max_offset().y, px(0.));
+                    handle.set_offset(offset);
+                } else {
+                    let list = if c.panel == Panel::Files {
+                        &c.files.state
+                    } else {
+                        &c.list
+                    };
+                    list.scroll_by(w.viewport_size().height * 0.55 * direction)
+                }
             }
             "up" | "down" if c.panel == Panel::Chat && c.frame.pending.is_some() => {
                 let n = c.frame.pending.as_ref().unwrap().options.len();

@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::sessions::{Target, project_name};
+use super::super::sessions::{Item, Target};
 impl Desktop {
     pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -49,7 +49,7 @@ impl Desktop {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
-            .w(px(252.))
+            .w(px(276.))
             .flex_shrink_0()
             .px(px(14.))
             .pb_3()
@@ -73,7 +73,7 @@ impl Desktop {
                                 .w(px(30.))
                                 .child(Icon::Sidebar.draw(17.))
                                 .on_click(cx.listener(|s, _, _, cx| {
-                                    s.project_menu = false;
+                                    s.clear_search(cx);
                                     s.sidebar_open = false;
                                     s.refocus = true;
                                     cx.notify()
@@ -81,84 +81,62 @@ impl Desktop {
                         )
                     }),
             );
-        if let Some(i) = self.active {
-            let path = self.chats[i].root.clone();
-            side = side
-                .child(
-                    column()
-                        .flex_shrink_0()
+        side = side
+            .child(
+                bar()
+                    .pl_2()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_color(rgb(t.muted))
+                            .flex_1()
+                            .text_size(px(13.))
+                            .child(self.t(Key::Projects)),
+                    )
+                    .child(
+                        t.control("filter-projects")
+                            .w(px(29.))
+                            .when(self.filtering, |b| b.bg(rgb(t.selected)))
+                            .child(Icon::Filter.draw(17.))
+                            .on_click(cx.listener(|s, _, w, cx| {
+                                if s.filtering {
+                                    s.clear_search(cx);
+                                    s.refocus = true;
+                                    cx.notify()
+                                } else {
+                                    s.show_search(w, cx)
+                                }
+                            })),
+                    )
+                    .child(
+                        t.control("add-project")
+                            .w(px(29.))
+                            .child(Icon::FolderAdd.draw(17.))
+                            .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+                    ),
+            )
+            .when(self.filtering, |b| {
+                b.child(
+                    bar()
+                        .h(px(34.))
+                        .px_2()
+                        .rounded_lg()
+                        .bg(rgb(t.hover))
+                        .child(Icon::Search.draw(15.))
+                        .child(div().flex_1().min_w_0().child(self.search.clone()))
                         .child(
-                            t.nav("folder", Icon::Folder, project_name(&path))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(
-                                    if self.project_menu {
-                                        Icon::Up
-                                    } else {
-                                        Icon::Down
-                                    }
-                                    .draw(13.),
-                                )
+                            t.control("close-filter")
+                                .w(px(20.))
+                                .child(Icon::Close.draw(14.))
                                 .on_click(cx.listener(|s, _, _, cx| {
-                                    s.project_menu = !s.project_menu;
-                                    if let Some(i) = s.active {
-                                        s.chats[i].mode_cursor = None
-                                    }
+                                    s.clear_search(cx);
                                     s.refocus = true;
                                     cx.notify()
                                 })),
-                        )
-                        .when(self.project_menu, |b| {
-                            b.on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                                s.project_menu = false;
-                                cx.notify()
-                            }))
-                            .child(
-                                self.project_list(cx)
-                                    .max_h(px(208.))
-                                    .bg(rgb(t.page))
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(rgb(t.line))
-                                    .p_1(),
-                            )
-                        }),
+                        ),
                 )
-                .child(
-                    t.nav("new", Icon::New, self.t(Key::New))
-                        .text_color(rgb(t.accent))
-                        .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
-                )
-                .child(
-                    bar()
-                        .px_2()
-                        .h(px(34.))
-                        .text_color(rgb(t.muted))
-                        .rounded(px(9.))
-                        .bg(rgb(t.hover))
-                        .child(Icon::Search.draw(16.))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_color(rgb(t.ink))
-                                .child(self.search.clone()),
-                        )
-                        .when(!self.search.read(cx).text.is_empty(), |b| {
-                            b.child(
-                                t.control("clear-search")
-                                    .w(px(20.))
-                                    .child(Icon::Close.draw(14.))
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.search.update(cx, |f, cx| f.set(String::new(), cx));
-                                        cx.notify()
-                                    })),
-                            )
-                        }),
-                )
-                .child(self.sessions(i, cx));
-        } else {
-            side = side.child(self.project_list(cx).flex_1())
-        }
+            })
+            .child(self.project_tree(cx));
         let mut tools = bar()
             .gap_2()
             .px_2()
@@ -181,12 +159,6 @@ impl Desktop {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(t.line))
-                .when(self.active.is_some(), |b| {
-                    b.child(
-                        t.nav("open", Icon::Folder, self.t(Key::Open))
-                            .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                    )
-                })
                 .child(
                     t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
                         .when(self.preferences.open, |b| b.bg(rgb(t.selected)))
@@ -201,93 +173,146 @@ impl Desktop {
         )
     }
 
-    fn project_list(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn project_tree(&self, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
-        let mut list = column().id("recent").overflow_y_scroll().gap_1();
-        if !self.recent.is_empty() {
-            list = list.child(t.muted(self.t(Key::Recent)).px_2().py_1());
-        }
-        for (j, path) in self.recent.iter().cloned().enumerate() {
-            let current = self.active.is_some_and(|i| self.chats[i].root == path);
-            list = list.child(
-                t.control(("recent", j))
-                    .justify_start()
-                    .h(px(46.))
-                    .px_2()
-                    .child(Icon::Folder.draw(15.))
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(div().truncate().child(project_name(&path)))
-                            .child(t.muted(path.display().to_string()).truncate()),
-                    )
-                    .when(current, |b| {
-                        b.bg(rgb(t.bubble)).child(Icon::Check.draw(14.))
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| s.switch_project(path.clone(), cx))),
-            );
-        }
-        if self.active.is_some() {
-            list = list.child(
-                t.nav("pick-folder", Icon::New, self.t(Key::Open))
-                    .text_color(rgb(t.accent))
-                    .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-            )
-        }
-        list
-    }
-    fn sessions(&self, i: usize, cx: &Context<Self>) -> Stateful<Div> {
-        let t = self.theme;
-
-        let mut rows = column()
-            .id("sessions")
+        let mut tree = column()
+            .id("project-tree")
             .flex_1()
             .overflow_y_scroll()
-            .gap(px(1.));
-        let mut any = false;
-        let mut history = false;
-        for (j, (target, title)) in self.matches(i, cx).enumerate() {
-            let Target::Live(j) = target else {
-                if !history {
-                    rows = rows.child(t.muted(self.t(Key::History)).mt_2().py_2().px_2());
-                    history = true;
-                }
-                rows = rows.child(t.nav(("saved", j), Icon::History, title).on_click(
-                    cx.listener(move |s, _, _, cx| s.select_session(target.clone(), cx)),
-                ));
-                continue;
-            };
-            let c = &self.chats[j];
-            if !any {
-                rows = rows.child(t.muted(self.t(Key::Chats)).px_2().py_2());
-                any = true
-            }
-            let status = if c.frame.pending.is_some() {
-                Some(Key::Waiting)
-            } else if c.frame.levels.phase.is_active() {
-                Some(Key::Running)
+            .gap(px(2.));
+        let groups = self.groups(cx);
+        if groups.is_empty() && self.filtering {
+            tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
+        }
+        for (i, group) in groups.into_iter().enumerate() {
+            let path = group.root.clone();
+            let toggle = path.clone();
+            let icon = if group.expanded {
+                Icon::FolderOpen
             } else {
-                None
+                Icon::Folder
             };
-            rows = rows.child(
-                t.nav(("chat", j), Icon::Chat, title)
-                    .when(i == j, |b| {
-                        b.bg(rgb(t.selected)).font_weight(FontWeight::MEDIUM)
-                    })
-                    .when_some(status, |b, k| {
-                        b.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(t.accent))
-                                .child(self.t(k)),
-                        )
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| s.activate(j, cx))),
+            let current = self.active.is_some_and(|j| self.chats[j].root == path);
+            let mut folder = column().id(("project", i)).flex_shrink_0().child(
+                bar()
+                    .group("folder")
+                    .gap_0()
+                    .h(px(34.))
+                    .rounded(px(8.))
+                    .hover(move |b| b.bg(rgb(t.hover)))
+                    .child(
+                        bar()
+                            .id("toggle")
+                            .flex_1()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .h_full()
+                            .px_2()
+                            .gap_2()
+                            .cursor_pointer()
+                            .text_size(px(14.))
+                            .when(current, |b| b.font_weight(FontWeight::MEDIUM))
+                            .child(icon.draw(17.).text_color(rgb(t.muted)))
+                            .child(div().flex_1().truncate().child(group.name))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                let searching = !s.search.read(cx).text.trim().is_empty();
+                                s.clear_search(cx);
+                                if searching || !s.expanded.remove(&toggle) {
+                                    s.expanded.insert(toggle.clone());
+                                    s.load_history(vec![toggle.clone()], cx);
+                                }
+                                s.refocus = true;
+                                cx.notify()
+                            })),
+                    )
+                    .child(
+                        t.control("new-chat")
+                            .w(px(28.))
+                            .h(px(28.))
+                            .when(!current, |b| {
+                                b.invisible().group_hover("folder", |b| b.visible())
+                            })
+                            .child(Icon::New.draw(15.))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)),
+                            ),
+                    ),
             );
+            if group.expanded {
+                if group.chats.is_empty() {
+                    let root = group.root;
+                    folder = folder.child(
+                        t.nav("empty-new", Icon::New, self.t(Key::New))
+                            .text_color(rgb(t.muted))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)),
+                            ),
+                    );
+                }
+                for (j, item) in group.chats.into_iter().enumerate() {
+                    folder = folder.child(self.session_row(j, item, cx))
+                }
+                folder = folder.pb_2()
+            }
+            tree = tree.child(folder);
         }
-        if !any && !history {
-            rows = rows.child(t.muted(self.t(Key::NoMatch)).p_2())
-        }
-        rows
+        tree
+    }
+
+    fn session_row(&self, index: usize, item: Item, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let (selected, status) = match &item.target {
+            Target::Live(i) => {
+                let chat = &self.chats[*i];
+                (
+                    self.active == Some(*i) && !self.preferences.open,
+                    if chat.frame.pending.is_some() {
+                        Some(Key::Waiting)
+                    } else if chat.frame.levels.phase.is_active() {
+                        Some(Key::Running)
+                    } else {
+                        None
+                    },
+                )
+            }
+            Target::Saved(..) => (false, None),
+        };
+        let caption = status.map(|key| self.t(key).to_owned()).or_else(|| {
+            item.modified
+                .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
+        });
+        let color = if status.is_some() || selected {
+            t.accent
+        } else {
+            t.muted
+        };
+        t.control(("session", index))
+            .justify_start()
+            .px_2()
+            .gap_2()
+            .when(selected, |b| b.bg(rgb(t.selected)))
+            .child(
+                div()
+                    .w(px(17.))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(rgb(color))
+                            .when(!selected && status.is_none(), |d| d.opacity(0.45)),
+                    ),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(item.title))
+            .when_some(caption, |b, text| {
+                b.child(
+                    t.muted(text)
+                        .flex_shrink_0()
+                        .when(status.is_some(), |b| b.text_color(rgb(t.accent))),
+                )
+            })
+            .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)))
     }
 }

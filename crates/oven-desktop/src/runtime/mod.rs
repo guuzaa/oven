@@ -5,7 +5,7 @@ pub mod settings;
 mod workers;
 use crate::{i18n::Key, model::*};
 use oven_app::*;
-pub use projects::{recent, saved, tools};
+pub use projects::{ProjectHistory, recent, saved, tools};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{broadcast::error::TryRecvError, mpsc, watch};
 pub use workers::{Preference, Workers};
@@ -65,7 +65,8 @@ pub async fn connect(
     let _ = ready.send(Ok(Connection { send, frames }));
     // The runtime persists completed steps. Keep any interrupted delta in
     // this window, outside the model context and the JSONL history.
-    let mut interrupted: Vec<(usize, String)> = vec![];
+    let mut interrupted: Vec<(usize, Arc<Row>)> = vec![];
+    let mut published = initial.history;
     let mut submitted = None;
     loop {
         tokio::select! {
@@ -107,7 +108,7 @@ pub async fn connect(
             && let Some(text) = submitted.take()
         {
             let mut rows = frame.history.rows.clone();
-            rows.push(Row::new(RowKind::User, text));
+            rows.push(Arc::new(Row::new(RowKind::User, text)));
             frame.history = Arc::new(History {
                 rows,
                 files: frame.history.files.clone(),
@@ -120,17 +121,29 @@ pub async fn connect(
             {
                 interrupted.clear()
             }
-            let mut history = History::read(&current);
-            if frame.cancelled && !frame.live.is_empty() {
-                interrupted.push((history.rows.len(), std::mem::take(&mut frame.live)));
-            }
-            frame.cancelled = false;
-            for (at, text) in interrupted.iter().rev() {
-                if *at <= history.rows.len() {
-                    history.rows.insert(*at, Row::new(RowKind::Stopped, text))
+            // A mode, notice, or model update should not reformat a long transcript.
+            let changed = frame.levels.phase.is_active()
+                || frame.cancelled
+                || published.len() != current.history.len()
+                || published
+                    .iter()
+                    .zip(&current.history)
+                    .any(|(a, b)| !Arc::ptr_eq(a, b));
+            if changed {
+                let mut history = History::read(&current);
+                published = current.history;
+                if frame.cancelled && !frame.live.is_empty() {
+                    let row = Row::new(RowKind::Stopped, std::mem::take(&mut frame.live));
+                    interrupted.push((history.rows.len(), Arc::new(row)));
                 }
+                frame.cancelled = false;
+                for (at, row) in interrupted.iter().rev() {
+                    if *at <= history.rows.len() {
+                        history.rows.insert(*at, row.clone())
+                    }
+                }
+                frame.history = Arc::new(history);
             }
-            frame.history = Arc::new(history);
             frame.live.clear();
             frame.progress = Key::Running.into();
         }

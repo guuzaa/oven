@@ -19,6 +19,7 @@ pub(super) enum Panel {
 
 pub(super) struct Chat {
     pub(super) root: PathBuf,
+    pub(super) modified: Option<std::time::SystemTime>,
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) draft: Entity<Field>,
@@ -29,7 +30,9 @@ pub(super) struct Chat {
     pub(super) model: Entity<Field>,
     pub(super) selected: Option<usize>,
     pub(super) replied: Option<oven_app::UserRequestId>,
+    pub(super) question: ScrollHandle,
     pub(super) options: ScrollHandle,
+    pub(super) configuring: bool,
     pub(super) list: ListState,
     pub(super) files: FileList,
     pub(super) reading: Reading,
@@ -74,17 +77,22 @@ impl Chat {
         }
         if frame.pending.as_ref().map(|p| p.id) != self.frame.pending.as_ref().map(|p| p.id) {
             self.selected = None;
+            self.question = ScrollHandle::new();
             self.options = ScrollHandle::new();
             self.answer.update(cx, |s, cx| s.set(String::new(), cx));
         }
-        if self.panel == Panel::Setup
-            && !frame.levels.provider.needs_setup()
-            && frame.error.is_none()
-            && (self.frame.levels.provider != frame.levels.provider
-                || frame.notice != self.frame.notice)
-        {
-            self.panel = Panel::Chat;
-            self.key.update(cx, |s, cx| s.set(String::new(), cx));
+        // Provider metadata can arrive before model discovery or authentication finishes.
+        if self.configuring && (frame.error.is_some() || frame.notice != self.frame.notice) {
+            self.configuring = false;
+            if frame.error.is_none() && !frame.levels.provider.needs_setup() {
+                if self.panel == Panel::Setup {
+                    self.panel = Panel::Chat;
+                }
+                self.key.update(cx, |s, cx| s.set(String::new(), cx));
+            }
+        }
+        if !Arc::ptr_eq(&self.frame.history, &frame.history) && !frame.history.rows.is_empty() {
+            self.modified = Some(std::time::SystemTime::now());
         }
         if !Arc::ptr_eq(&self.frame.history.files, &frame.history.files) {
             self.files.refresh(&frame.history.files);
@@ -105,6 +113,7 @@ impl Chat {
     }
     pub(super) fn command(&mut self, cmd: Command) {
         if self.tx.send(cmd).is_err() {
+            self.configuring = false;
             self.frame.error = Some(Key::Closed.into())
         }
     }
@@ -140,6 +149,9 @@ impl Chat {
     }
     pub(super) fn send(&mut self, cx: &mut App) {
         if self.panel == Panel::Setup {
+            if self.configuring || !self.frame.levels.phase.is_idle() {
+                return;
+            }
             let name = self.provider.read(cx).text.trim();
             let key = self.key.read(cx).text.trim();
             if name.is_empty()
@@ -159,6 +171,8 @@ impl Chat {
             if !endpoint.is_empty() {
                 args.push_str(&format!(" base_url={endpoint}"))
             }
+            self.frame.error = None;
+            self.configuring = true;
             self.slash("setup", args);
             return;
         }

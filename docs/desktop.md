@@ -15,9 +15,10 @@ cargo run --locked -p oven-desktop
 Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
 integrations. The sidebar reports the shell, Git and ripgrep found on PATH.
-If prompted, enter a provider name and API key in **Model settings** (模型设置). Saving updates
+If prompted, enter a provider name and API key in **Configure provider** (配置服务商). Saving updates
 the user config on disk. The optional Base URL changes the destination for
-provider requests. Use the model button below the draft to pick or type a
+provider requests. If setup fails, correct the form and choose **Retry**.
+Use the model button below the draft to pick or type a
 model ID.
 
 ## Desktop controls
@@ -38,23 +39,30 @@ and requests confirmation for command execution.
 | Save configuration in Settings | ⌘S | Ctrl+S |
 | New chat in the current project | ⌘N | Ctrl+N |
 | Show or hide the sidebar | ⌘B | Ctrl+B |
-| Find a chat by title | ⌘F | Ctrl+F |
+| Find a project or chat | ⌘F | Ctrl+F |
 | Send or open the first search result | Enter | Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
 
-Search includes open chats across projects and saved chats in the active
-project. Esc clears the search and returns focus to the current panel.
-Choose a recent folder on the welcome screen or click the project name
-above **New chat**. The menu shows up to 12 recent projects, including
-folders opened before sending a message. Desktop keeps its own list in
-`~/.oven/desktop-projects.json` and also looks up saved CLI projects.
-Switching back during the same app run restores that project's last active
-chat and draft. Select **Open project** to browse for another folder.
-The sidebar shows which chats are running or waiting for input.
+The **Projects** sidebar groups open and saved chats under their folders.
+Click a folder to expand or collapse it. Several folders can stay open at
+once. Click a chat to resume it, or hover over a folder and click the new
+chat icon. Running chats and pending questions show their status beside
+the title. Other chats show the time since their last activity.
+
+Use the filter icon to search projects and conversation titles, including
+collapsed folders. Esc clears the filter and restores the expanded folders.
+The folder-plus icon opens a directory picker. The desktop remembers up
+to 12 recent projects in `~/.oven/desktop-projects.json` and also looks up
+saved CLI projects. Switching between live chats retains their drafts.
 
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Click a tool summary for details. The copy button
-copies the original message. When Oven asks a question, click a response,
+copies the original message. Code blocks show the language when supplied
+and have their own copy button. Use Page Up and Page Down in the conversation
+or file list. During a pending request these keys scroll the question.
+Hold Shift to scroll the options independently.
+
+When Oven asks a question, click a response,
 use the arrow keys and Enter, or type a free answer. Approvals require
 an explicit choice. Esc leaves composition to the input method, closes
 an open panel or menu, then cancels the active turn when in the chat.
@@ -106,12 +114,15 @@ cargo run --release --locked -p oven-desktop -- --check
 cargo run --release --locked -p oven-desktop -- --window-check "/path/to/test project"
 ```
 
-The tests run a local model fixture on loopback with a temporary home,
-exercise a question and response, check streaming and cancellation, reject
-a second process opening the same session, and restore saved messages.
+The loopback model test starts with an empty home. It exercises a failed
+setup, a corrected provider URL, model selection, a question across two
+chats, streaming, writer exclusion, restore, cancellation and a follow-up.
+It also checks saved project metadata and parses the trace after shutdown.
+
 The headless check switches modes without a model request. The window check
-opens a real project and quits after three seconds. Use a clean project
-for the window check since startup loads configuration and creates a trace.
+requires a directory. It opens a real project, changes mode, waits for the
+worker update and exits. Use a clean directory since startup loads project
+configuration, records it in recent projects and creates a trace.
 
 On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
@@ -130,7 +141,16 @@ cargo build --release --locked -p oven-desktop
 When setting `CARGO_TARGET_DIR`, pass the absolute release directory as
 `/DBuildDir=...` to ISCC. For signed packaging sign the executable first,
 then define `Signed` and supply the Inno Setup sign tool named `oven`.
-CI builds development artifacts only. Distribution signing, notarization,
+The desktop workflow builds separate development artifacts on macOS and
+Windows. Its [package check](../scripts/desktop-smoke/package_check.py)
+opens a temporary project whose name includes Chinese characters and a
+space, checks that invalid TOML fails, and validates recent projects and
+traces after exit. On macOS it extracts the archive and verifies its signature.
+On hosted Windows runners it installs the package twice, checks each launch
+and runs the uninstaller. For a local macOS check after packaging, run
+`python3 scripts/desktop-smoke/package_check.py target/release`.
+
+Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input
 method checks remain release gates.
 
@@ -186,10 +206,8 @@ rendering and input need separate checks on both systems.
 
 - Launch from Finder or Explorer, pick an explicit project root and verify
   shell and provider discovery without the launching terminal's environment.
-- Implement [GPUI views](https://gpui.rs/docs/concepts/overview/) for the
-  composer and virtualized transcript. Test Chinese IME composition, paste,
-  selection, Markdown, long diffs and scrolling while streaming. Keyboard
-  handling and prompt layout currently live in oven-tui.
+- Test Chinese IME composition, paste, selection, Markdown, long diffs and
+  scrolling while streaming in the desktop composer and transcript.
 - Test long questions and options, approvals, Esc during generation, closing
   a window mid-turn, reopening a pending prompt and resuming saved history.
   Check that a concurrent open reports a busy session and works after exit.

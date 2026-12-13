@@ -45,10 +45,10 @@ catalog! {
     Choose:"选择一个项目","Choose a project";
     ChooseHint:"选择你信任的文件夹，Oven 将在其中读取文件、执行命令和保存变更。","Choose a trusted folder. Oven can read files, run commands and save changes there.";
     New:"新建对话","New chat";
-    Chats:"当前对话","Open chats";
-    History:"历史记录","History";
-    Search:"搜索对话","Search chats";
-    NoMatch:"没有匹配的对话","No matching chats";
+    Projects:"项目","Projects";
+
+    Search:"搜索项目或对话","Search projects and chats";
+    NoMatch:"未找到匹配的项目或对话","No matching projects or chats";
     Opening:"正在打开项目…","Opening project…";
     NoDirectory:"项目目录不可用","Project folder is unavailable";
     NoStore:"未找到会话存储目录","Session storage is unavailable";
@@ -63,6 +63,8 @@ catalog! {
     Endpoint:"服务地址（可选）","Base URL (optional)";
     InvalidProvider:"请填写服务商和 API Key，字段内不能包含空格","Enter a provider and API key without spaces.";
     InvalidUrl:"服务地址中不能包含空格","The service URL cannot contain spaces.";
+    Connecting:"正在连接模型服务…","Connecting to provider…";
+    WaitForTurn:"本轮结束后可保存","Save when the turn finishes";
     Save:"保存配置","Save settings";
     Settings:"模型设置","Model settings";
     Models:"选择模型","Select a model";
@@ -100,7 +102,7 @@ catalog! {
     Stopped:"已停止","Stopped";
     Tool:"工具结果","Tool result";
     Waiting:"等待回答","Needs input";
-    Recent:"最近项目","Recent projects";
+
     Retry:"重试","Retry";
     ProviderName:"服务商","Provider";
     ActiveModel:"当前模型","Current model";
@@ -135,6 +137,23 @@ impl Locale {
             Self::Zh => Self::En,
             Self::En => Self::Zh,
         }
+    }
+    pub fn age(self, seconds: u64) -> String {
+        let (n, zh, en) = match seconds {
+            0..60 => {
+                return match self {
+                    Self::Zh => "刚刚",
+                    Self::En => "now",
+                }
+                .into();
+            }
+            60..3600 => (seconds / 60, "分钟", "m"),
+            3600..86400 => (seconds / 3600, "小时", "h"),
+            86400..2592000 => (seconds / 86400, "天", "d"),
+            2592000..31536000 => (seconds / 2592000, "个月", "mo"),
+            _ => (seconds / 31536000, "年", "y"),
+        };
+        format!("{n}{}", if self == Self::Zh { zh } else { en })
     }
     pub fn edits(self, n: usize) -> String {
         match self {
@@ -188,6 +207,13 @@ impl Caption {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_sidebar_times() {
+        assert_eq!(Locale::Zh.age(59), "刚刚");
+        assert_eq!(Locale::En.age(60), "1m");
+        assert_eq!(Locale::En.age(30 * 86400), "1mo");
+        assert_eq!(Locale::Zh.age(30 * 86400), "1个月");
+    }
     #[test]
     fn regional_tags_and_dynamic_labels() {
         assert_eq!(Locale::parse("zh_Hans_CN.UTF-8"), Some(Locale::Zh));

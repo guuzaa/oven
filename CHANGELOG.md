@@ -1,6 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.8] - Unreleased
+
+### Desktop preview
+- Expand multiple project folders in the sidebar, filter saved and live chats across projects and start a chat from any folder.
+- Code blocks show their language and copy independently. Page Up and Page Down scroll messages or a pending question. Hold Shift to page through response options.
+- The package smoke test checks native window startup, worker updates, invalid projects and trace persistence. Windows CI also exercises installation, reinstallation and removal.
 
 ### Added
 - Switch recent desktop projects from the sidebar without losing drafts. Open Settings to change the language, select a model, configure providers or edit shared request and turn limits.
@@ -14,6 +19,7 @@
 - Raised the workspace minimum Rust version to 1.100.1. The desktop client now shares the root lockfile. Run it with `cargo run -p oven-desktop`.
 
 ### Fixed
+- Provider setup keeps an explicitly supplied base URL when configuring a known vendor for the first time.
 - Tool calls without raw JSON now serialize nested arguments in consistent key order across the CLI and desktop. Valid raw arguments are still replayed byte for byte.
 
 ## [0.1.7] - 2026-12-13

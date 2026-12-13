@@ -29,6 +29,9 @@ fn conversation() {
     let home = tempdir::TempDir::new("oven-desktop").unwrap();
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "runtime::tests::conversation", "--nocapture"])
+        .env_remove("OVEN_API_KEY")
+        .env_remove("OVEN_MODEL")
+        .env_remove("OVEN_BASE_URL")
         .env("OVEN_TEST_CHILD", "1")
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
@@ -97,23 +100,43 @@ async fn run() {
     std::thread::spawn(move || serve(listener));
     let root = std::env::current_dir().unwrap().join("示例 项目");
     std::fs::create_dir(&root).unwrap();
-    std::fs::write(
-        root.join(".oven.toml"),
-        format!(
-            r#"active = "fixture"
-[providers.fixture]
-model = "local"
-protocol = "completions"
-base_url = "http://{url}/v1"
-api_key = "dummy"
-"#
-        ),
-    )
-    .unwrap();
     let (quit, rx) = watch::channel(false);
     let (tx, ready) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(connect(root.clone(), None, rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
+    // Start from an empty home and exercise the same commands as the form.
+    assert!(conn.frames.borrow().levels.provider.needs_setup());
+    let slash = |name: &str, args: String| Command::Submit {
+        input: Input::Slash {
+            name: name.into(),
+            args,
+        },
+    };
+    conn.send
+        .send(slash("setup", "name=fixture api_key=dummy".into()))
+        .unwrap();
+    conn.frames.wait_for(|f| f.error.is_some()).await.unwrap();
+    assert!(conn.frames.borrow().levels.provider.needs_setup());
+    conn.send
+        .send(slash(
+            "setup",
+            format!("name=fixture api_key=dummy base_url=http://{url}/v1"),
+        ))
+        .unwrap();
+    conn.frames
+        .wait_for(|f| !f.levels.provider.needs_setup())
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().error, None);
+    conn.send
+        .send(slash("model", "fixture/local".into()))
+        .unwrap();
+    conn.frames
+        .wait_for(|f| f.error.is_some() || f.levels.model == "fixture/local")
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().error, None);
+    assert!(saved(std::slice::from_ref(&root)).await.unwrap()[&root].is_empty());
     conn.send
         .send(Command::Submit {
             input: Input::Chat("开始".into()),
@@ -183,6 +206,17 @@ api_key = "dummy"
         }
     }
     assert!(streamed && answered);
+    let before = conn.frames.borrow().history.clone();
+    conn.send
+        .send(Command::SetMode {
+            mode: AgentMode::Plan,
+        })
+        .unwrap();
+    conn.frames
+        .wait_for(|f| f.levels.mode == AgentMode::Plan)
+        .await
+        .unwrap();
+    assert!(Arc::ptr_eq(&before, &conn.frames.borrow().history));
     let id = conn.frames.borrow().levels.session.id.clone().unwrap();
     let probe = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "runtime::tests::conversation"])
@@ -192,7 +226,11 @@ api_key = "dummy"
     assert!(probe.success());
     quit.send(true).unwrap();
     task.await.unwrap();
-    let entries = saved(&root).await.unwrap();
+    let other_root = root.parent().unwrap().join("另一项目");
+    let mut groups = saved(&[root.clone(), other_root.clone()]).await.unwrap();
+    assert!(groups[&other_root].is_empty());
+    let entries = groups.remove(&root).unwrap();
+    assert_eq!(entries[0].title, "开始");
     assert_eq!(recent().await, vec![root.canonicalize().unwrap()]);
     // Opening a folder before the first prompt must also make it switchable.
     let other = root.parent().unwrap().join("项目 B");
@@ -226,7 +264,7 @@ api_key = "dummy"
     assert_eq!(entries.len(), 1);
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root, Some(entries[0].0.clone()), rx, tx));
+    let task = tokio::spawn(connect(root, Some(entries[0].id.clone()), rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
     assert_eq!(
         conn.frames.borrow().history.rows.last().unwrap().body,
@@ -259,6 +297,27 @@ api_key = "dummy"
             break;
         }
     }
+    conn.send
+        .send(Command::Submit {
+            input: Input::Chat("继续对话".into()),
+        })
+        .unwrap();
+    conn.frames
+        .wait_for(|f| {
+            f.levels.phase.is_idle() && f.history.rows.iter().any(|r| r.body == "继续对话")
+        })
+        .await
+        .unwrap();
+    let resumed = conn.frames.borrow().history.clone();
+    assert_eq!(resumed.rows.last().unwrap().body, "已收到");
+    assert_eq!(
+        resumed
+            .rows
+            .iter()
+            .filter(|r| r.kind == RowKind::Stopped)
+            .count(),
+        1
+    );
     quit.send(true).unwrap();
     task.await.unwrap();
 }
