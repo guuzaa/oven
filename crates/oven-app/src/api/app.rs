@@ -181,12 +181,7 @@ impl App {
     /// the bus published, so a stream of text deltas and a tool result cost
     /// one reference count rather than a copy each.
     pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Arc<AppEvent>> {
-        let (tx, rx) = mpsc::unbounded_channel();
-        self.subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(tx);
-        rx
+        self.subscribers.subscribe()
     }
 
     pub fn slash_commands(&self) -> Vec<(String, String)> {

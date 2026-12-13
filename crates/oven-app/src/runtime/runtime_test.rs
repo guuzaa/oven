@@ -47,7 +47,7 @@ fn agent_from(provider: Box<dyn Provider>) -> AppAgents {
 /// these tests drive the runtime, not delegation.
 fn agents_from(agent: Agent) -> AppAgents {
     let events = EventBus::new();
-    let (wake, wake_rx) = mpsc::unbounded_channel();
+    let (wake, wake_rx) = mpsc::channel(1);
     // One queue, the way the builder wires it: a finished subagent reaches
     // the turn that is running through here, so the two must not each have
     // their own.
@@ -59,10 +59,9 @@ fn agents_from(agent: Agent) -> AppAgents {
         max_concurrent: 1,
         max_iters: 1,
         events: events.clone(),
-        wake: wake.clone(),
+        wake,
         inbox: Arc::clone(&inbox),
     });
-    drop(wake);
     AppAgents {
         main: agent,
         subagents,
@@ -72,6 +71,19 @@ fn agents_from(agent: Agent) -> AppAgents {
         memory: None,
         session: None,
     }
+}
+
+#[test]
+fn subagent_updates_share_one_wake_until_consumed() {
+    let mut agents = agents_from(Agent::new(Router::new(), Vec::new()));
+    for _ in 0..1000 {
+        agents.subagents.clear();
+    }
+    assert_eq!(agents.wake_rx.len(), 1);
+    agents.wake_rx.try_recv().unwrap();
+    assert_eq!(agents.subagents.revision(), 1000);
+    agents.subagents.clear();
+    agents.wake_rx.try_recv().unwrap();
 }
 
 async fn spawn_app(app: &AppBuilder, provider: Box<dyn Provider>) -> App {

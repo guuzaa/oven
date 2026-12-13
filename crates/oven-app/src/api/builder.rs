@@ -317,7 +317,7 @@ impl AppBuilder {
             keep: self.config.trace_keep,
             max_mb: self.config.trace_max_mb,
         });
-        let (wake, wake_rx) = mpsc::unbounded_channel();
+        let (wake, wake_rx) = mpsc::channel(1);
         // `wake` goes to the supervisor, which keeps the channel open; the
         // runtime only ever listens on it.
         let router = router_handle(router);
@@ -332,7 +332,7 @@ impl AppBuilder {
             max_concurrent: self.config.subagents.max_concurrent,
             max_iters: self.config.subagents.max_iters,
             events: events.clone(),
-            wake: wake.clone(),
+            wake,
             inbox: Arc::clone(&inbox),
         });
 
@@ -358,7 +358,6 @@ impl AppBuilder {
         {
             main.set_reasoning_effort(Some(effort));
         }
-        drop(wake);
         Ok(AppAgents {
             main,
             subagents,

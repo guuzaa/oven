@@ -60,7 +60,7 @@ pub(crate) struct SubagentParts {
     pub(crate) max_concurrent: usize,
     pub(crate) max_iters: usize,
     pub(crate) events: EventBus,
-    pub(crate) wake: mpsc::UnboundedSender<()>,
+    pub(crate) wake: mpsc::Sender<()>,
     /// Where a finished subagent tells the turn that is waiting on it.
     pub(crate) inbox: Arc<TurnInbox>,
 }
@@ -78,7 +78,7 @@ pub(crate) struct Subagents {
     roles: Vec<Role>,
     max_iters: usize,
     events: EventBus,
-    wake: mpsc::UnboundedSender<()>,
+    wake: mpsc::Sender<()>,
     inbox: Arc<TurnInbox>,
     /// Cancelled when the app shuts down, which stops every subagent.
     root: CancellationToken,
@@ -192,7 +192,7 @@ impl Subagents {
     #[cfg(test)]
     /// A supervisor with no roles, for tests that need one but spawn nothing.
     pub(crate) fn bare(parent: AgentId, router: RouterHandle) -> Arc<Self> {
-        let (wake, _) = mpsc::unbounded_channel();
+        let (wake, _) = mpsc::channel(1);
         Self::new(SubagentParts {
             parent,
             router,
@@ -272,7 +272,9 @@ impl Subagents {
     }
 
     fn notify(&self) {
-        let _ = self.wake.send(());
+        // The registry and inbox hold the data. One outstanding signal is
+        // enough for the driver to inspect both, even during a long turn.
+        let _ = self.wake.try_send(());
     }
 
     fn lock(&self) -> MutexGuard<'_, Registry> {
@@ -666,7 +668,7 @@ mod tests {
     fn noticed() -> (Arc<Subagents>, Arc<TurnInbox>) {
         let agent = Agent::new(Router::new(), Vec::new());
         let inbox = Arc::new(TurnInbox::default());
-        let (wake, _) = mpsc::unbounded_channel();
+        let (wake, _) = mpsc::channel(1);
         let subagents = Subagents::new(SubagentParts {
             parent: agent.id(),
             router: agent.router_handle(),

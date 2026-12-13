@@ -339,7 +339,6 @@ fn requested_event(request: &PendingRequest) -> AgentEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::PoisonError;
 
     use oven_proto::SessionState;
     use oven_proto::{AppEvent, AppEventKind};
@@ -404,14 +403,7 @@ mod tests {
     }
 
     fn subscribe(shared: &Shared) -> mpsc::UnboundedReceiver<Arc<AppEvent>> {
-        let (tx, rx) = mpsc::unbounded_channel();
-        shared
-            .events
-            .subscribers()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(tx);
-        rx
+        shared.events.subscribers().subscribe()
     }
 
     fn resolved_ids(rx: &mut mpsc::UnboundedReceiver<Arc<AppEvent>>) -> Vec<UserRequestId> {

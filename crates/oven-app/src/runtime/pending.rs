@@ -20,19 +20,16 @@ use tokio::sync::watch;
 
 #[derive(Debug)]
 pub(crate) struct TurnInbox {
-    items: Mutex<Vec<Parked>>,
-    /// How many parked chats are waiting, for a tool that steps aside when
-    /// the user writes.
-    chats: watch::Sender<usize>,
+    items: Mutex<Queue>,
+    /// Listeners only need the transition between no chats and some chats.
+    waiting: watch::Sender<bool>,
 }
 
-/// One input waiting for a turn.
-#[derive(Debug)]
-struct Parked {
-    input: PendingInput,
-    /// Whether it should start a turn of its own when nobody is talking to
-    /// the agent. Only a notice may; a subagent the user stopped wakes
-    /// nobody. It leaves the inbox with the input it belongs to.
+#[derive(Debug, Default)]
+struct Queue {
+    inputs: Vec<PendingInput>,
+    chats: usize,
+    /// Notices are only removed together, so one bit covers the entire queue.
     wakes: bool,
 }
 
@@ -40,7 +37,7 @@ impl Default for TurnInbox {
     fn default() -> Self {
         Self {
             items: Mutex::default(),
-            chats: watch::Sender::new(0),
+            waiting: watch::Sender::new(false),
         }
     }
 }
@@ -48,20 +45,19 @@ impl Default for TurnInbox {
 impl TurnInbox {
     pub(crate) fn push_chat(&self, text: String) {
         let mut items = self.items();
-        items.push(Parked {
-            input: PendingInput::User(text),
-            wakes: false,
-        });
-        self.publish(&items);
+        items.inputs.push(PendingInput::User(text));
+        items.chats += 1;
+        if items.chats == 1 {
+            self.waiting.send_replace(true);
+        }
     }
 
     /// Parks a notice. `wake` asks the runtime to start a turn for it when
     /// the agent is idle.
     pub(crate) fn push_notice(&self, text: String, wake: bool) {
-        self.items().push(Parked {
-            input: PendingInput::Notice { text },
-            wakes: wake,
-        });
+        let mut items = self.items();
+        items.inputs.push(PendingInput::Notice { text });
+        items.wakes |= wake;
     }
 
     /// Keeps the waiting notices for the next turn without starting one for
@@ -72,39 +68,34 @@ impl TurnInbox {
     /// belongs right after the turn it quiets for: a notice that arrives
     /// afterwards finds an idle agent and wakes it.
     pub(crate) fn quiet(&self) {
-        for parked in self.items().iter_mut() {
-            parked.wakes = false;
-        }
+        self.items().wakes = false;
     }
 
     /// Whether a notice is waiting that should wake an idle agent.
     pub(crate) fn wants_wake(&self) -> bool {
-        self.items().iter().any(|parked| parked.wakes)
+        self.items().wakes
     }
 
     /// Drops one parked chat equal to `text`, preferring the latest.
     /// `false` when the running turn already took it.
     pub(crate) fn claim_chat(&self, text: &str) -> bool {
         let mut items = self.items();
-        let Some(index) = items.iter().rposition(
-            |parked| matches!(&parked.input, PendingInput::User(queued) if queued == text),
-        ) else {
+        let Some(index) = items
+            .inputs
+            .iter()
+            .rposition(|input| matches!(input, PendingInput::User(parked) if parked == text))
+        else {
             return false;
         };
-        items.remove(index);
-        self.publish(&items);
+        items.inputs.remove(index);
+        items.chats -= 1;
+        if items.chats == 0 {
+            self.waiting.send_replace(false);
+        }
         true
     }
 
-    fn publish(&self, items: &[Parked]) {
-        let chats = items
-            .iter()
-            .filter(|parked| matches!(parked.input, PendingInput::User(_)))
-            .count();
-        self.chats.send_replace(chats);
-    }
-
-    fn items(&self) -> MutexGuard<'_, Vec<Parked>> {
+    fn items(&self) -> MutexGuard<'_, Queue> {
         self.items.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -114,16 +105,18 @@ impl PendingInbox for TurnInbox {
     fn take(&self) -> Vec<PendingInput> {
         let mut items = self.items();
         let taken = std::mem::take(&mut *items);
-        self.publish(&items);
-        taken.into_iter().map(|parked| parked.input).collect()
+        if taken.chats > 0 {
+            self.waiting.send_replace(false);
+        }
+        taken.inputs
     }
 
     async fn user_waiting(&self) {
-        let mut chats = self.chats.subscribe();
+        let mut chats = self.waiting.subscribe();
         // A closed channel is nobody writing, not somebody who wrote: a
         // caller that took it for a chat would stop waiting on a subagent
         // for no one.
-        if chats.wait_for(|count| *count > 0).await.is_err() {
+        if chats.wait_for(|waiting| *waiting).await.is_err() {
             std::future::pending::<()>().await;
         }
     }
@@ -225,5 +218,42 @@ mod tests {
             matches!(taken.as_slice(), [PendingInput::Notice { text }] if text == NOTICE),
             "{taken:?}"
         );
+    }
+
+    #[test]
+    fn only_the_first_and_last_chat_change_waiting() {
+        let inbox = TurnInbox::default();
+        let mut waiting = inbox.waiting.subscribe();
+        inbox.push_chat(CHAT.into());
+        assert!(*waiting.borrow_and_update());
+        inbox.push_notice(NOTICE.into(), true);
+        inbox.push_chat(CHAT.into());
+        assert!(inbox.claim_chat(CHAT));
+        assert!(!waiting.has_changed().unwrap());
+        assert!(inbox.claim_chat(CHAT));
+        assert!(!*waiting.borrow_and_update());
+        assert!(inbox.wants_wake());
+        assert_eq!(inbox.take().len(), 1);
+        assert!(!inbox.wants_wake());
+    }
+
+    #[test]
+    #[ignore = "manual timing of burst input and wake checks"]
+    fn bench_event_loop_inbox() {
+        for count in [100, 1_000, 10_000] {
+            let mut samples = Vec::new();
+            for _ in 0..7 {
+                let inbox = TurnInbox::default();
+                let start = std::time::Instant::now();
+                for _ in 0..count {
+                    inbox.push_chat("queued".into());
+                    assert!(!inbox.wants_wake());
+                }
+                samples.push(start.elapsed());
+                assert_eq!(inbox.take().len(), count);
+            }
+            samples.sort();
+            eprintln!("{count} queued chats + wake checks: {:?}", samples[3]);
+        }
     }
 }

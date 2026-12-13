@@ -1053,3 +1053,86 @@ async fn a_slash_prefix_cannot_open_a_completion_over_the_question() {
     ui.handle_key(key(KeyCode::Tab, KeyModifiers::NONE));
     assert_eq!(ui.input.overlay(), Overlay::None);
 }
+
+fn thought_event(id: oven_app::AgentId, text: &str) -> Arc<AppEvent> {
+    Arc::new(AppEvent::agent(AgentEventEnvelope {
+        agent_id: id,
+        turn_id: TurnId(1),
+        at: 0,
+        elapsed_ms: 0,
+        event: AgentEvent::Stream(oven_app::StreamEvent::ThinkingDelta { text: text.into() }),
+    }))
+}
+
+#[tokio::test]
+async fn a_clean_idle_screen_sleeps_until_work_or_a_deadline() {
+    let root = tempdir::TempDir::new("oven-ui-idle").unwrap();
+    let mut ui = test_ui(&root).await;
+    assert!(!ui.needs_tick());
+    ui.state.busy = true;
+    assert!(ui.needs_tick());
+    ui.state.agents = 1;
+    ui.disconnected();
+    assert!(!ui.needs_tick());
+    ui.status.set_reply("queued".into());
+    assert!(ui.needs_tick());
+    ui.status.clear_reply();
+    ui.esc_confirm_until = Some(Instant::now());
+    assert!(ui.needs_tick());
+    assert!(ui.expire_esc_confirm());
+    assert!(!ui.needs_tick());
+}
+
+#[tokio::test]
+async fn batches_preserve_thought_order_and_agent_boundaries() {
+    let root = tempdir::TempDir::new("oven-ui-batch").unwrap();
+    let mut ui = test_ui(&root).await;
+    let main = ui.views.main_id();
+    let child = running("child");
+    ui.views.mirror(std::slice::from_ref(&child));
+    let events = [
+        thought_event(main, "one"),
+        thought_event(main, "二"),
+        thought_event(child.id, "separate"),
+        thought_event(main, "three"),
+    ];
+    ui.apply_batch(&events);
+    let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let screen = buffer_text(terminal.backend().buffer());
+    // TestBackend reserves a trailing cell for the wide character.
+    assert!(screen.contains("one二 three"), "{screen}");
+    assert!(!screen.contains("separate"));
+    ui.views.focus(child.id);
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(buffer_text(terminal.backend().buffer()).contains("separate"));
+}
+
+#[tokio::test]
+#[ignore = "manual timing of a backlog of thinking deltas"]
+async fn bench_event_loop_layout() {
+    let root = tempdir::TempDir::new("oven-ui-layout").unwrap();
+    let mut ui = test_ui(&root).await;
+    let events = vec![thought_event(ui.views.main_id(), "test "); 4096];
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    for batch in [1, EVENT_BATCH] {
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            ui.transcript = Transcript::new();
+            terminal.draw(|f| ui.draw(f)).unwrap();
+            let start = Instant::now();
+            for group in events.chunks(batch) {
+                if batch == 1 {
+                    ui.apply_event(&group[0]);
+                } else {
+                    ui.apply_batch(group);
+                }
+            }
+            samples.push(start.elapsed());
+            terminal.draw(|f| ui.draw(f)).unwrap();
+            assert!(buffer_text(terminal.backend().buffer()).contains("test test"));
+        }
+        samples.sort();
+        eprintln!("4096 deltas, batch {batch}: {:?}", samples[3]);
+    }
+}

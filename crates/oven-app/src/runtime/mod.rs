@@ -41,7 +41,7 @@ pub(crate) struct AppAgents {
     pub(crate) main: Agent,
     pub(crate) subagents: Arc<Subagents>,
     pub(crate) events: EventBus,
-    pub(crate) wake_rx: mpsc::UnboundedReceiver<()>,
+    pub(crate) wake_rx: mpsc::Receiver<()>,
     pub(crate) inbox: Arc<TurnInbox>,
     pub(crate) memory: Option<Arc<MemoryStore>>,
     /// The same store the memory write tool reads, when a session exists.
@@ -52,7 +52,7 @@ pub(crate) struct Runtime {
     pub(crate) agent: Agent,
     pub(crate) shared: Arc<Shared>,
     /// "The subagent registry changed"; the snapshot is read on demand.
-    pub(crate) wake_rx: mpsc::UnboundedReceiver<()>,
+    pub(crate) wake_rx: mpsc::Receiver<()>,
     pub(crate) root: PathBuf,
     pub(crate) session: Option<SessionStore>,
     pub(crate) slash: Arc<SlashRegistry>,

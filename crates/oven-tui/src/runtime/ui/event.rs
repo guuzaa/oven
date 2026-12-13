@@ -1,4 +1,9 @@
-use oven_app::{AgentEvent, AppEvent, AppEventKind, Input, SubagentEvent, ToolEvent, TurnEvent};
+use std::sync::Arc;
+
+use oven_app::{
+    AgentEvent, AgentId, AppEvent, AppEventKind, Input, StreamEvent, SubagentEvent, ToolEvent,
+    TurnEvent, TurnId,
+};
 
 use crate::widgets::choice_popup::ChoicePopup;
 use crate::widgets::input::display_user_input;
@@ -13,6 +18,29 @@ impl Ui {
     pub(super) fn disconnected(&mut self) {
         self.transcript.finish_response();
         self.state.busy = false;
+        self.state.agents = 0;
+    }
+
+    /// Thinking deltas trigger layout immediately. Combine adjacent fragments
+    /// only in this view, preserving the bus and trace event boundaries.
+    pub(super) fn apply_batch(&mut self, events: &[Arc<AppEvent>]) {
+        for group in events.chunk_by(|a, b| {
+            matches!((thinking(a), thinking(b)), (Some((id, _)), Some((next, _))) if id == next)
+        }) {
+            if group.len() == 1 {
+                self.apply_event(&group[0]);
+                continue;
+            }
+            let mut combined = (*group[0]).clone();
+            if let AppEventKind::Agent(env) = &mut combined.kind
+                && let AgentEvent::Stream(StreamEvent::ThinkingDelta {text}) = &mut env.event
+            {
+                for next in &group[1..] {
+                    text.push_str(thinking(next).unwrap().1);
+                }
+            }
+            self.apply_event(&combined);
+        }
     }
 
     pub(super) fn apply_event(&mut self, ev: &AppEvent) {
@@ -93,4 +121,14 @@ impl Ui {
             Input::Shell(_) | Input::Slash { .. } | Input::Rewind => {}
         }
     }
+}
+
+fn thinking(event: &AppEvent) -> Option<((AgentId, TurnId), &str)> {
+    let AppEventKind::Agent(env) = &event.kind else {
+        return None;
+    };
+    let AgentEvent::Stream(StreamEvent::ThinkingDelta { text }) = &env.event else {
+        return None;
+    };
+    Some(((env.agent_id, env.turn_id), text))
 }

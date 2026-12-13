@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use oven_proto::{
-    AgentEvent, AgentEventEnvelope, AgentId, AppEvent, AppEventKind, EventSink, TurnId,
+    AgentEvent, AgentEventEnvelope, AgentId, AppEvent, AppEventKind, EventSink, StreamEvent,
+    ToolEvent, TurnEvent, TurnId,
 };
 use tokio::sync::mpsc;
 
@@ -19,7 +20,26 @@ use crate::platform::trace::{self, TraceSettings, TraceWriter};
 /// The event is shared, not copied: a subscriber that reads a 64 KB tool
 /// result or a stream of text deltas takes a handle, so the bus hands the
 /// same event to every subscriber at the cost of one reference count.
-pub(crate) type Subscribers = Arc<Mutex<Vec<mpsc::UnboundedSender<Arc<AppEvent>>>>>;
+#[derive(Clone, Default)]
+pub(crate) struct Subscribers(Arc<Mutex<Routes>>);
+
+#[derive(Default)]
+struct Routes {
+    frontends: Vec<mpsc::UnboundedSender<Arc<AppEvent>>>,
+    trace: Option<TraceTask>,
+}
+
+impl Subscribers {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Routes> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn subscribe(&self) -> mpsc::UnboundedReceiver<Arc<AppEvent>> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.lock().frontends.push(tx);
+        rx
+    }
+}
 
 /// An agent's report, published straight to the frontend.
 ///
@@ -64,8 +84,6 @@ pub(crate) struct EventBus {
     subscribers: Subscribers,
     /// What the trace of a run keeps, and how many traces stay.
     settings: TraceSettings,
-    /// The writer of the trace of this run, and the task that runs it.
-    trace: Arc<Mutex<Option<TraceTask>>>,
 }
 
 /// The trace of the run, and the task that writes it.
@@ -74,6 +92,7 @@ pub(crate) struct EventBus {
 /// being written when the app leaves is a trace whose tail is missing.
 struct TraceTask {
     id: String,
+    mode: trace::TraceMode,
     stats: trace::TraceStats,
     /// The writer's own end of the fan-out. Dropping it closes the
     /// channel, which is how the writer learns that the run is over.
@@ -86,9 +105,8 @@ impl EventBus {
     pub(crate) fn new() -> Self {
         Self {
             origin_ms: Arc::default(),
-            subscribers: Arc::new(Mutex::new(Vec::new())),
+            subscribers: Subscribers::default(),
             settings: TraceSettings::default(),
-            trace: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -120,13 +138,10 @@ impl EventBus {
             return;
         };
         tracing::info!(path = %path.display(), "the run writes its trace");
-        self.subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(sender.clone());
         let join = tokio::spawn(writer.run());
-        *self.trace.lock().unwrap_or_else(PoisonError::into_inner) = Some(TraceTask {
+        self.subscribers.lock().trace = Some(TraceTask {
             id,
+            mode: self.settings.mode,
             stats: Default::default(),
             sender,
             join,
@@ -134,8 +149,8 @@ impl EventBus {
     }
 
     pub(crate) fn trace_status(&self) -> String {
-        let guard = self.trace.lock().unwrap_or_else(PoisonError::into_inner);
-        match guard.as_ref() {
+        let guard = self.subscribers.lock();
+        match guard.trace.as_ref() {
             Some(task) if !task.sender.is_closed() => format!(
                 "run {} · {}\noven trace show {}",
                 task.id,
@@ -155,18 +170,8 @@ impl EventBus {
     /// Waiting for that is what keeps the tail of a run from being lost
     /// when the app leaves right after it.
     pub(crate) async fn finish_trace(&self) {
-        let task = self
-            .trace
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let Some(task) = task else {
-            return;
-        };
-        self.subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|sender| !sender.same_channel(&task.sender));
+        let task = self.subscribers.lock().trace.take();
+        let Some(task) = task else { return };
         drop(task.sender);
         if let Err(error) = task.join.await {
             tracing::warn!(error = %error, "the trace writer did not finish");
@@ -174,12 +179,40 @@ impl EventBus {
     }
 
     pub(crate) fn emit(&self, kind: AppEventKind) {
+        // Serialize fan-out and trace shutdown under one lock. Skip events
+        // that the trace writer would discard before they enter its queue.
+        let mut routes = self.subscribers.lock();
+        let Routes { frontends, trace } = &mut *routes;
+        let mut trace_sender = None;
+        if let AppEventKind::Agent(envelope) = &kind {
+            if let Some(task) = trace {
+                task.stats.count(&envelope.event);
+                let delta = matches!(
+                    envelope.event,
+                    AgentEvent::Stream(
+                        StreamEvent::TextDelta { .. } | StreamEvent::ThinkingDelta { .. }
+                    ) | AgentEvent::Tool(ToolEvent::OutputDelta { .. })
+                );
+                if !delta || task.mode == trace::TraceMode::Full {
+                    trace_sender = Some(&task.sender);
+                }
+            }
+            // Context is trace metadata, never part of the frontend lifecycle.
+            if matches!(envelope.event, AgentEvent::Turn(TurnEvent::Context { .. })) {
+                if let Some(tx) = trace_sender {
+                    let _ = tx.send(Arc::new(AppEvent { kind }));
+                }
+                return;
+            }
+        }
+        if frontends.is_empty() && trace_sender.is_none() {
+            return;
+        }
         let event = Arc::new(AppEvent { kind });
-        let mut subscribers = self
-            .subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        subscribers.retain(|subscriber| subscriber.send(Arc::clone(&event)).is_ok());
+        frontends.retain(|subscriber| subscriber.send(Arc::clone(&event)).is_ok());
+        if let Some(tx) = trace_sender {
+            let _ = tx.send(event);
+        }
     }
 
     /// Emits an agent event the runtime raises itself, rather than one it
@@ -213,38 +246,6 @@ impl EventBus {
             event,
         };
         trace::project(&envelope);
-        // Context is trace metadata. Frontend subscriptions keep their
-        // existing lifecycle, starting with Started for a driver turn.
-        if matches!(
-            envelope.event,
-            AgentEvent::Turn(oven_proto::TurnEvent::Context { .. })
-        ) {
-            if let Some(task) = self
-                .trace
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_mut()
-            {
-                task.stats.count(&envelope.event);
-                let _ = task.sender.send(Arc::new(AppEvent::agent(envelope)));
-            }
-            return;
-        }
-        if matches!(
-            envelope.event,
-            AgentEvent::Turn(_)
-                | AgentEvent::Usage { .. }
-                | AgentEvent::Tool(
-                    oven_proto::ToolEvent::Started { .. } | oven_proto::ToolEvent::Finished { .. }
-                )
-        ) && let Some(task) = self
-            .trace
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_mut()
-        {
-            task.stats.count(&envelope.event);
-        }
         self.emit(AppEvent::agent(envelope).kind);
     }
 
@@ -271,8 +272,7 @@ mod tests {
         first.origin_ms.set(10).unwrap();
         second.origin_ms.set(50).unwrap();
         for (bus, expected) in [(&first, 90), (&second, 50)] {
-            let (tx, mut rx) = mpsc::unbounded_channel();
-            bus.subscribers.lock().unwrap().push(tx);
+            let mut rx = bus.subscribers.subscribe();
             bus.clone().emit_agent_at(
                 AgentId(1),
                 TurnId(1),
@@ -284,6 +284,89 @@ mod tests {
                 panic!("missing agent event")
             };
             assert_eq!(env.elapsed_ms, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn trace_filtering_keeps_frontend_deltas_and_private_context_separate() {
+        for mode in [trace::TraceMode::Skeleton, trace::TraceMode::Full] {
+            let bus = EventBus::new();
+            let mut a = bus.subscribers.subscribe();
+            let mut b = bus.subscribers.subscribe();
+            let (sender, mut trace) = mpsc::unbounded_channel();
+            bus.subscribers.lock().trace = Some(TraceTask {
+                id: "test".into(),
+                mode,
+                stats: Default::default(),
+                sender,
+                join: tokio::spawn(async {}),
+            });
+            bus.emit_agent(
+                AgentId(1),
+                TurnId(1),
+                AgentEvent::Turn(TurnEvent::Context {
+                    session_id: None,
+                    model: "test".into(),
+                    parent: None,
+                }),
+            );
+            trace.try_recv().unwrap();
+            assert!(a.try_recv().is_err() && b.try_recv().is_err());
+            bus.emit_agent(
+                AgentId(1),
+                TurnId(1),
+                AgentEvent::Stream(StreamEvent::TextDelta {
+                    text: "hello".into(),
+                }),
+            );
+            let delta = a.try_recv().unwrap();
+            assert!(Arc::ptr_eq(&delta, &b.try_recv().unwrap()));
+            if mode == trace::TraceMode::Full {
+                assert!(Arc::ptr_eq(&delta, &trace.try_recv().unwrap()));
+            }
+            bus.emit(AppEventKind::Exited);
+            assert!(matches!(a.try_recv().unwrap().kind, AppEventKind::Exited));
+            assert!(trace.try_recv().is_err());
+            bus.finish_trace().await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "manual timing of event dispatch and trace drain"]
+    async fn bench_event_loop_dispatch() {
+        for mode in [
+            trace::TraceMode::Quiet,
+            trace::TraceMode::Skeleton,
+            trace::TraceMode::Full,
+        ] {
+            let mut samples = Vec::new();
+            for _ in 0..7 {
+                let root = tempdir::TempDir::new("oven-bus").unwrap();
+                let bus = EventBus::new().with_trace(TraceSettings {
+                    mode,
+                    keep: 0,
+                    ..Default::default()
+                });
+                bus.start_trace(root.path(), None);
+                let mut rx = bus.subscribers.subscribe();
+                let start = std::time::Instant::now();
+                for _ in 0..25_000 {
+                    bus.emit_agent(
+                        AgentId(1),
+                        TurnId(1),
+                        AgentEvent::Stream(StreamEvent::TextDelta {
+                            text: "hello".into(),
+                        }),
+                    );
+                }
+                for _ in 0..25_000 {
+                    rx.recv().await.unwrap();
+                }
+                bus.finish_trace().await;
+                samples.push(start.elapsed());
+            }
+            samples.sort();
+            eprintln!("{mode:?}, 25k deltas: {:?}", samples[3]);
         }
     }
 }

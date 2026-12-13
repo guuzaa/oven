@@ -25,6 +25,9 @@ use crate::platform::terminal;
 /// them used to repaint the whole transcript, which starved the input branch
 /// until the wheel and `Ctrl-C` stalled; frames are coalesced onto this tick.
 const FRAME_INTERVAL: Duration = Duration::from_millis(80);
+/// Return to select between bursts so input and painting get a turn even
+/// when the producer never leaves its queue empty.
+const EVENT_BATCH: usize = 64;
 
 pub struct Ui {
     app: App,
@@ -156,9 +159,13 @@ impl Ui {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         self.draw_frame(terminal)?;
         let mut dirty = false;
+        let mut batch = Vec::with_capacity(EVENT_BATCH);
+        let mut events_open = true;
+        let mut state_open = true;
         loop {
+            let ticking = dirty || self.needs_tick();
             tokio::select! {
-                _ = tick.tick() => {
+                _ = tick.tick(), if ticking => {
                     // The spinner, caret, and subagent clocks advance with no
                     // app event behind them. A tool call can sit silent for
                     // seconds, so the tick itself has to paint those frames.
@@ -166,13 +173,14 @@ impl Ui {
                     if animated {
                         self.state.frame = self.state.frame.wrapping_add(1);
                     }
-                    let expired = self.status.expire_reply() || self.expire_esc_confirm();
+                    let expired = self.status.expire_reply() | self.expire_esc_confirm();
                     if dirty || animated || expired {
                         dirty = false;
                         self.draw_frame(terminal)?;
                     }
                 }
-                Some(ev) = term_events.next() => {
+                event = term_events.next() => {
+                    let Some(ev) = event else { break };
                     let quit = self.handle_term_event(ev?)?;
                     // The requests the last key made go out before the app
                     // is shut down: a cancel or a stop must not be lost.
@@ -183,20 +191,26 @@ impl Ui {
                     dirty = false;
                     self.draw_frame(terminal)?;
                 }
-                result = self.events.recv() => {
-                    match result {
-                        Some(ev) => self.apply_event(ev.as_ref()),
-                        None => self.disconnected(),
+                count = self.events.recv_many(&mut batch, EVENT_BATCH), if events_open => {
+                    if count == 0 {
+                        events_open = false;
+                        self.disconnected();
+                    } else {
+                        self.apply_batch(&batch);
+                        batch.clear();
                     }
-                    self.drain_events();
                     if self.quit {
                         break;
                     }
                     dirty = true;
                 }
-                Ok(()) = self.state_rx.changed() => {
-                    self.sync_state().await;
-                    dirty = true;
+                result = self.state_rx.changed(), if state_open => {
+                    if result.is_ok() {
+                        self.sync_state().await;
+                        dirty = true;
+                    } else {
+                        state_open = false;
+                    }
                 }
             }
         }
@@ -211,17 +225,9 @@ impl Ui {
         terminal.hide_cursor()
     }
 
-    fn drain_events(&mut self) {
-        loop {
-            match self.events.try_recv() {
-                Ok(ev) => self.apply_event(ev.as_ref()),
-                Err(mpsc::error::TryRecvError::Empty) => break,
-                Err(mpsc::error::TryRecvError::Disconnected) => {
-                    self.disconnected();
-                    break;
-                }
-            }
-        }
+    /// A clean, idle screen can sleep until an event arrives.
+    fn needs_tick(&self) -> bool {
+        self.state.working() || self.status.has_reply() || self.esc_confirm_until.is_some()
     }
 
     /// Follows the levels the app reports. What the driver is doing is read
