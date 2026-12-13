@@ -8,20 +8,10 @@ use std::{
 
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
-#[test]
-fn conversation() {
-    if let Some(id) = std::env::var_os("OVEN_LOCK_PROBE") {
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let builder = AppBuilder::new(std::env::current_dir().unwrap())
-                .with_trace_mode(trace::TraceMode::Quiet);
-            let err = builder.open_session(id.to_str()).await.err().unwrap();
-            assert!(err.to_string().contains("already open for writing"));
-        });
-        return;
-    }
+fn isolated(test: &str, run: impl Future<Output = ()>) {
     if std::env::var_os("OVEN_TEST_CHILD").is_some() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            tokio::time::timeout(Duration::from_secs(15), run())
+            tokio::time::timeout(Duration::from_secs(15), run)
                 .await
                 .unwrap()
         });
@@ -29,7 +19,7 @@ fn conversation() {
     }
     let home = tempdir::TempDir::new("oven-desktop").unwrap();
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "runtime::tests::conversation", "--nocapture"])
+        .args(["--exact", test, "--nocapture"])
         .env_remove("OVEN_API_KEY")
         .env_remove("OVEN_MODEL")
         .env_remove("OVEN_BASE_URL")
@@ -41,6 +31,43 @@ fn conversation() {
         .status()
         .unwrap();
     assert!(status.success())
+}
+
+#[test]
+fn startup() {
+    isolated("runtime::tests::startup", async {
+        let app = AppBuilder::new(std::env::current_dir().unwrap())
+            .with_trace_mode(trace::TraceMode::Quiet)
+            .open_interactive()
+            .await
+            .unwrap();
+        let mut state = app.watch_state();
+        let _events = app.subscribe_bounded();
+        let mode = if state.borrow().levels.mode == AgentMode::Plan {
+            AgentMode::Agent
+        } else {
+            AgentMode::Plan
+        };
+        app.apply(Command::SetMode { mode }).await.unwrap();
+        assert_eq!(state.borrow_and_update().levels.mode, mode);
+        assert_eq!(app.shutdown().await, 0);
+        assert!(app.session_id().is_none());
+        assert!(app.pending_request().is_none());
+    });
+}
+
+#[test]
+fn conversation() {
+    if let Some(id) = std::env::var_os("OVEN_LOCK_PROBE") {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let builder = AppBuilder::new(std::env::current_dir().unwrap())
+                .with_trace_mode(trace::TraceMode::Quiet);
+            let err = builder.open_session(id.to_str()).await.err().unwrap();
+            assert!(err.to_string().contains("already open for writing"));
+        });
+        return;
+    }
+    isolated("runtime::tests::conversation", run());
 }
 
 fn serve(listener: TcpListener) {

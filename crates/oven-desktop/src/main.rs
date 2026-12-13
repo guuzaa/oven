@@ -28,9 +28,6 @@ fn main() -> anyhow::Result<()> {
         unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
     }
     let rt = Runtime::new()?;
-    if std::env::args().any(|a| a == "--check") {
-        return rt.block_on(runtime::check());
-    }
     let window_check = std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--window-check");

@@ -110,18 +110,20 @@ contain API keys.
 
 ```sh
 cargo test --locked -p oven-desktop
-cargo run --release --locked -p oven-desktop -- --check
 cargo run --release --locked -p oven-desktop -- --window-check "/path/to/test project"
 ```
+
+The `runtime::tests::startup` integration test opens an isolated workspace,
+switches modes and verifies a clean shutdown with no persisted session or
+pending request. It runs as part of `cargo test` without a model request.
 
 The loopback model test starts with an empty home. It exercises a failed
 setup, a corrected provider URL, model selection, a question across two
 chats, streaming, writer exclusion, restore, cancellation and a follow-up.
 It also checks saved project metadata and parses the trace after shutdown.
 
-The headless check switches modes without a model request. The window check
-requires a directory. It opens the project, changes mode and waits for the
-worker update. It then renders an in-memory conversation in the native window,
+The window check requires a directory. It opens the project, changes mode
+and waits for the worker update. It then renders an in-memory conversation in the native window,
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. This sends no model request and
 does not save the simulated chat. Use a clean directory since startup loads
@@ -145,21 +147,26 @@ When setting `CARGO_TARGET_DIR`, pass the absolute release directory as
 `/DBuildDir=...` to ISCC. For signed packaging sign the executable first,
 then define `Signed` and supply the Inno Setup sign tool named `oven`.
 
-The [desktop workflow](../.github/workflows/desktop-smoke.yml) uses the workspace
-lockfile and caches Cargo dependencies and release builds separately by OS,
-architecture and toolchain. It runs Clippy on Windows and tests both
-`oven-desktop` and `oven-llm` on Windows x64 and macOS. Each job uploads
-its preview package before launching the installed app. Check the job result
-before using an artifact, since a failed window check leaves the download
-available for diagnosis.
+[Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
+Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
+Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
+for the Rust toolchain, Cargo cache and Windows shader compiler.
 
-The [package check](../scripts/desktop-smoke/package_check.py)
+[Release CI](../.github/workflows/release.yml) builds the desktop preview
+packages on version tags. It uploads each package as a workflow artifact
+before verification so failed builds can be diagnosed. Once both desktop
+packages pass verification and the CLI builds succeed, the GitHub release
+includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
+the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
+installer.
+
+The [package check](../crates/oven-desktop/package/package_check.py)
 opens a temporary project whose name includes Chinese characters and a
 space, checks that invalid TOML fails, and validates recent projects and
 traces after exit. On macOS it extracts the archive and verifies its signature.
 On hosted Windows runners it installs the package twice, checks each launch
 and runs the uninstaller. For a local macOS check after packaging, run
-`python3 scripts/desktop-smoke/package_check.py target/release`.
+`python3 crates/oven-desktop/package/package_check.py target/release`.
 
 Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input

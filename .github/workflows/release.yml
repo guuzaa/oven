@@ -162,9 +162,63 @@ jobs:
           path: oven-*.zip
           if-no-files-found: error
 
+  build-desktop:
+    needs: verify-version
+    name: Package desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            package: Oven-macOS.zip
+          - os: windows-latest
+            package: Oven-Windows-x64.exe
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/desktop-setup
+
+      - name: Bundle macOS app
+        if: runner.os == 'macOS'
+        run: crates/oven-desktop/package/macos.sh
+
+      - name: Build Windows desktop
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p oven-desktop
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$env:CARGO_TARGET_DIR\release" crates/oven-desktop/package/windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Keep the package available for diagnosis even if the window check fails.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oven-desktop-${{ runner.os }}-${{ runner.arch }}
+          path: target/desktop/release/${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verify extracted app and native window
+        if: runner.os == 'macOS'
+        run: python3 crates/oven-desktop/package/package_check.py "$CARGO_TARGET_DIR/release"
+
+      - name: Install, open, reinstall and uninstall on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python crates/oven-desktop/package/package_check.py "$env:CARGO_TARGET_DIR\release" --windows-install
+
   release:
     name: Publish release
-    needs: [build, build-msvc]
+    needs: [build, build-msvc, build-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write

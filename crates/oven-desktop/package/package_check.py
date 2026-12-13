@@ -12,7 +12,6 @@ def check_window(executable, home, project):
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     for name in ("OVEN_API_KEY", "OVEN_BASE_URL", "OVEN_MODEL"):
         env.pop(name, None)
-    subprocess.run([executable, "--check"], cwd=project, env=env, check=True, timeout=30)
     subprocess.run([executable, "--window-check", project], cwd=project, env=env,
                    check=True, timeout=40)
     # A broken project must report failure even when the native event loop

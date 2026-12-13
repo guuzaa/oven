@@ -89,27 +89,5 @@ pub async fn connect(
     app.shutdown().await;
 }
 
-pub async fn check() -> anyhow::Result<()> {
-    let app = AppBuilder::new(std::env::current_dir()?)
-        .with_trace_mode(trace::TraceMode::Quiet)
-        .open_interactive()
-        .await?;
-    let mut state = app.watch_state();
-    let events = app.subscribe_bounded();
-    app.apply(Command::SetMode {
-        mode: AgentMode::Plan,
-    })
-    .await?;
-    let changed = state.borrow_and_update().levels.mode == AgentMode::Plan;
-    let unsent = app.shutdown().await;
-    anyhow::ensure!(
-        changed && unsent == 0 && app.session_id().is_none() && app.pending_request().is_none(),
-        "unexpected workspace state"
-    );
-    drop(events);
-    println!("Oven · {:?}", tools());
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests;

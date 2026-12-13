@@ -1,0 +1,30 @@
+name: Desktop build environment
+description: Install Rust, restore the desktop cache and locate the Windows SDK shader compiler.
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: "1.100.1"
+        components: clippy
+    - name: Cache Cargo dependencies and release builds
+      uses: actions/cache@v5
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git/db
+          target/desktop/release/build
+          target/desktop/release/deps
+          target/desktop/release/.fingerprint
+        key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+        restore-keys: |
+          desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+    - name: Locate Windows SDK shader compiler
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" |
+          Sort-Object FullName | Select-Object -Last 1
+        if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
+        $fxc.DirectoryName >> $env:GITHUB_PATH
