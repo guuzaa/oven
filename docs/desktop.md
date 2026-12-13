@@ -94,7 +94,7 @@ repeatable tasks and batch cost report.
 
 ## Project memory
 
-Open **Settings → Project memory** to search the active project's notes
+Choose **Project memory** above **Settings** in the sidebar to search the active project's notes
 by ID, summary, content or source. Select a note to inspect its location
 and source, edit the summary and text, then choose **Save** or press ⌘S
 on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second

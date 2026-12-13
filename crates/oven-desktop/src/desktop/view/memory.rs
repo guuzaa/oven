@@ -273,6 +273,11 @@ impl Desktop {
 
     pub(in crate::desktop) fn open_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
+        self.navigation.cancel();
+        self.clear_search(cx);
+        if self.preferences.open {
+            self.close_settings(cx);
+        }
         let chat = self.chats.get_mut(&id).unwrap();
         chat.switch_panel(Panel::Memory);
         self.refocus = true;
@@ -370,11 +375,16 @@ impl Desktop {
     pub(super) fn notes_panel(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let n = &chat.notes;
-        let mut panel = column()
-            .flex_1()
-            .p_5()
-            .gap_2()
-            .child(heading(self.t(Key::Memory)));
+        let mut panel = column().flex_1().p_5().gap_2().child(
+            bar().gap_3().child(heading(self.t(Key::Memory))).child(
+                t.muted(chat.root.display().to_string())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_start(),
+            ),
+        );
         if n.busy {
             return panel.child(t.muted(self.t(Key::NoteBusy)));
         }

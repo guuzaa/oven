@@ -579,6 +579,7 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
+                desktop.preferences.open = true;
                 desktop.open_notes(cx);
                 Self::Notes
             }
@@ -586,7 +587,9 @@ impl WindowCheck {
                 if chat.notes.busy {
                     return None;
                 }
-                if chat.notes.rows.len() != 1
+                if desktop.preferences.open
+                    || chat.panel != Panel::Memory
+                    || chat.notes.rows.len() != 1
                     || chat.notes.rows[0].source.as_deref() != Some("fixture")
                 {
                     return Some(false);
