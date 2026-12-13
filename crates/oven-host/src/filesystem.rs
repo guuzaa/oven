@@ -43,6 +43,15 @@ pub async fn write(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
 }
 
 pub async fn write_atomic(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
+    publish(path, content, true).await
+}
+
+/// Publish a complete file only if the destination is still absent.
+pub async fn create_atomic(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
+    publish(path, content, false).await
+}
+
+async fn publish(path: &Path, content: impl AsRef<[u8]>, replace: bool) -> io::Result<()> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -52,6 +61,11 @@ pub async fn write_atomic(path: &Path, content: impl AsRef<[u8]>) -> io::Result<
     if let Err(err) = fs::write(&temp, content).await {
         let _ = fs::remove_file(&temp).await;
         return Err(err);
+    }
+    if !replace {
+        let result = fs::hard_link(&temp, path).await;
+        let _ = fs::remove_file(&temp).await;
+        return result;
     }
     if let Err(err) = fs::rename(&temp, path).await {
         let _ = fs::remove_file(&temp).await;

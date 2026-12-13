@@ -275,13 +275,20 @@ impl Runtime {
         let next = match self.prepare_session().await {
             Ok(next) => next,
             Err(error) => {
-                self.finish_compaction(Err(AgentError::from(error.to_string())))
+                self.finish_compaction(Err(AgentError::from(error.to_string())), Vec::new())
                     .await;
                 return;
             }
         };
         let outcome = {
-            let compact = self.agent.compact(&cancel);
+            let extract = self.memory.is_some()
+                && matches!(
+                    self.agent
+                        .mode()
+                        .tool_access(oven_proto::ToolPermission::Write),
+                    oven_proto::ToolAccess::Allowed
+                );
+            let compact = self.agent.compact_with_memory(&cancel, extract);
             tokio::pin!(compact);
             tokio::select! {
                 biased;
@@ -293,13 +300,32 @@ impl Runtime {
                 result = &mut compact => result,
             }
         };
-        if outcome.is_ok() {
-            self.switch_session(next);
-        }
-        self.finish_compaction(outcome).await;
+        let mut saved = Vec::new();
+        let outcome = match outcome {
+            Ok((stats, candidates)) => {
+                if let Some(store) = &self.memory {
+                    let source = self.session.as_ref().map(SessionStore::current_id);
+                    for candidate in candidates {
+                        if let Some(id) =
+                            crate::memory::save_candidate(store, candidate, source.clone()).await
+                        {
+                            saved.push(format!("workspace/{id}"));
+                        }
+                    }
+                }
+                self.switch_session(next);
+                Ok(stats)
+            }
+            Err(err) => Err(err),
+        };
+        self.finish_compaction(outcome, saved).await;
     }
 
-    async fn finish_compaction(&mut self, outcome: Result<CompactStats, AgentError>) {
+    async fn finish_compaction(
+        &mut self,
+        outcome: Result<CompactStats, AgentError>,
+        saved: Vec<String>,
+    ) {
         match outcome {
             Ok(stats) => {
                 if let Some(store) = &self.session {
@@ -312,9 +338,11 @@ impl Runtime {
                     before_tokens: stats.before_tokens,
                     after_tokens: stats.after_tokens,
                 }));
-                self.emit(AppEventKind::Notification {
-                    text: format_compacted(stats.before_tokens, stats.after_tokens),
-                });
+                let mut text = format_compacted(stats.before_tokens, stats.after_tokens);
+                if !saved.is_empty() {
+                    text.push_str(&format!("\nSaved memories: {}", saved.join(", ")));
+                }
+                self.emit(AppEventKind::Notification { text });
             }
             Err(error) if error.is_cancelled() => {
                 tracing::info!("compaction cancelled");

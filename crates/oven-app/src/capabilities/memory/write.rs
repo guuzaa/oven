@@ -64,6 +64,9 @@ impl Tool for MemoryWriteTool {
                 "id": { "type": "string", "description": "Slug to create or replace, e.g. \"proxy-requires-http2\"." },
                 "kind": { "type": "string", "enum": ["fact", "preference"] },
                 "description": { "type": "string", "description": "One line shown in the catalog." },
+                "tags":{"type":"array","items":{"type":"string","minLength":1}},
+                "title":{"type":"string"},
+                "stale_after":{"type":"string","description":"Known review date (YYYY-MM-DD or RFC 3339). Omit if unknown. Empty string clears it."},
                 "body": { "type": "string", "description": "The fact itself." }
             },
             "required": ["scope", "id", "kind", "description", "body"]
@@ -86,24 +89,56 @@ impl Tool for MemoryWriteTool {
         let id = parse_id(id_raw)?;
         let scope = parse_scope(Self::NAME, scope_raw)?;
         let kind = parse_kind(kind_raw)?;
+        #[derive(serde::Deserialize)]
+        struct Properties {
+            tags: Option<Vec<String>>,
+            title: Option<String>,
+            stale_after: Option<String>,
+        }
+        let fields: Properties = serde_json::from_value(args.clone())
+            .map_err(|err| AgentError::from(err.to_string()))?;
+        if fields
+            .tags
+            .iter()
+            .flatten()
+            .any(|t| t.trim().is_empty() || t.contains(['\n', '\r']))
+        {
+            return Err(AgentError::from("tags must be nonempty single lines"));
+        }
+        let memory = Memory {
+            id: id.clone(),
+            kind,
+            description: description.to_owned(),
+            body: body.to_owned(),
+            scope,
+            source: self.source(),
+            metadata: oven_mem::Metadata {
+                title: fields.title,
+                tags: fields.tags,
+                stale_after: fields.stale_after,
+                ..Default::default()
+            },
+        };
+        let similar = self.store.similar(&memory);
         let outcome = self
             .store
-            .put(Memory {
-                id: id.clone(),
-                kind,
-                description: description.to_owned(),
-                body: body.to_owned(),
-                scope,
-                source: self.source(),
-            })
+            .put(memory)
             .await
             .map_err(|err| AgentError::from(err.to_string()))?;
-        Ok(outcome_text(scope, id.as_str(), outcome).into())
+        let mut text = outcome_text(scope, id.as_str(), outcome);
+        for e in similar {
+            text.push_str(&format!(
+                "\nCheck for overlap with {}/{}: {}",
+                e.scope, e.id, e.description
+            ));
+        }
+        Ok(text.into())
     }
 }
 
 fn outcome_text(scope: MemoryScope, id: &str, outcome: PutOutcome) -> String {
     match outcome {
+        PutOutcome::Duplicate { existing } => format!("Already saved as {scope}/{existing}"),
         PutOutcome::Created => format!("{CREATED_MEMORY} {scope}/{id}"),
         PutOutcome::Replaced {
             previous_description,

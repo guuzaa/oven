@@ -17,7 +17,9 @@ use crate::App;
 use crate::ToolRegistry;
 use crate::capabilities::mcp::McpRegistry;
 use crate::capabilities::mcp::client::{DefaultMcpConnector, McpConnector};
-use crate::capabilities::memory::{MemoryForgetTool, MemoryReadTool, MemoryWriteTool};
+use crate::capabilities::memory::{
+    MemoryForgetTool, MemoryReadTool, MemorySearchTool, MemoryWriteTool,
+};
 use crate::capabilities::skills::{Skill, SkillRegistry};
 use crate::capabilities::subagent::{Role as SubagentRole, SubagentParts, Subagents};
 use crate::capabilities::tools::{
@@ -71,7 +73,7 @@ fn append_block(mut system: String, block: &str) -> String {
 
 fn append_memory(mut system: String, store: &MemoryStore) -> String {
     system = append_block(system, MEMORY_PROMPT);
-    match store.catalog() {
+    match store.freeze_catalog() {
         Some(catalog) => append_block(system, &catalog.text),
         None => system,
     }
@@ -295,6 +297,7 @@ impl AppBuilder {
             .map_err(AppError::Mcp)?;
         base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
         if let Some(store) = &self.memory {
+            base.push(Arc::new(MemorySearchTool(Arc::clone(store))));
             base.push(Arc::new(MemoryReadTool::new(Arc::clone(store))));
             base.push(Arc::new(MemoryWriteTool::new(
                 Arc::clone(store),

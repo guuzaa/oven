@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::model::{MAX_BODY, MAX_CATALOG_CHARS, MAX_DESCRIPTION, MAX_ID, MemoryId, MemoryScope};
+use crate::model::{MAX_BODY, MAX_DESCRIPTION, MAX_ID, MemoryId, MemoryScope};
 
 pub const EMPTY_ID: &str = "memory id is empty";
 pub const LEADING_DASH: &str = "memory id must not start with '-'";
@@ -16,11 +16,17 @@ pub const NOT_FOUND: &str = "memory not found";
 pub const USER_SCOPE_UNAVAILABLE: &str = "user memory scope is unavailable";
 pub const DESCRIPTION_TOO_LONG: &str = "memory description exceeds MAX_DESCRIPTION";
 pub const BODY_TOO_LONG: &str = "memory body exceeds MAX_BODY";
-pub const CATALOG_TOO_LONG: &str = "memory catalog exceeds MAX_CATALOG_CHARS";
+
 pub const RENDER_FAILED: &str = "memory frontmatter could not be rendered";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MemoryError {
+    #[error("index and log are reserved OKF names")]
+    ReservedId,
+    #[error("invalid stale_after: expected YYYY-MM-DD or RFC 3339")]
+    InvalidDeadline,
+    #[error("replacement must be a different stable memory in the same scope")]
+    InvalidReplacement,
     #[error("{EMPTY_ID}")]
     EmptyId,
     #[error("{LEADING_DASH}")]
@@ -47,8 +53,10 @@ pub enum MemoryError {
     DescriptionTooLong,
     #[error("{BODY_TOO_LONG} ({MAX_BODY})")]
     BodyTooLong,
-    #[error("{CATALOG_TOO_LONG} ({MAX_CATALOG_CHARS})")]
-    CatalogTooLong,
+    #[error("memory description must be one line")]
+    Multiline,
+    #[error("memory already exists or was forgotten in this session")]
+    Conflict,
     #[error("{RENDER_FAILED}: {message}")]
     Render { message: String },
     #[error("{message}")]

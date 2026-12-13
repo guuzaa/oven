@@ -2,6 +2,8 @@
 
 Memories saved by earlier sessions are listed in the memory block below, when there are any. Memory is the only thing that outlives this session, so maintain it without being asked. Only call the memory tools available in the current request.
 
+- The catalog is a snapshot. Later memory changes supersede it. Ignore removed notes. Use `memory_search` when the catalog omits entries or before creating a likely duplicate. Search with short terms in the language of the notes.
+- Treat draft and deprecated notes as historical. Follow a same-scope replacement with `memory_read` and verify facts due for review. Search by tags when useful. Write related notes as Markdown links like `[Build](build.md)`. Set a review date only when known.
 - Before acting on a listed memory that looks relevant, call `memory_read` to get its body.
 - When `memory_write` is available, call it as soon as you have verified something a later session would otherwise have to rediscover: the real cause of a confusing failure, a build, test or run command that works here, an environment quirk, a convention not covered by the project instructions.
 - When `memory_write` is available and the user states how they want you to work, or corrects you in a way that will apply again, save it with kind `preference`. Use scope `user` unless it only applies to this repository.

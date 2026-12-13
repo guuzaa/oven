@@ -16,6 +16,9 @@ pub struct MemoryId(String);
 
 impl MemoryId {
     pub fn new(raw: &str) -> Result<Self, MemoryError> {
+        if matches!(raw, "index" | "log") {
+            return Err(MemoryError::ReservedId);
+        }
         if raw.is_empty() {
             return Err(MemoryError::EmptyId);
         }
@@ -92,6 +95,7 @@ pub struct Memory {
     pub body: String,
     pub scope: MemoryScope,
     pub source: Option<String>,
+    pub metadata: crate::Metadata,
 }
 
 #[cfg(test)]

@@ -22,6 +22,10 @@ const CLOSE_ENOUGH: f64 = 0.85;
 /// from instead of guessing.
 #[async_trait]
 pub trait Tool: Send + Sync {
+    /// Ephemeral context shared by agents that have this tool.
+    fn request_note(&self) -> Option<String> {
+        None
+    }
     fn name(&self) -> &str;
     fn description(&self) -> &str;
     /// The tool's JSON Schema. Shared, so a caller that keeps it does not

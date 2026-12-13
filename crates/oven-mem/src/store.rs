@@ -1,16 +1,19 @@
+mod search;
+mod usage;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use std::time::SystemTime;
+use usage::{is_pinned, stats_paths};
 
 use tokio::fs;
 use tracing::warn;
 
-use crate::catalog::{Catalog, IndexEntry, render_refs, within_catalog_budget};
+use crate::catalog::{Catalog, IndexEntry, render_refs};
 use crate::error::MemoryError;
 use crate::format::{parse, render};
-use crate::model::{MAX_BODY, MAX_DESCRIPTION, Memory, MemoryId, MemoryScope};
+use crate::model::{Memory, MemoryId, MemoryScope};
 
 const MARKDOWN_EXT: &str = "md";
 
@@ -22,11 +25,15 @@ pub struct MemoryRoots {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PutOutcome {
     Created,
+    Duplicate { existing: MemoryId },
     Replaced { previous_description: String },
 }
 
 pub struct MemoryStore {
     roots: MemoryRoots,
+    mutation: tokio::sync::Mutex<()>,
+    changes: RwLock<Vec<(MemoryScope, MemoryId, Option<String>)>>,
+    frozen: std::sync::OnceLock<(usize, usize)>,
     index: RwLock<BTreeMap<(MemoryScope, MemoryId), IndexEntry>>,
 }
 
@@ -37,8 +44,26 @@ impl MemoryStore {
         if let Some(user) = &roots.user {
             load_root(&mut index, user, MemoryScope::User).await;
         }
+        for entry in index.values_mut() {
+            entry.pinned = is_pinned(&roots, entry.scope, &entry.id)
+                .await
+                .unwrap_or(false);
+            for path in stats_paths(&roots, entry.scope, &entry.id) {
+                if let Ok(raw) = fs::read_to_string(&path).await {
+                    entry.reads = raw.trim().parse().unwrap_or(0);
+                    entry.last_read = fs::metadata(&path)
+                        .await
+                        .ok()
+                        .and_then(|m| m.modified().ok());
+                    break;
+                }
+            }
+        }
         Self {
             roots,
+            mutation: Default::default(),
+            changes: Default::default(),
+            frozen: Default::default(),
             index: RwLock::new(index),
         }
     }
@@ -62,24 +87,40 @@ impl MemoryStore {
         parse(id.clone(), scope, &raw)
     }
 
-    pub async fn put(&self, mut memory: Memory) -> Result<PutOutcome, MemoryError> {
+    pub async fn put(&self, memory: Memory) -> Result<PutOutcome, MemoryError> {
+        self.save(memory, false).await
+    }
+
+    /// Compaction may only add new knowledge.
+    pub async fn insert_candidate(&self, memory: Memory) -> Result<PutOutcome, MemoryError> {
+        self.save(memory, true).await
+    }
+
+    async fn save(&self, mut memory: Memory, candidate: bool) -> Result<PutOutcome, MemoryError> {
+        let _guard = self.mutation.lock().await;
         memory.description = memory.description.trim().to_owned();
-        if memory.description.is_empty() {
-            return Err(MemoryError::MissingDescription);
-        }
-        if memory.description.chars().count() > MAX_DESCRIPTION {
-            return Err(MemoryError::DescriptionTooLong);
-        }
-        if memory.body.chars().count() > MAX_BODY {
-            return Err(MemoryError::BodyTooLong);
+        crate::format::validate(&memory.description, &memory.body)?;
+        if candidate
+            && (self
+                .changes
+                .read()
+                .unwrap()
+                .iter()
+                .any(|(scope, id, _)| *scope == memory.scope && id == &memory.id)
+                || !self.similar(&memory).is_empty())
+        {
+            return Err(MemoryError::Conflict);
         }
         let root = self.scope_root(memory.scope)?.to_path_buf();
         let path = memory_path(&root, &memory.id);
         let outcome = match fs::read_to_string(&path).await {
             Ok(raw) => {
-                let previous_description = parse(memory.id.clone(), memory.scope, &raw)
-                    .map(|old| old.description)
-                    .unwrap_or_default();
+                if candidate {
+                    return Err(MemoryError::Conflict);
+                }
+                let old = parse(memory.id.clone(), memory.scope, &raw)?;
+                let previous_description = old.description;
+                memory.metadata.inherit(old.metadata);
                 PutOutcome::Replaced {
                     previous_description,
                 }
@@ -91,11 +132,62 @@ impl MemoryStore {
                 });
             }
         };
-        if !self.budget_allows(&memory) {
-            return Err(MemoryError::CatalogTooLong);
+        if matches!(outcome, PutOutcome::Created) {
+            for entry in self.entries().into_iter().filter(|e| {
+                e.scope == memory.scope
+                    && e.kind == memory.kind
+                    && e.description == memory.description
+            }) {
+                if let Ok(other) = self.read(entry.scope, &entry.id).await
+                    && other.kind == memory.kind
+                    && other.description == memory.description
+                    && other.body == memory.body
+                    && other.metadata.current()
+                    && other.metadata.tags == memory.metadata.tags
+                    && other.metadata.title == memory.metadata.title
+                    && other.metadata.stale_after == memory.metadata.stale_after
+                {
+                    return Ok(PutOutcome::Duplicate { existing: entry.id });
+                }
+            }
         }
+        self.publish(memory, candidate).await?;
+        Ok(outcome)
+    }
+
+    pub async fn deprecate(
+        &self,
+        scope: MemoryScope,
+        id: &MemoryId,
+        replacement: Option<&MemoryId>,
+    ) -> Result<(), MemoryError> {
+        let _guard = self.mutation.lock().await;
+        let mut memory = self.read(scope, id).await?;
+        if let Some(target) = replacement {
+            if target == id || !self.read(scope, target).await?.metadata.current() {
+                return Err(MemoryError::InvalidReplacement);
+            }
+            memory.metadata.superseded_by = Some(format!("/{target}.md"));
+        } else {
+            memory.metadata.superseded_by = None;
+        }
+        memory.metadata.status = Some("deprecated".into());
+        self.publish(memory, false).await
+    }
+
+    async fn publish(&self, mut memory: Memory, candidate: bool) -> Result<(), MemoryError> {
+        let path = self.path(memory.scope, &memory.id)?;
+        memory.metadata.legacy = false;
+        memory.metadata.timestamp =
+            Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        memory.metadata.deadline()?;
         let rendered = render(&memory)?;
-        if let Err(err) = oven_host::write_atomic(&path, rendered).await {
+        let result = if candidate {
+            oven_host::create_atomic(&path, rendered).await
+        } else {
+            oven_host::write_atomic(&path, rendered).await
+        };
+        if let Err(err) = result {
             warn!(path = %path.display(), error = %err, "memory write failed");
             return Err(MemoryError::Io {
                 message: err.to_string(),
@@ -107,15 +199,64 @@ impl MemoryStore {
             .and_then(|meta| meta.modified().ok())
             .unwrap_or_else(SystemTime::now);
         self.upsert(&memory, modified);
-        Ok(outcome)
+        self.record_change(
+            memory.scope,
+            &memory.id,
+            Some(if memory.metadata.current() {
+                format!("{} {}", memory.kind.as_str(), memory.description)
+            } else {
+                format!(
+                    "[{}] {}",
+                    memory.metadata.status(),
+                    memory.metadata.superseded_by.as_deref().unwrap_or("")
+                )
+            }),
+        );
+        Ok(())
     }
 
     pub async fn forget(&self, scope: MemoryScope, id: &MemoryId) -> Result<(), MemoryError> {
+        let _guard = self.mutation.lock().await;
+        self.forget_locked(scope, id).await
+    }
+
+    /// Recheck the preview against disk before removing a batch item.
+    pub async fn forget_unchanged_fact(&self, entry: &IndexEntry) -> Result<bool, MemoryError> {
+        let _guard = self.mutation.lock().await;
+        let scope = entry.scope;
+        let id = &entry.id;
+        let io_error = |err: io::Error| MemoryError::Io {
+            message: err.to_string(),
+        };
+        if entry.pinned || is_pinned(&self.roots, scope, id).await.map_err(io_error)? {
+            return Ok(false);
+        }
+        let memory = self.read(scope, id).await?;
+        let modified = fs::metadata(self.path(scope, id)?)
+            .await
+            .and_then(|meta| meta.modified())
+            .map_err(io_error)?;
+        if memory.kind != crate::MemoryKind::Fact
+            || modified != entry.modified
+            || memory.metadata.indexed() != entry.metadata
+            || memory.metadata.deadline().is_err()
+        {
+            return Ok(false);
+        }
+        self.forget_locked(scope, id).await?;
+        Ok(true)
+    }
+
+    async fn forget_locked(&self, scope: MemoryScope, id: &MemoryId) -> Result<(), MemoryError> {
         let root = self.scope_root(scope)?.to_path_buf();
         let path = memory_path(&root, id);
         match fs::remove_file(&path).await {
             Ok(()) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if self.contains(scope, id) {
+                    self.remove_index(scope, id).await;
+                    self.record_change(scope, id, None);
+                }
                 return Err(MemoryError::NotFound {
                     scope,
                     id: id.clone(),
@@ -127,7 +268,8 @@ impl MemoryStore {
                 });
             }
         }
-        self.remove_index(scope, id);
+        self.remove_index(scope, id).await;
+        self.record_change(scope, id, None);
         Ok(())
     }
 
@@ -175,31 +317,15 @@ impl MemoryStore {
         guard.values().cloned().collect()
     }
 
-    fn budget_allows(&self, memory: &Memory) -> bool {
-        let guard = self
-            .index
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let candidate = IndexEntry {
-            scope: memory.scope,
-            id: memory.id.clone(),
-            kind: memory.kind,
-            description: memory.description.clone(),
-            modified: SystemTime::now(),
-        };
-        let mut entries: Vec<&IndexEntry> = guard
-            .values()
-            .filter(|entry| !(entry.scope == memory.scope && entry.id == memory.id))
-            .collect();
-        entries.push(&candidate);
-        within_catalog_budget(&entries)
-    }
-
     fn upsert(&self, memory: &Memory, modified: SystemTime) {
         let mut guard = self
             .index
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prior = guard.get(&(memory.scope, memory.id.clone()));
+        let pinned = prior.is_some_and(|e| e.pinned);
+        let reads = prior.map_or(0, |e| e.reads);
+        let last_read = prior.and_then(|e| e.last_read);
         guard.insert(
             (memory.scope, memory.id.clone()),
             IndexEntry {
@@ -208,11 +334,19 @@ impl MemoryStore {
                 kind: memory.kind,
                 description: memory.description.clone(),
                 modified,
+                metadata: memory.metadata.indexed(),
+                pinned,
+                reads,
+                last_read,
             },
         );
     }
 
-    fn remove_index(&self, scope: MemoryScope, id: &MemoryId) {
+    async fn remove_index(&self, scope: MemoryScope, id: &MemoryId) {
+        for path in stats_paths(&self.roots, scope, id) {
+            let _ = fs::remove_file(path.with_extension("pin")).await;
+            let _ = fs::remove_file(path).await;
+        }
         let mut guard = self
             .index
             .write()
@@ -289,6 +423,10 @@ async fn load_root(
                 kind: memory.kind,
                 description: memory.description,
                 modified,
+                metadata: memory.metadata.indexed(),
+                pinned: false,
+                reads: 0,
+                last_read: None,
             },
         );
     }
@@ -306,12 +444,68 @@ fn markdown_id(path: &Path) -> Option<MemoryId> {
         warn!(path = %path.display(), "skipping memory file with invalid id");
         return None;
     };
+    if matches!(stem, "index" | "log") {
+        return None;
+    }
     match MemoryId::new(stem) {
         Ok(id) => Some(id),
         Err(err) => {
             warn!(path = %path.display(), error = %err, "skipping memory file with invalid id");
             None
         }
+    }
+}
+
+impl MemoryStore {
+    pub fn freeze_catalog(&self) -> Option<Catalog> {
+        let catalog = self.catalog();
+        let _ = self.frozen.set((
+            catalog.as_ref().map_or(0, |c| c.shown),
+            self.current_count(),
+        ));
+        catalog
+    }
+
+    pub fn current_count(&self) -> usize {
+        self.index
+            .read()
+            .unwrap()
+            .values()
+            .filter(|e| e.metadata.current())
+            .count()
+    }
+
+    pub fn frozen_counts(&self) -> Option<(usize, usize)> {
+        self.frozen.get().copied()
+    }
+
+    fn record_change(&self, scope: MemoryScope, id: &MemoryId, description: Option<String>) {
+        let mut changes = self.changes.write().unwrap();
+        changes.retain(|(s, i, _)| *s != scope || i != id);
+        changes.push((scope, id.clone(), description));
+    }
+
+    pub fn delta(&self) -> Option<String> {
+        use std::fmt::Write;
+        let changes = self.changes.read().unwrap();
+        if changes.is_empty() {
+            return None;
+        }
+        let mut text = String::from(
+            "<memory_changes>\nThese notes supersede the frozen catalog. Read before relying on them.\n",
+        );
+        if changes.len() > 12 {
+            text.push_str("Only recent changes shown. Verify all other entries with memory_read or memory_search.\n");
+        }
+        for (scope, id, value) in changes.iter().rev().take(12) {
+            let _ = writeln!(
+                text,
+                "- {scope}/{id} {}",
+                value.as_deref().unwrap_or("[removed]")
+            );
+        }
+        text.push_str("</memory_changes>");
+        Some(text)
     }
 }
 
@@ -323,8 +517,7 @@ mod tests {
 
     use super::{MemoryRoots, MemoryStore, PutOutcome};
     use crate::error::{
-        BODY_TOO_LONG, CATALOG_TOO_LONG, DESCRIPTION_TOO_LONG, MemoryError, NOT_FOUND,
-        USER_SCOPE_UNAVAILABLE,
+        BODY_TOO_LONG, DESCRIPTION_TOO_LONG, MemoryError, NOT_FOUND, USER_SCOPE_UNAVAILABLE,
     };
     use crate::model::{
         MAX_BODY, MAX_CATALOG_CHARS, MAX_DESCRIPTION, Memory, MemoryId, MemoryKind, MemoryScope,
@@ -568,6 +761,7 @@ mod tests {
             body: body.to_owned(),
             scope: MemoryScope::Workspace,
             source: source.map(str::to_owned),
+            metadata: Default::default(),
         }
     }
 
@@ -660,31 +854,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn put_budget_rejection_leaves_the_index_unchanged() {
-        let (_tmp, workspace, store) = workspace_store("mem-put-budget").await;
-        let description = "d".repeat(MAX_DESCRIPTION);
-        let mut n = 0usize;
-        let before = loop {
-            let id = format!("m{n:03}");
-            let before = store.catalog();
-            let err = store
-                .put(sample(&id, &description, "body", None))
+    async fn overflow_remains_searchable() {
+        let (_tmp, _, store) = workspace_store("overflow").await;
+        for n in 0..90 {
+            store
+                .put(sample(
+                    &format!("m{n}"),
+                    &"字".repeat(MAX_DESCRIPTION),
+                    &format!("测试 [{n}]"),
+                    None,
+                ))
                 .await
-                .err();
-            if let Some(err) = err {
-                assert_eq!(err, MemoryError::CatalogTooLong);
-                assert_eq!(
-                    err.to_string(),
-                    format!("{CATALOG_TOO_LONG} ({MAX_CATALOG_CHARS})")
-                );
-                assert!(!workspace.join(format!("{id}.md")).exists());
-                break before;
-            }
-            n += 1;
-            assert!(n < 200, "catalog budget was never reached");
-        };
-        assert_eq!(store.catalog(), before);
-        assert!(n > 0, "the first memory should fit");
+                .unwrap();
+        }
+        let catalog = store.catalog().unwrap();
+        assert!(catalog.shown < 90 && catalog.text.chars().count() <= MAX_CATALOG_CHARS);
+        assert_eq!(
+            store.search("测试 [0]", None, None, 3).await[0].id.as_str(),
+            "m0"
+        );
     }
 
     #[tokio::test]
@@ -772,5 +960,224 @@ mod tests {
         assert_eq!(err.to_string(), format!("{NOT_FOUND}: workspace/{id}"));
         assert_eq!(store.catalog(), before);
         assert!(workspace.join("kept.md").is_file());
+    }
+
+    #[tokio::test]
+    async fn changes_track_replacement_and_external_removal() {
+        let (_tmp, root, store) = workspace_store("changes").await;
+        let m = sample("a", "initial", "body", None);
+        store.put(m.clone()).await.unwrap();
+        store
+            .put(sample("a", "changed", "body", None))
+            .await
+            .unwrap();
+        assert!(!store.delta().unwrap().contains("initial"));
+        std::fs::remove_file(root.join("a.md")).unwrap();
+        assert!(store.forget(m.scope, &m.id).await.is_err());
+        assert!(!store.contains(m.scope, &m.id));
+        assert!(store.delta().unwrap().contains("workspace/a [removed]"));
+        assert!(store.insert_candidate(m).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn candidate_cannot_overwrite_or_duplicate() {
+        let (_tmp, root, store) = workspace_store("candidate").await;
+        let m = sample("item", "build test command", "body", None);
+        store.insert_candidate(m.clone()).await.unwrap();
+        assert_eq!(
+            store
+                .put(sample("other", "build test command", "body", None))
+                .await
+                .unwrap(),
+            PutOutcome::Duplicate {
+                existing: m.id.clone()
+            }
+        );
+        assert!(
+            store
+                .insert_candidate(sample("item", "different", "changed", None))
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .insert_candidate(sample("other", "build test command here", "changed", None))
+                .await
+                .is_err()
+        );
+        let mut saved = store.read(m.scope, &m.id).await.unwrap();
+        assert!(saved.metadata.timestamp.take().is_some());
+        assert_eq!(saved, m);
+        std::fs::write(root.join("bad.md"), "human notes").unwrap();
+        assert!(
+            store
+                .put(sample("bad", "valid", "body", None))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("bad.md")).unwrap(),
+            "human notes"
+        );
+        assert_eq!(
+            store.put(sample("multi", "a\nb", "body", None)).await,
+            Err(MemoryError::Multiline)
+        );
+    }
+
+    #[tokio::test]
+    async fn pins_and_reads_survive_reopen_without_rewriting_notes() {
+        let tmp = tempdir::TempDir::new("usage").unwrap();
+        let roots = || MemoryRoots {
+            workspace: tmp.path().join("workspace"),
+            user: Some(tmp.path().join("user")),
+        };
+        let store = MemoryStore::load(roots()).await;
+        let m = sample("older", "old", "body", None);
+        store.put(m.clone()).await.unwrap();
+        store
+            .put(sample("later", "new", "body", None))
+            .await
+            .unwrap();
+        store.set_pin(m.scope, &m.id, true).await.unwrap();
+        store.record_read(m.scope, &m.id).await;
+        let reopened = MemoryStore::load(roots()).await;
+        let entry = reopened
+            .entries()
+            .into_iter()
+            .find(|e| e.id == m.id)
+            .unwrap();
+        assert!(entry.pinned && entry.reads == 1 && entry.last_read.is_some());
+        let text = reopened.catalog().unwrap().text;
+        assert!(text.find("workspace/older") < text.find("workspace/later"));
+        reopened.set_pin(m.scope, &m.id, false).await.unwrap();
+        let mut saved = reopened.read(m.scope, &m.id).await.unwrap();
+        assert!(saved.metadata.timestamp.take().is_some());
+        assert_eq!(saved, m);
+    }
+
+    #[tokio::test]
+    async fn same_store_writes_are_serialized() {
+        let (_tmp, _, store) = workspace_store("concurrent").await;
+        let (left, right) = tokio::join!(
+            store.put(sample("x", "one", "a", None)),
+            store.put(sample("x", "two", "b", None))
+        );
+        assert_ne!(
+            left.unwrap() == PutOutcome::Created,
+            right.unwrap() == PutOutcome::Created
+        );
+        let entry = store.entries().pop().unwrap();
+        assert_eq!(
+            entry.description,
+            store
+                .read(entry.scope, &entry.id)
+                .await
+                .unwrap()
+                .description
+        );
+    }
+
+    #[tokio::test]
+    async fn okf_upsert_preserves_extensions_and_reserves_bundle_files() {
+        let tmp = tempdir::TempDir::new("okf").unwrap();
+        let dir = tmp.path().join("memory");
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = "---\ntype: fact\ntitle: Build\ntags: [rust, cli]\nstale_after: 2050-01-01\nx-oven-session: before\nsources:\n  - id: ref\n    x-extra: [one, two]\n---\n\ntext";
+        for id in ["build", "index", "log"] {
+            std::fs::write(dir.join(format!("{id}.md")), raw).unwrap();
+        }
+        let store = MemoryStore::load(MemoryRoots {
+            workspace: dir.clone(),
+            user: None,
+        })
+        .await;
+        assert_eq!(store.entries().len(), 1);
+        assert_eq!(store.entries()[0].description, "Build");
+        for id in ["index", "log"] {
+            assert_eq!(MemoryId::new(id), Err(MemoryError::ReservedId));
+        }
+        let m = sample(
+            "build",
+            "new",
+            "[Link](./abc.md#build) [same](/abc.md) [remote](https://test/a.md) `[inline](no.md)`",
+            Some("after"),
+        );
+        store.put(m.clone()).await.unwrap();
+        let read = store.read(m.scope, &m.id).await.unwrap();
+        assert_eq!(
+            read.metadata.extra["sources"][0]["x-extra"][1].as_str(),
+            Some("two")
+        );
+        assert_eq!(read.metadata.tags.unwrap(), ["rust", "cli"]);
+        assert_eq!(read.metadata.stale_after.as_deref(), Some("2050-01-01"));
+        assert_eq!(read.source.as_deref(), Some("after"));
+        assert_eq!(m.related(), vec![MemoryId::new("abc").unwrap()]);
+        assert_eq!(std::fs::read_to_string(dir.join("index.md")).unwrap(), raw);
+    }
+
+    #[tokio::test]
+    async fn okf_deprecation_preserves_old_source_and_is_searchable() {
+        let (_tmp, dir, store) = workspace_store("okf-retire").await;
+        let target = sample("target", "new", "new body", None);
+        store.put(target.clone()).await.unwrap();
+        let old = MemoryId::new("old").unwrap();
+        let scope = target.scope;
+        std::fs::write(
+            dir.join("old.md"),
+            "---\nkind: fact\nsource: session\ndescription: old\n---\n\nbody",
+        )
+        .unwrap();
+        assert!(store.deprecate(scope, &old, Some(&old)).await.is_err());
+        store
+            .deprecate(scope, &old, Some(&target.id))
+            .await
+            .unwrap();
+        let raw = std::fs::read_to_string(dir.join("old.md")).unwrap();
+        assert!(
+            raw.contains("type: fact")
+                && raw.contains("x-oven-session: session")
+                && !raw.contains("kind:")
+        );
+        let note = store.read(scope, &old).await.unwrap();
+        assert_eq!(note.body, "body");
+        assert_eq!(note.metadata.superseded_by.as_deref(), Some("/target.md"));
+        assert_eq!(store.catalog().unwrap().shown, 1);
+        assert!(!store.catalog().unwrap().text.contains("workspace/old"));
+        assert_eq!(
+            store
+                .search_filtered("", None, None, &[], Some("deprecated"), 5)
+                .await[0]
+                .id,
+            old
+        );
+        assert!(
+            store
+                .deprecate(scope, &target.id, Some(&old))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn okf_old_stats_still_protect_pinned_notes() {
+        let tmp = tempdir::TempDir::new("okf-stats").unwrap();
+        let user = tmp.path().join("memory");
+        std::fs::create_dir_all(user.join(".stats")).unwrap();
+        std::fs::write(user.join("note.md"), "---\ntype: fact\n---\n\nx").unwrap();
+        std::fs::write(user.join(".stats/note.pin"), "").unwrap();
+        std::fs::write(user.join(".stats/note.reads"), "4").unwrap();
+        let store = MemoryStore::load(MemoryRoots {
+            workspace: tmp.path().join("workspace"),
+            user: Some(user),
+        })
+        .await;
+        let entry = store.entries().pop().unwrap();
+        assert!(entry.pinned && entry.reads == 4);
+        store.record_read(entry.scope, &entry.id).await;
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("memory-stats/note.reads")).unwrap(),
+            "5"
+        );
     }
 }

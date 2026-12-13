@@ -5,6 +5,7 @@ use super::{MemoryForgetTool, MemoryReadTool, MemoryWriteTool};
 
 pub(crate) fn present_memory_tool(name: &str, input: &Value) -> Option<ToolView> {
     let verb = match name {
+        "memory_search" => "Searched memories",
         MemoryWriteTool::NAME => MemoryWriteTool::VERB,
         MemoryReadTool::NAME => MemoryReadTool::VERB,
         MemoryForgetTool::NAME => MemoryForgetTool::VERB,

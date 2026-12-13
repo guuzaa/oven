@@ -85,6 +85,13 @@ impl Agent {
             .filter(|message| message.role != Role::System)
             .cloned()
             .collect();
+        for tool in &self.tools {
+            if !matches!(mode.tool_access(tool.caps().permission), ToolAccess::Hidden)
+                && let Some(note) = tool.request_note()
+            {
+                messages.push(Arc::new(Message::user_text(note)));
+            }
+        }
         let todo_notice = self.todo_notice && !self.todos.is_empty();
         let plan_reminder = self.wants_plan_reminder(mode);
         if todo_notice {

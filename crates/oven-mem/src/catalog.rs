@@ -23,10 +23,10 @@ pub struct IndexEntry {
     pub kind: MemoryKind,
     pub description: String,
     pub modified: SystemTime,
-}
-
-pub fn within_catalog_budget(entries: &[&IndexEntry]) -> bool {
-    entries.is_empty() || compose(entries, entries.len()).chars().count() <= MAX_CATALOG_CHARS
+    pub metadata: crate::Metadata,
+    pub pinned: bool,
+    pub reads: u64,
+    pub last_read: Option<SystemTime>,
 }
 
 /// The catalog as the model receives it: its text, and how many of the
@@ -46,22 +46,52 @@ pub fn render_catalog(entries: &[IndexEntry]) -> Option<Catalog> {
 /// The catalog for entries the caller already holds by reference, so a
 /// caller that only reads the index does not have to copy it.
 pub(crate) fn render_refs(entries: &[&IndexEntry]) -> Option<Catalog> {
-    if entries.is_empty() {
+    let mut ranked: Vec<_> = entries
+        .iter()
+        .copied()
+        .filter(|e| e.metadata.current())
+        .collect();
+    if ranked.is_empty() {
         return None;
     }
-    let mut shown = entries.len();
-    loop {
-        let text = compose(entries, shown);
-        if text.chars().count() <= MAX_CATALOG_CHARS || shown == 0 {
-            return Some(Catalog { text, shown });
+
+    ranked.sort_by(|a, b| by_priority(a, b));
+    // Count each entry once. Reserve the exact footer for each possible prefix.
+    let mut cost = OPEN.len() + INTRO.len() + CLOSE.len() + 3;
+    let mut sections = [false; 2];
+    let mut shown = 0;
+    for (i, entry) in ranked.iter().enumerate() {
+        let (section, framing) = match entry.kind {
+            MemoryKind::Fact => (0, FACTS),
+            MemoryKind::Preference => (1, PREFERENCES),
+        };
+        if !sections[section] {
+            cost += framing.len() + 2;
+            sections[section] = true;
         }
-        shown -= 1;
+        cost += ENTRY_PREFIX.len()
+            + entry.scope.as_str().len()
+            + entry.id.as_str().len()
+            + entry.description.chars().count()
+            + 3;
+        if cost > MAX_CATALOG_CHARS {
+            break;
+        }
+        let hidden = ranked.len() - i - 1;
+        if hidden == 0
+            || cost + MORE_PREFIX.chars().count() + hidden.to_string().len() + MORE_SUFFIX.len()
+                < MAX_CATALOG_CHARS
+        {
+            shown = i + 1;
+        }
     }
+    Some(Catalog {
+        text: compose(&ranked, shown),
+        shown,
+    })
 }
 
-fn compose(entries: &[&IndexEntry], shown: usize) -> String {
-    let mut ranked = entries.to_vec();
-    ranked.sort_by(|a, b| by_recency(a, b));
+fn compose(ranked: &[&IndexEntry], shown: usize) -> String {
     let selected = &ranked[..shown];
     let mut out = String::new();
     out.push_str(OPEN);
@@ -104,9 +134,12 @@ fn push_section(out: &mut String, selected: &[&IndexEntry], kind: MemoryKind, fr
     }
 }
 
-fn by_recency(a: &IndexEntry, b: &IndexEntry) -> Ordering {
-    b.modified
-        .cmp(&a.modified)
+fn by_priority(a: &IndexEntry, b: &IndexEntry) -> Ordering {
+    b.pinned
+        .cmp(&a.pinned)
+        .then((b.kind == MemoryKind::Preference).cmp(&(a.kind == MemoryKind::Preference)))
+        .then(b.reads.cmp(&a.reads))
+        .then(b.modified.cmp(&a.modified))
         .then(a.scope.cmp(&b.scope))
         .then(a.id.cmp(&b.id))
 }
@@ -130,6 +163,10 @@ mod tests {
             id: MemoryId::new(id).unwrap(),
             kind,
             description: description.to_owned(),
+            pinned: false,
+            reads: 0,
+            last_read: None,
+            metadata: Default::default(),
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(secs),
         }
     }

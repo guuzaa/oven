@@ -4436,7 +4436,9 @@ dependencies = [
 name = "oven-mem"
 version = "0.1.8"
 dependencies = [
+ "chrono",
  "oven-host",
+ "pulldown-cmark",
  "serde",
  "serde_yaml",
  "tempdir",

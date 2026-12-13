@@ -30,7 +30,7 @@ fetched on demand.
 ```rust
 pub struct Memory {
     /// Filename stem and primary key within a scope: `proxy-requires-http2`.
-    pub id: String,
+    pub id: MemoryId,
     pub kind: MemoryKind,
     /// One line: the whole point of the catalog. See "Injection".
     pub description: String,
@@ -40,6 +40,7 @@ pub struct Memory {
     /// Session id current at write time, read from the session store, or
     /// `None` when there is no session. The model never supplies it.
     pub source: Option<String>,
+    pub metadata: Metadata,
 }
 
 pub enum MemoryKind { Fact, Preference }
@@ -65,13 +66,11 @@ is a workspace preference.
 part that costs context on every request — is built from it, and the body is
 only read when a specific memory turns out to matter.
 
-There is no `updated_at` field. The file's mtime is the recency order: a human
-edit bumps it for free, and a field that a hand edit forgets to bump would be
-a second source of truth. Ties (every file after a `git clone`) break by `id`,
-so the order is always deterministic.
+File mtime records the last edit. A separate local index tracks pins and reads.
+See “Retrieval and maintenance” for ranking and storage.
 
-Limits, enforced on write:
-
+The first three limits apply to both writes and reads. The fourth applies only
+when rendering the system prompt.
 
 | Limit               | Value      | Why                                                         |
 | ------------------- | ---------- | ----------------------------------------------------------- |
@@ -84,13 +83,10 @@ Limits, enforced on write:
 `id` is `[a-z0-9-]+`, not starting with `-`. It becomes a filename, so the
 charset is the confinement rule: no separator, no dot, no way to name a path.
 
-The catalog budget replaces a count cap. A count says nothing about what the
-entries cost; the budget is the thing that is actually spent. It is shared by
-both scopes, so a full workspace can refuse a user-scope write that another
-workspace would accept; the error names the budget, and the model forgets
-something to make room.
+The catalog budget is shared across scopes. Saving a note never requires
+evicting an older one. Use `memory_search` to find entries outside the catalog.
 
-## Where it lives
+## OKF storage and compatibility
 
 The scope of a memory is the directory it is in. One file per memory, the file
 is the source of truth, and a human with an editor is a first-class writer.
@@ -102,14 +98,37 @@ is the source of truth, and a human with an editor is a first-class writer.
 
 ```markdown
 ---
-kind: fact
+type: fact
+title: Internal proxy
+tags: [rust, http]
+timestamp: "2026-12-13T10:00:00Z"
+stale_after: "2027-03-13"
 description: The internal proxy only speaks HTTP/2; reqwest needs http2_prior_knowledge.
-source: 01J8Z…
+x-oven-session: 01J8Z…
 ---
 
 `reqwest::Client::builder().http2_prior_knowledge()` — without it the handshake
 resets. Seen on the corp proxy only, not on the open internet.
 ```
+
+Each scope is a separate flat bundle using the
+[Open Knowledge Format v0.3](https://github.com/open-knowledge-format/open-knowledge-format/blob/main/SPEC.md)
+conventions. Oven handles `type: fact` and `type: preference` in the bundle root.
+Other types and nested directories are left alone. Reserved `index.md` and
+`log.md` files are excluded even if their metadata describes a memory.
+Rename any legacy notes with those names to unique slugs before using them.
+
+Old files with `kind` and `source` remain readable. Opening or listing a bundle
+does not rewrite it. On the next store write Oven emits `type`, records the
+session in `x-oven-session` when available and stamps `timestamp` in UTC. Tool
+arguments still use `kind`. For native OKF files a missing description falls
+back to the title, then the ID. The same one-line and length limits apply.
+
+On revision, omitted title, tags and review date retain their previous values.
+Use an empty tag array or empty review date string to clear them. Unknown YAML
+fields, including nested provenance records, survive updates as values.
+Serialization may change formatting and comments. Oven does not certify
+external provenance or verification claims.
 
 The filename is the id. It is not repeated in the frontmatter, so renaming a
 file cannot make the two disagree. The fences are split by
@@ -135,7 +154,7 @@ keeps a stray temp file out of the catalog.
 the user's call. The consequence is that a committed memory is shared, and the
 model is told never to store secrets.
 
-`source` is not decoration. A memory the model wrote is a claim about the
+The internal `source` field maps to `x-oven-session`. A memory the model wrote is a claim about the
 user or the repository, and `/memory show` has to be able to answer "where did
 you get that". It is the session that is current when `memory_write` runs —
 the same store `/clear` and `/compact` switch — and `None` when the app was
@@ -147,7 +166,7 @@ Memory follows the shape of skill and instruction discovery: `tokio::fs`,
 loaded once in `AppBuilder::apply_config`.
 
 - `MemoryStore::load(dirs).await` reads every `*.md` once at open and builds an
-in-memory index of `(scope, id) -> kind, description, mtime`. Bodies are not
+in-memory index of `(scope, id) -> kind, description, mtime, OKF metadata`. Bodies are not
 kept.
 - `read` reads one body from disk on every call, exactly like `skill_read`. A
 body the user edited in another window is visible immediately.
@@ -159,14 +178,17 @@ index can be stale (another session, a hand edit); the file cannot.
 - The index lives behind a `std::sync::RwLock` that is never held across an
 `.await`: take the lock, copy what is needed, release, then do I/O.
 
-The catalog is rendered from the index once, when the agent is built (see
-"Injection"), so the request path never touches the disk or the lock.
+A per-store async mutex serializes mutations. Separate processes can still
+race. Ordinary writes use atomic replacement. Compaction publishes a complete
+temporary file with a hard link that fails if the target already exists.
+The request path reads a short list of changes in memory and does no file I/O.
 
-## Three tools
+## Four tools
 
 ```rust
+memory_search { query?, tags?, status?, scope?, kind?, limit? }
 memory_read   { scope, id }                              // full body
-memory_write  { scope, id, kind, description, body }     // upsert by id
+memory_write  { scope, id, kind, description, body, title?, tags?, stale_after? }
 memory_forget { scope, id }
 ```
 
@@ -177,21 +199,19 @@ created or replaced a memory, and when it replaced one it quotes the previous
 description, so an unrelated fact being overwritten by a colliding slug is
 visible to the model instead of silent.
 
-A write that breaks a limit — including the catalog budget — fails as a tool
-error naming the limit, so the model can shorten it or forget something and
-retry. Same protocol as `todo_write`, which rejects rather than truncates.
-
-`memory_read` exists because the catalog lists every memory and names it by
-`scope/id`; reading by that name is the only retrieval the catalog needs. There
-is deliberately no `memory_list` (the catalog is the list) and, for now, no
-`memory_search`. See "Retrieval".
+Invalid descriptions, oversized bodies and unreadable existing notes cause
+the write to fail. A new ID with identical scope, kind, title, tags, deadline, description and body
+returns the existing ID. Similar descriptions in the same scope and kind
+produce up to three suggestions. The comparison uses case-insensitive equality
+or at least 75% word-set overlap for descriptions with three or more distinct
+words. Similarity alone never merges two existing notes.
 
 `memory_forget` ships in this phase. The model discovers stale memory while
 it works — a moved path, a changed command — and the only alternative to
 deleting it is overwriting it with something equally unverified. `/memory rm`
 is the human's path; this is the model's.
 
-Permissions: `memory_read` is `ToolPermission::Read`; `memory_write` and
+Permissions: `memory_read` and `memory_search` are `ToolPermission::Read`; `memory_write` and
 `memory_forget` are `ToolPermission::Write`. Nothing in the tool layer has to
 know about roles or modes: `AgentMode::Ask` hides the two writers. Note that
 `Agent` and `Plan` mode run a `Write` tool without an approval prompt, so a
@@ -249,42 +269,33 @@ instructions say otherwise. The code cannot confirm or refute them.
 
 Each kind gets its own section and its own framing, so the trust rule is
 stated once per section instead of once per entry, and a section with no
-entries is omitted. Entries are ordered newest first within a section, and the
-budget is spent across both. When the budget is hit, the block ends with
-`- … N more not shown`; that happens only through files a human added by hand,
-or two sessions writing at once, because `memory_write` refuses a write that
-would overflow the index it can see.
+entries is omitted. Both sections share a ranked selection. The renderer sorts
+once and counts characters including headings, separators and the omitted count.
 
-Freezing is the cache decision. Provider caches match on a prefix, and the
-base system prompt is the front of every request. A checklist is a user message
-on the single request after it changes. A reminder is a user message on the
-request after five tool rounds skip `todo_write`, then the count restarts.
-Neither is stored, and neither touches that prefix. A memory section
-inside the base is byte-identical for the whole session, so it costs one
-cached prefix and never a miss. Re-rendering it after every write would miss
-the entire history once per write, and buy nothing: the model already has
-what it wrote, in the `memory_write` result.
+### Changes during a session
 
-Consequences worth stating:
+The base prompt stays byte-identical for cache reuse. The shared read tool
+supplies an ephemeral `<memory_changes>` message on requests from the driver
+and subagents. It lists the most recent change for each of up to 12 IDs,
+including removals. If more changed, the message directs the model to check
+older notes against disk. The message survives history compaction through the
+shared store and is never appended to history. External edits to bodies are
+visible on read. Restart to discover files added by another process.
 
-- **A write reaches the catalog on the next start.** The same holds for a
-description edited by hand or a file dropped into the directory. A body is
-never stale: `memory_read` reads the disk.
-- **No memories, no block.** An empty `<memory>` block is pure noise.
-`--amnesia` produces the same system prompt as before this feature.
-- **Compaction needs nothing.** The system prompt is not history; compaction
-replaces the history and the catalog stays where it was.
-- `oven-agent` **needs nothing.** The catalog is a string the app appends to
-the system prompt it already composes; there is no `Agent::with_memory` and
-no change to `build_request`.
-- **Subagents inherit it read-only.** Roles are built from the main system
-prompt, so subagents see the same catalog, and `memory_read` reaches
-`explore` through the existing `ToolPermission::Read` partition. A repo
-gotcha is exactly what a read-only search needs. The two writers join
-`CHILD_TOOLS_EXCLUDED`, so a delegated run cannot write memories about the
-user's workspace behind the driver's back.
+### Compaction
 
+When memory is enabled and the mode allows writes, the same summary request
+also asks for up to three verified workspace facts. The model appends a final
+`OVEN_MEMORY_JSON=` line containing an array of objects with `id`,
+`description` and `body`. A plain summary still works. Malformed candidate
+data is discarded separately from the summary.
 
+The runtime accepts only new workspace facts, skips similar descriptions and
+IDs changed during this run, and records the source session before switching
+sessions. Successful additions appear in the completion notice. A failed
+candidate never blocks compaction. The prompt excludes secrets, preferences,
+unverified claims and transient work. These content judgments depend on the
+model. Ask mode and `--amnesia` omit extraction.
 
 ## Trust
 
@@ -319,7 +330,7 @@ oven-host   split_frontmatter, write_atomic
    │    └── oven-mem     Memory, limits, id validation, file format,
    │                     MemoryStore, catalog rendering
    │            ▲
-oven-agent      │        (unchanged)
+oven-agent      │        (request notes and compaction)
    ▲            │
    └──── oven-app        memory tools, dirs, config, /memory, wiring
             ▲
@@ -332,9 +343,9 @@ oven-agent      │        (unchanged)
 | `split_frontmatter`, `write_atomic`                             | `oven-host` | host file primitives; skills share the splitter                   |
 | `Memory`, limits, id validation, file parse/render              | `oven-mem`  | nouns and their pure rules                                        |
 | `MemoryStore` (load, index, read, put, forget), catalog block   | `oven-mem`  | the directories and their I/O, usable without an agent            |
-| `memory_read`, `memory_write`, `memory_forget`                  | `oven-app`  | adapters to `oven_agent::Tool`, like `McpTool`; one file each     |
+| `memory_search`, `memory_read`, `memory_write`, `memory_forget`                  | `oven-app`  | adapters to `oven_agent::Tool`, like `McpTool`; one file each     |
 | `dirs::memory_roots(root)`, `load_memory`, wiring, `/memory`     | `oven-app`  | exactly like `dirs::skill_dirs` and the `apply_config` skill load |
-| `oven mem ls | show | rm | edit`                                | `oven-tui`  | through `oven-app`, like `oven model`                             |
+| `oven mem ls / show / rm / edit / pin / unpin / stats / stale / deprecate`                                | `oven-tui`  | through `oven-app`, like `oven model`                             |
 
 
 The tools live in `oven-app` rather than `oven-mem` because they implement
@@ -352,7 +363,7 @@ the memory directory is chosen by the app, not by the model.
 ## App integration
 
 `AppBuilder::load_memory` loads the store; building the agents then renders
-the catalog into the system prompt and adds the three tools to the base tool
+the catalog into the system prompt and adds the four tools to the base tool
 set. The runtime keeps the same `Arc<MemoryStore>` for `/memory`.
 
 `session`'s hydration path needs nothing: memory does not live in the session
@@ -383,59 +394,67 @@ the line it sits on.
 `/memory` and `oven mem` are the human's levers for the whole feature, which
 is why they ship in the same phase as the tools rather than after them.
 
-The listing ends with what the model gets to see. The catalog is truncated to
-`MAX_CATALOG_CHARS`, so a memory can be listed and still be invisible to the
-model; the last line says how many of them reach the model's catalog, and when
-the budget is full, that no new memory can be written. Without it, the human
-would read a list of eighty memories while the model saw only the newest
-fifty-six, and the writes that fail because of it would come as a surprise.
+`oven mem delete workspace/build` removes one memory, just like
+`oven mem rm workspace/build`. A bare ID works when it is unique across scopes.
 
-There is no `AppState` field and no `AppEvent` for memory in this phase. The
-write already renders as a tool call, and `/memory` answers the rest.
+The listing shows current entries. In the app the footer reports the frozen
+catalog counts and indicates subsequent changes. The CLI computes a fresh preview.
 
-## Retrieval: why there is no RAG
+## Retrieval and maintenance
 
-The question that retrieval answers is "which of my memories matter right
-now". At this scale the model answers it better than any index does: the
-catalog is a few thousand characters of one-line descriptions, and the model
-has all of them in context. Recall is total by construction, and the ranking
-is done by the model with the whole task in view.
+Only stable memories enter the catalog. Missing status defaults to stable.
+`oven mem deprecate old-build --by new-build` keeps the original file and
+records `status: deprecated` and `superseded_by: /new-build.md`. Omit
+`--by` when there is no replacement. A replacement must exist, be stable
+and belong to the same scope. A bare replacement ID uses the original scope.
+Lists and direct reads retain historical entries. Search ranks current entries
+first. Use `status: deprecated` or `status: draft` to find historical records.
+The catalog prioritizes pins, then preferences, then higher recall counts and
+newer edits. Ties break by scope and ID. The selected entries are grouped by kind.
+Search scans the indexed files on demand, matching every whitespace-separated
+term as a case-insensitive substring. Each term scores 4 in the ID, 2 in the
+title, description or tags and 1 in the body, using its best field. Newer edits
+win score ties. Supply at least one of query, tags or status. Tag filters
+require every requested tag and ignore case. For example,
+`memory_search({"tags":["rust","http"],"scope":"workspace"})`.
+Reads expose same-scope Markdown links such as `[Build](build.md)` as
+related IDs. A link can point to a missing note. Oven never automatically
+opens the target.
+The tool returns five references by default and accepts limits from 1 through 20.
+Use `memory_read` for the full text. Search has no embedding dependency and
+does not translate between languages.
 
-Automatic retrieval also needs a query, and the right one rarely exists when
-the turn starts: "fix the login bug" and "the proxy only speaks HTTP/2" connect
-three tool calls later, when the agent touches `reqwest`. A catalog that is
-always present lets the model make that link when it gets there. Per-turn
-retrieved content would also change the request every turn, which is exactly
-what freezing the catalog avoids.
+```sh
+oven mem pin workspace/build
+oven mem unpin workspace/build
+oven mem stats
+oven mem stale
+oven mem stale --days 90
+oven mem stale --days 90 --delete
+```
 
-Embeddings would cost what this design is built to avoid: a model or API
-dependency, an index that has to stay consistent with files a human edits
-and `git` rewrites, and a query path that is no longer a plain read of what is
-on disk.
+Pins and approximate recall counts live under `~/.oven/memory-stats/`.
+Workspace data uses a hash of the workspace path. Old `.stats/` files inside
+the bundle remain readable. Without a home directory pins use the workspace
+and counts stay in memory. Explicit recalls outside Ask mode count as reads.
+Concurrent processes can lose counter updates.
 
-`MAX_CATALOG_CHARS` is the trigger for revisiting this. When workspaces
-regularly fill it, add `memory_search`: a tool the model calls with its own
-query, at the moment it knows what it needs, returning at most a `limit` of
-entries with bodies capped. The catalog then shows the newest entries and says
-how many it left out. A lexical filter is the cheap first version, but it
-misses across languages — a user writing Chinese against English descriptions
-never matches — so if that is the common case, go straight to embeddings
-behind the same tool. Retrieval stays model-invoked either way; automatic
-injection is not on the path.
+`oven mem stale` previews stable facts in both scopes. For OKF notes it
+uses the absolute `stale_after` instant. Date-only values mean midnight UTC.
+Undated OKF notes have no default deadline. Legacy files use a 90-day file
+age. An explicit `--days N` overrides deadlines and uses file mtime for
+both formats. A review date says when to check a claim again.
 
-Retrieval over the *codebase* is a different feature with different economics
-and is out of scope here.
+Add `-d` or `--delete` to permanently remove matching unpinned facts in both
+scopes. Invalid deadlines are reported and protected from bulk deletion.
+Deletion rechecks metadata, modification time and pin status. Neither
+preferences nor historical entries qualify. Deleting a replacement may
+leave a dangling link in an older note.
 
 ## Decided against, for now
 
-- **Automatic extraction after every turn.** Most turns contain nothing worth
-keeping forever, and a wrong memory is paid for in every later session. When
-it lands, it is a side task on the compaction call, which already sees the
-whole conversation, returning "0–3 facts that outlive this summary" with no
-second model call, and going through the same write path, budget and
-`source` as `memory_write`. It is also what will fill the budget first.
 - **Memory promoted into skills.** Automatic promotion ("read N times becomes
-a skill") needs usage counters and bypasses the human exactly where trust
+a skill") would bypass the human exactly where trust
 goes up. Writing a skill stays a user decision; today that is asking the
 model to write `.oven/skills/<id>/SKILL.md` with the normal file tools,
 which is visible in the transcript and the diff. A `/skill new <id>` prompt
@@ -465,16 +484,16 @@ per-session copy would make the two disagree on resume.
 | Memory unparsable / no frontmatter   | skipped, logged once at load; never a hard error, never a truncation                   |
 | File name is not a valid id          | skipped, logged once at load                                                           |
 | Write breaks a limit                 | `ToolResult::Failed` naming the limit; the model retries shorter or forgets one        |
-| Write would overflow the catalog     | `ToolResult::Failed` naming `MAX_CATALOG_CHARS`; the index is unchanged                |
+| Write would overflow the catalog     | saved and searchable outside the prompt                |
 | Write fails on disk                  | `ToolResult::Failed` with the OS error; the index is unchanged; never a silent success |
 | `scope = user` and no home directory | `ToolResult::Failed` saying the user scope is unavailable                              |
 | Crash between temp file and rename   | the temp file is ignored by the loader; the old memory is intact                       |
-| Two sessions write the same `id`     | last rename wins; the second write reports "replaced" with the first one's description |
+| Two sessions write the same `id`     | ordinary writes use last rename wins, each reports what it read before publishing |
 | Two sessions overflow the budget     | both writes land; the next start renders up to the budget with "N more not shown"      |
 | User hand-edits a body mid-session   | visible on the next `memory_read`; no cache to invalidate                              |
 | User hand-edits a description        | reaches the catalog on the next start                                                  |
-| `id` collides with an unrelated fact | the write result reports the replaced description, so the model can see and undo it    |
-| Catalog over budget                  | rendered up to the budget, newest first, with a "N more not shown" line                |
+| `id` collides with an unrelated fact | the write result reports the replaced description, so the model can flag it    |
+| Catalog over budget                  | rendered up to the budget, ranked, with a "N more not shown" line                |
 
 
 
@@ -484,7 +503,7 @@ per-session copy would make the two disagree on resume.
 Stores use a temp directory for each root; nothing needs a real home directory.
 
 - Store (`oven-mem`): load round-trip, upsert by `id`, each limit rejected by
-name, catalog budget rejection leaves the index unchanged, unparsable file
+name, overflow stays searchable, unparsable file
 skipped, foreign file and stray temp file ignored, invalid id rejected
 (`../x`, `a/b`, `A`, empty, too long), scope routing to the right root,
 forget removes the file and the index entry.
@@ -492,8 +511,8 @@ forget removes the file and the index entry.
 is returned by `read` without a reload, and a file written behind the
 store's back makes `put` report "replaced" with that file's description.
 - Catalog renderer: facts and preferences in separate sections with their own
-framing, a section omitted when it has no entries, newest first with ties
-broken by `id`, bounded output with the "N more" line, empty when there is
+framing, a section omitted when it has no entries, pins, preferences, reads and recency with ties
+broken by scope and ID, bounded output with the "N more" line, empty when there is
 nothing.
 - `oven-host`: `write_atomic` leaves either the old or the new content, never
 a partial file; `split_frontmatter` already covers inline `---`, CRLF and

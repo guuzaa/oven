@@ -1,39 +1,50 @@
 use oven_host::split_frontmatter;
-use serde::Deserialize;
+
 use serde_yaml::{Mapping, Value};
 
 use crate::error::MemoryError;
 use crate::model::{Memory, MemoryId, MemoryKind, MemoryScope};
 
 const FENCE: &str = "---";
-const KIND_KEY: &str = "kind";
+const KIND_KEY: &str = "type";
 const DESCRIPTION_KEY: &str = "description";
-const SOURCE_KEY: &str = "source";
-
-#[derive(Debug, Deserialize)]
-struct Front {
-    #[serde(default)]
-    kind: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    source: Option<String>,
-}
+const SOURCE_KEY: &str = "x-oven-session";
 
 pub fn parse(id: MemoryId, scope: MemoryScope, raw: &str) -> Result<Memory, MemoryError> {
     let Some((front, body)) = split_frontmatter(raw) else {
         return Err(MemoryError::MissingFrontmatter);
     };
-    let front: Front = serde_yaml::from_str(front).map_err(|_| MemoryError::InvalidFrontmatter)?;
-    let kind = kind_from_front(front.kind)?;
-    let description = front.description.unwrap_or_default().trim().to_owned();
+    let mut map: Mapping =
+        serde_yaml::from_str(front).map_err(|_| MemoryError::InvalidFrontmatter)?;
+    let legacy = !map.contains_key(KIND_KEY);
+    let mut take = |key: &str| -> Result<Option<String>, MemoryError> {
+        match map.remove(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s)),
+            Some(Value::Number(n)) => Ok(Some(n.to_string())),
+            Some(Value::Bool(b)) => Ok(Some(b.to_string())),
+            _ => Err(MemoryError::InvalidFrontmatter),
+        }
+    };
+    let kind = kind_from_front(take(if legacy { "kind" } else { KIND_KEY })?)?;
+    let source = take(if legacy { "source" } else { SOURCE_KEY })?;
+    let description = take(DESCRIPTION_KEY)?;
+    let mut metadata: crate::Metadata =
+        serde_yaml::from_value(Value::Mapping(map)).map_err(|_| MemoryError::InvalidFrontmatter)?;
+    metadata.legacy = legacy;
+    let description = description
+        .or_else(|| (!legacy).then(|| metadata.title.clone().unwrap_or_else(|| id.to_string())))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
     if description.is_empty() {
         return Err(MemoryError::MissingDescription);
     }
-    let source = front.source.and_then(|value| {
+    let source = source.and_then(|value| {
         let value = value.trim().to_owned();
         if value.is_empty() { None } else { Some(value) }
     });
+    validate(&description, trim_leading_blank_line(body))?;
     Ok(Memory {
         id,
         kind,
@@ -41,7 +52,24 @@ pub fn parse(id: MemoryId, scope: MemoryScope, raw: &str) -> Result<Memory, Memo
         body: trim_leading_blank_line(body).to_owned(),
         scope,
         source,
+        metadata,
     })
+}
+
+pub(crate) fn validate(description: &str, body: &str) -> Result<(), MemoryError> {
+    if description.trim().is_empty() {
+        return Err(MemoryError::MissingDescription);
+    }
+    if description.contains(['\r', '\n']) {
+        return Err(MemoryError::Multiline);
+    }
+    if description.chars().count() > crate::MAX_DESCRIPTION {
+        return Err(MemoryError::DescriptionTooLong);
+    }
+    if body.chars().count() > crate::MAX_BODY {
+        return Err(MemoryError::BodyTooLong);
+    }
+    Ok(())
 }
 
 pub fn render(memory: &Memory) -> Result<String, MemoryError> {
@@ -53,6 +81,14 @@ pub fn render(memory: &Memory) -> Result<String, MemoryError> {
     );
     if let Some(source) = &memory.source {
         map.insert(Value::from(SOURCE_KEY), Value::from(source.as_str()));
+    }
+    let Value::Mapping(fields) =
+        serde_yaml::to_value(&memory.metadata).map_err(|_| MemoryError::InvalidFrontmatter)?
+    else {
+        return Err(MemoryError::InvalidFrontmatter);
+    };
+    for (key, value) in fields {
+        map.entry(key).or_insert(value);
     }
     let yaml = serde_yaml::to_string(&map).map_err(|err| MemoryError::Render {
         message: err.to_string(),
@@ -109,6 +145,7 @@ mod tests {
             body: "use http2_prior_knowledge\n".into(),
             scope: MemoryScope::Workspace,
             source,
+            metadata: Default::default(),
         }
     }
 
@@ -170,10 +207,15 @@ mod tests {
     }
 
     #[test]
-    fn unknown_keys_and_over_limit_body_still_load() {
+    fn unknown_keys_survive_but_body_limit_applies() {
         let body = "x".repeat(MAX_BODY + 1);
         let raw = format!("---\nkind: fact\ndescription: hello\nextra: ignored\n---\n\n{body}");
-        let memory = parse(id(), MemoryScope::Workspace, &raw).unwrap();
+        assert_eq!(
+            parse(id(), MemoryScope::Workspace, &raw),
+            Err(MemoryError::BodyTooLong)
+        );
+        let body = "x".repeat(MAX_BODY);
+        let memory = parse(id(), MemoryScope::Workspace, &raw[..raw.len() - 1]).unwrap();
         assert_eq!(memory.description, "hello");
         assert_eq!(memory.body, body);
         assert!(memory.source.is_none());

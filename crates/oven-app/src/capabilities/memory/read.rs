@@ -24,6 +24,10 @@ impl MemoryReadTool {
 
 #[async_trait]
 impl Tool for MemoryReadTool {
+    fn request_note(&self) -> Option<String> {
+        self.store.delta()
+    }
+
     fn name(&self) -> &str {
         Self::NAME
     }
@@ -33,7 +37,7 @@ impl Tool for MemoryReadTool {
     }
 
     fn description(&self) -> &'static str {
-        "Read one saved memory by scope and id. The system prompt lists every memory; \
+        "Read one saved memory by scope and id. Use memory_search for entries outside the catalog; \
          this returns its kind, description and body."
     }
 
@@ -55,7 +59,7 @@ impl Tool for MemoryReadTool {
         }
     }
 
-    async fn run(&self, args: &Value, _cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
+    async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
         let scope_raw = required_str(args, "scope", Self::NAME)?;
         let id_raw = required_str(args, "id", Self::NAME)?;
         let id = parse_id(id_raw)?;
@@ -65,6 +69,9 @@ impl Tool for MemoryReadTool {
             .read(scope, &id)
             .await
             .map_err(|err| AgentError::from(err.to_string()))?;
+        if cx.mode() != oven_proto::AgentMode::Ask {
+            self.store.record_read(scope, &id).await;
+        }
         let mut out = header(&memory);
         out.push('\n');
         out.push_str(&memory.body);

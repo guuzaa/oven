@@ -4980,7 +4980,7 @@ async fn slash_memory_lists_shows_and_removes() {
     assert!(!user.join("newer.md").exists());
     assert_eq!(
         handle.prompt("/memory").await.unwrap(),
-        "workspace:\n- older (fact) old fact\n\ncatalog: 1 of 1 memories in the model's catalog"
+        "workspace:\n- older (fact) old fact\n\ncatalog: 2 of 2 memories in the model's catalog at startup, with subsequent changes sent separately"
     );
     handle.shutdown().await;
 }
@@ -6451,4 +6451,63 @@ async fn image_on_legacy_session_forks_before_writing_new_sources() {
     assert_eq!(crate::session::session_format_version(&records), 3);
     assert!(matches!(&records[1],Record::Message{message,..} if message.text()=="before"));
     assert!(matches!(&records[2],Record::Message{message,..} if message.text()=="after"));
+}
+
+#[tokio::test]
+async fn compact_saves_workspace_fact_with_original_source_and_clean_summary() {
+    let tmp = tempdir::TempDir::new("compact-memory").unwrap();
+    let mut app = AppBuilder::new(tmp.path());
+    let store = memory_store(&tmp.path().join("workspace"), &tmp.path().join("user")).await;
+    app.set_memory(store.clone());
+    let dir = tmp.path().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let session = Session::open(&dir, "s1").await.unwrap();
+    let response = r#"brief
+OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"test output"},{"id":"invalid/id","description":"bad","body":"bad"}]"#;
+    let mock = MockProvider::new(vec![text_response("one"), text_response(response)]);
+    let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    handle.prompt("hello").await.unwrap();
+    assert!(
+        handle
+            .prompt("/compact")
+            .await
+            .unwrap()
+            .contains("workspace/fact")
+    );
+    let text = user_texts(&history(&handle));
+    assert!(text[0].ends_with("brief"), "{text:?}");
+    assert_eq!(store.entries().len(), 1);
+    let fact = store
+        .read(
+            oven_mem::MemoryScope::Workspace,
+            &oven_mem::MemoryId::new("fact").unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fact.source.as_deref(), Some("s1"));
+    assert!(store.delta().unwrap().contains("workspace/fact"));
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn ask_compact_does_not_save_memory() {
+    let tmp = tempdir::TempDir::new("ask-compact").unwrap();
+    let mut app = AppBuilder::new(tmp.path());
+    let store = memory_store(&tmp.path().join("workspace"), &tmp.path().join("user")).await;
+    app.set_memory(store.clone());
+    let response = r#"brief
+OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
+    let mock = MockProvider::new(vec![text_response("one"), text_response(response)]);
+    let handle = spawn_app(&app, Box::new(mock)).await;
+    handle.set_mode(AgentMode::Ask);
+    handle.prompt("hello").await.unwrap();
+    assert!(
+        handle
+            .prompt("/compact")
+            .await
+            .unwrap()
+            .contains("context compacted")
+    );
+    assert!(store.entries().is_empty());
+    handle.shutdown().await;
 }

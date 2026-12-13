@@ -297,6 +297,7 @@ async fn unloaded_matches_prompt_without_memory() {
 async fn memory_read_is_in_the_explore_tool_set() {
     let tmp = tempdir::TempDir::new("memory-read-explore").unwrap();
     let captured = capture(tmp.path(), AppConfig::default()).await;
+    assert!(has_tool(&captured.explore_tools, "memory_search"));
     assert!(
         captured
             .explore_tools
@@ -355,6 +356,9 @@ impl Provider for ScriptedProvider {
         req: &Request,
         _options: &CallOptions,
     ) -> Result<Response, ProviderError> {
+        if !self.systems.lock().unwrap().is_empty() {
+            assert!(req.messages.iter().any(|m|m.content.iter().any(|b|matches!(b,ContentBlock::Text{text} if text.contains("<memory_changes>") && text.contains("brand new description")))));
+        }
         self.systems
             .lock()
             .unwrap()

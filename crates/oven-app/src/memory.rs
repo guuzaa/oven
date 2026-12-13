@@ -55,6 +55,43 @@ pub(crate) fn parse_ref(raw: &str) -> Result<MemoryRef, AppError> {
     }
 }
 
+pub(crate) async fn save_candidate(
+    store: &MemoryStore,
+    value: serde_json::Value,
+    source: Option<String>,
+) -> Option<MemoryId> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Candidate {
+        id: String,
+        description: String,
+        body: String,
+    }
+    let candidate: Candidate = serde_json::from_value(value).ok()?;
+    if candidate.body.trim().is_empty() {
+        return None;
+    }
+    let id = MemoryId::new(&candidate.id).ok()?;
+    let memory = Memory {
+        id: id.clone(),
+        scope: MemoryScope::Workspace,
+        kind: oven_mem::MemoryKind::Fact,
+        description: candidate.description,
+        body: candidate.body,
+        source,
+        metadata: Default::default(),
+    };
+    match store.insert_candidate(memory).await {
+        Ok(oven_mem::PutOutcome::Created) => Some(id),
+        Ok(_) => None,
+        Err(MemoryError::Conflict) => None,
+        Err(err) => {
+            tracing::warn!(%err,"skipped compact memory");
+            None
+        }
+    }
+}
+
 pub async fn open(root: &Path) -> Arc<MemoryStore> {
     Arc::new(MemoryStore::load(crate::dirs::memory_roots(root)).await)
 }
@@ -69,6 +106,131 @@ pub async fn show(store: &MemoryStore, raw: &str) -> Result<String, AppError> {
 
 pub async fn remove(store: &MemoryStore, raw: &str) -> Result<String, AppError> {
     Ok(apply(store, MemoryAction::Remove(parse_ref(raw)?)).await)
+}
+
+pub async fn pin(store: &MemoryStore, raw: &str, pinned: bool) -> Result<String, AppError> {
+    let (scope, id) = resolve(store, &parse_ref(raw)?).map_err(AppError::Runtime)?;
+    store
+        .set_pin(scope, &id, pinned)
+        .await
+        .map_err(|e| AppError::Runtime(e.to_string()))?;
+    let action = if pinned { "pinned" } else { "unpinned" };
+    Ok(format!("{action} {scope}/{id}"))
+}
+
+fn age(time: std::time::SystemTime) -> u64 {
+    time.elapsed().unwrap_or_default().as_secs() / 86400
+}
+
+pub async fn deprecate(
+    store: &MemoryStore,
+    raw: &str,
+    by: Option<&str>,
+) -> Result<String, AppError> {
+    let (scope, id) = resolve(store, &parse_ref(raw)?).map_err(AppError::Runtime)?;
+    let target = match by.map(parse_ref).transpose()? {
+        Some(MemoryRef::Scoped { scope: other, .. }) if other != scope => {
+            return Err(AppError::Runtime(
+                MemoryError::InvalidReplacement.to_string(),
+            ));
+        }
+        Some(MemoryRef::Scoped { id, .. } | MemoryRef::Bare(id)) => Some(id),
+        None => None,
+    };
+    store
+        .deprecate(scope, &id, target.as_ref())
+        .await
+        .map_err(|e| AppError::Runtime(e.to_string()))?;
+    Ok(format!("deprecated {scope}/{id}"))
+}
+
+#[derive(Clone, Copy)]
+enum Report {
+    Stats,
+    Stale(Option<u64>),
+}
+
+fn matching_entries(
+    store: &MemoryStore,
+    report: Report,
+) -> impl Iterator<Item = oven_mem::IndexEntry> {
+    store.entries().into_iter().filter(move |entry| {
+        let Report::Stale(days) = report else {
+            return true;
+        };
+        if entry.kind != oven_mem::MemoryKind::Fact || !entry.metadata.current() {
+            return false;
+        }
+        match days {
+            Some(days) => age(entry.modified) >= days,
+            None if entry.metadata.legacy => age(entry.modified) >= 90,
+            None => entry.metadata.due().unwrap_or(true),
+        }
+    })
+}
+
+pub async fn stale(
+    store: &MemoryStore,
+    days: Option<u64>,
+    delete: bool,
+) -> Result<String, AppError> {
+    if !delete {
+        return Ok(render_stats(store, Report::Stale(days)));
+    }
+    let mut lines = Vec::new();
+    let mut failed = false;
+    for entry in matching_entries(store, Report::Stale(days)) {
+        let name = format!("{}/{}", entry.scope, entry.id);
+        if entry.metadata.deadline().is_err() {
+            lines.push(format!("skipped invalid stale_after: {name}"));
+            continue;
+        }
+        lines.push(match store.forget_unchanged_fact(&entry).await {
+            Ok(true) => format!("{REMOVED_MEMORY}: {name}"),
+            Ok(false) => format!("skipped pinned or changed memory: {name}"),
+            Err(err) => {
+                failed = true;
+                format!("failed to remove {name}: {err}")
+            }
+        });
+    }
+    if failed {
+        return Err(AppError::Runtime(lines.join("\n")));
+    }
+    Ok(render_matches(lines))
+}
+
+pub fn stats(store: &MemoryStore) -> String {
+    render_stats(store, Report::Stats)
+}
+
+fn render_stats(store: &MemoryStore, report: Report) -> String {
+    let mut lines = Vec::new();
+    for e in matching_entries(store, report) {
+        let days = age(e.modified);
+        let last = e
+            .last_read
+            .map(|t| format!("{}d ago", age(t)))
+            .unwrap_or_else(|| "never".into());
+        let deadline = match e.metadata.stale_after.as_deref() {
+            Some(date) if e.metadata.deadline().is_err() => format!("  invalid stale_after={date}"),
+            Some(date) => format!("  stale_after={date}"),
+            None => String::new(),
+        };
+        lines.push(format!(
+            "{}/{}  reads={}  last_read={}  modified={}d ago  pinned={}{deadline}",
+            e.scope, e.id, e.reads, last, days, e.pinned
+        ));
+    }
+    render_matches(lines)
+}
+
+fn render_matches(lines: Vec<String>) -> String {
+    if lines.is_empty() {
+        "no matching memories".into()
+    } else {
+        lines.join("\n")
+    }
 }
 
 pub async fn file_path(store: &MemoryStore, raw: &str) -> Result<PathBuf, AppError> {
@@ -122,9 +284,14 @@ fn render_list(store: &MemoryStore) -> String {
         }
         let _ = writeln!(out, "{scope}:");
         for entry in group {
+            let status = if entry.metadata.current() {
+                String::new()
+            } else {
+                format!(" [{}]", entry.metadata.status())
+            };
             let _ = writeln!(
                 out,
-                "{LIST_BULLET}{} ({}) {}",
+                "{LIST_BULLET}{} ({}){status} {}",
                 entry.id,
                 entry.kind.as_str(),
                 entry.description
@@ -142,15 +309,21 @@ fn render_list(store: &MemoryStore) -> String {
 /// What the model gets to see. The catalog is truncated to its budget, so a
 /// memory can be listed here and still be invisible to the model.
 fn catalog_footer(store: &MemoryStore) -> Option<String> {
-    let shown = store.catalog()?.shown;
-    let total = store.entries().len();
-    Some(match shown == total {
+    let (shown, total) = match store.frozen_counts() {
+        Some(counts) => counts,
+        None => (store.catalog()?.shown, store.current_count()),
+    };
+    let mut footer = match shown == total {
         true => format!("{CATALOG_LABEL}: {shown} of {total} memories in the model's catalog"),
         false => format!(
             "{CATALOG_LABEL}: {shown} of {total} memories in the model's catalog; \
-             the {MAX_CATALOG_CHARS}-char budget is full, so no new memory can be written"
+             the {MAX_CATALOG_CHARS}-char budget is full, use memory_search for the rest"
         ),
-    })
+    };
+    if store.frozen_counts().is_some() && store.delta().is_some() {
+        footer.push_str(" at startup, with subsequent changes sent separately");
+    }
+    Some(footer)
 }
 
 async fn show_ref(store: &MemoryStore, memory_ref: &MemoryRef) -> String {
@@ -408,7 +581,7 @@ mod tests {
         );
         assert!(!footer.contains("80 of 80"), "{footer}");
         assert!(footer.contains("budget is full"), "{footer}");
-        assert!(footer.contains("no new memory can be written"), "{footer}");
+        assert!(footer.contains("use memory_search"), "{footer}");
     }
 
     #[tokio::test]
@@ -565,5 +738,108 @@ mod tests {
         assert_eq!(err.to_string(), NO_EDITOR);
         let err = editor_program(None, None).unwrap_err();
         assert_eq!(err.to_string(), NO_EDITOR);
+    }
+
+    #[tokio::test]
+    async fn stale_deletion_preserves_pins_preferences_and_changed_files() {
+        let tmp = tempdir::TempDir::new("memory-stale").unwrap();
+        let workspace = tmp.path().join("workspace");
+        let user = tmp.path().join("user");
+        for name in ["old", "pinned", "edited"] {
+            write_memory(&workspace, name, MemoryKind::Fact, "fact", "body", None, 10);
+        }
+        write_memory(&user, "old", MemoryKind::Fact, "fact", "body", None, 10);
+        write_memory(
+            &user,
+            "pref",
+            MemoryKind::Preference,
+            "pref",
+            "body",
+            None,
+            10,
+        );
+        let now = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        write_memory(
+            &workspace,
+            "fresh",
+            MemoryKind::Fact,
+            "fact",
+            "body",
+            None,
+            now,
+        );
+        let store = loaded(&workspace, &user).await;
+        pin(&store, "pinned", true).await.unwrap();
+        let preview = stale(&store, Some(90), false).await.unwrap();
+        assert!(preview.contains("workspace/old") && preview.contains("user/old"));
+        assert!(!preview.contains("fresh") && !preview.contains("pref"));
+        assert_eq!(store.entries().len(), 6);
+        write_memory(
+            &workspace,
+            "edited",
+            MemoryKind::Fact,
+            "edited",
+            "body",
+            None,
+            now,
+        );
+        let result = stale(&store, Some(90), true).await.unwrap();
+        assert!(
+            result.contains("removed memory: workspace/old")
+                && result.contains("removed memory: user/old")
+        );
+        assert!(!workspace.join("old.md").exists() && !user.join("old.md").exists());
+        for name in ["fresh", "edited", "pinned"] {
+            assert!(workspace.join(format!("{name}.md")).exists());
+        }
+        assert!(user.join("pref.md").exists());
+        assert_eq!(store.entries().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn okf_stale_checks_deadlines_and_protects_history() {
+        let tmp = tempdir::TempDir::new("okf-stale").unwrap();
+        let dir = tmp.path().join("memory");
+        write_memory(&dir, "legacy", MemoryKind::Fact, "legacy", "body", None, 10);
+        for (id, fields) in [
+            ("due", "stale_after: 2000-02-01"),
+            ("future", "stale_after: '2099-01-01T01:00:00+01:00'"),
+            ("undated", "title: no-date"),
+            ("broken", "stale_after: yesterday"),
+            ("history", "status: deprecated\nstale_after: 2000-01-01"),
+            ("draft", "status: draft"),
+        ] {
+            std::fs::write(
+                dir.join(format!("{id}.md")),
+                format!("---\ntype: fact\n{fields}\n---\n\nbody"),
+            )
+            .unwrap();
+        }
+        let store = loaded(&dir, &tmp.path().join("user")).await;
+        let preview = stale(&store, None, false).await.unwrap();
+        assert!(
+            preview.contains("workspace/due")
+                && preview.contains("workspace/legacy")
+                && preview.contains("invalid stale_after")
+        );
+        assert!(
+            !preview.contains("future")
+                && !preview.contains("undated")
+                && !preview.contains("history")
+        );
+        let explicit = stale(&store, Some(0), false).await.unwrap();
+        assert!(
+            explicit.contains("future")
+                && explicit.contains("undated")
+                && !explicit.contains("draft")
+        );
+        stale(&store, None, true).await.unwrap();
+        assert!(!dir.join("due.md").exists() && !dir.join("legacy.md").exists());
+        for id in ["future", "undated", "broken", "history", "draft"] {
+            assert!(dir.join(format!("{id}.md")).exists());
+        }
     }
 }

@@ -1,5 +1,7 @@
 mod forget;
 mod read;
+mod search;
+pub(crate) use search::MemorySearchTool;
 mod view;
 mod write;
 
