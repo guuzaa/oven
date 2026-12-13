@@ -78,13 +78,25 @@ and requests confirmation for command execution.
 | Find a project or chat | ⌘F | Ctrl+F |
 | Send or open the first search result | Enter | Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
+| Select all, copy, cut, paste | ⌘A, ⌘C, ⌘X, ⌘V | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V |
+| Undo a text edit | ⌘Z | Ctrl+Z |
+| Redo a text edit | ⇧⌘Z | Ctrl+Y or Ctrl+Shift+Z |
 | Move to the start or end of the current line | ⌘← / ⌘→ | Home / End |
 | Move to the start or end of the draft | ⌘↑ / ⌘↓ | Ctrl+Home / Ctrl+End |
 | Move by word | Option+← / → | Ctrl+← / → |
 | Delete by word | Option+Backspace / Delete | Ctrl+Backspace / Delete |
 
 Hold Shift while moving to extend a selection. Line shortcuts use explicit
-line breaks. Word movement uses Unicode boundaries.
+line breaks. Word movement uses Unicode boundaries. In an input field,
+double-click a word to select it or triple-click to select the line.
+On macOS, ⌘Backspace deletes to the start of the line and ⌘Forward Delete
+deletes to its end.
+
+Undo restores the text and selection together. A paste or a confirmed IME
+composition counts as one edit. Cancelling composition preserves redo.
+Each field keeps up to 100 steps in memory, with a 2 MiB limit per undo
+or redo stack. Sending a draft or switching to a new question resets the
+corresponding field's history. API key fields disable copy, cut and history.
 
 The **Projects** sidebar groups open and saved chats under their folders.
 Click a folder to expand or collapse it. Several folders can stay open at
@@ -209,7 +221,9 @@ and waits for the worker update. It then renders an in-memory conversation in th
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. It verifies separate scrolling
 for a long question and its answer choices. It switches between two chats,
-simulates marked text and confirmation through GPUI, checks single submission
+simulates IME updates, cancellation and confirmation through GPUI, and
+checks undo, redo and reverse selection after multiline paste. It supplies
+paste text directly to leave the system clipboard untouched. It checks single submission
 and explicit approval, and verifies the reading position during an update
 to a 1,000-message conversation. It also opens a 5,760-line simulated patch
 and displays the trace and settings panels. The setup check captures form

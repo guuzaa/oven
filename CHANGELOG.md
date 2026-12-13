@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Desktop
+- Undo and redo text edits with the original selection. Confirming an IME candidate creates one edit. Cancelling it preserves redo.
+- Double-click a word or triple-click a line to select it. On macOS, use Command with Backspace or Forward Delete to delete to a line boundary.
 - Focus and scroll to invalid provider fields. Retry setup without losing the first message draft.
 - Keep the previous model and saved configuration when the edited provider rejects model discovery with HTTP 401 or 403. This also applies to shared `/setup` commands.
 - Review failed edits alongside successful changes in order. Copy a file’s diff without error messages.

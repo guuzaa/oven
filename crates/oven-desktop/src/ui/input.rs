@@ -1,3 +1,4 @@
+mod history;
 use super::Theme;
 use crate::i18n::{Key, Locale};
 use gpui::{prelude::*, *};
@@ -16,6 +17,7 @@ pub struct Field {
     dragging: bool,
     scroll: ScrollHandle,
     reveal: bool,
+    history: history::History,
 }
 
 fn byte(s: &str, units: usize) -> usize {
@@ -27,6 +29,19 @@ fn byte(s: &str, units: usize) -> usize {
         }
     }
     s.len()
+}
+
+fn clicked_range(text: &str, index: usize, clicks: usize) -> Range<usize> {
+    if clicks >= 3 {
+        let mut line = line_range(text, index);
+        if line.end < text.len() {
+            line.end += 1;
+        }
+        return line;
+    }
+    text.split_word_bound_indices()
+        .find(|(start, part)| *start + part.len() > index)
+        .map_or(index..index, |(start, part)| start..start + part.len())
 }
 
 fn line_range(text: &str, caret: usize) -> Range<usize> {
@@ -68,12 +83,14 @@ impl Field {
             dragging: false,
             scroll: ScrollHandle::new(),
             reveal: false,
+            history: Default::default(),
         })
     }
     pub fn composing(&self) -> bool {
         self.marked.is_some()
     }
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
+        self.history = Default::default();
         self.text = text;
         self.cursor = self.text.len();
         self.anchor = self.cursor;
@@ -93,8 +110,19 @@ impl Field {
     ) {
         self.replace_text_in_range(Some(self.units(range)), text, w, cx);
     }
+    pub(crate) fn paste(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.replace(self.selection(), &text, false, w, cx)
+    }
+
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
+    }
+    fn replacement_range(&self, range: Option<Range<usize>>) -> Range<usize> {
+        range
+            .map(|r| self.bytes(r))
+            .or_else(|| self.marked.clone())
+            .unwrap_or_else(|| self.selection())
     }
     fn bytes(&self, r: Range<usize>) -> Range<usize> {
         byte(&self.text, r.start.min(r.end))..byte(&self.text, r.end)
@@ -122,6 +150,7 @@ impl Field {
         }
     }
     fn select(&mut self, i: usize, extend: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.history.boundary();
         self.cursor = i;
         if !extend {
             self.anchor = i
@@ -130,7 +159,48 @@ impl Field {
         w.notify_text_selection_changed(&self.focus);
         cx.notify()
     }
-    fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    fn replace(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        typing: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let composing = self.marked.take().is_some();
+        if !self.secret && !composing && self.text[range.clone()] != *text {
+            self.history.record(
+                &self.text,
+                self.anchor,
+                self.cursor,
+                typing && range.is_empty() && self.cursor == range.start,
+            );
+        }
+        self.cursor = range.start + text.len();
+        self.anchor = self.cursor;
+        self.text.replace_range(range, text);
+        if composing {
+            self.history.finish_composition(&self.text);
+        }
+        self.changed(w, cx);
+    }
+
+    fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reveal = true;
+        w.notify_text_input_changed(&self.focus);
+        cx.notify()
+    }
+
+    fn delete_to(&mut self, end: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let range = if self.anchor == self.cursor {
+            self.cursor.min(end)..self.cursor.max(end)
+        } else {
+            self.selection()
+        };
+        self.replace(range, "", false, w, cx)
+    }
+
+    pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.composing() {
             return;
         }
@@ -161,13 +231,23 @@ impl Field {
                     .map_or(0, str::len)
         };
         match (cmd, k.key.as_str()) {
+            (true, "z" | "y") if k.key == "z" || !cfg!(target_os = "macos") => {
+                if self.history.restore(
+                    shift || k.key == "y",
+                    &mut self.text,
+                    &mut self.anchor,
+                    &mut self.cursor,
+                ) {
+                    self.changed(w, cx);
+                }
+            }
             (true, "a") => {
                 self.anchor = 0;
                 self.select(self.text.len(), true, w, cx)
             }
             (true, "v") => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                    self.replace_text_in_range(None, &text.replace("\r\n", "\n"), w, cx)
+                    self.paste(&text, w, cx)
                 }
             }
             (true, "c" | "x") if !sel.is_empty() && !self.secret => {
@@ -183,10 +263,20 @@ impl Field {
                 cx,
             ),
             (_, "backspace" | "delete") if word => {
-                if sel.is_empty() {
-                    self.anchor = word_boundary(&self.text, self.cursor, k.key == "delete");
-                }
-                self.replace_text_in_range(None, "", w, cx)
+                let end = word_boundary(&self.text, self.cursor, k.key == "delete");
+                self.delete_to(end, w, cx)
+            }
+            (true, "backspace" | "delete") if cfg!(target_os = "macos") => {
+                let line = line_range(&self.text, self.cursor);
+                self.delete_to(
+                    if k.key == "backspace" {
+                        line.start
+                    } else {
+                        line.end
+                    },
+                    w,
+                    cx,
+                )
             }
             (true, "home") | (true, "up") => self.select(0, shift, w, cx),
             (true, "end") | (true, "down") => self.select(self.text.len(), shift, w, cx),
@@ -229,10 +319,7 @@ impl Field {
                 cx,
             ),
             (false, "backspace" | "delete") => {
-                if sel.is_empty() {
-                    self.anchor = if k.key == "backspace" { prev() } else { next() }
-                }
-                self.replace_text_in_range(None, "", w, cx)
+                self.delete_to(if k.key == "backspace" { prev() } else { next() }, w, cx)
             }
             (false, "enter") if shift && matches!(self.hint, Key::Draft | Key::AnswerHint) => {
                 self.replace_text_in_range(None, "\n", w, cx)
@@ -278,6 +365,7 @@ impl EntityInputHandler for Field {
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
+        self.history.finish_composition(&self.text);
         w.notify_text_input_changed(&self.focus);
         cx.notify()
     }
@@ -288,16 +376,9 @@ impl EntityInputHandler for Field {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let r = r
-            .map(|r| self.bytes(r))
-            .or(self.marked.take())
-            .unwrap_or_else(|| self.selection());
-        self.cursor = r.start + s.len();
-        self.anchor = self.cursor;
-        self.text.replace_range(r, s);
-        self.reveal = true;
-        w.notify_text_input_changed(&self.focus);
-        cx.notify()
+        let range = self.replacement_range(r);
+        let typing = s.chars().take(2).count() == 1 && !s.contains(char::is_whitespace);
+        self.replace(range, s, typing, w, cx);
     }
     fn replace_and_mark_text_in_range(
         &mut self,
@@ -307,13 +388,24 @@ impl EntityInputHandler for Field {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.replace_text_in_range(r, s, w, cx);
-        let start = self.cursor - s.len();
+        let range = self.replacement_range(r);
+        if !self.secret {
+            self.history
+                .begin_composition(&self.text, self.anchor, self.cursor);
+        }
+        let start = range.start;
+        self.text.replace_range(range, s);
+        self.cursor = start + s.len();
+        self.anchor = self.cursor;
         self.marked = (!s.is_empty()).then_some(start..self.cursor);
         if let Some(sel) = sel {
             self.anchor = start + byte(s, sel.start);
             self.cursor = start + byte(s, sel.end)
         }
+        if self.marked.is_none() {
+            self.history.finish_composition(&self.text);
+        }
+        self.changed(w, cx);
     }
     fn bounds_for_range(
         &mut self,
@@ -396,7 +488,18 @@ impl Render for Field {
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     s.focus.focus(w, cx);
                     s.dragging = true;
-                    s.select(s.index(e.position), e.modifiers.shift, w, cx)
+                    let index = s.index(e.position);
+                    if e.click_count >= 2 && !s.composing() {
+                        let range = if s.secret {
+                            0..s.text.len()
+                        } else {
+                            clicked_range(&s.text, index, e.click_count)
+                        };
+                        s.anchor = range.start;
+                        s.select(range.end, true, w, cx)
+                    } else {
+                        s.select(index, e.modifiers.shift, w, cx)
+                    }
                 }),
             )
             .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
@@ -449,7 +552,20 @@ impl Render for Field {
 }
 #[cfg(test)]
 mod tests {
-    use super::{byte, line_range, word_boundary};
+    use super::{byte, clicked_range, line_range, word_boundary};
+
+    #[test]
+    fn multi_click_selects_unicode_words_or_entire_lines() {
+        let text = "中文 café 👩‍💻\n下一行";
+        assert_eq!(&text[clicked_range(text, 8, 2)], "café");
+        assert_eq!(
+            &text[clicked_range(text, text.find('💻').unwrap(), 2)],
+            "👩‍💻"
+        );
+        assert_eq!(&text[clicked_range(text, 3, 3)], "中文 café 👩‍💻\n");
+        assert_eq!(&text[clicked_range(text, text.len(), 3)], "下一行");
+        assert_eq!(clicked_range("", 0, 2), 0..0);
+    }
 
     #[test]
     fn line_navigation_includes_empty_and_final_lines() {

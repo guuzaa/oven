@@ -354,7 +354,14 @@ impl WindowCheck {
                 ] {
                     field.update(cx, |f, cx| f.set(value.to_owned(), cx));
                 }
-                if setup_command(chat, cx).is_some() || chat.error().is_none() {
+                let secret_ok = chat.setup.key.update(cx, |field, cx| {
+                    field.replace_text_in_range(None, "1", w, cx);
+                    field.key(&key(UNDO), w, cx);
+                    let unchanged = field.text == "dummy1";
+                    field.set("dummy".into(), cx);
+                    unchanged
+                });
+                if !secret_ok || setup_command(chat, cx).is_some() || chat.error().is_none() {
                     return Some(false);
                 }
                 desktop.refocus = true;
@@ -436,6 +443,20 @@ impl WindowCheck {
     }
 }
 
+fn key(name: &'static str) -> KeyDownEvent {
+    KeyDownEvent {
+        keystroke: Keystroke::parse(name).unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    }
+}
+
+const UNDO: &str = if cfg!(target_os = "macos") {
+    "cmd-z"
+} else {
+    "ctrl-z"
+};
+
 // Route synthetic commands to a private receiver so this check cannot contact a model.
 fn check_answer(
     desktop: &mut Desktop,
@@ -449,21 +470,67 @@ fn check_answer(
     let worker = std::mem::replace(&mut chat.tx, tx);
     let answer = chat.prompt.answer.clone();
     answer.update(cx, |field, cx| {
+        field.replace_and_mark_text_in_range(None, "zh", Some(2..2), w, cx);
         field.replace_and_mark_text_in_range(None, "zhong", Some(5..5), w, cx);
     });
-    let key = |name| KeyDownEvent {
-        keystroke: Keystroke::parse(name).unwrap(),
-        is_held: false,
-        prefer_character_input: false,
-    };
     desktop.key(&key("enter"), w, cx);
     desktop.key(&key("escape"), w, cx);
     if rx.try_recv().is_ok() || !answer.read(cx).composing() {
         return false;
     }
-    answer.update(cx, |field, cx| {
-        field.replace_text_in_range(None, "中文", w, cx)
+    let edited = answer.update(cx, |field, cx| {
+        let redo = if cfg!(target_os = "macos") {
+            "cmd-shift-z"
+        } else {
+            "ctrl-y"
+        };
+        if field.marked_text_range(w, cx) != Some(4..9) {
+            return false;
+        }
+        field.replace_text_in_range(None, "中文", w, cx);
+        field.key(&key(UNDO), w, cx);
+        if field.text != "回答🦀" || field.composing() {
+            return false;
+        }
+        field.replace_and_mark_text_in_range(None, "qu", None, w, cx);
+        field.replace_text_in_range(None, "", w, cx);
+        field.key(&key(redo), w, cx);
+        field.key(&key("shift-left"), w, cx);
+        field.key(&key("shift-left"), w, cx);
+        // Exercise paste without touching the user's system clipboard.
+        field.paste("多行\r\n回答", w, cx);
+        if field.text != "回答🦀多行\n回答" {
+            return false;
+        }
+        field.key(&key(UNDO), w, cx);
+        let selection = field.selected_text_range(false, w, cx).unwrap();
+        if field.text != "回答🦀中文" || !selection.reversed || selection.range != (4..6) {
+            return false;
+        }
+        field.key(&key("right"), w, cx);
+        field.key(&key("shift-enter"), w, cx);
+        if field.text != "回答🦀中文\n" {
+            return false;
+        }
+        field.replace_and_mark_text_in_range(None, "新行", None, w, cx);
+        field.unmark_text(w, cx);
+        if cfg!(target_os = "macos") {
+            field.key(&key("cmd-backspace"), w, cx);
+            if field.text != "回答🦀中文\n" {
+                return false;
+            }
+            field.key(&key(UNDO), w, cx);
+        }
+        if field.text != "回答🦀中文\n新行" {
+            return false;
+        }
+        field.key(&key(UNDO), w, cx);
+        field.key(&key(UNDO), w, cx);
+        field.text == "回答🦀中文"
     });
+    if !edited {
+        return false;
+    }
     desktop.key(&key("enter"), w, cx);
     desktop.key(&key("enter"), w, cx);
     let chat = desktop.chats.get_mut(&id).unwrap();
@@ -502,6 +569,7 @@ fn check_answer(
         },
     ));
     chat.update(frame, cx);
+    answer.update(cx, |field, cx| field.key(&key(UNDO), w, cx));
     if !answer.read(cx).text.is_empty() {
         return false;
     }
