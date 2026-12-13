@@ -153,6 +153,7 @@ impl Desktop {
                 }
                 Item::Summary {
                     first,
+                    duration_ms,
                     thoughts,
                     messages,
                     tools,
@@ -168,10 +169,13 @@ impl Desktop {
                         .child(
                             t.control(("process", first))
                                 .px_2()
-                                .gap_2()
-                                .text_color(rgb(if failed > 0 { t.bad } else { t.muted }))
-                                .child(if open { Icon::Up } else { Icon::Down }.draw(14.))
-                                .child(label)
+                                .gap_1()
+                                .text_size(px(14.))
+                                .text_color(rgb(t.muted))
+                                .aria_label(label)
+                                .aria_expanded(open)
+                                .child(Activity::title(duration_ms, style.lang))
+                                .child(if open { Icon::Down } else { Icon::Forward }.draw(16.))
                                 .on_click(move |_, _, cx| {
                                     let _ = toggle.update(cx, |app, cx| {
                                         if let Some(chat) = style.current(app) {

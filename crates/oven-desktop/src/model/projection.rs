@@ -17,7 +17,11 @@ impl Projection {
         let mut history = HistoryCache::default();
 
         let frame = Frame {
-            history: history.project(&initial.history, &initial.history_thinking_ms),
+            history: history.project(
+                &initial.history,
+                &initial.history_thinking_ms,
+                &initial.history_timestamps,
+            ),
             levels: initial.levels,
             pending,
             step: None,
@@ -147,9 +151,11 @@ impl Projection {
                 self.interrupted.clear()
             }
             let old = self.history.snapshot();
-            let base = self
-                .history
-                .project(&current.history, &current.history_thinking_ms);
+            let base = self.history.project(
+                &current.history,
+                &current.history_thinking_ms,
+                &current.history_timestamps,
+            );
             if !Arc::ptr_eq(&base, &old) {
                 self.submitted = None;
             }

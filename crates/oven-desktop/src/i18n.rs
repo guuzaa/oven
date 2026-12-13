@@ -27,6 +27,8 @@ catalog! {
     Image:"图片","Image";
     ImageMissing:"图片不可用","Image unavailable";
     Importing:"正在读取图片…","Loading image…";
+    WorkedFor:"用时","Worked for";
+    Activity:"处理过程","Activity";
     Preferences:"设置","Settings";
     Handoff:"交接到新对话","Hand off to new chat";
     HandoffRequests:"用户要求与约束（摘录）","User requests and constraints (excerpts)";
