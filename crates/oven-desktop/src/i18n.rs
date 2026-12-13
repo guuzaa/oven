@@ -39,6 +39,11 @@ catalog! {
     NotePreference:"人工偏好与指令","Preferences and instructions";
     NoteFact:"项目事实与资料","Project facts and references";
     NoteReview:"请核对来源和内容，保存后写入项目记忆。正文最多 4,000 字。","Review the source and text before saving to project memory. Limit 4,000 characters.";
+    CompactNotes:"压缩对话并提取记忆","Summarize and extract notes";
+    ConfirmCompact:"将调用当前模型，可能产生费用。后续对话使用摘要继续，原会话保留。已验证的项目事实可能写入项目记忆。","This calls the current model and may incur costs. Continue from a summary while keeping the original session. Verified facts may be saved to project memory.";
+    CodeChanged:"关联代码已变化，请核对正文后更新或标记过期。","Referenced code changed. Review this note and edit or deprecate it.";
+    CodeMatches:"关联文件与记录的版本一致。","Referenced files match the recorded revision.";
+    CodeUnknown:"无法核对关联版本，请手动检查。","Could not compare the recorded revision. Review it manually.";
     NoteSearch:"搜索标题、正文或来源","Search summaries, text or sources";
     NoteSummary:"摘要","Summary";
     NoteBody:"正文","Note text";

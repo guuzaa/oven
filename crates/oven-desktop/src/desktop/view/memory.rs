@@ -1,4 +1,5 @@
 use super::*;
+use oven_app::memory::Evidence;
 use oven_mem::{Memory, MemoryId, MemoryKind, MemoryScope, MemoryStore, PutOutcome};
 use std::path::Path;
 
@@ -10,6 +11,7 @@ pub(in crate::desktop) struct Notes {
     pub body: Entity<Field>,
     pub selected: Option<usize>,
     pub busy: bool,
+    revision: Option<Key>,
     confirm: bool,
     importing: bool,
     error: Option<Caption>,
@@ -25,6 +27,7 @@ impl Notes {
             rows: vec![],
             selected: None,
             busy: false,
+            revision: None,
             confirm: false,
             importing: false,
             error: None,
@@ -46,6 +49,7 @@ impl Notes {
             self.rows.pop();
             self.importing = false;
         }
+        self.revision = None;
         self.confirm = false;
         self.error = None;
         self.selected = index;
@@ -137,6 +141,86 @@ fn preview(root: &Path, path: &Path, kind: MemoryKind) -> anyhow::Result<Memory>
 }
 
 impl Desktop {
+    fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let chat = self.chats.get_mut(&id).unwrap();
+        let n = &mut chat.notes;
+        if n.busy || index >= n.rows.len() || n.selected.is_some() {
+            return;
+        }
+        n.select(Some(index), cx);
+        self.refocus = true;
+        cx.notify();
+        let Some(evidence) = Evidence::from_note(&n.rows[index]) else {
+            return;
+        };
+        let root = chat.root.clone();
+        let job = self.workers.rt.spawn(async move {
+            let status = match evidence.changed(&root).await {
+                Some(true) => Key::CodeChanged,
+                Some(false) => Key::CodeMatches,
+                None => Key::CodeUnknown,
+            };
+            (evidence, status)
+        });
+        cx.spawn(async move |view, cx| {
+            if let Ok((expected, status)) = job.await {
+                let _ = view.update(cx, |s, cx| {
+                    let Some(chat) = s.chats.get_mut(&id) else {
+                        return;
+                    };
+                    let n = &mut chat.notes;
+                    if n.selected == Some(index)
+                        && Evidence::from_note(&n.rows[index]) == Some(expected)
+                    {
+                        n.revision = Some(status);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn compact_notes(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            self.t(Key::CompactNotes),
+            Some(self.t(Key::ConfirmCompact)),
+            &[
+                PromptButton::cancel(self.t(Key::CancelDelete)),
+                PromptButton::new(self.t(Key::CompactNotes)),
+            ],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if matches!(prompt.await, Ok(1)) {
+                let _ = view.update(cx, |s, cx| {
+                    if s.active != Some(id) {
+                        return;
+                    }
+                    let c = s.chats.get_mut(&id).unwrap();
+                    if c.panel == Panel::Memory
+                        && c.idle()
+                        && c.frame.levels.mode == AgentMode::Agent
+                        && c.command(oven_app::Command::Submit {
+                            input: oven_app::Input::Slash {
+                                name: "compact".into(),
+                                args: String::new(),
+                            },
+                        })
+                    {
+                        c.switch_panel(Panel::Chat);
+                        s.refocus = true;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();
@@ -346,6 +430,21 @@ impl Desktop {
                                 .as_ref()
                                 .map(|v| t.muted(format!("{} · {v}", self.t(Key::NoteSource)))),
                         )
+                        .when_some(Evidence::from_note(row), |d, e| {
+                            d.child(t.muted(format!(
+                                "Git · {}\n{}",
+                                &e.commit[..12],
+                                e.files.join("\n")
+                            )))
+                            .child(
+                                t.muted(self.t(n.revision.unwrap_or(Key::NoteBusy)))
+                                    .text_color(rgb(if n.revision == Some(Key::CodeChanged) {
+                                        t.bad
+                                    } else {
+                                        t.muted
+                                    })),
+                            )
+                        })
                         .child(self.t(Key::NoteSummary))
                         .child(t.field(&n.description, w, cx))
                         .child(self.t(Key::NoteBody))
@@ -380,15 +479,7 @@ impl Desktop {
                     .hover(|d| d.bg(rgb(t.selected)))
                     .child(div().truncate().child(row.description.clone()))
                     .child(t.muted(label).truncate())
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let Some(id) = s.active else { return };
-                        let n = &mut s.chats.get_mut(&id).unwrap().notes;
-                        if !n.busy && i < n.rows.len() {
-                            n.select(Some(i), cx);
-                            s.refocus = true;
-                            cx.notify()
-                        }
-                    })),
+                    .on_click(cx.listener(move |s, _, _, cx| s.inspect_note(i, cx))),
             );
         }
         panel
@@ -413,6 +504,17 @@ impl Desktop {
                         t.button("import-reference", self.t(Key::NoteReference), false)
                             .on_click(cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Fact, cx))),
                     ),
+            )
+            .when(
+                chat.idle()
+                    && chat.frame.levels.mode == AgentMode::Agent
+                    && !chat.frame.history.rows.is_empty(),
+                |d| {
+                    d.child(
+                        t.button("compact-notes", self.t(Key::CompactNotes), false)
+                            .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx))),
+                    )
+                },
             )
             .when(count == 0, |d| d.child(t.muted(self.t(Key::NoteEmpty))))
             .child(list)

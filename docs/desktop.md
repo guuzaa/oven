@@ -79,6 +79,19 @@ untouched.
 the version that opened in the editor. If it has changed, copy your edits,
 cancel and reload. The editor only lists workspace notes.
 
+When an Agent chat is idle, **Summarize and extract notes** asks for
+confirmation before calling the current model. This can incur costs.
+Oven continues with a summary and retains the original session. During
+compaction the model can suggest up to three verified facts, including
+decisions, rationale and failed approaches. Extraction is optional.
+
+When the model supplies project paths, Oven records up to eight tracked
+files and the current HEAD commit. Opening the note compares those files
+with that revision, including local edits. A difference prompts review.
+It does not prove the note is wrong. The recorded revision is the baseline
+at extraction time, not necessarily the commit that introduced the code.
+Notes without references have no automatic comparison.
+
 ## Hand off to another model
 
 Open a saved chat, wait for the turn to finish and choose **Hand off to new
