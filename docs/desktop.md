@@ -264,7 +264,13 @@ working model intact. It also closes a worker during a streaming response, check
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The window check requires a directory and uses the minimum window size
+The package checker also launches a separate first-chat window in a
+temporary home against a local HTTP fixture. It rejects the first setup,
+accepts the correction, advertises a second model and verifies the request
+uses that model. The check requires an intermediate streamed fragment,
+one message submission and a saved final reply. It uses dummy credentials.
+
+The standalone window check requires a directory and uses the minimum window size
 of 780 × 580. It checks that long errors and notices leave room for answers,
 expands a file with a failed edit between two successful edits, and tests
 Esc with a search, an open panel and a running turn. It opens the project, changes mode

@@ -1,6 +1,9 @@
 """Exercise a development bundle in a temporary home on a disposable CI runner."""
 import argparse
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+import time
 import os
 from pathlib import Path
 import subprocess
@@ -27,10 +30,71 @@ def seed_session(settings, project):
     return path, data
 
 
+class Model(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.path != "/v1/models":
+            return self.send_error(404)
+        if self.headers.get("Authorization") != "Bearer corrected":
+            self.server.rejected += 1
+            return self.send_error(401)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"first"},{"id":"second"}]}')
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if (self.path != "/v1/chat/completions" or body.get("model") != "second"
+                or not body.get("stream") or self.headers.get("Authorization") != "Bearer corrected"
+                or "首次对话测试" not in str(body["messages"][-1])):
+            return self.send_error(400)
+        self.server.turns += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for part in ("流式", "回复", ""):
+            choice = dict(index=0, delta={"content": part}, finish_reason=None if part else "stop")
+            chunk = json.dumps(dict(id="reply", model="second", choices=[choice]))
+            self.wfile.write(f"data: {chunk}\n\n".encode())
+            if part == "流式":
+                time.sleep(0.8)
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+def check_first_chat(executable, env):
+    with tempfile.TemporaryDirectory(prefix="oven-chat-") as folder:
+        home = Path(folder)
+        (home / ".package-test").touch()
+        project = home / "首次 对话"
+        project.mkdir()
+        with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+            server.rejected = server.turns = 0
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                isolated = dict(env, HOME=folder, USERPROFILE=folder, NO_PROXY="127.0.0.1",
+                                no_proxy="127.0.0.1", OVEN_TEST_PORT=str(server.server_port))
+                subprocess.run([executable, "--window-check", project, "--first-chat"],
+                               env=isolated, cwd=project, check=True, timeout=40)
+            finally:
+                server.shutdown()
+                thread.join()
+            if (server.rejected, server.turns) != (1, 1):
+                raise RuntimeError("Expected one rejected configuration and one message")
+        sessions = list((home / ".oven" / "sessions").glob("*.jsonl"))
+        if not any("流式回复" in f.read_text(encoding="utf-8") for f in sessions):
+            raise RuntimeError("First reply was not saved")
+
+
 def check_window(executable, home, project, upgrade=False):
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
     for name in ("OVEN_API_KEY", "OVEN_BASE_URL", "OVEN_MODEL"):
         env.pop(name, None)
+    if upgrade:
+        check_first_chat(executable, env)
     args = [executable, "--window-check", project]
     if upgrade:
         args.append("--check-upgrade")

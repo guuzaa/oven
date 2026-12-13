@@ -1,5 +1,4 @@
-//! Native smoke check. Only the mode switch reaches the worker. Simulated
-//! conversation frames exercise the real chat list without submitting a prompt.
+//! Native smoke check. Only the isolated first-chat fixture submits a prompt.
 use super::{ChatId, Desktop, Item, Panel};
 use crate::model::{Row, RowKind};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, Window, px};
@@ -35,6 +34,12 @@ pub(crate) enum WindowCheck {
     Notes,
     NoteEditor,
     Handoff,
+    FirstChat,
+    Refused,
+    Configured,
+    Selected,
+    Partial,
+    Complete,
 }
 
 impl WindowCheck {
@@ -55,12 +60,124 @@ impl WindowCheck {
         if chat.error().is_some()
             && !matches!(
                 self,
-                Self::Diagnostic | Self::InvalidEndpoint | Self::Rejected
+                Self::Diagnostic | Self::InvalidEndpoint | Self::Rejected | Self::Refused
             )
         {
             return Some(false);
         }
         *self = match *self {
+            Self::Open
+                if std::env::args_os()
+                    .nth(3)
+                    .is_some_and(|a| a == "--first-chat") =>
+            {
+                // Only the package checker creates this empty, isolated test home.
+                let home = std::env::home_dir()?;
+                if chat.panel != Panel::Providers
+                    || !home.file_name()?.to_str()?.starts_with("oven-chat-")
+                    || !home.join(".package-test").is_file()
+                    || !chat.frame.levels.provider.needs_setup()
+                    || chat.root.canonicalize().ok()?
+                        != home.join("首次 对话").canonicalize().ok()?
+                {
+                    return Some(false);
+                }
+                chat.select_mode(AgentMode::Ask);
+                Self::FirstChat
+            }
+            Self::FirstChat => {
+                if !chat.idle() || chat.frame.levels.mode != AgentMode::Ask {
+                    return None;
+                }
+                let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
+                let url = format!("http://127.0.0.1:{port}/v1");
+                chat.configure(oven_llm::ProviderName::Custom(String::new()), cx);
+                for (field, value) in [
+                    (&chat.setup.provider, "fixture"),
+                    (&chat.setup.endpoint, url.as_str()),
+                    (&chat.setup.model, "first"),
+                    (&chat.setup.key, "rejected"),
+                    (&chat.composer.draft, "首次对话测试"),
+                ] {
+                    field.update(cx, |f, cx| f.set(value.to_owned(), cx));
+                }
+                chat.send(cx);
+                Self::Refused
+            }
+            Self::Refused => {
+                if chat.setup.configuring {
+                    return None;
+                }
+                if chat.error().is_none()
+                    || chat.panel != Panel::Setup
+                    || chat.setup.key.read(cx).text != "rejected"
+                    || !chat.frame.levels.provider.needs_setup()
+                {
+                    return Some(false);
+                }
+                chat.setup
+                    .key
+                    .update(cx, |f, cx| f.set("corrected".into(), cx));
+                chat.send(cx);
+                Self::Configured
+            }
+            Self::Configured => {
+                if chat.setup.configuring {
+                    return None;
+                }
+                if chat.panel != Panel::Chat
+                    || !chat.setup.key.read(cx).text.is_empty()
+                    || !chat
+                        .frame
+                        .levels
+                        .models
+                        .iter()
+                        .any(|m| m.id == "fixture/second")
+                {
+                    return Some(false);
+                }
+                chat.switch_panel(Panel::Models);
+                chat.select_model("fixture/second".into());
+                Self::Selected
+            }
+            Self::Selected => {
+                if !chat.idle() || chat.frame.levels.model != "fixture/second" {
+                    return None;
+                }
+                let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
+                if chat.frame.levels.provider.base_url.as_deref()
+                    != Some(&format!("http://127.0.0.1:{port}/v1"))
+                    || chat.composer.draft.read(cx).text != "首次对话测试"
+                {
+                    return Some(false);
+                }
+                chat.send(cx);
+                Self::Partial
+            }
+            Self::Partial => {
+                if !chat
+                    .frame
+                    .live
+                    .iter()
+                    .any(|r| r.kind == RowKind::Assistant && r.body == "流式")
+                {
+                    return None;
+                }
+                Self::Complete
+            }
+            Self::Complete => {
+                if !chat.idle() {
+                    return None;
+                }
+                return Some(
+                    chat.frame
+                        .history
+                        .rows
+                        .iter()
+                        .any(|r| r.kind == RowKind::Assistant && r.body == "流式回复")
+                        && chat.frame.levels.session.id.is_some(),
+                );
+            }
             Self::Open => {
                 let next = if chat.frame.levels.mode == AgentMode::Plan {
                     AgentMode::Agent
