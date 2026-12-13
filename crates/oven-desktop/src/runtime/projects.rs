@@ -17,12 +17,29 @@ pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
     let Some(dir) = dirs::sessions_dir() else {
         return Ok(found);
     };
-    for summary in session::summaries(&dir, roots).await? {
-        found.entry(summary.root).or_default().push(SavedChat {
-            id: summary.id,
-            title: crate::model::chat_title(&summary.first_user_text),
-            modified: summary.modified,
-        });
+    // Session metadata uses canonical paths (including the Windows verbatim
+    // prefix). Keep the caller's paths as sidebar keys, even for aliases.
+    let mut groups = HashMap::new();
+    for (root, entries) in &mut found {
+        let canonical = tokio::fs::canonicalize(root)
+            .await
+            .unwrap_or_else(|_| root.clone());
+        groups
+            .entry(canonical)
+            .or_insert_with(Vec::new)
+            .push(entries);
+    }
+    let keys: Vec<_> = groups.keys().cloned().collect();
+    for summary in session::summaries(&dir, &keys).await? {
+        if let Some(aliases) = groups.get_mut(&summary.root) {
+            for entries in aliases {
+                entries.push(SavedChat {
+                    id: summary.id.clone(),
+                    title: crate::model::chat_title(&summary.first_user_text),
+                    modified: summary.modified,
+                });
+            }
+        }
     }
     Ok(found)
 }

@@ -248,7 +248,7 @@ async fn run() {
     let id = conn.frames.borrow().levels.session.id.clone().unwrap();
     let probe = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "runtime::tests::conversation"])
-        .env("OVEN_LOCK_PROBE", id)
+        .env("OVEN_LOCK_PROBE", &id)
         .status()
         .unwrap();
     assert!(probe.success());
@@ -258,11 +258,19 @@ async fn run() {
     task.await.unwrap();
     assert!(conn.frames.has_changed().is_err());
     assert!(!*quit.borrow());
+    // Exercise different spellings even where canonicalize adds no prefix.
+    let alias = root.join("..").join(root.file_name().unwrap());
     let other_root = root.parent().unwrap().join("另一项目");
-    let mut groups = saved(&[root.clone(), other_root.clone()]).await.unwrap();
+    let groups = saved(&[root.clone(), alias.clone(), other_root.clone()])
+        .await
+        .unwrap();
     assert!(groups[&other_root].is_empty());
-    let entries = groups.remove(&root).unwrap();
-    assert_eq!(entries[0].title, "开始");
+    for path in [&root, &alias] {
+        let entries = &groups[path];
+        assert_eq!(entries.len(), 1, "expected one saved chat for {path:?}");
+        assert_eq!(entries[0].id, id);
+        assert_eq!(entries[0].title, "开始");
+    }
     assert_eq!(recent().await, vec![root.canonicalize().unwrap()]);
     // Opening a folder before the first prompt must also make it switchable.
     let other = root.parent().unwrap().join("项目 B");
@@ -289,7 +297,7 @@ async fn run() {
     for line in traces.iter().flat_map(|trace| trace.lines()) {
         serde_json::from_str::<serde_json::Value>(line).unwrap();
     }
-    let pins = std::collections::BTreeSet::from([entries[0].id.clone()]);
+    let pins = std::collections::BTreeSet::from([id.clone()]);
     preferences::save_pins(&pins).await.unwrap();
     assert_eq!(preferences::pins(), pins);
     preferences::save_pins(&Default::default()).await.unwrap();
@@ -298,10 +306,9 @@ async fn run() {
     assert_eq!(preferences::load(), crate::i18n::Locale::Zh);
     preferences::save(crate::i18n::Locale::En).await.unwrap();
     assert_eq!(preferences::load(), crate::i18n::Locale::En);
-    assert_eq!(entries.len(), 1);
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root, Some(entries[0].id.clone()), rx, tx));
+    let task = tokio::spawn(connect(root, Some(id), rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
     assert_eq!(
         conn.frames.borrow().history.rows.last().unwrap().body,
