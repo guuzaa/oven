@@ -1,0 +1,779 @@
+---
+import Layout from "../layouts/Layout.astro";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Monitor,
+  Terminal,
+  BookOpen,
+  Workflow,
+  Command,
+} from "@lucide/astro";
+import "../styles/docs.css";
+
+const groups = [
+  {
+    title: "Get started",
+    icon: BookOpen,
+    links: [
+      ["start", "Quickstart"],
+      ["trace", "Trace a turn"],
+    ],
+  },
+  {
+    title: "How Oven works",
+    icon: Workflow,
+    links: [
+      ["loop", "Agent loop"],
+      ["model", "Model & effort"],
+      ["tools", "Tool calls"],
+      ["plan", "Plans & checklists"],
+      ["subagents", "Subagents"],
+      ["memory", "Memory"],
+      ["ending", "Ending a turn"],
+    ],
+  },
+  {
+    title: "Reference",
+    icon: Command,
+    links: [
+      ["desktop", "Desktop controls"],
+      ["run", "Terminal usage"],
+      ["tui", "TUI shortcuts"],
+      ["inspect", "Inspect a run"],
+      ["more", "Design notes"],
+    ],
+  },
+];
+const shortcuts = [
+  ["Open a folder", "⌘ O", "Ctrl + O"],
+  ["Open settings", "⌘ ,", "Ctrl + ,"],
+  ["New chat", "⌘ N", "Ctrl + N"],
+  ["Toggle sidebar", "⌘ B", "Ctrl + B"],
+  ["Find project or chat", "⌘ F", "Ctrl + F"],
+  ["Insert line break", "Shift + Enter", "Shift + Enter"],
+];
+const references = [
+  ["architectures", "Architecture", "Commands, events and the agent lifecycle."],
+  ["desktop", "Desktop", "Native app setup, controls and packaging."],
+  ["subagents", "Subagents", "Roles, delegation and cancellation."],
+  ["memory", "Memory", "Local notes, memory scopes and retrieval."],
+  ["oven-app", "App layer", "Sessions, slash commands and MCP."],
+  ["oven-tui", "Terminal UI", "Input, key bindings and the transcript."],
+  ["oven-proto", "Protocol", "Commands and events shared by both interfaces."],
+];
+---
+
+<Layout
+  title="Documentation"
+  description="Start a coding session on desktop or in the terminal. Explore how Oven uses models, tools and project memory."
+>
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <div class="wrap grid items-start gap-8 pt-6 pb-24 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14 lg:pt-12">
+    <aside class="sticky top-0 z-10 bg-paper py-3 max-lg:border-b max-lg:border-rule lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-auto lg:border-r lg:border-rule lg:pt-1 lg:pr-6">
+      <button
+        id="docs-menu"
+        aria-controls="chapters"
+        aria-expanded="false"
+        class="flex w-full items-center gap-2 text-sm font-medium lg:hidden [@media(scripting:none)]:hidden"
+      >
+        Docs <ChevronRight size={14} class="text-secondary" /> <span id="current-topic">Quickstart</span>
+        <ChevronDown size={16} class="ml-auto" />
+      </button>
+      <nav
+        id="chapters"
+        aria-label="Documentation"
+        class="space-y-7 max-lg:max-h-[70dvh] max-lg:overflow-auto max-lg:pt-5"
+      >
+        {groups.map(({ title, icon: Icon, links }) => (
+          <div>
+            <p class="mb-2 flex items-center gap-2 text-sm font-semibold">
+              <Icon class="text-secondary" size={16} />
+              {title}
+            </p>
+            {links.map(([id, label]) => (
+              <a
+                class="block rounded-lg py-2 pl-6 text-sm text-secondary aria-[current=location]:bg-brand/10 aria-[current=location]:font-medium aria-[current=location]:text-ink"
+                href={"#" + id}
+              >
+                {label}
+              </a>
+            ))}
+          </div>
+        ))}
+      </nav>
+    </aside>
+    <article class="manual min-w-0">
+      <section id="start">
+        <header class="relative isolate overflow-hidden rounded-2xl border border-rule bg-surface p-6 sm:p-9">
+          <svg
+            aria-hidden="true"
+            class="absolute right-0 bottom-0 -z-10 h-44 translate-x-1/2 text-brand/50 sm:translate-x-1/3 lg:translate-x-1/4"
+            viewBox="0 0 440 180"
+            fill="none"
+          >
+            {Array.from({ length: 36 }, (_, i) => (
+              <path
+                stroke="currentColor"
+                opacity={1 - i * 0.022}
+                d={
+                  "M0 200 C160 " +
+                  (125 + i * 6) +
+                  " 165 " +
+                  (40 - i * 3) +
+                  " 285 " +
+                  (84 + i * 3) +
+                  " S420 " +
+                  (25 + i * 4) +
+                  " 480 " +
+                  (-50 + i * 5)
+                }
+              />
+            ))}
+          </svg>
+          <p class="eyebrow">Oven documentation</p>
+          <h1 class="heading">Quickstart</h1>
+          <p class="mt-4 max-w-[26rem] text-balance text-secondary max-sm:max-w-[75%]">
+            Connect a model and explore your project with Oven on desktop or in the terminal.
+          </p>
+        </header>
+        <fieldset class="mt-8">
+          <legend class="sr-only">Choose an interface</legend>
+          <div class="flex gap-5 border-b border-rule">
+            {["Desktop", "Terminal"].map((name, i) => {
+              const Icon = i ? Terminal : Monitor;
+              return (
+                <label class="flex cursor-pointer items-center gap-2 border-b-2 border-transparent px-1 pb-3 text-sm font-medium text-secondary has-checked:border-brand has-checked:text-ink has-focus-visible:outline">
+                  <input class="sr-only" type="radio" name="interface" value={name} checked={!i} />
+                  <Icon size={16} />
+                  {name}
+                </label>
+              );
+            })}
+          </div>
+          <ol class="setup-list">
+            <li>
+              <h3>Open your project</h3>
+              <p data-desktop>
+                <a href="/downloads#desktop">Get Oven Desktop</a> for Apple Silicon Macs or Windows x64.
+                Launch Oven and choose <strong>Open project</strong> to select a trusted folder.
+              </p>
+              <p data-terminal>
+                <a href="/downloads#install">Install the CLI</a>, restart your terminal and change to the
+                project directory.
+              </p>
+            </li>
+            <li>
+              <h3>Connect a model</h3>
+              <p data-desktop>
+                Choose a provider and enter your API key. Check the model ID and base URL, then select{" "}
+                <strong>Save and use</strong>.
+              </p>
+              <p data-terminal>
+                Run <code>oven model add</code> to configure your provider and API key. Start a conversation
+                with <code>oven</code>.
+              </p>
+            </li>
+            <li>
+              <h3>Ask your first question</h3>
+              <p>
+                Select <strong>Ask</strong> mode to explore the code. Oven can read files and will ask before
+                running a command.
+              </p>
+              <div class="mt-4 flex items-start gap-3 rounded-xl border border-rule bg-surface p-4 font-mono text-sm">
+                <img src="/icon.svg" width="22" height="22" alt="" />
+                Where does this project start? Walk me through the entry point.
+              </div>
+            </li>
+          </ol>
+        </fieldset>
+      </section>
+      <section id="trace">
+        <h2>Trace a turn</h2>
+        <p class="doc-intro">
+          Follow a request to add <code>--json</code> to <code>tiny ls</code> in Plan mode. Select a step to
+          see the terminal output, active Rust crates and events. Use the left and right arrow keys to move
+          between steps.
+        </p>
+
+        <div class="trace" id="trace-player" tabindex="0" aria-label="Turn tracer">
+          <ol class="lanes" id="trace-lanes" aria-label="Active crates">
+            <li data-lane="tui">tui</li>
+            <li data-lane="app">app</li>
+            <li data-lane="agent">agent</li>
+            <li data-lane="llm">llm</li>
+            <li data-lane="host">host</li>
+            <li data-lane="mem">mem</li>
+          </ol>
+
+          <div class="trace-body">
+            <div class="window trace-screen" aria-label="What the TUI shows">
+              <div class="window-bar" aria-hidden="true">
+                <i></i>
+                <i></i>
+                <i></i>
+                <span>~/tiny-cli · oven</span>
+              </div>
+              <div class="tui">
+                <div class="tui-log" id="trace-log" aria-live="polite"></div>
+                <div class="tui-todos" id="trace-todos" hidden></div>
+                <div class="tui-strip" id="trace-strip" hidden></div>
+                <div class="tui-status" id="trace-status"></div>
+              </div>
+            </div>
+
+            <article class="trace-card" aria-live="polite">
+              <p class="trace-meta">
+                <span class="trace-chapter" id="trace-chapter"></span>
+                <span id="trace-count"></span>
+              </p>
+              <h3 id="trace-title"></h3>
+              <p id="trace-text"></p>
+              <h4>Events</h4>
+              <ul class="trace-events" id="trace-events"></ul>
+              <h4>Where</h4>
+              <p class="trace-where" id="trace-where"></p>
+            </article>
+          </div>
+
+          <div class="trace-controls">
+            <button class="ctl" type="button" id="trace-prev" aria-label="Previous step">
+              <ChevronLeft size={16} />
+            </button>
+            <button class="ctl ctl-main" type="button" id="trace-play">
+              Play
+            </button>
+            <button class="ctl" type="button" id="trace-next" aria-label="Next step">
+              <ChevronRight size={16} />
+            </button>
+            <ol class="trace-dots" id="trace-dots" aria-label="Steps"></ol>
+          </div>
+        </div>
+        <details class="mt-5 rounded-xl border border-rule bg-surface p-5">
+          <summary class="cursor-pointer text-sm font-medium">Explore the crates behind this turn</summary>
+          <div class="doc-stack mt-5" aria-label="Crates, top to bottom">
+            <div class="doc-layer" data-lane="tui">
+              <b>oven-tui</b>
+              <span>
+                keys, screen, <code>oven</code> binary
+              </span>
+            </div>
+            <div class="doc-layer" data-lane="app">
+              <b>oven-app</b>
+              <span>runtime actor, sessions, subagents, slash commands, the built-in tools</span>
+            </div>
+            <div class="doc-layer" data-lane="agent">
+              <b>oven-agent</b>
+              <span>the loop, the tool protocol, todos, prompts</span>
+            </div>
+            <div class="doc-row">
+              <div class="doc-layer" data-lane="llm">
+                <b>oven-llm</b>
+                <span>providers, streaming</span>
+              </div>
+              <div class="doc-layer" data-lane="host">
+                <b>oven-host</b>
+                <span>files, processes</span>
+              </div>
+              <div class="doc-layer" data-lane="mem">
+                <b>oven-mem</b>
+                <span>durable memory</span>
+              </div>
+            </div>
+            <p class="doc-stack-note">
+              Commands flow down, events flow up. A layer only reaches the ones below it.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <section id="loop">
+        <h2>The agent loop</h2>
+        <p class="doc-intro">
+          Each <code>Agent::step</code> sends one request to the model and runs the tools it asks for.
+          <code>Agent::run</code> repeats these steps until the model replies without requesting tools. Select
+          a stage or play the animation to follow two steps.
+        </p>
+        <div class="loop">
+          <div class="loop-flow">
+            <ol class="loop-nodes" id="loop-nodes"></ol>
+            <button class="ctl ctl-main" type="button" id="loop-animate">
+              Animate the loop
+            </button>
+          </div>
+          <article class="mode loop-detail" aria-live="polite">
+            <p class="mode-tag" id="loop-tag"></p>
+            <h3 id="loop-title"></h3>
+            <p id="loop-text"></p>
+            <pre class="doc-code" id="loop-code"></pre>
+          </article>
+        </div>
+      </section>
+
+      <section id="model">
+        <h2>Model &amp; effort</h2>
+        <p class="doc-intro">
+          The model and the reasoning effort are one selection, read again at every step. The effort is a
+          single axis —<code>none</code>, <code>minimal</code>, <code>low</code>, <code>medium</code>,{" "}
+          <code>high</code>,<code>xhigh</code>, <code>max</code>, or a token budget. Pick a vendor to see how
+          it interprets the selected effort.
+        </p>
+        <div class="model">
+          <div class="tabs" role="tablist" aria-label="Vendor" id="model-vendors"></div>
+          <article class="mode model-detail" aria-live="polite">
+            <p class="mode-tag" id="model-tag"></p>
+            <h3 id="model-title"></h3>
+            <p id="model-text"></p>
+            <pre class="doc-code" id="model-code"></pre>
+            <p class="model-takes" id="model-takes"></p>
+          </article>
+        </div>
+        <ul class="facts">
+          <li>
+            <b>One axis.</b> <code>/model &lt;id&gt; [none|minimal|low|medium|high|xhigh|max|budget]</code>.
+            Unset means "no preference": no reasoning field goes out at all and the upstream default applies.
+          </li>
+          <li>
+            <b>Request and options are separate.</b> The request is the conversation and the model it goes to;
+            the options are how we ask — sampling, reasoning effort, provider-private fields. One request can
+            go out with different options.
+          </li>
+          <li>
+            <b>The model decides.</b> A model with levels takes those levels, one with only a switch reads any
+            level as "on", one with a fixed depth takes no field at all — and the switch says it out loud:{" "}
+            <code>zhipu/glm-5.3 only has a reasoning switch; high will be treated as on</code>.
+          </li>
+        </ul>
+      </section>
+
+      <section id="tools">
+        <h2>Tool calls</h2>
+        <p class="doc-intro">
+          Every tool declares what it may do — read, write, execute or reach outside — and the mode decides
+          what that means. The model only sees tools it is allowed to call. Switch modes to compare.
+        </p>
+        <div class="tool-panel">
+          <div class="tabs" role="tablist" aria-label="Mode" id="tool-modes"></div>
+          <ul class="tool-grid" id="tool-grid"></ul>
+          <p class="tool-legend">
+            <span class="badge badge-ok">offered</span>
+            <span class="badge badge-ask">asks first</span>
+            <span class="badge badge-off">hidden</span>
+            <span class="badge badge-ex">exclusive</span>
+            <span class="tool-mode-note" id="tool-mode-note"></span>
+          </p>
+        </div>
+
+        <h3 class="doc-sub">One reply, five calls</h3>
+        <p class="doc-intro">
+          Calls from one reply run at the same time. Approvals are asked one by one in the model's order,
+          tools that rewrite a file or talk to the user take turns, and results enter the history in the order
+          the model asked — which is what a provider expects back.
+        </p>
+        <div class="par">
+          <div class="par-head">
+            <button class="ctl ctl-main" type="button" id="par-run">
+              Run the step
+            </button>
+            <span class="par-clock" id="par-clock">
+              t = 0.0s
+            </span>
+          </div>
+          <ol class="par-rows" id="par-rows"></ol>
+          <div class="par-lists">
+            <div>
+              <h4>Finished events (completion order)</h4>
+              <ol id="par-finished"></ol>
+            </div>
+            <div>
+              <h4>History (request order)</h4>
+              <ol id="par-history"></ol>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="plan">
+        <h2>Plan mode &amp; the checklist</h2>
+        <p class="doc-intro">
+          There is no separate todo mode: the checklist lives on <b>plan</b> mode. <kbd>Shift</kbd>+
+          <kbd>Tab</kbd> switches live; the next step picks it up. Each <code>todo_write</code> replaces the
+          whole list. Walk through one plan.
+        </p>
+        <div class="plan">
+          <div class="plan-left">
+            <ol class="plan-steps" id="plan-steps"></ol>
+            <article class="plan-note" aria-live="polite">
+              <h3 id="plan-title"></h3>
+              <p id="plan-text"></p>
+            </article>
+          </div>
+          <div class="plan-right">
+            <h4>System prompt of the next request</h4>
+            <ol class="prompt-stack" id="plan-stack"></ol>
+            <h4>Checklist widget</h4>
+            <ul class="plan-todos" id="plan-todos"></ul>
+          </div>
+        </div>
+        <ul class="facts">
+          <li>
+            <b>Whole list, every time.</b> At most 40 items and only one <code>in_progress</code>; an invalid
+            list is rejected and the old one stays.
+          </li>
+          <li>
+            <b>Survives mode switches.</b> Leaving plan mode drops the plan prompt and <code>todo_write</code>
+            , but a non-empty list stays in the prompt.
+          </li>
+          <li>
+            <b>Persisted.</b> The list is saved as a <code>TodoList</code> record in the session file, so a
+            resumed session shows it again.
+          </li>
+        </ul>
+      </section>
+
+      <section id="subagents">
+        <h2>Subagents</h2>
+        <p class="doc-intro">
+          The <code>task</code> tool hands a self-contained job to another <code>Agent</code> with its own
+          history, on the same router and the same tool instances. Only its final report comes back as the
+          tool result.
+        </p>
+        <div class="sub">
+          <div class="sub-roles">
+            <article class="mode">
+              <p class="mode-tag">explore</p>
+              <h3>Read-only</h3>
+              <p>
+                Every tool whose permission is <i>read</i>: <code>file_read</code>, <code>glob</code>,{" "}
+                <code>grep</code>, <code>web_fetch</code>, <code>memory_read</code>… The only role plan mode
+                allows.
+              </p>
+            </article>
+            <article class="mode">
+              <p class="mode-tag mode-tag-alt">general</p>
+              <h3>Full tool set</h3>
+              <p>
+                Everything except <code>answer</code>, <code>todo_write</code>, <code>task</code>,{" "}
+                <code>task_output</code> and the memory writers: no questions, no plan, no nesting.
+              </p>
+            </article>
+          </div>
+
+          <div class="sub-life">
+            <h4>Lifecycle — click a state</h4>
+            <div class="life" id="life"></div>
+            <p class="life-text" id="life-text" aria-live="polite"></p>
+          </div>
+
+          <div class="sub-flow">
+            <div class="tabs" role="tablist" aria-label="Delivery" id="sub-modes"></div>
+            <ol class="seq" id="sub-seq"></ol>
+          </div>
+        </div>
+        <ul class="facts">
+          <li>
+            <b>Never waits on you.</b> A subagent's turn has no request sink, so it can't ask for approval or
+            a question; its role decides what it may do.
+          </li>
+          <li>
+            <b>Stops with its parent.</b> One cancel token per subagent, linked to app shutdown, to the turn
+            that spawned it and to <code>/agents stop</code>.
+          </li>
+          <li>
+            <b>Lives for the app run.</b> Only the <code>task</code> call and its report are saved. By default
+            4 run at once and the rest queue as <i>pending</i>.
+          </li>
+        </ul>
+      </section>
+
+      <section id="memory">
+        <h2>Memory</h2>
+        <p class="doc-intro">
+          Oven saves project facts and personal preferences as local Markdown files. New sessions can use
+          these notes to recall details such as which environment variables a test needs.
+        </p>
+        <div class="memory">
+          <div class="window mem-file">
+            <div class="window-bar" aria-hidden="true">
+              <i></i>
+              <i></i>
+              <i></i>
+              <span>.oven/memory/tests-need-proxy-flag.md</span>
+            </div>
+            <pre><span class="t-dim">---</span>
+<span class="t-prompt">kind:</span> fact
+<span class="t-prompt">description:</span> Integration tests need OVEN_TEST_PROXY=1 or they hang on DNS.
+<span class="t-prompt">source:</span> 01J8Z…
+<span class="t-dim">---</span>
+<span class="t-out">Run `OVEN_TEST_PROXY=1 cargo test -p tiny-cli`. Without it the
+resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
+          </div>
+          <div class="mem-side">
+            <dl class="mem-scopes">
+              <dt>
+                <code>&lt;root&gt;/.oven/memory/</code>
+              </dt>
+              <dd>workspace scope: facts about this repository</dd>
+              <dt>
+                <code>~/.oven/memory/</code>
+              </dt>
+              <dd>user scope: preferences that follow you</dd>
+            </dl>
+            <p>
+              <b>Facts</b> can go stale, so the model checks them against the code. <b>Preferences</b> are
+              followed unless you or the project instructions say otherwise. The catalog is rendered once when
+              the agents are built, so it stays a cached prompt prefix; a new memory shows up in the catalog
+              next session.
+            </p>
+            <p>
+              Tools: <code>memory_read</code>, <code>memory_write</code> (upsert by id),{" "}
+              <code>memory_forget</code>. Humans use <code>/memory</code> or <code>oven mem</code>.{" "}
+              <code>--amnesia</code> turns it all off.
+            </p>
+          </div>
+        </div>
+
+        <h3 class="doc-sub">Would oven remember this?</h3>
+        <ul class="quiz" id="quiz"></ul>
+      </section>
+
+      <section id="ending">
+        <h2>Ending a turn</h2>
+        <p class="doc-intro">
+          A turn ends with exactly one of <code>Completed</code>, <code>Cancelled</code> or{" "}
+          <code>Failed</code>. The runtime then saves, publishes the new state and may compact before it goes
+          back to idle. Click a phase.
+        </p>
+        <div class="phases">
+          <div class="phase-map" id="phase-map"></div>
+          <p class="phase-text" id="phase-text" aria-live="polite"></p>
+        </div>
+        <ol class="steps doc-steps">
+          <li class="step">
+            <h3>Save</h3>
+            <p>
+              New history records are appended to the session JSONL under <code>~/.oven/sessions/</code>, plus
+              a checklist snapshot when it changed.
+            </p>
+          </li>
+          <li class="step">
+            <h3>Publish</h3>
+            <p>
+              The runtime writes the new <code>AppState</code> to a watch channel: events say{" "}
+              <i>something happened</i>, state says <i>what is true</i>. The state is split in two — the
+              levels (phase, mode, model, effort, checklist, usage) travel on every change, the conversation
+              is read once when a frontend connects.
+            </p>
+          </li>
+          <li class="step">
+            <h3>Compact?</h3>
+            <p>
+              Past 80% of the model's context window, the history is summarized into one message in a fresh
+              session file. Todos survive.
+            </p>
+          </li>
+          <li class="step">
+            <h3>Idle</h3>
+            <p>
+              Inputs queued during the turn now run in order. <kbd>Esc</kbd> <kbd>Esc</kbd> undoes the last
+              exchange — your message, the reply and the tools it ran. Mid-turn the same two keys cancel
+              instead, and a queued prompt goes back to the composer first.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="desktop">
+        <h2>Desktop controls</h2>
+        <p class="doc-intro">
+          Use the Projects sidebar to resume a conversation. Choose the model below the input and select Ask,
+          Plan or Agent. Open Trace in the top right to inspect model requests and tool calls.
+        </p>
+        <div class="overflow-x-auto rounded-xl border border-rule bg-surface">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-rule/30">
+              <tr>
+                <th>Action</th>
+                <th>macOS</th>
+                <th>Windows</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shortcuts.map(([name, mac, windows]) => (
+                <tr class="border-t border-rule">
+                  <td>{name}</td>
+                  <td>
+                    <kbd>{mac}</kbd>
+                  </td>
+                  <td>
+                    <kbd>{windows}</kbd>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section id="run">
+        <h2>Run Oven in a terminal</h2>
+        <div class="modes">
+          <article class="mode">
+            <p class="mode-tag">interactive</p>
+            <h3>Chat in the TUI</h3>
+            <pre><code>oven
+oven -c              # latest session here
+oven -s my-session   # named session
+oven -C ~/project    # other workspace</code></pre>
+            <p>
+              Needs a real terminal. Sessions are saved as JSONL under <code>~/.oven/sessions/</code>.
+            </p>
+          </article>
+          <article class="mode">
+            <p class="mode-tag mode-tag-alt">headless</p>
+            <h3>
+              One-shot with <code>-Q</code>
+            </h3>
+            <pre><code>oven -Q "what does this project do?"
+oven -Q "summarize HEAD" &gt; notes.md
+oven --amnesia -Q "explain src/main.rs"</code></pre>
+            <p>
+              No TUI: prints the answer to stdout and exits, which makes it scriptable. Without{" "}
+              <code>-Q</code>,<code>oven</code> in a pipe prints its usage and exits with code 2.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="tui">
+        <h2>Inside the TUI</h2>
+        <div class="cheats">
+          <div class="cheat">
+            <h3>Keys</h3>
+            <dl>
+              <dt>
+                <kbd>Enter</kbd>
+              </dt>
+              <dd>send the prompt</dd>
+              <dt>
+                <kbd>Shift</kbd>+<kbd>Tab</kbd>
+              </dt>
+              <dd>
+                cycle <b>agent</b> → <b>plan</b> → <b>ask</b> (read-only, shell needs approval)
+              </dd>
+              <dt>
+                <kbd>Esc</kbd> <kbd>Esc</kbd>
+              </dt>
+              <dd>cancel a running turn, or rewind the last exchange</dd>
+              <dt>
+                <kbd>@</kbd>
+              </dt>
+              <dd>mention a file</dd>
+              <dt>
+                <kbd>!</kbd>cmd
+              </dt>
+              <dd>run a shell command yourself</dd>
+              <dt>
+                <kbd>Ctrl</kbd>+<kbd>C</kbd>
+              </dt>
+              <dd>quit</dd>
+            </dl>
+          </div>
+          <div class="cheat">
+            <h3>Slash commands</h3>
+            <dl>
+              <dt>
+                <code>/model</code>
+              </dt>
+              <dd>
+                switch model: <code>/model &lt;id&gt; [none|low|medium|high]</code>
+              </dd>
+              <dt>
+                <code>/setup</code>
+              </dt>
+              <dd>configure a provider</dd>
+              <dt>
+                <code>/plan</code>
+              </dt>
+              <dd>toggle plan mode</dd>
+              <dt>
+                <code>/agents</code>
+              </dt>
+              <dd>list, open or stop subagents</dd>
+              <dt>
+                <code>/compact</code>
+              </dt>
+              <dd>summarize history to free context</dd>
+              <dt>
+                <code>/memory</code>
+              </dt>
+              <dd>list, show or remove memories</dd>
+              <dt>
+                <code>/trace</code>
+              </dt>
+              <dd>show live counts and the run ID</dd>
+              <dt>
+                <code>/clear</code>
+              </dt>
+              <dd>start a new session</dd>
+              <dt>
+                <code>/exit</code>
+              </dt>
+              <dd>quit</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section id="inspect">
+        <h2>Inspect a run</h2>
+        <p>
+          Type <code>/trace</code> for live counts. After the turn, use the CLI to inspect tool calls,
+          retries, tokens and timing.
+        </p>
+        <pre class="doc-code"><code>oven trace show            # most recently written run
+oven trace show --failed   # failures and their parent calls
+oven trace stats           # summaries of retained runs</code></pre>
+        <p>
+          Default traces in <code>.oven/trace/</code> omit free text. Start Oven with{" "}
+          <code>--trace full</code> to keep event bodies that may contain sensitive information, or{" "}
+          <code>--trace quiet</code> to skip writing a trace. Session history and memory are separate.
+        </p>
+      </section>
+
+      <section id="more">
+        <h2>Read the design notes</h2>
+        <ul class="grid gap-3 sm:grid-cols-2">
+          {references.map(([file, title, description]) => (
+            <li>
+              <a
+                class="block h-full rounded-xl border border-rule bg-surface p-5 hover:border-brand"
+                href={"https://github.com/guuzaa/oven/blob/master/docs/" + file + ".md"}
+              >
+                <span class="flex items-center justify-between font-semibold">
+                  {title}
+                  <ArrowUpRight size={16} />
+                </span>
+                <span class="mt-2 block text-sm text-secondary">{description}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <a
+          href="https://github.com/guuzaa/oven/tree/master/docs"
+          class="mt-6 inline-flex items-center gap-2 text-sm font-semibold"
+        >
+          All design notes <ArrowUpRight size={15} />
+        </a>
+      </section>
+    </article>
+  </div>
+  <button class="to-top" type="button" aria-label="Back to top">
+    <ArrowUp size={18} />
+  </button>
+  <script>
+    import "../lib/docs";
+  </script>
+</Layout>

@@ -14,7 +14,6 @@ const ONE_YEAR_SECONDS = 31_536_000;
 const ONE_MINUTE_SECONDS = 60;
 const MAX_REDIRECTS = 3;
 
-const SITE_INDEX = "index.html";
 const CHANGELOG_PATH = "/changelog";
 
 const RELEASE_ASSET = /^\/dl\/(v[\w.\-]+)\/([\w.\-]+)$/;
@@ -135,12 +134,6 @@ function varyByAgent(response: Response): Response {
   return new Response(response.body, { status: response.status, headers });
 }
 
-// Anything the routes above do not claim is the site. Its views are chosen
-// client-side, so a hard refresh of /downloads must return the same document.
-function serveSite(request: Request, env: Env): Promise<Response> {
-  return env.ASSETS.fetch(new Request(new URL(SITE_INDEX, request.url)));
-}
-
 // Serves /install, which picks the script for the caller, and the explicit
 // /install.sh and /install.ps1. Every variant is cached under its canonical
 // /install.<ext> key, so a dispatched response is never handed to the other
@@ -240,6 +233,6 @@ export default {
       return serve(request, ctx, pathname, `${RAW_BASE}/CHANGELOG.md`, undefined, ONE_MINUTE_SECONDS);
     }
 
-    return serveSite(request, env);
+    return env.ASSETS.fetch(request);
   },
 };

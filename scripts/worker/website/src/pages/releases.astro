@@ -1,0 +1,216 @@
+---
+import Layout from "../layouts/Layout.astro";
+import { compiledContent } from "../../../../../CHANGELOG.md";
+import { releasesFrom } from "../lib/releases";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  GitBranch,
+  Tag,
+  TriangleAlert,
+  Plus,
+  Wrench,
+  RefreshCw,
+} from "@lucide/astro";
+const { versions, latest, initial } = releasesFrom(await compiledContent());
+const dateFormat = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const icons = new Map([
+  ["Breaking changes", TriangleAlert],
+  ["Added", Plus],
+  ["Changed", RefreshCw],
+  ["Fixed", Wrench],
+]);
+---
+
+<Layout
+  title="Releases"
+  description="Browse the latest Oven release, previous versions and upcoming changes."
+>
+  <div class="wrap max-w-5xl! pt-10 pb-24 sm:pt-16">
+    <div class="relative z-10 mb-8 flex flex-wrap items-center justify-between gap-5">
+      <h1 class="heading max-sm:text-3xl!">Releases</h1>
+      <details class="relative ml-auto" id="versions">
+        <summary class="action outline-action cursor-pointer list-none select-none">
+          <GitBranch size={16} />
+          All versions
+          <ChevronDown size={16} />
+        </summary>
+        <nav
+          aria-label="Choose version"
+          class="absolute right-0 top-full mt-2 max-h-[50vh] w-64 overflow-auto rounded-xl border border-rule bg-surface p-2 shadow-xl"
+        >
+          {versions.map((v) => (
+            <a
+              class="flex justify-between rounded-lg px-3 py-2 text-sm hover:bg-paper aria-[current=true]:bg-brand/10"
+              href={"#" + v.id}
+              aria-current={v === initial ? "true" : undefined}
+            >
+              <span class="font-mono">{v.id}</span>
+              <span class="text-secondary">
+                {v.pending ? "Unreleased" : v === latest ? "Latest" : v.date}
+              </span>
+            </a>
+          ))}
+        </nav>
+      </details>
+    </div>
+    <div class="releases">
+      {versions.map((v) => (
+        <article id={v.id} class:list={["scroll-mt-36", { initial: v === initial }]}>
+          <header class="relative isolate overflow-hidden rounded-2xl border border-rule bg-surface px-6 py-8 sm:p-10">
+            <svg
+              viewBox="0 0 440 180"
+              fill="none"
+              aria-hidden="true"
+              class="absolute inset-y-0 right-0 -z-10 h-full w-auto translate-x-1/2 text-brand/60 sm:translate-x-0"
+            >
+              {Array.from({ length: 38 }, (_, i) => (
+                <path
+                  stroke="currentColor"
+                  opacity={1 - i * 0.019}
+                  d={
+                    "M0 200 C160 " +
+                    (125 + i * 6) +
+                    " 165 " +
+                    (40 - i * 3) +
+                    " 285 " +
+                    (84 + i * 3) +
+                    " S420 " +
+                    (25 + i * 4) +
+                    " 480 " +
+                    (-50 + i * 5)
+                  }
+                />
+              ))}
+            </svg>
+            <div class="flex items-center gap-3">
+              <h2 class="text-4xl font-semibold tracking-tighter sm:text-5xl">
+                <a href={"#" + v.id}>{v.id}</a>
+              </h2>
+              {(v === latest || v.pending) && (
+                <span class="flex items-center gap-1.5 rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold">
+                  <span class="size-1.5 rounded-full bg-brand" />
+                  {v.pending ? "Unreleased" : "Latest"}
+                </span>
+              )}
+            </div>
+            <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-secondary">
+              {!v.pending && <time datetime={v.date}>{dateFormat.format(new Date(v.date))}</time>}
+              <a
+                class="inline-flex items-center gap-1.5 font-medium text-ink"
+                href={
+                  "https://github.com/guuzaa/oven/" +
+                  (v.pending ? "blob/master/CHANGELOG.md" : "releases/tag/" + v.id)
+                }
+              >
+                <Tag size={14} />
+                {v.pending ? "View changelog" : "GitHub release"}
+                <ArrowUpRight size={14} />
+              </a>
+            </div>
+          </header>
+          <div class="mt-10 grid items-start gap-9 md:mt-14 md:grid-cols-[13rem_1fr] md:gap-14">
+            <nav
+              aria-label="In this version"
+              class="flex flex-wrap gap-x-5 gap-y-2 md:sticky md:top-10 md:flex-col"
+            >
+              <p class="eyebrow mb-1! w-full">In this version</p>
+              {v.sections.map((s, i) => (
+                <a class="flex items-center gap-2 py-1 text-sm text-secondary" href={"#" + v.id + "-" + i}>
+                  {s.name}
+                  {s.count > 0 && (
+                    <span class="ml-auto rounded-md bg-rule/60 px-1.5 font-mono text-xs">{s.count}</span>
+                  )}
+                </a>
+              ))}
+            </nav>
+            <div class="min-w-0 divide-y divide-rule">
+              {v.sections.map((s, i) => {
+                const Icon = icons.get(s.name) ?? Tag;
+                return (
+                  <section id={v.id + "-" + i} class="py-10 first:pt-0">
+                    <h3 class="mb-5 flex items-center gap-3 text-2xl font-semibold tracking-tight">
+                      <span class="rounded-lg bg-brand/10 p-2 text-brand">
+                        <Icon size={18} />
+                      </span>
+                      {s.name}
+                    </h3>
+                    <div class="notes leading-7 text-secondary" set:html={s.content} />
+                  </section>
+                );
+              })}
+            </div>
+          </div>
+        </article>
+      ))}
+    </div>
+    <a
+      class="mt-5 inline-flex items-center gap-1 text-sm font-medium"
+      href="https://github.com/guuzaa/oven/blob/master/CHANGELOG.md"
+    >
+      Full changelog <ArrowUpRight size={15} />
+    </a>
+  </div>
+</Layout>
+<script>
+  const picker = document.querySelector<HTMLDetailsElement>("#versions")!;
+  const close = () => {
+    picker.open = false;
+  };
+  function sync() {
+    const active =
+      document.querySelector(".releases article:target, .releases article:has(:target)") ??
+      document.querySelector(".releases .initial");
+    picker
+      .querySelectorAll<HTMLAnchorElement>("a")
+      .forEach((link) => link.setAttribute("aria-current", String(link.hash === "#" + active?.id)));
+  }
+  window.addEventListener("hashchange", sync);
+  document.addEventListener("click", (e) => {
+    if (e.target instanceof Element && !e.target.closest("#versions summary")) close();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && picker.open) {
+      close();
+      picker.querySelector("summary")?.focus();
+    }
+  });
+  sync();
+</script>
+<style>
+  @reference "../styles/global.css";
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  details[open] summary :global(svg:last-child) {
+    transform: rotate(180deg);
+  }
+  .releases article {
+    display: none;
+  }
+  .releases:not(:has(:target)) .initial,
+  .releases article:target,
+  .releases article:has(:target) {
+    display: block;
+  }
+  .notes {
+    overflow-wrap: anywhere;
+  }
+  .notes :global(ul) {
+    @apply list-disc space-y-4 pl-5 marker:text-brand;
+  }
+  .notes :global(li) {
+    @apply pl-1;
+  }
+  .notes :global(code) {
+    @apply rounded-md bg-rule/60 px-1.5 py-0.5 text-[.86em] text-ink;
+  }
+  .notes :global(a) {
+    @apply underline underline-offset-4;
+  }
+</style>

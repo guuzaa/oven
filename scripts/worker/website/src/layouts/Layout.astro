@@ -1,0 +1,116 @@
+---
+import "../styles/global.css";
+import { ArrowUpRight, Menu } from "@lucide/astro";
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+const pathname = Astro.url.pathname.replace(/(?:index)?\.html$/, "");
+const home = pathname === "/";
+const label = home ? "Oven — " + title : title + " — Oven";
+const links = [
+  ["Product", "/#features"],
+  ["Docs", "/docs"],
+  ["Roadmap", "/roadmap"],
+  ["Releases", "/releases"],
+  ["GitHub", "https://github.com/guuzaa/oven"],
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{label}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(pathname, Astro.site)} />
+    <meta property="og:title" content={label} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={new URL(pathname, Astro.site)} />
+    <meta property="og:image" content={new URL("/og.png", Astro.site)} />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/icon.svg" />
+    {home && (
+      <script
+        is:inline
+        type="application/ld+json"
+        set:html={JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "SoftwareApplication",
+          name: "Oven",
+          description,
+          applicationCategory: "DeveloperApplication",
+          operatingSystem: "macOS, Windows, Linux",
+          license: "https://opensource.org/licenses/MIT",
+          offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
+        })}
+      />
+    )}
+  </head>
+  <body>
+    <header class="wrap relative z-10 flex min-h-20 flex-wrap items-center gap-5 py-4">
+      <a class="mr-auto flex items-center gap-2 text-2xl font-bold tracking-tight" href="/">
+        <img src="/icon.svg" alt="" width="36" height="36" />
+        Oven
+      </a>
+      <button
+        class="peer order-2 hidden p-2 max-md:[@media(scripting:enabled)]:block"
+        aria-label="Menu"
+        aria-controls="nav"
+        aria-expanded="false"
+      >
+        <Menu />
+      </button>
+      <nav
+        id="nav"
+        aria-label="Main"
+        class="order-3 flex w-full flex-wrap gap-5 text-sm font-medium peer-aria-expanded:flex md:order-none md:mr-4 md:w-auto md:gap-8 max-md:[@media(scripting:enabled)]:hidden"
+      >
+        {links.map(([name, url]) => (
+          <a
+            class="inline-flex items-center gap-1 aria-[current=page]:text-brand"
+            href={url}
+            aria-current={pathname === url ? "page" : undefined}
+          >
+            {name}
+            {name === "GitHub" && <ArrowUpRight size={14} />}
+          </a>
+        ))}
+      </nav>
+      <a class="action rounded-full! py-2.5!" href="/downloads">
+        Download
+      </a>
+    </header>
+    <main>
+      <slot />
+    </main>
+    <footer class="wrap flex flex-wrap items-center gap-5 border-t border-rule py-9 text-sm text-secondary">
+      <span class="mr-auto flex items-center gap-2">
+        <img src="/icon.svg" width="26" height="26" alt="Oven" />
+        Made for the joy of coding.
+      </span>
+      <a href="/docs">Docs</a>
+      <a href="/releases">Releases</a>
+      <a href="https://github.com/guuzaa/oven">GitHub ↗</a>
+    </footer>
+    <script>
+      const menu = document.querySelector<HTMLButtonElement>("header button")!;
+      const close = () => menu.setAttribute("aria-expanded", "false");
+      menu.onclick = () =>
+        menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
+      document.addEventListener("click", (e) => {
+        if (!menu.contains(e.target as Node)) close();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+          close();
+          menu.focus();
+        }
+      });
+    </script>
+  </body>
+</html>

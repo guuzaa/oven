@@ -1,0 +1,85 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Install from "../components/Install.astro";
+import { desktopPackages } from "../lib/assets";
+import { ArrowUpRight, Download, Laptop, Monitor } from "@lucide/astro";
+---
+
+<Layout
+  title="Downloads"
+  description="Download Oven Desktop for Apple Silicon Macs and Windows x64, or install the CLI for macOS, Windows and Linux."
+>
+  <div class="wrap max-w-5xl! pt-10 pb-20 sm:pt-16">
+    <h1 class="heading">Downloads</h1>
+    <section id="desktop" class="mt-10 scroll-mt-32">
+      <div class="mb-5 flex flex-wrap items-center gap-3">
+        <h2 class="text-2xl font-semibold tracking-tight">Oven Desktop</h2>
+        <span id="notice" role="status" class="rounded-full bg-brand/10 px-3 py-1 font-mono text-xs">
+          Preview
+        </span>
+      </div>
+      <div class="grid gap-5 md:grid-cols-2">
+        {desktopPackages.map((pkg) => {
+          const Icon = pkg.os === "macOS" ? Laptop : Monitor;
+          return (
+            <article
+              data-package={pkg.name}
+              data-os={pkg.os}
+              class="flex flex-col rounded-2xl border border-rule bg-surface p-6 sm:p-8"
+            >
+              <div class="flex items-center gap-4">
+                <div class="rounded-xl bg-brand/10 p-3 text-brand">
+                  <Icon size={28} stroke-width={1.7} />
+                </div>
+                <div>
+                  <h3 class="text-xl font-semibold">{pkg.os}</h3>
+                  <p class="mt-1 text-sm text-secondary">
+                    {pkg.arch} · {pkg.format}
+                    <span data-size></span>
+                  </p>
+                </div>
+              </div>
+              <p class="my-6 grow text-sm leading-6 text-secondary">{pkg.instructions}</p>
+              <a
+                hidden
+                data-download
+                class="action outline-action"
+                aria-label={"Download for " + pkg.os + " " + pkg.arch}
+              >
+                <Download size={16} />
+                Download for {pkg.os}
+              </a>
+              <div data-state class="rounded-xl bg-paper px-3 py-3 text-center text-sm text-secondary">
+                <span class="[@media(scripting:none)]:hidden">Checking availability…</span>
+                <noscript>See GitHub Releases below</noscript>
+              </div>
+              <div class="mt-4 flex flex-wrap justify-between gap-2 text-xs text-secondary">
+                <code>{pkg.name}</code>
+                <span>{pkg.signing}</span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      <div class="mt-5 flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium">
+        <a class="inline-flex items-center gap-1" href="https://github.com/guuzaa/oven/releases">
+          GitHub Releases <ArrowUpRight size={14} />
+        </a>
+        <a href="/releases">Release notes →</a>
+        <a
+          class="inline-flex items-center gap-1"
+          href="https://github.com/guuzaa/oven/blob/master/docs/desktop.md"
+        >
+          Build from source <ArrowUpRight size={14} />
+        </a>
+      </div>
+    </section>
+    <div class="mt-12 border-t border-rule pt-12">
+      <Install />
+    </div>
+    <div id="packages"></div>
+  </div>
+</Layout>
+<script>
+  import "../lib/downloads";
+</script>

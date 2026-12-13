@@ -1,0 +1,232 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Preview from "../components/Preview.astro";
+import Install from "../components/Install.astro";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Download,
+  Terminal,
+  Monitor,
+  Check,
+  FileCode,
+  ChevronDown,
+  BookOpen,
+} from "@lucide/astro";
+const features = [
+  [
+    "Your code.",
+    "See every step. Review every change.",
+    "Follow tool calls, answer questions and interrupt a task when you need to. Inspect the diff by file and check the test results.",
+    "Trace a turn",
+    "trace",
+  ],
+  [
+    "Your models.",
+    "Choose the model for the job.",
+    "Connect DeepSeek, xAI, Moonshot, Zhipu or an OpenAI-compatible endpoint. Switch models in a conversation with your own API key. Provider usage fees may apply.",
+    "Explore model settings",
+    "model",
+  ],
+  [
+    "Your memory.",
+    "New session. Same project knowledge.",
+    "Save project conventions as local notes. Oven can reuse them in later sessions. Inspect or remove saved notes with /memory in the terminal.",
+    "How memory works",
+    "memory",
+  ],
+];
+---
+
+<Layout
+  title="Your code. Your models. Your memory."
+  description="An open-source coding agent for desktop and terminal. Choose your models and keep project knowledge across sessions."
+>
+  <section class="relative isolate overflow-hidden pb-20 text-center">
+    <div class="wrap pt-10 sm:pt-16">
+      <a
+        href="/downloads"
+        class="inline-flex items-center gap-2 rounded-full border border-rule bg-surface/70 px-3 py-1.5 text-xs font-medium"
+      >
+        <span class="size-2 rounded-full bg-brand"></span>
+        <span id="badge">Oven Desktop preview</span>
+        <ArrowRight size={13} />
+      </a>
+      <h1 class="mt-6 text-[clamp(2.9rem,6.9vw,6.1rem)] leading-[1.03] font-semibold tracking-[-.065em]">
+        Your code. <br class="sm:hidden" />
+        Your models.
+        <br />
+        <span class="text-brand">Your memory.</span>
+      </h1>
+      <p class="mx-auto mt-6 max-w-[36rem] text-base leading-relaxed text-balance text-secondary sm:text-lg">
+        An open-source coding agent for desktop and terminal. Choose your models and keep project knowledge
+        across sessions.
+      </p>
+      <div class="mt-7 flex flex-wrap justify-center gap-3">
+        <a class="action" id="primary" href="/downloads">
+          <Download size={17} />
+          <span>View downloads</span>
+        </a>
+        <a class="action outline-action" href="#install">
+          <Terminal size={17} />
+          Install CLI
+        </a>
+      </div>
+      <p class="mt-5 font-mono text-xs text-secondary">Open source · MIT licensed · Built in Rust</p>
+    </div>
+    <div
+      aria-hidden="true"
+      class="absolute inset-x-0 bottom-20 -z-10 h-[720px] overflow-hidden opacity-85 dark:opacity-40"
+    >
+      <svg class="h-full w-full" viewBox="0 0 1440 720" preserveAspectRatio="none" fill="none">
+        <defs>
+          <linearGradient id="heat" x2="0" y2="1">
+            <stop stop-color="#ffb260" />
+            <stop offset=".48" stop-color="#ff7844" />
+            <stop offset="1" stop-color="#ffaf6d" stop-opacity="0" />
+          </linearGradient>
+        </defs>
+        <path
+          fill="url(#heat)"
+          opacity=".27"
+          d="M0 100 C350 55 510 560 1000 260 S1370 145 1440 10 V720 H0Z"
+        />
+        {Array.from({ length: 58 }, (_, i) => (
+          <path
+            stroke="#f7884e"
+            stroke-width=".85"
+            opacity={0.65 - i * 0.011}
+            d={
+              "M-50 " +
+              (110 + i * 5) +
+              " C330 " +
+              (5 + i * 10) +
+              " 540 " +
+              (595 - i * 4) +
+              " 980 " +
+              (265 + i * 5) +
+              " S1330 " +
+              (175 + i * 7) +
+              " 1500 " +
+              (-60 + i * 10)
+            }
+          />
+        ))}
+      </svg>
+    </div>
+    <Preview />
+  </section>
+  <div id="features" class="wrap max-w-5xl!">
+    {features.map(([title, headline, body, link, anchor], i) => (
+      <section class="grid items-center gap-10 border-t border-rule py-16 md:grid-cols-2 md:gap-20 md:py-24">
+        <div class:list={[i === 1 && "md:order-last"]}>
+          <p class="eyebrow">
+            0{i + 1} / {title}
+          </p>
+          <h2 class="heading text-balance">{headline}</h2>
+          <p class="intro">{body}</p>
+          <a class="mt-6 inline-flex items-center gap-2 text-sm font-semibold" href={"/docs#" + anchor}>
+            {link}
+            <ArrowRight size={15} />
+          </a>
+        </div>
+        <div
+          class="flex min-h-72 items-center justify-center rounded-3xl border border-rule bg-linear-to-br from-brand/5 to-brand/15 p-5 sm:p-10"
+          aria-label="Example"
+        >
+          {i === 0 && (
+            <div class="w-full overflow-hidden rounded-xl bg-[#222124] py-5 font-mono text-xs text-zinc-200 shadow-xl">
+              <div class="mb-4 flex items-center gap-2 px-5">
+                <FileCode size={15} />
+                src/cli.rs
+              </div>
+              <div class="px-5 py-1 text-zinc-400">struct Args &#123;</div>
+              <div class="bg-green-400/10 px-5 py-2 text-green-200">
+                + &nbsp; #[arg(long)]
+                <br />+ &nbsp; json: bool,
+              </div>
+              <div class="px-5 py-1 text-zinc-400">&#125;</div>
+              <div class="mt-4 flex items-center gap-2 px-5 text-green-300">
+                <Check size={15} />
+                24 tests passed
+              </div>
+            </div>
+          )}
+          {i === 1 && (
+            <div class="w-full rounded-xl bg-surface p-5 text-sm shadow-lg">
+              <div class="mb-3 flex items-center justify-between border-b border-rule pb-3 text-secondary">
+                Model provider <ChevronDown size={15} />
+              </div>
+              {["DeepSeek", "Moonshot", "Zhipu", "OpenAI-compatible"].map((provider, n) => (
+                <div class="flex justify-between py-2 font-medium">
+                  {provider}
+                  {!n && <Check class="text-brand" size={16} />}
+                </div>
+              ))}
+            </div>
+          )}
+          {i === 2 && (
+            <div class="rotate-[-3deg] rounded-xl bg-surface p-7 shadow-lg">
+              <div class="mb-5 flex items-center gap-2 font-mono text-xs text-secondary">
+                <BookOpen size={16} />
+                workspace/cli-output
+              </div>
+              <p class="text-xl leading-snug font-medium tracking-tight">
+                Keep human-readable output by default. Use <code class="text-brand">--json</code> for scripts.
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
+    ))}
+  </div>
+  <section id="setup" class="border-y border-rule bg-surface">
+    <div class="wrap grid max-w-5xl! items-center gap-10 py-20 md:grid-cols-2">
+      <div>
+        <p class="eyebrow">Desktop + Terminal</p>
+        <h2 class="heading">
+          One agent.
+          <br />
+          Two interfaces.
+        </h2>
+        <p class="intro">
+          Open a project and connect a model in the native desktop app, or work from your terminal. Both share
+          settings and saved conversations. Close a session in one before resuming it in the other.
+        </p>
+        <a class="action mt-6" href="/downloads">
+          <Monitor size={17} />
+          Desktop & CLI builds
+        </a>
+      </div>
+      <Install />
+    </div>
+  </section>
+  <div class="wrap flex flex-wrap justify-between gap-5 py-10 text-sm">
+    <p>Built in the open with Rust and GPUI.</p>
+    <div class="flex gap-6 font-medium">
+      <a href="/roadmap">Roadmap →</a>
+      <a class="flex items-center gap-1" href="https://github.com/guuzaa/oven">
+        GitHub <ArrowUpRight size={15} />
+      </a>
+    </div>
+  </div>
+  <section class="py-20 text-center">
+    <img
+      class="mx-auto mb-5 transition-transform hover:-rotate-12"
+      src="/icon.svg"
+      width="68"
+      height="68"
+      alt=""
+    />
+    <h2 class="heading">Let’s get cooking.</h2>
+    <a class="action mt-8" href="/downloads">
+      <Download size={17} />
+      Download Oven
+    </a>
+  </section>
+</Layout>
+<script>
+  import "../lib/downloads";
+  const redirects: Record<string, string> = { "#run": "/docs#run", "#tui": "/docs#tui", "#how": "/#preview" };
+  if (Object.hasOwn(redirects, location.hash)) location.replace(redirects[location.hash]);
+</script>

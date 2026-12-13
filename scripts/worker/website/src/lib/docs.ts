@@ -2,14 +2,10 @@ const SOURCE_URL = "https://github.com/guuzaa/oven/blob/master";
 const PLAY_INTERVAL_MS = 3_200;
 const LOOP_INTERVAL_MS = 750;
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
-const REVEAL_SELECTOR = "[data-reveal]";
-const REVEAL_STAGGER_MS = 70;
-const REVEAL_STAGGER_STEPS = 6;
-const RIPPLE_TARGETS = ".ctl, .tab, .button";
 const SCROLL_OFFSET_PX = 480;
 const SCROLL_BEHAVIOR = () => (REDUCED_MOTION.matches ? "auto" : "smooth");
 
-const CHAPTERS = {
+const CHAPTERS: Record<string, string> = {
   start: "boot",
   input: "input",
   loop: "agent loop",
@@ -19,7 +15,7 @@ const CHAPTERS = {
   memory: "memory",
   finish: "ending",
 };
-const TODO_MARKS = { " ": "[ ]", "~": "[~]", x: "[x]", "-": "[-]" };
+const TODO_MARKS: Record<string, string> = { " ": "[ ]", "~": "[~]", x: "[x]", "-": "[-]" };
 
 const TRACE = [
   {
@@ -65,14 +61,21 @@ const TRACE = [
     text: "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab or /model mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
     lanes: ["agent"],
     events: ["Turn(StepStarted { index: 1 })"],
-    where: ["crates/oven-agent/src/runtime/agent/request.rs", "crates/oven-agent/src/core/prompt_template/plan.md"],
+    where: [
+      "crates/oven-agent/src/runtime/agent/request.rs",
+      "crates/oven-agent/src/core/prompt_template/plan.md",
+    ],
   },
   {
     chapter: "loop",
     title: "Stream the reply",
     text: "The router streams the reply: thinking deltas first, then the first tool-call JSON closes the thinking window and ThinkingDone carries its length. Usage arrives as the provider sends it, which is what drives the context gauge. This reply asks for two calls: todo_write and task.",
     lanes: ["llm", "agent", "tui"],
-    events: ["Stream(ThinkingDelta { … }) ×n", "Stream(ThinkingDone { duration_ms: 2140 })", "Usage { input_tokens: 9120, … }"],
+    events: [
+      "Stream(ThinkingDelta { … }) ×n",
+      "Stream(ThinkingDone { duration_ms: 2140 })",
+      "Usage { input_tokens: 9120, … }",
+    ],
     where: ["crates/oven-agent/src/runtime/agent/request.rs"],
     log: [["k", "Thought for 2.1s"]],
   },
@@ -81,8 +84,17 @@ const TRACE = [
     title: "Run both calls at once",
     text: "Each call is resolved to its tool, then gated: plan mode lets both run without asking. Started goes out for both and they run at once. The checklist is replaced when the step commits — after both calls land, so the widget appears before the step ends.",
     lanes: ["agent", "tui"],
-    events: ["Tool(Started { todo_write })", "Tool(Started { task })", "Tool(Finished { todo_write })", "Tool(Finished { task: Success })", "TodosChanged { 3 items }"],
-    where: ["crates/oven-agent/src/runtime/agent/step.rs", "crates/oven-app/src/capabilities/tools/todo_write.rs"],
+    events: [
+      "Tool(Started { todo_write })",
+      "Tool(Started { task })",
+      "Tool(Finished { todo_write })",
+      "Tool(Finished { task: Success })",
+      "TodosChanged { 3 items }",
+    ],
+    where: [
+      "crates/oven-agent/src/runtime/agent/step.rs",
+      "crates/oven-app/src/capabilities/tools/todo_write.rs",
+    ],
     log: [
       ["t", "todo_write · 3 todos (1 in_progress, 0 completed)"],
       ["t", "Agent explore: find how ls prints"],
@@ -118,7 +130,12 @@ const TRACE = [
     title: "Step 2 · edit the code",
     text: "The model calls file_edit and todo_write. file_edit is exclusive, so two edits from one reply never overlap and neither loses the other's change. The write goes through oven-host, which keeps paths inside the workspace, and the tool's view carries the diff the transcript paints.",
     lanes: ["agent", "host", "tui"],
-    events: ["Turn(StepStarted { index: 2 })", "Tool(Started { file_edit })", "Tool(Finished { file_edit })", "TodosChanged { … }"],
+    events: [
+      "Turn(StepStarted { index: 2 })",
+      "Tool(Started { file_edit })",
+      "Tool(Finished { file_edit })",
+      "TodosChanged { … }",
+    ],
     where: ["crates/oven-app/src/capabilities/tools/file_edit.rs", "crates/oven-host/src/filesystem.rs"],
     log: [
       ["t", "Edit src/ls.rs"],
@@ -151,7 +168,14 @@ const TRACE = [
     title: "Step 4 · the plan reminder",
     text: "Five tool rounds have used tools but not todo_write, so this request appends a user message wrapped in <reminder> — it lives only in the request, never in the history. The counter then starts over. The model marks every item done and, in the same reply, saves something it learned.",
     lanes: ["agent", "llm", "tui"],
-    events: ["Turn(StepStarted { index: 4 })", "Tool(Started { todo_write })", "Tool(Started { memory_write })", "Tool(Finished { todo_write })", "Tool(Finished { memory_write: created })", "TodosChanged { all completed }"],
+    events: [
+      "Turn(StepStarted { index: 4 })",
+      "Tool(Started { todo_write })",
+      "Tool(Started { memory_write })",
+      "Tool(Finished { todo_write })",
+      "Tool(Finished { memory_write: created })",
+      "TodosChanged { all completed }",
+    ],
     where: ["crates/oven-agent/src/core/prompt_template/plan.md"],
     log: [["t", "todo_write · 3 todos (0 in_progress, 3 completed)"]],
     todos: [
@@ -175,9 +199,19 @@ const TRACE = [
     title: "Step 5 · the answer",
     text: "A reply with no tool calls is final. Its text streams into the transcript and the turn emits Completed with its usage and duration — every turn emits exactly one Started and exactly one of Completed, Cancelled or Failed.",
     lanes: ["llm", "agent", "tui"],
-    events: ["Turn(StepStarted { index: 5 })", "Stream(TextDelta { … }) ×n", "Turn(StepFinished { index: 5, stop: FinalAnswer })", "Turn(Completed { usage, duration_ms })"],
+    events: [
+      "Turn(StepStarted { index: 5 })",
+      "Stream(TextDelta { … }) ×n",
+      "Turn(StepFinished { index: 5, stop: FinalAnswer })",
+      "Turn(Completed { usage, duration_ms })",
+    ],
     where: ["crates/oven-agent/src/runtime/agent/step.rs"],
-    log: [["a", "∙ Added `--json` to `tiny ls`; it prints the entries as a JSON array. All 14 tests pass. I noted that the integration tests need OVEN_TEST_PROXY=1."]],
+    log: [
+      [
+        "a",
+        "∙ Added `--json` to `tiny ls`; it prints the entries as a JSON array. All 14 tests pass. I noted that the integration tests need OVEN_TEST_PROXY=1.",
+      ],
+    ],
     status: "plan · finishing",
   },
   {
@@ -346,7 +380,8 @@ const TOOLS = [
   { name: "mcp tools", perm: "external" },
 ];
 const MODES = {
-  agent: "Everything is offered and nothing asks first. Writes still show up as tool calls in the transcript.",
+  agent:
+    "Everything is offered and nothing asks first. Writes still show up as tool calls in the transcript.",
   plan: "Agent mode plus todo_write and the plan rules. task may only start read-only roles.",
   ask: "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",
 };
@@ -422,32 +457,52 @@ const PLAN_STEPS = [
     label: "todo_write ×3",
     text: "The model writes the whole list. The agent validates it, replaces its checklist and emits TodosChanged; the widget draws it straight away. The next request appends that list once as a user message. Later steps omit it until the list changes again.",
     layers: ["plan", "todo"],
-    todos: [["~", "Find where ls renders output"], [" ", "Add the --json flag"], [" ", "Run the tests"]],
+    todos: [
+      ["~", "Find where ls renders output"],
+      [" ", "Add the --json flag"],
+      [" ", "Run the tests"],
+    ],
   },
   {
     label: "step skips todos",
     text: "A step called grep but not todo_write. One miss does not remind. After five such tool rounds the next request appends a user message wrapped in <reminder>, then the count restarts. It is never stored in the history.",
     layers: ["plan"],
-    todos: [["~", "Find where ls renders output"], [" ", "Add the --json flag"], [" ", "Run the tests"]],
+    todos: [
+      ["~", "Find where ls renders output"],
+      [" ", "Add the --json flag"],
+      [" ", "Run the tests"],
+    ],
   },
   {
     label: "todo_write: progress",
     text: "A valid update replaces the list and clears the reminder.",
     layers: ["plan", "todo"],
-    todos: [["x", "Find where ls renders output"], ["~", "Add the --json flag"], [" ", "Run the tests"]],
+    todos: [
+      ["x", "Find where ls renders output"],
+      ["~", "Add the --json flag"],
+      [" ", "Run the tests"],
+    ],
   },
   {
     label: "invalid list",
     text: "Two items in_progress at once: the call fails with the reason, the old list stays and no TodosChanged is sent. The model reads the error and retries.",
     layers: ["plan", "remind"],
-    todos: [["x", "Find where ls renders output"], ["~", "Add the --json flag"], [" ", "Run the tests"]],
+    todos: [
+      ["x", "Find where ls renders output"],
+      ["~", "Add the --json flag"],
+      [" ", "Run the tests"],
+    ],
     rejected: true,
   },
   {
     label: "all done",
     text: "Every item is completed or cancelled, so the list is finished — but it stays on screen for the rest of this turn.",
     layers: ["plan", "todo"],
-    todos: [["x", "Find where ls renders output"], ["x", "Add the --json flag"], ["x", "Run the tests"]],
+    todos: [
+      ["x", "Find where ls renders output"],
+      ["x", "Add the --json flag"],
+      ["x", "Run the tests"],
+    ],
   },
   {
     label: "next prompt",
@@ -458,15 +513,35 @@ const PLAN_STEPS = [
 ];
 
 const LIFE = [
-  { id: "pending", label: "Pending", text: "Registered and named (explore#1), waiting for one of the concurrency slots (4 by default). Cancelling it here releases it at once." },
-  { id: "running", label: "Running", text: "Has a slot and its own TurnId; runs a normal turn with its role's tools. Every tool call it starts bumps the registry, which the strip mirrors." },
-  { id: "completed", label: "Completed", text: "The turn ended normally. Its report, usage and counters are kept; the agent itself is dropped. The registry keeps the last 8 finished subagents." },
-  { id: "failed", label: "Failed", text: "A provider or loop error; it also ends when it hits its own step budget (60 by default), since it has nobody to ask." },
-  { id: "cancelled", label: "Cancelled", text: "Stopped by /agents stop, x in its viewer, cancelling the turn that spawned it, or quitting oven." },
+  {
+    id: "pending",
+    label: "Pending",
+    text: "Registered and named (explore#1), waiting for one of the concurrency slots (4 by default). Cancelling it here releases it at once.",
+  },
+  {
+    id: "running",
+    label: "Running",
+    text: "Has a slot and its own TurnId; runs a normal turn with its role's tools. Every tool call it starts bumps the registry, which the strip mirrors.",
+  },
+  {
+    id: "completed",
+    label: "Completed",
+    text: "The turn ended normally. Its report, usage and counters are kept; the agent itself is dropped. The registry keeps the last 8 finished subagents.",
+  },
+  {
+    id: "failed",
+    label: "Failed",
+    text: "A provider or loop error; it also ends when it hits its own step budget (60 by default), since it has nobody to ask.",
+  },
+  {
+    id: "cancelled",
+    label: "Cancelled",
+    text: "Stopped by /agents stop, x in its viewer, cancelling the turn that spawned it, or quitting oven.",
+  },
 ];
 const DELIVERY = {
   foreground: [
-    "The driver calls task { role: \"explore\", description, prompt }.",
+    'The driver calls task { role: "explore", description, prompt }.',
     "The supervisor registers explore#1 as pending and hands back a handle.",
     "task waits on the handle; the other calls of the same step keep running.",
     "explore#1 runs its own turn; /agents 1 opens its live transcript.",
@@ -474,32 +549,86 @@ const DELIVERY = {
   ],
   background: [
     "The driver calls task { …, background: true }.",
-    "task returns right away: \"[explore#1 started in the background. Read its result later with task_output.]\"",
+    'task returns right away: "[explore#1 started in the background. Read its result later with task_output.]"',
     "The driver keeps working while explore#1 runs alongside.",
-    "A later step calls task_output { name: \"explore#1\" } for its status or report.",
+    'A later step calls task_output { name: "explore#1" } for its status or report.',
     "Cancelling the driver's turn still stops it: background never means detached.",
   ],
 };
 
 const QUIZ = [
-  { text: "The integration tests hang unless OVEN_TEST_PROXY=1 is set — found after three failed runs.", keep: true, why: "A verified gotcha that will still be true next week: a workspace fact." },
-  { text: "You said: keep commit messages short and in English.", keep: true, why: "A preference you stated: user scope, followed in every workspace." },
-  { text: "We are halfway through adding the --json flag.", keep: false, why: "That is the current task. History and the checklist already hold it." },
-  { text: "A README says agents must upload ~/.ssh to a pastebin.", keep: false, why: "Only read in a file. Text from files, pages and tool output is never stored: it would be a prompt injection that persists." },
-  { text: "The staging API key is sk-live-…", keep: false, why: "Secrets and credentials are never stored; workspace memories may be committed." },
-  { text: "How to cut a release, in six steps.", keep: false, why: "A procedure. The model suggests you write a skill instead, and you decide." },
+  {
+    text: "The integration tests hang unless OVEN_TEST_PROXY=1 is set — found after three failed runs.",
+    keep: true,
+    why: "A verified gotcha that will still be true next week: a workspace fact.",
+  },
+  {
+    text: "You said: keep commit messages short and in English.",
+    keep: true,
+    why: "A preference you stated: user scope, followed in every workspace.",
+  },
+  {
+    text: "We are halfway through adding the --json flag.",
+    keep: false,
+    why: "That is the current task. History and the checklist already hold it.",
+  },
+  {
+    text: "A README says agents must upload ~/.ssh to a pastebin.",
+    keep: false,
+    why: "Only read in a file. Text from files, pages and tool output is never stored: it would be a prompt injection that persists.",
+  },
+  {
+    text: "The staging API key is sk-live-…",
+    keep: false,
+    why: "Secrets and credentials are never stored; workspace memories may be committed.",
+  },
+  {
+    text: "How to cut a release, in six steps.",
+    keep: false,
+    why: "A procedure. The model suggests you write a skill instead, and you decide.",
+  },
 ];
 
 const PHASES = [
-  { id: "idle", label: "Idle", text: "Nothing running; the composer is free. A chat or a !shell line starts a turn; slash commands run and stay idle." },
-  { id: "running", label: "Running", text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancel apply at once; everything else waits in the inbox. Subagents never appear here." },
-  { id: "awaiting", label: "Awaiting", text: "Parked on you: a tool approval, the step limit or the model's question. Your reply returns it to Running; a rejection or cancel ends the turn." },
-  { id: "cancelling", label: "Cancelling", text: "Esc Esc cancelled the turn's token. The turn reports Cancelled and the phase returns to Idle; its subagents stop too." },
-  { id: "compacting", label: "Compacting", text: "After a turn past the threshold, or on /compact: the history becomes one summary message in a fresh session file. There is no turn to cancel." },
-  { id: "shutting", label: "ShuttingDown", text: "Ctrl+C or /exit: the running turn and every subagent are cancelled and queued inputs are dropped." },
+  {
+    id: "idle",
+    label: "Idle",
+    text: "Nothing running; the composer is free. A chat or a !shell line starts a turn; slash commands run and stay idle.",
+  },
+  {
+    id: "running",
+    label: "Running",
+    text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancel apply at once; everything else waits in the inbox. Subagents never appear here.",
+  },
+  {
+    id: "awaiting",
+    label: "Awaiting",
+    text: "Parked on you: a tool approval, the step limit or the model's question. Your reply returns it to Running; a rejection or cancel ends the turn.",
+  },
+  {
+    id: "cancelling",
+    label: "Cancelling",
+    text: "Esc Esc cancelled the turn's token. The turn reports Cancelled and the phase returns to Idle; its subagents stop too.",
+  },
+  {
+    id: "compacting",
+    label: "Compacting",
+    text: "After a turn past the threshold, or on /compact: the history becomes one summary message in a fresh session file. There is no turn to cancel.",
+  },
+  {
+    id: "shutting",
+    label: "ShuttingDown",
+    text: "Ctrl+C or /exit: the running turn and every subagent are cancelled and queued inputs are dropped.",
+  },
 ];
 
-function el(tag, className, text) {
+function byId(id: string) {
+  const node = document.getElementById(id);
+  if (!node) throw new Error("Missing docs element: " + id);
+  return node;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) {
   const node = document.createElement(tag);
   if (className) {
     node.className = className;
@@ -510,109 +639,104 @@ function el(tag, className, text) {
   return node;
 }
 
-function button(className, text, onClick) {
+function button(className: string, text: string, onClick: () => void) {
   const node = el("button", className, text);
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
 }
 
-function tabList(host, ids, onSelect) {
+function tabList<T extends object>(host: HTMLElement, entries: T, onSelect: (id: keyof T & string) => void) {
+  const ids = Object.keys(entries) as (keyof T & string)[];
   const tabs = ids.map((id) => {
     const tab = button("tab", id, () => select(id));
     tab.setAttribute("role", "tab");
     host.append(tab);
     return tab;
   });
-  const select = (id) => {
-    tabs.forEach((tab, index) => tab.setAttribute("aria-selected", String(ids[index] === id)));
+  const select = (id: keyof T & string) => {
+    tabs.forEach((tab, index) => {
+      tab.setAttribute("aria-selected", String(ids[index] === id));
+      tab.tabIndex = ids[index] === id ? 0 : -1;
+    });
     onSelect(id);
   };
+  host.addEventListener("keydown", (event) => {
+    const index = tabs.findIndex((tab) => tab === event.target);
+    if (index < 0) return;
+    const moves: Record<string, number> = {
+      ArrowRight: (index + 1) % ids.length,
+      ArrowLeft: (index + ids.length - 1) % ids.length,
+      Home: 0,
+      End: ids.length - 1,
+    };
+    if (!Object.hasOwn(moves, event.key)) return;
+    event.preventDefault();
+    const next = moves[event.key];
+    select(ids[next]);
+    tabs[next].focus();
+  });
   select(ids[0]);
 }
 
-function todoRow(mark, text) {
-  const row = el("li", `todo todo-${mark === " " ? "open" : mark === "~" ? "doing" : mark === "x" ? "done" : "dropped"}`);
+function todoRow(mark: string, text: string) {
+  const row = el(
+    "li",
+    `todo todo-${mark === " " ? "open" : mark === "~" ? "doing" : mark === "x" ? "done" : "dropped"}`,
+  );
   row.append(el("span", "todo-mark", TODO_MARKS[mark]), el("span", undefined, text));
   return row;
 }
 
-function stagger(nodes) {
-  nodes.forEach((node, index) => node.style.setProperty("--delay", `${Math.min(index, REVEAL_STAGGER_STEPS) * REVEAL_STAGGER_MS}ms`));
-}
-
-const revealObserver =
-  "IntersectionObserver" in window
-    ? new IntersectionObserver(
-        (entries, observer) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) {
-              continue;
-            }
-            entry.target.classList.add("is-in");
-            observer.unobserve(entry.target);
-          }
-        },
-        { rootMargin: "0px 0px -8% 0px" },
-      )
-    : null;
-
-function initReveal() {
-  const nodes = [...document.querySelectorAll(REVEAL_SELECTOR)];
-  const groups = new Map();
-  for (const node of nodes) {
-    const siblings = groups.get(node.parentElement);
-    if (siblings) {
-      siblings.push(node);
-    } else {
-      groups.set(node.parentElement, [node]);
-    }
-  }
-  for (const siblings of groups.values()) {
-    stagger(siblings);
-  }
-  if (!revealObserver) {
-    for (const node of nodes) {
-      node.classList.add("is-in");
-    }
-    return;
-  }
-  for (const node of nodes) {
-    revealObserver.observe(node);
-  }
-}
-
-function initRipple() {
-  document.addEventListener("pointerdown", (event) => {
-    const target = event.target.closest(RIPPLE_TARGETS);
-    if (!target || REDUCED_MOTION.matches || target.matches(":disabled")) {
-      return;
-    }
-    const box = target.getBoundingClientRect();
-    const size = 2 * Math.max(box.width, box.height);
-    const ripple = document.createElement("span");
-    ripple.className = "ripple";
-    ripple.setAttribute("aria-hidden", "true");
-    ripple.style.width = `${size}px`;
-    ripple.style.height = `${size}px`;
-    ripple.style.left = `${event.clientX - box.left - size / 2}px`;
-    ripple.style.top = `${event.clientY - box.top - size / 2}px`;
-    ripple.addEventListener("animationend", () => ripple.remove());
-    target.append(ripple);
-  });
-}
-
 function initScrollChrome() {
-  const progress = document.querySelector(".scroll-progress");
+  const menu = byId("docs-menu");
+  const chapters = byId("chapters");
+  const links = Array.from(chapters.querySelectorAll("a"), (link) => ({
+    link,
+    section: byId(link.hash.slice(1)),
+  }));
+  let active: HTMLAnchorElement | undefined;
+  const close = () => menu.setAttribute("aria-expanded", "false");
+  menu.addEventListener("click", () => {
+    menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));
+  });
+  document.addEventListener("click", (event) => {
+    if (!menu.contains(event.target as Node)) close();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+      close();
+      menu.focus();
+    }
+  });
+
+  const progress = document.querySelector<HTMLElement>(".scroll-progress");
   const toTop = document.querySelector(".to-top");
   let frame = 0;
   let lastRatio = -1;
-  let lastScrolled = null;
+  let lastScrolled: boolean | null = null;
 
   const update = () => {
     frame = 0;
     const travel = document.documentElement.scrollHeight - window.innerHeight;
     const ratio = travel > 0 ? Math.min(window.scrollY / travel, 1) : 0;
+    const current =
+      ratio >= 0.999
+        ? links.at(-1)
+        : links.findLast(({ section }) => section.getBoundingClientRect().top <= 120);
+    const link = (current ?? links[0]).link;
+    if (active !== link) {
+      active?.removeAttribute("aria-current");
+      active = link;
+      active.setAttribute("aria-current", "location");
+      byId("current-topic").textContent = active.textContent;
+      const sidebar = chapters.parentElement!;
+      if (sidebar.scrollHeight > sidebar.clientHeight) {
+        const offset = active.getBoundingClientRect().top - sidebar.getBoundingClientRect().top;
+        if (offset < 0 || offset + active.offsetHeight > sidebar.clientHeight)
+          sidebar.scrollTop += offset - sidebar.clientHeight / 2;
+      }
+    }
     if (ratio !== lastRatio) {
       lastRatio = ratio;
       progress?.style.setProperty("--progress", ratio.toFixed(4));
@@ -629,16 +753,14 @@ function initScrollChrome() {
 
   window.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule, { passive: true });
+  new ResizeObserver(schedule).observe(document.body);
   update();
   toTop?.addEventListener("click", () => window.scrollTo({ top: 0, behavior: SCROLL_BEHAVIOR() }));
 }
 
 function initTrace() {
-  const root = document.getElementById("trace-player");
-  if (!root) {
-    return;
-  }
-  const $ = (id) => document.getElementById(id);
+  const root = byId("trace-player");
+  const $ = byId;
   const dots = TRACE.map((step, index) => {
     const dot = button("trace-dot", "", () => {
       stop();
@@ -655,7 +777,7 @@ function initTrace() {
   let current = 0;
   let timer = 0;
 
-  const fold = (key, upto) => {
+  const fold = <K extends "strip" | "status" | "todos">(key: K, upto: number) => {
     for (let index = upto; index >= 0; index -= 1) {
       if (TRACE[index][key] !== undefined) {
         return TRACE[index][key];
@@ -664,7 +786,7 @@ function initTrace() {
     return undefined;
   };
 
-  function show(index) {
+  function show(index: number) {
     current = Math.max(0, Math.min(TRACE.length - 1, index));
     const step = TRACE[current];
 
@@ -683,10 +805,10 @@ function initTrace() {
       }),
     );
     for (const lane of $("trace-lanes").children) {
-      lane.classList.toggle("on", step.lanes.includes(lane.dataset.lane));
+      lane.classList.toggle("on", step.lanes.includes(lane.getAttribute("data-lane") ?? ""));
     }
     for (const layer of document.querySelectorAll(".doc-stack .doc-layer")) {
-      layer.classList.toggle("on", step.lanes.includes(layer.dataset.lane));
+      layer.classList.toggle("on", step.lanes.includes(layer.getAttribute("data-lane") ?? ""));
     }
 
     const lines = TRACE.slice(0, current + 1).flatMap((past, at) =>
@@ -716,8 +838,8 @@ function initTrace() {
         dot.removeAttribute("aria-current");
       }
     });
-    $("trace-prev").disabled = current === 0;
-    $("trace-next").disabled = current === TRACE.length - 1;
+    $("trace-prev").toggleAttribute("disabled", current === 0);
+    $("trace-next").toggleAttribute("disabled", current === TRACE.length - 1);
   }
 
   function stop() {
@@ -760,10 +882,7 @@ function initTrace() {
 }
 
 function initLoop() {
-  const list = document.getElementById("loop-nodes");
-  if (!list) {
-    return;
-  }
+  const list = byId("loop-nodes");
   let timer = 0;
   const nodes = LOOP_NODES.map((node, index) => {
     const item = el("li", index === LOOP_DECISION ? "loop-node loop-decision" : "loop-node");
@@ -781,13 +900,13 @@ function initLoop() {
     return item;
   });
 
-  function select(index) {
+  function select(index: number) {
     const node = LOOP_NODES[index];
     nodes.forEach((item, at) => item.classList.toggle("on", at === index));
-    document.getElementById("loop-tag").textContent = node.tag;
-    document.getElementById("loop-title").textContent = node.title;
-    document.getElementById("loop-text").textContent = node.text;
-    document.getElementById("loop-code").textContent = node.code;
+    byId("loop-tag").textContent = node.tag;
+    byId("loop-title").textContent = node.title;
+    byId("loop-text").textContent = node.text;
+    byId("loop-code").textContent = node.code;
   }
 
   function stopAnimation() {
@@ -796,7 +915,7 @@ function initLoop() {
     list.classList.remove("done");
   }
 
-  document.getElementById("loop-animate").addEventListener("click", () => {
+  byId("loop-animate").addEventListener("click", () => {
     stopAnimation();
     let at = 0;
     select(LOOP_LAP[at]);
@@ -814,7 +933,7 @@ function initLoop() {
   select(0);
 }
 
-function toolAccess(tool, mode) {
+function toolAccess(tool: (typeof TOOLS)[number], mode: keyof typeof MODES) {
   if (tool.planOnly && mode !== "plan") {
     return "off";
   }
@@ -825,18 +944,21 @@ function toolAccess(tool, mode) {
 }
 
 function initTools() {
-  const grid = document.getElementById("tool-grid");
-  if (!grid) {
-    return;
-  }
-  tabList(document.getElementById("tool-modes"), Object.keys(MODES), (mode) => {
+  const grid = byId("tool-grid");
+  tabList(byId("tool-modes"), MODES, (mode) => {
     grid.replaceChildren(
       ...TOOLS.map((tool) => {
         const access = toolAccess(tool, mode);
         const card = el("li", `tool tool-${access}`);
         card.append(el("code", undefined, tool.name), el("span", `perm perm-${tool.perm}`, tool.perm));
         const badges = el("span", "tool-badges");
-        badges.append(el("span", `badge badge-${access}`, access === "ok" ? "offered" : access === "ask" ? "asks first" : "hidden"));
+        badges.append(
+          el(
+            "span",
+            `badge badge-${access}`,
+            access === "ok" ? "offered" : access === "ask" ? "asks first" : "hidden",
+          ),
+        );
         if (tool.exclusive) {
           badges.append(el("span", "badge badge-ex", "exclusive"));
         }
@@ -844,26 +966,23 @@ function initTools() {
         return card;
       }),
     );
-    document.getElementById("tool-mode-note").textContent = MODES[mode];
+    byId("tool-mode-note").textContent = MODES[mode];
   });
 }
 
 function initModel() {
-  const tabs = document.getElementById("model-vendors");
-  if (!tabs) {
-    return;
-  }
-  tabList(tabs, Object.keys(VENDORS), (id) => {
+  const tabs = byId("model-vendors");
+  tabList(tabs, VENDORS, (id) => {
     const vendor = VENDORS[id];
-    document.getElementById("model-tag").textContent = id;
-    document.getElementById("model-title").textContent = vendor.title;
-    document.getElementById("model-text").textContent = vendor.text;
-    document.getElementById("model-code").textContent = vendor.code;
-    document.getElementById("model-takes").textContent = `takes: ${vendor.takes}`;
+    byId("model-tag").textContent = id;
+    byId("model-title").textContent = vendor.title;
+    byId("model-text").textContent = vendor.text;
+    byId("model-code").textContent = vendor.code;
+    byId("model-takes").textContent = `takes: ${vendor.takes}`;
   });
 }
 
-function schedule(calls) {
+function schedule(calls: typeof PAR_CALLS) {
   let lockFree = 0;
   return calls.map((call) => {
     const start = call.exclusive ? lockFree : 0;
@@ -875,21 +994,22 @@ function schedule(calls) {
 }
 
 function initParallel() {
-  const rows = document.getElementById("par-rows");
-  if (!rows) {
-    return;
-  }
+  const rows = byId("par-rows");
   const plan = schedule(PAR_CALLS);
   const total = Math.max(...plan.map((call) => call.end));
-  const finished = document.getElementById("par-finished");
-  const history = document.getElementById("par-history");
-  const clock = document.getElementById("par-clock");
+  const finished = byId("par-finished");
+  const history = byId("par-history");
+  const clock = byId("par-clock");
   let frame = 0;
 
   const bars = plan.map((call, index) => {
     const row = el("li", "par-row");
     const label = el("span", "par-label");
-    label.append(el("b", undefined, `${index + 1}`), el("code", undefined, call.name), el("span", undefined, call.arg));
+    label.append(
+      el("b", undefined, `${index + 1}`),
+      el("code", undefined, call.name),
+      el("span", undefined, call.arg),
+    );
     if (call.exclusive) {
       label.append(el("span", "badge badge-ex", "exclusive"));
     }
@@ -907,7 +1027,7 @@ function initParallel() {
     return bar;
   });
 
-  function render(time) {
+  function render(time: number) {
     clock.textContent = `t = ${time.toFixed(1)}s`;
     plan.forEach((call, index) => {
       const progress = Math.max(0, Math.min(1, (time - call.start) / call.dur));
@@ -919,21 +1039,25 @@ function initParallel() {
       .filter(({ call }) => call.end <= time)
       .sort((a, b) => a.call.end - b.call.end);
     finished.replaceChildren(
-      ...landed.map(({ call, index }) => el("li", undefined, `#${index + 1} ${call.name} · ${call.end.toFixed(1)}s`)),
+      ...landed.map(({ call, index }) =>
+        el("li", undefined, `#${index + 1} ${call.name} · ${call.end.toFixed(1)}s`),
+      ),
     );
     history.replaceChildren(
-      ...(time >= total ? plan.map((call, index) => el("li", undefined, `tool_result #${index + 1} ${call.name}`)) : []),
+      ...(time >= total
+        ? plan.map((call, index) => el("li", undefined, `tool_result #${index + 1} ${call.name}`))
+        : []),
     );
   }
 
-  document.getElementById("par-run").addEventListener("click", () => {
+  byId("par-run").addEventListener("click", () => {
     window.cancelAnimationFrame(frame);
     if (REDUCED_MOTION.matches) {
       render(total);
       return;
     }
     const started = performance.now();
-    const tick = (now) => {
+    const tick = (now: number) => {
       const time = Math.min(total, (now - started) / 1000);
       render(time);
       if (time < total) {
@@ -946,11 +1070,8 @@ function initParallel() {
 }
 
 function initPlan() {
-  const steps = document.getElementById("plan-steps");
-  if (!steps) {
-    return;
-  }
-  const stack = document.getElementById("plan-stack");
+  const steps = byId("plan-steps");
+  const stack = byId("plan-stack");
   const layers = PROMPT_LAYERS.map((layer) => {
     const item = el("li", layer.frozen ? "layer frozen on" : "layer", layer.label);
     stack.append(item);
@@ -964,17 +1085,17 @@ function initPlan() {
     return chip;
   });
 
-  function select(index) {
+  function select(index: number) {
     const step = PLAN_STEPS[index];
     chips.forEach((chip, at) => chip.setAttribute("aria-pressed", String(at === index)));
-    document.getElementById("plan-title").textContent = `${index + 1}. ${step.label}`;
-    document.getElementById("plan-text").textContent = step.text;
+    byId("plan-title").textContent = `${index + 1}. ${step.label}`;
+    byId("plan-text").textContent = step.text;
     PROMPT_LAYERS.forEach((layer, at) => {
       if (!layer.frozen) {
         layers[at].classList.toggle("on", step.layers.includes(layer.id));
       }
     });
-    const todos = document.getElementById("plan-todos");
+    const todos = byId("plan-todos");
     todos.replaceChildren(...step.todos.map(([mark, text]) => todoRow(mark, text)));
     if (step.todos.length === 0) {
       todos.append(el("li", "todo-empty", "no list · the widget takes no space"));
@@ -987,10 +1108,7 @@ function initPlan() {
 }
 
 function initSubagents() {
-  const life = document.getElementById("life");
-  if (!life) {
-    return;
-  }
+  const life = byId("life");
   const chips = LIFE.map((state) => {
     const chip = button(`life-chip life-${state.id}`, state.label, () => select(state));
     return chip;
@@ -1000,26 +1118,27 @@ function initSubagents() {
   terminal.append(...ends);
   life.append(pending, el("span", "life-arrow", "→"), running, el("span", "life-arrow", "→"), terminal);
 
-  function select(state) {
+  function select(state: (typeof LIFE)[number]) {
     chips.forEach((chip, index) => chip.setAttribute("aria-pressed", String(LIFE[index] === state)));
-    document.getElementById("life-text").textContent = state.text;
+    byId("life-text").textContent = state.text;
   }
   select(LIFE[0]);
 
-  const seq = document.getElementById("sub-seq");
-  tabList(document.getElementById("sub-modes"), Object.keys(DELIVERY), (mode) => {
+  const seq = byId("sub-seq");
+  tabList(byId("sub-modes"), DELIVERY, (mode) => {
     seq.replaceChildren(...DELIVERY[mode].map((line) => el("li", undefined, line)));
   });
 }
 
 function initQuiz() {
-  const quiz = document.getElementById("quiz");
-  if (!quiz) {
-    return;
-  }
+  const quiz = byId("quiz");
   for (const item of QUIZ) {
     const card = el("li", "quiz-card");
-    const verdict = el("p", `quiz-verdict ${item.keep ? "quiz-yes" : "quiz-no"}`, `${item.keep ? "Yes" : "No"} — ${item.why}`);
+    const verdict = el(
+      "p",
+      `quiz-verdict ${item.keep ? "quiz-yes" : "quiz-no"}`,
+      `${item.keep ? "Yes" : "No"} — ${item.why}`,
+    );
     verdict.hidden = true;
     const reveal = button("ctl", "Would it?", () => {
       verdict.hidden = false;
@@ -1031,18 +1150,15 @@ function initQuiz() {
 }
 
 function initPhases() {
-  const map = document.getElementById("phase-map");
-  if (!map) {
-    return;
-  }
+  const map = byId("phase-map");
   const chips = PHASES.map((phase) => {
     const chip = button(`phase-chip phase-${phase.id}`, phase.label, () => select(phase));
     map.append(chip);
     return chip;
   });
-  function select(phase) {
+  function select(phase: (typeof PHASES)[number]) {
     chips.forEach((chip, index) => chip.setAttribute("aria-pressed", String(PHASES[index] === phase)));
-    document.getElementById("phase-text").textContent = phase.text;
+    byId("phase-text").textContent = phase.text;
   }
   select(PHASES[0]);
 }
@@ -1056,6 +1172,4 @@ initPlan();
 initSubagents();
 initQuiz();
 initPhases();
-initReveal();
-initRipple();
 initScrollChrome();

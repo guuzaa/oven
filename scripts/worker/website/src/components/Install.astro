@@ -1,0 +1,52 @@
+---
+import { Copy } from "@lucide/astro";
+const origin = Astro.site!.origin;
+---
+
+<div id="install" class="min-w-0 rounded-2xl bg-[#202022] p-6 text-left text-white sm:p-8">
+  <h3 class="text-xl font-semibold">Oven CLI</h3>
+  <div class="my-5 flex flex-wrap gap-4 text-sm">
+    {["macOS / Linux", "PowerShell"].map((label, i) => (
+      <button
+        aria-pressed={!i}
+        class="border-b border-transparent pb-1 text-zinc-400 aria-pressed:border-orange-400 aria-pressed:text-white"
+      >
+        {label}
+      </button>
+    ))}
+  </div>
+  <div class="flex items-center gap-3 rounded-lg bg-black/25 p-3 text-sm">
+    <code class="grow break-all">curl -fsSL {origin}/install | bash</code>
+    <button aria-label="Copy install command" class="p-1 text-orange-300">
+      <Copy size={16} />
+    </button>
+  </div>
+  <p class="mt-4 text-sm leading-6 text-zinc-400">
+    <span role="status"></span>Restart your terminal, run <code>oven model add</code>, then run{" "}
+    <code>oven</code> in your project.
+  </p>
+</div>
+<script>
+  const install = document.querySelector("#install")!;
+  const tabs = install.querySelectorAll<HTMLButtonElement>("[aria-pressed]");
+  const code = install.querySelector("code")!;
+  const status = install.querySelector("[role=status]")!;
+  const endpoint = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
+    ? new URL("/install", import.meta.env.SITE).href
+    : location.origin + "/install";
+  function select(windows: boolean) {
+    tabs.forEach((tab, i) => tab.setAttribute("aria-pressed", String(Boolean(i) === windows)));
+    code.textContent = windows ? "irm " + endpoint + " | iex" : "curl -fsSL " + endpoint + " | bash";
+    status.textContent = "";
+  }
+  select(/Windows/i.test(navigator.userAgent));
+  tabs.forEach((tab, i) => (tab.onclick = () => select(Boolean(i))));
+  install.querySelector<HTMLButtonElement>("[aria-label]")!.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent!);
+      status.textContent = "Copied. ";
+    } catch {
+      status.textContent = "Select the command and copy it manually. ";
+    }
+  };
+</script>

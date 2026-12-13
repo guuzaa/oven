@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@theme {
+  --font-sans: "Inter Variable", sans-serif;
+  --font-mono: "JetBrains Mono Variable", monospace;
+  --color-paper: #fcfaf6;
+  --color-surface: white;
+  --color-ink: #26211e;
+  --color-secondary: #6c645d;
+  --color-rule: #e6e0d8;
+  --color-brand: #ed6027;
+}
+@layer base {
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-paper: #191817;
+      --color-surface: #222120;
+      --color-ink: #fff8ef;
+      --color-secondary: #c0b6ae;
+      --color-rule: #393533;
+      --color-brand: #ff854d;
+    }
+  }
+  html {
+    scroll-padding-top: 2rem;
+  }
+  body {
+    @apply bg-paper text-ink antialiased;
+  }
+  button {
+    cursor: pointer;
+  }
+  a,
+  button {
+    transition:
+      color 0.18s,
+      background-color 0.18s,
+      transform 0.18s;
+  }
+  a:hover {
+    @apply text-brand;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brand);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+@layer components {
+  .wrap {
+    @apply mx-auto w-[90%] max-w-6xl;
+  }
+  .action {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-paper hover:bg-brand hover:text-black;
+  }
+  .outline-action {
+    @apply bg-surface text-ink ring-1 ring-rule hover:bg-rule hover:text-ink;
+  }
+  .heading {
+    @apply text-4xl font-semibold tracking-[-.055em] sm:text-5xl;
+  }
+  .intro {
+    @apply mt-5 max-w-xl text-lg leading-relaxed text-secondary;
+  }
+  .eyebrow {
+    @apply mb-4 font-mono text-xs font-medium tracking-widest text-secondary uppercase;
+  }
+}

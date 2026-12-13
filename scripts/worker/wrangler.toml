@@ -4,11 +4,8 @@ compatibility_date = "2025-09-01"
 
 routes = [{ pattern = "oven.paulden.site", custom_domain = true }]
 
-# The public site: hand-written static files, no build step. Requests for paths
-# that are neither an asset nor a route above are answered by the worker with
-# index.html, so client-side routes survive a hard refresh.
 [assets]
-directory = "./public"
+directory = "./website/dist"
 binding = "ASSETS"
 
 [observability.logs]

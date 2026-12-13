@@ -1,0 +1,458 @@
+@reference "./global.css";
+
+/* Reading column and navigation */
+@media (width < 64rem) and (scripting: enabled) {
+  #docs-menu[aria-expanded="false"] + nav {
+    display: none;
+  }
+  .manual section {
+    scroll-margin-top: 3.5rem;
+  }
+}
+.scroll-progress {
+  @apply fixed inset-x-0 top-0 z-20 h-0.5 origin-left bg-brand;
+  transform: scaleX(var(--progress, 0));
+}
+.to-top {
+  @apply fixed right-5 bottom-5 z-10 hidden rounded-full border border-rule bg-surface p-3 shadow-sm hover:text-brand;
+}
+.to-top.is-shown {
+  display: block;
+}
+.manual {
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.manual section + section {
+  @apply mt-16 border-t border-rule pt-12;
+}
+.manual h2 {
+  @apply mb-5 text-3xl font-semibold tracking-[-.045em] sm:text-4xl;
+}
+.manual h3 {
+  @apply mb-2 text-lg leading-snug font-semibold tracking-tight;
+}
+.manual h4,
+.mode-tag {
+  @apply mt-4 mb-2 font-mono text-xs font-medium tracking-wider text-secondary uppercase;
+}
+.manual h4:first-child,
+.mode-tag:first-child {
+  margin-top: 0;
+}
+.manual .doc-sub {
+  @apply mt-10 mb-3 text-2xl;
+}
+.manual section > p,
+.setup-list p,
+.mode p,
+.plan-note p,
+.mem-side,
+.phase-text,
+.life-text,
+.step p,
+.cheat dd {
+  @apply text-secondary;
+}
+.manual .doc-intro {
+  @apply mb-6 max-w-3xl;
+}
+.manual :is(strong, b, dt) {
+  @apply font-semibold text-ink;
+}
+.manual :is(p, dt, dd) a {
+  @apply text-ink underline decoration-brand/65 underline-offset-4 hover:text-brand;
+}
+.manual :not(pre) > code,
+.manual kbd {
+  @apply rounded-md bg-rule/60 px-1.5 py-0.5 text-[.86em] text-ink;
+}
+.manual kbd {
+  @apply whitespace-nowrap border border-rule bg-paper;
+}
+.manual th,
+.manual td {
+  @apply px-3 py-3 sm:px-5;
+}
+.manual th {
+  @apply font-medium;
+}
+fieldset:has([value="Desktop"]:checked) [data-terminal],
+fieldset:has([value="Terminal"]:checked) [data-desktop] {
+  display: none;
+}
+.setup-list {
+  counter-reset: task;
+  @apply mt-7 space-y-7;
+}
+.setup-list li {
+  counter-increment: task;
+  @apply relative pl-11;
+}
+.setup-list li::before {
+  content: counter(task);
+  @apply absolute top-0 left-0 grid size-7 place-items-center rounded-full border border-rule bg-surface font-mono text-xs;
+}
+.setup-list li:not(:last-child)::after {
+  content: "";
+  @apply absolute top-9 -bottom-5 left-3.5 w-px bg-rule;
+}
+
+/* Common surfaces, controls and code */
+.trace,
+.mode,
+.tool-panel,
+.par,
+.plan,
+.sub-life,
+.sub-flow,
+.quiz-card,
+.phases,
+.step,
+.cheat {
+  @apply min-w-0 rounded-2xl border border-rule bg-surface p-4 sm:p-6;
+}
+.loop,
+.modes,
+.cheats,
+.sub,
+.sub-roles,
+.memory,
+.plan,
+.steps,
+.par-lists {
+  @apply grid grid-cols-1 items-start gap-5 md:grid-cols-2;
+}
+.manual pre,
+.plan-todos,
+.window {
+  @apply min-w-0 overflow-auto rounded-xl bg-[#202022] font-mono text-[.8rem] leading-6 text-zinc-100;
+}
+.manual pre,
+.plan-todos {
+  @apply my-4 p-4;
+}
+.window pre {
+  @apply m-0 whitespace-pre-wrap;
+}
+.window-bar {
+  @apply flex items-center gap-1.5 border-b border-white/10 px-4 py-3 text-xs text-zinc-400;
+}
+.window-bar i {
+  @apply size-2.5 shrink-0 rounded-full bg-[#fa605a];
+}
+.window-bar i:nth-child(2) {
+  @apply bg-[#f7bd49];
+}
+.window-bar i:nth-child(3) {
+  @apply mr-2 bg-[#56c451];
+}
+.ctl,
+.tab,
+.plan-chip,
+.loop-pill,
+.life-chip,
+.phase-chip {
+  @apply inline-flex min-h-9 items-center justify-center rounded-lg border border-rule bg-surface px-3 py-1.5 text-sm font-medium text-secondary hover:bg-rule/60 hover:text-ink disabled:cursor-default disabled:opacity-40;
+}
+.manual :is(.ctl-main, [aria-pressed="true"], .tab[aria-selected="true"]),
+.loop-node.on .loop-pill {
+  @apply border-ink bg-ink text-paper hover:bg-ink/85;
+}
+.tabs,
+.plan-steps,
+.phase-map,
+.life,
+.life-ends,
+.tool-legend,
+.trace-controls,
+.lanes,
+.trace-where,
+.par-head,
+.par-label {
+  @apply flex flex-wrap items-center gap-2;
+}
+.facts,
+.quiz,
+.tool-grid {
+  @apply mt-5 grid gap-4 text-sm;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+}
+.facts li {
+  @apply border-l-2 border-rule pl-4 text-secondary;
+}
+.facts b {
+  @apply mb-1 block;
+}
+.manual .badge,
+.trace-chapter {
+  @apply inline-block rounded-md bg-rule/70 px-2 py-0.5 font-mono text-[.7rem] font-medium text-secondary;
+}
+.manual .badge-ok,
+.quiz-yes {
+  @apply bg-emerald-500/10 text-emerald-800 dark:text-emerald-300;
+}
+.manual .badge-ask,
+.trace-chapter {
+  @apply bg-brand/10 text-orange-900 dark:text-orange-300;
+}
+.manual .badge-ex,
+.quiz-no {
+  @apply bg-rose-500/10 text-rose-800 dark:text-rose-300;
+}
+
+/* Turn player */
+.trace-body {
+  @apply my-5 grid gap-5 md:grid-cols-2;
+}
+.lanes li,
+.doc-layer {
+  @apply rounded-lg border border-rule bg-paper px-2.5 py-1 font-mono text-xs text-secondary;
+}
+.lanes li::before {
+  content: "oven-";
+}
+.lanes .on,
+.doc-layer.on,
+.layer.on:not(.frozen) {
+  @apply border-brand/50 bg-brand/10 text-ink;
+}
+.doc-stack,
+.prompt-stack {
+  @apply grid gap-2;
+}
+.doc-row {
+  @apply grid gap-2 sm:grid-cols-3;
+}
+.doc-layer {
+  @apply grid gap-1 p-3;
+}
+.doc-layer span,
+.doc-stack-note {
+  @apply font-sans text-sm text-secondary;
+}
+.trace-screen {
+  @apply flex flex-col;
+}
+.tui {
+  @apply flex grow flex-col;
+}
+.tui-log {
+  @apply h-60 grow overflow-auto p-4;
+}
+.tl {
+  @apply mb-2 whitespace-pre-wrap border-l-2 border-transparent pl-2;
+}
+.tl.fresh {
+  @apply border-brand;
+}
+.t-dim,
+.tl-d,
+.tl-o,
+.tl-k,
+.todo-done,
+.todo-dropped,
+.todo-empty {
+  @apply text-zinc-400;
+}
+.tl-t,
+.t-prompt,
+.todo-doing,
+.tui-status {
+  @apply text-orange-300;
+}
+.tl-add,
+.t-out,
+.todo-done .todo-mark {
+  @apply text-emerald-300;
+}
+.todo-error {
+  @apply text-rose-300;
+}
+.tui-status,
+.tui-strip,
+.tui-todos {
+  @apply border-t border-white/10 px-4 py-2 text-xs;
+}
+.todo {
+  @apply flex gap-2;
+}
+.todo-mark {
+  white-space: pre;
+}
+.trace-meta {
+  @apply mb-3 flex items-center justify-between font-mono text-xs text-secondary;
+}
+#trace-text,
+.step,
+.cheat,
+.mode,
+.mem-side,
+.sub-life,
+.sub-flow,
+.phase-text,
+.plan-note {
+  @apply text-sm;
+}
+.trace-events,
+.trace-where {
+  @apply space-y-1 font-mono text-xs;
+}
+.trace-events li {
+  @apply rounded-md bg-paper p-2;
+}
+.trace-dots {
+  @apply flex grow flex-wrap gap-1;
+}
+.trace-dots li {
+  flex: 1 0 10px;
+}
+.trace-dot {
+  @apply block h-8 w-full;
+}
+.trace-dot::before {
+  content: "";
+  @apply block h-1.5 rounded-full bg-rule;
+}
+.trace-dot.seen::before {
+  @apply bg-brand/40;
+}
+.trace-dot[aria-current]::before,
+.trace-dot:hover::before {
+  @apply bg-brand;
+}
+
+/* Agent, model and tool interactions */
+.loop-flow,
+.loop-nodes,
+.seq {
+  @apply grid justify-items-start gap-2;
+}
+.loop-node {
+  @apply flex flex-wrap items-center gap-2 text-xs text-secondary;
+}
+.loop-nodes.done .loop-exit {
+  @apply font-semibold text-ink;
+}
+.loop-detail {
+  @apply md:sticky md:top-10;
+}
+.loop-detail pre {
+  @apply mb-0 whitespace-pre-wrap;
+}
+.model-detail {
+  @apply mt-4;
+}
+.model-takes {
+  @apply font-mono text-xs;
+}
+.tool-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
+  @apply gap-2;
+}
+.tool {
+  @apply rounded-xl border border-rule bg-paper p-3;
+}
+.manual .tool code {
+  @apply bg-transparent p-0 text-sm;
+}
+.tool-off code {
+  @apply line-through;
+}
+.perm {
+  @apply ml-2 text-xs text-secondary;
+}
+.tool-badges {
+  @apply mt-2 flex flex-wrap gap-1;
+}
+.tool-legend {
+  @apply mt-4;
+}
+.tool-mode-note {
+  @apply w-full text-sm text-secondary;
+}
+.par-clock,
+.par-lists ol {
+  @apply font-mono text-xs text-secondary;
+}
+.par-rows {
+  @apply my-6 grid gap-4;
+}
+.par-row {
+  @apply grid items-center gap-2 sm:grid-cols-[16rem_1fr];
+}
+.par-label {
+  @apply text-sm text-secondary;
+}
+.par-track {
+  @apply relative h-3 overflow-hidden rounded-full bg-rule;
+}
+.par-wait,
+.par-bar {
+  @apply absolute inset-y-0 left-0 w-0;
+}
+.par-wait {
+  background: repeating-linear-gradient(45deg, transparent 0 4px, var(--color-secondary) 4px 5px);
+}
+.par-bar {
+  @apply rounded-full bg-brand;
+}
+.par-bar.done {
+  @apply bg-emerald-500;
+}
+
+/* Plans, subagents and reference */
+.plan-note,
+.life-text,
+.phase-text,
+.seq,
+.quiz-verdict {
+  @apply mt-4;
+}
+.layer {
+  @apply rounded-lg border border-dashed border-rule p-2 font-mono text-xs text-secondary;
+}
+.layer.frozen {
+  @apply border-solid bg-paper;
+}
+.layer.frozen:nth-child(5)::after {
+  content: " · cached prefix";
+}
+.sub-roles {
+  @apply col-span-full;
+}
+.life-chip {
+  @apply px-2 text-xs;
+}
+.seq {
+  @apply list-decimal pl-5;
+}
+.mem-side p,
+.mem-scopes dd {
+  @apply mb-4;
+}
+.quiz-card {
+  @apply flex flex-col items-start justify-between gap-2;
+}
+.quiz-verdict {
+  @apply rounded-lg p-3;
+}
+.steps {
+  counter-reset: step;
+}
+.step {
+  counter-increment: step;
+}
+.step h3::before {
+  content: "0" counter(step);
+  @apply mr-3 font-mono text-sm text-brand;
+}
+.cheat dl {
+  @apply grid grid-cols-[auto_1fr] gap-x-3 gap-y-4;
+}
+.cheat dt {
+  max-width: 8rem;
+}
+.cheat dd {
+  min-width: 0;
+}
