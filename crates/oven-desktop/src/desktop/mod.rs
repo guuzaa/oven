@@ -6,6 +6,7 @@ mod mentions;
 mod preferences;
 mod sessions;
 mod view;
+mod window_check;
 use crate::{
     i18n::{Caption, Key, Locale},
     runtime::{self, Workers},
@@ -17,6 +18,7 @@ use gpui::{prelude::*, *};
 use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
+pub(crate) use window_check::WindowCheck;
 
 impl Global for Locale {}
 pub struct Desktop {
@@ -334,37 +336,5 @@ impl Desktop {
             }
         })
         .detach()
-    }
-}
-impl Desktop {
-    // Exercise a full GUI -> worker -> snapshot round trip without a model request.
-    pub fn check_window(
-        &mut self,
-        requested: &mut Option<oven_app::AgentMode>,
-        cx: &mut Context<Self>,
-    ) -> Option<bool> {
-        if self.navigation.loading() {
-            return None;
-        }
-        if self.error.is_some() || self.chats.len() != 1 {
-            return Some(false);
-        }
-        let chat = self.chats.values_mut().next()?;
-        if chat.error().is_some() {
-            return Some(false);
-        }
-        if let Some(mode) = *requested {
-            return (chat.frame.levels.mode == mode).then_some(true);
-        }
-        let next = if chat.frame.levels.mode == oven_app::AgentMode::Plan {
-            oven_app::AgentMode::Agent
-        } else {
-            oven_app::AgentMode::Plan
-        };
-        chat.panel = Panel::Chat;
-        chat.select_mode(next);
-        *requested = Some(next);
-        cx.notify();
-        None
     }
 }

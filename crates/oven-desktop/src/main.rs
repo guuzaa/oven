@@ -60,10 +60,10 @@ fn main() -> anyhow::Result<()> {
                 // AppKit may terminate directly, without returning from Application::run.
                 if window_check {
                     if !quit_status.get() {
-                        eprintln!("Window check failed before the mode update");
+                        eprintln!("Desktop window check failed");
                         std::process::exit(1);
                     }
-                    println!("Oven window ready, project and mode update verified");
+                    println!("Oven window, project, mode update and conversation verified");
                 }
                 async {}
             })
@@ -81,13 +81,12 @@ fn main() -> anyhow::Result<()> {
                         let desktop = Desktop::new(owner, project, w, cx);
                         if window_check {
                             cx.spawn(async move |view, cx| {
-                                let mut requested = None;
+                                let mut check = desktop::WindowCheck::default();
                                 for _ in 0..100 {
                                     cx.background_executor()
                                         .timer(Duration::from_millis(100))
                                         .await;
-                                    let result =
-                                        view.update(cx, |s, cx| s.check_window(&mut requested, cx));
+                                    let result = view.update(cx, |s, cx| check.advance(s, cx));
                                     match result {
                                         Ok(Some(success)) => {
                                             passed.set(success);
@@ -96,6 +95,9 @@ fn main() -> anyhow::Result<()> {
                                         Ok(None) => continue,
                                         Err(_) => break,
                                     }
+                                }
+                                if !passed.get() {
+                                    eprintln!("Window check stopped at {check:?}");
                                 }
                                 let _ = view.update(cx, |_, cx| cx.quit());
                             })
@@ -110,10 +112,7 @@ fn main() -> anyhow::Result<()> {
         });
     workers.shutdown();
     if window_check {
-        anyhow::ensure!(
-            checked.get(),
-            "window failed to open project or receive a mode update"
-        );
+        anyhow::ensure!(checked.get(), "desktop window check failed");
     }
     Ok(())
 }

@@ -120,9 +120,12 @@ chats, streaming, writer exclusion, restore, cancellation and a follow-up.
 It also checks saved project metadata and parses the trace after shutdown.
 
 The headless check switches modes without a model request. The window check
-requires a directory. It opens a real project, changes mode, waits for the
-worker update and exits. Use a clean directory since startup loads project
-configuration, records it in recent projects and creates a trace.
+requires a directory. It opens the project, changes mode and waits for the
+worker update. It then renders an in-memory conversation in the native window,
+checks the height of the single-line reasoning preview and expands a folded
+group containing reasoning and a tool call. This sends no model request and
+does not save the simulated chat. Use a clean directory since startup loads
+project configuration, records it in recent projects and creates a trace.
 
 On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
@@ -141,8 +144,16 @@ cargo build --release --locked -p oven-desktop
 When setting `CARGO_TARGET_DIR`, pass the absolute release directory as
 `/DBuildDir=...` to ISCC. For signed packaging sign the executable first,
 then define `Signed` and supply the Inno Setup sign tool named `oven`.
-The desktop workflow builds separate development artifacts on macOS and
-Windows. Its [package check](../scripts/desktop-smoke/package_check.py)
+
+The [desktop workflow](../.github/workflows/desktop-smoke.yml) uses the workspace
+lockfile and caches Cargo dependencies and release builds separately by OS,
+architecture and toolchain. It runs Clippy on Windows and tests both
+`oven-desktop` and `oven-llm` on Windows x64 and macOS. Each job uploads
+its preview package before launching the installed app. Check the job result
+before using an artifact, since a failed window check leaves the download
+available for diagnosis.
+
+The [package check](../scripts/desktop-smoke/package_check.py)
 opens a temporary project whose name includes Chinese characters and a
 space, checks that invalid TOML fails, and validates recent projects and
 traces after exit. On macOS it extracts the archive and verifies its signature.
@@ -154,28 +165,13 @@ Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input
 method checks remain release gates.
 
-## v0.1.8 prerequisites
+## Desktop prerequisites
 
-The [probe](../scripts/desktop-smoke/src/main.rs) has its own workspace
-and lockfile. Rust 1.94 and 1.97 failed with E0658 in gpui-macros 0.3.0
-(`trim_prefix_suffix`) on macOS. The probe pins the [GPUI package
-pair](https://gpui.rs/docs/reference/versioning/) to 0.3.0 and CI uses
-Rust 1.100.1. After changing workspace package
-versions, rerun the probe without `--locked` and commit its updated lockfile.
-
-```sh
-cargo run --locked --manifest-path scripts/desktop-smoke/Cargo.toml -- --check
-cargo run --locked --manifest-path scripts/desktop-smoke/Cargo.toml
-```
-
-The first command links the desktop binary, opens an interactive workspace
-without a persisted session, switches to Plan, checks watched state and
-awaits shutdown. It sends no model request. The second opens a window and
-displays the result. CI runs the first command in release mode. Native
-rendering and input need separate checks on both systems.
+Use the Rust version in [rust-toolchain.toml](../rust-toolchain.toml).
+The desktop crate pins the GPUI packages in its [manifest](../crates/oven-desktop/Cargo.toml).
 
 - [macOS](https://gpui.rs/docs/platforms/macos/) needs Xcode and Metal.
-  The probe uses font-kit and runtime shaders so it can build without
+  The client uses font-kit and runtime shaders so it can build without
   the offline metallib compiler. Test startup on a clean machine.
 - [Windows](https://gpui.rs/docs/platforms/windows/) needs MSVC and the
   Windows SDK with fxc.exe for release builds. Test on a Direct3D 11

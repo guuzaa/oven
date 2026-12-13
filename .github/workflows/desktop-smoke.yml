@@ -29,6 +29,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.1"
+          components: clippy
+      - name: Cache Cargo dependencies and release builds
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target/desktop/release/build
+            target/desktop/release/deps
+            target/desktop/release/.fingerprint
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          restore-keys: |
+            desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Locate Windows SDK shader compiler
         if: runner.os == 'Windows'
         shell: pwsh
@@ -37,8 +50,9 @@ jobs:
             Sort-Object FullName | Select-Object -Last 1
           if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
           $fxc.DirectoryName >> $env:GITHUB_PATH
-      - name: Link GPUI and exercise Oven without opening a window
-        run: cargo run --release --locked --manifest-path scripts/desktop-smoke/Cargo.toml -- --check
+      - name: Lint Windows desktop code and tests
+        if: runner.os == 'Windows'
+        run: cargo clippy --release --locked -p oven-desktop --all-targets -- -D warnings
       - name: Exercise desktop and model encoders with GPUI features
         run: cargo test --release --locked -p oven-desktop -p oven-llm
       - name: Check desktop startup
@@ -52,6 +66,14 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$env:CARGO_TARGET_DIR\release" crates/oven-desktop/package/windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oven-desktop-preview-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/desktop/release/Oven-macOS.zip
+            target/desktop/release/Oven-Windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify extracted app and native window
         if: runner.os == 'macOS'
         run: python3 scripts/desktop-smoke/package_check.py "$CARGO_TARGET_DIR/release"
@@ -61,11 +83,3 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: python scripts/desktop-smoke/package_check.py "$env:CARGO_TARGET_DIR\release" --windows-install
-      - uses: actions/upload-artifact@v4
-        with:
-          name: oven-desktop-preview-${{ runner.os }}-${{ runner.arch }}
-          path: |
-            target/desktop/release/Oven-macOS.zip
-            target/desktop/release/Oven-Windows-x64.exe
-          if-no-files-found: error
-          retention-days: 7
