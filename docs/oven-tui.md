@@ -398,9 +398,14 @@ cancellation is pending. The bottom border shows the available keys.
 When the row does not fit, the hint is dropped and the left side is truncated
 with `…` by display width.
 
-App notifications become a toast: 3 s TTL, anchored bottom-right over the
-transcript and clamped to that area, with a 150 ms blank flash when a new reply
-replaces a visible one so the change is noticeable without reading it.
+Notifications appear in the bottom-right corner of the transcript. A short
+message stays for three seconds. Each extra wrapped line adds one second,
+up to twelve seconds. A repeated message updates its count and restarts the
+timer. A different message replaces it immediately.
+
+Hover to pause dismissal. Scroll over the notification to read additional
+lines, or click `×` to close it. When the transcript has fewer than three
+rows, the message appears without a frame and clicking it dismisses it.
 
 ## Transcript
 

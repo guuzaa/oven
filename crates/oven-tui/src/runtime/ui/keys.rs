@@ -56,7 +56,9 @@ impl Ui {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent, agents_area: Option<Rect>) {
-        self.status.hover(mouse);
+        if self.status.mouse(mouse) {
+            return;
+        }
         if self.views.focused_id().is_none()
             && self
                 .prompt

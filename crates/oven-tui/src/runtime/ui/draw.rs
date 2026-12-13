@@ -46,6 +46,7 @@ impl Ui {
         if self.views.focused_id().is_some() {
             self.views.draw_hint(f, regions.input);
             self.status.draw_bar(f, regions.status, &self.state);
+            self.status.draw_reply_overlay(f, regions.transcript);
             return;
         }
         let armed = self.esc_armed();

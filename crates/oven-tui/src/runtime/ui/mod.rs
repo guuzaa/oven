@@ -227,7 +227,7 @@ impl Ui {
 
     /// A clean, idle screen can sleep until an event arrives.
     fn needs_tick(&self) -> bool {
-        self.state.working() || self.status.has_reply() || self.esc_confirm_until.is_some()
+        self.state.working() || self.status.reply_needs_tick() || self.esc_confirm_until.is_some()
     }
 
     /// Follows the levels the app reports. What the driver is doing is read

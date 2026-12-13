@@ -1,29 +1,25 @@
 use std::path::{Component as PathComponent, Path};
-use std::time::{Duration, Instant};
 
 use oven_app::{
     AgentEvent, AgentMode, AppEvent, AppEventKind, AppLevels, CompactionEvent, TurnEvent,
 };
 use oven_llm::{EffortSupport, ReasoningEffort, Usage};
 use ratatui::Frame;
-use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
+use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
+mod toast;
+
+use self::toast::Toast;
 use super::scrollable_text::Marquee;
 use crate::core::component::State;
 use crate::core::theme;
 
 const SPIN_FRAMES: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-const REPLY_TTL: Duration = Duration::from_secs(3);
-const REPLY_FLASH: Duration = Duration::from_millis(150);
 const SEP: &str = " · ";
-const TOAST_MAX_WIDTH: u16 = 60;
-const TOAST_MAX_TEXT_ROWS: u16 = 8;
-const FRAME_SPAN: u16 = 2;
 const COMPACTING: &str = "compacting…";
 
 /// One row below the input: `model [effort] · mode · root · ctx% · usage`.
@@ -42,9 +38,7 @@ pub struct StatusBar {
     compacting: bool,
     cancelling: bool,
     activity: Marquee,
-    reply: Option<String>,
-    reply_until: Option<Instant>,
-    flash_until: Option<Instant>,
+    reply: Option<Toast>,
 }
 
 /// A rendered piece of the status row: text plus the style it carries.
@@ -64,8 +58,6 @@ impl StatusBar {
             cancelling: false,
             activity: Marquee::default(),
             reply: None,
-            reply_until: None,
-            flash_until: None,
         }
     }
 
@@ -100,75 +92,27 @@ impl StatusBar {
         }
     }
 
-    pub fn has_reply(&self) -> bool {
-        self.reply.as_ref().is_some_and(|t| !t.is_empty())
+    pub fn reply_needs_tick(&self) -> bool {
+        self.reply.as_ref().is_some_and(Toast::ticking)
     }
 
     pub fn expire_reply(&mut self) -> bool {
-        let flash_done = self
-            .flash_until
-            .is_some_and(|until| Instant::now() >= until);
-        if flash_done {
-            self.flash_until = None;
-        }
-        match self.reply_until {
-            Some(until) if Instant::now() >= until => {
-                self.clear_reply();
-                true
-            }
-            _ => flash_done,
+        self.reply.take_if(|toast| toast.expired()).is_some()
+    }
+
+    pub fn draw_reply_overlay(&mut self, f: &mut Frame<'_>, area: Rect) {
+        if let Some(toast) = &mut self.reply {
+            toast.draw(f, area);
         }
     }
 
-    /// Bottom-right toast over `area`, answering a slash command's reply. A
-    /// flashing toast clears first and paints nothing, so a repeated reply
-    /// blinks once before it is read.
-    pub fn draw_reply_overlay(&self, f: &mut Frame<'_>, area: Rect) {
-        let Some(text) = self.reply.as_deref().filter(|t| !t.is_empty()) else {
-            return;
-        };
-        if area.width < 8 || area.height < 3 {
-            return;
-        }
-
-        let width = area.width.min(TOAST_MAX_WIDTH);
-        let (rows, text_width) = wrapped_rows(text, width.saturating_sub(FRAME_SPAN));
-        if rows == 0 {
-            return;
-        }
-        let width = text_width.saturating_add(FRAME_SPAN).min(width);
-        let height = u16::try_from(rows)
-            .unwrap_or(TOAST_MAX_TEXT_ROWS)
-            .saturating_add(FRAME_SPAN)
-            .min(area.height);
-        let toast = Rect {
-            x: area.right().saturating_sub(width + 1),
-            // Anchored below its own bottom row: one higher and the toast
-            // would cover whatever sits on top of the anchor.
-            y: area.bottom().saturating_sub(height + 1).max(area.y),
-            width,
-            height,
-        };
-
-        f.render_widget(Clear, toast);
-        if self.is_flashing() {
-            return;
-        }
-        f.render_widget(
-            Paragraph::new(Span::styled(text, theme::reply()))
-                .wrap(Wrap { trim: true })
-                .block(
-                    Block::default()
-                        .borders(Borders::ALL)
-                        .border_type(theme::border_type())
-                        .border_style(theme::reply()),
-                ),
-            toast,
-        );
-    }
-
-    pub(crate) fn hover(&mut self, mouse: crossterm::event::MouseEvent) {
+    pub(crate) fn mouse(&mut self, mouse: crossterm::event::MouseEvent) -> bool {
         self.activity.hover(mouse);
+        let handled = self.reply.as_mut().is_some_and(|toast| toast.mouse(mouse));
+        if handled {
+            self.expire_reply();
+        }
+        handled
     }
 
     pub(crate) fn activity_title(
@@ -222,19 +166,13 @@ impl StatusBar {
 
     pub(crate) fn clear_reply(&mut self) {
         self.reply = None;
-        self.reply_until = None;
-        self.flash_until = None;
     }
 
     pub(crate) fn set_reply(&mut self, text: String) {
-        let flash = self.has_reply();
-        self.reply = Some(text);
-        self.reply_until = Some(Instant::now() + REPLY_TTL);
-        self.flash_until = flash.then(|| Instant::now() + REPLY_FLASH);
-    }
-
-    fn is_flashing(&self) -> bool {
-        self.flash_until.is_some_and(|until| Instant::now() < until)
+        if text.trim().is_empty() || self.reply.as_mut().is_some_and(|toast| toast.repeat(&text)) {
+            return;
+        }
+        self.reply = Some(Toast::new(text));
     }
 
     /// The row's segments, most important first.
@@ -310,29 +248,6 @@ impl StatusBar {
             _ => {}
         }
     }
-}
-
-/// Rows `text` occupies once wrapped to `width`, rendered into a scratch
-/// buffer so the box is exactly as tall as its content. Also returns the
-/// widest of those rows, so the box can close in around the text.
-fn wrapped_rows(text: &str, width: u16) -> (usize, u16) {
-    let area = Rect::new(0, 0, width, TOAST_MAX_TEXT_ROWS);
-    let mut buf = Buffer::empty(area);
-    Paragraph::new(text)
-        .wrap(Wrap { trim: true })
-        .render(area, &mut buf);
-    let mut rows = 0;
-    let mut widest = 0;
-    for y in 0..TOAST_MAX_TEXT_ROWS {
-        let row: String = (0..width).map(|x| buf[(x, y)].symbol()).collect();
-        let row = row.trim_end();
-        if row.is_empty() {
-            continue;
-        }
-        rows += 1;
-        widest = widest.max(u16::try_from(row.width()).unwrap_or(width));
-    }
-    (rows, widest)
 }
 
 fn spin_frame(frame: u64) -> char {
@@ -495,7 +410,7 @@ mod tests {
             .collect()
     }
 
-    fn toast_buffer(bar: &StatusBar, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    fn toast_buffer(bar: &mut StatusBar, width: u16, height: u16) -> ratatui::buffer::Buffer {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|f| bar.draw_reply_overlay(f, f.area()))
@@ -699,7 +614,7 @@ mod tests {
         bar.on_event(&AppEvent::new(AppEventKind::HistoryChanged {
             reason: oven_app::HistoryChangeReason::Rewound,
         }));
-        assert!(!bar.has_reply());
+        assert!(bar.reply.is_none());
     }
 
     #[test]
@@ -707,14 +622,14 @@ mod tests {
         let mut bar = bar();
         bar.on_event(&AppEvent::notification("Copied!"));
         bar.sync(&idle_levels());
-        assert!(bar.has_reply());
+        assert!(bar.reply.is_some());
     }
 
     #[test]
     fn reply_toast_sits_on_the_bottom_right() {
         let mut bar = bar();
         bar.on_event(&AppEvent::notification(SHORT_REPLY));
-        let buf = toast_buffer(&bar, 40, 6);
+        let buf = toast_buffer(&mut bar, 40, 6);
         assert!(buffer_text(&buf).contains(SHORT_REPLY));
         assert_eq!(buf.area, Rect::new(0, 0, 40, 6));
         assert!(buffer_text(&buf).contains('╭'));
@@ -723,7 +638,7 @@ mod tests {
         assert!(
             buf.content()
                 .iter()
-                .any(|cell| cell.symbol() == "c" && cell.style().fg == Some(orange))
+                .any(|cell| cell.symbol() == "╭" && cell.style().fg == Some(orange))
         );
     }
 
@@ -731,7 +646,7 @@ mod tests {
     fn a_short_toast_fits_its_text() {
         let mut bar = bar();
         bar.on_event(&AppEvent::notification(SHORT_REPLY));
-        let buf = toast_buffer(&bar, 40, 6);
+        let buf = toast_buffer(&mut bar, 40, 6);
 
         let top = (0..6)
             .find(|y| (0..40).any(|x| buf[(x, *y)].symbol() == "╭"))
@@ -744,14 +659,10 @@ mod tests {
 
         assert_eq!(
             right - left + 1,
-            u16::try_from(SHORT_REPLY.width()).unwrap() + FRAME_SPAN,
+            u16::try_from(SHORT_REPLY.width()).unwrap() + 4,
             "the box closes in around its text"
         );
-        assert_eq!(
-            bottom - top + 1,
-            FRAME_SPAN + 1,
-            "a one-row reply is a one-row box"
-        );
+        assert_eq!(bottom - top + 1, 3, "a one-row reply is a one-row box");
         assert!(left > 0, "the box stays clear of the left edge");
     }
 
@@ -771,47 +682,19 @@ mod tests {
     }
 
     #[test]
-    fn repeat_notification_flashes_before_it_is_read() {
-        let mut bar = bar();
-        bar.on_event(&AppEvent::notification("Copied!"));
-        assert!(!bar.is_flashing());
-
-        bar.on_event(&AppEvent::notification("Copied!"));
-        assert!(bar.is_flashing());
-        assert!(!buffer_text(&toast_buffer(&bar, 40, 6)).contains("Copied!"));
-
-        bar.flash_until = Some(Instant::now() - Duration::from_millis(1));
-        assert!(buffer_text(&toast_buffer(&bar, 40, 6)).contains("Copied!"));
-    }
-
-    #[test]
-    fn reply_expires_once_the_ttl_elapses() {
-        let mut bar = bar();
-        bar.on_event(&AppEvent::notification("Copied!"));
-        assert!(!bar.expire_reply());
-
-        bar.reply_until = Some(Instant::now() - Duration::from_millis(1));
-        assert!(bar.expire_reply());
-        assert!(!bar.has_reply());
-    }
-
-    #[test]
-    fn a_finished_flash_asks_for_another_paint() {
+    fn repeats_increment_the_count_without_a_blank_frame() {
         let mut bar = bar();
         bar.on_event(&AppEvent::notification("Copied!"));
         bar.on_event(&AppEvent::notification("Copied!"));
-        bar.flash_until = Some(Instant::now() - Duration::from_millis(1));
-        assert!(bar.expire_reply());
-        assert!(bar.has_reply());
-        assert!(!bar.is_flashing());
-    }
-
-    #[test]
-    fn a_new_notification_replaces_the_previous_one() {
-        let mut bar = bar();
-        bar.on_event(&AppEvent::notification("Copied!"));
+        let rendered = buffer_text(&toast_buffer(&mut bar, 40, 6));
+        assert!(
+            rendered.contains("Copied!") && rendered.contains("×2"),
+            "{rendered}"
+        );
         bar.on_event(&AppEvent::notification("Model changed"));
-        assert_eq!(bar.reply.as_deref(), Some("Model changed"));
+        let rendered = buffer_text(&toast_buffer(&mut bar, 40, 6));
+        assert!(rendered.contains("Model changed"));
+        assert!(!rendered.contains("×2"));
     }
 
     #[test]
