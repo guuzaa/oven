@@ -122,11 +122,13 @@ impl Desktop {
                 Item::Summary {
                     first,
                     thoughts,
+                    messages,
                     tools,
                     failed,
                     open,
                 } => {
-                    let label = Caption::Process(thoughts, tools, failed).render(style.lang);
+                    let label =
+                        Caption::Process(thoughts, tools, messages, failed).render(style.lang);
                     let toggle = view.clone();
                     div()
                         .px_6()

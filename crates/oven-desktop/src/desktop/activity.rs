@@ -13,6 +13,7 @@ pub(super) enum Item {
         first: usize,
         thoughts: usize,
         tools: usize,
+        messages: usize,
         failed: usize,
         open: bool,
     },
@@ -36,36 +37,43 @@ impl Activity {
         self.items.clear();
         let mut start = 0;
         for turn in rows.chunk_by(|_, next| next.kind != RowKind::User) {
-            let mut first = None;
-            let (mut thoughts, mut tools, mut failed) = (0, 0, 0);
-            for (i, row) in turn.iter().enumerate() {
-                match row.kind {
-                    RowKind::Thinking(_) => thoughts += 1,
-                    RowKind::Tool(_) => tools += 1,
-                    _ => continue,
-                }
-                first.get_or_insert(i);
-                failed += usize::from(row.failed);
+            let first = usize::from(turn[0].kind == RowKind::User);
+            let has_answer = matches!(
+                turn.last().unwrap().kind,
+                RowKind::Assistant | RowKind::Stopped
+            );
+            let end = turn.len() - usize::from(has_answer);
+            if first == 1 {
+                self.items.push(Item::Row(start));
             }
-            for (i, row) in turn.iter().enumerate() {
-                if let Some(first) = first
-                    && matches!(row.kind, RowKind::Thinking(_) | RowKind::Tool(_))
-                {
-                    let open = self.open.contains(&(start + first));
-                    if i == first {
-                        self.items.push(Item::Summary {
-                            first: start + first,
-                            thoughts,
-                            tools,
-                            failed,
-                            open,
-                        });
+            if first < end {
+                let mut thoughts = 0;
+                let mut tools = 0;
+                let mut failed = 0;
+                for row in &turn[first..end] {
+                    match row.kind {
+                        RowKind::Thinking(_) => thoughts += 1,
+                        RowKind::Tool(_) => tools += 1,
+                        _ => {}
                     }
-                    if !open {
-                        continue;
-                    }
+                    failed += usize::from(row.failed);
                 }
-                self.items.push(Item::Row(start + i));
+                let open = self.open.contains(&(start + first));
+                self.items.push(Item::Summary {
+                    first: start + first,
+                    thoughts,
+                    tools,
+                    messages: end - first - thoughts - tools,
+                    failed,
+                    open,
+                });
+                if open {
+                    self.items
+                        .extend((start + first..start + end).map(Item::Row));
+                }
+            }
+            if has_answer {
+                self.items.push(Item::Row(start + end));
             }
             start += turn.len();
         }
@@ -191,12 +199,13 @@ fn shared_prefix(a: &[Arc<Row>], b: &[Arc<Row>]) -> usize {
 mod tests {
     use super::*;
     #[test]
-    fn groups_by_turn_and_keeps_questions_replies_and_live_tail() {
+    fn groups_all_intermediate_rows_by_turn_and_keeps_live_tail() {
         use RowKind::*;
         let mut rows: Vec<_> = [
             User,
             Thinking(Some(20)),
             Tool("read".into()),
+            Assistant,
             Question(vec![]),
             Reply,
             Thinking(None),
@@ -220,21 +229,21 @@ mod tests {
                     first: 1,
                     thoughts: 2,
                     tools: 1,
+                    messages: 3,
                     failed: 1,
                     open: false
                 },
-                Item::Row(3),
-                Item::Row(4),
-                Item::Row(6),
                 Item::Row(7),
+                Item::Row(8),
                 Item::Summary {
-                    first: 8,
+                    first: 9,
                     thoughts: 0,
                     tools: 1,
+                    messages: 0,
                     failed: 0,
                     open: false
                 },
-                Item::Row(9)
+                Item::Row(10)
             ]
         );
         let list = ListState::new(
@@ -243,21 +252,70 @@ mod tests {
             gpui::px(100.),
         );
         activity.toggle(1, &rows, &list);
-        assert_eq!(list.item_count(), collapsed.len() + 2 + 3);
+        assert_eq!(list.item_count(), collapsed.len() + 2 + 6);
         assert_eq!(
-            &activity.items[2..8],
+            &activity.items[2..9],
             &[
                 Item::Row(1),
                 Item::Row(2),
                 Item::Row(3),
                 Item::Row(4),
                 Item::Row(5),
-                Item::Row(6)
+                Item::Row(6),
+                Item::Row(7)
             ]
         );
-        assert_eq!(activity.items[9], collapsed[6]);
+        assert_eq!(activity.items[10], collapsed[4]);
         activity.toggle(1, &rows, &list);
         assert_eq!(activity.items, collapsed);
         assert_eq!(list.item_count(), collapsed.len() + 2);
+    }
+
+    #[test]
+    fn folds_earlier_text_but_keeps_direct_answers_and_interrupted_output() {
+        use RowKind::*;
+        let rows = [
+            User,
+            Assistant,
+            Assistant,
+            User,
+            Assistant,
+            User,
+            Assistant,
+            Tool("read".into()),
+            Stopped,
+            User,
+        ]
+        .map(|kind| Arc::new(Row::new(kind, "")));
+        let mut activity = Activity::default();
+        activity.rebuild(&rows);
+        assert_eq!(
+            activity.items,
+            [
+                Item::Row(0),
+                Item::Summary {
+                    first: 1,
+                    thoughts: 0,
+                    tools: 0,
+                    messages: 1,
+                    failed: 0,
+                    open: false
+                },
+                Item::Row(2),
+                Item::Row(3),
+                Item::Row(4),
+                Item::Row(5),
+                Item::Summary {
+                    first: 6,
+                    thoughts: 0,
+                    tools: 1,
+                    messages: 1,
+                    failed: 0,
+                    open: false
+                },
+                Item::Row(8),
+                Item::Row(9),
+            ]
+        );
     }
 }
