@@ -1,17 +1,18 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use super::scrollable_text::{Marquee, ScrollableText};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
 
 use oven_app::QuestionOption;
 
 use super::list;
-use super::transcript::wrap;
 use crate::core::theme;
 
 const TITLE: &str = "the agent is asking";
 const OTHER_LABEL: &str = "Other…";
 const OTHER_DESCRIPTION: &str = "type your own answer";
+#[cfg(test)]
 const TITLE_ROWS: u16 = 1;
 
 pub(crate) enum QuestionPromptAction {
@@ -34,10 +35,12 @@ pub(crate) struct QuestionPrompt {
     options: Vec<QuestionOption>,
     selected: usize,
     typing: bool,
+    body: ScrollableText,
+    marquee: Marquee,
 }
 
 impl QuestionPrompt {
-    pub(crate) const HINT: &str = "enter answer · esc skip · ctrl-c cancel";
+    pub(crate) const HINT: &str = "↑↓ select · ←→ scroll · enter answer · esc skip · ctrl-c cancel";
 
     pub(crate) fn new(question: String, options: Vec<QuestionOption>) -> Self {
         Self {
@@ -45,6 +48,8 @@ impl QuestionPrompt {
             options,
             selected: 0,
             typing: false,
+            body: ScrollableText::default(),
+            marquee: Marquee::default(),
         }
     }
 
@@ -57,72 +62,67 @@ impl QuestionPrompt {
         self.options.len() + 1
     }
 
-    fn items(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.options
-            .iter()
-            .map(|option| {
-                (
+    pub(crate) fn height(&self, width: u16) -> u16 {
+        ScrollableText::height(&self.question, width, self.rows() as u16)
+    }
+
+    pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> bool {
+        self.marquee.hover(mouse);
+        self.body.mouse(mouse)
+    }
+
+    pub(crate) fn draw(&mut self, f: &mut Frame<'_>, area: Rect) {
+        let choices = self.body.draw(
+            f,
+            area,
+            TITLE,
+            &self.question,
+            self.rows() as u16,
+            !self.typing,
+        );
+        let first = (self.selected + 1).saturating_sub(usize::from(choices.height));
+        for row in 0..choices.height {
+            let index = first + usize::from(row);
+            let selected = index == self.selected;
+            let (label, desc) = match self.options.get(index) {
+                Some(option) => (
                     option.label.as_str(),
                     option.description.as_deref().unwrap_or_default(),
-                )
-            })
-            .chain(std::iter::once((OTHER_LABEL, OTHER_DESCRIPTION)))
-    }
-
-    pub(crate) fn height(&self, width: u16) -> u16 {
-        TITLE_ROWS + self.question_rows(width) + u16::try_from(self.rows()).unwrap_or(u16::MAX)
-    }
-
-    /// Rows the question occupies once wrapped to `width`: the prompt grows
-    /// with it instead of clipping, so the user reads all of what was asked.
-    fn question_rows(&self, width: u16) -> u16 {
-        let width = usize::from(width).max(1);
-        let rows: usize = self
-            .question
-            .lines()
-            .map(|line| {
-                let mut rows = 0;
-                let mut rest = line;
-                loop {
-                    let (_, tail) = wrap::split_at_width(rest, width);
-                    rows += 1;
-                    if tail.is_empty() {
-                        break;
-                    }
-                    rest = tail;
-                }
-                rows
-            })
-            .sum();
-        u16::try_from(rows.max(1)).unwrap_or(u16::MAX)
-    }
-
-    pub(crate) fn draw(&self, f: &mut Frame<'_>, area: Rect) {
-        let rows = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([
-                Constraint::Length(TITLE_ROWS),
-                Constraint::Length(self.question_rows(area.width)),
-                Constraint::Min(0),
-            ])
-            .split(area);
-        f.render_widget(Paragraph::new(TITLE).style(theme::accent()), rows[0]);
-        f.render_widget(
-            Paragraph::new(self.question.as_str()).wrap(Wrap { trim: true }),
-            rows[1],
-        );
-        let selected = if self.typing {
-            self.options.len()
-        } else {
-            self.selected
-        };
-        // `items` always ends in the "Other…" row, so no empty hint is reachable.
-        list::draw_choice_list(f, rows[2], "", self.items(), selected);
+                ),
+                None => (OTHER_LABEL, OTHER_DESCRIPTION),
+            };
+            let style = if selected {
+                theme::accent()
+            } else {
+                Default::default()
+            };
+            let mut line = Line::from(Span::styled(label.replace(['\r', '\n', '\t'], " "), style));
+            if !desc.is_empty() {
+                line.push_span(Span::styled(
+                    format!("  {}", desc.replace(['\r', '\n', '\t'], " ")),
+                    theme::dim(),
+                ));
+            }
+            let y = choices.y + row;
+            let indent = choices.width.min(2);
+            let rect = Rect::new(choices.x + indent, y, choices.width - indent, 1);
+            if selected {
+                f.render_widget(
+                    Span::styled(list::SELECTED_MARK, style),
+                    Rect::new(choices.x, y, indent, 1),
+                );
+                line = self.marquee.window(line, rect);
+            }
+            f.render_widget(line, rect);
+        }
     }
 
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> QuestionPromptAction {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return QuestionPromptAction::Cancelled;
+        }
+        if self.body.page_key(key.code) {
+            return QuestionPromptAction::Handled;
         }
         if self.typing {
             return match key.code {
@@ -134,10 +134,19 @@ impl QuestionPrompt {
             };
         }
         match key.code {
+            KeyCode::Char(' ') => {
+                self.body.toggle();
+                QuestionPromptAction::Handled
+            }
+            KeyCode::Left | KeyCode::Right => {
+                self.marquee.step(key.code == KeyCode::Right);
+                QuestionPromptAction::Handled
+            }
             KeyCode::Enter if key.modifiers.is_empty() => match self.options.get(self.selected) {
                 Some(option) => QuestionPromptAction::Answered(option.label.clone()),
                 // The "Other…" row: the input box takes over from here.
                 None => {
+                    self.body.pause();
                     self.typing = true;
                     QuestionPromptAction::Handled
                 }
@@ -145,7 +154,9 @@ impl QuestionPrompt {
             KeyCode::Esc => QuestionPromptAction::Declined,
             _ => {
                 let rows = self.rows();
-                list::cycle_key(key, &mut self.selected, rows);
+                if list::cycle_key(key, &mut self.selected, rows) {
+                    self.marquee = Marquee::default();
+                }
                 QuestionPromptAction::Handled
             }
         }
@@ -181,6 +192,12 @@ mod tests {
         QuestionPrompt::new(question.to_string(), Vec::new())
     }
 
+    impl QuestionPrompt {
+        fn question_rows(&self, width: u16) -> u16 {
+            ScrollableText::rows(&self.question, width)
+        }
+    }
+
     fn long_question() -> String {
         "context ".repeat(WORD_COUNT)
     }
@@ -190,8 +207,11 @@ mod tests {
     }
 
     /// The prompt drawn at `WIDTH`, one string per rendered row.
-    fn drawn(prompt: &QuestionPrompt) -> Vec<String> {
-        let height = prompt.height(WIDTH);
+    fn drawn(prompt: &mut QuestionPrompt) -> Vec<String> {
+        render(prompt, prompt.height(WIDTH))
+    }
+
+    fn render(prompt: &mut QuestionPrompt, height: u16) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(WIDTH, height)).unwrap();
         terminal.draw(|f| prompt.draw(f, f.area())).unwrap();
         let buf = terminal.backend().buffer();
@@ -202,6 +222,69 @@ mod tests {
                     .collect()
             })
             .collect()
+    }
+
+    #[test]
+    fn inline_answers_are_reachable_while_typing_and_space_still_types() {
+        let mut prompt =
+            without_options("题目\n\nint main() {\n    return 0;\n}\n\nA. 246    B. 123");
+        let rows = render(&mut prompt, 6);
+        assert!(rows[0].contains("space play"));
+        prompt.handle_key(key(KeyCode::Char(' ')));
+        assert!(render(&mut prompt, 6)[0].contains("space pause"));
+        prompt.handle_key(key(KeyCode::Enter));
+        assert!(matches!(
+            prompt.handle_key(key(KeyCode::Char(' '))),
+            QuestionPromptAction::Typing
+        ));
+        prompt.handle_key(key(KeyCode::PageDown));
+        let rows = render(&mut prompt, 6);
+        assert!(rows[4].contains("B. 123"));
+        assert!(rows[5].contains(OTHER_LABEL));
+    }
+
+    #[test]
+    fn wraps_questions_and_scrolls_multiline_choices_without_losing_the_end() {
+        let mut prompt = QuestionPrompt::new(
+            format!("{}end", "abcdefghijklmnopqrstuv ".repeat(5)),
+            vec![QuestionOption {
+                label: format!("{}label-end", "中文".repeat(20)),
+                description: Some(format!("{}\ndescription-end", "details ".repeat(12))),
+            }],
+        );
+        let rows = drawn(&mut prompt);
+        assert!(rows[5].contains("end"), "{rows:?}");
+        assert!(rows[6].starts_with("▸ 中"), "{rows:?}");
+        assert!(rows.last().unwrap().contains(OTHER_LABEL));
+        for _ in 0..100 {
+            prompt.handle_key(key(KeyCode::Right));
+        }
+        assert!(drawn(&mut prompt)[6].contains("description-end"));
+        prompt.handle_key(key(KeyCode::Down));
+        assert!(drawn(&mut prompt)[6].contains("中"));
+        prompt.handle_key(key(KeyCode::Up));
+        assert!(drawn(&mut prompt)[6].starts_with("▸ 中"));
+        assert!(
+            matches!(prompt.handle_key(key(KeyCode::Enter)), QuestionPromptAction::Answered(label) if label.ends_with("label-end"))
+        );
+    }
+
+    #[test]
+    fn paging_keeps_choices_pinned_and_resize_clamps_the_offset() {
+        let mut prompt = with_options("first\nsecond\nthird\nfourth\nfifth");
+        let top = render(&mut prompt, 7);
+        assert!(top[0].contains("PgUp/PgDn"));
+        assert!(top[1].contains("first"));
+        prompt.handle_key(key(KeyCode::PageDown));
+        let bottom = render(&mut prompt, 7);
+        assert!(bottom[3].contains("fifth"));
+        assert_eq!(bottom[4..], top[4..]);
+        prompt.handle_key(key(KeyCode::PageUp));
+        assert_eq!(render(&mut prompt, 7), top);
+        prompt.handle_key(key(KeyCode::Up));
+        assert!(render(&mut prompt, 4)[3].contains("▸ Other"));
+        prompt.handle_key(key(KeyCode::PageDown));
+        assert!(drawn(&mut prompt)[1].contains("first"));
     }
 
     #[test]
@@ -306,8 +389,8 @@ mod tests {
 
     #[test]
     fn the_whole_question_is_drawn() {
-        let long = without_options(&long_question());
-        let rows = drawn(&long);
+        let mut long = without_options(&long_question());
+        let rows = drawn(&mut long);
         let question: String = rows[1..=usize::from(long.question_rows(WIDTH))].join("");
         assert_eq!(
             question.split_whitespace().collect::<Vec<_>>(),
@@ -323,8 +406,8 @@ mod tests {
 
     #[test]
     fn a_multi_line_question_keeps_its_lines() {
-        let prompt = without_options("first line\nsecond line");
-        let rows = drawn(&prompt);
+        let mut prompt = without_options("first line\nsecond line");
+        let rows = drawn(&mut prompt);
         assert!(rows[1].contains("first line"), "{:?}", rows[1]);
         assert!(rows[2].contains("second line"), "{:?}", rows[2]);
     }
@@ -334,7 +417,7 @@ mod tests {
         let mut prompt = with_options("which database?");
         prompt.handle_key(key(KeyCode::Down));
         prompt.handle_key(key(KeyCode::Down));
-        let rows = drawn(&prompt);
+        let rows = drawn(&mut prompt);
         let option_row = usize::from(TITLE_ROWS + prompt.question_rows(WIDTH));
         assert!(rows[0].contains(TITLE), "{:?}", rows[0]);
         assert!(rows[1].contains("which database?"), "{:?}", rows[1]);

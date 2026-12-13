@@ -1,8 +1,9 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use super::list;
+use super::scrollable_text::ScrollableText;
 
 const NO_CHOICES: &str = "no choices";
 const APPROVAL_TITLE: &str = "approval required";
@@ -31,6 +32,7 @@ pub(crate) struct ChoicePopup {
     hint: &'static str,
     items: &'static [(&'static str, &'static str)],
     selected: usize,
+    body: ScrollableText,
 }
 
 impl ChoicePopup {
@@ -41,6 +43,7 @@ impl ChoicePopup {
             hint: APPROVAL_HINT,
             items: &APPROVAL_ITEMS,
             selected: 0,
+            body: ScrollableText::default(),
         }
     }
 
@@ -51,23 +54,37 @@ impl ChoicePopup {
             hint: LOOP_LIMIT_HINT,
             items: &LOOP_LIMIT_ITEMS,
             selected: 0,
+            body: ScrollableText::default(),
         }
     }
 
-    pub(crate) fn height(&self) -> u16 {
-        list::titled_list_height(self.items.len())
+    pub(crate) fn height(&self, width: u16) -> u16 {
+        ScrollableText::height(&self.detail, width, self.items.len() as u16)
     }
 
-    pub(crate) fn draw(&self, f: &mut Frame<'_>, area: Rect) {
-        list::draw_titled_choice_list(
+    pub(crate) fn mouse(&mut self, mouse: MouseEvent) -> bool {
+        self.body.mouse(mouse)
+    }
+
+    pub(crate) fn draw(&mut self, f: &mut Frame<'_>, area: Rect) {
+        let choices = self.body.draw(
             f,
             area,
             &self.title,
             &self.detail,
-            NO_CHOICES,
-            self.items.iter().copied(),
-            self.selected,
+            self.items.len() as u16,
+            false,
         );
+        let first = (self.selected + 1).saturating_sub(usize::from(choices.height));
+        if choices.height > 0 {
+            list::draw_choice_list(
+                f,
+                choices,
+                NO_CHOICES,
+                self.items[first..].iter().copied(),
+                self.selected - first,
+            );
+        }
     }
 
     /// The keys this popup answers, shown on the composer border while it
@@ -77,6 +94,9 @@ impl ChoicePopup {
     }
 
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> ChoicePopupAction {
+        if self.body.page_key(key.code) {
+            return ChoicePopupAction::Handled;
+        }
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => ChoicePopupAction::Confirm(self.selected),
             KeyCode::Char('y') => ChoicePopupAction::Confirm(0),
@@ -100,6 +120,41 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn approval_pages_the_command_without_moving_the_decisions() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut popup =
+            ChoicePopup::approval("bash", &format!("run {}\nlast argument", "abc ".repeat(80)));
+        assert!(popup.height(52) > 6);
+        let mut terminal = Terminal::new(TestBackend::new(52, 6)).unwrap();
+        let mut draw = |popup: &mut ChoicePopup| {
+            terminal.draw(|f| popup.draw(f, f.area())).unwrap();
+            let buf = terminal.backend().buffer();
+            (0..6)
+                .map(|y| (0..52).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        let top = draw(&mut popup);
+        assert!(top[0].contains(APPROVAL_TITLE));
+        assert!(top[1].contains("run abc"));
+        assert!(top[4].contains("▸ Approve"));
+        assert!(top[5].contains("Reject"));
+        for _ in 0..4 {
+            assert!(matches!(
+                popup.handle_key(key(KeyCode::PageDown)),
+                ChoicePopupAction::Handled
+            ));
+            let bottom = draw(&mut popup);
+            assert_eq!(top[4..], bottom[4..]);
+        }
+        assert!(draw(&mut popup)[3].contains("last argument"));
+        assert!(matches!(
+            popup.handle_key(key(KeyCode::Char('n'))),
+            ChoicePopupAction::Confirm(1)
+        ));
     }
 
     #[test]

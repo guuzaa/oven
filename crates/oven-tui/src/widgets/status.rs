@@ -13,6 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Widget, Wrap};
 use unicode_width::UnicodeWidthStr;
 
+use super::scrollable_text::Marquee;
 use crate::core::component::State;
 use crate::core::theme;
 
@@ -23,10 +24,9 @@ const SEP: &str = " · ";
 const TOAST_MAX_WIDTH: u16 = 60;
 const TOAST_MAX_TEXT_ROWS: u16 = 8;
 const FRAME_SPAN: u16 = 2;
-const SPIN_COLS: usize = 2;
 const COMPACTING: &str = "compacting…";
 
-/// One row below the input: `[spin] model [effort] · mode · root · ctx% · usage`.
+/// One row below the input: `model [effort] · mode · root · ctx% · usage`.
 /// Segments are dropped from the tail when the row is too narrow to hold them
 /// all, so no number is ever shown half cut.
 pub struct StatusBar {
@@ -40,6 +40,7 @@ pub struct StatusBar {
     context_tokens: u32,
     context_window: Option<u32>,
     compacting: bool,
+    activity: Marquee,
     reply: Option<String>,
     reply_until: Option<Instant>,
     flash_until: Option<Instant>,
@@ -59,6 +60,7 @@ impl StatusBar {
             context_tokens: 0,
             context_window: None,
             compacting: false,
+            activity: Marquee::default(),
             reply: None,
             reply_until: None,
             flash_until: None,
@@ -162,16 +164,49 @@ impl StatusBar {
         );
     }
 
+    pub(crate) fn hover(&mut self, mouse: crossterm::event::MouseEvent) {
+        self.activity.hover(mouse);
+    }
+
+    pub(crate) fn activity_title(
+        &mut self,
+        state: &State,
+        waiting: bool,
+        area: Rect,
+    ) -> Option<Line<'static>> {
+        let label = if waiting {
+            "waiting for input"
+        } else if self.compacting {
+            COMPACTING
+        } else if state.busy {
+            "working…"
+        } else {
+            self.activity = Marquee::default();
+            return None;
+        };
+        let title = if waiting {
+            format!(" {label} ")
+        } else {
+            format!(" {} {label} ", spin_frame(state.frame))
+        };
+        let border = Rect::new(
+            area.x.saturating_add(1),
+            area.y,
+            area.width.saturating_sub(2),
+            1,
+        );
+        Some(
+            self.activity
+                .window(Line::styled(title, theme::accent()), border),
+        )
+    }
+
     pub fn draw_bar(&self, f: &mut Frame<'_>, area: Rect, state: &State) {
-        let spin = state.busy.then(|| spin_frame(state.frame));
-        let spare =
-            usize::from(area.width).saturating_sub(if spin.is_some() { SPIN_COLS } else { 0 });
         let mut spans = Vec::new();
-        if let Some(frame) = spin {
-            spans.push(Span::styled(frame.to_string(), theme::accent()));
-            spans.push(Span::raw(" "));
-        }
-        for (i, (text, style)) in fit(self.segments(state.mode), spare).iter().enumerate() {
+        for (i, (text, style)) in fit(self.segments(state.mode), usize::from(area.width))
+            .iter()
+            .enumerate()
+        {
             if i > 0 {
                 spans.push(Span::raw(SEP));
             }
@@ -229,12 +264,8 @@ impl StatusBar {
     }
 
     /// Context occupancy — the last response's input plus the output it left in
-    /// the history — and the share of the prompt the KV cache served; a running
-    /// compaction reports itself instead.
+    /// the history — and the share of the prompt the KV cache served.
     fn context_segment(&self, gray: Style) -> Option<Segment> {
-        if self.compacting {
-            return Some((COMPACTING.to_string(), theme::accent()));
-        }
         let context = self.context_label()?;
         let label = match cache_hit_tenths(&self.usage) {
             Some(tenths) => format!("{context} · cache {}.{}%", tenths / 10, tenths % 10),
@@ -480,12 +511,18 @@ mod tests {
     }
 
     #[test]
-    fn busy_row_leads_with_a_spinner() {
-        let bar = bar();
+    fn busy_spinner_moves_to_the_composer() {
+        let mut bar = bar();
         let mut state = State::new();
         state.busy = true;
         let rendered = row(120, &bar, &state);
-        assert!(rendered.starts_with(SPIN_FRAMES[0]), "{rendered}");
+        assert!(rendered.starts_with(MODEL), "{rendered}");
+        assert!(
+            bar.activity_title(&state, false, Rect::new(0, 0, 80, 3))
+                .unwrap()
+                .to_string()
+                .contains(SPIN_FRAMES[0])
+        );
     }
 
     #[test]
@@ -750,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn compaction_replaces_the_context_share() {
+    fn compaction_appears_above_the_input() {
         let mut bar = bar().with_context(42_000, Some(100_000));
         let state = State::new();
         assert!(row(120, &bar, &state).contains(CTX));
@@ -758,7 +795,12 @@ mod tests {
         bar.on_event(&AppEvent::new(AppEventKind::Compaction(
             CompactionEvent::Started,
         )));
-        assert!(row(120, &bar, &state).contains(COMPACTING));
+        assert!(
+            bar.activity_title(&state, false, Rect::new(0, 0, 80, 3))
+                .unwrap()
+                .to_string()
+                .contains(COMPACTING)
+        );
 
         bar.on_event(&AppEvent::new(AppEventKind::Compaction(
             CompactionEvent::Completed {
@@ -781,7 +823,10 @@ mod tests {
             CompactionEvent::Cancelled,
         )));
         let rendered = row(120, &bar, &state);
-        assert!(!rendered.contains(COMPACTING), "{rendered}");
+        assert!(
+            bar.activity_title(&state, false, Rect::new(0, 0, 80, 3))
+                .is_none()
+        );
         assert!(rendered.contains(CTX), "{rendered}");
     }
 

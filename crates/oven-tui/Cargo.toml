@@ -19,7 +19,7 @@ arboard = { workspace = true }
 base64 = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }
-ratatui = { workspace = true }
+ratatui = { workspace = true, features = ["unstable-rendered-line-info"] }
 serde_json = { workspace = true }
 futures = { workspace = true }
 tui-textarea-2 = { workspace = true }

@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -11,7 +11,6 @@ use crate::core::theme;
 pub const MAX_LIST_ROWS: usize = 6;
 pub(crate) const SELECTED_MARK: &str = "▸ ";
 const IDLE_MARK: &str = "  ";
-const TITLE_ROWS: u16 = 2;
 
 /// Moves `selected` by one within `n` rows, wrapping at both ends.
 pub fn cycle_selected(selected: &mut usize, n: usize, up: bool) {
@@ -101,34 +100,10 @@ pub fn draw_choice_list<N, D>(
     f.render_widget(para, area);
 }
 
-pub fn titled_list_height(item_count: usize) -> u16 {
-    TITLE_ROWS.saturating_add(u16::try_from(item_count).unwrap_or(u16::MAX))
-}
-
 /// Rows a bounded list needs for `count` entries: at least one, at most
 /// [`MAX_LIST_ROWS`].
 pub fn bounded_rows(count: usize) -> u16 {
     u16::try_from(count.clamp(1, MAX_LIST_ROWS)).unwrap_or(u16::MAX)
-}
-
-pub fn draw_titled_choice_list<N, D>(
-    f: &mut Frame<'_>,
-    area: Rect,
-    title: &str,
-    detail: &str,
-    empty_hint: &str,
-    items: impl IntoIterator<Item = (N, D)>,
-    selected: usize,
-) where
-    N: Into<String>,
-    D: Into<String>,
-{
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(TITLE_ROWS), Constraint::Min(0)])
-        .split(area);
-    f.render_widget(Paragraph::new(format!("{title}\n{detail}")), rows[0]);
-    draw_choice_list(f, rows[1], empty_hint, items, selected);
 }
 
 #[cfg(test)]
@@ -226,38 +201,5 @@ mod tests {
         assert!(row0.contains("  exit"), "{row0:?}");
         assert!(row1.contains("▸ clear"), "{row1:?}");
         assert!(!row0.contains("▸"), "{row0:?}");
-    }
-
-    #[test]
-    fn titled_list_shows_heading_then_choices() {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-
-        assert_eq!(titled_list_height(2), TITLE_ROWS + 2);
-        let backend = TestBackend::new(32, titled_list_height(2));
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal
-            .draw(|f| {
-                draw_titled_choice_list(
-                    f,
-                    f.area(),
-                    "limit reached",
-                    "ran 2 iterations",
-                    EMPTY_HINT,
-                    [("Continue", "keep going"), ("Exit", "stop")],
-                    0,
-                );
-            })
-            .unwrap();
-        let buf = terminal.backend().buffer();
-        let row = |y| {
-            (0..32)
-                .map(|x| buf[(x, y)].symbol().to_string())
-                .collect::<String>()
-        };
-        assert!(row(0).contains("limit reached"), "{:?}", row(0));
-        assert!(row(1).contains("ran 2 iterations"), "{:?}", row(1));
-        assert!(row(2).contains("▸ Continue"), "{:?}", row(2));
-        assert!(row(3).contains("  Exit"), "{:?}", row(3));
     }
 }

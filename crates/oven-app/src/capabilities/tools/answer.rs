@@ -11,13 +11,9 @@ use oven_proto::{AnswerResponse, Question, QuestionOption, ToolView};
 const USER_ANSWER_PREFIX: &str = "the user answered: ";
 const USER_SKIPPED: &str = "the user skipped the question without answering";
 const TRUNCATION_MARK: &str = "…";
-/// The question is read in a prompt on screen, so it stays within a screenful.
-const MAX_QUESTION_CHARS: usize = 1000;
 const MAX_OPTIONS: usize = 4;
-const MAX_LABEL_CHARS: usize = 60;
-const MAX_DESCRIPTION_CHARS: usize = 200;
 /// The answer becomes a tool result in the conversation, and the user can paste
-/// into it, so it is capped as well.
+/// into it, so its length is capped.
 const MAX_ANSWER_CHARS: usize = 4000;
 
 #[derive(Deserialize)]
@@ -39,9 +35,7 @@ impl AnswerTool {
         labeled(Self::VERB, input, "question")
     }
 
-    /// Text is clamped to the limits above rather than rejected: a verbose
-    /// question must still reach the user, since failing the call shows them
-    /// nothing at all. Only a structural mistake is worth a retry.
+    /// Keep the full prompt so the frontend can wrap and page through it.
     fn parse(value: &Value) -> Result<Question, String> {
         let args = AnswerArgs::deserialize(value).map_err(|e| format!("answer: {e}"))?;
         let question = args.question.trim();
@@ -58,15 +52,15 @@ impl AnswerTool {
                 return Err("answer: empty option label".into());
             }
             options.push(QuestionOption {
-                label: clamp(label, MAX_LABEL_CHARS),
+                label: label.to_owned(),
                 description: option
                     .description
-                    .map(|text| clamp(text.trim(), MAX_DESCRIPTION_CHARS))
+                    .map(|text| text.trim().to_owned())
                     .filter(|text| !text.is_empty()),
             });
         }
         Ok(Question {
-            question: clamp(question, MAX_QUESTION_CHARS),
+            question: question.to_owned(),
             options,
         })
     }
@@ -95,7 +89,8 @@ impl Tool for AnswerTool {
         "Ask the user a question and wait for their answer. Use it when the request\n\
          is ambiguous, when a choice changes what you are about to build, or before\n\
          something hard to undo. Offer the two to four concrete answers you are\n\
-         choosing between; the user can always type a different one. Keep the\n\
+         choosing between. Put choices in the options array and keep them out of the\n\
+         question text. The user can always type a different answer. Keep the\n\
          question short and specific. Do not use it to report progress or to ask\n\
          for permission to run a tool."
     }
@@ -109,7 +104,6 @@ impl Tool for AnswerTool {
                 "question": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": MAX_QUESTION_CHARS,
                     "description": "The question, shown to the user verbatim."
                 },
                 "options": {
@@ -123,12 +117,10 @@ impl Tool for AnswerTool {
                         "properties": {
                             "label": {
                                 "type": "string",
-                                "minLength": 1,
-                                "maxLength": MAX_LABEL_CHARS
+                                "minLength": 1
                             },
                             "description": {
-                                "type": "string",
-                                "maxLength": MAX_DESCRIPTION_CHARS
+                                "type": "string"
                             }
                         }
                     }
@@ -297,40 +289,35 @@ mod tests {
     }
 
     #[test]
-    fn oversized_text_is_clamped_not_rejected() {
-        let long = "x".repeat(MAX_QUESTION_CHARS * 2);
-        let question = parsed(json!({ "question": long }));
-        assert_eq!(question.question.chars().count(), MAX_QUESTION_CHARS);
-        assert!(question.question.ends_with(TRUNCATION_MARK));
-
-        let long_label = "y".repeat(MAX_LABEL_CHARS * 2);
-        let long_description = "z".repeat(MAX_DESCRIPTION_CHARS * 2);
-        let question = parsed(json!({
-            "question": "q",
-            "options": [{ "label": long_label, "description": long_description }]
+    fn long_prompt_fields_retain_their_full_text() {
+        let question = "问题".repeat(600);
+        let label = "选项".repeat(40);
+        let description = "说明".repeat(150);
+        let prompt = parsed(json!({
+            "question": question,
+            "options": [{ "label": label, "description": description }]
         }));
-        assert_eq!(question.options[0].label.chars().count(), MAX_LABEL_CHARS);
+        assert_eq!(prompt.question, question);
+        assert_eq!(prompt.options[0].label, label);
         assert_eq!(
-            question.options[0]
-                .description
-                .as_ref()
-                .unwrap()
-                .chars()
-                .count(),
-            MAX_DESCRIPTION_CHARS
+            prompt.options[0].description.as_deref(),
+            Some(description.as_str())
         );
     }
 
     #[test]
-    fn text_within_the_limits_is_untouched() {
-        let at_limit = "q".repeat(MAX_QUESTION_CHARS);
-        let expected = at_limit.clone();
-        assert_eq!(parsed(json!({ "question": at_limit })).question, expected);
-        assert!(
-            !parsed(json!({ "question": "short" }))
-                .question
-                .ends_with(TRUNCATION_MARK)
-        );
+    fn schema_allows_long_prompt_fields() {
+        let schema = AnswerTool.schema();
+        let fields = &schema["properties"];
+        let option = &fields["options"]["items"]["properties"];
+        for field in [
+            &fields["question"],
+            &option["label"],
+            &option["description"],
+        ] {
+            assert_eq!(field["type"], "string");
+            assert!(field.get("maxLength").is_none());
+        }
     }
 
     #[test]
@@ -373,9 +360,11 @@ mod tests {
     #[tokio::test]
     async fn a_verbose_question_still_reaches_the_user() {
         let (tx, mut rx) = mpsc::unbounded_channel::<PendingRequest>();
+        let verbose = format!("{}last word", "context ".repeat(1000));
+        let expected = verbose.clone();
         let asker = tokio::spawn(async move {
             let asked = asked(rx.recv().await.unwrap());
-            assert_eq!(asked.question.question.chars().count(), MAX_QUESTION_CHARS);
+            assert_eq!(asked.question.question, expected);
             asked
                 .responder
                 .send(AnswerResponse::Answered {
@@ -383,7 +372,6 @@ mod tests {
                 })
                 .unwrap();
         });
-        let verbose = "context ".repeat(MAX_QUESTION_CHARS);
         let outcome = run_with(&tx, json!({ "question": verbose }), test_context())
             .await
             .unwrap();

@@ -24,6 +24,25 @@ fn the_unsent_notice_counts_messages() {
 }
 
 #[tokio::test]
+async fn activity_is_on_the_top_border_only_while_running() {
+    let root = tempdir::TempDir::new("oven-ui-activity").unwrap();
+    let mut ui = test_ui(&root).await;
+    let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+    ui.state.busy = true;
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let row = row_containing(terminal.backend().buffer(), "working…").unwrap();
+    assert!(row.contains('╭') && row.contains('╮'), "{row}");
+    ui.prompt = Some(answering_prompt());
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(row_containing(terminal.backend().buffer(), "waiting for input").is_some());
+    ui.prompt = None;
+    ui.state.busy = false;
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(row_containing(terminal.backend().buffer(), "working…").is_none());
+    assert!(row_containing(terminal.backend().buffer(), "waiting for input").is_none());
+}
+
+#[tokio::test]
 async fn the_open_popup_states_its_keys_on_the_composer_border() {
     let root = tempdir::TempDir::new("oven-ui-hint").unwrap();
     let mut ui = test_ui(&root).await;

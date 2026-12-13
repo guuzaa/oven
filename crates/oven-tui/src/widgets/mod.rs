@@ -6,6 +6,7 @@ pub(super) mod list;
 pub(super) mod model_picker;
 pub(super) mod question_prompt;
 pub(super) mod queue;
+pub(super) mod scrollable_text;
 pub(super) mod setup_wizard;
 pub(super) mod slash_command_popup;
 pub(super) mod status;

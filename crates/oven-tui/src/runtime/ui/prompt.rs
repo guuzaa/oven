@@ -1,4 +1,4 @@
-use crossterm::event::KeyEvent;
+use crossterm::event::{KeyEvent, MouseEvent};
 use oven_app::{AnswerResponse, ApprovalDecision, LoopLimitDecision, UserRequestId, UserResponse};
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -27,12 +27,19 @@ impl OverlayPrompt {
     /// Rows the prompt wants; the question needs the width to wrap into them.
     pub(super) fn height(&self, width: u16) -> u16 {
         match self {
-            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.height(),
+            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.height(width),
             Self::Question { popup, .. } => popup.height(width),
         }
     }
 
-    pub(super) fn draw(&self, f: &mut Frame<'_>, area: Rect) {
+    pub(super) fn mouse(&mut self, mouse: MouseEvent) -> bool {
+        match self {
+            Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.mouse(mouse),
+            Self::Question { popup, .. } => popup.mouse(mouse),
+        }
+    }
+
+    pub(super) fn draw(&mut self, f: &mut Frame<'_>, area: Rect) {
         match self {
             Self::Approval { popup, .. } | Self::LoopLimit { popup, .. } => popup.draw(f, area),
             Self::Question { popup, .. } => popup.draw(f, area),

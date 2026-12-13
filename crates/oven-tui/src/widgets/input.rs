@@ -161,10 +161,11 @@ impl InputView {
         area: Rect,
         state: &State,
         hint: Option<&'static str>,
+        activity: Option<Line<'static>>,
         armed: bool,
     ) {
         self.area = area;
-        let inner = draw_composer_border(f, area, self.border_style(state, armed), hint);
+        let inner = draw_composer_border(f, area, self.border_style(state, armed), hint, activity);
         let chunks = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(PROMPT_COLS), Constraint::Min(1)])
@@ -532,6 +533,7 @@ fn draw_composer_border(
     area: Rect,
     style: Style,
     hint: Option<&'static str>,
+    activity: Option<Line<'static>>,
 ) -> Rect {
     if !fits_border(area) {
         return area;
@@ -539,6 +541,9 @@ fn draw_composer_border(
     let mut block = Block::bordered()
         .border_type(theme::border_type())
         .border_style(style);
+    if let Some(activity) = activity {
+        block = block.title_top(activity);
+    }
     if let Some(hint) = hint {
         let title =
             Line::from(vec![Span::raw(" "), Span::styled(hint, theme::dim())]).right_aligned();
@@ -1385,7 +1390,7 @@ mod tests {
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|f| {
-                view.draw_composer(f, f.area(), state, None, armed);
+                view.draw_composer(f, f.area(), state, None, None, armed);
             })
             .unwrap();
         let buf = terminal.backend().buffer().clone();
@@ -1407,7 +1412,7 @@ mod tests {
 
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|f| view.draw_composer(f, f.area(), state, None, false))
+            .draw(|f| view.draw_composer(f, f.area(), state, None, None, false))
             .unwrap();
         terminal.backend().cursor_position()
     }
@@ -1447,7 +1452,7 @@ mod tests {
 
         let mut terminal = Terminal::new(TestBackend::new(40, 3)).unwrap();
         terminal
-            .draw(|f| view.draw_composer(f, f.area(), &state, Some(HINT), false))
+            .draw(|f| view.draw_composer(f, f.area(), &state, Some(HINT), None, false))
             .unwrap();
         let bottom = |y| {
             (0..40)

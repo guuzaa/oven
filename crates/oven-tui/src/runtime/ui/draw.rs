@@ -26,6 +26,7 @@ impl Ui {
             self.views.height(),
             self.todos.height(),
             overlay_height,
+            self.prompt.is_some(),
         );
         self.agents_area = regions.agents;
 
@@ -57,10 +58,12 @@ impl Ui {
                 self.prompt.as_ref(),
                 hint::Keys::resting(self.state.busy, armed, self.strip_hint()),
             ),
+            self.status
+                .activity_title(&self.state, self.prompt.is_some(), regions.input),
             armed,
         );
         if let Some(overlay) = regions.overlay {
-            match self.prompt.as_ref() {
+            match self.prompt.as_mut() {
                 Some(prompt) => prompt.draw(f, overlay),
                 None => self.input.draw_overlay(f, overlay),
             }

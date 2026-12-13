@@ -56,6 +56,15 @@ impl Ui {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent, agents_area: Option<Rect>) {
+        self.status.hover(mouse);
+        if self.views.focused_id().is_none()
+            && self
+                .prompt
+                .as_mut()
+                .is_some_and(|prompt| prompt.mouse(mouse))
+        {
+            return;
+        }
         if let Some(area) = agents_area
             && let Some(id) = self.views.row_at(area, mouse.row)
             && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
