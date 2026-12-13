@@ -1,21 +1,37 @@
 # Changelog
 
-## [0.9.0] - 2026-11-18
+## [0.9.0] - 2026-12-13
 
 ### Changed
-- **Breaking:** `RetryingProvider` is gone — the retry belongs to the router alone, and a provider
-  that wraps a provider could retry twice. `Router::with_retry_policy` takes the policy
-  (`RetryPolicy::new().with_timeout(..).with_retries(..).with_base_backoff(..)`), and the router
-  applies it to the calls it dispatches. Transport errors, rate limits, and HTTP 408/429/5xx are
-  retried; a timeout is reported as HTTP 408. Streaming retries the connection start, not events
-  already in flight. `list_models` is not retried.
-- `Client::complete_with_report` and `Client::open_stream_with_report` answer with the call and
-  the report of what the call cost: every wait it made, with the moment the wait ended and the
-  status the attempt that failed reported. A caller that wants to know where the time went asks
-  for the report alongside the answer.
-- `complete_streaming(provider, request, options, on_event)` still drives a streamed call and
-  returns the assembled `Response`. `collect_stream(stream, on_event)` is the same drive over a
-  stream the caller opened itself, for a caller that needs the report of the call that opened it.
+- **Breaking:** Replace `RetryingProvider` with `Router::with_retry_policy` to avoid
+  retrying a call twice. Configure `RetryPolicy::new()` with `with_timeout`,
+  `with_retries` and `with_base_backoff`. The router retries transport errors,
+  rate limits and HTTP 408, 429 and 5xx responses. Timeouts surface as HTTP 408.
+  Retries cover opening a stream and stop once it opens. They exclude `list_models`.
+- **Breaking:** Add an `ImageSource::Asset(ImageRef)` arm to exhaustive matches on
+  `ImageSource`. Resolve local attachments to `Base64` or `Url` before sending a request.
+  Both Chat Completions and Responses reject unresolved assets.
+- Request validation now budgets about 1,024 tokens per image.
+- `ImageSource` debug output shows only the variant name. HTTP error messages that
+  contain image data URLs omit the payload.
+
+### Added
+- `Client::complete_with_report` and `Client::open_stream_with_report` return a retry
+  report alongside the result. Each entry records the wait duration, when the wait
+  ended and the status of the failed attempt.
+- Use `collect_stream(stream, on_event)` to assemble a `Response` from a stream you
+  opened with `open_stream_with_report`. Use `complete_streaming` to open and
+  collect a stream in one call.
+- Use `Message::image_refs()` to list local attachments in message order without
+  loading their bytes. `ImageRef::read()` loads the bytes through an `ImageReader`.
+  Only metadata is serialized, so reattach a reader after loading a saved message.
+
+### Fixed
+- Chat Completions preserves the order of text and images in user messages and
+  sends image-only messages without inserting empty text.
+- When the original tool arguments are unavailable, replay sorts JSON object keys
+  recursively and preserves array order. This keeps the output stable across builds
+  with different `serde_json` feature settings.
 
 ## [0.8.0] - 2026-11-03
 
