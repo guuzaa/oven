@@ -1,5 +1,7 @@
 //! Human-facing memory operations shared by `/memory` and `oven mem`.
 
+mod evidence;
+pub use evidence::Evidence;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,6 +58,7 @@ pub(crate) fn parse_ref(raw: &str) -> Result<MemoryRef, AppError> {
 }
 
 pub(crate) async fn save_candidate(
+    root: &Path,
     store: &MemoryStore,
     value: serde_json::Value,
     source: Option<String>,
@@ -66,13 +69,15 @@ pub(crate) async fn save_candidate(
         id: String,
         description: String,
         body: String,
+        #[serde(default)]
+        files: Vec<String>,
     }
     let candidate: Candidate = serde_json::from_value(value).ok()?;
     if candidate.body.trim().is_empty() {
         return None;
     }
     let id = MemoryId::new(&candidate.id).ok()?;
-    let memory = Memory {
+    let mut memory = Memory {
         id: id.clone(),
         scope: MemoryScope::Workspace,
         kind: oven_mem::MemoryKind::Fact,
@@ -81,6 +86,7 @@ pub(crate) async fn save_candidate(
         source,
         metadata: Default::default(),
     };
+    Evidence::attach(root, &mut memory, candidate.files).await;
     match store.insert_candidate(memory).await {
         Ok(oven_mem::PutOutcome::Created) => Some(id),
         Ok(_) => None,

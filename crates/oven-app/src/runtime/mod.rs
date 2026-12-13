@@ -312,8 +312,13 @@ impl Runtime {
                 if let Some(store) = &self.memory {
                     let source = self.session.as_ref().map(SessionStore::current_id);
                     for candidate in candidates {
-                        if let Some(id) =
-                            crate::memory::save_candidate(store, candidate, source.clone()).await
+                        if let Some(id) = crate::memory::save_candidate(
+                            &self.root,
+                            store,
+                            candidate,
+                            source.clone(),
+                        )
+                        .await
                         {
                             saved.push(format!("workspace/{id}"));
                         }
