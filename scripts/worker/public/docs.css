@@ -1210,3 +1210,8 @@ main dt code,
     height: 14rem;
   }
 }
+
+/* Vendor and tool names can span multiple rows on compact screens. */
+.tabs { flex-wrap: wrap; }
+
+main :not(pre) > code { overflow-wrap: anywhere; }

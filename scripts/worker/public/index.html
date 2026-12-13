@@ -40,13 +40,14 @@
       <a class="brand" href="#" data-link aria-label="oven home">
         <img class="brand-mark" src="./icon.svg" alt="" width="32" height="32" /><span class="brand-name">Oven</span>
       </a>
-      <nav class="nav" aria-label="Main">
+      <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
+      <nav class="nav" id="navigation" aria-label="Main">
         <a href="#features" data-link>Features</a>
-        <a href="#run" data-link>Usage</a>
-        <a href="#tui" data-link>TUI</a>
+        <a href="#how" data-link>How it works</a>
+        <a href="/docs">Docs</a>
         <a href="/releases" data-link data-nav="releases">Releases</a>
         <a href="/downloads" data-link data-nav="downloads">Downloads</a>
-        <a class="nav-gh" href="https://github.com/guuzaa/oven" rel="noopener">GitHub</a>
+        <a class="nav-gh" href="https://github.com/guuzaa/oven" rel="noopener">GitHub ↗</a>
       </nav>
     </header>
 
@@ -54,156 +55,146 @@
       <section class="view" data-view="home">
         <div class="hero">
           <div class="hero-copy">
-            <p class="chip"><span class="chip-dot" aria-hidden="true"></span>early &amp; experimental · not production-ready</p>
-            <h1>A toy <span class="hl">coding agent</span> for joy only.</h1>
+            <a class="version" href="/releases" data-link><span class="chip-dot" aria-hidden="true"></span><span id="version">Oven</span> · Experimental</a>
+            <h1>A toy coding agent<br />for <span class="joy">joy only.<svg viewBox="0 0 220 16" aria-hidden="true"><path d="M4 12 Q92 -2 215 7 M36 14 Q117 6 170 10" /></svg></span></h1>
+            <p class="lede">A little Rust companion that reads code, edits files and runs tests in your terminal.</p>
 
             <div class="install" id="install">
               <div class="tabs" role="tablist" aria-label="Platform">
                 <button class="tab" type="button" role="tab" id="tab-unix" aria-controls="panel-unix" aria-selected="true">macOS / Linux</button>
-                <button class="tab" type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false">Windows</button>
+                <button class="tab" type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false">Windows · PowerShell</button>
               </div>
               <div class="code" role="tabpanel" id="panel-unix" aria-labelledby="tab-unix">
                 <pre><span class="prompt" aria-hidden="true">$ </span><code>curl -fsSL <span data-mirror>https://oven.paulden.site</span>/install | bash</code></pre>
-                <button class="copy" type="button" data-copy>Copy</button>
+                <button class="copy" type="button" data-copy aria-live="polite">Copy</button>
               </div>
               <div class="code" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" hidden>
                 <pre><span class="prompt" aria-hidden="true">PS&gt; </span><code>irm <span data-mirror>https://oven.paulden.site</span>/install | iex</code></pre>
-                <button class="copy" type="button" data-copy>Copy</button>
+                <button class="copy" type="button" data-copy aria-live="polite">Copy</button>
               </div>
             </div>
-            <p class="hint">
-              The installer picks the release for your platform and checks its digest against the GitHub
-              release. Restart your terminal, then run <code>oven --help</code>.
-              <a href="/downloads" data-link>Manual downloads →</a>
-            </p>
+            <div class="install-links">
+              <a href="#setup" data-link>Get started</a>
+              <a href="/docs#trace">See a turn →</a>
+              <a href="/downloads" data-link>Downloads</a>
+            </div>
+            <p class="hint">Open source · MIT licensed · Bring your own API key</p>
           </div>
 
-          <div class="hero-art">
-            <img class="mascot" src="./icon.svg" alt="oven mascot: a smiling little oven" width="168" height="168" />
-            <div class="window" aria-label="Example one-shot run">
-              <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>~/oven</span></div>
-              <pre><span class="t-line"><span class="t-prompt">$</span> oven -Q "what does this project do?"</span><span class="t-line"><span class="t-out">Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions.</span></span><span class="t-line"><span class="t-prompt">$</span> oven <span class="t-dim"># opens the interactive TUI</span></span><span class="t-line"><span class="t-prompt">$</span> <span class="caret" aria-hidden="true"></span></span></pre>
+          <div class="hero-art" data-state="idle">
+            <div class="baker" aria-hidden="true">
+              <svg class="flourish" viewBox="0 0 224 100" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <path fill="var(--accent-2)" d="M30 37q1 14 13 16-12 2-13 16-2-14-13-16 11-2 13-16Z"/>
+                <path d="M51 25v12m-6-6h12m113 5 9-13m1 25 17-6m-15 19 12 3"/>
+              </svg>
+              <svg class="toast" viewBox="0 0 64 58"><path d="M10 23C-6 10 14 3 32 3s38 7 22 20v25q0 6-6 6H16q-6 0-6-6Z" fill="#ffbc64" stroke="#3a2117" stroke-width="3"/><path d="M19 24Q9 13 32 13T45 24v19H19Z" fill="#fff1c8"/></svg>
+              <img class="mascot" src="./icon.svg" alt="" width="122" height="122" />
             </div>
+            <div class="window demo" role="region" aria-label="Example Oven session">
+              <div class="window-bar"><i></i><i></i><i></i><strong>~/tiny-cli</strong><span>DEMO</span></div>
+              <div id="demo-log" role="group" aria-label="Edit example">
+                <div class="line prompt-line">› Add a --json flag to tiny ls.</div>
+                <div class="line">✓ Read src/cli.rs</div>
+                <div class="line">✓ Edited src/cli.rs</div>
+                <div class="line added">+   #[arg(long)]</div>
+                <div class="line added">+   json: bool,</div>
+                <div class="line">✓ Ran cargo test</div>
+                <div class="line result">All 24 tests passed.</div>
+              </div>
+              <div class="demo-footer">
+                <span class="demo-status" role="status">Edit · Complete</span>
+                <button type="button" id="play" aria-label="Play demo" title="Play demo" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3l11 7-11 7z"/></svg></button>
+                <button type="button" id="replay" aria-label="Replay demo" title="Replay demo" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8a7 7 0 1 1 1 7M3 3v5h5"/></svg></button>
+              </div>
+            </div>
+            <div class="scenes" role="group" aria-label="Choose an example" hidden></div>
           </div>
         </div>
 
         <section id="features">
-          <h2 data-reveal>What's in the oven</h2>
+          <h2>What’s in the oven?</h2>
           <ul class="features">
-            <li class="feature" data-reveal>
-              <span class="feature-icon" aria-hidden="true">📝</span>
-              <h3>Reads &amp; edits code</h3>
-              <p>Built-in <code>file_read</code>, <code>file_edit</code>, <code>file_write</code>, <code>glob</code> and <code>grep</code> tools work inside your workspace, and <code>web_fetch</code> pulls a page back as markdown.</p>
+            <li class="feature">
+              <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17l-1 4 4-1L21 7l-4-4L5 15zM14 6l4 4M13 20h8"/></svg>
+              <h3>From prompt to patch</h3>
+              <p>Read files, make changes and run tests in one conversation.</p>
             </li>
-            <li class="feature" data-reveal>
-              <span class="feature-icon" aria-hidden="true">🐚</span>
-              <h3>Runs your shell</h3>
-              <p>The agent runs commands with <code>bash</code>. Type <code>!cargo test</code> in the TUI to run a command yourself and share its output.</p>
+            <li class="feature">
+              <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v6H9zM3 16h6v5H3zM15 16h6v5h-6zM12 9v4M6 16v-3h12v3"/></svg>
+              <h3>A little team of agents</h3>
+              <p>Delegate independent tasks to subagents and watch them work in parallel.</p>
             </li>
-            <li class="feature" data-reveal>
-              <span class="feature-icon" aria-hidden="true">🧠</span>
-              <h3>Durable memory</h3>
-              <p>Remembers facts per workspace and per user. Manage them with <code>oven mem</code> or <code>/memory</code>, or skip them with <code>--amnesia</code>.</p>
+            <li class="feature">
+              <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5q0-2 3-2h13v15H7q-3 0-3 3V5Zm0 16h16M9 3v9l3-2 3 2V3"/></svg>
+              <h3>Memory that sticks</h3>
+              <p>Keep project conventions across sessions. Inspect and remove memories with <code>/memory</code>.</p>
             </li>
-            <li class="feature" data-reveal>
-              <span class="feature-icon" aria-hidden="true">🧁</span>
-              <h3>Subagents</h3>
-              <p>Delegates side jobs to concurrent subagents. Watch or stop them with <code>/agents</code>.</p>
+            <li class="feature">
+              <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M9 3h6v4H9zM8 13l3 3 5-6"/></svg>
+              <h3>Plan before you bake</h3>
+              <p>Break work into steps in plan mode and follow the checklist as Oven works.</p>
             </li>
-            <li class="feature" data-reveal>
-              <span class="feature-icon" aria-hidden="true">🔌</span>
-              <h3>Any compatible model</h3>
-              <p>Speaks OpenAI chat completions or responses. DeepSeek, xAI, Moonshot, Zhipu and your own proxy via <code>oven model add</code>.</p>
+            <li class="feature">
+              <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v13q0 2 2 2h6M5 7h7M12 4h7v6h-7zM13 16h7v6h-7z"/></svg>
+              <h3>See what happened</h3>
+              <p>Use <code>oven trace show</code> to inspect tool calls, provider retries and time spent on each step.</p>
             </li>
-            <li class="feature" data-reveal>
-              <span class="feature-icon" aria-hidden="true">🧩</span>
-              <h3>MCP, skills, rules</h3>
-              <p>Mounts MCP servers (stdio or HTTP), loads <code>SKILL.md</code> skills and injects <code>AGENTS.md</code> / <code>CLAUDE.md</code>.</p>
+            <li class="feature">
+              <svg class="feature-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M5 8h14v3q0 6-7 6t-7-6ZM12 17v4M3 8h18"/></svg>
+              <h3>Your model, your choice</h3>
+              <p>Bring your own API key and pick a model for each task. Use a different model for a subagent.</p>
             </li>
           </ul>
         </section>
 
-        <section id="run">
-          <h2 data-reveal>Two ways to run it</h2>
-          <div class="modes">
-            <article class="mode" data-reveal>
-              <p class="mode-tag">interactive</p>
-              <h3>Chat in the TUI</h3>
-              <pre><code>oven
-oven -c              # latest session here
-oven -s my-session   # named session
-oven -C ~/project    # other workspace</code></pre>
-              <p>Needs a real terminal. Sessions are saved as JSONL under <code>~/.oven/sessions/</code>.</p>
-            </article>
-            <article class="mode" data-reveal>
-              <p class="mode-tag mode-tag-alt">headless</p>
-              <h3>One-shot with <code>-Q</code></h3>
-              <pre><code>oven -Q "what does this project do?"
-oven -Q "summarize HEAD" &gt; notes.md
-oven --amnesia -Q "explain src/main.rs"</code></pre>
-              <p>
-                No TUI: prints the answer to stdout and exits, which makes it scriptable. Without <code>-Q</code>,
-                <code>oven</code> in a pipe prints its usage and exits with code 2.
-              </p>
-            </article>
+        <section id="how" class="walkthrough">
+          <div>
+            <h2>How it works</h2>
+            <p>Follow a request to add a <code>--json</code> flag, from the first prompt to the last test.</p>
+            <a href="/docs#trace">Step through a turn →</a>
           </div>
+          <ol aria-label="Example turn">
+            <li><span>01</span> You ask for a change</li>
+            <li><span>02</span> The model picks tools</li>
+            <li><span>03</span> Oven edits and tests</li>
+            <li><span>04</span> You review the result</li>
+          </ol>
         </section>
 
-        <section id="tui">
-          <h2 data-reveal>Inside the TUI</h2>
-          <div class="cheats">
-            <div class="cheat" data-reveal>
-              <h3>Keys</h3>
-              <dl>
-                <dt><kbd>Enter</kbd></dt><dd>send the prompt</dd>
-                <dt><kbd>Shift</kbd>+<kbd>Tab</kbd></dt><dd>cycle <b>agent</b> → <b>plan</b> → <b>ask</b> (read-only, shell needs approval)</dd>
-                <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd>cancel a running turn, or rewind the last exchange</dd>
-                <dt><kbd>@</kbd></dt><dd>mention a file</dd>
-                <dt><kbd>!</kbd>cmd</dt><dd>run a shell command yourself</dd>
-                <dt><kbd>Ctrl</kbd>+<kbd>C</kbd></dt><dd>quit</dd>
-              </dl>
-            </div>
-            <div class="cheat" data-reveal>
-              <h3>Slash commands</h3>
-              <dl>
-                <dt><code>/model</code></dt><dd>switch model: <code>/model &lt;id&gt; [none|low|medium|high]</code></dd>
-                <dt><code>/setup</code></dt><dd>configure a provider</dd>
-                <dt><code>/plan</code></dt><dd>toggle plan mode</dd>
-                <dt><code>/agents</code></dt><dd>list, open or stop subagents</dd>
-                <dt><code>/compact</code></dt><dd>summarize history to free context</dd>
-                <dt><code>/memory</code></dt><dd>list, show or remove memories</dd>
-                <dt><code>/clear</code></dt><dd>start a new session</dd>
-                <dt><code>/exit</code></dt><dd>quit</dd>
-              </dl>
-            </div>
-          </div>
+        <section id="models">
+          <h2>Bring your own model</h2>
+          <p class="lede">Connect DeepSeek, xAI, Moonshot, Zhipu or an OpenAI-compatible endpoint. Switch models mid-session with <code>/model</code>.</p>
+          <p>Extend Oven with MCP servers, <code>SKILL.md</code> skills and project rules in <code>AGENTS.md</code> or <code>CLAUDE.md</code>.</p>
+          <a href="/docs#model">Explore models and reasoning settings →</a>
         </section>
 
         <section id="setup">
-          <h2 data-reveal>Ready in three steps</h2>
+          <h2>Ready in three steps</h2>
           <ol class="steps">
-            <li class="step" data-reveal>
-              <h3>Install</h3>
-              <p>Run the one-liner above, then restart your terminal.</p>
+            <li class="step">
+              <h3>Install Oven</h3>
+              <pre><code>oven --help</code></pre>
+              <p>Run the <a href="#install" data-link>install command</a>, restart your terminal and check that Oven is on your path.</p>
             </li>
-            <li class="step" data-reveal>
-              <h3>Add a model</h3>
+            <li class="step">
+              <h3>Connect a model</h3>
               <pre><code>oven model add</code></pre>
-              <p>Or just set env vars for one run: <code>OVEN_MODEL</code>, <code>OVEN_API_KEY</code>, <code>OVEN_BASE_URL</code>.</p>
+              <p>Choose a provider and enter your API key when prompted. Your provider may charge for usage.</p>
             </li>
-            <li class="step" data-reveal>
+            <li class="step">
               <h3>Start cooking</h3>
-              <pre><code>cd your-project &amp;&amp; oven</code></pre>
-              <p>Config lives in <code>.oven.toml</code> or <code>~/.oven/config.toml</code>. <code>oven --help</code> lists every flag.</p>
+              <pre><code>oven</code></pre>
+              <p>Open your project folder in a terminal and launch Oven. Try asking “Where does this project start?”</p>
             </li>
           </ol>
+          <p class="hint">Oven is experimental and can change files and run shell commands. Try it in a test project first. <a href="/docs#tui">TUI quick reference →</a></p>
         </section>
       </section>
 
       <section class="view" data-view="downloads" hidden>
         <h1 class="page-title">Downloads</h1>
         <p class="lede" data-reveal>
-          The one-liner is the recommended install. Grab a release asset directly if you prefer —
+          The installer checks the release digest against GitHub. Grab a release asset directly if you prefer —
           <a href="#install" data-link>back to the install command</a>.
         </p>
         <div class="release" id="release" aria-live="polite"></div>
@@ -233,6 +224,8 @@ oven --amnesia -Q "explain src/main.rs"</code></pre>
 
     <button class="to-top" type="button" aria-label="Back to top">↑</button>
 
+    <script src="./nav.js" defer></script>
     <script src="./app.js" defer></script>
+    <script src="./demo.js" defer></script>
   </body>
 </html>

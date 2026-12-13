@@ -17,10 +17,17 @@ kept in sync here.
 
 ## Site
 
-`[assets]` in `wrangler.toml` publishes `public/` as Workers static assets:
-hand-written `index.html`, `app.css`, `app.js`, `icon.svg` and `og.png`, no build
-step and no npm dependencies — the site is still deployed by `npx wrangler@latest
-deploy`.
+`[assets]` in `wrangler.toml` publishes `public/` as Workers static assets.
+The site uses plain HTML, CSS and JavaScript. It needs no build step or npm
+dependencies. Deploy with `npx wrangler@latest deploy`.
+
+The landing page reads `/latest` for the version label and selects the
+installer for the visitor’s platform. `demo.js` plays five illustrative
+transcripts locally. It makes no model calls and runs no commands. The Edit
+example in `index.html` also serves as the static fallback. Reduced-motion
+visitors see complete examples immediately. Both pages use `nav.js` for the
+compact menu. The previous homepage links `/#run` and `/#tui` redirect to the
+usage and keyboard references in Docs.
 
 `docs.html` (with `docs.css` and `docs.js`) is a separate page: an interactive
 walk through one turn — the agent loop, the model and its reasoning effort,

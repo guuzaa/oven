@@ -134,6 +134,7 @@ function formatDate(iso) {
 // The snippets ship with this repo's hostname baked in, so a copy-paste from a
 // local `wrangler dev` or a renamed zone still shows the host being browsed.
 function applyMirror() {
+  if (location.protocol === FILE_PROTOCOL) return;
   for (const node of document.querySelectorAll(MIRROR_SELECTOR)) {
     node.textContent = location.origin;
   }
@@ -146,14 +147,24 @@ function initTabs() {
       for (const tab of tabs) {
         const selected = tab === active;
         tab.setAttribute("aria-selected", String(selected));
+        tab.tabIndex = selected ? 0 : -1;
         const panel = document.getElementById(tab.getAttribute("aria-controls"));
         if (panel) {
           panel.hidden = !selected;
         }
       }
     };
-    for (const tab of tabs) {
+    select(document.getElementById(detectOs() === "windows" ? "tab-windows" : "tab-unix"));
+    for (const [index, tab] of tabs.entries()) {
       tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (event) => {
+        const next = { ArrowLeft: index - 1, ArrowRight: (index + 1) % tabs.length,
+          Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        select(tabs.at(next));
+        tabs.at(next).focus();
+      });
     }
   }
 }
@@ -300,7 +311,11 @@ function showView(view, hash) {
   }
   document.title = ROUTE_TITLES[view] ?? SITE_TITLE;
 
-  const anchor = hash ? document.querySelector(hash) : null;
+  if (view === HOME_VIEW && ["#run", "#tui"].includes(hash) && location.protocol !== FILE_PROTOCOL) {
+    location.replace("/docs" + hash);
+    return;
+  }
+  const anchor = hash ? document.getElementById(hash.slice(1)) : null;
   if (anchor) {
     anchor.scrollIntoView({ behavior: SCROLL_BEHAVIOR(), block: "start" });
   } else {
@@ -401,6 +416,21 @@ function platformCard(tag, { name, icon }, assets, current) {
   return card;
 }
 
+let releaseRequest;
+
+function latestRelease() {
+  releaseRequest ??= fetch(RELEASE_PATH, { headers: { accept: "application/json" } })
+    .then((response) => {
+      if (!response.ok) throw new Error("Release unavailable");
+      return response.json();
+    })
+    .catch((error) => {
+      releaseRequest = undefined;
+      throw error;
+    });
+  return releaseRequest;
+}
+
 async function renderRelease() {
   const host = document.getElementById("release");
   if (!host) {
@@ -410,11 +440,7 @@ async function renderRelease() {
 
   let release;
   try {
-    const response = await fetch(RELEASE_PATH, { headers: { accept: "application/json" } });
-    if (!response.ok) {
-      throw new Error(`release request failed with ${response.status}`);
-    }
-    release = await response.json();
+    release = await latestRelease();
   } catch {
     host.replaceChildren(el("p", "release-empty", "Could not load the release list."));
     appendReleasesLink(host);
@@ -602,3 +628,10 @@ initReveal();
 initRipple();
 initScrollChrome();
 renderRoute();
+
+
+if (location.protocol !== FILE_PROTOCOL) {
+  latestRelease().then(({tag_name}) => {
+    if (tag_name) document.getElementById("version").textContent = tag_name;
+  }).catch(() => {}); // The static experimental label works offline.
+}

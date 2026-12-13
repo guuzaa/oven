@@ -24,13 +24,14 @@
       <a class="brand" href="/" aria-label="oven home">
         <img class="brand-mark" src="./icon.svg" alt="" width="32" height="32" /><span class="brand-name">Oven</span>
       </a>
-      <nav class="nav" aria-label="Main">
+      <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="navigation">Menu <span aria-hidden="true">☰</span></button>
+      <nav class="nav" id="navigation" aria-label="Main">
         <a href="/#features">Features</a>
-        <a href="/#run">Usage</a>
-        <a href="/#tui">TUI</a>
+        <a href="/#how">How it works</a>
+        <a href="/docs" aria-current="page">Docs</a>
         <a href="/releases" data-nav="releases">Releases</a>
         <a href="/downloads" data-nav="downloads">Downloads</a>
-        <a class="nav-gh" href="https://github.com/guuzaa/oven" rel="noopener">GitHub</a>
+        <a class="nav-gh" href="https://github.com/guuzaa/oven" rel="noopener">GitHub ↗</a>
       </nav>
     </header>
 
@@ -53,6 +54,9 @@
             <a href="#subagents">Subagents</a>
             <a href="#memory">Memory</a>
             <a href="#ending">Ending a turn</a>
+            <a href="#run">Usage</a>
+            <a href="#tui">TUI keys</a>
+            <a href="#inspect">Run traces</a>
           </nav>
         </div>
 
@@ -330,6 +334,72 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
         </ol>
       </section>
 
+        <section id="run">
+          <h2 data-reveal>Two ways to run it</h2>
+          <div class="modes">
+            <article class="mode" data-reveal>
+              <p class="mode-tag">interactive</p>
+              <h3>Chat in the TUI</h3>
+              <pre><code>oven
+oven -c              # latest session here
+oven -s my-session   # named session
+oven -C ~/project    # other workspace</code></pre>
+              <p>Needs a real terminal. Sessions are saved as JSONL under <code>~/.oven/sessions/</code>.</p>
+            </article>
+            <article class="mode" data-reveal>
+              <p class="mode-tag mode-tag-alt">headless</p>
+              <h3>One-shot with <code>-Q</code></h3>
+              <pre><code>oven -Q "what does this project do?"
+oven -Q "summarize HEAD" &gt; notes.md
+oven --amnesia -Q "explain src/main.rs"</code></pre>
+              <p>
+                No TUI: prints the answer to stdout and exits, which makes it scriptable. Without <code>-Q</code>,
+                <code>oven</code> in a pipe prints its usage and exits with code 2.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <section id="tui">
+          <h2 data-reveal>Inside the TUI</h2>
+          <div class="cheats">
+            <div class="cheat" data-reveal>
+              <h3>Keys</h3>
+              <dl>
+                <dt><kbd>Enter</kbd></dt><dd>send the prompt</dd>
+                <dt><kbd>Shift</kbd>+<kbd>Tab</kbd></dt><dd>cycle <b>agent</b> → <b>plan</b> → <b>ask</b> (read-only, shell needs approval)</dd>
+                <dt><kbd>Esc</kbd> <kbd>Esc</kbd></dt><dd>cancel a running turn, or rewind the last exchange</dd>
+                <dt><kbd>@</kbd></dt><dd>mention a file</dd>
+                <dt><kbd>!</kbd>cmd</dt><dd>run a shell command yourself</dd>
+                <dt><kbd>Ctrl</kbd>+<kbd>C</kbd></dt><dd>quit</dd>
+              </dl>
+            </div>
+            <div class="cheat" data-reveal>
+              <h3>Slash commands</h3>
+              <dl>
+                <dt><code>/model</code></dt><dd>switch model: <code>/model &lt;id&gt; [none|low|medium|high]</code></dd>
+                <dt><code>/setup</code></dt><dd>configure a provider</dd>
+                <dt><code>/plan</code></dt><dd>toggle plan mode</dd>
+                <dt><code>/agents</code></dt><dd>list, open or stop subagents</dd>
+                <dt><code>/compact</code></dt><dd>summarize history to free context</dd>
+                <dt><code>/memory</code></dt><dd>list, show or remove memories</dd>
+                <dt><code>/trace</code></dt><dd>show live counts and the run ID</dd>
+                <dt><code>/clear</code></dt><dd>start a new session</dd>
+                <dt><code>/exit</code></dt><dd>quit</dd>
+              </dl>
+            </div>
+          </div>
+        </section>
+
+      <section id="inspect">
+        <h2>Inspect a run</h2>
+        <p>Type <code>/trace</code> for live counts. After the turn, use the CLI to inspect tool calls, retries, tokens and timing.</p>
+        <pre class="doc-code"><code>oven trace show            # most recently written run
+oven trace show --failed   # failures and their parent calls
+oven trace stats           # summaries of retained runs</code></pre>
+        <p>Default traces in <code>.oven/trace/</code> omit free text. Start Oven with <code>--trace full</code> to keep event bodies that may contain sensitive information, or <code>--trace quiet</code> to skip writing a trace. Session history and memory are separate.</p>
+      </section>
+
       <section id="more">
         <h2 data-reveal>Read the design notes</h2>
         <ul class="features">
@@ -385,6 +455,7 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
 
     <button class="to-top" type="button" aria-label="Back to top">↑</button>
 
+    <script src="./nav.js" defer></script>
     <script src="./docs.js" defer></script>
   </body>
 </html>
