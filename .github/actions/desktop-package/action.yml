@@ -11,9 +11,7 @@ runs:
     - name: Build Windows installer
       if: runner.os == 'Windows'
       shell: pwsh
-      run: |
-        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$env:CARGO_TARGET_DIR\release" crates/oven-desktop/package/windows.iss
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      run: ./crates/oven-desktop/package/windows.ps1
 
     - name: Verify extracted app and native window
       if: runner.os == 'macOS'

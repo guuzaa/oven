@@ -246,12 +246,15 @@ Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
 
 ```powershell
 cargo build --release --locked -p oven-desktop
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" crates/oven-desktop/package/windows.iss
+./crates/oven-desktop/package/windows.ps1
 ```
 
-When setting `CARGO_TARGET_DIR`, pass the absolute release directory as
-`/DBuildDir=...` to ISCC. For signed packaging sign the executable first,
-then define `Signed` and supply the Inno Setup sign tool named `oven`.
+The script uses `CARGO_TARGET_DIR` or the workspace target directory.
+For distribution, put the Windows SDK's `signtool.exe` on PATH, set
+`OVEN_WINDOWS_THUMBPRINT` to the certificate thumbprint in the current
+user's certificate store and pass `-Distribution`. It signs the executable,
+installer and uninstaller and checks the executable and installer signatures,
+timestamps and expected signer. Keep the private key in the signing environment.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
