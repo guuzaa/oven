@@ -69,9 +69,9 @@ pub(super) fn call_duration(started: Instant) -> u64 {
 /// Keeps the head and the tail of an oversized output, dropping only the
 /// middle: the opening lines carry context, the closing lines carry the
 /// result (exit status, summary, last diff hunk).
-pub(super) fn truncate(s: &str, max: usize) -> String {
+pub(super) fn truncate(s: String, max: usize) -> String {
     if s.len() <= max {
-        return s.to_string();
+        return s;
     }
     let head = s.floor_char_boundary(max / 2);
     let tail_start = s.floor_char_boundary(s.len() - (max - max / 2));
@@ -88,7 +88,7 @@ mod truncate_tests {
 
     #[test]
     fn short_output_is_returned_unchanged() {
-        assert_eq!(truncate("hello", MAX_TOOL_OUTPUT_BYTES), "hello");
+        assert_eq!(truncate("hello".into(), MAX_TOOL_OUTPUT_BYTES), "hello");
     }
 
     #[test]
@@ -98,7 +98,7 @@ mod truncate_tests {
             HEAD.repeat(MAX_TOOL_OUTPUT_BYTES),
             TAIL.repeat(MAX_TOOL_OUTPUT_BYTES)
         );
-        let out = truncate(&body, MAX_TOOL_OUTPUT_BYTES);
+        let out = truncate(body, MAX_TOOL_OUTPUT_BYTES);
         assert!(
             out.len() <= MAX_TOOL_OUTPUT_BYTES + MARKER.len(),
             "cap must bound the stored output: {}",
@@ -112,7 +112,7 @@ mod truncate_tests {
     #[test]
     fn truncation_never_splits_a_character() {
         let body = "é".repeat(4 * MAX_TOOL_OUTPUT_BYTES);
-        let out = truncate(&body, MAX_TOOL_OUTPUT_BYTES - 1);
+        let out = truncate(body, MAX_TOOL_OUTPUT_BYTES - 1);
         assert!(out.contains(MARKER));
         assert!(out.len() <= MAX_TOOL_OUTPUT_BYTES - 1 + MARKER.len());
         assert!(out.starts_with('é'), "must start on a char boundary");

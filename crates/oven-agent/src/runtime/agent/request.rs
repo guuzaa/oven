@@ -44,9 +44,10 @@ impl Agent {
     /// first system message in the history when there is none, with the mode
     /// overlay on top. The checklist stays off this prefix.
     fn system_prompt(&self, mode: AgentMode) -> Option<String> {
-        let history_system = self.history.system_message();
-        let base = self.system.as_deref().or(history_system.as_deref());
-        prompt_template::compose_system(base, mode)
+        if let Some(system) = &self.system {
+            return prompt_template::compose_system(Some(system), mode);
+        }
+        prompt_template::compose_system(self.history.system_message().as_deref(), mode)
     }
 
     /// Plan mode asks for a todo update after several tool rounds skipped the
@@ -212,47 +213,65 @@ fn strip_tool_call_text(response: &mut Response) {
 #[derive(Default)]
 struct ToolCallGate {
     held: String,
-    /// The held text begins with [`TOOL_CALL_OPEN`].
-    envelope: bool,
+    state: MarkupState,
+}
+
+#[derive(Default)]
+enum MarkupState {
+    #[default]
+    LeadingSpace,
+    Opening(usize),
+    Body,
+    Closed,
 }
 
 impl ToolCallGate {
-    /// Returns the text to draw, `None` while the head is still undecided or
-    /// the block is an envelope.
     fn push(&mut self, text: &str) -> Option<String> {
-        if self.envelope {
-            self.held.push_str(text);
-            return self.settle();
-        }
-        if self.held.is_empty() {
-            let trimmed = text.trim_start();
-            if !TOOL_CALL_OPEN.starts_with(trimmed) && !trimmed.starts_with(TOOL_CALL_OPEN) {
-                return Some(text.to_string());
+        let previous = self.held.len();
+        if matches!(self.state, MarkupState::LeadingSpace) {
+            let head = text.trim_start();
+            if head.is_empty() {
+                self.held.push_str(text);
+                return None;
             }
+            if previous == 0 && !head.starts_with('<') {
+                return Some(text.to_owned());
+            }
+            self.state = MarkupState::Opening(previous + text.len() - head.len());
         }
         self.held.push_str(text);
-        let trimmed = self.held.trim_start();
-        if TOOL_CALL_OPEN.starts_with(trimmed) {
-            return None;
+        if let MarkupState::Opening(start) = self.state {
+            let head = &self.held[start..];
+            if !head.starts_with(TOOL_CALL_OPEN) {
+                return if TOOL_CALL_OPEN.starts_with(head) {
+                    None
+                } else {
+                    self.flush()
+                };
+            }
+            self.state = MarkupState::Body;
         }
-        if trimmed.starts_with(TOOL_CALL_OPEN) {
-            self.envelope = true;
-            return self.settle();
-        }
-        self.flush()
-    }
 
-    /// Decides a held envelope: text after its close tag makes the block prose,
-    /// which has to be drawn.
-    fn settle(&mut self) -> Option<String> {
-        let after_close = self
-            .held
-            .find(TOOL_CALL_CLOSE)
-            .map(|end| &self.held[end + TOOL_CALL_CLOSE.len()..]);
-        if after_close.is_some_and(|rest| !rest.trim().is_empty()) {
-            return self.flush();
+        // Only a new '>' can complete the tag. Include enough old bytes
+        // for a closing tag split across any number of fragments.
+        let rest = if matches!(self.state, MarkupState::Closed) {
+            text
+        } else {
+            if !text.contains('>') {
+                return None;
+            }
+            let start = self
+                .held
+                .floor_char_boundary(previous.saturating_sub(TOOL_CALL_CLOSE.len() - 1));
+            let (_, rest) = self.held[start..].split_once(TOOL_CALL_CLOSE)?;
+            self.state = MarkupState::Closed;
+            rest
+        };
+        if rest.trim_start().is_empty() {
+            None
+        } else {
+            self.flush()
         }
-        None
     }
 
     fn finish(self) -> Option<String> {
@@ -260,7 +279,7 @@ impl ToolCallGate {
     }
 
     fn flush(&mut self) -> Option<String> {
-        self.envelope = false;
+        self.state = MarkupState::LeadingSpace;
         (!self.held.is_empty()).then(|| std::mem::take(&mut self.held))
     }
 }
@@ -411,5 +430,46 @@ mod tests {
             ENVELOPE.trim_end_matches("</tool_call>")
         ));
         assert!(!is_tool_call_envelope("see <tool_call> for an example"));
+    }
+
+    #[test]
+    fn markup_handles_every_split_and_unicode_whitespace() {
+        let envelope = "　 <tool_call>写入🦀>文本</tool_call>　";
+        for split in envelope.char_indices().map(|(i, _)| i) {
+            let (head, tail) = envelope.split_at(split);
+            let mut gate = ToolCallGate::default();
+            assert_eq!(gate.push(head), None);
+            assert_eq!(gate.push(tail), None);
+            assert_eq!(gate.finish(), None);
+        }
+        let mut gate = ToolCallGate::default();
+        for c in envelope.chars() {
+            assert_eq!(gate.push(&c.to_string()), None);
+        }
+        assert_eq!(gate.push("正文"), Some(format!("{envelope}正文")));
+        assert_eq!(gate.push(ENVELOPE), None);
+        assert_eq!(gate.finish(), None);
+    }
+
+    #[test]
+    #[ignore = "manual timing of fragmented markup"]
+    fn bench_agent_stream_gate() {
+        for size in [4096, 65536, 262144] {
+            let content = "abcdefgh".repeat(size / 8);
+            let mut samples = Vec::new();
+            for _ in 0..7 {
+                let start = std::time::Instant::now();
+                let mut gate = ToolCallGate::default();
+                assert_eq!(gate.push("<tool_call>"), None);
+                for chunk in content.as_bytes().chunks(8) {
+                    assert_eq!(gate.push(std::str::from_utf8(chunk).unwrap()), None);
+                }
+                assert_eq!(gate.push("</tool_call>"), None);
+                assert_eq!(gate.finish(), None);
+                samples.push(start.elapsed());
+            }
+            samples.sort();
+            eprintln!("{size} bytes in 8-byte fragments: {:?}", samples[3]);
+        }
     }
 }

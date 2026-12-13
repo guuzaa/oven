@@ -27,58 +27,45 @@ impl History {
     /// its usage record, so the file stays identical to a full rewrite.
     pub fn records_from(&self, from: usize) -> Vec<Record> {
         let from = from.min(self.messages.len());
-        let mut out = Vec::with_capacity(
-            self.messages.len() - from + self.turn_usage.len() + self.thinking.len() + 1,
-        );
+        // Walk the suffix backwards so the first assistant we see in each
+        // turn owns its usage, even when the user is before the cursor.
+        let count = self.messages.len() - from;
+        let mut out = Vec::with_capacity(count + count / 2);
+        let mut turn = self.users;
+        let mut final_seen = false;
+        for i in (from..self.messages.len()).rev() {
+            let (message, timestamp) = &self.messages[i];
+            match message.role {
+                Role::User => {
+                    turn -= 1;
+                    final_seen = false;
+                }
+                Role::Assistant if !final_seen && turn > 0 => {
+                    final_seen = true;
+                    if let Some((usage, timestamp)) = self.turn_usage.get(turn - 1)
+                        && *usage != Usage::default()
+                    {
+                        out.push(Record::TokenUsage {
+                            timestamp: *timestamp,
+                            usage: *usage,
+                        });
+                    }
+                }
+                _ => {}
+            }
+            self.push_thinking_record(&mut out, i);
+            out.push(Record::Message {
+                timestamp: *timestamp,
+                message: (**message).clone(),
+            });
+        }
         if from == 0
             && let Some(meta) = &self.meta
         {
             out.push(Record::SessionMeta(meta.clone()));
         }
-        let turn_final = self.turn_final_assistants();
-        for (i, (message, timestamp)) in self.messages.iter().enumerate().skip(from) {
-            out.push(Record::Message {
-                timestamp: *timestamp,
-                message: (**message).clone(),
-            });
-            self.push_thinking_record(&mut out, i);
-            if let Some(turn) = turn_final[i]
-                && let Some((usage, timestamp)) = self.turn_usage.get(turn)
-                && *usage != Usage::default()
-            {
-                out.push(Record::TokenUsage {
-                    timestamp: *timestamp,
-                    usage: *usage,
-                });
-            }
-        }
+        out.reverse();
         out
-    }
-
-    /// The turn each message's usage record belongs to: `Some(turn)` on the
-    /// last assistant message of turn `turn`, `None` on every other message.
-    /// `Role::Tool` messages belong to the turn of the tool call they answer,
-    /// so only a new `Role::User` message closes a turn.
-    fn turn_final_assistants(&self) -> Vec<Option<usize>> {
-        let mut final_of = vec![None; self.messages.len()];
-        let mut turn = None;
-        let mut last_assistant = None;
-        for (i, (message, _)) in self.messages.iter().enumerate() {
-            match message.role {
-                Role::User => {
-                    if let (Some(assistant), Some(turn)) = (last_assistant.take(), turn) {
-                        final_of[assistant] = Some(turn);
-                    }
-                    turn = Some(turn.map_or(0, |turn| turn + 1));
-                }
-                Role::Assistant => last_assistant = Some(i),
-                _ => {}
-            }
-        }
-        if let (Some(assistant), Some(turn)) = (last_assistant, turn) {
-            final_of[assistant] = Some(turn);
-        }
-        final_of
     }
 
     fn push_thinking_record(&self, out: &mut Vec<Record>, i: usize) {

@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use oven_llm::{Message, Response, StopReason, Usage};
+use oven_llm::{ContentBlock, Message, Response, StopReason, Usage};
 
 use super::Agent;
 use super::notify::{MAX_TOOL_OUTPUT_BYTES, call_duration, truncate};
@@ -45,7 +45,11 @@ fn reply_problem(response: &Response) -> Option<AgentError> {
     if response.stop_reason == Some(StopReason::MaxTokens) {
         return Some(AgentError::from(REPLY_CUT_OFF));
     }
-    if !response.has_tool_calls() && response.text().trim().is_empty() {
+    if !response.has_tool_calls()
+        && !response.content.iter().any(
+            |block| matches!(block, ContentBlock::Text { text } if !text.trim_start().is_empty()),
+        )
+    {
         return Some(AgentError::from(REPLY_EMPTY));
     }
     None
@@ -84,23 +88,23 @@ impl Agent {
         }
         self.acknowledge_request_notes();
 
-        self.history
-            .push(Message::assistant(response.content.clone()));
+        let text = response.text();
+        let usage = response.usage;
+        let planned = self.plan_calls(&response);
+        self.history.push(Message::assistant(response.content));
         if let Some((started_at, duration_ms)) = thinking {
             self.history.record_thinking(started_at, duration_ms);
         }
-        if let Some(usage) = &response.usage {
+        if let Some(usage) = &usage {
             self.history.record_usage(usage);
             sink.emit(AgentEvent::Usage { usage: *usage });
         }
 
-        let text = response.text();
-        let usage = response.usage;
         // A reply with no tool call ends the turn, and the inbox is left
         // unread: a notice that arrived during this step is what starts the
         // next turn on its own, so the driver answers it rather than
         // dropping it.
-        if !response.has_tool_calls() {
+        if planned.is_empty() {
             return Ok(Step {
                 text,
                 calls: Vec::new(),
@@ -109,7 +113,6 @@ impl Agent {
             });
         }
 
-        let planned = self.plan_calls(&response);
         let gates = gate_calls(&planned, ctx).await?;
         let records = run_calls(&planned, gates, ctx, sink).await;
         let (calls, wrote_todo) = self.commit_calls(&planned, records, sink);
@@ -435,7 +438,7 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
         if let Some(error) = call.argument_error.clone() {
             tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool arguments were not valid JSON");
             gates.push(Gate::Refused(ToolResult::Failed {
-                output: Some(truncate(&format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
+                output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
                 error,
             }));
             continue;
@@ -522,7 +525,7 @@ async fn run_calls(
                 }));
             }
             Gate::Run(tool) => {
-                let input = call.input.clone();
+                let input = &call.input;
                 let mut cx = ctx.clone();
                 cx.call_id = Some(call.call_id);
                 let exclusive = call.exclusive;
@@ -530,10 +533,10 @@ async fn run_calls(
                 running.push(async move {
                     let outcome = if exclusive {
                         let _guard = lock.write().await;
-                        run_tool(&tool, &input, &cx).await
+                        run_tool(&tool, input, &cx).await
                     } else {
                         let _guard = lock.read().await;
-                        run_tool(&tool, &input, &cx).await
+                        run_tool(&tool, input, &cx).await
                     };
                     (index, outcome)
                 });
@@ -546,14 +549,14 @@ async fn run_calls(
         let (result, detail) = match outcome {
             Ok(ToolOutcome { output, detail }) => (
                 ToolResult::Success {
-                    output: truncate(&output, MAX_TOOL_OUTPUT_BYTES),
+                    output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
                 },
                 detail,
             ),
             Err(error) => (
                 ToolResult::Failed {
                     error: error.to_string(),
-                    output: Some(truncate(&format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
+                    output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
                 },
                 None,
             ),

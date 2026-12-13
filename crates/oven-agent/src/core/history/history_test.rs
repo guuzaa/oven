@@ -704,3 +704,69 @@ fn drop_uncommitted_removes_the_open_step_and_restores_usage() {
     let inputs = usage_inputs(&history);
     assert_eq!(inputs, vec![10]);
 }
+
+#[test]
+#[ignore = "manual timing of incremental session projection"]
+fn bench_agent_records_tail() {
+    for turns in [100, 1_000, 10_000] {
+        let mut h = History::new();
+        for _ in 0..turns {
+            h.push(Message::user_text("question"));
+            h.push(Message::assistant_text("answer"));
+            h.record_usage(&usage(100));
+        }
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(h.records_from(h.len() - 2));
+            }
+            samples.push(start.elapsed() / 100);
+        }
+        samples.sort();
+        eprintln!("{turns} turns, final pair: {:?}", samples[3]);
+    }
+}
+
+#[test]
+fn restored_suffix_matches_full_records_at_every_message() {
+    let mut h = History::new();
+    h.ensure_session_meta("/ws".into());
+    h.insert_system(Message::system("system"));
+    h.push(Message::user_text("first"));
+    h.push(assistant_tools("c", "read", serde_json::json!({})));
+    h.record_thinking(12, 500);
+    h.push(Message::tool_result("c", "data", false));
+    h.push(Message::assistant_text("answer"));
+    h.record_thinking(22, 350);
+    h.record_usage(&usage(7));
+    h.push(Message::user_text("next"));
+    h.push(Message::assistant_text("done"));
+    h.record_usage(&usage(9));
+    let records = h.records();
+    let mut restored = History::new();
+    restored.set_messages_with_records(h.records());
+    for (from, offset) in [0, 2, 3, 5, 6, 9, 10, 12].into_iter().enumerate() {
+        assert_records_equal(&restored.records_from(from), &records[offset..]);
+    }
+}
+
+#[test]
+fn rewind_discards_usage_for_every_removed_notice() {
+    let mut h = History::new();
+    h.push(Message::user_text("keep"));
+    h.push(Message::assistant_text("ok"));
+    h.record_usage(&usage(10));
+    h.push(Message::user_text("remove"));
+    for n in [20, 30] {
+        h.push(crate::core::subagent::notice_message("finished"));
+        h.push(Message::assistant_text("ok"));
+        h.record_usage(&usage(n));
+    }
+    h.rewind_last_turn().unwrap();
+    assert_eq!(h.last_turn_usage(), usage(10));
+    h.push(Message::user_text("replacement"));
+    h.push(Message::assistant_text("ok"));
+    h.record_usage(&usage(40));
+    assert_eq!(usage_inputs(&h), [10, 40]);
+}

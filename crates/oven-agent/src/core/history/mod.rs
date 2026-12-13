@@ -29,6 +29,9 @@ type Timestamp = u64;
 #[derive(Debug)]
 pub struct History {
     messages: Vec<(Arc<Message>, Timestamp)>,
+    // Legacy records can have usage before the first user message.
+    // Count actual user roles independently for suffix projection.
+    users: usize,
     turn_usage: Vec<(Usage, Timestamp)>,
     /// Per-message thinking span `(duration_ms, started_at)`, aligned with
     /// `messages`. `None` when that message had no timed thinking.
@@ -52,6 +55,7 @@ impl History {
     pub fn new() -> Self {
         Self {
             messages: Vec::new(),
+            users: 0,
             turn_usage: Vec::new(),
             thinking: Vec::new(),
             revision: 0,
@@ -87,29 +91,39 @@ impl History {
         }
         let usage = self.committed.usage;
         let usage_at = self.committed.usage_at;
-        self.messages.truncate(len);
-        self.thinking.truncate(len);
-        let users = self
-            .messages
-            .iter()
-            .filter(|(message, _)| message.role == Role::User)
-            .count();
-        let dropped_user = self.turn_usage.len() > users;
-        self.turn_usage.truncate(users);
+        let old_slots = self.turn_usage.len();
+        self.truncate(len);
+        let dropped_user = self.turn_usage.len() < old_slots;
         if !dropped_user && let Some(slot) = self.turn_usage.last_mut() {
             *slot = (usage, usage_at);
         }
     }
 
+    fn truncate(&mut self, len: usize) {
+        self.users -= self.messages[len..]
+            .iter()
+            .filter(|(m, _)| m.role == Role::User)
+            .count();
+        self.messages.truncate(len);
+        self.thinking.truncate(len);
+        self.turn_usage.truncate(self.users);
+    }
+
     pub fn push(&mut self, m: Message) {
+        self.push_at(m, now_ms());
+    }
+
+    fn push_at(&mut self, m: Message, timestamp: Timestamp) {
         if m.role == Role::User {
+            self.users += 1;
             self.turn_usage.push((Usage::default(), 0));
         }
-        self.messages.push((Arc::new(m), now_ms()));
+        self.messages.push((Arc::new(m), timestamp));
         self.thinking.push(None);
     }
 
     pub fn insert_system(&mut self, m: Message) {
+        self.users += usize::from(m.role == Role::User);
         self.messages.insert(0, (Arc::new(m), now_ms()));
         self.thinking.insert(0, None);
     }
@@ -117,6 +131,7 @@ impl History {
     pub fn clear(&mut self) {
         self.revision += 1;
         self.messages.clear();
+        self.users = 0;
         self.turn_usage.clear();
         self.thinking.clear();
         self.meta = None;
@@ -149,20 +164,10 @@ impl History {
     /// If a turn carries several usage records (legacy files), the last one is
     /// used.
     pub fn set_messages_with_records(&mut self, records: Vec<Record>) {
-        self.revision += 1;
-        self.messages.clear();
-        self.turn_usage.clear();
-        self.thinking.clear();
-        self.meta = None;
+        self.clear();
         for record in records {
             match record {
-                Record::Message { timestamp, message } => {
-                    if message.role == Role::User {
-                        self.turn_usage.push((Usage::default(), 0));
-                    }
-                    self.messages.push((Arc::new(message), timestamp));
-                    self.thinking.push(None);
-                }
+                Record::Message { timestamp, message } => self.push_at(message, timestamp),
                 Record::TokenUsage { timestamp, usage } => match self.turn_usage.last_mut() {
                     Some(last) => {
                         last.0 = usage;
@@ -195,10 +200,9 @@ impl History {
             .messages
             .iter()
             .rposition(|(m, _)| m.role == Role::User && !is_notice(m))?;
-        let removed = self.messages.drain(idx..).next()?;
-        let _ = self.thinking.drain(idx..);
-        let _ = self.turn_usage.pop();
-        Some(Arc::try_unwrap(removed.0).unwrap_or_else(|arc| (*arc).clone()))
+        let removed = Arc::clone(&self.messages[idx].0);
+        self.truncate(idx);
+        Some(Arc::unwrap_or_clone(removed))
     }
 
     pub fn revision(&self) -> u64 {
