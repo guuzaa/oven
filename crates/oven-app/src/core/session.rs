@@ -37,6 +37,10 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 
 #[derive(Debug, Error)]
 pub enum SessionError {
+    #[error(
+        "session {0} is already open for writing. Close it in the other window or terminal first."
+    )]
+    Busy(String),
     #[error("session io {0}: {1}")]
     Io(PathBuf, #[source] std::io::Error),
     #[error("session parse {0} line {1}: {2}")]
@@ -99,6 +103,8 @@ pub(crate) fn record_session_span(id: &str) {
 pub struct Session {
     id: String,
     path: PathBuf,
+    // Held across JSONL replacement and shared by all runtime clones.
+    writer: Option<Arc<std::fs::File>>,
 }
 
 impl Session {
@@ -110,9 +116,32 @@ impl Session {
             .await
             .map_err(|e| SessionError::Io(dir.to_path_buf(), e))?;
         Ok(Self {
+            writer: None,
             id: id.to_string(),
             path: dir.join(format!("{id}.jsonl")),
         })
+    }
+
+    // A separate, stable inode keeps the lock valid across rewinds. Never
+    // unlink it on release, since a new owner may already hold the lock.
+    pub(crate) async fn lock_writer(mut self) -> Result<Self, SessionError> {
+        let path = self.path.with_extension("lock");
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .await
+            .map_err(|e| SessionError::Io(path.clone(), e))?
+            .into_std()
+            .await;
+        file.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => SessionError::Busy(self.id.clone()),
+            std::fs::TryLockError::Error(e) => SessionError::Io(path, e),
+        })?;
+        self.writer = Some(Arc::new(file));
+        Ok(self)
     }
 
     pub async fn resolve(dir: &Path, id: Option<&str>) -> Result<Self, SessionError> {
@@ -146,13 +175,24 @@ impl Session {
     /// comes first: the file is refused when its meta is read, before the
     /// records behind it are read at all.
     pub async fn load_records(&self) -> Result<Vec<Record>, SessionError> {
+        let mut out = Vec::new();
+        self.read_until(|record| {
+            out.push(record);
+            false
+        })
+        .await?;
+        Ok(out)
+    }
+
+    // Use the same version checks and legacy decoding for previews and resume.
+    async fn read_until(&self, mut stop: impl FnMut(Record) -> bool) -> Result<(), SessionError> {
         let file = match fs::File::open(&self.path).await {
             Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(SessionError::Io(self.path.clone(), e)),
         };
         let mut lines = BufReader::new(file).lines();
-        let mut out = Vec::new();
+        let mut first = true;
         let mut line_no = 0usize;
         // Same rule as `session_format_version`: the first record names the
         // file's format.
@@ -182,16 +222,21 @@ impl Session {
                 Some(Ok(named)) => {
                     // A later meta is read in its own format but does not
                     // change the file's.
-                    if out.is_empty() {
+                    if first {
                         version = named;
                     }
                     named
                 }
                 None => version,
             };
-            out.extend(parse_value(value, line_version).map_err(parse_error)?);
+            for record in parse_value(value, line_version).map_err(parse_error)? {
+                first = false;
+                if stop(record) {
+                    return Ok(());
+                }
+            }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Append many records (messages and token usage) in one open/flush
@@ -334,6 +379,83 @@ impl SessionStore {
     }
 }
 
+/// A project-scoped preview. The remainder of the session is only validated on resume.
+pub struct SessionSummary {
+    pub root: PathBuf,
+    pub id: String,
+    pub first_user_text: String,
+    pub modified: std::time::SystemTime,
+}
+
+/// Scan once for the requested projects without acquiring writer locks.
+/// Files without project metadata or a user message have no preview.
+pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSummary>, SessionError> {
+    let mut summaries = Vec::new();
+    if roots.is_empty() {
+        return Ok(summaries);
+    }
+    let mut entries = match fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(summaries),
+        Err(e) => return Err(SessionError::Io(dir.to_owned(), e)),
+    };
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|e| SessionError::Io(dir.to_owned(), e))?
+    {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "jsonl")
+            || !entry.file_type().await.is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if validate_id(id).is_err() {
+            continue;
+        }
+        let session = Session {
+            id: id.to_owned(),
+            path,
+            writer: None,
+        };
+        let mut root = None;
+        let mut text = None;
+        let result = session
+            .read_until(|record| match record {
+                Record::SessionMeta(meta) => {
+                    root = meta
+                        .working_dir
+                        .map(PathBuf::from)
+                        .filter(|path| roots.contains(path));
+                    root.is_none()
+                }
+                Record::Message { message, .. } if message.role == oven_llm::Role::User => {
+                    text = Some(message.text());
+                    true
+                }
+                _ => root.is_none(),
+            })
+            .await;
+        if let (Ok(()), Some(root), Some(first_user_text)) = (result, root, text) {
+            let modified = entry
+                .metadata()
+                .await
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            summaries.push(SessionSummary {
+                root,
+                id: session.id,
+                first_user_text,
+                modified,
+            });
+        }
+    }
+    Ok(summaries)
+}
+
 /// `cwd_latest.json`: a map of canonical workspace root to the session id most
 /// recently used there. Kept separate from the session files so a `/continue`
 /// can resolve "which session did I last use in this directory?" with a single
@@ -342,7 +464,8 @@ fn recent_path(dir: &Path) -> PathBuf {
     dir.join("cwd_latest.json")
 }
 
-async fn load_recent(dir: &Path) -> Result<BTreeMap<String, String>, SessionError> {
+/// Most recent session ID for each canonical project root.
+pub async fn load_recent(dir: &Path) -> Result<BTreeMap<String, String>, SessionError> {
     let path = recent_path(dir);
     match fs::read_to_string(&path).await {
         Ok(text) => serde_json::from_str(&text).map_err(|e| SessionError::Parse(path, 1, e)),
@@ -363,8 +486,45 @@ async fn save_recent(dir: &Path, map: &BTreeMap<String, String>) -> Result<(), S
         .map_err(|e| SessionError::Io(path.clone(), e))
 }
 
+// Serialize concurrent index updates from different chats in one process.
+static RECENT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Delete a saved conversation only after obtaining the same writer lock as resume.
+/// The lock file itself must survive so all writers continue using the same inode.
+pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
+    let candidate = Session::open(dir, id).await?;
+    // The previous writer may still be releasing its lock immediately after shutdown.
+    let mut writer = candidate.clone().lock_writer().await;
+    for delay in [10, 30, 60] {
+        if !matches!(writer, Err(SessionError::Busy(_))) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        writer = candidate.clone().lock_writer().await;
+    }
+    let session = writer?;
+    let _guard = RECENT_WRITE.lock().await;
+    let mut recent = load_recent(dir).await?;
+    let removed: BTreeMap<_, _> = recent.extract_if(.., |_, value| value == id).collect();
+    if !removed.is_empty() {
+        save_recent(dir, &recent).await?;
+    }
+    match fs::remove_file(session.path()).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => {
+            if !removed.is_empty() {
+                recent.extend(removed);
+                save_recent(dir, &recent).await?;
+            }
+            Err(SessionError::Io(session.path, e))
+        }
+    }
+}
+
 /// Remember that `session_id` is the most recent session used in `root`.
 pub async fn record_recent(dir: &Path, root: &Path, session_id: &str) -> Result<(), SessionError> {
+    let _guard = RECENT_WRITE.lock().await;
     let mut map = load_recent(dir).await?;
     map.insert(canonical_root(root), session_id.to_string());
     save_recent(dir, &map).await
@@ -568,6 +728,73 @@ mod tests {
     use oven_llm::{ContentBlock, Message};
     use oven_proto::{SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
 
+    #[tokio::test]
+    async fn delete_requires_writer_and_only_removes_matching_session() {
+        let tmp = tmp();
+        let dir = tmp.path();
+        let first = Session::open(dir, "first")
+            .await
+            .unwrap()
+            .lock_writer()
+            .await
+            .unwrap();
+        let second = Session::open(dir, "second").await.unwrap();
+        fs::write(first.path(), b"one").await.unwrap();
+        fs::write(second.path(), b"two").await.unwrap();
+        let root = dir.join("root");
+        let other = dir.join("other");
+        record_recent(dir, &root, "first").await.unwrap();
+        record_recent(dir, &other, "second").await.unwrap();
+        assert!(matches!(
+            delete(dir, "first").await,
+            Err(SessionError::Busy(_))
+        ));
+        assert_eq!(
+            recent_session_id(dir, &root).await.unwrap().as_deref(),
+            Some("first")
+        );
+        assert!(first.path().is_file());
+        drop(first);
+        delete(dir, "first").await.unwrap();
+        assert!(!dir.join("first.jsonl").exists());
+        assert_eq!(recent_session_id(dir, &root).await.unwrap(), None);
+        assert_eq!(
+            recent_session_id(dir, &other).await.unwrap().as_deref(),
+            Some("second")
+        );
+        assert_eq!(fs::read(second.path()).await.unwrap(), b"two");
+        delete(dir, "first").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_delete_keeps_recent_session() {
+        let tmp = tmp();
+        let dir = tmp.path();
+        fs::create_dir(dir.join("blocked.jsonl")).await.unwrap();
+        record_recent(dir, dir, "blocked").await.unwrap();
+        assert!(delete(dir, "blocked").await.is_err());
+        assert_eq!(
+            recent_session_id(dir, dir).await.unwrap().as_deref(),
+            Some("blocked")
+        );
+    }
+
+    #[tokio::test]
+    async fn only_one_session_writer_until_last_clone_drops() {
+        let dir = tmp();
+        let session = Session::open(dir.path(), "shared").await.unwrap();
+        let writer = session.clone().lock_writer().await.unwrap();
+        let other = writer.clone();
+        drop(writer);
+        assert!(matches!(
+            session.clone().lock_writer().await,
+            Err(SessionError::Busy(_))
+        ));
+        assert!(session.load_records().await.unwrap().is_empty());
+        drop(other);
+        session.lock_writer().await.unwrap();
+    }
+
     fn tmp() -> tempdir::TempDir {
         tempdir::TempDir::new("oven-session").unwrap()
     }
@@ -737,6 +964,38 @@ mod tests {
         assert!(Session::open(tmp.path(), "../escape").await.is_err());
         assert!(Session::open(tmp.path(), "a/b").await.is_err());
         assert!(Session::open(tmp.path(), "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn summaries_decode_legacy_messages_and_stop_after_first_user() {
+        let tmp = tmp();
+        let session = Session::open(tmp.path(), "preview").await.unwrap();
+        let meta = Record::SessionMeta(SessionMeta {
+            root: "/ws".into(),
+            created_at: 1,
+            format_version: SESSION_FORMAT_WITHOUT_VERSION,
+            working_dir: Some("/ws".into()),
+        });
+        let user = Message::user_text("你好");
+        let data = format!(
+            "{}\n{}\ninvalid tail\n",
+            serde_json::to_string(&meta).unwrap(),
+            serde_json::to_string(&user).unwrap()
+        );
+        fs::write(session.path(), data).await.unwrap();
+        let summaries_here = summaries(tmp.path(), &[PathBuf::from("/ws")])
+            .await
+            .unwrap();
+        assert_eq!(summaries_here.len(), 1);
+        assert_eq!(summaries_here[0].first_user_text, "你好");
+        assert_eq!(summaries_here[0].id, "preview");
+        assert!(
+            summaries(tmp.path(), &[PathBuf::from("/other")])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(session.load_records().await.is_err());
     }
 
     #[tokio::test]

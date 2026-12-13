@@ -727,7 +727,7 @@ mod tests {
             .run(&json!({"name": "nope"}), &test_context())
             .await
             .unwrap_err();
-        assert_eq!(err.message, format!("task_output: unknown subagent 'nope'"));
+        assert_eq!(err.message, "task_output: unknown subagent 'nope'");
     }
 
     #[test]

@@ -1,0 +1,218 @@
+# Oven desktop preview
+
+[oven-desktop](../crates/oven-desktop/) is a GPUI client for
+Apple Silicon macOS and Windows x64. It shares the agent, provider settings,
+session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
+`Cargo.lock`. Use `cargo test --workspace --locked` for all eight crates.
+The default members keep GPUI out of CLI builds on other targets.
+
+## Run locally
+
+```sh
+cargo run --locked -p oven-desktop
+```
+
+Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
+`~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
+integrations. The sidebar reports the shell, Git and ripgrep found on PATH.
+If prompted, enter a provider name and API key in **Configure provider** (配置服务商). Saving updates
+the user config on disk. The optional Base URL changes the destination for
+provider requests. If setup fails, correct the form and choose **Retry**.
+Use the model button below the draft to pick or type a
+model ID.
+
+## Desktop controls
+
+Oven follows the system appearance. It starts in Simplified Chinese for
+Chinese locales and English otherwise. Use **Settings → Language** to switch immediately. Oven stores the choice in `~/.oven/desktop-language`.
+Messages, tool output and backend diagnostics keep their original text.
+
+Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode
+menu beside the model. Use ↑/↓ and Enter to choose, or Esc to dismiss.
+Agent and Plan can edit files and run commands. Ask can read the project
+and requests confirmation for command execution.
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Open a folder | ⌘O | Ctrl+O |
+| Open settings | ⌘, | Ctrl+, |
+| Save configuration in Settings | ⌘S | Ctrl+S |
+| New chat in the current project | ⌘N | Ctrl+N |
+| Show or hide the sidebar | ⌘B | Ctrl+B |
+| Find a project or chat | ⌘F | Ctrl+F |
+| Send or open the first search result | Enter | Enter |
+| Insert a line break | Shift+Enter | Shift+Enter |
+
+The **Projects** sidebar groups open and saved chats under their folders.
+Click a folder to expand or collapse it. Several folders can stay open at
+once. Click a chat to resume it, or hover over a folder and click the new
+chat icon. Running chats and pending questions show their status beside
+the title. Other chats show the time since their last activity.
+
+Use the filter icon to search projects and conversation titles, including
+collapsed folders. Esc clears the filter and restores the expanded folders.
+The folder-plus icon opens a directory picker. The desktop remembers up
+to 12 recent projects in `~/.oven/desktop-projects.json` and also looks up
+saved CLI projects. Switching between live chats retains their drafts.
+
+Scroll up to read earlier messages and use the jump button to return to
+the latest reply. Click a tool summary for details. The copy button
+copies the original message. Code blocks show the language when supplied
+and have their own copy button. Use Page Up and Page Down in the conversation
+or file list. During a pending request these keys scroll the question.
+Hold Shift to scroll the options independently.
+
+When Oven asks a question, click a response,
+use the arrow keys and Enter, or type a free answer. Approvals require
+an explicit choice. Esc leaves composition to the input method, closes
+an open panel or menu, then cancels the active turn when in the chat.
+
+**Changes** (文件变更) groups successful file_edit and file_write calls by path. It
+shows the number of edits and added and removed lines for each file.
+Expand a file to read edits in order. The list renders up to 48 lines per
+chunk. Copy on the file header copies the full diff. Full writes show the
+supplied contents as additions. Counts include every edit to the same line.
+Changes made by shell commands and external editors are outside this view.
+Interrupted streaming text stays visible until the window closes. Only
+completed steps and the prompt are restored from the session file.
+Older sessions without working directory metadata remain available via CLI.
+
+## Settings
+
+Use **Settings** in the sidebar or chat header. Choose a language even
+before opening a project. With a project open, **Select a model** and
+**Configure provider** use the active chat.
+
+Under **User configuration**, edit the request timeout in seconds, retry
+count and step limit per turn. Save to apply these defaults to new chats.
+Project overrides in `.oven.toml` still apply. The form preserves comments
+and unrelated settings. If the same values changed on disk, use **Reload**
+to discard the form edits and read the current file.
+
+**Open config.toml** opens the shared user file with the system default
+application. **Show in folder** reveals it in the file manager. Either
+action creates the default template if the file is missing. This file can
+contain API keys.
+
+## Source layout
+
+- `src/main.rs` starts GPUI and arranges shutdown.
+- `src/runtime/` owns Tokio workers, project lookup and preference storage.
+  Each worker coalesces events into the latest snapshot for its chat.
+- `src/model/` projects events and saved history into messages, file
+  changes and requests without GPUI dependencies.
+- `src/desktop/` manages focus, navigation, per-chat state and commands.
+  Its `view/` modules render the sidebar, conversation, settings and diffs.
+- `src/ui/` provides shared input, icons and theme primitives.
+  Add both translations for each UI label in `src/i18n.rs`.
+
+## Build and test
+
+```sh
+cargo test --locked -p oven-desktop
+cargo run --release --locked -p oven-desktop -- --window-check "/path/to/test project"
+```
+
+The `runtime::tests::startup` integration test opens an isolated workspace,
+switches modes and verifies a clean shutdown with no persisted session or
+pending request. It runs as part of `cargo test` without a model request.
+
+The loopback model test starts with an empty home. It exercises a failed
+setup, a corrected provider URL, model selection, a question across two
+chats, streaming, writer exclusion, restore, cancellation and a follow-up.
+It also checks saved project metadata and parses the trace after shutdown.
+
+The window check requires a directory. It opens the project, changes mode
+and waits for the worker update. It then renders an in-memory conversation in the native window,
+checks the height of the single-line reasoning preview and expands a folded
+group containing reasoning and a tool call. This sends no model request and
+does not save the simulated chat. Use a clean directory since startup loads
+project configuration, records it in recent projects and creates a trace.
+
+On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
+The default output is `target/release/Oven.app` and
+`Oven-macOS.zip`. Open the bundle from Finder. Local builds use an ad hoc
+signature. For distribution, set `OVEN_SIGN_IDENTITY` to the Developer ID
+identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain profile.
+
+On Windows build with MSVC and the Windows SDK shader compiler on PATH.
+Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
+
+```powershell
+cargo build --release --locked -p oven-desktop
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" crates/oven-desktop/package/windows.iss
+```
+
+When setting `CARGO_TARGET_DIR`, pass the absolute release directory as
+`/DBuildDir=...` to ISCC. For signed packaging sign the executable first,
+then define `Signed` and supply the Inno Setup sign tool named `oven`.
+
+[Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
+Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
+Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
+for the Rust toolchain, Cargo cache and Windows shader compiler.
+
+[Release CI](../.github/workflows/release.yml) builds the desktop preview
+packages on version tags. It uploads each package as a workflow artifact
+before verification so failed builds can be diagnosed. Once both desktop
+packages pass verification and the CLI builds succeed, the GitHub release
+includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
+the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
+installer.
+
+The [package check](../crates/oven-desktop/package/package_check.py)
+opens a temporary project whose name includes Chinese characters and a
+space, checks that invalid TOML fails, and validates recent projects and
+traces after exit. On macOS it extracts the archive and verifies its signature.
+On hosted Windows runners it installs the package twice, checks each launch
+and runs the uninstaller. For a local macOS check after packaging, run
+`python3 crates/oven-desktop/package/package_check.py target/release`.
+
+Distribution signing, notarization,
+clean installation, upgrades, real provider calls and interactive input
+method checks remain release gates.
+
+## Desktop prerequisites
+
+Use the Rust version in [rust-toolchain.toml](../rust-toolchain.toml).
+The desktop crate pins the GPUI packages in its [manifest](../crates/oven-desktop/Cargo.toml).
+
+- [macOS](https://gpui.rs/docs/platforms/macos/) needs Xcode and Metal.
+  The client uses font-kit and runtime shaders so it can build without
+  the offline metallib compiler. Test startup on a clean machine.
+- [Windows](https://gpui.rs/docs/platforms/windows/) needs MSVC and the
+  Windows SDK with fxc.exe for release builds. Test on a Direct3D 11
+  capable machine. Start with Windows x64 and Apple Silicon in CI.
+
+## Attaching a window
+
+1. Use `AppBuilder::open_interactive()` for provider setup. Open a saved
+   conversation with `open_session`. Share one live App per session across
+   windows. Opening a persisted session acquires a nonblocking OS lock
+   on a sibling .lock file before reading history. The file remains after
+   shutdown. The OS releases the lock when the writer closes. Both clients
+   need the locking implementation for mutual exclusion.
+2. Call `subscribe_bounded()` before reading `state()` and `pending_request()`.
+   Drop any watch borrow before querying the runtime or awaiting work.
+   Reconcile questions, approvals and loop limits by turn and request ID.
+   Subscription and reads are separate operations. Refresh the pending
+   request on changes and when `respond` returns false.
+3. Each slow view can lag behind the shared 512-event ring. On `Lagged`,
+   resubscribe, discard incomplete incremental output, refresh the current
+   prompt and state, then rebuild from history when the turn settles.
+   Missed deltas cannot be replayed. Keep `subscribe()` for consumers that
+   continuously drain every event.
+4. Esc cancels the active turn. Closing one view drops its subscriptions.
+   When the final owner exits, await `App::shutdown()` before dropping Tokio.
+
+## v0.2.0 acceptance checks
+
+- Launch from Finder or Explorer, pick an explicit project root and verify
+  shell and provider discovery without the launching terminal's environment.
+- Test Chinese IME composition, paste, selection, Markdown, long diffs and
+  scrolling while streaming in the desktop composer and transcript.
+- Test long questions and options, approvals, Esc during generation, closing
+  a window mid-turn, reopening a pending prompt and resuming saved history.
+  Check that a concurrent open reports a busy session and works after exit.
+- Package and test a signed, notarized macOS app and a signed Windows
+  installer on clean hosts. Keep desktop artifacts separate from CLI archives.

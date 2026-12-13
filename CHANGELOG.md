@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.8] - Unreleased
+
+### Desktop preview
+- Expand multiple project folders in the sidebar, filter saved and live chats across projects and start a chat from any folder.
+- Code blocks show their language and copy independently. Page Up and Page Down scroll messages or a pending question. Hold Shift to page through response options.
+- The package smoke test checks native window startup, worker updates, invalid projects and trace persistence. Windows CI also exercises installation, reinstallation and removal.
+
+### Added
+- Switch recent desktop projects from the sidebar without losing drafts. Open Settings to change the language, select a model, configure providers or edit shared request and turn limits.
+- Desktop now supports English and Simplified Chinese, system appearance, recent projects, chat search and direct mode selection. Conversation views group tool details and keep pending questions with their chat.
+- Added the [Oven desktop preview](docs/desktop.md) with project selection, model setup, streaming conversations, pending requests, session history and file changes.
+- Persisted sessions now reject a concurrent writer across the CLI and desktop. Shutdown releases the session lock.
+- Frontends can use `AppBuilder::open_interactive()` to set up a provider without creating a session. `App::subscribe_bounded()` limits buffered events for slow views. `App::pending_request()` lets a newly attached view recover an unanswered question, approval or loop-limit prompt.
+- Added an isolated [GPUI desktop smoke test](docs/desktop.md) for macOS and Windows. CLI builds remain independent of GPUI.
+
+### Changed
+- Raised the workspace minimum Rust version to 1.100.1. The desktop client now shares the root lockfile. Run it with `cargo run -p oven-desktop`.
+
+### Fixed
+- Provider setup keeps an explicitly supplied base URL when configuring a known vendor for the first time.
+- Tool calls without raw JSON now serialize nested arguments in consistent key order across the CLI and desktop. Valid raw arguments are still replayed byte for byte.
+
 ## [0.1.7] - 2026-12-13
 
 ### Breaking changes

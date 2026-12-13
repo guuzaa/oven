@@ -1,0 +1,50 @@
+name: Desktop smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".github/actions/desktop-setup/**",
+        ".github/workflows/desktop-smoke.yml",
+      ]
+  pull_request:
+    paths:
+      [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        ".github/actions/desktop-setup/**",
+        ".github/workflows/desktop-smoke.yml",
+      ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/desktop-setup
+      - name: Lint Windows desktop code and tests
+        if: runner.os == 'Windows'
+        run: cargo clippy --release --locked -p oven-desktop --all-targets -- -D warnings
+      - name: Exercise desktop and model encoders with GPUI features
+        run: cargo test --release --locked -p oven-desktop -p oven-llm

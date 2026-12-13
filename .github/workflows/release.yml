@@ -9,7 +9,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Match the tag to the workspace version
+        run: |
+          python3 - <<'PYTHON'
+          import os, tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["workspace"]["package"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match workspace version {version}")
+          PYTHON
+
   build:
+    needs: verify-version
     runs-on: ${{ matrix.os }}
     env:
       BUILD_TARGET: ${{ matrix.target }}
@@ -39,7 +55,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.94.0"
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
 
       - name: Cargo cache
@@ -67,11 +83,11 @@ jobs:
         if: runner.os == 'Linux'
         env:
           ZIG_TARGET: ${{ matrix.zig_target || matrix.target }}
-        run: cargo zigbuild --release --target "$ZIG_TARGET"
+        run: cargo zigbuild -p oven-tui --locked --release --target "$ZIG_TARGET"
 
       - name: Build for macOS
         if: runner.os == 'macOS'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build -p oven-tui --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
@@ -92,6 +108,7 @@ jobs:
           if-no-files-found: error
 
   build-msvc:
+    needs: verify-version
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     env:
@@ -113,7 +130,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.94.0"
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
 
       - name: Cargo cache
@@ -125,7 +142,7 @@ jobs:
               release-${{ matrix.target }}-
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build -p oven-tui --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: pwsh
@@ -145,9 +162,63 @@ jobs:
           path: oven-*.zip
           if-no-files-found: error
 
+  build-desktop:
+    needs: verify-version
+    name: Package desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            package: Oven-macOS.zip
+          - os: windows-latest
+            package: Oven-Windows-x64.exe
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/desktop-setup
+
+      - name: Bundle macOS app
+        if: runner.os == 'macOS'
+        run: crates/oven-desktop/package/macos.sh
+
+      - name: Build Windows desktop
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p oven-desktop
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$env:CARGO_TARGET_DIR\release" crates/oven-desktop/package/windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      # Keep the package available for diagnosis even if the window check fails.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oven-desktop-${{ runner.os }}-${{ runner.arch }}
+          path: target/desktop/release/${{ matrix.package }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verify extracted app and native window
+        if: runner.os == 'macOS'
+        run: python3 crates/oven-desktop/package/package_check.py "$CARGO_TARGET_DIR/release"
+
+      - name: Install, open, reinstall and uninstall on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python crates/oven-desktop/package/package_check.py "$env:CARGO_TARGET_DIR\release" --windows-install
+
   release:
     name: Publish release
-    needs: [build, build-msvc]
+    needs: [build, build-msvc, build-desktop]
     runs-on: ubuntu-latest
     permissions:
       contents: write

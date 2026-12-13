@@ -1,0 +1,159 @@
+use super::*;
+
+impl Desktop {
+    pub(super) fn preferences_view(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let p = &self.preferences;
+        let mut languages = bar()
+            .child(Icon::Language.draw(18.))
+            .child(self.t(Key::Language))
+            .child(div().flex_1());
+        for (lang, name) in [(Locale::Zh, "简体中文"), (Locale::En, "English")] {
+            languages = languages.child(
+                t.button(name, name, false)
+                    .when(self.lang == lang, |b| {
+                        b.bg(rgb(t.bubble))
+                            .text_color(rgb(t.accent))
+                            .child(Icon::Check.draw(14.))
+                    })
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.lang != lang {
+                            s.switch_language(cx)
+                        }
+                    })),
+            );
+        }
+        let card = || {
+            column()
+                .gap_2()
+                .p_4()
+                .border_1()
+                .border_color(rgb(t.line))
+                .rounded(px(14.))
+                .flex_shrink_0()
+        };
+        let mut model = card().child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(self.t(Key::Settings)),
+        );
+        if let Some(i) = self.active {
+            let mut buttons = bar();
+            for (id, key, panel) in [
+                ("settings-model", Key::Models, Panel::Models),
+                ("settings-provider", Key::Configure, Panel::Setup),
+            ] {
+                buttons =
+                    buttons.child(t.button(id, self.t(key), false).bg(rgb(t.faint)).on_click(
+                        cx.listener(move |s, _, _, cx| {
+                            if s.active != Some(i) {
+                                return;
+                            }
+                            s.chats.get_mut(&i).unwrap().switch_panel(panel);
+                            s.close_settings(cx)
+                        }),
+                    ));
+            }
+            model = model
+                .child(
+                    t.muted(self.chats[&i].frame.levels.model.clone())
+                        .truncate(),
+                )
+                .child(buttons)
+        } else {
+            model = model.child(t.muted(self.t(Key::ModelHint))).child(
+                t.nav("settings-open", Icon::Folder, self.t(Key::Open))
+                    .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+            )
+        }
+        let mut config = card()
+            .child(
+                bar()
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t(Key::UserConfig)),
+                    )
+                    .child(
+                        t.button("edit-config", self.t(Key::EditConfig), false)
+                            .text_color(rgb(t.accent))
+                            .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
+                    )
+                    .child(
+                        t.button("show-config", self.t(Key::Reveal), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.open_config(true, cx))),
+                    ),
+            )
+            .child(t.muted(self.t(Key::ConfigHint)));
+        if p.initial.is_some() && !p.busy {
+            for (name, field) in runtime::settings::LABELS.iter().zip(&p.fields) {
+                config = config.child(
+                    bar()
+                        .child(div().flex_1().child(self.t(*name)))
+                        .child(div().w(px(115.)).child(t.field(field))),
+                )
+            }
+        }
+        if let Some(status) = p.status {
+            config = config.child(t.muted(self.t(status)).text_color(rgb(
+                if status == Key::ConfigSaved {
+                    t.good
+                } else {
+                    t.bad
+                },
+            )))
+        }
+        if !p.busy {
+            config = config.child(
+                bar()
+                    .mt_1()
+                    .when(p.initial.is_some(), |b| {
+                        b.child(
+                            t.button("save-config", self.t(Key::Save), true)
+                                .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx))),
+                        )
+                    })
+                    .child(
+                        t.button("reload-config", self.t(Key::Reload), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.config_task(false, cx))),
+                    ),
+            );
+        }
+        column()
+            .flex_1()
+            .child(
+                bar()
+                    .h(px(56.))
+                    .px_5()
+                    .child(heading(self.t(Key::Preferences)))
+                    .child(div().flex_1())
+                    .child(t.muted("Esc"))
+                    .child(
+                        t.control("close-settings")
+                            .w(px(32.))
+                            .child(Icon::Close.draw(17.))
+                            .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+                    ),
+            )
+            .child(
+                column()
+                    .flex_1()
+                    .items_center()
+                    .id("settings-scroll")
+                    .overflow_y_scroll()
+                    .child(
+                        column()
+                            .w_full()
+                            .max_w(px(680.))
+                            .flex_shrink_0()
+                            .px_5()
+                            .py_3()
+                            .gap_3()
+                            .child(card().child(languages))
+                            .child(model)
+                            .child(config),
+                    ),
+            )
+    }
+}

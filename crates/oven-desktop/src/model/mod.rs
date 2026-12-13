@@ -1,0 +1,27 @@
+//! GPUI-independent projection of history and live events.
+mod history;
+mod live;
+mod projection;
+mod prompt;
+use crate::i18n::Caption;
+pub use history::{FileChange, History, Row, RowKind};
+use oven_app::AppLevels;
+pub use projection::Projection;
+pub use prompt::Prompt;
+use std::{sync::Arc, time::Instant};
+
+#[derive(Clone)]
+pub struct Frame {
+    pub levels: AppLevels,
+    pub history: Arc<History>,
+    pub pending: Option<Prompt>,
+    pub live: Vec<Arc<Row>>,
+    pub step: Option<usize>,
+    // A new allocation identifies a new occurrence, even for identical messages.
+    pub error: Option<Arc<Caption>>,
+    pub commands_processed: u64,
+    pub notice: Option<(String, Instant)>,
+}
+pub fn chat_title(text: &str) -> String {
+    text.chars().take(48).collect()
+}

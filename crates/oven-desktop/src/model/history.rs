@@ -1,0 +1,301 @@
+use oven_app::{AnswerTool, Question, QuestionOption, ToolView, present_tool};
+use oven_llm::{ContentBlock, Message, Role};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    User,
+    Assistant,
+    Thinking(Option<u64>),
+    Stopped,
+    Question(Vec<QuestionOption>),
+    Reply,
+    Skipped,
+    Tool(String),
+}
+#[derive(Clone)]
+pub struct Row {
+    pub kind: RowKind,
+    pub body: String,
+    pub failed: bool,
+    pub running: bool,
+    pub detail: Option<String>,
+}
+impl Row {
+    pub fn tool(view: ToolView) -> Self {
+        let mut row = Self::new(RowKind::Tool(view.summary), "");
+        row.detail = view.detail;
+        row
+    }
+
+    pub fn question(q: Question) -> Self {
+        Self::new(RowKind::Question(q.options), q.question)
+    }
+
+    pub fn answer(output: &str) -> Option<Self> {
+        if AnswerTool::was_skipped(output) {
+            Some(Self::new(RowKind::Skipped, ""))
+        } else {
+            AnswerTool::reply_from_output(output).map(|text| Self::new(RowKind::Reply, text))
+        }
+    }
+
+    pub fn new(kind: RowKind, body: impl Into<String>) -> Self {
+        Self {
+            kind,
+            body: body.into(),
+            failed: false,
+            running: false,
+            detail: None,
+        }
+    }
+}
+/// Chunk before publishing so an expanded file only shapes visible lines.
+#[derive(Clone, Default)]
+pub struct FileChange {
+    pub path: String,
+    pub edits: usize,
+    pub added: usize,
+    pub removed: usize,
+    pub chunks: Vec<String>,
+}
+
+impl FileChange {
+    pub(crate) fn append(&mut self, diff: &str) {
+        self.edits += 1;
+        let mut chunk = String::new();
+        for (i, line) in diff.lines().enumerate() {
+            if i > 0 && i % 48 == 0 {
+                self.chunks.push(std::mem::take(&mut chunk));
+            }
+            self.added += usize::from(line.starts_with('+'));
+            self.removed += usize::from(line.starts_with('-'));
+            if !chunk.is_empty() {
+                chunk.push('\n');
+            }
+            chunk.push_str(line);
+        }
+        if !chunk.is_empty() {
+            self.chunks.push(chunk);
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct History {
+    // Cloning the list to append the pending input must not copy tool bodies.
+    pub rows: Vec<Arc<Row>>,
+    pub files: Arc<Vec<FileChange>>,
+}
+#[derive(Default)]
+pub(super) struct HistoryCache {
+    messages: Vec<Arc<Message>>,
+    history: Arc<History>,
+    unmatched_calls: bool,
+}
+
+impl HistoryCache {
+    pub fn snapshot(&self) -> Arc<History> {
+        self.history.clone()
+    }
+
+    pub fn project(&mut self, messages: &[Arc<Message>], times: &[Option<u64>]) -> Arc<History> {
+        let prefix = self.messages.len();
+        let extends = messages.len() >= prefix
+            && self
+                .messages
+                .iter()
+                .zip(messages)
+                .all(|(a, b)| Arc::ptr_eq(a, b));
+        if extends && messages.len() == prefix {
+            return self.snapshot();
+        }
+        // A result may refer to a call in a previous batch. Replay that case,
+        // as well as rewinds and compactions, with a complete call map.
+        let start = if extends && !self.unmatched_calls {
+            prefix
+        } else {
+            self.history = Arc::default();
+            self.messages.clear();
+            0
+        };
+        self.messages.extend_from_slice(&messages[start..]);
+        self.unmatched_calls = Arc::make_mut(&mut self.history)
+            .append(&messages[start..], times.get(start..).unwrap_or_default());
+        self.snapshot()
+    }
+}
+impl History {
+    fn append(&mut self, messages: &[Arc<Message>], times: &[Option<u64>]) -> bool {
+        let mut calls = std::collections::HashMap::new();
+        for (i, msg) in messages.iter().enumerate() {
+            if msg.role == Role::System {
+                continue;
+            }
+            for block in &msg.content {
+                match block {
+                    ContentBlock::Thinking { thinking }
+                        if msg.role == Role::Assistant && !thinking.trim().is_empty() =>
+                    {
+                        self.rows.push(Arc::new(Row::new(
+                            RowKind::Thinking(times.get(i).copied().flatten()),
+                            thinking,
+                        )));
+                    }
+                    ContentBlock::Text { text } if !text.is_empty() => {
+                        self.rows.push(Arc::new(Row::new(
+                            if msg.role == Role::User {
+                                RowKind::User
+                            } else {
+                                RowKind::Assistant
+                            },
+                            text,
+                        )))
+                    }
+                    ContentBlock::ToolUse(call) => {
+                        let row = if call.name() == AnswerTool::NAME
+                            && let Ok(q) = AnswerTool::parse(call.input())
+                        {
+                            Row::question(q)
+                        } else {
+                            Row::tool(present_tool(call.name(), call.input()))
+                        };
+                        calls.insert(call.id(), (call, self.rows.len()));
+                        self.rows.push(Arc::new(row));
+                    }
+                    ContentBlock::ToolResult {
+                        tool_use_id,
+                        content,
+                        is_error,
+                    } => {
+                        let output = content
+                            .iter()
+                            .filter_map(|b| {
+                                if let ContentBlock::Text { text } = b {
+                                    Some(text.as_str())
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if let Some((call, index)) = calls.remove(tool_use_id.as_str()) {
+                            if matches!(self.rows[index].kind, RowKind::Question(_)) {
+                                if !is_error && let Some(reply) = Row::answer(&output) {
+                                    self.rows.push(Arc::new(reply));
+                                    continue;
+                                }
+                                let mut row = Row::new(RowKind::Tool(call.name().into()), output);
+                                row.failed = *is_error;
+                                self.rows.push(Arc::new(row));
+                                continue;
+                            }
+                            let row = Arc::make_mut(&mut self.rows[index]);
+                            row.body = output;
+                            row.failed = *is_error;
+                            if matches!(call.name(), "file_edit" | "file_write")
+                                && !is_error
+                                && let Some(path) = call.input()["path"].as_str()
+                                && let Some(diff) = &row.detail
+                            {
+                                let files = Arc::make_mut(&mut self.files);
+                                let index = files
+                                    .iter()
+                                    .position(|file| file.path == path)
+                                    .unwrap_or_else(|| {
+                                        files.push(FileChange {
+                                            path: path.into(),
+                                            ..Default::default()
+                                        });
+                                        files.len() - 1
+                                    });
+                                files[index].append(diff);
+                            }
+                        } else {
+                            let mut row = Row::new(RowKind::Tool(String::new()), output);
+                            row.failed = *is_error;
+                            self.rows.push(Arc::new(row));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        !calls.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_reuses_rows_and_replacement_or_rewind_rebuilds() {
+        let mut cache = HistoryCache::default();
+        let mut messages = vec![Arc::new(Message::user_text("first"))];
+        let first = cache.project(&messages, &[]);
+        assert!(Arc::ptr_eq(&first, &cache.project(&messages, &[])));
+        messages.push(Arc::new(Message::assistant_text("second")));
+        let next = cache.project(&messages, &[]);
+        assert!(Arc::ptr_eq(&first.rows[0], &next.rows[0]));
+        assert!(Arc::ptr_eq(&first.files, &next.files));
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(next.rows.len(), 2);
+        messages[0] = Arc::new(Message::user_text("changed"));
+        assert_eq!(cache.project(&messages, &[]).rows[0].body, "changed");
+        assert_eq!(cache.project(&messages[..1], &[]).rows.len(), 1);
+        assert!(cache.project(&[], &[]).rows.is_empty());
+    }
+
+    #[test]
+    fn result_in_next_batch_keeps_tool_label_and_diff() {
+        let mut cache = HistoryCache::default();
+        let call = ContentBlock::tool_use(
+            "edit",
+            "file_edit",
+            serde_json::json!({
+                "path": "a.rs", "edit": [{"old_string":"a", "new_string":"b"}]
+            }),
+        );
+        let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
+        let before = cache.project(&messages, &[]);
+        messages.push(Arc::new(Message::tool_result("edit", "ok", false)));
+        let after = cache.project(&messages, &[]);
+        assert!(matches!(&after.rows[0].kind, RowKind::Tool(label) if !label.is_empty()));
+        assert!(before.files.is_empty());
+        assert_eq!(after.files[0].path, "a.rs");
+        assert_eq!(after.files[0].edits, 1);
+    }
+    #[test]
+    fn answer_history_keeps_markdown_choices_free_text_and_skip() {
+        let prompt = "输出是什么？\n\n```cpp\nint n = 7;\n```";
+        for (output, kind, body) in [
+            ("the user answered: 7", RowKind::Reply, "7"),
+            ("the user answered: 其他想法", RowKind::Reply, "其他想法"),
+            (
+                "the user skipped the question without answering",
+                RowKind::Skipped,
+                "",
+            ),
+        ] {
+            let call = ContentBlock::tool_use(
+                "q",
+                "answer",
+                serde_json::json!({
+                    "question":prompt,"options":[{"label":"7","description":"整数"}]
+                }),
+            );
+            let mut cache = HistoryCache::default();
+            let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
+            let pending = cache.project(&messages, &[]);
+            assert_eq!(pending.rows[0].body, prompt);
+            messages.push(Arc::new(Message::tool_result("q", output, false)));
+            let history = cache.project(&messages, &[]);
+            assert_eq!(history.rows.len(), 2);
+            assert!(matches!(&history.rows[0].kind, RowKind::Question(opts)
+                if opts[0].description.as_deref() == Some("整数")));
+            assert_eq!(history.rows[1].kind, kind);
+            assert_eq!(history.rows[1].body, body);
+        }
+    }
+}

@@ -1,0 +1,586 @@
+use super::markdown::{Styles, markdown};
+use super::{Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use crate::model::FileChange;
+use gpui::{prelude::*, *};
+use std::collections::HashSet;
+
+fn current_line(text: &str) -> &str {
+    text.rsplit(['\n', '\r']).next().unwrap_or_default()
+}
+
+pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
+    let t = style.theme;
+    bar()
+        .w_full()
+        .h(px(40.))
+        .px_6()
+        .gap_2()
+        .overflow_hidden()
+        .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
+        .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_size(px(13.))
+                .text_color(rgb(t.muted))
+                .child(current_line(text).to_owned()),
+        )
+        .into_any_element()
+}
+
+fn diff(source: &str, t: Theme) -> Styles {
+    let mut start = 0;
+    source
+        .split_inclusive('\n')
+        .filter_map(|line| {
+            let range = start..start + line.len();
+            start += line.len();
+            let color = match line.as_bytes().first()? {
+                b'+' => t.added,
+                b'-' => t.removed,
+                _ => return None,
+            };
+            Some((
+                range,
+                HighlightStyle {
+                    background_color: Some(rgb(color).into()),
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect()
+}
+
+pub struct FileList {
+    pub state: ListState,
+    expanded: HashSet<String>,
+    // One header followed by a variable number of virtualized diff chunks.
+    items: Vec<(usize, Option<usize>)>,
+}
+
+impl FileList {
+    pub fn new(files: &[FileChange]) -> Self {
+        let mut list = Self {
+            state: ListState::new(0, ListAlignment::Top, px(200.)),
+            expanded: HashSet::new(),
+            items: vec![],
+        };
+        list.refresh(files);
+        list
+    }
+
+    pub fn refresh(&mut self, files: &[FileChange]) {
+        let mut next = vec![];
+        for (i, file) in files.iter().enumerate() {
+            next.push((i, None));
+            if self.expanded.contains(&file.path) {
+                next.extend((0..file.chunks.len()).map(|j| (i, Some(j))));
+            }
+        }
+        let prefix = self
+            .items
+            .iter()
+            .zip(&next)
+            .take_while(|(a, b)| a == b)
+            .count();
+        if prefix != self.items.len() || prefix != next.len() {
+            self.state
+                .splice(prefix..self.items.len(), next.len() - prefix);
+        }
+        self.items = next;
+    }
+
+    pub(super) fn render(
+        &self,
+        index: usize,
+        files: &std::sync::Arc<Vec<FileChange>>,
+        reading: &Reading,
+        view: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+    ) -> AnyElement {
+        let TranscriptContext { lang, theme: t, .. } = style;
+        let (i, part) = self.items[index];
+        let file = &files[i];
+        if let Some(j) = part {
+            let body = file.chunks[j].clone();
+            let highlights = diff(&body, t);
+            return reading.text(
+                (index, 0),
+                body,
+                highlights,
+                (style, true),
+                div().w_full().px_6(),
+                view,
+            );
+        }
+        let path = file.path.clone();
+        let open = self.expanded.contains(&path);
+        let copy = files.clone();
+        div()
+            .w_full()
+            .px_6()
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.))
+            .child(
+                t.button(
+                    ("file", i),
+                    lang.get(if open { Key::Collapse } else { Key::Expand }),
+                    false,
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |app, cx| {
+                        let Some(chat) = style.current(app) else {
+                            return;
+                        };
+                        if !chat.files.expanded.remove(&path) {
+                            chat.files.expanded.insert(path.clone());
+                        }
+                        chat.changes.selection = None;
+                        chat.files.refresh(&chat.frame.history.files);
+                        cx.notify();
+                    });
+                }),
+            )
+            .child(div().flex_1().truncate().child(file.path.clone()))
+            .child(div().text_color(rgb(t.muted)).child(lang.edits(file.edits)))
+            .child(
+                div()
+                    .text_color(rgb(t.good))
+                    .child(format!("+{}", file.added)),
+            )
+            .child(
+                div()
+                    .text_color(rgb(t.bad))
+                    .child(format!("−{}", file.removed)),
+            )
+            .child(
+                t.button(("copy-file", i), lang.get(Key::Copy), false)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy[i].chunks.join("\n")));
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+#[derive(Default)]
+pub struct Reading {
+    expanded: HashSet<usize>,
+    selection: Option<((usize, usize), usize, usize, String)>,
+}
+impl Reading {
+    pub fn end_turn(&mut self, start: usize) {
+        self.expanded.retain(|&i| i < start);
+    }
+
+    pub fn copy(&self, cx: &mut App) {
+        if let Some((_, a, b, s)) = &self.selection
+            && a != b
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                s[*a.min(b)..*a.max(b)].to_owned(),
+            ));
+        }
+    }
+    pub(super) fn row(
+        &self,
+        index: usize,
+        row: &Row,
+        position: usize,
+        view: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+    ) -> AnyElement {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let original = row.body.clone();
+        let copy = t
+            .control(("copy", index))
+            .w(px(30.))
+            .text_color(rgb(t.muted))
+            .child(Icon::Copy.draw(15.))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(original.clone()))
+            });
+        match &row.kind {
+            RowKind::Skipped => bar()
+                .justify_end()
+                .px_6()
+                .py_2()
+                .child(t.muted(lang.get(Key::Skipped)))
+                .into_any_element(),
+            RowKind::User | RowKind::Reply => {
+                let bubble = div()
+                    .max_w(relative(0.80))
+                    .bg(rgb(t.bubble))
+                    .rounded(px(16.))
+                    .rounded_br(px(5.))
+                    .px_4()
+                    .py_3();
+                bar()
+                    .w_full()
+                    .justify_end()
+                    .items_end()
+                    .px_6()
+                    .py_3()
+                    .gap_1()
+                    .child(copy)
+                    .child(self.text(
+                        (index, 0),
+                        row.body.clone(),
+                        vec![],
+                        (style, false),
+                        bubble,
+                        view,
+                    ))
+                    .into_any_element()
+            }
+            RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
+                let header = bar()
+                    .gap_2()
+                    .child(div().text_color(rgb(t.accent)).child(Icon::Oven.draw(18.)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Oven"))
+                    .when(matches!(row.kind, RowKind::Question(_)), |b| {
+                        b.child(t.muted(lang.get(Key::Question)))
+                    })
+                    .when(row.kind == RowKind::Stopped, |b| {
+                        b.child(t.muted(lang.get(Key::Stopped)))
+                    })
+                    .child(div().flex_1())
+                    .child(copy);
+                let mut message = column()
+                    .id(("message", index))
+                    .w_full()
+                    .px_6()
+                    .py_2()
+                    .gap_1()
+                    .child(header);
+                for (part, block) in markdown(&row.body, t).into_iter().enumerate() {
+                    let code = block.language.is_some();
+                    let mut container = column().w_full();
+                    if let Some(language) = block.language {
+                        let source = block.text.clone();
+                        container = container.bg(rgb(t.faint)).rounded_lg().my_1().child(
+                            bar()
+                                .pl_3()
+                                .pr_1()
+                                .child(t.muted(language).flex_1().truncate())
+                                .child(
+                                    t.button(("copy-code", part), lang.get(Key::Copy), false)
+                                        .child(Icon::Copy.draw(14.))
+                                        .on_click(move |_, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                source.clone(),
+                                            ))
+                                        }),
+                                ),
+                        );
+                    }
+                    message = message.child(self.text(
+                        (index, part),
+                        block.text,
+                        block.styles,
+                        (style, code),
+                        container,
+                        view.clone(),
+                    ));
+                }
+                if let RowKind::Question(options) = &row.kind {
+                    for option in options {
+                        message = message.child(
+                            div()
+                                .rounded_md()
+                                .bg(rgb(t.faint))
+                                .py_1()
+                                .px_3()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(option.label.clone()),
+                                )
+                                .when_some(option.description.clone(), |b, text| {
+                                    b.child(t.muted(text))
+                                }),
+                        );
+                    }
+                }
+                message.into_any_element()
+            }
+            RowKind::Thinking(_) | RowKind::Tool(_) => {
+                let thinking = matches!(row.kind, RowKind::Thinking(_));
+                let expanded = self.expanded.contains(&index);
+                let toggle = view.clone();
+                let label = match &row.kind {
+                    RowKind::Thinking(Some(ms)) if *ms < 1000 => {
+                        format!("{} · {ms} ms", lang.get(Key::Thought))
+                    }
+                    RowKind::Thinking(Some(ms)) => {
+                        format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
+                    }
+                    RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
+                    RowKind::Tool(s) if !s.is_empty() => s.clone(),
+                    _ => lang.get(Key::Tool).to_owned(),
+                };
+                let header = bar()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .text_color(rgb(if row.failed { t.bad } else { t.muted }))
+                    .child(
+                        t.control(("expand", index))
+                            .flex_1()
+                            .min_w_0()
+                            .justify_start()
+                            .px_2()
+                            .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                            .when(row.running && !thinking, |b| {
+                                b.child(lang.get(Key::Running))
+                            })
+                            .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+                            .when(!thinking && !row.failed && !row.running, |b| {
+                                b.child(Icon::Check.draw(14.))
+                            })
+                            .child(div().flex_1().truncate().child(label))
+                            .on_click(move |_, _, cx| {
+                                let _ = toggle.update(cx, |app, cx| {
+                                    let Some(chat) = style.current(app) else {
+                                        return;
+                                    };
+                                    let open = &mut chat.reading.expanded;
+                                    if !open.remove(&index) {
+                                        open.insert(index);
+                                    }
+                                    chat.list.remeasure_items(position..position + 1);
+                                    cx.notify()
+                                });
+                            }),
+                    )
+                    .child(copy);
+                let block = column().w_full().px_6().py_1().child(header);
+                if !expanded {
+                    return block
+                        .when(row.failed, |b| {
+                            b.child(
+                                t.muted(row.body.lines().next().unwrap_or_default().to_owned())
+                                    .px_2()
+                                    .truncate(),
+                            )
+                        })
+                        .into_any_element();
+                }
+                let mut content = block;
+                if thinking {
+                    return content
+                        .child(
+                            self.text(
+                                (index, 0),
+                                row.body.clone(),
+                                vec![(
+                                    0..row.body.len(),
+                                    HighlightStyle {
+                                        color: Some(rgb(t.muted).into()),
+                                        ..Default::default()
+                                    },
+                                )],
+                                (style, false),
+                                div()
+                                    .w_full()
+                                    .ml_2()
+                                    .pl_3()
+                                    .border_l_2()
+                                    .border_color(rgb(t.line)),
+                                view,
+                            ),
+                        )
+                        .into_any_element();
+                }
+                if let RowKind::Tool(summary) = &row.kind
+                    && !summary.is_empty()
+                {
+                    content = content.child(div().px_2().text_size(px(13.)).child(summary.clone()));
+                }
+                if let Some(detail) = &row.detail {
+                    content = content.child(self.text(
+                        (index, 1),
+                        detail.clone(),
+                        diff(detail, t),
+                        (style, true),
+                        div().w_full(),
+                        view.clone(),
+                    ));
+                }
+                if !row.body.is_empty() {
+                    content = content
+                        .child(t.muted(lang.get(Key::Tool)).px_2().pt_1())
+                        .child(self.text(
+                            (index, 0),
+                            row.body.clone(),
+                            vec![],
+                            (style, true),
+                            div().w_full(),
+                            view,
+                        ));
+                }
+                content.into_any_element()
+            }
+        }
+    }
+    fn text(
+        &self,
+        index: (usize, usize),
+        body: String,
+        mut styles: Styles,
+        presentation: (TranscriptContext, bool),
+        block: Div,
+        view: WeakEntity<crate::Desktop>,
+    ) -> AnyElement {
+        let (style, tool) = presentation;
+        let t = style.theme;
+        if let Some((id, a, b, text)) = &self.selection
+            && *id == index
+            && a != b
+            && body == *text
+        {
+            styles = vec![(
+                *a.min(b)..*a.max(b),
+                HighlightStyle {
+                    background_color: Some(rgb(t.highlight).into()),
+                    ..Default::default()
+                },
+            )]
+        }
+        let styled = StyledText::new(body.clone()).with_highlights(styles);
+        let layout = styled.layout().clone();
+        let drag = layout.clone();
+        let weak = view.clone();
+        block
+            .child(
+                div()
+                    .cursor_text()
+                    .text_color(rgb(t.ink))
+                    .line_height(px(23.))
+                    .text_size(px(14.))
+                    .when(tool, |d| {
+                        d.bg(rgb(t.faint))
+                            .rounded_md()
+                            .p_3()
+                            .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
+                            .text_size(px(12.))
+                    })
+                    .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                        let pos = body.floor_char_boundary(
+                            layout.index_for_position(e.position).unwrap_or_else(|i| i),
+                        );
+                        let _ = weak.update(cx, |app, cx| {
+                            if style.current(app).is_none() {
+                                return;
+                            }
+                            app.focus.focus(w, cx);
+                            app.reading_mut().selection = Some((index, pos, pos, body.clone()));
+                            cx.notify();
+                        });
+                    })
+                    .on_mouse_move(move |e, _, cx| {
+                        if e.dragging() {
+                            let _ = view.update(cx, |app, cx| {
+                                if style.current(app).is_some()
+                                    && let Some((id, _, end, text)) =
+                                        &mut app.reading_mut().selection
+                                    && *id == index
+                                {
+                                    *end = text.floor_char_boundary(
+                                        drag.index_for_position(e.position).unwrap_or_else(|i| i),
+                                    );
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .child(styled),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FileChange, FileList, diff, markdown};
+
+    #[test]
+    fn thinking_preview_follows_stream_until_a_line_break() {
+        let mut body = String::new();
+        for (delta, expected) in [
+            ("第一句。", "第一句。"),
+            ("第二句！", "第一句。第二句！"),
+            ("\r", ""),
+            ("\n下一", "下一"),
+            ("行", "下一行"),
+            ("\n\n第三行\n第四行", "第四行"),
+            ("\n", ""),
+        ] {
+            body.push_str(delta);
+            assert_eq!(super::current_line(&body), expected);
+        }
+        let long = "👩‍💻".repeat(80);
+        assert_eq!(super::current_line(&long), long);
+    }
+
+    #[test]
+    fn finished_turn_closes_only_its_own_details() {
+        let mut r = super::Reading::default();
+        r.expanded.extend([1, 4, 6]);
+        r.end_turn(4);
+        assert_eq!(r.expanded.into_iter().collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn expanding_and_collapsing_keeps_later_files_in_order() {
+        let mut files = vec![
+            FileChange {
+                path: "a.rs".into(),
+                chunks: vec!["a".into(), "b".into()],
+                ..Default::default()
+            },
+            FileChange {
+                path: "b.rs".into(),
+                chunks: vec!["c".into()],
+                ..Default::default()
+            },
+        ];
+        let mut list = FileList::new(&files);
+        assert_eq!(list.state.item_count(), 2);
+        list.expanded.insert("b.rs".into());
+        list.expanded.insert("a.rs".into());
+        list.refresh(&files);
+        assert_eq!(list.state.item_count(), 5);
+        files[0].chunks.push("d".into());
+        list.refresh(&files);
+        assert_eq!(list.items[3], (0, Some(2)));
+        assert_eq!(list.items[4], (1, None));
+        list.expanded.remove("a.rs");
+        list.refresh(&files);
+        assert_eq!(list.state.item_count(), 3);
+        assert_eq!(list.items, [(0, None), (1, None), (1, Some(0))]);
+    }
+
+    #[test]
+    fn formatted_ranges_preserve_unicode() {
+        let t = super::Theme::new(gpui::WindowAppearance::Light);
+        let blocks = markdown(
+            "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
+            t,
+        );
+        let text = &blocks[0].text;
+        let ranges = &blocks[0].styles;
+        assert!(text.contains("中文 和 code"));
+        assert!(ranges.iter().any(|(r, _)| &text[r.clone()] == "中文"));
+        let edits = "- 旧\n+ 新";
+        let colors = diff(edits, t);
+        assert_eq!(colors.len(), 2);
+        assert_eq!(&edits[colors[1].0.clone()], "+ 新");
+    }
+}

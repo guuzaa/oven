@@ -1,0 +1,25 @@
+#ifndef BuildDir
+#define BuildDir "..\..\..\target\release"
+#endif
+[Setup]
+AppId=io.github.guuzaa.oven
+AppName=Oven
+AppVersion=0.2.0-dev
+DefaultDirName={localappdata}\Programs\Oven
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir={#BuildDir}
+OutputBaseFilename=Oven-Windows-x64
+UninstallDisplayIcon={app}\Oven.exe
+WizardStyle=modern
+#ifdef Signed
+SignTool=oven
+SignedUninstaller=yes
+#endif
+
+[Files]
+Source: "{#BuildDir}\oven-desktop.exe"; DestDir: "{app}"; DestName: "Oven.exe"; Flags: ignoreversion
+
+[Icons]
+Name: "{userprograms}\Oven"; Filename: "{app}\Oven.exe"

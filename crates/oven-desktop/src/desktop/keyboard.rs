@@ -1,0 +1,182 @@
+use super::*;
+fn cycle_focus<const N: usize>(
+    fields: [&Entity<Field>; N],
+    reverse: bool,
+    w: &mut Window,
+    cx: &mut App,
+) {
+    let current = fields.iter().position(|f| f.read(cx).focus.is_focused(w));
+    let next = if reverse {
+        (current.unwrap_or(0) + N - 1) % N
+    } else {
+        current.map_or(0, |i| (i + 1) % N)
+    };
+    fields[next].read(cx).focus.clone().focus(w, cx);
+}
+
+impl Desktop {
+    pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        if self.session_menu.take().is_some() {
+            cx.notify();
+            if k.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
+        let cmd = if cfg!(target_os = "macos") {
+            k.modifiers.platform
+        } else {
+            k.modifiers.control
+        };
+        if self.search.read(cx).composing() {
+            return;
+        }
+        if self.search.read(cx).focus.is_focused(w) && !cmd {
+            if k.key == "enter" {
+                let first = self.groups(cx).iter().find_map(|g| g.chats.first());
+                if let Some(item) = first {
+                    self.select_session(item.target.clone(), cx)
+                }
+                cx.stop_propagation()
+            } else if k.key == "escape" {
+                self.clear_search(cx);
+                self.refocus = true;
+                cx.notify();
+                cx.stop_propagation()
+            }
+            return;
+        }
+        if self.preferences.open {
+            let fields = &self.preferences.fields;
+            if fields.iter().any(|f| f.read(cx).composing()) {
+                return;
+            }
+            match k.key.as_str() {
+                "escape" => self.close_settings(cx),
+                "s" if cmd => self.config_task(true, cx),
+                "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
+                    self.config_task(true, cx)
+                }
+                "tab" if self.preferences.initial.is_some() && !self.preferences.busy => {
+                    cycle_focus(fields.each_ref(), k.modifiers.shift, w, cx);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if cmd && k.key == "," {
+            self.show_settings(cx);
+            cx.stop_propagation();
+            return;
+        }
+        if cmd && k.key == "f" {
+            self.show_search(w, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if cmd && k.key == "o" {
+            self.choose(cx);
+            cx.stop_propagation();
+            return;
+        }
+        let Some(i) = self.active else { return };
+        let c = self.chats.get_mut(&i).unwrap();
+        if [
+            &c.composer.draft,
+            &c.prompt.answer,
+            &c.setup.provider,
+            &c.setup.key,
+            &c.setup.endpoint,
+            &c.model,
+        ]
+        .iter()
+        .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
+        {
+            return;
+        }
+        if cmd {
+            match k.key.as_str() {
+                "n" => {
+                    let root = c.root.clone();
+                    self.open(root, None, cx)
+                }
+                "b" => {
+                    self.sidebar_open = !self.sidebar_open;
+                    self.refocus = !self.sidebar_open && self.search.read(cx).focus.is_focused(w);
+                }
+                "c" => self.reading_mut().copy(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some(index) = c.mode_cursor {
+            match k.key.as_str() {
+                "escape" => c.mode_cursor = None,
+                "up" => c.mode_cursor = Some((index + MODES.len() - 1) % MODES.len()),
+                "down" => c.mode_cursor = Some((index + 1) % MODES.len()),
+                "enter" => c.select_mode(MODES[index]),
+                _ => return,
+            }
+            self.refocus = true;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        match k.key.as_str() {
+            "escape" if c.panel != Panel::Chat => {
+                c.switch_panel(Panel::Chat);
+                self.refocus = true
+            }
+            "escape" => c.cancel(),
+            "tab" if c.panel == Panel::Setup => {
+                let fields = [&c.setup.provider, &c.setup.key, &c.setup.endpoint];
+                cycle_focus(fields, k.modifiers.shift, w, cx);
+            }
+            "enter" if !k.modifiers.shift => {
+                c.send(cx);
+                self.groups.take();
+                self.refocus = true
+            }
+            "pageup" | "pagedown" if matches!(c.panel, Panel::Chat | Panel::Files) => {
+                let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
+                if c.panel == Panel::Chat
+                    && c.pending().is_some_and(|p| !p.free || k.modifiers.shift)
+                {
+                    let handle = if k.modifiers.shift {
+                        &c.prompt.options
+                    } else {
+                        &c.prompt.question
+                    };
+                    let mut offset = handle.offset();
+                    offset.y = (offset.y - handle.bounds().size.height * direction)
+                        .clamp(-handle.max_offset().y, px(0.));
+                    handle.set_offset(offset);
+                } else {
+                    let list = if c.panel == Panel::Files {
+                        &c.files.state
+                    } else {
+                        &c.list
+                    };
+                    list.scroll_by(w.viewport_size().height * 0.55 * direction)
+                }
+            }
+            "up" | "down" if c.panel == Panel::Chat && c.pending().is_some() => {
+                let n = c.pending().unwrap().options.len();
+                c.prompt.selected = Some(match (k.key.as_str(), c.prompt.selected) {
+                    ("up", Some(j)) => (j + n - 1) % n,
+                    ("up", None) => n - 1,
+                    (_, Some(j)) => (j + 1) % n,
+                    _ => 0,
+                });
+                c.prompt.options.scroll_to_item(c.prompt.selected.unwrap());
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify()
+    }
+}

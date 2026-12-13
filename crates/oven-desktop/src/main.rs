@@ -1,0 +1,115 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+mod desktop;
+mod i18n;
+mod model;
+mod runtime;
+mod ui;
+
+use desktop::Desktop;
+use gpui::{prelude::*, *};
+use runtime::Workers;
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use tokio::runtime::Runtime;
+fn main() -> anyhow::Result<()> {
+    // Finder doesn't inherit the terminal's PATH. Set it before starting threads.
+    #[cfg(target_os = "macos")]
+    {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut dirs: Vec<_> = std::env::split_paths(&path)
+            .filter(|p| p.is_absolute())
+            .collect();
+        for bin in ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin"] {
+            let dir = PathBuf::from(bin);
+            if !dirs.contains(&dir) {
+                dirs.push(dir)
+            }
+        }
+        // SAFETY: main has not started Tokio or the platform event loop yet.
+        unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
+    }
+    let rt = Runtime::new()?;
+    let window_check = std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--window-check");
+    let project = std::env::args_os()
+        .nth(if window_check { 2 } else { 1 })
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .map(std::path::absolute)
+        .transpose()?;
+    anyhow::ensure!(
+        !window_check || project.is_some(),
+        "--window-check requires a project directory"
+    );
+    let checked = Rc::new(Cell::new(false));
+    let passed = checked.clone();
+    let quit_status = checked.clone();
+    let lang = runtime::preferences::load();
+    let workers = Arc::new(Workers::new(rt));
+    let owner = workers.clone();
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(move |cx| {
+            cx.set_global(lang);
+            let shutdown = owner.clone();
+            cx.on_app_quit(move |_| {
+                shutdown.shutdown();
+                // AppKit may terminate directly, without returning from Application::run.
+                if window_check {
+                    if !quit_status.get() {
+                        eprintln!("Desktop window check failed");
+                        std::process::exit(1);
+                    }
+                    println!("Oven window, project, mode update and conversation verified");
+                }
+                async {}
+            })
+            .detach();
+            let bounds = Bounds::centered(None, size(px(1080.), px(760.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(780.), px(580.))),
+                    ..Default::default()
+                },
+                move |w, cx| {
+                    w.set_window_title("Oven");
+                    cx.new(move |cx| {
+                        let desktop = Desktop::new(owner, project, w, cx);
+                        if window_check {
+                            cx.spawn(async move |view, cx| {
+                                let mut check = desktop::WindowCheck::default();
+                                for _ in 0..100 {
+                                    cx.background_executor()
+                                        .timer(Duration::from_millis(100))
+                                        .await;
+                                    let result = view.update(cx, |s, cx| check.advance(s, cx));
+                                    match result {
+                                        Ok(Some(success)) => {
+                                            passed.set(success);
+                                            break;
+                                        }
+                                        Ok(None) => continue,
+                                        Err(_) => break,
+                                    }
+                                }
+                                if !passed.get() {
+                                    eprintln!("Window check stopped at {check:?}");
+                                }
+                                let _ = view.update(cx, |_, cx| cx.quit());
+                            })
+                            .detach();
+                        }
+                        desktop
+                    })
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
+    workers.shutdown();
+    if window_check {
+        anyhow::ensure!(checked.get(), "desktop window check failed");
+    }
+    Ok(())
+}

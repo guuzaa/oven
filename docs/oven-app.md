@@ -76,8 +76,9 @@ App::open(root)     ─▶ builder + load_config + load_memory + open; a broken 
 `load_memory` is opt-in on the builder: skipping it (`oven --amnesia`) mounts
 no memory tools and adds nothing to the system prompt.
 
-Only `open_session` reaches an LLM (it builds the interactive router); `open`
-uses the non-interactive one. `open_session(Some(id))` resumes that session when
+`open_interactive` and `open_session` build the interactive router for setup.
+`open` uses the non-interactive router. A persisted session holds an exclusive
+writer lock until shutdown. Reuse the same App when switching views. `open_session(Some(id))` resumes that session when
 its file exists; `None` — or an id that has none — starts a fresh one with a
 uuid v7 id the caller never supplies. Resolving *which* recent session a root
 used belongs to the caller: `oven --continue` reads `session::recent_session_id`
@@ -130,10 +131,11 @@ instead of the inbox, so the running turn picks it up when it uploads its next
 tool results, and `App::unpark` takes one the turn never took back. It parks
 plain chats only: a slash command or a shell line still waits for the driver.
 
-`core/event.rs` fans events out to every subscriber on its own `UnboundedSender`,
-auto-pruning dead ones. The event is shared, not copied: a subscriber reads the
-same `Arc<AppEvent>` the bus published, so a stream of text deltas and a tool
-result cost one reference count rather than a copy each.
+`App::subscribe()` gives each consumer an unbounded queue. Views that may
+pause can use `App::subscribe_bounded()` to share a 512-event ring. Both
+deliver the same `Arc<AppEvent>`. On lag, resubscribe and refresh state and
+`App::pending_request()` as described in the [desktop integration notes](desktop.md).
+A missed stream delta cannot be replayed.
 
 | `AppEventKind` | Emitted when |
 | --- | --- |

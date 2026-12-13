@@ -1,0 +1,263 @@
+//! Desktop transcript layout and status for one published frame.
+use crate::{
+    i18n::{Caption, Key, Locale},
+    model::{Frame, Row, RowKind},
+};
+use gpui::{ListOffset, ListState, px};
+use std::{borrow::Cow, collections::HashSet, sync::Arc};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Item {
+    Row(usize),
+    Summary {
+        first: usize,
+        thoughts: usize,
+        tools: usize,
+        failed: usize,
+        open: bool,
+    },
+}
+
+// Only committed turns are grouped. Live rows keep their original order.
+#[derive(Default)]
+pub(super) struct Activity {
+    items: Vec<Item>,
+    open: HashSet<usize>,
+}
+
+impl Activity {
+    pub fn new(frame: &Frame) -> Self {
+        let mut activity = Self::default();
+        activity.rebuild(&frame.history.rows);
+        activity
+    }
+
+    fn rebuild(&mut self, rows: &[Arc<Row>]) {
+        self.items.clear();
+        let mut start = 0;
+        for turn in rows.chunk_by(|_, next| next.kind != RowKind::User) {
+            let mut first = None;
+            let (mut thoughts, mut tools, mut failed) = (0, 0, 0);
+            for (i, row) in turn.iter().enumerate() {
+                match row.kind {
+                    RowKind::Thinking(_) => thoughts += 1,
+                    RowKind::Tool(_) => tools += 1,
+                    _ => continue,
+                }
+                first.get_or_insert(i);
+                failed += usize::from(row.failed);
+            }
+            for (i, row) in turn.iter().enumerate() {
+                if let Some(first) = first
+                    && matches!(row.kind, RowKind::Thinking(_) | RowKind::Tool(_))
+                {
+                    let open = self.open.contains(&(start + first));
+                    if i == first {
+                        self.items.push(Item::Summary {
+                            first: start + first,
+                            thoughts,
+                            tools,
+                            failed,
+                            open,
+                        });
+                    }
+                    if !open {
+                        continue;
+                    }
+                }
+                self.items.push(Item::Row(start + i));
+            }
+            start += turn.len();
+        }
+    }
+
+    pub fn toggle(&mut self, first: usize, rows: &[Arc<Row>], list: &ListState) {
+        if !self.open.remove(&first) {
+            self.open.insert(first);
+        }
+        let old = std::mem::take(&mut self.items);
+        self.rebuild(rows);
+        let prefix = old
+            .iter()
+            .zip(&self.items)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(self.items[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        list.splice(
+            prefix..old.len() - suffix,
+            self.items.len() - prefix - suffix,
+        );
+    }
+
+    pub fn len(&self, f: &Frame) -> usize {
+        self.items.len() + f.live.len() + usize::from(f.pending.as_ref().is_some_and(|p| p.free))
+    }
+    pub fn item(&self, f: &Frame, position: usize) -> Item {
+        self.items
+            .get(position)
+            .copied()
+            .unwrap_or_else(|| Item::Row(f.history.rows.len() + (position - self.items.len())))
+    }
+
+    pub fn row(f: &Frame, index: usize, lang: Locale) -> Option<Cow<'_, Row>> {
+        if let Some(row) = f
+            .history
+            .rows
+            .get(index)
+            .or_else(|| f.live.get(index - f.history.rows.len()))
+        {
+            return Some(Cow::Borrowed(row));
+        }
+        let p = f
+            .pending
+            .as_ref()
+            .filter(|p| p.free && index == f.history.rows.len() + f.live.len())?;
+        Some(Cow::Owned(Row::new(
+            RowKind::Question(vec![]),
+            p.text.render(lang),
+        )))
+    }
+    pub fn status(f: &Frame, lang: Locale) -> String {
+        if matches!(f.levels.phase, oven_app::AppPhase::Cancelling { .. }) {
+            return lang.get(Key::Stopping).into();
+        }
+        if f.pending.is_some() {
+            return lang.get(Key::Waiting).into();
+        }
+        let stage = match f.live.iter().rev().find(|r| r.running).map(|r| &r.kind) {
+            Some(RowKind::Tool(summary)) => return summary.clone(),
+            Some(RowKind::Thinking(_)) => Key::Thinking,
+            Some(RowKind::Assistant) => Key::Generating,
+            _ => Key::WaitingModel,
+        };
+        match f.step {
+            Some(n) => Caption::Step(n, stage).render(lang),
+            None => lang.get(Key::Running).into(),
+        }
+    }
+
+    pub fn update_list(
+        &mut self,
+        f: &Frame,
+        list: &ListState,
+        previous: &Frame,
+        new_question: bool,
+    ) {
+        let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
+            self.items.len() + shared_prefix(&previous.live, &f.live)
+        } else {
+            let shared = shared_prefix(&previous.history.rows, &f.history.rows);
+            self.open.retain(|&i| i < shared);
+            self.rebuild(&f.history.rows);
+            self.items
+                .iter()
+                .take_while(|item| match item {
+                    Item::Row(i) => *i < shared,
+                    Item::Summary { first, .. } => *first < shared,
+                })
+                .count()
+        };
+        let len = self.len(f);
+        let old = list.item_count();
+        if len != old {
+            list.splice(old.min(len)..old, len.saturating_sub(old));
+        }
+        if len == 0 {
+            return;
+        }
+        if new_question && list.is_following_tail() {
+            list.scroll_to(ListOffset {
+                item_ix: len - 1,
+                offset_in_item: px(0.),
+            });
+        }
+        list.remeasure_items(prefix.min(old.min(len).saturating_sub(1))..len);
+    }
+}
+
+fn shared_prefix(a: &[Arc<Row>], b: &[Arc<Row>]) -> usize {
+    a.iter()
+        .zip(b)
+        .take_while(|(a, b)| Arc::ptr_eq(a, b))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn groups_by_turn_and_keeps_questions_replies_and_live_tail() {
+        use RowKind::*;
+        let mut rows: Vec<_> = [
+            User,
+            Thinking(Some(20)),
+            Tool("read".into()),
+            Question(vec![]),
+            Reply,
+            Thinking(None),
+            Assistant,
+            User,
+            Tool("edit".into()),
+            Assistant,
+        ]
+        .into_iter()
+        .map(|kind| Arc::new(Row::new(kind, "")))
+        .collect();
+        Arc::make_mut(&mut rows[2]).failed = true;
+        let mut activity = Activity::default();
+        activity.rebuild(&rows);
+        let collapsed = activity.items.clone();
+        assert_eq!(
+            collapsed,
+            [
+                Item::Row(0),
+                Item::Summary {
+                    first: 1,
+                    thoughts: 2,
+                    tools: 1,
+                    failed: 1,
+                    open: false
+                },
+                Item::Row(3),
+                Item::Row(4),
+                Item::Row(6),
+                Item::Row(7),
+                Item::Summary {
+                    first: 8,
+                    thoughts: 0,
+                    tools: 1,
+                    failed: 0,
+                    open: false
+                },
+                Item::Row(9)
+            ]
+        );
+        let list = ListState::new(
+            collapsed.len() + 2,
+            gpui::ListAlignment::Top,
+            gpui::px(100.),
+        );
+        activity.toggle(1, &rows, &list);
+        assert_eq!(list.item_count(), collapsed.len() + 2 + 3);
+        assert_eq!(
+            &activity.items[2..8],
+            &[
+                Item::Row(1),
+                Item::Row(2),
+                Item::Row(3),
+                Item::Row(4),
+                Item::Row(5),
+                Item::Row(6)
+            ]
+        );
+        assert_eq!(activity.items[9], collapsed[6]);
+        activity.toggle(1, &rows, &list);
+        assert_eq!(activity.items, collapsed);
+        assert_eq!(list.item_count(), collapsed.len() + 2);
+    }
+}

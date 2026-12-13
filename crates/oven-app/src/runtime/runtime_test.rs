@@ -968,7 +968,12 @@ async fn setup_registers_without_dropping_existing_vendor() {
         None,
     );
 
-    wait_setup(&handle, "/setup name=xai api_key=xai-key").await;
+    let notice = wait_setup(
+        &handle,
+        "/setup name=xai api_key=xai-key base_url=http://127.0.0.1:1/v1",
+    )
+    .await;
+    assert!(notice.contains("base_url=http://127.0.0.1:1/v1"));
     wait_setup(&handle, "/setup name=deepseek api_key=sk-test").await;
 
     let providers = handle.configured_providers();
@@ -1179,6 +1184,24 @@ async fn a_session_resumed_in_another_directory_says_so() {
         .expect("a session started elsewhere must say so");
     assert!(notice.contains("/elsewhere"), "{notice}");
     handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn session_writer_is_released_on_shutdown() {
+    let tmp = tempdir::TempDir::new("app-session-writer").unwrap();
+    let dir = tmp.path().join("sessions");
+    write_session_with_working_dir(&dir, "shared", Some(&canonical_root(tmp.path())));
+    let builder = AppBuilder::new(tmp.path());
+    let handle = builder.open_session_in(&dir, Some("shared")).await.unwrap();
+    let error = builder
+        .open_session_in(&dir, Some("shared"))
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("already open for writing"));
+    handle.shutdown().await;
+    let again = builder.open_session_in(&dir, Some("shared")).await.unwrap();
+    again.shutdown().await;
 }
 
 #[tokio::test]
@@ -2802,10 +2825,14 @@ async fn repro_ask_mode_bash_requests_approval() {
         "phase: {:?}",
         handle.state().levels.phase
     );
+    assert!(
+        matches!(handle.pending_request(), Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) if id == request_id)
+    );
     handle.respond(
         request_id,
         UserResponse::Approval(ApprovalDecision::Approved),
     );
+    assert!(handle.pending_request().is_none());
 
     while let Some(ev) = rx.recv().await {
         if let AppEventKind::Agent(env) = &ev.kind
@@ -2915,12 +2942,16 @@ async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
         handle.state().levels.phase
     );
 
+    assert!(
+        matches!(handle.pending_request(), Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id: id, .. }))) if id == request_id)
+    );
     handle.respond(
         request_id,
         UserResponse::Answer(AnswerResponse::Answered {
             answer: ANSWER.into(),
         }),
     );
+    assert!(handle.pending_request().is_none());
 
     while let Some(ev) = rx.recv().await {
         if let AppEventKind::Agent(env) = &ev.kind
@@ -2992,10 +3023,14 @@ async fn loop_limit_continue_completes_turn() {
         "phase: {:?}",
         handle.state().levels.phase
     );
+    assert!(
+        matches!(handle.pending_request(), Some((_, AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id: id, .. }))) if id == request_id)
+    );
     handle.respond(
         request_id,
         UserResponse::LoopLimit(LoopLimitDecision::Continue),
     );
+    assert!(handle.pending_request().is_none());
 
     while let Some(ev) = rx.recv().await {
         if let AppEventKind::Agent(env) = &ev.kind
