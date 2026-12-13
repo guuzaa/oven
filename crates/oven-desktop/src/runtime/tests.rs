@@ -377,10 +377,10 @@ async fn run() {
     assert_eq!(preferences::pins(), pins);
     preferences::save_pins(&Default::default()).await.unwrap();
     assert!(preferences::pins().is_empty());
-    preferences::save(crate::i18n::Locale::Zh).await.unwrap();
-    assert_eq!(preferences::load(), crate::i18n::Locale::Zh);
-    preferences::save(crate::i18n::Locale::En).await.unwrap();
-    assert_eq!(preferences::load(), crate::i18n::Locale::En);
+    for lang in crate::i18n::Locale::ALL {
+        preferences::save(lang).await.unwrap();
+        assert_eq!(preferences::load(), lang);
+    }
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
     let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));

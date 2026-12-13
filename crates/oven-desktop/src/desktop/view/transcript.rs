@@ -261,12 +261,15 @@ impl Reading {
                 .into_any_element(),
             RowKind::User | RowKind::Reply => {
                 let bubble = div()
-                    .max_w(relative(0.80))
+                    .max_w(relative(1.0))
+                    .min_w_0()
+                    .text_size(px(15.))
+                    .line_height(px(24.))
                     .bg(rgb(t.bubble))
                     .rounded(px(16.))
-                    .rounded_br(px(5.))
+                    .rounded_br(px(6.))
                     .px_4()
-                    .py_3();
+                    .py(px(10.));
                 bar()
                     .w_full()
                     .justify_end()
@@ -277,6 +280,7 @@ impl Reading {
                     .child(copy)
                     .child(
                         column()
+                            .max_w(relative(0.82))
                             .items_end()
                             .gap_2()
                             .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
@@ -328,13 +332,28 @@ impl Reading {
                     .w_full()
                     .px_6()
                     .py_2()
-                    .gap_1()
+                    .gap(px(10.))
                     .child(header);
                 // Allocate one selection ID per text block or table cell.
                 let mut part = 0;
                 for block in markdown(&row.body, t) {
+                    let mut container = column().w_full().text_size(px(15.)).line_height(px(25.));
                     let (language, block) = match block {
                         Block::Text(text) => (None, text),
+                        Block::Heading(level, text) => {
+                            use pulldown_cmark::HeadingLevel::*;
+                            let size = match level {
+                                H1 => 21.,
+                                H2 => 19.,
+                                _ => 17.,
+                            };
+                            container = container
+                                .text_size(px(size))
+                                .line_height(px(size + 8.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .when(part > 0, |b| b.mt_2());
+                            (None, text)
+                        }
                         Block::Code(language, text) => (Some(language), text),
                         Block::Table(table) => {
                             let count = table.rows.len() * table.columns.len();
@@ -349,10 +368,9 @@ impl Reading {
                         }
                     };
                     let code = language.is_some();
-                    let mut container = column().w_full();
                     if let Some(language) = language {
                         let source = block.text.clone();
-                        container = container.bg(rgb(t.faint)).rounded_lg().my_1().child(
+                        container = container.bg(rgb(t.faint)).rounded_lg().child(
                             bar()
                                 .pl_3()
                                 .pr_1()
@@ -610,14 +628,13 @@ impl Reading {
                 div()
                     .cursor_text()
                     .text_color(rgb(t.ink))
-                    .line_height(px(23.))
-                    .text_size(px(14.))
                     .when(tool, |d| {
                         d.bg(rgb(t.faint))
                             .rounded_md()
                             .p_3()
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
-                            .text_size(px(12.))
+                            .text_size(px(13.))
+                            .line_height(px(21.))
                     })
                     .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                         let pos = body.floor_char_boundary(
@@ -750,7 +767,7 @@ mod tests {
             "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
             t,
         );
-        let Block::Text(block) = &blocks[0] else {
+        let Block::Text(block) = &blocks[1] else {
             panic!("expected text")
         };
         let text = &block.text;

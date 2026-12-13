@@ -1,7 +1,7 @@
 //! Keep byte ranges local to each selectable block, even during streaming.
 use super::Theme;
 use gpui::{FontStyle, FontWeight, HighlightStyle, rgb};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{fmt::Write, ops::Range};
 
 pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
@@ -14,6 +14,7 @@ pub(super) struct RichText {
 
 pub(super) enum Block {
     Text(RichText),
+    Heading(HeadingLevel, RichText),
     Code(String, RichText),
     Table(Table),
 }
@@ -25,6 +26,16 @@ pub(super) struct Table {
     pub rows: Vec<Vec<RichText>>,
 }
 
+// Block spacing belongs to the layout. Only remove the list separator we added.
+fn flush_text(block: &mut RichText, blocks: &mut Vec<Block>) {
+    if block.text.ends_with('\n') {
+        block.text.pop();
+    }
+    if !block.text.is_empty() {
+        blocks.push(Block::Text(std::mem::take(block)));
+    }
+}
+
 pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
     let mut blocks = vec![];
     let mut block = RichText::default();
@@ -33,21 +44,20 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
     let mut row = Vec::new();
     let mut bold = 0;
     let mut italic = 0;
+    let mut link = None;
     let mut lists = Vec::new();
     for event in Parser::new_ext(source, Options::ENABLE_TABLES) {
         match event {
-            Event::Start(Tag::Strong | Tag::Heading { .. }) => bold += 1,
+            Event::Start(Tag::Strong) => bold += 1,
             Event::End(TagEnd::Strong) => bold -= 1,
-            Event::End(TagEnd::Heading(_)) => {
-                bold -= 1;
-                block.text.push('\n')
+            Event::Start(Tag::Heading { .. }) => flush_text(&mut block, &mut blocks),
+            Event::End(TagEnd::Heading(level)) => {
+                blocks.push(Block::Heading(level, std::mem::take(&mut block)));
             }
             Event::Start(Tag::Emphasis) => italic += 1,
             Event::End(TagEnd::Emphasis) => italic -= 1,
             Event::Start(tag @ (Tag::CodeBlock(_) | Tag::Table(_))) => {
-                if !block.text.is_empty() {
-                    blocks.push(Block::Text(std::mem::take(&mut block)));
-                }
+                flush_text(&mut block, &mut blocks);
                 match tag {
                     Tag::Table(columns) => table.columns = columns,
                     Tag::CodeBlock(CodeBlockKind::Fenced(info)) => {
@@ -74,6 +84,9 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
             Event::Start(Tag::List(start)) => lists.push(start),
             Event::End(TagEnd::List(_)) => {
                 lists.pop();
+                if lists.is_empty() {
+                    flush_text(&mut block, &mut blocks);
+                }
             }
             Event::Start(Tag::Item) => {
                 if !block.text.is_empty() && !block.text.ends_with('\n') {
@@ -89,6 +102,9 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
                     block.text.push_str("•  ")
                 }
             }
+            Event::End(TagEnd::Paragraph) if lists.is_empty() => {
+                flush_text(&mut block, &mut blocks)
+            }
             Event::End(TagEnd::Paragraph | TagEnd::Item) => {
                 if !block.text.ends_with('\n') {
                     block.text.push('\n')
@@ -96,8 +112,17 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
             }
             Event::HardBreak | Event::SoftBreak => block.text.push('\n'),
             Event::Start(Tag::Link { dest_url, .. }) => {
-                block.text.push_str(&dest_url);
-                block.text.push(' ')
+                link = Some((block.text.len(), dest_url));
+            }
+            Event::End(TagEnd::Link) => {
+                if let Some((start, url)) = link.take() {
+                    let label = &block.text[start..];
+                    if label.is_empty() {
+                        block.text.push_str(&url);
+                    } else if !url.is_empty() && label != url.as_ref() {
+                        write!(block.text, " ({url})").unwrap();
+                    }
+                }
             }
             Event::Rule => block.text.push_str("────────\n"),
             e @ (Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_)) => {
@@ -127,15 +152,37 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
             _ => {}
         }
     }
-    if !block.text.is_empty() {
-        blocks.push(Block::Text(block))
-    }
+    flush_text(&mut block, &mut blocks);
     blocks
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn prose_blocks_keep_local_ranges_and_compact_lists() {
+        let blocks = markdown(
+            "## 見出し\n\n**본문**\n줄 바꿈\n\n- 一\n- 二\n\n[文档](https://example.com)\n\n<https://example.com>",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let [
+            Block::Heading(HeadingLevel::H2, title),
+            Block::Text(body),
+            Block::Text(list),
+            Block::Text(link),
+            Block::Text(url),
+        ] = blocks.as_slice()
+        else {
+            panic!("expected heading, paragraph, list and links")
+        };
+        assert_eq!(title.text, "見出し");
+        assert_eq!(body.text, "본문\n줄 바꿈");
+        assert_eq!(&body.text[body.styles[0].0.clone()], "본문");
+        assert_eq!(list.text, "•  一\n•  二");
+        assert_eq!(link.text, "文档 (https://example.com)");
+        assert_eq!(url.text, "https://example.com");
+    }
+
     #[test]
     fn code_keeps_whitespace_and_ranges_restart_after_fence() {
         let t = Theme::new(gpui::WindowAppearance::Light);

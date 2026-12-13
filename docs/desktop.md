@@ -140,8 +140,9 @@ and unsent input.
 
 ## Desktop controls
 
-Oven follows the system appearance. It starts in Simplified Chinese for
-Chinese locales and English otherwise. Use **Settings → Language** to switch immediately. Oven stores the choice in `~/.oven/desktop-language`.
+Oven follows the system appearance. It matches the system language to
+Simplified Chinese, English, Japanese or Korean and defaults to English
+for other languages. Use **Settings → Language** to switch immediately. Oven stores the choice in `~/.oven/desktop-language`.
 Messages, tool output and backend diagnostics keep their original text.
 
 Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode
@@ -153,7 +154,7 @@ and requests confirmation for command execution.
 | --- | --- | --- |
 | Open a folder | ⌘O | Ctrl+O |
 | Open settings | ⌘, | Ctrl+, |
-| Save configuration in Settings | ⌘S | Ctrl+S |
+| Save in Settings → User configuration | ⌘S | Ctrl+S |
 | New chat in the current project | ⌘N | Ctrl+N |
 | Show or hide the sidebar | ⌘B | Ctrl+B |
 | Find a project or chat | ⌘F | Ctrl+F |
@@ -240,7 +241,13 @@ Older sessions without working directory metadata remain available via CLI.
 
 ## Settings
 
-Use **Settings** in the sidebar or chat header. Choose a language even
+Open **Settings** in the sidebar or chat header. Select **Language**,
+**Model settings**, **User configuration** or **Environment**. On the
+settings home and language pages, use ↑/↓ or Tab to move and Enter to
+select. Esc goes back one level. The close button dismisses the dialog
+from any page.
+
+Choose a language even
 before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.
 **Select a model** searches across providers and accepts a full model ID.
@@ -313,7 +320,9 @@ checks undo, redo and reverse selection after multiline paste. It supplies
 paste text directly to leave the system clipboard untouched. It checks single submission
 and explicit approval, and verifies the reading position during an update
 to a 1,000-message conversation. It also opens a 5,760-line simulated patch
-and displays the trace and settings panels. The setup check captures form
+and displays the trace panel. It checks multilingual message wrapping,
+keyboard navigation through each settings category and focus restoration
+when the dialog closes. The setup check captures form
 submissions locally, simulates a rejected key and a successful retry, and
 checks focus, scrolling and draft retention. This sends no model request and
 does not save the simulated chat. Use a clean directory since startup loads

@@ -18,6 +18,7 @@ use crate::{
 use activity::{Activity, Item};
 use chat::{Chat, MODES, Panel};
 use gpui::{prelude::*, *};
+use preferences::Section;
 use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
@@ -130,9 +131,12 @@ impl Desktop {
         desktop
     }
 
-    fn switch_language(&mut self, cx: &mut Context<Self>) {
+    fn switch_language(&mut self, lang: Locale, cx: &mut Context<Self>) {
+        if self.lang == lang {
+            return;
+        }
         self.groups.take();
-        self.lang = self.lang.other();
+        self.lang = lang;
         cx.set_global(self.lang);
         for chat in self.chats.values() {
             chat.list.remeasure();

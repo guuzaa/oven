@@ -1,7 +1,35 @@
 use super::*;
 use runtime::settings::{self, Values};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Section {
+    Language,
+    Models,
+    Config,
+    Environment,
+}
+
+impl Section {
+    pub const ALL: [Self; 4] = [
+        Self::Language,
+        Self::Models,
+        Self::Config,
+        Self::Environment,
+    ];
+
+    pub fn title(self) -> Key {
+        match self {
+            Self::Language => Key::Language,
+            Self::Models => Key::Settings,
+            Self::Config => Key::UserConfig,
+            Self::Environment => Key::Environment,
+        }
+    }
+}
+
 pub(super) struct Preferences {
+    pub section: Option<Section>,
+    pub cursor: Option<usize>,
     pub tools: runtime::environment::Tools,
     pub open: bool,
     pub expanded_provider: Option<String>,
@@ -13,6 +41,8 @@ pub(super) struct Preferences {
 impl Preferences {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            section: None,
+            cursor: None,
             tools: vec![],
             open: false,
             expanded_provider: None,
@@ -40,9 +70,22 @@ impl Desktop {
         cx.notify();
     }
 
+    pub(super) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.preferences.section = Some(section);
+        self.preferences.cursor = None;
+        self.refocus = true;
+        cx.notify();
+    }
+
     pub(super) fn navigate_back(&mut self, cx: &mut Context<Self>) {
         if self.preferences.open {
-            self.close_settings(cx);
+            if let Some(section) = self.preferences.section.take() {
+                self.preferences.cursor = Section::ALL.iter().position(|&item| item == section);
+                self.refocus = true;
+                cx.notify();
+            } else {
+                self.close_settings(cx);
+            }
             return;
         }
         if let Some(i) = self.active {
@@ -69,6 +112,8 @@ impl Desktop {
             return;
         }
         self.preferences.open = true;
+        self.preferences.section = None;
+        self.preferences.cursor = None;
         self.preferences.expanded_provider = None;
         self.refocus = true;
         if let Some(i) = self.active {

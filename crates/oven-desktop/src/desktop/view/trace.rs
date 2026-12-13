@@ -134,6 +134,14 @@ impl Desktop {
                 "{} 轮 · {} 步 · {} 次工具调用 · {} 输入 / {} 输出 tokens",
                 stats.turns, stats.steps, stats.tools, stats.input, stats.output
             ),
+            Locale::Ja => format!(
+                "{} ターン · {} ステップ · ツール {} 回 · 入力 {} / 出力 {} トークン",
+                stats.turns, stats.steps, stats.tools, stats.input, stats.output
+            ),
+            Locale::Ko => format!(
+                "{}턴 · {}단계 · 도구 {}회 · 입력 {} / 출력 {} 토큰",
+                stats.turns, stats.steps, stats.tools, stats.input, stats.output
+            ),
             Locale::En => format!(
                 "Turns {} · Steps {} · Tools {} · Tokens {} in / {} out",
                 stats.turns, stats.steps, stats.tools, stats.input, stats.output

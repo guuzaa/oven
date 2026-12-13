@@ -1,5 +1,5 @@
 //! Native smoke check. Only the isolated first-chat fixture submits a prompt.
-use super::{ChatId, Desktop, Item, Panel};
+use super::{ChatId, Desktop, Item, Panel, Section};
 use crate::model::{Row, RowKind};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, Window, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
@@ -30,6 +30,11 @@ pub(crate) enum WindowCheck {
     Rejected,
     Models,
     Settings,
+    Languages,
+    Config,
+    Environment,
+    ModelPreferences,
+    SettingsHome,
     SettingsProviders,
     SettingsModels,
     BackToProviders,
@@ -210,8 +215,10 @@ impl WindowCheck {
                     status: oven_app::TodoStatus::InProgress,
                 }];
                 chat.todos_open = true;
-                Arc::make_mut(&mut frame.history).rows =
-                    vec![Arc::new(Row::new(RowKind::User, "检查项目"))];
+                Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(
+                    RowKind::User,
+                    "检查项目 日本語 한국어 Oven ".repeat(5),
+                ))];
                 let mut thought = Row::new(RowKind::Thinking(None), "检查输入\n读取文件");
                 thought.running = true;
                 frame.live = vec![Arc::new(thought)];
@@ -220,7 +227,9 @@ impl WindowCheck {
             }
             Self::Streaming => {
                 let bounds = chat.list.bounds_for_item(1)?;
-                if bounds.size.height != px(40.) {
+                if bounds.size.height != px(40.)
+                    || chat.list.bounds_for_item(0)?.size.height < px(90.)
+                {
                     return Some(false);
                 }
                 let mut frame = chat.frame.clone();
@@ -233,7 +242,7 @@ impl WindowCheck {
                     Arc::new(Row::new(RowKind::Tool("Read README.md".into()), "Oven")),
                     Arc::new(Row::new(
                         RowKind::Assistant,
-                        "已读取 **README.md**。\n\n```rust\nlet x = 1;\n```\n\n|文件|数量|\n|---|---:|\n|`README.md`|1|",
+                        "## 概要\n\n已读取 **README.md**。\n\n```rust\nlet x = 1;\n```\n\n|文件|数量|\n|---|---:|\n|`README.md`|1|",
                     )),
                 ]);
                 chat.update(frame, cx);
@@ -559,11 +568,53 @@ impl WindowCheck {
             }
             Self::Models => {
                 desktop.show_settings(cx);
-                desktop.preferences.expanded_provider = Some("OpenAI".into());
                 Self::Settings
             }
             Self::Settings => {
-                if !desktop.preferences.open {
+                if !desktop.preferences.open || desktop.preferences.section.is_some() {
+                    return Some(false);
+                }
+                desktop.key(&key("down"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                Self::Languages
+            }
+            Self::Languages => {
+                if desktop.preferences.section != Some(Section::Language) {
+                    return Some(false);
+                }
+                desktop.key(&key("down"), w, cx);
+                desktop.key(&key("up"), w, cx);
+                if desktop.preferences.cursor.map(|i| super::Locale::ALL[i]) != Some(desktop.lang) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                desktop.key(&key("down"), w, cx);
+                desktop.key(&key("down"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                Self::Config
+            }
+            Self::Config => {
+                if desktop.preferences.section != Some(Section::Config) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                desktop.key(&key("tab"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                Self::Environment
+            }
+            Self::Environment => {
+                if desktop.preferences.section != Some(Section::Environment) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                desktop.key(&key("up"), w, cx);
+                desktop.key(&key("up"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                desktop.preferences.expanded_provider = Some("OpenAI".into());
+                Self::ModelPreferences
+            }
+            Self::ModelPreferences => {
+                if desktop.preferences.section != Some(Section::Models) {
                     return Some(false);
                 }
                 desktop.open_panel(Panel::Providers, cx);
@@ -592,8 +643,16 @@ impl WindowCheck {
             }
             Self::BackToSettings => {
                 if !desktop.preferences.open
+                    || desktop.preferences.section != Some(Section::Models)
                     || desktop.preferences.expanded_provider.as_deref() != Some("OpenAI")
                 {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                Self::SettingsHome
+            }
+            Self::SettingsHome => {
+                if !desktop.preferences.open || desktop.preferences.section.is_some() {
                     return Some(false);
                 }
                 desktop.key(&key("escape"), w, cx);
@@ -607,6 +666,7 @@ impl WindowCheck {
                     return Some(false);
                 }
                 desktop.show_settings(cx);
+                desktop.show_section(Section::Models, cx);
                 desktop.open_panel(Panel::Providers, cx);
                 Self::CloseSettingsDialog
             }

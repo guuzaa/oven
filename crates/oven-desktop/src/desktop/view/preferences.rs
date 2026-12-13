@@ -8,7 +8,12 @@ impl Desktop {
             .map(|i| &self.chats[&i])
             .filter(|c| c.in_settings());
         let (title, content) = match nested {
-            None => (Key::Preferences, self.preferences_view(w, cx)),
+            None => (
+                self.preferences
+                    .section
+                    .map_or(Key::Preferences, Section::title),
+                self.preferences_view(w, cx),
+            ),
             Some(c) => match c.panel {
                 Panel::Providers => (Key::Providers, self.providers(c, cx)),
                 Panel::Models => (Key::Models, self.models(w, c, cx)),
@@ -21,15 +26,18 @@ impl Desktop {
             .px_4()
             .border_b_1()
             .border_color(rgb(t.line))
-            .when(nested.is_some(), |bar| {
-                bar.child(
-                    t.control("settings-back")
-                        .aria_label(self.t(Key::GoBack))
-                        .w(px(32.))
-                        .child(Icon::Back.draw(18.))
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                )
-            })
+            .when(
+                nested.is_some() || self.preferences.section.is_some(),
+                |bar| {
+                    bar.child(
+                        t.control("settings-back")
+                            .aria_label(self.t(Key::GoBack))
+                            .w(px(32.))
+                            .child(Icon::Back.draw(18.))
+                            .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
+                    )
+                },
+            )
             .child(
                 div()
                     .flex_1()
@@ -66,7 +74,15 @@ impl Desktop {
                     .occlude()
                     .size_full()
                     .max_w(px(680.))
-                    .max_h(px(720.))
+                    .max_h(px(
+                        if nested.is_none()
+                            && matches!(self.preferences.section, None | Some(Section::Language))
+                        {
+                            320.
+                        } else {
+                            720.
+                        },
+                    ))
                     .rounded(px(16.))
                     .border_1()
                     .border_color(rgb(t.line))
@@ -82,39 +98,85 @@ impl Desktop {
     pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
-        let mut languages = bar()
-            .child(Icon::Language.draw(18.))
-            .child(self.t(Key::Language))
-            .child(div().flex_1());
-        for (lang, name) in [(Locale::Zh, "简体中文"), (Locale::En, "English")] {
-            languages = languages.child(
-                t.button(name, name, false)
-                    .when(self.lang == lang, |b| {
-                        b.bg(rgb(t.bubble))
-                            .text_color(rgb(t.accent))
-                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.lang != lang {
-                            s.switch_language(cx)
-                        }
-                    })),
-            );
-        }
-        let card = || {
-            column()
-                .gap_2()
-                .p_4()
-                .border_1()
-                .border_color(rgb(t.line))
-                .rounded(px(14.))
-                .flex_shrink_0()
+        let content = match p.section {
+            None => {
+                let mut menu = column().gap_1();
+                for (i, section) in Section::ALL.into_iter().enumerate() {
+                    let icon = match section {
+                        Section::Language => Icon::Language,
+                        Section::Models => Icon::Agent,
+                        Section::Config => Icon::Settings,
+                        Section::Environment => Icon::Trace,
+                    };
+                    let detail = match section {
+                        Section::Language => Some(self.lang.name()),
+                        Section::Models => self
+                            .active
+                            .map(|id| self.chats[&id].frame.levels.model.as_str()),
+                        _ => None,
+                    };
+                    menu = menu.child(
+                        t.nav(("settings-section", i), icon, self.t(section.title()))
+                            .h(px(52.))
+                            .px_3()
+                            .text_size(px(15.))
+                            .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
+                            .when_some(detail, |b, value| {
+                                b.child(t.muted(value.to_owned()).max_w(relative(0.55)).truncate())
+                            })
+                            .child(Icon::Forward.draw(16.).text_color(rgb(t.muted)))
+                            .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
+                    );
+                }
+                menu
+            }
+            Some(Section::Language) => {
+                let mut languages = column().gap_1();
+                for (i, lang) in Locale::ALL.into_iter().enumerate() {
+                    languages = languages.child(
+                        t.button(lang.code(), lang.name(), false)
+                            .aria_selected(self.lang == lang)
+                            .h(px(52.))
+                            .justify_start()
+                            .text_size(px(15.))
+                            .when(self.lang == lang, |b| {
+                                b.bg(rgb(t.bubble))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(div().flex_1())
+                                    .child(Icon::Check.draw(16.))
+                            })
+                            .when(p.cursor == Some(i), |b| {
+                                b.border_1().border_color(rgb(t.ink))
+                            })
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.preferences.cursor = None;
+                                s.switch_language(lang, cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+                languages
+            }
+            Some(Section::Models) => self.model_preferences(cx),
+            Some(Section::Config) => self.config_preferences(w, cx),
+            Some(Section::Environment) => self.environment_preferences(),
         };
-        let mut model = card().child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(self.t(Key::Settings)),
-        );
+        column().flex_1().min_h_0().child(
+            column()
+                .size_full()
+                .id((
+                    "settings-scroll",
+                    p.section.map_or(0, |section| section as usize + 1),
+                ))
+                .overflow_y_scroll()
+                .child(content.flex_shrink_0().p_4()),
+        )
+    }
+
+    fn model_preferences(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let p = &self.preferences;
+        let mut model = column().gap_2();
         if let Some(i) = self.active {
             let mut buttons = bar();
             for (id, key, panel) in [
@@ -181,13 +243,13 @@ impl Desktop {
                     .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
             )
         }
-        let mut environment = card()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t(Key::Environment)),
-            )
-            .child(t.muted(self.t(Key::ToolHint)));
+        model
+    }
+
+    fn environment_preferences(&self) -> Div {
+        let t = self.theme;
+        let p = &self.preferences;
+        let mut environment = column().gap_3().child(t.muted(self.t(Key::ToolHint)));
         for (name, path) in &p.tools {
             let value = match path {
                 Some(path) => t.muted(path.display().to_string()),
@@ -199,15 +261,16 @@ impl Desktop {
                     .child(value.flex_1().min_w_0()),
             );
         }
-        let mut config = card()
+        environment
+    }
+
+    fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let p = &self.preferences;
+        let mut config = column()
+            .gap_3()
             .child(
                 bar()
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t(Key::UserConfig)),
-                    )
                     .child(
                         t.button("edit-config", self.t(Key::EditConfig), false)
                             .text_color(rgb(t.accent))
@@ -253,26 +316,6 @@ impl Desktop {
                     ),
             );
         }
-        column().flex_1().items_center().child(
-            column()
-                .flex_1()
-                .items_center()
-                .w_full()
-                .id("settings-scroll")
-                .overflow_y_scroll()
-                .child(
-                    column()
-                        .w_full()
-                        .max_w(px(680.))
-                        .flex_shrink_0()
-                        .px_5()
-                        .py_3()
-                        .gap_3()
-                        .child(card().child(languages))
-                        .child(model)
-                        .child(config)
-                        .child(environment),
-                ),
-        )
+        config
     }
 }

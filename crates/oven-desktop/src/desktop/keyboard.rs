@@ -73,8 +73,37 @@ impl Desktop {
             if fields.iter().any(|f| f.read(cx).composing()) {
                 return;
             }
+            let p = &self.preferences;
+            let choices = match p.section {
+                None => Section::ALL.len(),
+                Some(Section::Language) => Locale::ALL.len(),
+                _ => 0,
+            };
             match k.key.as_str() {
                 "escape" => self.navigate_back(cx),
+                "up" | "down" | "tab" if choices > 0 => {
+                    let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+                    let current = p.cursor.or_else(|| {
+                        p.section
+                            .and_then(|_| Locale::ALL.iter().position(|&l| l == self.lang))
+                    });
+                    self.preferences.cursor = Some(if reverse {
+                        (current.unwrap_or(0) + choices - 1) % choices
+                    } else {
+                        current.map_or(0, |i| (i + 1) % choices)
+                    });
+                    cx.notify();
+                }
+                "enter" if choices > 0 => {
+                    if let Some(i) = p.cursor {
+                        if p.section.is_none() {
+                            self.show_section(Section::ALL[i], cx);
+                        } else {
+                            self.switch_language(Locale::ALL[i], cx);
+                        }
+                    }
+                }
+                _ if p.section != Some(Section::Config) => return,
                 "s" if cmd => self.config_task(true, cx),
                 "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
                     self.config_task(true, cx)
