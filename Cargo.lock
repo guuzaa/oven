@@ -1955,6 +1955,7 @@ dependencies = [
 name = "oven-app"
 version = "0.1.6"
 dependencies = [
+ "aho-corasick",
  "async-trait",
  "axum",
  "futures",

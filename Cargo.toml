@@ -26,6 +26,7 @@ oven-tui = { path = "./crates/oven-tui" }
 oven-llm = { path = "./crates/oven-llm" }
 
 # External dependencies
+aho-corasick = "1"
 anyhow = "1"
 ansi-to-tui = "8"
 async-trait = "0.1"

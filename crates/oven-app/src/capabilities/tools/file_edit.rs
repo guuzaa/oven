@@ -1,10 +1,12 @@
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use aho_corasick::AhoCorasick;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::{labeled, numbered, require_str, resolve_within};
+use super::{labeled, require_str, resolve_within};
 use oven_agent::{Tool, ToolCaps, ToolOutcome, TurnContext};
 use oven_proto::AgentError;
 use oven_proto::{ToolPermission, ToolView};
@@ -27,13 +29,7 @@ impl FileEditTool {
     pub fn view_input(input: &Value) -> ToolView {
         let mut view = labeled(Self::VERB, input, "path");
         if let Ok(edits) = Self::parse_edits(input) {
-            view.detail = Some(
-                edits
-                    .iter()
-                    .map(|edit| diff_lines(edit.old_string, edit.new_string))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+            view.detail = Some(render_diff(edits.iter().map(|edit| (edit, None))));
         }
         view
     }
@@ -90,6 +86,88 @@ fn apply_edits<'a>(
     edits: &'a [Edit<'_>],
     path: &Path,
 ) -> Result<(String, Vec<AppliedEdit<'a>>), AgentError> {
+    // Amortize matcher construction only for substantial batches.
+    if edits.len() >= 8
+        && content.len() >= 64 * 1024
+        && let Some(result) = apply_ordered(content, edits)
+    {
+        return Ok(result);
+    }
+    apply_sequential(content, edits, path)
+}
+
+fn newlines(text: &str) -> usize {
+    text.bytes().filter(|&byte| byte == b'\n').count()
+}
+
+/// Match the original once and build the output in source order. Any doubt
+/// about uniqueness or dependencies sends the original input to the sequential
+/// implementation, which also owns all diagnostics.
+fn apply_ordered<'a>(
+    content: &str,
+    edits: &'a [Edit<'_>],
+) -> Option<(String, Vec<AppliedEdit<'a>>)> {
+    let longest = edits.iter().map(|edit| edit.old_string.len()).max()?;
+    // Bound both the pattern set and the total boundary checks. A single
+    // very long pattern must not turn each check into a full-file scan.
+    if longest.saturating_mul(edits.len()) > content.len().min(1024 * 1024)
+        || edits.iter().any(|edit| edit.old_string.is_empty())
+    {
+        return None;
+    }
+    let matcher = AhoCorasick::new(edits.iter().map(|edit| edit.old_string)).ok()?;
+    let mut output = String::with_capacity(content.len());
+    let mut applied = Vec::with_capacity(edits.len());
+    let mut cursor = 0;
+    let mut line = 1;
+    let mut window = Vec::new();
+    let reach = longest - 1;
+    for found in matcher.find_overlapping_iter(content) {
+        let index = applied.len();
+        if found.pattern().as_usize() != index || found.start() < cursor {
+            return None;
+        }
+        let edit = &edits[index];
+        let gap = &content[cursor..found.start()];
+        output.push_str(gap);
+        line += newlines(gap);
+        applied.push(AppliedEdit { edit, line });
+        cursor = found.end();
+
+        // A replacement can introduce a second match for a later edit,
+        // including across a deletion. Only the adjacent pattern-length
+        // fringes can participate. Use bytes so fringes may split UTF-8.
+        if index + 1 < edits.len() {
+            window.clear();
+            window.extend_from_slice(&output.as_bytes()[output.len().saturating_sub(reach)..]);
+            let left = window.len();
+            window.extend_from_slice(edit.new_string.as_bytes());
+            let right = window.len();
+            window.extend_from_slice(
+                &content.as_bytes()[cursor..(cursor + reach).min(content.len())],
+            );
+            if matcher
+                .find_overlapping_iter(&window)
+                .any(|m| m.pattern().as_usize() > index && m.start() < right && m.end() > left)
+            {
+                return None;
+            }
+        }
+        output.push_str(edit.new_string);
+        line += newlines(edit.new_string);
+    }
+    if applied.len() != edits.len() {
+        return None;
+    }
+    output.push_str(&content[cursor..]);
+    Some((output, applied))
+}
+
+fn apply_sequential<'a>(
+    content: &str,
+    edits: &'a [Edit<'_>],
+    path: &Path,
+) -> Result<(String, Vec<AppliedEdit<'a>>), AgentError> {
     let mut content = content.to_string();
     let mut applied = Vec::with_capacity(edits.len());
     for (index, edit) in edits.iter().enumerate() {
@@ -109,34 +187,37 @@ fn apply_edits<'a>(
                 path.display()
             )));
         }
-        let line = content[..offset].matches('\n').count() + 1;
+        let line = newlines(&content[..offset]) + 1;
         applied.push(AppliedEdit { edit, line });
-        content = content.replacen(edit.old_string, edit.new_string, 1);
+        content.replace_range(offset..offset + edit.old_string.len(), edit.new_string);
     }
     Ok((content, applied))
 }
 
-fn diff_lines(old_string: &str, new_string: &str) -> String {
-    let removed = old_string.lines().map(|line| format!("- {line}"));
-    let added = new_string.lines().map(|line| format!("+ {line}"));
-    removed.chain(added).collect::<Vec<_>>().join("\n")
-}
-
-/// The diff of an edit that landed, with a gutter naming the line each side
-/// sits on: the removed lines in the file as it was, the added ones in the
-/// file as it now is. The sign comes first, the way a frontend reads a diff.
-fn landed_diff(applied: &AppliedEdit<'_>) -> String {
-    let lines = |text: &str, sign: char| {
-        text.lines()
-            .enumerate()
-            .map(|(index, line)| format!("{sign} {}", numbered(applied.line + index, line)))
-            .collect::<Vec<_>>()
-    };
-    lines(applied.edit.old_string, '-')
-        .into_iter()
-        .chain(lines(applied.edit.new_string, '+'))
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Proposed and landed edits share the same sign-first format. Only a
+/// landed edit has a line number. Write directly into one buffer.
+fn render_diff<'a>(edits: impl Iterator<Item = (&'a Edit<'a>, Option<usize>)>) -> String {
+    let mut out = String::new();
+    for (index, (edit, first_line)) in edits.enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let start = out.len();
+        for (sign, text) in [('-', edit.old_string), ('+', edit.new_string)] {
+            for (offset, line) in text.lines().enumerate() {
+                if out.len() != start {
+                    out.push('\n');
+                }
+                out.push(sign);
+                out.push(' ');
+                if let Some(first) = first_line {
+                    let _ = write!(out, "{}:", first + offset);
+                }
+                out.push_str(line);
+            }
+        }
+    }
+    out
 }
 
 #[async_trait]
@@ -197,11 +278,7 @@ impl Tool for FileEditTool {
         oven_host::write(&path, &new_content)
             .await
             .map_err(|e| AgentError::from(format!("write {}: {}", path.display(), e)))?;
-        let detail = applied
-            .iter()
-            .map(landed_diff)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let detail = render_diff(applied.iter().map(|a| (a.edit, Some(a.line))));
         Ok(ToolOutcome {
             output: format!(
                 "edited {}: {} edit(s), {} bytes -> {} bytes",
@@ -223,6 +300,102 @@ mod tests {
 
     fn tmp_dir() -> tempdir::TempDir {
         tempdir::TempDir::new("oven-test").unwrap()
+    }
+
+    #[test]
+    fn ordered_batch_preserves_unicode_crlf_and_shifted_line_numbers() {
+        let keys: Vec<_> = (0..20).map(|i| format!("目标{i:02}")).collect();
+        let edits: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| Edit {
+                old_string: key,
+                new_string: ["甲\r\n乙\n", "", "合并", "🦀"][i % 4],
+            })
+            .collect();
+        let content = keys.join("🦀\r\n中");
+        let (after, applied) = apply_ordered(&content, &edits).unwrap();
+        let (expected, sequential) = apply_sequential(&content, &edits, Path::new("x")).unwrap();
+        assert_eq!(after, expected);
+        assert_eq!(
+            applied.iter().map(|a| a.line).collect::<Vec<_>>(),
+            sequential.iter().map(|a| a.line).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn replacement_must_not_introduce_another_match_for_a_later_edit() {
+        for (source, replacement) in [
+            ("x ........ abc", "abc"),
+            ("ax ........ abc", "bc"),
+            ("xc ........ abc", "ab"),
+            ("axc ........ abc", "b"),
+            ("axbc ........ abc", ""),
+        ] {
+            let edits = [
+                Edit {
+                    old_string: "x",
+                    new_string: replacement,
+                },
+                Edit {
+                    old_string: "abc",
+                    new_string: "done",
+                },
+            ];
+            assert!(apply_ordered(source, &edits).is_none(), "{source}");
+            let err = apply_sequential(source, &edits, Path::new("x"))
+                .err()
+                .unwrap();
+            assert!(err.message.contains("edit[1]: old_string matched 2 times"));
+        }
+    }
+
+    #[test]
+    fn overlapping_dependent_and_out_of_order_edits_use_sequential_semantics() {
+        for (source, first, replacement, second) in [
+            ("aaa .... x", "aa", "z", "x"),
+            ("first .... next", "next", "z", "first"),
+            ("one .... two", "one", "new", "new"),
+            ("abc .... abc", "abc", "z", "abc"),
+            ("xyz .... abc", "", "z", "abc"),
+        ] {
+            let edits = [
+                Edit {
+                    old_string: first,
+                    new_string: replacement,
+                },
+                Edit {
+                    old_string: second,
+                    new_string: "done",
+                },
+            ];
+            assert!(apply_ordered(source, &edits).is_none(), "{source}");
+        }
+    }
+
+    #[tokio::test]
+    async fn large_dependent_batch_fails_without_writing() {
+        let tmp = tmp_dir();
+        let path = tmp.path().join("a.txt");
+        let source = format!(
+            "{} aXbc abc one two three four five six",
+            "z".repeat(70_000)
+        );
+        std::fs::write(&path, &source).unwrap();
+        let edits: Vec<_> = ["X", "abc", "one", "two", "three", "four", "five", "six"]
+            .iter()
+            .map(|key| json!({"old_string":key,"new_string":""}))
+            .collect();
+        let error = FileEditTool::new(tmp.path())
+            .run(&json!({"path":"a.txt","edit":edits}), &test_context())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("edit[1]: old_string matched 2 times")
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     }
 
     #[test]
@@ -521,5 +694,86 @@ mod tests {
                 err.message
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod benchmarks {
+    use super::*;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn fixture() -> Vec<String> {
+        (0..32_768)
+            .map(|i| format!("pub const ITEM_{i:05}: usize = {i};"))
+            .collect()
+    }
+
+    /// cargo test -p oven-app --lib --release bench_file_edit -- --ignored --nocapture --test-threads=1
+    #[test]
+    #[ignore = "manual timing of in-memory edit application"]
+    fn bench_file_edit() {
+        let lines = fixture();
+        let source = lines.join("\n");
+        for count in [1, 10, 100, 500, 1000] {
+            let edits: Vec<_> = (0..count)
+                .map(|i| Edit {
+                    old_string: &lines[(2 * i + 1) * lines.len() / (2 * count)],
+                    new_string: "// removed",
+                })
+                .collect();
+            let mut samples = Vec::new();
+            for _ in 0..7 {
+                let start = Instant::now();
+                let (after, applied) = black_box(
+                    apply_edits(black_box(&source), &edits, Path::new("constants.rs")).unwrap(),
+                );
+                samples.push(start.elapsed());
+                assert_eq!(after.matches("// removed").count(), count);
+                assert_eq!(applied.len(), count);
+                for (i, edit) in applied.iter().enumerate() {
+                    assert_eq!(edit.line, (2 * i + 1) * lines.len() / (2 * count) + 1);
+                }
+            }
+            samples.sort();
+            eprintln!(
+                "{} bytes, {count} edits, median {:?}",
+                source.len(),
+                samples[3]
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "manual timing including file I/O and diff generation"]
+    async fn bench_file_edit_tool() {
+        use crate::capabilities::tools::test_context;
+        let dir = tempdir::TempDir::new("oven-edit-bench").unwrap();
+        let path = dir.path().join("constants.rs");
+        let tool = FileEditTool::new(dir.path());
+        let cx = test_context();
+        let lines = fixture();
+        let source = lines.join("\n");
+        let mut expected = lines.clone();
+        let count = 1000;
+        let mut edits = Vec::new();
+        for i in 0..count {
+            let index = (2 * i + 1) * lines.len() / (2 * count);
+            edits.push(json!({"old_string":lines[index], "new_string":"// removed"}));
+            expected[index] = "// removed".into();
+        }
+        let args = json!({"path":"constants.rs","edit":edits});
+        let expected = expected.join("\n");
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            std::fs::write(&path, &source).unwrap();
+            let start = Instant::now();
+            let outcome = tool.run(&args, &cx).await.unwrap();
+            samples.push(start.elapsed());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            assert_eq!(outcome.detail.unwrap().lines().count(), 2 * count);
+        }
+        samples.sort();
+        eprintln!("tool.run, {count} edits, median {:?}", samples[3]);
     }
 }
