@@ -44,11 +44,11 @@ macOS Apple Silicon 已通过 release 构建、无窗口检查、含中文和空
 
 ### 发布前待办
 
-- [ ] 跑通 macOS 和 Windows 的 release 构建及无窗口检查，确认 Windows SDK 能编译着色器。
-- [ ] 在两端打开示例窗口，确认中文显示、异步状态刷新、关闭窗口后进程退出。
+- [x] [双平台检查](https://github.com/guuzaa/oven/actions/runs/49114950591)在 0b22fae 上完成 macOS 和 Windows 的 release 构建、无窗口测试、Windows SDK 着色器编译及原生窗口启动和退出。
+- [ ] 在两端人工核对中文字体和候选窗显示。异步刷新和关闭退出已有自动化覆盖。
 - [x] 解决同一会话并发写入问题。桌面进程内复用同一个 `App`，CLI 与桌面端之间增加写入互斥，验证重复打开时有明确提示，退出后可重新打开。
 - [x] 工作区版本已更新至 0.1.8，桌面工程共用根锁文件，已更新 [CHANGELOG](CHANGELOG.md) 并通过本地工作区测试。
-- [ ] 核对 v0.1.8 的双平台检查和发布产物。仓库已有该版本标签。
+- [x] [v0.1.8 发布检查](https://github.com/guuzaa/oven/actions/runs/49114966896)验证 macOS 解压启动和 Windows 安装、启动、重装、卸载。[发布页](https://github.com/guuzaa/oven/releases/tag/v0.1.8)提供两个桌面预览包及各平台 CLI 压缩包。以上记录仅覆盖对应版本。
 
 ## v0.2.0 · 交付桌面应用
 
