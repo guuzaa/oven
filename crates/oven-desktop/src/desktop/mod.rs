@@ -169,7 +169,9 @@ impl Desktop {
         let root = chat.root.clone();
         self.navigation.cancel();
         if let Some(previous) = self.active {
-            self.chats.get_mut(&previous).unwrap().mode_cursor = None
+            let previous = self.chats.get_mut(&previous).unwrap();
+            previous.leave_settings(cx);
+            previous.mode_cursor = None
         }
         self.preferences.open = false;
         self.navigation.touch(i);

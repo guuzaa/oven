@@ -88,7 +88,7 @@ impl Desktop {
 
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
         let t = self.theme;
-        let files = c.panel == Panel::Files;
+        let files = c.background_panel() == Panel::Files;
         let state = if files {
             c.files.state.clone()
         } else {

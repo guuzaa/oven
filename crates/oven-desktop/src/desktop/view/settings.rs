@@ -91,7 +91,9 @@ impl Desktop {
             .flex_1()
             .p_6()
             .gap_3()
-            .child(heading(self.t(Key::Providers)))
+            .when(!c.in_settings(), |b| {
+                b.child(heading(self.t(Key::Providers)))
+            })
             .child(t.muted(self.t(Key::SetupHint)))
             .child(list)
             .child(
@@ -311,7 +313,7 @@ impl Desktop {
             .p_6()
             .child(
                 bar()
-                    .child(heading(self.t(Key::Models)))
+                    .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
                     .child(div().flex_1())
                     .child(
                         self.panel_button("setup", self.t(Key::Configure), Panel::Providers, cx)

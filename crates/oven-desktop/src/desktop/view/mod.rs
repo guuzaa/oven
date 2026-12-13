@@ -66,9 +66,15 @@ impl Desktop {
         panel: Panel,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        self.action(id, title, false, cx, move |c, _| {
-            c.switch_panel(panel);
-        })
+        let i = self.active.unwrap();
+        self.theme
+            .button(id, title, false)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active != Some(i) {
+                    return;
+                }
+                s.open_panel(panel, cx);
+            }))
     }
 
     fn header(&self, c: &Chat, cx: &Context<Self>) -> Div {
@@ -91,7 +97,8 @@ impl Desktop {
                     })),
             );
         }
-        if c.panel == Panel::Chat {
+        let panel = c.background_panel();
+        if panel == Panel::Chat {
             // Reuse the subtitle slot so a notice cannot move a pending approval.
             let subtitle = match c.notice() {
                 Some(text) => t
@@ -153,22 +160,20 @@ impl Desktop {
                 )
             })
         } else {
-            head.child(
-                self.action(
-                    "close",
-                    self.t(if c.panel == Panel::Setup {
-                        Key::Providers
-                    } else {
-                        Key::Back
-                    }),
-                    false,
-                    cx,
-                    Chat::back,
+            let label = if panel == Panel::Setup {
+                Key::Providers
+            } else {
+                Key::Back
+            };
+            head.when(!self.in_settings(), |head| {
+                head.child(
+                    t.button("close", self.t(label), false)
+                        .flex_row_reverse()
+                        .gap_2()
+                        .child(Icon::Back.draw(16.))
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
                 )
-                .flex_row_reverse()
-                .gap_2()
-                .child(Icon::Back.draw(16.)),
-            )
+            })
             .child(
                 div()
                     .flex_1()
@@ -182,7 +187,7 @@ impl Desktop {
                         )
                     }),
             )
-            .child(t.muted("Esc"))
+            .when(!self.in_settings(), |head| head.child(t.muted("Esc")))
         }
     }
 
@@ -327,14 +332,13 @@ impl Render for Desktop {
                     ),
             );
         }
-        if self.preferences.open {
-            main = main.child(self.preferences_view(w, cx))
-        } else if let Some(i) = self.active {
-            let chat = &self.chats[&i];
-            main = main
-                .child(self.header(chat, cx))
-                .children(self.alert(chat, cx));
-            let content = match chat.panel {
+        let active = self.active.map(|i| &self.chats[&i]);
+        if let Some(chat) = active {
+            main = main.child(self.header(chat, cx));
+            if !chat.in_settings() {
+                main = main.children(self.alert(chat, cx));
+            }
+            let content = match chat.background_panel() {
                 Panel::Providers => self.providers(chat, cx),
                 Panel::Setup => self.setup(w, chat, cx),
                 Panel::Models => self.models(w, chat, cx),
@@ -382,6 +386,9 @@ impl Render for Desktop {
             })
             .child(main)
             .children(self.session_popup(cx))
+            .when(self.in_settings(), |root| {
+                root.child(self.settings_overlay(w, cx))
+            })
             .when_some(self.preview.clone(), |root, image| {
                 root.child(
                     div()

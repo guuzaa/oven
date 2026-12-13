@@ -30,6 +30,13 @@ pub(crate) enum WindowCheck {
     Rejected,
     Models,
     Settings,
+    SettingsProviders,
+    SettingsModels,
+    BackToProviders,
+    BackToSettings,
+    BackFromSettings,
+    CloseSettingsDialog,
+    SettingsClosed,
     Restored,
     Notes,
     NoteEditor,
@@ -551,20 +558,76 @@ impl WindowCheck {
                 Self::Models
             }
             Self::Models => {
-                desktop.preferences.open = true;
+                desktop.show_settings(cx);
                 desktop.preferences.expanded_provider = Some("OpenAI".into());
                 Self::Settings
             }
             Self::Settings => {
+                if !desktop.preferences.open {
+                    return Some(false);
+                }
+                desktop.open_panel(Panel::Providers, cx);
+                Self::SettingsProviders
+            }
+            Self::SettingsProviders => {
+                if desktop.preferences.open || chat.panel != Panel::Providers {
+                    return Some(false);
+                }
+                desktop.open_panel(Panel::Models, cx);
+                Self::SettingsModels
+            }
+            Self::SettingsModels => {
+                if chat.panel != Panel::Models || !chat.in_settings() {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                Self::BackToProviders
+            }
+            Self::BackToProviders => {
+                if chat.panel != Panel::Providers || !chat.in_settings() {
+                    return Some(false);
+                }
+                desktop.navigate_back(cx);
+                Self::BackToSettings
+            }
+            Self::BackToSettings => {
                 if !desktop.preferences.open
-                    || !std::env::args_os()
-                        .nth(3)
-                        .is_some_and(|a| a == "--check-upgrade")
+                    || desktop.preferences.expanded_provider.as_deref() != Some("OpenAI")
                 {
-                    return Some(desktop.preferences.open);
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                Self::BackFromSettings
+            }
+            Self::BackFromSettings => {
+                if desktop.preferences.open
+                    || chat.panel != Panel::Models
+                    || !chat.model.read(cx).focus.is_focused(w)
+                {
+                    return Some(false);
+                }
+                desktop.show_settings(cx);
+                desktop.open_panel(Panel::Providers, cx);
+                Self::CloseSettingsDialog
+            }
+            Self::CloseSettingsDialog => {
+                if !chat.in_settings() || chat.panel != Panel::Providers {
+                    return Some(false);
+                }
+                desktop.close_settings(cx);
+                Self::SettingsClosed
+            }
+            Self::SettingsClosed => {
+                if desktop.preferences.open || chat.in_settings() || chat.panel != Panel::Models {
+                    return Some(false);
+                }
+                if !std::env::args_os()
+                    .nth(3)
+                    .is_some_and(|a| a == "--check-upgrade")
+                {
+                    return Some(true);
                 }
                 let root = chat.root.clone();
-                desktop.close_settings(cx);
                 desktop.open(root, Some("upgrade-fixture".into()), cx);
                 Self::Restored
             }

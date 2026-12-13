@@ -85,6 +85,8 @@ pub(super) struct Chat {
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     pub(super) panel: Panel,
+    // First entry is the panel beneath settings. Later entries are nested pages.
+    settings_path: Vec<Panel>,
     pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
 }
@@ -124,6 +126,7 @@ impl Chat {
             list,
             activity,
             panel,
+            settings_path: Vec::new(),
             model,
             todos_open: false,
             mode_cursor: None,
@@ -345,19 +348,61 @@ impl Chat {
             self.command(Command::SetMode { mode });
         }
     }
-    pub(super) fn back(&mut self, cx: &mut App) {
+    pub(super) fn back(&mut self, cx: &mut App) -> bool {
         if self.panel == Panel::Setup {
             self.setup
                 .key
                 .update(cx, |field, cx| field.set(String::new(), cx));
             self.feedback.local = None;
             self.switch_panel(Panel::Providers);
+        } else if let Some(previous) = self.settings_path.pop() {
+            self.panel = previous;
+            return self.settings_path.is_empty();
         } else {
             self.switch_panel(Panel::Chat);
+        }
+        false
+    }
+
+    pub(super) fn in_settings(&self) -> bool {
+        !self.settings_path.is_empty()
+    }
+
+    pub(super) fn background_panel(&self) -> Panel {
+        match self.settings_path.first() {
+            // A form's input entities can only be mounted in one place.
+            Some(Panel::Models | Panel::Providers | Panel::Setup) => Panel::Chat,
+            Some(origin) => *origin,
+            None => self.panel,
+        }
+    }
+
+    pub(super) fn open_panel(&mut self, panel: Panel, from_settings: bool) {
+        if from_settings || self.in_settings() {
+            self.settings_path.push(self.panel);
+            self.panel = panel;
+        } else {
+            self.switch_panel(panel);
+        }
+    }
+
+    pub(super) fn leave_settings(&mut self, cx: &mut App) {
+        if let Some(&origin) = self.settings_path.first() {
+            if self.panel == Panel::Setup {
+                self.back(cx);
+            }
+            self.panel = origin;
+            self.settings_path.clear();
         }
     }
 
     pub(super) fn switch_panel(&mut self, panel: Panel) {
+        if !matches!(panel, Panel::Providers | Panel::Models | Panel::Setup)
+            && let Some(&origin) = self.settings_path.first()
+        {
+            self.panel = origin;
+            self.settings_path.clear();
+        }
         self.mode_cursor = None;
         if self.panel == Panel::Patch && panel != Panel::Patch {
             self.patch = Default::default();

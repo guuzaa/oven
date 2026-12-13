@@ -1,6 +1,84 @@
 use super::*;
 
 impl Desktop {
+    pub(super) fn settings_overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let nested = self
+            .active
+            .map(|i| &self.chats[&i])
+            .filter(|c| c.in_settings());
+        let (title, content) = match nested {
+            None => (Key::Preferences, self.preferences_view(w, cx)),
+            Some(c) => match c.panel {
+                Panel::Providers => (Key::Providers, self.providers(c, cx)),
+                Panel::Models => (Key::Models, self.models(w, c, cx)),
+                Panel::Setup => (Key::Configure, self.setup(w, c, cx)),
+                _ => unreachable!("unexpected settings panel"),
+            },
+        };
+        let header = bar()
+            .h(px(56.))
+            .px_4()
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .when(nested.is_some(), |bar| {
+                bar.child(
+                    t.control("settings-back")
+                        .aria_label(self.t(Key::GoBack))
+                        .w(px(32.))
+                        .child(Icon::Back.draw(18.))
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(16.))
+                    .child(self.t(title)),
+            )
+            .child(
+                t.control("settings-close")
+                    .aria_label(self.t(Key::Dismiss))
+                    .w(px(32.))
+                    .child(Icon::Close.draw(18.))
+                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .child(
+                div()
+                    .id("settings-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000066))
+                    .occlude()
+                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            )
+            .child(
+                column()
+                    .id("settings-dialog")
+                    .occlude()
+                    .size_full()
+                    .max_w(px(680.))
+                    .max_h(px(720.))
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .bg(rgb(t.page))
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(header)
+                    .children(nested.and_then(|c| self.alert(c, cx)))
+                    .child(content),
+            )
+    }
+
     pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
@@ -43,16 +121,10 @@ impl Desktop {
                 ("settings-model", Key::Models, Panel::Models),
                 ("settings-provider", Key::Configure, Panel::Providers),
             ] {
-                buttons =
-                    buttons.child(t.button(id, self.t(key), false).bg(rgb(t.faint)).on_click(
-                        cx.listener(move |s, _, _, cx| {
-                            if s.active != Some(i) {
-                                return;
-                            }
-                            s.chats.get_mut(&i).unwrap().switch_panel(panel);
-                            s.close_settings(cx)
-                        }),
-                    ));
+                buttons = buttons.child(
+                    self.panel_button(id, self.t(key), panel, cx)
+                        .bg(rgb(t.faint)),
+                );
             }
             let levels = &self.chats[&i].frame.levels;
             let active = levels.model.split(':').next().unwrap_or_default();
@@ -181,42 +253,26 @@ impl Desktop {
                     ),
             );
         }
-        column()
-            .flex_1()
-            .child(
-                bar()
-                    .h(px(56.))
-                    .px_5()
-                    .child(heading(self.t(Key::Preferences)))
-                    .child(div().flex_1())
-                    .child(t.muted("Esc"))
-                    .child(
-                        t.control("close-settings")
-                            .aria_label(self.t(Key::Dismiss))
-                            .w(px(32.))
-                            .child(Icon::Close.draw(17.))
-                            .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
-                    ),
-            )
-            .child(
-                column()
-                    .flex_1()
-                    .items_center()
-                    .id("settings-scroll")
-                    .overflow_y_scroll()
-                    .child(
-                        column()
-                            .w_full()
-                            .max_w(px(680.))
-                            .flex_shrink_0()
-                            .px_5()
-                            .py_3()
-                            .gap_3()
-                            .child(card().child(languages))
-                            .child(model)
-                            .child(config)
-                            .child(environment),
-                    ),
-            )
+        column().flex_1().items_center().child(
+            column()
+                .flex_1()
+                .items_center()
+                .w_full()
+                .id("settings-scroll")
+                .overflow_y_scroll()
+                .child(
+                    column()
+                        .w_full()
+                        .max_w(px(680.))
+                        .flex_shrink_0()
+                        .px_5()
+                        .py_3()
+                        .gap_3()
+                        .child(card().child(languages))
+                        .child(model)
+                        .child(config)
+                        .child(environment),
+                ),
+        )
     }
 }

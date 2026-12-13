@@ -74,7 +74,7 @@ impl Desktop {
                 return;
             }
             match k.key.as_str() {
-                "escape" => self.close_settings(cx),
+                "escape" => self.navigate_back(cx),
                 "s" if cmd => self.config_task(true, cx),
                 "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
                     self.config_task(true, cx)
@@ -90,6 +90,9 @@ impl Desktop {
         if cmd && k.key == "," {
             self.show_settings(cx);
             cx.stop_propagation();
+            return;
+        }
+        if self.in_settings() && (cmd || !matches!(k.key.as_str(), "escape" | "tab" | "enter")) {
             return;
         }
         if cmd && k.key == "f" {
@@ -153,8 +156,7 @@ impl Desktop {
         }
         match k.key.as_str() {
             "escape" if c.panel != Panel::Chat => {
-                c.back(cx);
-                self.refocus = true
+                self.navigate_back(cx);
             }
             "escape" if c.todos_open => c.todos_open = false,
             "escape" => c.cancel(),

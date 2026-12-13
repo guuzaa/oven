@@ -168,7 +168,7 @@ impl Desktop {
                 })
                 .child(
                     t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
-                        .when(self.preferences.open, |b| b.bg(rgb(t.selected)))
+                        .when(self.in_settings(), |b| b.bg(rgb(t.selected)))
                         .child(t.muted(if cfg!(target_os = "macos") {
                             "⌘ ,"
                         } else {
@@ -342,7 +342,7 @@ impl Desktop {
             Target::Live(i) => {
                 let chat = &self.chats[i];
                 (
-                    self.active == Some(*i) && !self.preferences.open,
+                    self.active == Some(*i) && !self.in_settings(),
                     if chat.pending().is_some() {
                         Some(Key::Waiting)
                     } else if chat.frame.levels.phase.is_active() {

@@ -130,6 +130,7 @@ catalog! {
     Models:"选择模型","Select a model";
     Switch:"切换模型","Use model";
     Configure:"添加模型","Add model";
+    GoBack:"返回","Back";
     Back:"返回对话","Back to chat";
     Dismiss:"关闭","Dismiss";
     Restore:"恢复输入","Restore draft";
