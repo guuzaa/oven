@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./scripts/worker/public/icon.svg" alt="Oven" width="112" height="112" />
+<img src="./scripts/worker/website/public/icon.svg" alt="Oven" width="112" height="112" />
 
 # Oven
 

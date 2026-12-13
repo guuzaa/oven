@@ -20,3 +20,20 @@ test("preview alone has no Latest badge", () => {
   assert.equal(initial.pending, true);
   assert.equal(latest, undefined);
 });
+
+test("keep unversioned Unreleased notes without marking them as latest", () => {
+  const { versions, latest, initial } = releasesFrom(
+    '<h2 id="unreleased">Unreleased</h2><h3>Desktop</h3><ul><li>Settings</li></ul>' +
+      "<h2>[0.1.8] - 2026-12-13</h2>Published",
+  );
+  assert.equal(versions[0].id, "unreleased");
+  assert.equal(versions[0].pending, true);
+  assert.equal(versions[0].sections[0].name, "Desktop");
+  assert.match(versions[0].sections[0].content, /Settings/);
+  assert.equal(latest?.id, "v0.1.8");
+  assert.equal(initial, latest);
+});
+
+test("reject unknown changelog headings", () => {
+  assert.throws(() => releasesFrom("<h2>Unexpected</h2>"), /Unexpected changelog heading/);
+});
