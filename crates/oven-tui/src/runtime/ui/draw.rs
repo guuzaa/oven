@@ -11,6 +11,10 @@ use super::prompt::OverlayPrompt;
 impl Ui {
     pub(super) fn draw(&mut self, f: &mut Frame<'_>) {
         let area = f.area();
+        if let Some(preview) = &self.preview {
+            preview.draw(f);
+            return;
+        }
         let overlay_height = match self.prompt.as_ref() {
             Some(prompt) => prompt.height(area.width),
             None => self.input.overlay_height(),
@@ -19,9 +23,11 @@ impl Ui {
             Some(rows) => rows,
             None => self.input.height(area.width),
         };
+        let loading_image =
+            self.importing.is_some() && self.views.focused_id().is_none() && self.prompt.is_none();
         let regions = layout::split(
             area,
-            input_h,
+            input_h.saturating_add(u16::from(loading_image)),
             queue::height(self.queue.len()),
             self.views.height(),
             self.todos.height(),
@@ -50,9 +56,19 @@ impl Ui {
             return;
         }
         let armed = self.esc_armed();
+        let mut input = regions.input;
+        if loading_image && input.height > 1 {
+            let label = "Loading image…";
+            f.render_widget(
+                ratatui::widgets::Paragraph::new(label),
+                ratatui::layout::Rect { height: 1, ..input },
+            );
+            input.y += 1;
+            input.height -= 1;
+        }
         self.input.draw_composer(
             f,
-            regions.input,
+            input,
             &self.state,
             composer_hint(
                 &self.input,
@@ -60,7 +76,7 @@ impl Ui {
                 hint::Keys::resting(self.state.busy, armed, self.strip_hint()),
             ),
             self.status
-                .activity_title(&self.state, self.prompt.is_some(), regions.input),
+                .activity_title(&self.state, self.prompt.is_some(), input),
             armed,
         );
         if let Some(overlay) = regions.overlay {

@@ -9,7 +9,7 @@ pub struct Projection {
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
-    submitted: Option<String>,
+    submitted: Option<Row>,
 }
 impl Projection {
     pub fn new(initial: AppState, pending: Option<Prompt>, startup: Option<&str>) -> Self {
@@ -39,7 +39,7 @@ impl Projection {
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
-            AppEventKind::Error { message } => {
+            AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
                 self.frame.error = Some(Arc::new(message.clone().into()))
             }
             AppEventKind::Notification { text } => {
@@ -73,7 +73,11 @@ impl Projection {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
             Ok(CommandResult::Submitted(Input::Chat(text))) => {
-                self.submitted = Some(text);
+                self.submitted = Some(Row::new(RowKind::User, text));
+                None
+            }
+            Ok(CommandResult::Submitted(Input::Images { text, images })) => {
+                self.submitted = Some(Row::with_images(text, images));
                 None
             }
             _ => None,
@@ -85,14 +89,19 @@ impl Projection {
             && let Some(text) = self.submitted.take()
         {
             let mut rows = frame.history.rows.clone();
-            rows.push(Arc::new(Row::new(RowKind::User, text)));
+            rows.push(Arc::new(text));
             frame.history = Arc::new(History {
                 rows,
                 files: frame.history.files.clone(),
             });
         }
         if current.levels.phase.is_idle() {
-            self.submitted = None;
+            // Importing attachments can outlast a frame. Keep the pending
+            // row until a turn starts or the persisted projection catches up.
+            if self.submitted.as_ref().is_some_and(|r| r.images.is_empty()) || frame.error.is_some()
+            {
+                self.submitted = None;
+            }
             if current.levels.session.id != frame.levels.session.id
                 && frame.levels.session.id.is_some()
             {
@@ -102,6 +111,9 @@ impl Projection {
             let base = self
                 .history
                 .project(&current.history, &current.history_thinking_ms);
+            if !Arc::ptr_eq(&base, &old) {
+                self.submitted = None;
+            }
             let cancelled = self.turn.cancelled;
             if cancelled
                 && let Some(last) = frame.live.last()

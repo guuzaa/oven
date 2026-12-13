@@ -24,6 +24,9 @@ macro_rules! catalog {
 }
 
 catalog! {
+    Image:"图片","Image";
+    ImageMissing:"图片不可用","Image unavailable";
+    Importing:"正在读取图片…","Loading image…";
     Preferences:"设置","Settings";
     Language:"界面语言","Language";
     UserConfig:"用户配置","User configuration";

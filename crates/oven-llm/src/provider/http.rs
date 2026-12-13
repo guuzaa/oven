@@ -113,6 +113,9 @@ fn retry_after_ms(response: &Response) -> Option<u64> {
 /// JSON。代理的 HTML 错误页是另一个极端：整页压成一行，再截到终端一行放得下。
 fn reason_from_body(body: &str, status: StatusCode) -> String {
     let text = provider_message(body).unwrap_or_else(|| body.to_string());
+    if text.contains("data:image/") || text.contains(";base64,") {
+        return format!("{status} (image data omitted)");
+    }
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         return status

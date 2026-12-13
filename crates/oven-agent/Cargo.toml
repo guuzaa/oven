@@ -6,6 +6,7 @@ edition = { workspace = true }
 rust-version = { workspace = true }
 
 [dependencies]
+base64 = { workspace = true }
 oven-llm = { workspace = true }
 oven-host = { workspace = true }
 oven-proto = { workspace = true }

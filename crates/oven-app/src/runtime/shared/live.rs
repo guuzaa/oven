@@ -164,7 +164,7 @@ pub(crate) fn queued_notice(input: &Input) -> Option<String> {
     match input {
         Input::Rewind => Some(REWIND_QUEUED_NOTICE.to_string()),
         Input::Slash { name, .. } => Some(format!("/{name} {QUEUED_NOTICE_SUFFIX}")),
-        Input::Chat(_) | Input::Shell(_) => None,
+        Input::Chat(_) | Input::Images { .. } | Input::Shell(_) => None,
     }
 }
 

@@ -200,12 +200,76 @@ impl ContentBlock {
     }
 }
 
-/// 图片来源：内联 base64 数据或远程 URL。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Runtime-only access to a draft or a session attachment. Never serialized.
+pub trait ImageReader: Send + Sync {
+    fn read(&self, image: &ImageRef) -> Result<std::sync::Arc<[u8]>, String>;
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ImageRef {
+    pub id: String,
+    pub media_type: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+    #[serde(skip)]
+    pub reader: Option<std::sync::Arc<dyn ImageReader>>,
+}
+
+impl ImageRef {
+    pub fn read(&self) -> Result<std::sync::Arc<[u8]>, String> {
+        self.reader
+            .as_ref()
+            .ok_or("image attachment unavailable")?
+            .read(self)
+    }
+}
+
+impl PartialEq for ImageRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.media_type == other.media_type
+            && self.width == other.width
+            && self.height == other.height
+            && self.bytes == other.bytes
+    }
+}
+impl Eq for ImageRef {}
+impl std::fmt::Debug for ImageRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImageRef")
+            .field("id", &self.id)
+            .field("bytes", &self.bytes)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ImageSource {
+    Asset(ImageRef),
     Base64 { media_type: String, data: String },
     Url { url: String },
+}
+
+impl std::fmt::Debug for ImageSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Asset(_) => "Asset",
+            Self::Base64 { .. } => "Base64",
+            Self::Url { .. } => "Url",
+        })
+    }
+}
+
+impl ImageSource {
+    pub(crate) fn wire_url(&self) -> Result<String, String> {
+        match self {
+            Self::Asset(_) => Err("unresolved image attachment".into()),
+            Self::Base64 { media_type, data } => Ok(format!("data:{media_type};base64,{data}")),
+            Self::Url { url } => Ok(url.clone()),
+        }
+    }
 }
 
 /// 一条对话消息：角色 + 内容块列表。
@@ -216,6 +280,16 @@ pub struct Message {
 }
 
 impl Message {
+    /// Ordered local image references without reading their content.
+    pub fn image_refs(&self) -> impl Iterator<Item = &ImageRef> {
+        self.content.iter().filter_map(|block| match block {
+            ContentBlock::Image {
+                source: ImageSource::Asset(image),
+            } => Some(image),
+            _ => None,
+        })
+    }
+
     /// 便捷构造一条 `Role::System` 文本消息。
     pub fn system(text: impl Into<String>) -> Message {
         Message {

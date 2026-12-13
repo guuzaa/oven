@@ -12,7 +12,7 @@ use super::types::{
     InputContentPart, InputMessageContent, ResponseInputItem, ResponseRequest, ResponseTool,
     WireReasoning,
 };
-use crate::domain::message::{ContentBlock, ImageSource, Message, Role};
+use crate::domain::message::{ContentBlock, Message, Role};
 use crate::domain::options::CallOptions;
 use crate::domain::request::Request;
 use crate::domain::tool::{Tool, ToolChoice};
@@ -141,13 +141,13 @@ fn encode_user_message(
                 content,
                 is_error,
             } => {
-                flush_user_parts(&mut pending, out);
+                flush_user_parts(&mut pending, out)?;
                 out.push(encode_tool_result(tool_use_id, content, *is_error)?);
             }
         }
     }
 
-    flush_user_parts(&mut pending, out);
+    flush_user_parts(&mut pending, out)?;
     Ok(())
 }
 
@@ -157,9 +157,12 @@ fn encode_user_message(
 /// 纯文本（单个 `Text` 块）时 `content` 用字符串表示；多部分（多个文本块、
 /// 或含图片）时用 `input_text` / `input_image` 内容部分数组表示。Base64
 /// 图片编码为 data URL，URL 图片直接透传。
-fn flush_user_parts(pending: &mut Vec<&ContentBlock>, out: &mut Vec<ResponseInputItem>) {
+fn flush_user_parts(
+    pending: &mut Vec<&ContentBlock>,
+    out: &mut Vec<ResponseInputItem>,
+) -> Result<(), EncodeError> {
     if pending.is_empty() {
-        return;
+        return Ok(());
     }
 
     let content = match pending[..] {
@@ -167,16 +170,18 @@ fn flush_user_parts(pending: &mut Vec<&ContentBlock>, out: &mut Vec<ResponseInpu
         _ => {
             let parts = pending
                 .iter()
-                .map(|block| match block {
-                    ContentBlock::Text { text } => {
-                        InputContentPart::InputText { text: text.clone() }
-                    }
-                    ContentBlock::Image { source } => InputContentPart::InputImage {
-                        image_url: encode_image_url(source),
-                    },
-                    _ => unreachable!("pending only contains Text/Image blocks"),
+                .map(|block| {
+                    Ok(match block {
+                        ContentBlock::Text { text } => {
+                            InputContentPart::InputText { text: text.clone() }
+                        }
+                        ContentBlock::Image { source } => InputContentPart::InputImage {
+                            image_url: source.wire_url().map_err(EncodeError::InvalidContent)?,
+                        },
+                        _ => unreachable!("pending only contains Text/Image blocks"),
+                    })
                 })
-                .collect();
+                .collect::<Result<Vec<_>, EncodeError>>()?;
             InputMessageContent::Parts(parts)
         }
     };
@@ -186,23 +191,9 @@ fn flush_user_parts(pending: &mut Vec<&ContentBlock>, out: &mut Vec<ResponseInpu
         content,
     });
     pending.clear();
+    Ok(())
 }
 
-/// 将 `ImageSource` 编码为 Responses API 的 `image_url` 字符串：Base64 图片
-/// 编码为 `data:<media_type>;base64,<data>`，URL 图片直接透传。
-fn encode_image_url(source: &ImageSource) -> String {
-    match source {
-        ImageSource::Base64 { media_type, data } => {
-            format!("data:{media_type};base64,{data}")
-        }
-        ImageSource::Url { url } => url.clone(),
-    }
-}
-
-/// 编码一个 `ContentBlock::ToolResult` 为 `function_call_output` 输入项。
-///
-/// `output` 为拼接文本：`Text` 块拼接其文本，其余内容块 JSON 序列化后拼接；
-/// `is_error` 为 `true` 时在文本前加上 `"Error: "` 前缀。
 fn encode_tool_result(
     tool_use_id: &str,
     content: &[ContentBlock],

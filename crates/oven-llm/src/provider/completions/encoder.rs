@@ -52,7 +52,7 @@ pub(crate) fn encode_request(
     if let Some(system) = &req.system {
         messages.push(WireMessage {
             role: "system".to_string(),
-            content: Some(system.clone()),
+            content: Some(system.clone().into()),
             ..Default::default()
         });
     }
@@ -140,7 +140,7 @@ fn encode_system_message(message: &Message) -> Result<WireMessage, CompletionsEn
     }
     Ok(WireMessage {
         role: "system".to_string(),
-        content: Some(text),
+        content: Some(text.into()),
         ..Default::default()
     })
 }
@@ -177,40 +177,59 @@ fn encode_user_message(
                 content,
                 is_error,
             } => {
-                flush_user_parts(&mut pending, out);
+                flush_user_parts(&mut pending, out)?;
                 out.push(encode_tool_result(tool_use_id, content, *is_error)?);
             }
         }
     }
 
-    flush_user_parts(&mut pending, out);
+    flush_user_parts(&mut pending, out)?;
     Ok(())
 }
 
 /// 将累积的连续 `Text`/`Image` 内容块合并为一条 `role: "user"` wire 消息并
 /// 追加到 `out`；若没有累积任何块则不产生消息。清空 `pending`。
 ///
-/// `Image` 块目前不会向 wire 消息的文本 `content` 贡献任何内容（当前
-/// `WireMessage.content` 仅支持纯文本，多模态 wire 表示留作后续扩展），但仍
-/// 参与合并分组，保证文本与图片混合的内容不会被错误拆分成多条消息。
-fn flush_user_parts(pending: &mut Vec<&ContentBlock>, out: &mut Vec<WireMessage>) {
+fn flush_user_parts(
+    pending: &mut Vec<&ContentBlock>,
+    out: &mut Vec<WireMessage>,
+) -> Result<(), CompletionsEncodeError> {
     if pending.is_empty() {
-        return;
+        return Ok(());
     }
-
-    let mut text = String::new();
-    for block in pending.iter() {
-        if let ContentBlock::Text { text: t } = block {
-            text.push_str(t);
+    let content = if pending
+        .iter()
+        .any(|b| matches!(b, ContentBlock::Image { .. }))
+    {
+        let mut parts = Vec::with_capacity(pending.len());
+        for block in pending.drain(..) {
+            parts.push(match block {
+                ContentBlock::Text { text } => serde_json::json!({"type":"text","text":text}),
+                ContentBlock::Image { source } => {
+                    let url = source
+                        .wire_url()
+                        .map_err(CompletionsEncodeError::InvalidContent)?;
+                    serde_json::json!({"type":"image_url","image_url":{"url":url}})
+                }
+                _ => unreachable!("only user text and images are buffered"),
+            });
         }
-    }
-
+        serde_json::Value::Array(parts)
+    } else {
+        let mut text = String::new();
+        for block in pending.drain(..) {
+            if let ContentBlock::Text { text: part } = block {
+                text.push_str(part);
+            }
+        }
+        text.into()
+    };
     out.push(WireMessage {
-        role: "user".to_string(),
-        content: Some(text),
+        role: "user".into(),
+        content: Some(content),
         ..Default::default()
     });
-    pending.clear();
+    Ok(())
 }
 
 /// 编码一个 `ContentBlock::ToolResult` 为一条独立的 `role: "tool"` wire
@@ -240,7 +259,7 @@ fn encode_tool_result(
 
     Ok(WireMessage {
         role: "tool".to_string(),
-        content: Some(text),
+        content: Some(text.into()),
         tool_call_id: Some(tool_use_id.to_string()),
         ..Default::default()
     })
@@ -308,7 +327,11 @@ fn encode_assistant_message(message: &Message) -> Result<WireMessage, Completion
 
     Ok(WireMessage {
         role: "assistant".to_string(),
-        content: if text.is_empty() { None } else { Some(text) },
+        content: if text.is_empty() {
+            None
+        } else {
+            Some(text.into())
+        },
         reasoning_content: if reasoning.is_empty() {
             None
         } else {
@@ -371,7 +394,7 @@ mod tests {
         };
         let wire = encode_request(&req, &sample_options(), Channels::default(), false).unwrap();
         assert_eq!(wire.messages[0].role, "system");
-        assert_eq!(wire.messages[0].content, Some("be helpful".to_string()));
+        assert_eq!(wire.messages[0].content, Some("be helpful".into()));
         assert_eq!(wire.messages[1].role, "user");
     }
 
@@ -409,7 +432,7 @@ mod tests {
             content: vec![ContentBlock::text("a"), ContentBlock::text("b")],
         };
         let wire = encode_system_message(&message).unwrap();
-        assert_eq!(wire.content, Some("ab".to_string()));
+        assert_eq!(wire.content, Some("ab".into()));
     }
 
     // --- sampling.stop mapping (Requirement 3.6) ---
@@ -457,6 +480,37 @@ mod tests {
     // --- encode_user_message / ToolResult expansion (Requirement 3.2) ---
 
     #[test]
+    fn image_parts_keep_order_and_never_turn_into_empty_text() {
+        use crate::ImageSource;
+        let image = ContentBlock::Image {
+            source: ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: "AAAA".into(),
+            },
+        };
+        let remote = ContentBlock::Image {
+            source: ImageSource::Url {
+                url: "https://example.com/b.jpg".into(),
+            },
+        };
+        let mut out = Vec::new();
+        encode_user_message(
+            &Message::user(vec![image.clone(), ContentBlock::text("compare"), remote]),
+            &mut out,
+        )
+        .unwrap();
+        encode_user_message(&Message::user(vec![image]), &mut out).unwrap();
+        let first = serde_json::json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}});
+        assert_eq!(
+            out[0].content,
+            Some(
+                serde_json::json!([first,{"type":"text","text":"compare"},{"type":"image_url","image_url":{"url":"https://example.com/b.jpg"}}])
+            )
+        );
+        assert_eq!(out[1].content, Some(serde_json::json!([first])));
+    }
+
+    #[test]
     fn tool_result_expands_to_independent_tool_message() {
         let message = Message::user(vec![
             ContentBlock::text("here is the result:"),
@@ -470,10 +524,10 @@ mod tests {
         encode_user_message(&message, &mut out).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].role, "user");
-        assert_eq!(out[0].content, Some("here is the result:".to_string()));
+        assert_eq!(out[0].content, Some("here is the result:".into()));
         assert_eq!(out[1].role, "tool");
         assert_eq!(out[1].tool_call_id, Some("call_1".to_string()));
-        assert_eq!(out[1].content, Some("42".to_string()));
+        assert_eq!(out[1].content, Some("42".into()));
     }
 
     #[test]
@@ -500,7 +554,7 @@ mod tests {
             vec![Some("call_1".to_string()), None, Some("call_2".to_string())]
         );
         assert_eq!(out[1].role, "user");
-        assert_eq!(out[1].content, Some("middle".to_string()));
+        assert_eq!(out[1].content, Some("middle".into()));
     }
 
     #[test]
@@ -512,7 +566,7 @@ mod tests {
         }]);
         let mut out = Vec::new();
         encode_user_message(&message, &mut out).unwrap();
-        assert_eq!(out[0].content, Some("Error: boom".to_string()));
+        assert_eq!(out[0].content, Some("Error: boom".into()));
     }
 
     #[test]
@@ -565,7 +619,7 @@ mod tests {
     fn assistant_text_merges_into_content() {
         let message = Message::assistant(vec![ContentBlock::text("a"), ContentBlock::text("b")]);
         let wire = encode_assistant_message(&message).unwrap();
-        assert_eq!(wire.content, Some("ab".to_string()));
+        assert_eq!(wire.content, Some("ab".into()));
         assert_eq!(wire.reasoning_content, None);
         assert_eq!(wire.tool_calls, None);
     }
@@ -588,7 +642,7 @@ mod tests {
             ContentBlock::text("answer two"),
         ]);
         let wire = encode_assistant_message(&message).unwrap();
-        assert_eq!(wire.content, Some("answer oneanswer two".to_string()));
+        assert_eq!(wire.content, Some("answer oneanswer two".into()));
         assert_eq!(wire.reasoning_content, Some("step onestep two".to_string()));
     }
 

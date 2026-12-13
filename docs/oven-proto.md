@@ -253,7 +253,9 @@ brings two things: a step in the app's `upgrade_step` that turns a line in the
 version before it into one in it, and what `Record::into_version` does to
 write a record back in the older format. Format 2 is the first that records
 its version; the number 1 is taken by the files written before it was
-recorded.
+recorded. Format 3 adds `ImageSource::Asset`. The app copies legacy sessions
+into a new v3 file before adding the first image. `Input::Images` carries the
+caption and ordered references together. The reader is local to the process.
 
 ## Using it
 

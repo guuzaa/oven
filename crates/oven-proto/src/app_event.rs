@@ -42,6 +42,13 @@ pub enum AppEventKind {
     Notification {
         text: String,
     },
+    /// An attachment failed before a turn started. Return the snapshot so
+    /// the composer can retry even if the original path has changed.
+    ImagesRejected {
+        text: String,
+        images: Vec<oven_llm::ImageRef>,
+        message: String,
+    },
     Error {
         message: String,
     },

@@ -136,11 +136,76 @@ impl Agent {
         result.map(|(response, thinking)| (response, thinking, provider_ms))
     }
 
+    /// Bound the aggregate bytes *before* committing an input to history.
+    /// Otherwise a single over-budget turn also prevents compaction.
+    pub fn check_image_budget(&self, extra: usize) -> Result<(), AgentError> {
+        let mut remaining = (32 * 1024 * 1024usize).checked_sub(extra);
+        for block in self.history().flat_map(|m| &m.content) {
+            if let ContentBlock::Image {
+                source: oven_llm::ImageSource::Asset(image),
+            } = block
+            {
+                remaining = remaining.and_then(|n| n.checked_sub(image.bytes));
+            }
+        }
+        remaining
+            .map(|_| ())
+            .ok_or_else(|| "Image context exceeds 32 MiB. Compact or start a new chat.".into())
+    }
+
+    /// Only the temporary request may contain inline data. History and events
+    /// keep their original references, even after a retry or cancellation.
+    pub(crate) async fn prepare_request(&self) -> Result<Request, AgentError> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use oven_llm::ImageSource;
+        let mut req = self.build_request();
+        let mut assets = Vec::new();
+
+        for (m, message) in req.messages.iter().enumerate() {
+            for (b, block) in message.content.iter().enumerate() {
+                if let ContentBlock::Image {
+                    source: ImageSource::Asset(image),
+                } = block
+                {
+                    assets.push((m, b, image.clone()));
+                }
+            }
+        }
+        if assets.is_empty() {
+            return Ok(req);
+        }
+        self.check_image_budget(0)?;
+        if self
+            .router()
+            .resolve_model(&self.model())
+            .is_some_and(|m| !m.capabilities.supports_vision)
+        {
+            return Err("This model does not support images. Select a vision model.".into());
+        }
+        tokio::task::spawn_blocking(move || {
+            for (m, b, image) in assets {
+                let bytes = image.read()?;
+                if bytes.len() != image.bytes {
+                    return Err(AgentError::from("Invalid attachment length"));
+                }
+                Arc::make_mut(&mut req.messages[m]).content[b] = ContentBlock::Image {
+                    source: ImageSource::Base64 {
+                        media_type: image.media_type,
+                        data: STANDARD.encode(bytes),
+                    },
+                };
+            }
+            Ok(req)
+        })
+        .await
+        .map_err(|e| AgentError::from(e.to_string()))?
+    }
+
     pub(super) async fn complete_or_stream(
         &mut self,
         sink: &mut impl EventSink,
     ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
-        let req = self.build_request();
+        let req = self.prepare_request().await?;
         let options = self.build_options();
         let router = self.router();
         if router

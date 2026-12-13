@@ -1200,3 +1200,83 @@ async fn bench_event_loop_layout() {
         eprintln!("4096 deltas, batch {batch}: {:?}", samples[3]);
     }
 }
+
+#[tokio::test]
+async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
+    let root = tempdir::TempDir::new("oven-ui-images").unwrap();
+    let mut ui = test_ui(&root).await;
+    let image = oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap();
+    ui.finish_image(Ok(image.clone()));
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!ui.input.has_attachments());
+    let queued = ui.queue.pop().unwrap();
+    assert!(queued.is_immediate());
+    assert_eq!(
+        queued.input,
+        Input::Images {
+            text: String::new(),
+            images: vec![image.clone()]
+        }
+    );
+    ui.state.busy = true;
+    ui.finish_image(Ok(image.clone()));
+    ui.input.paste("look");
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!ui.queue[0].is_immediate());
+    assert!(ui.outbox.is_empty());
+    assert_eq!(
+        ui.queue[0].input,
+        Input::Images {
+            text: "look".into(),
+            images: vec![image]
+        }
+    );
+    ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn image_attach_accepts_spaces_and_detach_is_local() {
+    let root = tempdir::TempDir::new("oven-ui-attach").unwrap();
+    let mut ui = test_ui(&root).await;
+    let image = oven_app::images::from_rgba(2, 1, vec![32; 8]).unwrap();
+    std::fs::write(root.path().join("two words.png"), image.read().unwrap()).unwrap();
+    ui.input.set_text("/attach two words.png");
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    let imported = ui.importing.take().unwrap().await.unwrap();
+    ui.finish_image(imported);
+    assert_eq!(ui.input.images().cloned().collect::<Vec<_>>(), vec![image]);
+    ui.input.paste("/detach 1");
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!ui.input.has_attachments() && ui.queue.is_empty());
+    ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
+    let root = tempdir::TempDir::new("oven-ui-delete-image").unwrap();
+    let mut ui = test_ui(&root).await;
+    let first = oven_app::images::from_rgba(1, 1, vec![20; 4]).unwrap();
+    let second = oven_app::images::from_rgba(1, 1, vec![80; 4]).unwrap();
+    ui.input.paste("literal [image] [clipboard]");
+    ui.finish_image(Ok(first));
+    ui.finish_image(Ok(second.clone()));
+    ui.handle_key(key(KeyCode::Left, KeyModifiers::NONE));
+    ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(
+        ui.queue.pop().unwrap().input,
+        Input::Images {
+            text: "literal [image] [clipboard]".into(),
+            images: vec![second.clone()]
+        }
+    );
+    ui.input.paste("only text");
+    ui.finish_image(Ok(second));
+    ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(
+        ui.queue.pop().unwrap().input,
+        Input::Chat("only text".into())
+    );
+    ui.app.shutdown().await;
+}

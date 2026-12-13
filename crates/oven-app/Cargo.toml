@@ -6,6 +6,9 @@ edition = { workspace = true }
 rust-version = { workspace = true }
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+sha2 = "0.10"
+tempfile = "3"
 aho-corasick = { workspace = true }
 oven-llm = { workspace = true }
 oven-agent = { workspace = true }

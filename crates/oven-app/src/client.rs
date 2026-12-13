@@ -103,7 +103,9 @@ impl Headless {
                     }
                 },
                 AppEventKind::Notification { text: note } if !in_turn => return Ok(note.clone()),
-                AppEventKind::Error { message } => return Err(AppError::Runtime(message.clone())),
+                AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
+                    return Err(AppError::Runtime(message.clone()));
+                }
                 AppEventKind::Exited if !in_turn => {
                     return Ok(if text.is_empty() {
                         "goodbye".into()

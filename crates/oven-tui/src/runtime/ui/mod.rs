@@ -29,7 +29,12 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(80);
 /// when the producer never leaves its queue empty.
 const EVENT_BATCH: usize = 64;
 
+mod images;
+
 pub struct Ui {
+    preview: Option<images::Preview>,
+    preview_task: Option<tokio::task::JoinHandle<Result<images::Preview, String>>>,
+    importing: Option<tokio::task::JoinHandle<Result<oven_llm::ImageRef, String>>>,
     app: App,
     events: mpsc::UnboundedReceiver<Arc<AppEvent>>,
     /// The app's levels — phase, mode, model, subagents — which the UI reads
@@ -73,8 +78,20 @@ impl Ui {
             .root()
             .canonicalize()
             .unwrap_or_else(|_| app.root().to_owned());
-        let mut input =
-            InputView::new(app.slash_commands(), snapshot.levels.provider.clone()).with_root(&root);
+        let mut commands = app.slash_commands();
+        commands.extend([
+            (
+                "preview".into(),
+                "Preview image N from the draft or latest image message.".into(),
+            ),
+            ("attach".into(), "Attach a PNG or JPEG from a path.".into()),
+            ("detach".into(), "Remove an image by number.".into()),
+            (
+                "paste-image".into(),
+                "Attach the clipboard image (Ctrl+V).".into(),
+            ),
+        ]);
+        let mut input = InputView::new(commands, snapshot.levels.provider.clone()).with_root(&root);
         input.sync(&snapshot.levels);
         if snapshot.levels.configured_providers.is_empty() && snapshot.levels.provider.needs_setup()
         {
@@ -107,6 +124,9 @@ impl Ui {
             state,
             quit: false,
             rewinding: false,
+            preview: None,
+            preview_task: None,
+            importing: None,
             queue: Vec::new(),
             outbox: Vec::new(),
             pending_rewind: false,
@@ -178,6 +198,19 @@ impl Ui {
                         dirty = false;
                         self.draw_frame(terminal)?;
                     }
+                }
+                result=async { self.importing.as_mut().unwrap().await }, if self.importing.is_some()=>{
+                    self.importing=None;
+                    self.finish_image(result.map_err(|e|e.to_string()).and_then(|r|r));
+                    dirty=true;
+                }
+                result=async {self.preview_task.as_mut().unwrap().await}, if self.preview_task.is_some()=>{
+                    self.preview_task=None;
+                    match result.map_err(|e|e.to_string()).and_then(|r|r){
+                        Ok(preview)=>self.preview=Some(preview),
+                        Err(error)=>self.status.set_reply(error),
+                    }
+                    dirty=true;
                 }
                 event = term_events.next() => {
                     let Some(ev) = event else { break };
@@ -324,6 +357,18 @@ impl Ui {
                     }
                 }
                 Ok(_) => {}
+                Err(error) if matches!(queued.input, Input::Images { .. }) => {
+                    self.status.set_reply(error.to_string());
+                    if self.input.is_blank()
+                        && let Input::Images { text, images } = &queued.input
+                    {
+                        self.input.set_image_draft(text, images.clone());
+                    } else {
+                        rest.push(queued);
+                    }
+                    rest.extend(iter);
+                    break;
+                }
                 Err(_) => {
                     rest.push(queued);
                     rest.extend(iter);
@@ -360,7 +405,11 @@ impl Ui {
 
     /// Marks the queued chat as parked with the running turn.
     fn mark_parked(&mut self, text: &str) {
-        if let Some(queued) = self.queue.iter_mut().find(|queued| queued.text == text) {
+        if let Some(queued) = self
+            .queue
+            .iter_mut()
+            .find(|queued| chat_text(&queued.input) == Some(text) && !queued.is_parked())
+        {
             queued.dispatch = Dispatch::Parked;
         }
     }

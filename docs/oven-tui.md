@@ -11,6 +11,17 @@ Nothing in this crate is reachable except the `oven` binary:
 src/bin/oven-cli.rs  →  Cli::parse().run()  →  Ui::new(app).run()
 ```
 
+## Images
+
+Use `/attach <path>` for a PNG or JPEG, or `/paste-image` (Ctrl+V) for the
+local clipboard. Each attachment appears as a highlighted `[image]` in the
+composer. The arrow keys skip the whole tag. Backspace or Delete removes
+the corresponding attachment in one keystroke. Manually typed tags remain
+plain text. Press Enter with or without a caption. Use `/detach N`
+to remove an attachment and `/preview N` to inspect the draft or the most
+recent image message. Numbering starts at 1. Images queued during a turn
+start a separate turn. See [image storage](image-input.md) for limits and backup.
+
 ## Layers
 
 `oven-tui` is layered; a layer reaches only into the ones below it.

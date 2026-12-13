@@ -462,6 +462,7 @@ impl AppBuilder {
         let span = session_span(Some(session.id()));
         async {
             let prior = session.load_records().await?;
+            session.collect_unused_images(&prior).await;
             let notice = working_dir_notice(&prior, &self.root);
             if let Some(notice) = &notice {
                 tracing::warn!(notice = %notice, "session resumed in another directory");

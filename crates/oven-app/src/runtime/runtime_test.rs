@@ -270,6 +270,7 @@ fn recorder() -> Arc<Mutex<Vec<String>>> {
 struct WindowedProvider {
     inner: MockProvider,
     info: ModelInfo,
+    image_requests: Option<Arc<Mutex<Vec<Request>>>>,
 }
 
 impl WindowedProvider {
@@ -278,6 +279,7 @@ impl WindowedProvider {
         info.context_window = context_window;
         Self {
             inner: MockProvider::new(responses),
+            image_requests: None,
             info,
         }
     }
@@ -290,6 +292,9 @@ impl Provider for WindowedProvider {
         req: &Request,
         options: &CallOptions,
     ) -> Result<Response, ProviderError> {
+        if let Some(requests) = &self.image_requests {
+            requests.lock().unwrap().push(req.clone());
+        }
         self.inner.complete(req, options).await
     }
 
@@ -6338,4 +6343,112 @@ async fn the_trace_of_a_run_is_whole_when_the_app_leaves() {
         written.contains("\"kind\":\"completed\""),
         "the trace holds the whole run: {written}"
     );
+}
+
+#[tokio::test]
+async fn image_round_trip_reopens_without_the_source_and_resends_on_followup() {
+    use oven_llm::ImageSource;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let dir = tmp.path().join("sessions");
+    let session = Session::open(&dir, "photos").await.unwrap();
+    let source = tmp.path().join("shot.png");
+    let pixels = crate::images::from_rgba(2, 1, vec![0, 0, 0, 255, 240, 20, 80, 255]).unwrap();
+    std::fs::write(&source, pixels.read().unwrap()).unwrap();
+    let image = crate::images::from_file(&source).unwrap();
+    std::fs::remove_file(source).unwrap();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let provider = || {
+        let mut mock = WindowedProvider::new(128000, vec![text_response("seen")]);
+        mock.info.capabilities.supports_vision = true;
+        mock.image_requests = Some(requests.clone());
+        Box::new(mock)
+    };
+    let handle = spawn_app_session(&app, provider(), session.clone()).await;
+    handle
+        .submit(Input::Images {
+            text: String::new(),
+            images: vec![image.clone(), image.clone()],
+        })
+        .await
+        .unwrap();
+    wait_state(&handle, |s| {
+        s.levels.phase.is_idle() && s.levels.session.id.is_some()
+    })
+    .await;
+    handle.shutdown().await;
+    let lines = std::fs::read_to_string(session.path()).unwrap();
+    assert!(!lines.contains("base64") && !lines.contains("iVBOR"));
+    assert_eq!(lines.matches(&image.id).count(), 2);
+    assert_eq!(
+        std::fs::read_dir(dir.join("photos.assets"))
+            .unwrap()
+            .count(),
+        1
+    );
+    let handle = spawn_app_session(&app, provider(), session.clone()).await;
+    assert_eq!(handle.prompt("compare").await.unwrap(), "seen");
+    assert!(history(&handle).iter().any(|m| matches!(
+        m.content.first(),
+        Some(ContentBlock::Image {
+            source: ImageSource::Asset(_)
+        })
+    )));
+    handle.shutdown().await;
+    {
+        let seen = requests.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        for req in seen.iter() {
+            let count=req.messages.iter().flat_map(|m|&m.content).filter(|block|matches!(block,
+                ContentBlock::Image{source:ImageSource::Base64{data,media_type}} if media_type=="image/png" && data.starts_with("iVBOR")
+            )).count();
+            assert_eq!(count, 2);
+        }
+    }
+    crate::session::delete(&dir, "photos").await.unwrap();
+    assert!(!dir.join("photos.assets").exists());
+}
+
+#[tokio::test]
+async fn image_on_legacy_session_forks_before_writing_new_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let dir = tmp.path().join("sessions");
+    let session = Session::open(&dir, "legacy").await.unwrap();
+    let original = r#"{"type":"session_meta","root":"/old","created_at":1,"format_version":2}
+{"type":"message","role":"user","timestamp":2,"content":[{"type":"text","text":"before"}]}
+"#;
+    std::fs::write(session.path(), original).unwrap();
+    let mut provider = WindowedProvider::new(128000, vec![text_response("ok")]);
+    provider.info.capabilities.supports_vision = true;
+    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let image = crate::images::from_rgba(1, 1, vec![255; 4]).unwrap();
+    handle
+        .submit(Input::Images {
+            text: "after".into(),
+            images: vec![image],
+        })
+        .await
+        .unwrap();
+    wait_state(&handle, |s| {
+        s.levels.phase.is_idle()
+            && s.levels
+                .session
+                .id
+                .as_deref()
+                .is_some_and(|id| id != "legacy")
+    })
+    .await;
+    let id = handle.session_id().unwrap();
+    handle.shutdown().await;
+    assert_eq!(std::fs::read_to_string(session.path()).unwrap(), original);
+    let records = Session::open(&dir, &id)
+        .await
+        .unwrap()
+        .load_records()
+        .await
+        .unwrap();
+    assert_eq!(crate::session::session_format_version(&records), 3);
+    assert!(matches!(&records[1],Record::Message{message,..} if message.text()=="before"));
+    assert!(matches!(&records[2],Record::Message{message,..} if message.text()=="after"));
 }

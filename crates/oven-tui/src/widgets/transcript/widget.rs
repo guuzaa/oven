@@ -202,7 +202,7 @@ impl Transcript {
 
     /// Pre-fill the transcript from a persisted session's messages when
     /// resuming. Renders the same row kinds the live event stream produces;
-    /// images are skipped since they cannot be drawn in a terminal.
+    /// attachments share a single prompt row with their caption.
     #[cfg(test)]
     pub fn seed(&mut self, messages: &[Message]) {
         self.seed_timed(&timed_messages(messages));
@@ -213,6 +213,17 @@ impl Transcript {
         for (m, ts, thinking_ms) in messages {
             match m.role {
                 Role::User => {
+                    let images: Vec<_> = m.image_refs().cloned().collect();
+                    if !images.is_empty() {
+                        turn_started_at = Some(*ts);
+                        self.seal_activity();
+                        self.close_changes();
+                        self.push_row(
+                            LineKind::User,
+                            &crate::widgets::input::image_prompt(&m.text(), &images),
+                        );
+                        continue;
+                    }
                     for block in &m.content {
                         match block {
                             ContentBlock::Text { text } => {
@@ -1791,7 +1802,7 @@ impl Transcript {
             | AppEventKind::Subagent(_)
             | AppEventKind::Notification { .. }
             | AppEventKind::RequestResolved { .. } => {}
-            AppEventKind::Error { message } => {
+            AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
                 self.settle_pending();
                 self.push_row(LineKind::Error, message);
                 self.push_separator();

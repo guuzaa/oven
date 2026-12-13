@@ -279,9 +279,9 @@ Before a line is deserialized, `upgrade_line` in `core/session.rs` runs
 `upgrade_step` once for each version from the line's up to the one this build
 writes. A legacy line — bare message or envelope — is first put into the typed
 lines format 1 writes for the same records, so it goes through the same steps.
-Format 2 only added an optional field, so the one step that exists today,
-1 → 2, leaves the line as it is; a format that changes a record's shape adds
-its step there.
+Format 2 added an optional field. Format 3 adds the asset source for
+[session images](image-input.md). Both upgrades leave older lines unchanged.
+The first image submission in a legacy session continues in a new v3 copy.
 
 A file keeps the format it was written in. The records written into it are
 written in that format, so a session resumed from an older file keeps meaning

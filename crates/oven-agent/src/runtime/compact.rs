@@ -53,7 +53,7 @@ impl Agent {
         if cancel.is_cancelled() {
             return Err(AgentError::cancelled());
         }
-        let mut req = self.build_request();
+        let mut req = self.prepare_request().await?;
         req.push_message(Message::user_text(COMPACT_PROMPT));
         req.tools = Vec::new();
         req.tool_choice = ToolChoice::None;

@@ -51,6 +51,11 @@ the title. Other chats show the time since their last activity.
 
 Use the filter icon to search projects and conversation titles, including
 collapsed folders. Esc clears the filter and restores the expanded folders.
+Use **+ Image**, drop PNG or JPEG files on the composer, or paste a
+screenshot to attach up to four images. Click a thumbnail to enlarge it.
+Follow-up prompts send the images still in context to the selected model.
+For backup, keep the [attachment directory](image-input.md) with the JSONL file.
+
 The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent projects in `~/.oven/desktop-projects.json` and also looks up
 saved CLI projects. Switching between live chats retains their drafts.

@@ -280,6 +280,7 @@ impl Render for Desktop {
             .text_size(px(14.))
             .line_height(px(21.))
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
             .when(self.sidebar_open || self.active.is_none(), |root| {
@@ -287,5 +288,20 @@ impl Render for Desktop {
             })
             .child(main)
             .children(self.session_popup(cx))
+            .when_some(self.preview.clone(), |root, image| {
+                root.child(
+                    div()
+                        .id("full-image")
+                        .absolute()
+                        .inset_0()
+                        .bg(rgba(0x000000dd))
+                        .p_8()
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.preview = None;
+                            cx.notify();
+                        }))
+                        .child(images::picture(image, true, self.lang).size_full()),
+                )
+            })
     }
 }

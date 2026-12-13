@@ -59,6 +59,9 @@ pub(super) struct Composer {
     pub(super) mentions: super::mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
+    pub(super) images: Vec<oven_llm::ImageRef>,
+    pub(super) importing: bool,
+    sent_images: Vec<oven_llm::ImageRef>,
 }
 impl ProviderForm {
     pub(super) fn preset(&mut self, name: &str, cx: &mut App) {
@@ -170,6 +173,9 @@ impl Chat {
                 mentions: Default::default(),
                 draft: Field::new(Key::Draft, false, cx),
                 last: String::new(),
+                images: Vec::new(),
+                sent_images: Vec::new(),
+                importing: false,
             },
         }
     }
@@ -180,7 +186,13 @@ impl Chat {
             .rows
             .iter()
             .find(|r| r.kind == RowKind::User)
-            .map(|r| crate::model::chat_title(&r.body))
+            .map(|r| {
+                if r.body.is_empty() && !r.images.is_empty() {
+                    lang.get(Key::Image).to_owned()
+                } else {
+                    crate::model::chat_title(&r.body)
+                }
+            })
             .filter(|t: &String| !t.is_empty())
             .unwrap_or_else(|| {
                 if self.composer.last.is_empty() {
@@ -193,6 +205,9 @@ impl Chat {
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }
+    pub(super) fn image_error(&mut self, error: String) {
+        self.feedback.local = Some(error.into());
+    }
     pub(super) fn dismiss_error(&mut self) {
         self.feedback.dismiss(self.frame.error.clone());
     }
@@ -203,7 +218,9 @@ impl Chat {
             .filter(|p| Some(p.id) != self.feedback.replying)
     }
     pub(super) fn can_evict(&self, cx: &App) -> bool {
-        self.composer.draft.read(cx).text.is_empty()
+        self.composer.images.is_empty()
+            && !self.composer.importing
+            && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
             && (self.frame.history.rows.is_empty() || self.frame.levels.session.id.is_some())
             && self.idle()
@@ -222,11 +239,13 @@ impl Chat {
             self.feedback.replying = None;
         }
         if frame.error.is_some()
-            && !self.composer.last.is_empty()
+            && (!self.composer.last.is_empty() || !self.composer.sent_images.is_empty())
             && self.frame.error.is_none()
-            && self.frame.levels.phase.is_active()
+            && (self.frame.levels.phase.is_active() || !self.composer.sent_images.is_empty())
+            && self.composer.images.is_empty()
             && self.composer.draft.read(cx).text.is_empty()
         {
+            self.composer.images = std::mem::take(&mut self.composer.sent_images);
             self.composer
                 .draft
                 .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
@@ -272,6 +291,12 @@ impl Chat {
             .as_ref()
             .is_some_and(|p| p.free && Some(p.id) != previous)
             && self.feedback.replying.is_none();
+        if frame.levels.phase.is_idle()
+            && (self.frame.levels.phase.is_active()
+                || !Arc::ptr_eq(&frame.history, &self.frame.history))
+        {
+            self.composer.sent_images.clear();
+        }
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.rows.len());
         }
@@ -375,16 +400,23 @@ impl Chat {
             return;
         }
         let text = self.composer.draft.read(cx).text.clone();
-        if text.trim().is_empty() {
+        if self.composer.importing || (text.trim().is_empty() && self.composer.images.is_empty()) {
             return;
         }
         self.mode_cursor = None;
         self.composer.last = text.clone();
-        if !self.command(Command::Submit {
-            input: Input::Chat(text),
-        }) {
+        let input = if self.composer.images.is_empty() {
+            Input::Chat(text)
+        } else {
+            Input::Images {
+                text,
+                images: self.composer.images.clone(),
+            }
+        };
+        if !self.command(Command::Submit { input }) {
             return;
         }
+        self.composer.sent_images = std::mem::take(&mut self.composer.images);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));

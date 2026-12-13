@@ -88,6 +88,18 @@ impl Shared {
         }
     }
 
+    pub(crate) fn check_vision(&self) -> Result<(), String> {
+        if self
+            .router
+            .load()
+            .resolve_model(&self.selection.model().0)
+            .is_some_and(|m| !m.capabilities.supports_vision)
+        {
+            return Err("This model does not support images. Select a vision model.".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn push_prompt(&self, text: String) {
         self.inbox.push_chat(text);
     }

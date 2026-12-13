@@ -52,4 +52,5 @@ pub use oven_proto::{
 pub use platform::shell::{LocalShell, ShellInput, display_shell_line};
 pub use platform::{dirs, log, trace};
 
+pub mod images;
 pub mod memory;

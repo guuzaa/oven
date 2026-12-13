@@ -1,6 +1,7 @@
 //! Conversation persistence as JSONL.
 //!
-//! Each session is one file under `<data_dir>/oven/sessions/<id>.jsonl`. The
+//! Records live at `<data_dir>/oven/sessions/<id>.jsonl`. Images are stored
+//! in a sibling `<id>.assets` directory under a content digest. The
 //! file holds one JSON record per line — a `Message` or a `TokenUsage`
 //! record, each with a Unix-millisecond timestamp — appended as the
 //! conversation progresses so a crash never loses already-committed turns
@@ -37,6 +38,8 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 
 #[derive(Debug, Error)]
 pub enum SessionError {
+    #[error("session images must use external attachment references")]
+    InlineImage,
     #[error(
         "session {0} is already open for writing. Close it in the other window or terminal first."
     )]
@@ -164,6 +167,40 @@ impl Session {
         &self.path
     }
 
+    /// Only run on initial resume with a writer lock, after a successful
+    /// full read. A rewind can still have a draft using the removed images
+    /// until this writer closes.
+    pub(crate) async fn collect_unused_images(&self, records: &[Record]) {
+        if self.writer.is_none() || session_format_version(records) != 3 || records.is_empty() {
+            return;
+        }
+        let dir = self.path.with_extension("assets");
+        if !fs::symlink_metadata(&dir).await.is_ok_and(|m| m.is_dir()) {
+            return;
+        }
+        let Ok(mut entries) = fs::read_dir(&dir).await else {
+            return;
+        };
+        let mut keep = std::collections::HashSet::new();
+        for record in records {
+            if let Record::Message { message, .. } = record {
+                keep.extend(message.image_refs().map(|image| image.id.as_str()));
+            }
+        }
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name();
+            let Some((id, "png" | "jpg")) = name.to_str().and_then(|n| n.split_once('.')) else {
+                continue;
+            };
+            if crate::images::valid_digest(id)
+                && !keep.contains(id)
+                && entry.file_type().await.is_ok_and(|t| t.is_file())
+            {
+                let _ = fs::remove_file(entry.path()).await;
+            }
+        }
+    }
+
     /// Read all records (messages and token usage) from disk. Returns an
     /// empty Vec if the file does not yet exist. Accepts the current
     /// `Record` format, the legacy `{"message": ..., "usage": ...}` envelope
@@ -176,7 +213,10 @@ impl Session {
     /// records behind it are read at all.
     pub async fn load_records(&self) -> Result<Vec<Record>, SessionError> {
         let mut out = Vec::new();
-        self.read_until(|record| {
+        self.read_until(|mut record| {
+            if let Record::Message { message, .. } = &mut record {
+                crate::images::bind(&self.path, &mut message.content);
+            }
             out.push(record);
             false
         })
@@ -245,6 +285,7 @@ impl Session {
         if records.is_empty() {
             return Ok(());
         }
+        validate_images(records)?;
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -262,6 +303,7 @@ impl Session {
     /// Replace the entire session file with `records`. Used by rewind, which
     /// truncates the persisted conversation together with its usage.
     pub(crate) async fn overwrite(&self, records: &[Record]) -> Result<(), SessionError> {
+        validate_images(records)?;
         let mut file = fs::OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -353,7 +395,7 @@ impl SessionStore {
             .collect()
     }
 
-    fn format_version(&self) -> u32 {
+    pub(crate) fn format_version(&self) -> u32 {
         self.shared
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -433,7 +475,19 @@ pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSumma
                     root.is_none()
                 }
                 Record::Message { message, .. } if message.role == oven_llm::Role::User => {
-                    text = Some(message.text());
+                    let caption = message.text();
+                    text = Some(
+                        if caption.is_empty()
+                            && message
+                                .content
+                                .iter()
+                                .any(|b| matches!(b, oven_llm::ContentBlock::Image { .. }))
+                        {
+                            "[Image]".into()
+                        } else {
+                            caption
+                        },
+                    );
                     true
                 }
                 _ => root.is_none(),
@@ -510,7 +564,13 @@ pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
         save_recent(dir, &recent).await?;
     }
     match fs::remove_file(session.path()).await {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            let dir = session.path().with_extension("assets");
+            match fs::remove_dir_all(&dir).await {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(SessionError::Io(dir, e)),
+                _ => Ok(()),
+            }
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => {
             if !removed.is_empty() {
@@ -633,7 +693,7 @@ fn upgrade_line(mut value: serde_json::Value, version: u32) -> serde_json::Value
 fn upgrade_step(value: serde_json::Value, from: u32) -> serde_json::Value {
     match from {
         // 2 only added an optional field.
-        1 => value,
+        1 | 2 => value, // v3 adds an image source, existing records are unchanged.
         // Never asked for: `upgrade_line` stops at this build's format.
         _ => value,
     }
@@ -703,6 +763,25 @@ pub(crate) fn working_dir_notice(records: &[Record], current: &Path) -> Option<S
     let current = canonical_root(current);
     (recorded != current)
         .then(|| format!("session was started in {recorded}, resumed in {current}"))
+}
+
+fn validate_images(records: &[Record]) -> Result<(), SessionError> {
+    use oven_llm::{ContentBlock, ImageSource};
+    fn valid(blocks: &[ContentBlock]) -> bool {
+        blocks.iter().all(|b| match b {
+            ContentBlock::Image { source } => matches!(source, ImageSource::Asset(_)),
+            ContentBlock::ToolResult { content, .. } => valid(content),
+            _ => true,
+        })
+    }
+    for record in records {
+        if let Record::Message { message, .. } = record
+            && !valid(&message.content)
+        {
+            return Err(SessionError::InlineImage);
+        }
+    }
+    Ok(())
 }
 
 fn encode_records(records: &[Record]) -> String {

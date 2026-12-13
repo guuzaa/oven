@@ -37,7 +37,11 @@ pub enum Overlay {
     Model,
     Setup,
 }
+
+mod inline;
+
 pub struct InputView {
+    attachments: Vec<inline::Attachment>,
     textarea: TextArea<'static>,
     slash_command: SlashCommandPopup,
     file_mention: FileMentionPopup,
@@ -51,6 +55,7 @@ pub struct InputView {
 impl InputView {
     pub fn new(commands: Vec<(String, String)>, provider: ProviderView) -> Self {
         Self {
+            attachments: Vec::new(),
             textarea: new_textarea(),
             slash_command: SlashCommandPopup::new(commands),
             file_mention: FileMentionPopup::new(),
@@ -97,6 +102,7 @@ impl InputView {
     }
 
     pub fn clear(&mut self) {
+        self.attachments.clear();
         self.textarea = new_textarea();
         self.close_popups();
         self.model_picker.close();
@@ -208,11 +214,14 @@ impl InputView {
             self.model_picker.paste(text);
             return;
         }
-        self.textarea.insert_str(normalize_pasted(text));
+        self.edit(|area| {
+            area.insert_str(normalize_pasted(text));
+        });
         self.refresh_popups();
     }
 
     pub(crate) fn set_text(&mut self, text: &str) {
+        self.attachments.clear();
         self.replace_text(text, text);
     }
 
@@ -233,7 +242,7 @@ impl InputView {
         let cursor_lines: Vec<&str> = cursor_in.split('\n').collect();
         let row = cursor_lines.len().saturating_sub(1);
         let col = cursor_lines.last().map_or(0, |l| l.chars().count());
-        self.textarea.set_lines(lines, (row, col));
+        self.edit(|area| area.set_lines(lines, (row, col)));
         self.refresh_popups();
     }
 
@@ -252,7 +261,11 @@ impl InputView {
 
     fn refresh_popups(&mut self) {
         let text = self.text();
-        self.slash_command.refresh(&text);
+        if self.attachments.is_empty() {
+            self.slash_command.refresh(&text);
+        } else {
+            self.slash_command.close();
+        }
         if self.slash_command.is_open() || self.setup.is_open() || self.model_picker.is_open() {
             self.file_mention.close();
             return;
@@ -372,9 +385,21 @@ impl InputView {
         }
         match key.code {
             KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
-                self.textarea.insert_newline();
+                self.edit(|area| {
+                    area.insert_newline();
+                });
                 self.refresh_popups();
                 KeyResult::Handled
+            }
+            // The UI needs both the caption and the attachment handles. It
+            // clears this draft only after accepting the submission.
+            KeyCode::Enter if self.has_attachments() => {
+                let text = self.caption();
+                KeyResult::Action(if state.busy {
+                    Action::Queue(text)
+                } else {
+                    Action::Submit(text)
+                })
             }
             KeyCode::Enter => {
                 let text = self.text().trim().to_string();
@@ -390,7 +415,9 @@ impl InputView {
                 result
             }
             _ => {
-                self.textarea.input(key);
+                self.edit(|area| {
+                    area.input(key);
+                });
                 self.refresh_popups();
                 KeyResult::Handled
             }
@@ -437,6 +464,26 @@ fn is_model_or_setup(text: &str) -> bool {
 fn setup_opens(text: &str) -> bool {
     slash_parts(text)
         .is_some_and(|(name, args)| name.eq_ignore_ascii_case("setup") && args.is_empty())
+}
+
+pub(crate) fn image_prompt(text: &str, images: &[oven_llm::ImageRef]) -> String {
+    let mut parts: Vec<_> = images
+        .iter()
+        .enumerate()
+        .map(|(i, img)| {
+            format!(
+                "[{} · {}×{} · {} KiB]",
+                i + 1,
+                img.width,
+                img.height,
+                img.bytes.div_ceil(1024)
+            )
+        })
+        .collect();
+    if !text.is_empty() {
+        parts.push(text.to_owned());
+    }
+    parts.join(" ")
 }
 
 fn submit_command(text: String) -> KeyResult {
@@ -650,6 +697,60 @@ mod tests {
         for ch in text.chars() {
             view.handle_key(key(KeyCode::Char(ch)), &State::new());
         }
+    }
+
+    fn sample_image(color: u8) -> oven_llm::ImageRef {
+        oven_app::images::from_rgba(1, 1, vec![color; 4]).unwrap()
+    }
+
+    #[test]
+    fn inline_image_is_rendered_and_backspace_removes_just_the_attachment() {
+        let mut view = view();
+        view.paste("before");
+        view.insert_image(sample_image(42));
+        view.paste("after");
+        let (screen, _) = render(&mut view, 48, 4, &State::new());
+        assert!(screen.contains("before[image]after"), "{screen}");
+        for _ in 0..5 {
+            view.handle_key(key(KeyCode::Left), &State::new());
+        }
+        view.handle_key(key(KeyCode::Backspace), &State::new());
+        assert_eq!(view.text(), "beforeafter");
+        assert!(!view.has_attachments());
+    }
+
+    #[test]
+    fn inline_images_move_as_units_and_keep_their_identity_after_edits() {
+        let mut view = view();
+        let first = sample_image(1);
+        let second = sample_image(2);
+        view.insert_image(second.clone());
+        view.handle_key(key(KeyCode::Left), &State::new());
+        view.insert_image(first.clone());
+        assert_eq!(view.images().collect::<Vec<_>>(), vec![&first, &second]);
+        view.handle_key(key(KeyCode::Left), &State::new());
+        view.paste("中\n文");
+        assert_eq!(view.text(), "中\n文[image][image]");
+        view.handle_key(key(KeyCode::Delete), &State::new());
+        assert_eq!(view.images().collect::<Vec<_>>(), vec![&second]);
+        assert_eq!(view.caption(), "中\n文");
+        view.handle_key(key(KeyCode::Right), &State::new());
+        view.handle_key(key(KeyCode::Backspace), &State::new());
+        assert_eq!(view.text(), "中\n文");
+        assert!(!view.has_attachments());
+    }
+
+    #[test]
+    fn inline_image_selection_replacement_does_not_bind_literal_tags() {
+        let mut view = view();
+        view.paste("[image]");
+        view.insert_image(sample_image(3));
+        view.paste("[clipboard]");
+        assert_eq!(view.caption(), "[image][clipboard]");
+        view.textarea.select_all();
+        view.paste("[image]");
+        assert_eq!(view.caption(), "[image]");
+        assert!(!view.has_attachments());
     }
 
     #[test]

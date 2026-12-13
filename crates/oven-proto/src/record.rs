@@ -48,8 +48,10 @@ pub enum Record {
 /// and a case in [`Record::into_version`] for writing.
 ///
 /// Format 2 is the first to record its version (1 means none was recorded)
-/// and added the working directory to the meta.
-pub const SESSION_FORMAT_VERSION: u32 = 2;
+/// and added the working directory to the meta. Format 3 introduces the
+/// asset image source. The first attachment in an older session starts a
+/// new file so legacy readers can still open the original.
+pub const SESSION_FORMAT_VERSION: u32 = 3;
 
 /// The format of a session file written before the version was recorded.
 ///

@@ -99,6 +99,12 @@ impl Ui {
                     self.prompt = None;
                 }
             }
+            AppEventKind::ImagesRejected { text, images, .. } => {
+                self.reload_history();
+                if self.input.is_blank() && self.importing.is_none() {
+                    self.input.set_image_draft(text, images.clone());
+                }
+            }
             AppEventKind::HistoryChanged { .. } => self.reload_history(),
             AppEventKind::Shell(_)
             | AppEventKind::Compaction(_)
@@ -114,6 +120,9 @@ impl Ui {
     /// prompt and response always share one scroll coordinate system.
     pub(super) fn push_submitted(&mut self, input: &Input) {
         match input {
+            Input::Images { text, images } => self
+                .transcript
+                .start_user_turn(&crate::widgets::input::image_prompt(text, images)),
             Input::Chat(text) => self.transcript.start_user_turn(&display_user_input(text)),
             Input::Shell(command) if !command.is_empty() => {
                 self.transcript.start_shell_turn(command);

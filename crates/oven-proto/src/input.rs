@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", content = "text", rename_all = "snake_case")]
 pub enum Input {
     Chat(String),
+    /// Attachments are kept as one unit with their caption, including while queued.
+    Images {
+        text: String,
+        images: Vec<oven_llm::ImageRef>,
+    },
     /// An empty command is kept so the runtime can say why nothing ran.
     Shell(String),
     Slash {
@@ -25,7 +30,7 @@ impl Input {
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Chat(_) => "prompt",
+            Self::Chat(_) | Self::Images { .. } => "prompt",
             Self::Shell(_) => "shell",
             Self::Slash { .. } => "slash",
             Self::Rewind => "rewind",

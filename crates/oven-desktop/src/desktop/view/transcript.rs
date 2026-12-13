@@ -230,14 +230,39 @@ impl Reading {
                     .py_3()
                     .gap_1()
                     .child(copy)
-                    .child(self.text(
-                        (index, 0),
-                        row.body.clone(),
-                        vec![],
-                        (style, false),
-                        bubble,
-                        view,
-                    ))
+                    .child(
+                        column()
+                            .items_end()
+                            .gap_2()
+                            .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
+                                let preview = image.clone();
+                                let view = view.clone();
+                                div()
+                                    .id(("history-image", index * 4 + i))
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, cx| {
+                                        let _ = view.update(cx, |s, cx| {
+                                            s.preview = Some(preview.clone());
+                                            cx.notify();
+                                        });
+                                    })
+                                    .child(
+                                        crate::desktop::images::picture(image, false, lang)
+                                            .w(px(220.))
+                                            .h(px(144.)),
+                                    )
+                            }))
+                            .when(!row.body.is_empty(), |b| {
+                                b.child(self.text(
+                                    (index, 0),
+                                    row.body.clone(),
+                                    vec![],
+                                    (style, false),
+                                    bubble,
+                                    view,
+                                ))
+                            }),
+                    )
                     .into_any_element()
             }
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {

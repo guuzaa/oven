@@ -25,6 +25,21 @@ const VIEWER_SCROLL_LINES: u16 = 1;
 impl Ui {
     /// Returns `true` when the app should quit.
     pub(super) fn handle_term_event(&mut self, ev: Event) -> io::Result<bool> {
+        if self.preview.is_some() {
+            if matches!(
+                ev,
+                Event::Key(KeyEvent {
+                    kind: KeyEventKind::Press,
+                    ..
+                }) | Event::Mouse(MouseEvent {
+                    kind: MouseEventKind::Down(_),
+                    ..
+                })
+            ) {
+                self.preview = None;
+            }
+            return Ok(false);
+        }
         match ev {
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 let (burst, trailing) = paste::coalesce(key)?;
@@ -100,6 +115,14 @@ impl Ui {
         let result = match self.handle_prompt_key(key) {
             PromptFlow::Kept | PromptFlow::Closed => return false,
             PromptFlow::Typing => {
+                if self.input.has_attachments()
+                    && key.code == KeyCode::Enter
+                    && !key.modifiers.contains(KeyModifiers::ALT)
+                {
+                    self.status
+                        .set_reply("Remove attachments before answering a text question".into());
+                    return false;
+                }
                 let result = self.input.handle_key(key, &self.state);
                 self.suppress_completions();
                 result
@@ -108,6 +131,13 @@ impl Ui {
                 self.handle_viewer_key(key, esc_armed)
             }
             PromptFlow::Free => match key.code {
+                KeyCode::Char('v')
+                    if key.modifiers == KeyModifiers::CONTROL
+                        && self.input.overlay() == Overlay::None =>
+                {
+                    self.load_image(None);
+                    KeyResult::Handled
+                }
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     KeyResult::Action(Action::Quit)
                 }
@@ -149,6 +179,9 @@ impl Ui {
                 if self.answer_question_with(&text) {
                     return false;
                 }
+                if self.image_action(&text, true) {
+                    return false;
+                }
                 let input = self.app.classify(&text);
                 // The running turn may take the chat; it says so by
                 // appending it, and the queue keeps it until it does.
@@ -164,6 +197,9 @@ impl Ui {
                 }
                 self.views.release();
                 self.status.clear_reply();
+                if self.image_action(&text, false) {
+                    return false;
+                }
                 self.input.clear();
                 let input = self.app.classify(&text);
                 self.queue.push(Queued::now(text, input, true));
@@ -312,6 +348,8 @@ impl Ui {
                         // The turn may have taken it already; take it back
                         // before it goes into the composer.
                         self.outbox.push(Outbox::Unpark { text: queued.text });
+                    } else if let oven_app::Input::Images { text, images } = queued.input {
+                        self.input.set_image_draft(&text, images);
                     } else {
                         self.input.set_text(&queued.text);
                     }
@@ -323,7 +361,7 @@ impl Ui {
                 let Some(text) = self.transcript.rewind_text() else {
                     return KeyResult::Handled;
                 };
-                self.input.set_text(&text);
+                self.restore_images(&text);
                 self.rewinding = true;
                 self.pending_rewind = true;
                 KeyResult::Handled
@@ -333,6 +371,12 @@ impl Ui {
     }
 
     pub(super) fn esc_action(&self) -> EscAction {
+        if (self.input.has_attachments() || self.importing.is_some())
+            && self.views.focused_id().is_none()
+            && !self.state.busy
+        {
+            return EscAction::Ignore;
+        }
         EscAction::new(
             self.queue.last().map(|queued| queued.text.as_str()),
             self.views.focused_id().is_some(),

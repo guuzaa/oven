@@ -250,7 +250,28 @@ impl Agent {
         ctx: &TurnContext,
         sink: &mut impl EventSink,
     ) -> Result<TurnOutput, AgentError> {
-        self.drive(Some(input.into()), ctx, sink).await
+        self.drive(Some(Message::user_text(input)), ctx, sink).await
+    }
+
+    pub async fn run_images(
+        &mut self,
+        text: String,
+        images: Vec<oven_llm::ImageRef>,
+        ctx: &TurnContext,
+        sink: &mut impl EventSink,
+    ) -> Result<TurnOutput, AgentError> {
+        let mut blocks = Vec::new();
+        if !text.trim().is_empty() {
+            blocks.push(oven_llm::ContentBlock::text(text));
+        }
+        blocks.extend(
+            images
+                .into_iter()
+                .map(|image| oven_llm::ContentBlock::Image {
+                    source: oven_llm::ImageSource::Asset(image),
+                }),
+        );
+        self.drive(Some(Message::user(blocks)), ctx, sink).await
     }
 
     /// A turn opened by what is waiting in the inbox rather than by a
@@ -268,7 +289,7 @@ impl Agent {
     #[tracing::instrument(name = "agent.turn", skip_all, fields(turn_id = ctx.turn_id.0, model = %self.model()))]
     async fn drive(
         &mut self,
-        prompt: Option<String>,
+        prompt: Option<Message>,
         ctx: &TurnContext,
         sink: &mut impl EventSink,
     ) -> Result<TurnOutput, AgentError> {
@@ -282,7 +303,7 @@ impl Agent {
         self.history.note_committed();
         let turn = async {
             match prompt {
-                Some(input) => self.history.push(Message::user_text(input)),
+                Some(input) => self.history.push(input),
                 None if self.append_pending(ctx, sink) => {}
                 None => return Err(AgentError::from(NOTHING_TO_RESUME)),
             }

@@ -139,7 +139,15 @@ impl Runtime {
             Input::Shell(command) if command.is_empty() => self.reject_empty_shell(),
             Input::Shell(command) => self.run_shell(command).await,
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
-            Input::Chat(text) => self.start_turn(Some(text)).await,
+            Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,
+            Input::Images { text, images } => match self.prepare_images(images.clone()).await {
+                Ok(images) => self.start_turn(Some((text, images))).await,
+                Err(message) => self.emit(AppEventKind::ImagesRejected {
+                    text,
+                    images,
+                    message,
+                }),
+            },
         }
     }
 

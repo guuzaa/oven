@@ -282,6 +282,44 @@ impl Desktop {
         menu.child(t.muted(self.t(Key::MentionKeys)).px_2().py_1())
     }
 
+    fn image_strip(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let id = self.active.unwrap();
+        bar().gap_2().children(
+            c.composer
+                .images
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(i, image)| {
+                    let preview = image.clone();
+                    let tile = div()
+                        .id(("preview", i))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active == Some(id) {
+                                s.preview = Some(preview.clone());
+                                cx.notify();
+                            }
+                        }))
+                        .child(images::picture(image, false, self.lang).size(px(64.)));
+                    let remove = self
+                        .theme
+                        .control(("remove-image", i))
+                        .px_2()
+                        .child("×")
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(chat) = s.chats.get_mut(&id)
+                                && i < chat.composer.images.len()
+                            {
+                                chat.composer.images.remove(i);
+                                cx.notify();
+                            }
+                        }));
+                    column().items_center().child(tile).child(remove)
+                }),
+        )
+    }
+
     pub(super) fn composer(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
@@ -310,6 +348,14 @@ impl Desktop {
         }
         let (mode, icon, _) = mode_info(c.frame.levels.mode);
         let mut controls = bar().gap_1();
+        if pending.is_none() {
+            controls = controls.child(
+                t.control("add-image")
+                    .px_2()
+                    .child(format!("+ {}", self.t(Key::Image)))
+                    .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
+            );
+        }
         if phase.is_idle() {
             controls = controls
                 .child(
@@ -391,6 +437,18 @@ impl Desktop {
                     .p_3()
                     .gap_3()
                     .when_some(pending, |card, p| card.child(self.request(c, p, cx)))
+                    .id("image-drop")
+                    .when(pending.is_none(), |card| {
+                        card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
+                            s.attach_paths(paths.paths().to_vec(), cx)
+                        }))
+                        .when(c.composer.importing, |card| {
+                            card.child(self.t(Key::Importing))
+                        })
+                        .when(!c.composer.images.is_empty(), |card| {
+                            card.child(self.image_strip(c, cx))
+                        })
+                    })
                     .when(pending.is_none_or(|p| p.free), |card| {
                         card.child(
                             div()

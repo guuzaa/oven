@@ -15,7 +15,7 @@ oven-llm = { workspace = true }
 oven-app = { workspace = true }
 oven-host = { workspace = true }
 pulldown-cmark = { workspace = true }
-arboard = { workspace = true }
+arboard = { workspace = true, features = ["image-data"] }
 base64 = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }

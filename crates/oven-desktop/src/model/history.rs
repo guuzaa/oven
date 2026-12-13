@@ -16,12 +16,20 @@ pub enum RowKind {
 #[derive(Clone)]
 pub struct Row {
     pub kind: RowKind,
+    pub images: Vec<oven_llm::ImageRef>,
     pub body: String,
     pub failed: bool,
     pub running: bool,
     pub detail: Option<String>,
 }
 impl Row {
+    pub fn with_images(text: String, images: Vec<oven_llm::ImageRef>) -> Self {
+        Self {
+            images,
+            ..Self::new(RowKind::User, text)
+        }
+    }
+
     pub fn tool(view: ToolView) -> Self {
         let mut row = Self::new(RowKind::Tool(view.summary), "");
         row.detail = view.detail;
@@ -43,6 +51,7 @@ impl Row {
     pub fn new(kind: RowKind, body: impl Into<String>) -> Self {
         Self {
             kind,
+            images: Vec::new(),
             body: body.into(),
             failed: false,
             running: false,
@@ -131,6 +140,14 @@ impl History {
         for (i, msg) in messages.iter().enumerate() {
             if msg.role == Role::System {
                 continue;
+            }
+            if msg.role == Role::User {
+                let images: Vec<_> = msg.image_refs().cloned().collect();
+                if !images.is_empty() {
+                    self.rows
+                        .push(Arc::new(Row::with_images(msg.text(), images)));
+                    continue;
+                }
             }
             for block in &msg.content {
                 match block {
@@ -228,6 +245,21 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_only_history_keeps_a_user_row_and_the_reader() {
+        let image = oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap();
+        let message = Message::user(vec![ContentBlock::Image {
+            source: oven_llm::ImageSource::Asset(image.clone()),
+        }]);
+        let mut cache = HistoryCache::default();
+        let history = cache.project(&[Arc::new(message)], &[]);
+        assert_eq!(history.rows.len(), 1);
+        let row = &history.rows[0];
+        assert_eq!(row.kind, RowKind::User);
+        assert_eq!(row.images[0].read().unwrap(), image.read().unwrap());
+        assert!(cache.project(&[], &[]).rows.is_empty());
+    }
 
     #[test]
     fn append_reuses_rows_and_replacement_or_rewind_rebuilds() {

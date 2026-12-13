@@ -17,9 +17,70 @@ use super::Runtime;
 const EMPTY_SHELL: &str = "empty shell command";
 
 impl Runtime {
+    pub(super) async fn prepare_images(
+        &mut self,
+        mut images: Vec<oven_llm::ImageRef>,
+    ) -> Result<Vec<oven_llm::ImageRef>, String> {
+        crate::images::validate(&images)?;
+        self.shared.check_vision()?;
+        let bytes = images.iter().map(|i| i.bytes).sum::<usize>();
+        self.agent
+            .check_image_budget(bytes)
+            .map_err(|e| e.to_string())?;
+        let Some(store) = &self.session else {
+            return Ok(images);
+        };
+        // An older writer must never encounter a new source variant in its file.
+        let next = if store.format_version() < oven_proto::SESSION_FORMAT_VERSION {
+            self.prepare_session().await.map_err(|e| e.to_string())?
+        } else {
+            None
+        };
+        let session = next.clone().unwrap_or_else(|| store.current());
+        let images = tokio::task::spawn_blocking(move || {
+            crate::images::save(session.path(), &mut images)?;
+            Ok::<_, String>(images)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if let Some(session) = next {
+            let mut records = store
+                .current()
+                .load_records()
+                .await
+                .map_err(|e| e.to_string())?;
+            if !matches!(records.first(), Some(oven_proto::Record::SessionMeta(_))) {
+                records.insert(
+                    0,
+                    oven_proto::Record::SessionMeta(oven_proto::SessionMeta {
+                        root: store.root.clone(),
+                        created_at: oven_host::now_ms(),
+                        working_dir: None,
+                        format_version: oven_proto::SESSION_FORMAT_VERSION,
+                    }),
+                );
+            }
+            for record in &mut records {
+                if let oven_proto::Record::SessionMeta(meta) = record {
+                    meta.format_version = oven_proto::SESSION_FORMAT_VERSION;
+                }
+            }
+            session
+                .overwrite(&records)
+                .await
+                .map_err(|e| e.to_string())?;
+            self.switch_session(Some(session));
+            store.mark_content(true);
+            self.shared.notify(
+                "Images continue in a new session. The original session is unchanged.".into(),
+            );
+        }
+        Ok(images)
+    }
+
     /// Runs one turn: for `prompt`, or, when there is none, for the notices
     /// waiting in the inbox.
-    pub(crate) async fn start_turn(&mut self, prompt: Option<String>) {
+    pub(crate) async fn start_turn(&mut self, prompt: Option<(String, Vec<oven_llm::ImageRef>)>) {
         let turn_id = TurnId::next();
         tracing::info!(
             target: AGENT_TARGET,
@@ -51,7 +112,10 @@ impl Runtime {
             let agent = &mut self.agent;
             let turn = async {
                 match prompt {
-                    Some(input) => agent.run(input, &ctx, &mut sink).await,
+                    Some((input, images)) if images.is_empty() => {
+                        agent.run(input, &ctx, &mut sink).await
+                    }
+                    Some((text, images)) => agent.run_images(text, images, &ctx, &mut sink).await,
                     None => agent.resume(&ctx, &mut sink).await,
                 }
             };

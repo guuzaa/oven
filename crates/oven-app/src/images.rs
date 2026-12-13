@@ -1,0 +1,324 @@
+//! Imported images are immutable snapshots. Only the digest and metadata travel in records.
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader as Decoder};
+use oven_llm::{ContentBlock, ImageReader, ImageRef, ImageSource};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+const MAX_BYTES: usize = 10 * 1024 * 1024;
+const MAX_PIXELS: u64 = 24_000_000;
+pub const MAX_IMAGES: usize = 4;
+
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
+        return Err("Expected an image file up to 10 MiB".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+pub fn from_file(path: &Path) -> Result<ImageRef, String> {
+    from_bytes(&read_file(path)?)
+}
+
+fn dimensions(width: u32, height: u32) -> Result<(), String> {
+    if !(1..=MAX_PIXELS).contains(&(u64::from(width) * u64::from(height)))
+        || width.max(height) > 16384
+    {
+        return Err("Image exceeds 24 MP or 16384 pixels per side".into());
+    }
+    Ok(())
+}
+
+pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, String> {
+    if bytes.len() > MAX_BYTES {
+        return Err("Image exceeds 10 MiB".into());
+    }
+    let format = match image::guess_format(bytes) {
+        Ok(f @ (ImageFormat::Png | ImageFormat::Jpeg)) => f,
+        _ => return Err("Choose a PNG or JPEG image".into()),
+    };
+    if format == ImageFormat::Png
+        && image::codecs::png::PngDecoder::new(Cursor::new(bytes))
+            .and_then(|decoder| decoder.is_apng())
+            .map_err(|e| e.to_string())?
+    {
+        return Err("Animated PNG is not supported".into());
+    }
+    let mut decoder = Decoder::with_format(Cursor::new(bytes), format)
+        .into_decoder()
+        .map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    dimensions(w, h)?;
+    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let mut pixels = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    pixels.apply_orientation(orientation);
+    snapshot(pixels, format)
+}
+
+pub fn from_rgba(width: u32, height: u32, bytes: Vec<u8>) -> Result<ImageRef, String> {
+    dimensions(width, height)?;
+    let pixels =
+        image::RgbaImage::from_raw(width, height, bytes).ok_or("Invalid clipboard image")?;
+    snapshot(DynamicImage::ImageRgba8(pixels), ImageFormat::Png)
+}
+
+fn snapshot(pixels: DynamicImage, format: ImageFormat) -> Result<ImageRef, String> {
+    let mut output = Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut output, format)
+        .map_err(|e| e.to_string())?;
+    let data = output.into_inner();
+    if data.len() > MAX_BYTES {
+        return Err("Processed image exceeds 10 MiB".into());
+    }
+    Ok(ImageRef {
+        id: format!("{:x}", Sha256::digest(&data)),
+        media_type: format.to_mime_type().into(),
+        width: pixels.width(),
+        height: pixels.height(),
+        bytes: data.len(),
+        reader: Some(Arc::new(Draft(data.into()))),
+    })
+}
+
+struct Draft(Arc<[u8]>);
+impl ImageReader for Draft {
+    fn read(&self, _: &ImageRef) -> Result<Arc<[u8]>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+pub fn validate(images: &[ImageRef]) -> Result<(), String> {
+    if images.is_empty()
+        || images.len() > MAX_IMAGES
+        || images.iter().any(|i| i.bytes > MAX_BYTES)
+        || images.iter().map(|i| i.bytes).sum::<usize>() > 2 * MAX_BYTES
+    {
+        return Err("Attach 1–4 images, up to 10 MiB each and 20 MiB total".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn valid_digest(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+struct Assets(PathBuf);
+impl Assets {
+    fn path(&self, image: &ImageRef) -> Result<PathBuf, String> {
+        if !valid_digest(&image.id) || image.bytes > MAX_BYTES {
+            return Err("Invalid attachment ID or size".into());
+        }
+        dimensions(image.width, image.height)?;
+        let ext = match image.media_type.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            _ => return Err("Unsupported attachment type".into()),
+        };
+        if !fs::symlink_metadata(&self.0).is_ok_and(|m| m.is_dir()) {
+            return Err("Missing or invalid attachment directory".into());
+        }
+        Ok(self.0.join(format!("{}.{ext}", image.id)))
+    }
+}
+
+fn verify(image: &ImageRef, data: &[u8]) -> Result<(), String> {
+    if image.bytes != data.len() || image.id != format!("{:x}", Sha256::digest(data)) {
+        return Err("Image attachment checksum mismatch".into());
+    }
+    let format = image::guess_format(data).map_err(|e| e.to_string())?;
+    if format.to_mime_type() != image.media_type
+        || Decoder::with_format(Cursor::new(data), format)
+            .into_dimensions()
+            .map_err(|e| e.to_string())?
+            != (image.width, image.height)
+    {
+        return Err("Image attachment metadata mismatch".into());
+    }
+    Ok(())
+}
+
+impl ImageReader for Assets {
+    fn read(&self, image: &ImageRef) -> Result<Arc<[u8]>, String> {
+        let path = self.path(image)?;
+        if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            return Err(format!(
+                "Missing image {}. Restore the attachment or rewind.",
+                image.id
+            ));
+        }
+        let data = read_file(&path)?;
+        verify(image, &data)?;
+        Ok(data.into())
+    }
+}
+
+pub(crate) fn bind(path: &Path, blocks: &mut [ContentBlock]) {
+    for block in blocks {
+        if let ContentBlock::Image {
+            source: ImageSource::Asset(image),
+        } = block
+        {
+            image.reader = Some(Arc::new(Assets(path.with_extension("assets"))));
+        }
+    }
+}
+
+pub(crate) fn save(path: &Path, images: &mut [ImageRef]) -> Result<(), String> {
+    validate(images)?;
+    let dir = path.with_extension("assets");
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    if let Err(e) = builder.create(&dir)
+        && e.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(e.to_string());
+    }
+    let store = Arc::new(Assets(dir));
+    for image in images {
+        let dest = store.path(image)?;
+        if dest.try_exists().map_err(|e| e.to_string())? {
+            store.read(image)?;
+        } else {
+            let bytes = image.read()?;
+            verify(image, &bytes)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&store.0).map_err(|e| e.to_string())?;
+            tmp.write_all(&bytes)
+                .and_then(|_| tmp.as_file().sync_all())
+                .map_err(|e| e.to_string())?;
+            tmp.persist_noclobber(dest).map_err(|e| e.to_string())?;
+        }
+        image.reader = Some(store.clone());
+    }
+    Ok(())
+}
+
+pub fn preview_pixels(
+    image: &ImageRef,
+    width: u32,
+    height: u32,
+) -> Result<image::RgbImage, String> {
+    let data = image.read()?;
+    Ok(image::load_from_memory(&data)
+        .map_err(|e| e.to_string())?
+        .resize(width, height, image::imageops::FilterType::Triangle)
+        .to_rgb8())
+}
+
+pub fn thumbnail(bytes: &[u8], size: u32) -> Result<Vec<u8>, String> {
+    let thumb = image::load_from_memory(bytes)
+        .map_err(|e| e.to_string())?
+        .thumbnail(size, size);
+    let mut output = Cursor::new(Vec::new());
+    thumb
+        .write_to(&mut output, ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(output.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Session;
+    use oven_llm::Message;
+    use oven_proto::Record;
+
+    #[test]
+    fn image_import_checks_limits_and_detects_corruption() {
+        assert!(from_bytes(b"not an image").is_err());
+        assert!(from_rgba(80_000, 2, vec![]).is_err());
+        let mut image = from_rgba(1, 1, vec![255; 4]).unwrap();
+        assert!(validate(&vec![image.clone(); 5]).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("one.jsonl");
+        save(&path, std::slice::from_mut(&mut image)).unwrap();
+        let file = path
+            .with_extension("assets")
+            .join(format!("{}.png", image.id));
+        fs::write(&file, b"broken").unwrap();
+        assert!(image.read().is_err());
+        fs::remove_file(file).unwrap();
+        assert!(image.read().is_err());
+        image.id = "../other".into();
+        assert!(image.read().is_err());
+    }
+
+    #[tokio::test]
+    async fn image_payload_rejected_before_truncating_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), "existing").await.unwrap();
+        fs::write(session.path(), "original").unwrap();
+        let records = [Record::Message {
+            timestamp: 1,
+            message: Message::user(vec![ContentBlock::ToolResult {
+                tool_use_id: "call".into(),
+                is_error: false,
+                content: vec![ContentBlock::Image {
+                    source: ImageSource::Base64 {
+                        media_type: "image/png".into(),
+                        data: "AAAA".into(),
+                    },
+                }],
+            }]),
+        }];
+        assert!(session.overwrite(&records).await.is_err());
+        assert!(session.append_records(&records).await.is_err());
+        assert_eq!(fs::read_to_string(session.path()).unwrap(), "original");
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn image_collection_requires_a_writer_and_preserves_references() {
+    use oven_llm::Message;
+    use oven_proto::{Record, SESSION_FORMAT_VERSION, SessionMeta};
+    let dir = tempfile::tempdir().unwrap();
+    let session = crate::session::Session::open(dir.path(), "gc")
+        .await
+        .unwrap();
+    let mut images = [
+        from_rgba(1, 1, vec![0; 4]).unwrap(),
+        from_rgba(1, 1, vec![255; 4]).unwrap(),
+    ];
+    save(session.path(), &mut images).unwrap();
+    let records = [
+        Record::SessionMeta(SessionMeta {
+            root: "test".into(),
+            working_dir: None,
+            format_version: SESSION_FORMAT_VERSION,
+            created_at: 1,
+        }),
+        Record::Message {
+            timestamp: 2,
+            message: Message::user(vec![ContentBlock::Image {
+                source: ImageSource::Asset(images[0].clone()),
+            }]),
+        },
+    ];
+    session.overwrite(&records).await.unwrap();
+    session.collect_unused_images(&records).await;
+    assert!(images[1].read().is_ok());
+    let session = session.lock_writer().await.unwrap();
+    session
+        .collect_unused_images(&session.load_records().await.unwrap())
+        .await;
+    assert!(images[0].read().is_ok());
+    assert!(images[1].read().is_err());
+}

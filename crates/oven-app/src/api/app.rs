@@ -101,6 +101,10 @@ impl App {
     /// The input is returned as it was queued, so a frontend draws it the
     /// way the runtime will treat it.
     pub async fn submit(&self, input: Input) -> Result<Input, AppError> {
+        if let Input::Images { images, .. } = &input {
+            crate::images::validate(images).map_err(AppError::Runtime)?;
+            self.shared.check_vision().map_err(AppError::Runtime)?;
+        }
         self.dispatch(input.clone()).await?;
         Ok(input)
     }

@@ -1,6 +1,7 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
 mod activity;
 mod chat;
+mod images;
 mod keyboard;
 mod mentions;
 mod preferences;
@@ -43,6 +44,7 @@ pub struct Desktop {
     sidebar_open: bool,
     failed_open: Option<(PathBuf, Option<String>)>,
     refocus: bool,
+    preview: Option<oven_llm::ImageRef>,
 }
 impl Desktop {
     pub fn new(
@@ -80,6 +82,7 @@ impl Desktop {
             session_menu: None,
             error: None,
             tools: runtime::tools(),
+            preview: None,
             refocus: false,
         };
         // Relative timestamps should advance even when all chats are idle.

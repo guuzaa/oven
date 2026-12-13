@@ -46,12 +46,12 @@ fn estimate_text_tokens(char_count: usize) -> u32 {
 }
 
 /// 递归统计一个 `ContentBlock` 中所有文本内容的字符数（`Text`、
-/// `ToolUse.input`、`ToolResult` 内嵌 `content` 均计入；`Image` 不计入）。
+/// `ToolUse.input`、`ToolResult` 内嵌 `content` 均计入；图片按每张约 1024 token 预留）。
 fn content_block_char_count(block: &ContentBlock) -> usize {
     match block {
         ContentBlock::Thinking { thinking } => thinking.chars().count(),
         ContentBlock::Text { text } => text.chars().count(),
-        ContentBlock::Image { .. } => 0,
+        ContentBlock::Image { .. } => 3 * 1024,
         ContentBlock::ToolUse(call) => {
             call.name().chars().count() + call.input().to_string().chars().count()
         }
