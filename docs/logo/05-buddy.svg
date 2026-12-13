@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="#ff793e" fill="currentColor" role="img">
+  <title>Oven · 烤箱搭档</title>
+  <rect x="7" y="14" width="86" height="70" rx="22"/>
+  <path stroke="currentColor" stroke-width="13" stroke-linecap="round" d="M25 80v4m50-4v4"/>
+  <rect x="16" y="36" width="68" height="38" rx="14" fill="#291c19"/>
+  <g fill="#fff4df">
+    <circle cx="65" cy="25" r="4"/><circle cx="77" cy="25" r="4"/>
+    <rect x="33" y="47" width="9" height="16" rx="4.5"/><rect x="58" y="47" width="9" height="16" rx="4.5"/>
+  </g>
+</svg>

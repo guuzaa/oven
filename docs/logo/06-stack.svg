@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="#ff793e" fill="currentColor" role="img">
+  <title>Oven · 并行托盘</title>
+  <path d="M10 67 45 51Q50 49 55 51L90 67Q96 70 90 73L55 89Q50 91 45 89L10 73Q4 70 10 67Z" fill="#ad3c1d"/>
+  <path d="M10 47 45 31Q50 29 55 31L90 47Q96 50 90 53L55 69Q50 71 45 69L10 53Q4 50 10 47Z"/>
+  <path fill="#ffb47a" fill-rule="evenodd" d="M10 27 45 11Q50 9 55 11L90 27Q96 30 90 33L55 49Q50 51 45 49L10 33Q4 30 10 27ZM32 30 50 38 68 30 50 22Z"/>
+</svg>

@@ -31,9 +31,9 @@ pub enum Icon {
 impl Icon {
     pub fn draw(self, size: f32) -> Svg {
         let path = match self {
-            // A faceted O with a diagonal cut through the ring.
+            // Monochrome oven arch and terminal prompt for both desktop themes.
             Self::Oven => {
-                "M2 8 8 2H16L19 5 15 9 13 7H10L7 10V14L5 16 2 13ZM22 16 16 22H8L5 19 9 15 11 17H14L17 14V10L19 8 22 11Z"
+                "M1.5 13a10.5 10.5 0 0 1 21 0v5.5q0 3-3 3h-15q-3 0-3-3Z M4.5 13a7.5 7.5 0 0 1 15 0v5.5h-15Z M9.1 9.4l2.9 2.6q.7.7 0 1.4L9.1 16a1 1 0 0 1-1.4-1.4l2.1-1.9-2.1-1.9a1 1 0 0 1 1.4-1.4Z M13.3 14.4h2.6a1 1 0 0 1 0 2h-2.6a1 1 0 0 1 0-2Z"
             }
             Self::Folder => "M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z",
             Self::FolderOpen => "M3 19V6q0-2 2-2h5l2 3h6q2 0 2 2M3 19l4-8h16l-4 8Z",
@@ -67,7 +67,7 @@ impl Icon {
             Self::Send => "M12 20V4m-7 7 7-7 7 7",
         };
         let paint = if matches!(self, Self::Oven) {
-            r#"fill="black""#
+            r#"fill="black" fill-rule="evenodd""#
         } else {
             r#"stroke="black" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round""#
         };

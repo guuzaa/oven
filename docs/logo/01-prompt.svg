@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" color="#ff793e" fill="currentColor" role="img">
+  <title>Oven · 炉膛提示符</title>
+  <path d="M6 54a44 44 0 0 1 88 0v23q0 12-12 12H18Q6 89 6 77Z"/>
+  <path fill="#291c19" d="M18 55a32 32 0 0 1 64 0v19q0 3-3 3H21q-3 0-3-3Z"/>
+  <path fill="none" stroke="#fff4df" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="m35 42 12 11-12 11"/>
+  <rect x="51" y="60" width="19" height="8" rx="4"/>
+</svg>
