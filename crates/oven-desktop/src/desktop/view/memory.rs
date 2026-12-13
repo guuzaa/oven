@@ -1,5 +1,6 @@
 use super::*;
-use oven_mem::{Memory, MemoryScope, MemoryStore};
+use oven_mem::{Memory, MemoryId, MemoryKind, MemoryScope, MemoryStore, PutOutcome};
+use std::path::Path;
 
 pub(in crate::desktop) struct Notes {
     store: Arc<MemoryStore>,
@@ -10,6 +11,7 @@ pub(in crate::desktop) struct Notes {
     pub selected: Option<usize>,
     pub busy: bool,
     confirm: bool,
+    importing: bool,
     error: Option<Caption>,
 }
 
@@ -24,6 +26,7 @@ impl Notes {
             selected: None,
             busy: false,
             confirm: false,
+            importing: false,
             error: None,
             description: Field::new(Key::NoteSummary, false, cx),
             body: Field::new(Key::NoteBody, false, cx),
@@ -39,6 +42,10 @@ impl Notes {
     }
 
     pub(in crate::desktop) fn select(&mut self, index: Option<usize>, cx: &mut App) {
+        if self.importing && index.is_none() {
+            self.rows.pop();
+            self.importing = false;
+        }
         self.confirm = false;
         self.error = None;
         self.selected = index;
@@ -81,7 +88,105 @@ async fn load(root: PathBuf) -> anyhow::Result<Vec<Memory>> {
     Ok(rows)
 }
 
+fn preview(root: &Path, path: &Path, kind: MemoryKind) -> anyhow::Result<Memory> {
+    use std::io::Read;
+    let metadata = path.metadata()?;
+    anyhow::ensure!(metadata.is_file(), "Select a text file");
+    let mut text = String::new();
+    const LIMIT: u64 = 256 * 1024;
+    std::fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_string(&mut text)?;
+    anyhow::ensure!(
+        text.len() as u64 <= LIMIT && !text.contains('\0'),
+        "Select UTF-8 text up to 256 KiB"
+    );
+    let body = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    anyhow::ensure!(!body.trim().is_empty(), "Empty file");
+    let title = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .take(oven_mem::MAX_DESCRIPTION)
+        .collect();
+    let source = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string();
+    let category = match kind {
+        MemoryKind::Preference => "instruction",
+        MemoryKind::Fact => "reference",
+    };
+    Ok(Memory {
+        id: MemoryId::new(&format!(
+            "imports/{category}-{}",
+            uuid::Uuid::new_v4().simple()
+        ))?,
+        kind,
+        scope: MemoryScope::Workspace,
+        description: title,
+        body,
+        source: Some(source),
+        metadata: oven_mem::Metadata {
+            tags: Some(vec![category.into()]),
+            ..Default::default()
+        },
+    })
+}
+
 impl Desktop {
+    fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let chat = self.chats.get_mut(&id).unwrap();
+        if chat.notes.busy || chat.notes.selected.is_some() {
+            return;
+        }
+        let root = chat.root.clone();
+        let rt = self.workers.rt.handle().clone();
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        chat.notes.busy = true;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result: anyhow::Result<Option<Memory>> = async {
+                let Some(path) = picker.await??.and_then(|mut p| p.pop()) else {
+                    return Ok(None);
+                };
+                rt.spawn_blocking(move || preview(&root, &path, kind))
+                    .await?
+                    .map(Some)
+            }
+            .await;
+            let _ = view.update(cx, |s, cx| {
+                let Some(chat) = s.chats.get_mut(&id) else {
+                    return;
+                };
+                let n = &mut chat.notes;
+                n.busy = false;
+                match result {
+                    Ok(Some(note)) => {
+                        n.rows.push(note);
+                        n.importing = true;
+                        n.select(Some(n.rows.len() - 1), cx);
+                    }
+                    Ok(None) => {}
+                    Err(e) => n.error = Some(e.to_string().into()),
+                }
+                if s.active == Some(id) && chat.panel == Panel::Memory {
+                    s.refocus = true;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(in crate::desktop) fn open_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();
@@ -125,12 +230,22 @@ impl Desktop {
         }
         n.busy = true;
         n.error = None;
-        let old = n.rows[index].clone();
+        let mut old = n.rows[index].clone();
+        let importing = n.importing;
         let store = n.store.clone();
         let title = n.description.read(cx).text.clone();
         let body = n.body.read(cx).text.clone();
         let job = self.workers.rt.spawn(async move {
-            if !store.edit_if_unchanged(&old, title, body, expire).await? {
+            if importing {
+                old.description = title;
+                old.body = body;
+                if !matches!(
+                    store.insert_candidate(old.clone()).await?,
+                    PutOutcome::Created
+                ) {
+                    return Err(oven_mem::MemoryError::Conflict);
+                }
+            } else if !store.edit_if_unchanged(&old, title, body, expire).await? {
                 return Ok(None);
             }
             store.read(old.scope, &old.id).await.map(Some)
@@ -148,6 +263,10 @@ impl Desktop {
                 n.busy = false;
                 match result {
                     Ok(Some(note)) => {
+                        if n.importing {
+                            n.search.update(cx, |f, cx| f.set(String::new(), cx));
+                            n.importing = false;
+                        }
                         n.rows[index] = note;
                         n.select(None, cx);
                         if s.active == Some(id) && chat.panel == Panel::Memory {
@@ -189,7 +308,7 @@ impl Desktop {
                     |c, cx| c.notes.select(None, cx),
                 ))
                 .child(div().flex_1());
-            if row.metadata.current() {
+            if !n.importing && row.metadata.current() {
                 actions = actions.child(
                     t.button(
                         "expire",
@@ -215,6 +334,12 @@ impl Desktop {
                         .flex_1()
                         .gap_2()
                         .overflow_y_scroll()
+                        .when(n.importing, |d| d.child(t.muted(self.t(Key::NoteReview))))
+                        .child(t.muted(self.t(if row.kind == MemoryKind::Preference {
+                            Key::NotePreference
+                        } else {
+                            Key::NoteFact
+                        })))
                         .child(t.muted(format!(".oven/memory/{}.md", row.id)))
                         .children(
                             row.source
@@ -275,6 +400,20 @@ impl Desktop {
                             .on_click(cx.listener(|s, _, _, cx| s.open_notes(cx))),
                     ),
             )
+            .child(
+                bar()
+                    .gap_2()
+                    .child(
+                        t.button("import-instruction", self.t(Key::NoteInstruction), false)
+                            .on_click(
+                                cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Preference, cx)),
+                            ),
+                    )
+                    .child(
+                        t.button("import-reference", self.t(Key::NoteReference), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Fact, cx))),
+                    ),
+            )
             .when(count == 0, |d| d.child(t.muted(self.t(Key::NoteEmpty))))
             .child(list)
     }
@@ -283,6 +422,28 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn preview_requires_save_and_preserves_source_and_kind() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("项目 规则.md");
+        std::fs::write(&path, "构建\r\n测试").unwrap();
+        let note = preview(root.path(), &path, MemoryKind::Preference).unwrap();
+        assert!(load(root.path().into()).await.unwrap().is_empty());
+        assert_eq!(note.body, "构建\n测试");
+        let store = MemoryStore::load(oven_mem::MemoryRoots {
+            workspace: root.path().join(".oven/memory"),
+            user: None,
+        })
+        .await;
+        store.insert_candidate(note.clone()).await.unwrap();
+        let saved = load(root.path().into()).await.unwrap().pop().unwrap();
+        assert_eq!(saved.source.as_deref(), Some("项目 规则.md"));
+        assert_eq!(saved.kind, MemoryKind::Preference);
+        assert!(store.insert_candidate(note).await.is_err());
+        std::fs::write(&path, [0, 1, 2]).unwrap();
+        assert!(preview(root.path(), &path, MemoryKind::Fact).is_err());
+    }
 
     #[tokio::test]
     async fn filters_workspace_notes_by_body_or_source() {

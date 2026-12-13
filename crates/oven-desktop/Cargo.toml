@@ -21,6 +21,7 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["sync", "fs", "io-util", "process"] }
 unicode-segmentation = { workspace = true }
 url = "2"
+uuid = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }

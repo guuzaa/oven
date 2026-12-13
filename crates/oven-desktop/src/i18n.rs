@@ -29,6 +29,11 @@ catalog! {
     Importing:"正在读取图片…","Loading image…";
     Preferences:"设置","Settings";
     Memory:"项目记忆","Project memory";
+    NoteInstruction:"导入项目指令","Import instructions";
+    NoteReference:"导入历史资料","Import reference";
+    NotePreference:"人工偏好与指令","Preferences and instructions";
+    NoteFact:"项目事实与资料","Project facts and references";
+    NoteReview:"请核对来源和内容，保存后写入项目记忆。正文最多 4,000 字。","Review the source and text before saving to project memory. Limit 4,000 characters.";
     NoteSearch:"搜索标题、正文或来源","Search summaries, text or sources";
     NoteSummary:"摘要","Summary";
     NoteBody:"正文","Note text";

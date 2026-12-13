@@ -66,6 +66,15 @@ on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second
 click and keeps the file. **Cancel** discards the edit. Leaving the panel
 retains the editor in that chat until you return or close the window.
 
+Use **Import instructions** for project rules you endorse or **Import
+reference** for historical material. Pick one UTF-8 file up to 256 KiB.
+Review and edit the preview before saving. The summary is limited to
+120 characters and the body to 4,000. Instructions become preferences and
+references become facts. The saved source is project-relative for files
+under the project and otherwise includes the full path. Review this before
+sharing the project memory directory. Cancel leaves the source and store
+untouched.
+
 **Reload** scans `.oven/memory` again. Saving checks the note against
 the version that opened in the editor. If it has changed, copy your edits,
 cancel and reload. The editor only lists workspace notes.
