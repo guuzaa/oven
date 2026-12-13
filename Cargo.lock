@@ -4382,6 +4382,7 @@ name = "oven-desktop"
 version = "0.2.0-dev"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "gpui",
  "gpui_platform",
  "oven-app",

@@ -11,6 +11,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#BuildDir}
 OutputBaseFilename=Oven-Windows-x64
+SetupIconFile=Oven.ico
 UninstallDisplayIcon={app}\Oven.exe
 WizardStyle=modern
 #ifdef Signed

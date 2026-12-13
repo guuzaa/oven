@@ -27,5 +27,8 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 windows-sys = { workspace = true }
 gpui = { workspace = true, features = ["windows-manifest"] }
 
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempdir = { workspace = true }
