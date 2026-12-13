@@ -21,14 +21,65 @@ const NO_RUNS: &str = "the session has no runs left";
 /// The run as a tree: which agent, which turn, which step, and what happened
 /// inside them. Every step says when it started, counted from the first
 /// event of the run.
-pub fn tree(trace: &Trace, text: bool) -> String {
+#[cfg(test)]
+fn tree(trace: &Trace, text: bool) -> String {
+    tree_filtered(trace, text, false)
+}
+
+pub fn summary(trace: &Trace) -> String {
+    let stats = oven_app::trace::TraceStats::from_events(&trace.events);
+    let models = stats.models.iter().cloned().collect::<Vec<_>>().join(", ");
+    let models = if models.is_empty() {
+        String::new()
+    } else {
+        format!("{models} · ")
+    };
+    let span = format::span;
+    let waits = if stats.retries > 0 {
+        format!(" · {} retry wait", span(stats.waited_ms))
+    } else {
+        String::new()
+    };
+    format!(
+        "{models}{}{waits}\n{} elapsed · {} provider · {} tools · {} other",
+        stats.counts(),
+        span(stats.elapsed_ms),
+        span(stats.provider_ms),
+        span(stats.tool_ms),
+        span(stats.elapsed_ms - stats.provider_ms - stats.tool_ms)
+    )
+}
+
+pub fn tree_filtered(trace: &Trace, text: bool, failed: bool) -> String {
     let mut out = String::new();
     if let Some(run) = &trace.run {
+        let sessions = trace
+            .events
+            .iter()
+            .filter_map(|e| match &e.event {
+                oven_app::AgentEvent::Turn(oven_app::TurnEvent::Context {
+                    session_id: Some(id),
+                    ..
+                }) => Some(id.as_str()),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let label = match sessions.len() {
+            0 => format!("session {}", short_id(run.session_id())),
+            1 => format!("session {}", short_id(sessions.first().copied())),
+            _ => format!(
+                "sessions {}",
+                sessions
+                    .into_iter()
+                    .map(|id| short_id(Some(id)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
         let _ = writeln!(
             out,
-            "run {} · session {} · started {}",
+            "run {} · {label} · started {}",
             run.id(),
-            short_id(run.session_id()),
             age(started_at(run))
         );
     }
@@ -41,7 +92,14 @@ pub fn tree(trace: &Trace, text: bool) -> String {
         let _ = writeln!(out, "{note}");
         return out.trim_end().to_owned();
     }
-    let forest = model::build(trace, text);
+    let _ = writeln!(out, "{}", summary(trace));
+    let mut forest = model::build(trace, text);
+    if failed {
+        forest.retain_mut(model::retain_failures);
+        if forest.is_empty() {
+            let _ = writeln!(out, "no failures");
+        }
+    }
     for line in draw::draw(&forest, &label::label) {
         let _ = writeln!(out, "{line}");
     }
@@ -55,13 +113,13 @@ pub fn tree(trace: &Trace, text: bool) -> String {
 ///
 /// A session that is resumed writes a run of its own, so a session reads as
 /// the runs it went through, one after the other.
-pub fn session(traces: &[Trace], text: bool) -> String {
+pub fn session(traces: &[Trace], text: bool, failed: bool) -> String {
     if traces.is_empty() {
         return NO_RUNS.to_owned();
     }
     traces
         .iter()
-        .map(|trace| tree(trace, text))
+        .map(|trace| tree_filtered(trace, text, failed))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -109,6 +167,28 @@ mod tests {
             damaged: 0,
             base_elapsed_ms,
         }
+    }
+
+    #[test]
+    fn trace_header_lists_the_sessions_in_the_selected_events() {
+        let mut trace = trace(
+            ["old", "new"]
+                .into_iter()
+                .map(|id| {
+                    envelope(
+                        0,
+                        AgentEvent::Turn(TurnEvent::Context {
+                            session_id: Some(id.into()),
+                            model: "mock".into(),
+                            parent: None,
+                        }),
+                    )
+                })
+                .collect(),
+        );
+        trace.run = Some(run_of("abc"));
+        let shown = tree(&trace, false);
+        assert!(shown.contains("sessions new, old"), "{shown}");
     }
 
     #[test]
@@ -189,7 +269,7 @@ mod tests {
         let mut second = trace(vec![envelope(0, AgentEvent::Turn(TurnEvent::Started))]);
         second.run = Some(run_of("b2c1d0e9f8a7"));
 
-        let session = session(&[first, second], false);
+        let session = session(&[first, second], false, false);
 
         assert!(session.contains("run a3f9c2b1d4e7"), "{session}");
         assert!(session.contains("run b2c1d0e9f8a7"), "{session}");
@@ -201,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_session_without_runs_says_so() {
-        assert_eq!(session(&[], false), NO_RUNS);
+        assert_eq!(session(&[], false, false), NO_RUNS);
     }
 
     #[test]

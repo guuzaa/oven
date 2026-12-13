@@ -340,6 +340,15 @@ impl SubagentSpawner for Subagents {
             name
         };
         self.notify();
+        self.events.emit_agent(
+            id,
+            turn_id,
+            AgentEvent::Turn(TurnEvent::Context {
+                session_id: request.session_id.clone(),
+                model: model.to_string(),
+                parent: request.call_id.map(|call| (self.parent, call)),
+            }),
+        );
         // The task is the subagent's first user message, and the only one the
         // frontend cannot read from the agent: the loop is handed the prompt,
         // it never reports it. Raising it here puts it ahead of everything

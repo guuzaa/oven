@@ -51,6 +51,12 @@ pub enum AgentEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TurnEvent {
+    /// The session and model at turn start. Children identify the calling tool.
+    Context {
+        session_id: Option<String>,
+        model: String,
+        parent: Option<(AgentId, ToolCallId)>,
+    },
     Started,
     /// The turn's first user message: what it was asked to do. A subagent's
     /// task is raised by the runtime, which is the only one that knows it —

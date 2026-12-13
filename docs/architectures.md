@@ -373,7 +373,8 @@ A trace reads as a timeline and not only as an order: `oven trace show` draws
 it as a tree of agents, turns and steps, and every step says when it started.
 
 ```text
-TurnEvent     Started | Completed { usage, duration_ms }
+TurnEvent     Context { session_id, model, parent } (trace only)
+              Started | Completed { usage, duration_ms }
               Prompt { text }
               StepStarted { index } | StepFinished { index, stop, provider_ms }
               StepRejected { index, error, stop_reason, blocks, usage, provider_ms }
@@ -474,56 +475,32 @@ crate that saw them.
 
 ## The trace file
 
-The log is a view; the trace file is the record. Every agent event is
-written to `<workspace>/.oven/trace/<run-id>.jsonl`, one event per line,
-in the order the events happened. Every run writes a file of its own, so a
-session that is resumed writes a second file rather than appending to the
-first, and a file stands for exactly one run:
+Each run writes one JSONL file under `.oven/trace/` unless you pass
+`--trace quiet`. The default stores identifiers, model and tool names, usage,
+timings and outcomes. It omits prompts, reasoning, replies, tool summaries,
+tool output, error messages, questions and todo text. `--trace full` keeps
+the original event bodies, which may contain sensitive information.
+Session persistence and logging operate independently.
 
-```json
-{"kind":"run","id":"a3f9c2b1d4e7","session_id":"0193c2a1-b4d5-7e8f-9a0b-1c2d3e4f5678","started_at":1712345678901}
-{"agent_id":1,"turn_id":1,"at":1712345678901,"elapsed_ms":120,"event":{"kind":"turn","data":{"kind":"started"}}}
-{"agent_id":1,"turn_id":1,"at":1712345678940,"elapsed_ms":160,"event":{"kind":"tool","data":{"kind":"started","call_id":7,"name":"file_read","view":{"summary":"Read src/lib.rs","collapse":true}}}}
-```
+By default, automatic cleanup keeps up to 20 closed runs within 128 MiB.
+The newest run stays even if it exceeds the budget. Set `trace_max_mb = 0`
+to disable the size limit or `trace_keep = 0` to disable automatic cleanup.
+Active writers hold a file lock. Pruning skips them and explicit removal
+reports that the run is active.
 
-The first line names the run: which session it belonged to and when it
-started. The lines after it are the events.
+The version 2 header records the initial session. Each turn records its
+session, starting model and any parent agent and tool call IDs in a
+`context` event. This lets a single run span `/clear` or compaction.
+Session queries select matching turns before applying `--tail`. Older
+formats use the session in the header. An ambiguous short ID requires
+a longer ID.
 
-The file sits beside the workspace rather than in the session file, because
-the session file is the conversation and has to stay resumable; the trace
-is the process, and it is read, not replayed. It travels the same bus the
-frontend watches, so it holds what the frontend saw, in the order it saw
-it. It holds the whole conversation, so the trace directory carries a
-`.gitignore` that ignores the whole directory: the traces stay out of the
-commits of the workspace they belong to, and the workspace is not reported
-as changed because a run wrote a trace into it.
+The writer receives agent events from the bus. Frontend subscribers skip
+trace context records. Each bus uses an independent origin on a shared
+monotonic clock. The writer flushes at turn boundaries and on shutdown.
+The reader counts malformed byte lines and keeps intact events.
 
-A run without a session still writes a trace, and the first line says it
-had none. The file is written by a task of its own, and the events are
-buffered: they reach the disk a turn at a time. The writer is waited for
-when the app leaves, so a run that ends the ordinary way leaves a whole
-trace; the tail of a run can still be missing if the app is killed; everything
-the writer reached is on
-disk. A write that fails does not end the trace: the event is lost, the rest
-of the run is still written, and the loss is reported when the run ends.
-
-Reading a trace skips the lines it cannot parse — a run that was killed
-mid-write leaves half a line behind — and counts them, so the events that
-were written whole are still readable. Only a trace that holds nothing but
-damage is refused.
-
-Every run but a quiet one writes a trace: the bus carries what the trace
-keeps, `TraceMode::Skeleton` by default, `TraceMode::Full` when `oven --trace
-full` asks for every word, and `TraceMode::Quiet` when `oven --trace quiet`
-asks for none. The skeleton leaves out the text as it streamed and cuts every
-body it keeps, so the space a run takes is bounded. A workspace keeps the
-newest traces — `trace_keep` in the config says how many — so the space they
-take is bounded too.
-
-A session that is resumed writes a run of its own, so the runs of a session
-are the traces that name it. The first line of a trace says the session it
-belonged to, and that is the way back from a run to the conversation it was
-part of. `oven trace ls --session <id>` lists the runs of one session and
+`oven trace ls --session <id>` lists the runs of one session and
 `oven trace show --session <id>` reads them all, oldest first. The session may
 be named by its whole id, by a prefix of it, or by the short form the listing
 shows.

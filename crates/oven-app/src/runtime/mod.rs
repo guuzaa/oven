@@ -628,7 +628,6 @@ pub(crate) fn spawn_runtime(
     user_config_path: Option<PathBuf>,
 ) -> App {
     let (inbox_tx, inbox_rx) = inbox::channel();
-    oven_host::pin_base();
     let subscribers = agents.events.subscribers();
     let slash = Arc::new(SlashRegistry::with_builtin());
     let provider = config

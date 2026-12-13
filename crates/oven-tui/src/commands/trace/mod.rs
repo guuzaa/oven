@@ -26,6 +26,8 @@ enum TraceCommand {
     Ls(LsArgs),
     /// Show what one run did, as a tree of agents, turns and steps
     Show(ShowArgs),
+    /// Summarize each retained run, newest first
+    Stats,
     /// Remove the trace of one run
     Rm(RmArgs),
     /// Remove the traces that are not worth keeping
@@ -41,7 +43,7 @@ struct LsArgs {
 
 #[derive(Debug, ClapArgs)]
 struct ShowArgs {
-    /// The id of the run
+    /// The run ID. Defaults to the most recently written run.
     #[arg(value_name = "ID", conflicts_with = "session")]
     id: Option<String>,
     /// Every run of this session, oldest first
@@ -50,6 +52,9 @@ struct ShowArgs {
     /// Include what was said: the text of the turn and its reasoning
     #[arg(long)]
     text: bool,
+    /// Only show failures, refusals and cancellations with their ancestors
+    #[arg(long)]
+    failed: bool,
     /// Show the last N events only
     #[arg(long, value_name = "N")]
     tail: Option<usize>,
@@ -78,6 +83,24 @@ pub(crate) async fn run(args: &Args, root: &Path) -> ExitCode {
 
 async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
     match &args.command {
+        TraceCommand::Stats => {
+            let mut rows = Vec::new();
+            for summary in trace::list_traces(root).await? {
+                let row = match trace::read_trace(root, &summary.id, None).await {
+                    Ok(trace) if trace.damaged > 0 => {
+                        format!("{} · {} damaged", render::summary(&trace), trace.damaged)
+                    }
+                    Ok(trace) => render::summary(&trace),
+                    Err(err) => err.to_string(),
+                };
+                rows.push(format!("{} · {row}", summary.id));
+            }
+            Ok(if rows.is_empty() {
+                "no traces".into()
+            } else {
+                rows.join("\n")
+            })
+        }
         TraceCommand::Ls(ls) => {
             let traces = match &ls.session {
                 Some(session) => trace::traces_of_session(root, session).await?,
@@ -85,19 +108,21 @@ async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
             };
             Ok(render::list(&traces))
         }
-        TraceCommand::Show(show) => match (&show.id, &show.session) {
-            (Some(id), _) => {
-                let trace = trace::read_trace(root, id, show.tail).await?;
-                Ok(render::tree(&trace, show.text))
-            }
-            (None, Some(session)) => {
+        TraceCommand::Show(show) => {
+            if let Some(session) = &show.session {
                 let traces = trace::read_session(root, session, show.tail).await?;
-                Ok(render::session(&traces, show.text))
+                return Ok(render::session(&traces, show.text, show.failed));
             }
-            (None, None) => Err(AppError::Runtime(
-                "say which run: an id, or --session for the runs of a session".into(),
-            )),
-        },
+            let id = match &show.id {
+                Some(id) => id.clone(),
+                None => match trace::list_traces(root).await?.into_iter().next() {
+                    Some(latest) => latest.id,
+                    None => return Ok("no traces".into()),
+                },
+            };
+            let trace = trace::read_trace(root, &id, show.tail).await?;
+            Ok(render::tree_filtered(&trace, show.text, show.failed))
+        }
         TraceCommand::Rm(rm) => {
             trace::remove_trace(root, &rm.id).await?;
             Ok(format!("removed the trace of {}", rm.id))
@@ -135,6 +160,24 @@ mod tests {
     struct Cli {
         #[command(subcommand)]
         command: TraceCommand,
+    }
+
+    #[test]
+    fn latest_trace_and_failure_filter_need_no_id() {
+        let cli = Cli::try_parse_from(["trace", "show", "--failed"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            TraceCommand::Show(ShowArgs {
+                id: None,
+                session: None,
+                failed: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["trace", "stats"]).unwrap().command,
+            TraceCommand::Stats
+        ));
     }
 
     #[test]

@@ -315,6 +315,7 @@ impl AppBuilder {
         let events = EventBus::new().with_trace(TraceSettings {
             mode: self.trace_mode,
             keep: self.config.trace_keep,
+            max_mb: self.config.trace_max_mb,
         });
         let (wake, wake_rx) = mpsc::unbounded_channel();
         // `wake` goes to the supervisor, which keeps the channel open; the

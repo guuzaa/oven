@@ -10,8 +10,8 @@ pub trait EventSink {
 
     /// Emits an event that happened at a known moment.
     ///
-    /// The moment is in the monotonic milliseconds the run counts from its
-    /// start — the same clock the bus timestamps with. An event that
+    /// The moment is in process-relative monotonic milliseconds. The bus
+    /// converts it to run-relative time. An event that
     /// happened inside a call, and is only reported once the call is over,
     /// keeps the moment it happened at.
     ///

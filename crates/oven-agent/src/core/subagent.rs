@@ -59,6 +59,8 @@ pub struct NodeReport {
 /// first four fields; the caller supplies the run it belongs to.
 #[derive(Debug, Clone)]
 pub struct SpawnRequest {
+    pub call_id: Option<oven_proto::ToolCallId>,
+    pub session_id: Option<String>,
     pub role: String,
     pub label: String,
     pub prompt: String,

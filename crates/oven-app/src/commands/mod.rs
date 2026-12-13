@@ -70,6 +70,7 @@ impl<'a> CommandContext<'a> {
 #[derive(Debug, Clone)]
 pub enum CommandOutcome {
     Reply(String),
+    Trace,
     Cleared,
     Compact,
     Exit,
@@ -102,6 +103,20 @@ pub trait SlashCommand: Send + Sync {
     fn execute(&self, cx: &mut CommandContext<'_>, args: &str) -> Result<CommandOutcome, AppError>;
 }
 
+struct Trace;
+
+impl SlashCommand for Trace {
+    fn name(&self) -> &'static str {
+        "trace"
+    }
+    fn description(&self) -> &'static str {
+        "Show current run statistics and trace ID."
+    }
+    fn execute(&self, _: &mut CommandContext<'_>, _: &str) -> Result<CommandOutcome, AppError> {
+        Ok(CommandOutcome::Trace)
+    }
+}
+
 pub struct SlashRegistry {
     commands: Vec<Box<dyn SlashCommand>>,
 }
@@ -124,6 +139,7 @@ impl SlashRegistry {
         r.register(Box::new(Plan));
         r.register(Box::new(Agents));
         r.register(Box::new(Memory));
+        r.register(Box::new(Trace));
         r
     }
 
@@ -302,7 +318,8 @@ mod tests {
     fn commands_returns_names_and_descriptions() {
         let reg = SlashRegistry::with_builtin();
         let cmds = reg.commands();
-        assert_eq!(cmds.len(), 9);
+        assert_eq!(cmds.len(), 10);
+        assert!(cmds.iter().any(|(n, d)| n == "trace" && !d.is_empty()));
         assert!(cmds.iter().any(|(n, d)| n == "clear" && !d.is_empty()));
         assert!(cmds.iter().any(|(n, d)| n == "compact" && !d.is_empty()));
         assert!(cmds.iter().any(|(n, _)| n == "exit"));

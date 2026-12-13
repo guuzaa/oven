@@ -523,7 +523,8 @@ async fn run_calls(
             }
             Gate::Run(tool) => {
                 let input = call.input.clone();
-                let cx = ctx.clone();
+                let mut cx = ctx.clone();
+                cx.call_id = Some(call.call_id);
                 let exclusive = call.exclusive;
                 let lock = Arc::clone(&lock);
                 running.push(async move {

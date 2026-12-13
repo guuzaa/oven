@@ -208,6 +208,10 @@ impl Shared {
 /// the driver and has to wait for the running turn.
 pub(crate) fn apply_without_driver(shared: &Shared, outcome: &CommandOutcome) -> bool {
     match outcome {
+        CommandOutcome::Trace => {
+            shared.notify(shared.events.trace_status());
+            true
+        }
         CommandOutcome::Reply(text) => {
             shared.notify(text.clone());
             true

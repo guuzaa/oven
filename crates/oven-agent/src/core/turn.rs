@@ -74,6 +74,9 @@ impl RunPolicy {
 /// `&mut Agent` is picked up at its next step.
 #[derive(Debug, Clone)]
 pub struct TurnContext {
+    /// Set on the private context passed to each running tool.
+    pub call_id: Option<ToolCallId>,
+    pub session_id: Option<String>,
     pub turn_id: TurnId,
     pub cancellation: CancellationToken,
     selection: Selection,
@@ -88,6 +91,8 @@ impl TurnContext {
     pub fn new(turn_id: TurnId, cancellation: CancellationToken, selection: Selection) -> Self {
         Self {
             turn_id,
+            call_id: None,
+            session_id: None,
             cancellation,
             selection,
             policy: RunPolicy::default(),

@@ -112,6 +112,9 @@ fn note(note: &Note) -> String {
         }
         Note::Todos { items } => format!("☰ todos changed · {items} items"),
         Note::Usage { input, output } => format!("Σ usage · {input} in, {output} out"),
+        Note::Approval { name, summary } if summary.is_empty() => {
+            format!("? approval asked for {name}")
+        }
         Note::Approval { name, summary } => {
             format!("? approval asked for {name} · {}", headline(summary))
         }

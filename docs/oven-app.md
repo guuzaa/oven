@@ -313,51 +313,32 @@ question with one read.
 
 ## The trace of a run
 
-`platform/trace.rs` writes the run down twice. The tracing projection turns every
-agent event into a log line on the `oven.agent` target, and the trace file
-records the same events in full, one JSONL line per event, at
-`<workspace>/.oven/trace/<run-id>.jsonl`. The log is the readable view; the
-file is the record, and it is what a question about a finished run is answered
-from.
+Each run writes one JSONL file under `.oven/trace/` unless you pass
+`--trace quiet`. The default stores identifiers, model and tool names, usage,
+timings and outcomes. It omits prompts, reasoning, replies, tool summaries,
+tool output, error messages, questions and todo text. `--trace full` keeps
+the original event bodies, which may contain sensitive information.
+Session persistence and logging operate independently.
 
-The unit of a trace file is the run, not the session: every run writes a file
-of its own, so a session that is resumed writes a second file rather than
-appending to the first, and a file stands for exactly one run. The first line
-of the file names the run — its id, the session it belonged to and when it
-started — and the lines after it are the events.
+By default, automatic cleanup keeps up to 20 closed runs within 128 MiB.
+The newest run stays even if it exceeds the budget. Set `trace_max_mb = 0`
+to disable the size limit or `trace_keep = 0` to disable automatic cleanup.
+Active writers hold a file lock. Pruning skips them and explicit removal
+reports that the run is active.
 
-The events travel the bus the frontend watches, so the trace holds what the
-frontend saw, in the order it saw it. A run without a session writes a trace
-as well, and its first line says it had no session. The file is written by a
-task of its own, and the events are buffered: they reach the disk a turn at a
-time. The writer is waited for when the app leaves, so a run that ends the
-ordinary way leaves a whole trace; the tail of a run can still be missing if
-the app is killed. A
-write that fails does not end the trace: the event is lost, the rest of the run
-is still written, and the loss is reported when the run ends.
+The version 2 header records the initial session. Each turn records its
+session, starting model and any parent agent and tool call IDs in a
+`context` event. This lets a single run span `/clear` or compaction.
+Session queries select matching turns before applying `--tail`. Older
+formats use the session in the header. An ambiguous short ID requires
+a longer ID.
 
-Reading a trace skips the lines it cannot parse — a run that was killed
-mid-write leaves half a line behind — and counts them, so the events that were
-written whole are still readable. Only a trace that holds nothing but damage is
-refused. `read_trace` reads the file line by line and keeps the last events
-only when it is asked for the tail of a long trace; the tail still carries the
-moment the run started at, so the steps still say where they sit in the run.
-
-The trace directory carries a `.gitignore` that ignores the whole directory,
-so the traces stay out of the commits of the workspace they belong to and the
-workspace is not reported as changed because a run wrote a trace into it.
-`oven trace rm` and `oven trace
-prune` remove the traces that are not wanted any more, and a workspace keeps
-the newest traces on its own — `trace_keep` in the config says how many, and
-`0` keeps them all.
-
-Writing it is not opt-in: every run but a quiet one writes a trace of its
-own. The bus carries what the trace keeps (`EventBus::with_trace`), and
-`AppBuilder::with_trace_mode` says it — `TraceMode::Skeleton` by default,
-`TraceMode::Full` for `oven --trace full` in the CLI, and `TraceMode::Quiet`
-for `oven --trace quiet`, which writes no trace at all. The skeleton keeps
-every event but the text as it streamed, and cuts every body it keeps, so the
-space a run takes is bounded. The full trace keeps every word.
+Each bus measures elapsed time from its own origin on the process
+monotonic clock. The bus routes turn context directly to the trace writer
+so frontend lifecycle events keep their ordering. The writer flushes on
+turn boundaries and shutdown. A crash may lose buffered events. The
+reader parses JSONL as bytes and counts malformed lines, including split
+UTF-8 characters. It retains complete events on either side of the damage.
 
 The failures of a run are in the log as well: the projection writes every
 agent event under the `oven.agent` target, and the default filter keeps what
@@ -369,7 +350,9 @@ the run that failed, with or without a trace file.
 
 ## Slash commands
 
-`commands/` defines one trait and eight built-ins; the registry is extensible:
+The registry in `commands/` accepts commands implementing `SlashCommand`.
+The `/trace` command reads live counters without waiting for the driver.
+
 
 ```rust
 pub struct CommandContext<'a> {

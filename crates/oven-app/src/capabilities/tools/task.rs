@@ -97,6 +97,8 @@ impl TaskTool {
             .map(ModelId::from)
             .unwrap_or(model);
         Ok(SpawnRequest {
+            call_id: cx.call_id,
+            session_id: cx.session_id.clone(),
             role: role.name.clone(),
             label,
             prompt,

@@ -487,7 +487,8 @@ async fn handle_exposes_slash_commands() {
     assert_eq!(
         names,
         [
-            "clear", "compact", "exit", "model", "profile", "setup", "plan", "agents", "memory"
+            "clear", "compact", "exit", "model", "profile", "setup", "plan", "agents", "memory",
+            "trace"
         ]
     );
     assert!(commands.iter().all(|(_, d)| !d.is_empty()));
@@ -1572,6 +1573,27 @@ async fn slash_clear_starts_new_session() {
     assert!(uuid::Uuid::parse_str(&sid_after_clear).is_ok());
     handle.shutdown().await;
 
+    let old_trace = crate::trace::read_session(tmp.path(), "s1", None)
+        .await
+        .unwrap();
+    let new_trace = crate::trace::read_session(tmp.path(), &sid_after_clear, None)
+        .await
+        .unwrap();
+    for traces in [&old_trace, &new_trace] {
+        assert_eq!(traces.len(), 1);
+        assert_eq!(
+            traces[0]
+                .events
+                .iter()
+                .filter(|e| matches!(e.event, AgentEvent::Turn(TurnEvent::Completed { .. })))
+                .count(),
+            1
+        );
+    }
+    assert_ne!(
+        old_trace[0].events[0].turn_id,
+        new_trace[0].events[0].turn_id
+    );
     let old = loaded_messages(&dir, "s1").await;
     assert!(old.iter().any(|m| {
         m.role == Role::User
@@ -3897,7 +3919,28 @@ async fn task_runs_a_subagent_and_returns_its_report() {
     }
     assert_eq!(child_ids.len(), 1, "one subagent reported");
     assert!(child_events > 0, "its events reached subscribers");
+    let status = handle.prompt("/trace").await.unwrap();
+    assert!(status.contains("oven trace show"), "{status}");
     handle.shutdown().await;
+    let runs = crate::trace::list_traces(tmp.path()).await.unwrap();
+    let trace = crate::trace::read_trace(tmp.path(), &runs[0].id, None)
+        .await
+        .unwrap();
+    let call = trace
+        .events
+        .iter()
+        .find_map(|e| match &e.event {
+            AgentEvent::Tool(ToolEvent::Started { call_id, name, .. }) if name == "task" => {
+                Some(*call_id)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(trace.events.iter().any(|e| e.agent_id == child_ids[0] &&
+        matches!(e.event, AgentEvent::Turn(TurnEvent::Context {parent:Some(pair), ..}) if pair == (main_id,call))));
+    let stored =
+        std::fs::read_to_string(crate::trace::trace_path(tmp.path(), &runs[0].id)).unwrap();
+    assert!(!stored.contains("note.txt") && !stored.contains("the file says hello"));
 }
 
 /// The task a subagent was given is its first user message. The loop is

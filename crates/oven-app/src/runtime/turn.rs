@@ -32,11 +32,21 @@ impl Runtime {
         let cancel = CancellationToken::new();
         self.shared.begin_turn(turn_id, cancel.clone());
         let mut sink = BusSink::new(self.shared.events.clone(), self.agent.id(), turn_id);
-        let ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
+        let mut ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
             .with_policy(self.policy)
             .with_requests(self.shared.clone() as Arc<dyn oven_agent::RequestSink>)
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
+        ctx.session_id = self.session.as_ref().map(|store| store.current_id());
+        self.shared.events.emit_agent(
+            self.agent.id(),
+            turn_id,
+            oven_proto::AgentEvent::Turn(oven_proto::TurnEvent::Context {
+                session_id: ctx.session_id.clone(),
+                model: self.agent.model().to_string(),
+                parent: None,
+            }),
+        );
         let result = {
             let agent = &mut self.agent;
             let turn = async {

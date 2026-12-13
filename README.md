@@ -140,9 +140,10 @@ compact_threshold = 0.8
 # Provider round trips one turn may take before the loop asks to continue.
 max_iters = 200
 
-# How many traces of a workspace are kept: the newest ones, the older ones go.
-# 0 keeps them all.
-trace_keep = 2
+# Keep the newest closed runs. Zero disables all automatic cleanup.
+trace_keep = 20
+# Soft limit in MiB. Zero disables the size limit. The newest run always stays.
+trace_max_mb = 128
 
 [subagents]
 enabled = true
@@ -179,7 +180,9 @@ reasoning_effort = "low"
   whether to continue; `[subagents]` tunes delegation (`enabled`,
   `max_concurrent`, and the subagents' own `max_iters`).
 - `trace_keep` — how many traces a workspace keeps; the newest ones stay and
-  the older ones go, and `0` keeps them all.
+  the older ones go, and `0` disables automatic cleanup.
+- `trace_max_mb` sets the soft size limit for closed runs. The newest stays
+  even when it exceeds the limit. Set `0` for count-only retention.
 - `active` — the canonical vendor slug in use; aliases are accepted on read
   (`grok` → `xai`, `kimi` → `moonshot`, `glm` → `zhipu`). A known vendor needs
   only `api_key`: its endpoint, wire protocol and model catalog come from
@@ -210,6 +213,7 @@ rewinds the last exchange when idle. `Shift+Tab` toggles plan or ask mode and
 
 | Command  | What it does |
 |----------|--------------|
+| `/trace` | Show live counts and the current run ID |
 | `/clear` | New chat (new session, old file kept) |
 | `/exit`  | Quit |
 | `/model` | Switch model: `/model <id> [none\|low\|medium\|high]` |
@@ -218,6 +222,21 @@ rewinds the last exchange when idle. `Shift+Tab` toggles plan or ask mode and
 | `/agents` | List subagents; `/agents <name>` opens one, `/agents stop <name\|all>` stops them |
 | `/compact`  | Compact conversation history into a summary; auto-compaction triggers at `compact_threshold`. |
 | `/memory` | List, show or remove memories: `/memory [show <ref> \| rm <ref>]`, where `<ref>` is `workspace/<id>`, `user/<id>` or a bare id |
+
+## Traces
+
+Each run writes a JSONL file in `.oven/trace/`. The default records model
+and tool names, IDs, timings, usage and outcomes. Free text, tool details
+and output are omitted. Use `oven --trace full` to retain event bodies,
+including potentially sensitive content. Use `oven --trace quiet` to skip the
+trace file. Logging and session persistence have separate settings.
+
+```sh
+oven trace show                # Most recently written run
+oven trace show --failed       # Failures and their parent calls
+oven trace stats               # Summaries of retained runs
+oven trace ls --session <id>   # Runs containing this session
+```
 
 ## Logs
 

@@ -318,7 +318,18 @@ impl Builder {
     }
 
     fn add(&mut self, event: &AgentEventEnvelope, at_ms: u64) {
-        let key = self.open(event.agent_id.0, event.turn_id.0);
+        let agent = event.agent_id.0;
+        if let AgentEvent::Turn(TurnEvent::Context {
+            parent: Some((parent, call)),
+            ..
+        }) = &event.event
+            && !self.agents.contains_key(&agent)
+            && let Some(&tool) = self.calls.get(&(parent.0, call.0))
+        {
+            let node = self.push(Some(tool), Kind::Agent { id: agent });
+            self.agents.insert(agent, node);
+        }
+        let key = self.open(agent, event.turn_id.0);
         match &event.event {
             AgentEvent::Turn(turn) => self.turn_event(key, turn, at_ms),
             AgentEvent::Stream(stream) => self.stream_event(key, stream),
@@ -343,7 +354,7 @@ impl Builder {
 
     fn turn_event(&mut self, key: TurnKey, turn: &TurnEvent, at_ms: u64) {
         match turn {
-            TurnEvent::Started => {}
+            TurnEvent::Started | TurnEvent::Context { .. } => {}
             TurnEvent::StepStarted { index } => {
                 let node = self.turns[&key].node;
                 let step = self.push(
@@ -581,6 +592,24 @@ impl Builder {
     }
 }
 
+pub fn retain_failures(node: &mut Node) -> bool {
+    node.children.retain_mut(retain_failures);
+    !node.children.is_empty()
+        || match &node.kind {
+            Kind::Tool(tool) => tool
+                .end
+                .as_ref()
+                .is_some_and(|end| !matches!(end.outcome, Outcome::Success)),
+            Kind::Note(
+                Note::Failed { .. }
+                | Note::Rejected { .. }
+                | Note::Cancelled { .. }
+                | Note::LoopLimit { .. },
+            ) => true,
+            _ => false,
+        }
+}
+
 fn outcome_of(result: &ToolResult) -> Outcome {
     match result {
         ToolResult::Success { .. } => Outcome::Success,
@@ -642,6 +671,41 @@ mod tests {
             detail: None,
             duration_ms: 12,
         })
+    }
+
+    #[test]
+    fn trace_child_failure_stays_under_its_call() {
+        let trace = trace(vec![
+            at(1, 1, 1, started(2)),
+            at(1, 1, 2, started(3)),
+            at(
+                2,
+                2,
+                3,
+                AgentEvent::Turn(TurnEvent::Context {
+                    session_id: None,
+                    model: "mock".into(),
+                    parent: Some((AgentId(1), ToolCallId(2))),
+                }),
+            ),
+            at(
+                2,
+                2,
+                4,
+                AgentEvent::Turn(TurnEvent::Failed {
+                    error: AgentError::from("failed"),
+                    duration_ms: 1,
+                }),
+            ),
+            at(1, 1, 5, finished(2)),
+            at(1, 1, 6, finished(3)),
+        ]);
+        let mut forest = build(&trace, false);
+        assert_eq!(forest.len(), 1);
+        forest.retain_mut(retain_failures);
+        let calls = &forest[0].children[0].children;
+        assert_eq!(calls.len(), 1);
+        assert!(matches!(calls[0].children[0].kind, Kind::Agent { id: 2 }));
     }
 
     #[test]

@@ -143,6 +143,8 @@ async fn capture_app(app: AppBuilder) -> CapturedPrompt {
         agents
             .subagents
             .spawn(SpawnRequest {
+                call_id: None,
+                session_id: None,
                 role: role.into(),
                 label: prompt.into(),
                 prompt: prompt.into(),

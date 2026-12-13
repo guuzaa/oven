@@ -18,7 +18,7 @@ use thiserror::Error;
 use tokio::fs::{self, File, OpenOptions};
 use tokio::io::AsyncWriteExt;
 
-use crate::platform::trace::DEFAULT_KEEP;
+use crate::platform::trace::{DEFAULT_KEEP, DEFAULT_MAX_MB};
 
 pub mod mcp;
 
@@ -594,6 +594,8 @@ pub struct AppConfig {
     /// How many traces a workspace keeps: the newest ones, the older ones
     /// go. Zero keeps them all.
     pub trace_keep: usize,
+    /// Soft size limit for retained traces in MiB. Zero disables the size limit.
+    pub trace_max_mb: u64,
     /// Tools to mount, by name (`file_read`, `file_write`, `bash`). Empty
     /// means the built-in default set.
     pub tools: Vec<String>,
@@ -633,6 +635,8 @@ struct RawAppConfig {
     max_iters: usize,
     #[serde(default = "default_trace_keep")]
     trace_keep: usize,
+    #[serde(default = "default_trace_max_mb")]
+    trace_max_mb: u64,
     #[serde(default)]
     tools: Vec<String>,
     #[serde(default)]
@@ -675,6 +679,7 @@ impl Serialize for AppConfig {
         map.serialize_entry("compact_threshold", &self.compact_threshold)?;
         map.serialize_entry("max_iters", &self.max_iters)?;
         map.serialize_entry("trace_keep", &self.trace_keep)?;
+        map.serialize_entry("trace_max_mb", &self.trace_max_mb)?;
         if !self.tools.is_empty() {
             map.serialize_entry("tools", &self.tools)?;
         }
@@ -761,6 +766,7 @@ impl<'de> Deserialize<'de> for AppConfig {
             compact_threshold: raw.compact_threshold,
             max_iters: raw.max_iters,
             trace_keep: raw.trace_keep,
+            trace_max_mb: raw.trace_max_mb,
             tools: raw.tools,
             subagents: raw.subagents,
             mcps: raw.mcps,
@@ -820,6 +826,10 @@ fn default_compact_threshold() -> f64 {
 fn default_max_iters() -> usize {
     DEFAULT_MAX_ITERS
 }
+fn default_trace_max_mb() -> u64 {
+    DEFAULT_MAX_MB
+}
+
 fn default_trace_keep() -> usize {
     DEFAULT_KEEP
 }
@@ -889,6 +899,11 @@ impl AppConfig {
             &mut self.trace_keep,
             overlay.trace_keep,
             default_trace_keep(),
+        );
+        take_non_default(
+            &mut self.trace_max_mb,
+            overlay.trace_max_mb,
+            default_trace_max_mb(),
         );
         self.subagents.merge_fields(&overlay.subagents);
         // The tools already mounted, so the ones the overlay adds are looked
@@ -1091,6 +1106,7 @@ impl AppConfig {
             compact_threshold: default_compact_threshold(),
             max_iters: default_max_iters(),
             trace_keep: default_trace_keep(),
+            trace_max_mb: default_trace_max_mb(),
             tools: Vec::new(),
             subagents: SubagentConfig::default(),
             mcps: BTreeMap::new(),
@@ -1541,12 +1557,15 @@ supports_vision = true
     fn trace_keep_defaults_and_merges() {
         let cfg: AppConfig = toml::from_str("[provider]\nname = \"deepseek\"\n").unwrap();
         assert_eq!(cfg.trace_keep, DEFAULT_KEEP);
+        assert_eq!(cfg.trace_max_mb, DEFAULT_MAX_MB);
 
         let mut base = AppConfig::default();
         let overlay: AppConfig =
-            toml::from_str("trace_keep = 5\n[provider]\nname = \"deepseek\"\n").unwrap();
+            toml::from_str("trace_keep = 5\ntrace_max_mb = 7\n[provider]\nname = \"deepseek\"\n")
+                .unwrap();
         base.merge(overlay);
         assert_eq!(base.trace_keep, 5);
+        assert_eq!(base.trace_max_mb, 7);
     }
 
     #[test]
