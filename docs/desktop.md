@@ -272,7 +272,10 @@ traces after exit. On macOS it extracts the archive, verifies its signature and 
 bundle through Launch Services with a minimal PATH and a separate test home.
 It checks the selected project and waits for the worker shutdown marker.
 On hosted Windows runners it installs the package twice, checks each launch
-and runs the uninstaller. For a local macOS check after packaging, run
+and runs the uninstaller. The package checker seeds a format-2 session in
+the temporary home. The app must reopen both Chinese messages, and the
+original session must remain byte-for-byte intact after the checks, including
+Windows uninstall. For a local macOS check after packaging, run
 `python3 crates/oven-desktop/package/package_check.py target/release`.
 
 Distribution signing, notarization,

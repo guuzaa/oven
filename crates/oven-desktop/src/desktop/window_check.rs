@@ -31,6 +31,7 @@ pub(crate) enum WindowCheck {
     Rejected,
     Models,
     Settings,
+    Restored,
 }
 
 impl WindowCheck {
@@ -435,7 +436,28 @@ impl WindowCheck {
                 Self::Settings
             }
             Self::Settings => {
-                return Some(desktop.preferences.open);
+                if !desktop.preferences.open
+                    || !std::env::args_os()
+                        .nth(3)
+                        .is_some_and(|a| a == "--check-upgrade")
+                {
+                    return Some(desktop.preferences.open);
+                }
+                let root = chat.root.clone();
+                desktop.close_settings(cx);
+                desktop.open(root, Some("upgrade-fixture".into()), cx);
+                Self::Restored
+            }
+            Self::Restored => {
+                let rows = &chat.frame.history.rows;
+                return Some(
+                    chat.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
+                        && rows.len() == 2
+                        && rows[0].kind == RowKind::User
+                        && rows[0].body == "升级前的问题"
+                        && rows[1].kind == RowKind::Assistant
+                        && rows[1].body == "保留的回答",
+                );
             }
         };
         cx.notify();
