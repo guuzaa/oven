@@ -26,23 +26,52 @@ impl Desktop {
             rows = rows.child(
                 bar()
                     .id(("mode", i))
+                    .role(Role::Button)
+                    .aria_label(name)
+                    .aria_description(self.t(help))
+                    .aria_selected(current)
                     .rounded(px(9.))
                     .px_3()
                     .py_2()
                     .gap_3()
                     .cursor_pointer()
-                    .when(selected, |b| b.bg(rgb(t.faint)))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when(current, |b| b.bg(rgb(t.bubble)))
+                    .when(selected, |b| b.border_color(rgb(t.accent)))
                     .hover(move |b| b.bg(rgb(t.hover)))
-                    .child(div().text_color(rgb(t.accent)).child(icon.draw(19.)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(34.))
+                            .rounded_lg()
+                            .bg(rgb(if current { t.primary } else { t.surface }))
+                            .child(icon.draw(19.).text_color(rgb(if current {
+                                t.page
+                            } else {
+                                t.muted
+                            }))),
+                    )
                     .child(
                         column()
                             .flex_1()
                             .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                            .child(t.muted(self.t(help)).line_height(px(17.))),
+                            .child(
+                                t.muted(self.t(help))
+                                    .text_size(px(13.))
+                                    .line_height(px(18.)),
+                            ),
                     )
-                    .when(current, |b| {
-                        b.child(div().text_color(rgb(t.accent)).child(Icon::Check.draw(16.)))
-                    })
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_color(rgb(t.accent))
+                            .when(current, |b| {
+                                b.child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
+                            }),
+                    )
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.active != session {
                             return;
@@ -66,27 +95,30 @@ impl Desktop {
             c.list.clone()
         };
         if state.item_count() == 0 {
-            let mut empty = column()
+            let viewport = div()
+                .id("empty-panel")
                 .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            let mut empty = column()
+                .min_h_full()
+                .py_3()
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .px_5()
-                .overflow_hidden();
+                .px_5();
             if files {
-                return empty
+                empty = empty
                     .child(Icon::Files.draw(28.))
                     .child(heading(self.t(Key::NoChanges)))
-                    .child(t.muted(self.t(Key::ChangesHint)))
-                    .into_any_element();
-            }
-            if c.mode_cursor.is_none() {
+                    .child(t.muted(self.t(Key::ChangesHint)));
+            } else if c.mode_cursor.is_none() {
                 empty = empty
                     .child(heading(self.t(Key::Start)))
-                    .child(t.muted(self.t(Key::StartHint)))
-                    .child(div().w_full().max_w(px(460.)).child(self.modes(c, cx)));
+                    .child(t.muted(self.t(Key::StartHint)).text_size(px(14.)))
+                    .child(div().w_full().max_w(px(520.)).child(self.modes(c, cx)));
             }
-            return empty.into_any_element();
+            return viewport.child(empty).into_any_element();
         }
         let view = cx.weak_entity();
         let i = self.active.unwrap();
@@ -178,6 +210,8 @@ impl Desktop {
             choices = choices.child(
                 bar()
                     .id(("option", j))
+                    .role(Role::Button)
+                    .aria_selected(c.prompt.selected == Some(j))
                     .cursor_pointer()
                     .px_2()
                     .py_1()
@@ -187,10 +221,8 @@ impl Desktop {
                     .when(c.prompt.selected == Some(j), |b| {
                         b.bg(rgb(t.bubble)).text_color(rgb(t.accent))
                     })
-                    .child(t.muted(if c.prompt.selected == Some(j) {
-                        "›"
-                    } else {
-                        "·"
+                    .child(div().w(px(16.)).when(c.prompt.selected == Some(j), |d| {
+                        d.child(Icon::Check.draw(15.).text_color(rgb(t.ink)))
                     }))
                     .child(div().flex_1().child(label.render(self.lang)))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -296,6 +328,8 @@ impl Desktop {
                     let preview = image.clone();
                     let tile = div()
                         .id(("preview", i))
+                        .role(Role::Button)
+                        .aria_label(self.t(Key::Image))
                         .cursor_pointer()
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.active == Some(id) {
@@ -307,8 +341,9 @@ impl Desktop {
                     let remove = self
                         .theme
                         .control(("remove-image", i))
+                        .aria_label(self.t(Key::RemoveImage))
                         .px_2()
-                        .child("×")
+                        .child(Icon::Close.draw(15.))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Some(chat) = s.chats.get_mut(&id)
                                 && i < chat.composer.images.len()
@@ -322,7 +357,7 @@ impl Desktop {
         )
     }
 
-    pub(super) fn composer(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
         let phase = &c.frame.levels.phase;
@@ -354,7 +389,9 @@ impl Desktop {
             controls = controls.child(
                 t.control("add-image")
                     .px_2()
-                    .child(format!("+ {}", self.t(Key::Image)))
+                    .aria_label(self.t(Key::Image))
+                    .child(Icon::Image.draw(16.))
+                    .child(self.t(Key::Image))
                     .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
             );
         }
@@ -362,9 +399,12 @@ impl Desktop {
             controls = controls
                 .child(
                     t.control("mode")
+                        .aria_label(mode)
+                        .aria_expanded(c.mode_cursor.is_some())
                         .px_2()
                         .gap_1()
-                        .bg(rgb(t.faint))
+                        .bg(rgb(t.bubble))
+                        .text_color(rgb(t.accent))
                         .child(icon.draw(16.))
                         .child(mode)
                         .child(
@@ -391,11 +431,22 @@ impl Desktop {
                         })),
                 )
                 .child(
-                    self.panel_button("model", c.frame.levels.model.clone(), Panel::Models, cx)
-                        .max_w(px(200.))
-                        .truncate()
-                        .text_color(rgb(t.muted))
-                        .child(Icon::Down.draw(13.)),
+                    self.panel_button(
+                        "model",
+                        if c.frame.levels.model.is_empty() {
+                            self.t(Key::Models).to_owned()
+                        } else {
+                            c.frame.levels.model.clone()
+                        },
+                        Panel::Models,
+                        cx,
+                    )
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .max_w(px(260.))
+                    .px_2()
+                    .text_color(rgb(t.muted))
+                    .child(Icon::Down.draw(13.)),
                 );
         } else if phase.is_active() {
             let status = Activity::status(&c.frame, self.lang);
@@ -409,7 +460,7 @@ impl Desktop {
         if pending.is_some_and(|p| p.free) {
             controls = controls.child(
                 self.action("answer", self.t(Key::Answer), true, cx, Chat::send)
-                    .child(Icon::Send.draw(16.)),
+                    .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
         // Keep one fixed slot at the trailing edge, including while a request is pending.
@@ -417,7 +468,7 @@ impl Desktop {
             controls = controls.child(
                 self.action("send", self.t(Key::Send), true, cx, Chat::send)
                     .w(px(88.))
-                    .child(Icon::Send.draw(16.)),
+                    .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         } else if phase.is_active() {
             controls = controls.child(
@@ -428,13 +479,19 @@ impl Desktop {
                     .child(Icon::Stop.draw(16.)),
             );
         }
+        let input = if pending.is_some() {
+            &c.prompt.answer
+        } else {
+            &c.composer.draft
+        };
+        let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
         footer
             .child(
                 column()
                     .rounded(px(16.))
                     .bg(rgb(t.page))
                     .border_1()
-                    .border_color(rgb(t.line))
+                    .border_color(rgb(if focused { t.accent } else { t.line }))
                     .shadow_sm()
                     .p_3()
                     .gap_3()
@@ -470,11 +527,7 @@ impl Desktop {
                                         }
                                     }),
                                 )
-                                .child(if pending.is_some() {
-                                    c.prompt.answer.clone()
-                                } else {
-                                    c.composer.draft.clone()
-                                }),
+                                .child(input.clone()),
                         )
                     })
                     .child(controls),

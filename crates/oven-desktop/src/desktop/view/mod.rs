@@ -69,10 +69,16 @@ impl Desktop {
 
     fn header(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut head = bar().h(px(56.)).px_4().gap_1();
+        let mut head = bar()
+            .h(px(60.))
+            .px_4()
+            .gap_1()
+            .border_b_1()
+            .border_color(rgb(t.line));
         if !self.sidebar_open {
             head = head.child(
                 t.control("show-sidebar")
+                    .aria_label(self.t(Key::ShowSidebar))
                     .w(px(32.))
                     .child(Icon::Sidebar.draw(18.))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -83,30 +89,54 @@ impl Desktop {
         }
         if c.panel == Panel::Chat {
             head.child(
-                div()
+                column()
                     .flex_1()
-                    .min_w_0()
                     .px_2()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(c.title(self.lang)),
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(c.title(self.lang)),
+                    )
+                    .child(
+                        t.muted(c.root.display().to_string())
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start()
+                            .line_height(px(17.)),
+                    ),
             )
             .child(
-                self.panel_button(
-                    "files",
-                    format!("{}  {}", self.t(Key::Changes), c.frame.history.files.len()),
-                    Panel::Files,
-                    cx,
-                )
-                .gap_2()
-                .child(Icon::Files.draw(16.)),
-            )
-            .child(
-                t.button("config", self.t(Key::Preferences), false)
-                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
+                self.panel_button("files", self.t(Key::Changes), Panel::Files, cx)
+                    .aria_label(format!(
+                        "{} {}",
+                        self.t(Key::Changes),
+                        c.frame.history.files.len()
+                    ))
                     .gap_2()
-                    .child(Icon::Settings.draw(16.)),
+                    .child(
+                        div()
+                            .px_2()
+                            .rounded_full()
+                            .bg(rgb(t.surface))
+                            .text_size(px(12.))
+                            .when(!c.frame.history.files.is_empty(), |b| {
+                                b.bg(rgb(t.bubble)).text_color(rgb(t.accent))
+                            })
+                            .child(c.frame.history.files.len().to_string()),
+                    )
+                    .child(Icon::Files.draw(16.)),
             )
+            .when(!self.sidebar_open, |head| {
+                head.child(
+                    t.button("config", self.t(Key::Preferences), false)
+                        .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
+                        .gap_2()
+                        .flex_row_reverse()
+                        .child(Icon::Settings.draw(16.)),
+                )
+            })
         } else {
             head.child(
                 self.panel_button("close", self.t(Key::Back), Panel::Chat, cx)
@@ -234,6 +264,7 @@ impl Render for Desktop {
                     })
                     .child(
                         t.control("dismiss")
+                            .aria_label(self.t(Key::Dismiss))
                             .w(px(30.))
                             .child(Icon::Close.draw(16.))
                             .on_click(cx.listener(|s, _, _, cx| {
@@ -245,15 +276,15 @@ impl Render for Desktop {
             );
         }
         if self.preferences.open {
-            main = main.child(self.preferences_view(cx))
+            main = main.child(self.preferences_view(w, cx))
         } else if let Some(i) = self.active {
             let chat = &self.chats[&i];
             main = main
                 .child(self.header(chat, cx))
                 .children(self.alert(chat, cx));
             let content = match chat.panel {
-                Panel::Setup => self.setup(chat, cx),
-                Panel::Models => self.models(chat, cx),
+                Panel::Setup => self.setup(w, chat, cx),
+                Panel::Models => self.models(w, chat, cx),
                 Panel::Files => column()
                     .flex_1()
                     .child(heading(self.t(Key::Changes)).px_6().py_3())
@@ -261,7 +292,7 @@ impl Render for Desktop {
                 Panel::Chat => column()
                     .flex_1()
                     .child(self.messages(chat, cx))
-                    .child(self.composer(chat, cx)),
+                    .child(self.composer(w, chat, cx)),
             };
             main = main.child(
                 column()
@@ -284,7 +315,7 @@ impl Render for Desktop {
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
             .when(self.sidebar_open || self.active.is_none(), |root| {
-                root.child(self.sidebar(cx))
+                root.child(self.sidebar(w, cx))
             })
             .child(main)
             .children(self.session_popup(cx))

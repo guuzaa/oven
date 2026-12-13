@@ -25,43 +25,87 @@ impl Theme {
         use WindowAppearance::*;
         match appearance {
             Dark | VibrantDark => Self {
-                page: 0x1c1d20,
-                surface: 0x242529,
-                faint: 0x26282d,
-                line: 0x36383e,
-                ink: 0xe9ebef,
-                muted: 0xa6aab3,
-                hover: 0x303238,
-                selected: 0x34373f,
-                accent: 0x89b9ff,
-                primary: 0x306cd0,
-                pressed: 0x265bb8,
-                bubble: 0x243754,
-                highlight: 0x365686,
-                good: 0x7cd6aa,
-                bad: 0xff9b93,
-                added: 0x18382f,
-                removed: 0x482928,
+                page: 0x141414,
+                surface: 0x1d1d1d,
+                faint: 0x222222,
+                line: 0x393939,
+                ink: 0xf2f2f2,
+                muted: 0xb5b5b5,
+                hover: 0x2c2c2c,
+                selected: 0x363636,
+                accent: 0xffffff,
+                primary: 0xf5f5f5,
+                pressed: 0xd6d6d6,
+                bubble: 0x292929,
+                highlight: 0x505050,
+                good: 0xf5f5f5,
+                bad: 0xffffff,
+                added: 0x292929,
+                removed: 0x383838,
             },
             Light | VibrantLight => Self {
                 page: 0xffffff,
-                surface: 0xf5f6f7,
-                faint: 0xf7f8fa,
-                line: 0xe8eaed,
-                ink: 0x202327,
-                muted: 0x6d737d,
-                hover: 0xebeef1,
-                selected: 0xe2e6ec,
-                accent: 0x2565c8,
-                primary: 0x2f74e0,
-                pressed: 0x225cbc,
-                bubble: 0xeef4ff,
-                highlight: 0xc9dffc,
-                good: 0x217751,
-                bad: 0xb33834,
-                added: 0xe0f6e9,
-                removed: 0xffe9e7,
+                surface: 0xf6f6f6,
+                faint: 0xf8f8f8,
+                line: 0xe2e2e2,
+                ink: 0x191919,
+                muted: 0x555555,
+                hover: 0xececec,
+                selected: 0xe3e3e3,
+                accent: 0x111111,
+                primary: 0x171717,
+                pressed: 0x353535,
+                bubble: 0xf1f1f1,
+                highlight: 0xcccccc,
+                good: 0x222222,
+                bad: 0x111111,
+                added: 0xf1f1f1,
+                removed: 0xe1e1e1,
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: u32) -> f64 {
+        let channel = |shift: u32| {
+            let value = f64::from((color >> shift) & 255) / 255.;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    fn check(text: u32, background: u32) {
+        let a = luminance(text);
+        let b = luminance(background);
+        let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(
+            ratio >= 4.5,
+            "#{text:06x} on #{background:06x} has contrast {ratio:.2}"
+        );
+    }
+
+    #[test]
+    fn text_contrast_in_both_themes() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let t = Theme::new(appearance);
+            for bg in [t.page, t.surface, t.faint, t.hover, t.selected, t.bubble] {
+                for text in [t.ink, t.muted, t.accent] {
+                    check(text, bg);
+                }
+            }
+            check(t.page, t.primary);
+            check(t.page, t.pressed);
+            check(t.bad, t.removed);
+            check(t.good, t.added);
+            check(t.ink, t.highlight);
         }
     }
 }

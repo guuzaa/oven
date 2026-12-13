@@ -325,6 +325,12 @@ impl Render for Field {
         let scroll = self.scroll.clone();
         div()
             .id("field")
+            .role(if self.secret {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            })
+            .aria_label(cx.global::<Locale>().get(self.hint))
             .relative()
             .w_full()
             .min_h(px(24.))

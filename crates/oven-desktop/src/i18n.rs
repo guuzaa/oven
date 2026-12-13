@@ -54,6 +54,12 @@ catalog! {
     ConfirmDelete:"永久删除这条对话及其草稿？此操作无法撤销，项目文件不受影响。","Permanently delete this chat and its draft? This cannot be undone. Project files will be kept.";
     CancelDelete:"取消","Cancel";
     ChatBusy:"请等对话空闲后再删除。","Wait for the chat to become idle before deleting it.";
+    ShowSidebar:"展开侧栏","Show sidebar";
+    HideSidebar:"收起侧栏","Hide sidebar";
+    ChatActions:"对话操作","Chat actions";
+    RemoveImage:"移除图片","Remove image";
+    NoModels:"暂无可用模型。请配置服务商，或直接输入模型 ID。","Configure a provider or enter a model ID to get started.";
+    NoModelMatch:"没有匹配的模型。仍可输入完整的模型 ID 切换。","No matching models. You can still enter a full model ID to switch.";
     Projects:"项目","Projects";
 
     Search:"搜索项目或对话","Search projects and chats";

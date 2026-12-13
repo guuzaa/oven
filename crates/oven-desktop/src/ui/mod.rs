@@ -16,6 +16,7 @@ pub fn bar() -> Div {
 pub fn heading(label: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(24.))
+        .line_height(px(32.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label.into())
 }
@@ -32,12 +33,14 @@ impl Theme {
     fn base_control(self, id: impl Into<ElementId>, hover: u32) -> Stateful<Div> {
         bar()
             .id(id)
+            .role(Role::Button)
             .cursor_pointer()
             .justify_center()
-            .h(px(32.))
-            .rounded(px(9.))
+            .h(px(34.))
+            .rounded(px(8.))
             .text_size(px(13.))
             .hover(move |b| b.bg(rgb(hover)))
+            .active(|b| b.opacity(0.8))
     }
     pub fn button(
         self,
@@ -45,14 +48,16 @@ impl Theme {
         label: impl Into<SharedString>,
         primary: bool,
     ) -> Stateful<Div> {
+        let label = label.into();
         self.base_control(id, if primary { self.pressed } else { self.hover })
+            .aria_label(label.clone())
             .px_3()
             .when(primary, |b| {
                 b.bg(rgb(self.primary))
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(self.page))
                     .font_weight(FontWeight::MEDIUM)
             })
-            .child(label.into())
+            .child(div().min_w_0().truncate().child(label))
     }
     pub fn nav(
         self,
@@ -60,18 +65,24 @@ impl Theme {
         icon: Icon,
         label: impl Into<SharedString>,
     ) -> Stateful<Div> {
+        let label = label.into();
         self.control(id)
+            .aria_label(label.clone())
             .justify_start()
             .px_2()
             .gap_3()
             .child(icon.draw(17.))
-            .child(div().flex_1().min_w_0().truncate().child(label.into()))
+            .child(div().flex_1().min_w_0().truncate().child(label))
     }
-    pub fn field(self, field: &Entity<Field>) -> Div {
+    pub fn field(self, field: &Entity<Field>, w: &Window, cx: &App) -> Div {
         div()
             .bg(rgb(self.page))
             .border_1()
-            .border_color(rgb(self.line))
+            .border_color(rgb(if field.read(cx).focus.is_focused(w) {
+                self.accent
+            } else {
+                self.line
+            }))
             .rounded_lg()
             .p_2()
             .px_3()

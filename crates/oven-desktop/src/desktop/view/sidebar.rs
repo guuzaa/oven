@@ -46,20 +46,22 @@ impl Desktop {
                 ),
         )
     }
-    pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
-            .w(px(276.))
+            .w(px(260.))
+            .border_r_1()
+            .border_color(rgb(t.line))
             .flex_shrink_0()
             .px(px(14.))
             .pb_3()
             .gap_2()
             .child(
                 bar()
-                    .h(px(56.))
+                    .h(px(60.))
                     .px_2()
                     .text_color(rgb(t.ink))
-                    .child(div().text_color(rgb(t.accent)).child(Icon::Oven.draw(24.)))
+                    .child(Icon::Oven.draw(28.).text_color(rgb(t.ink)))
                     .child(
                         div()
                             .flex_1()
@@ -70,6 +72,7 @@ impl Desktop {
                     .when(self.active.is_some(), |b| {
                         b.child(
                             t.control("hide-sidebar")
+                                .aria_label(self.t(Key::HideSidebar))
                                 .w(px(30.))
                                 .child(Icon::Sidebar.draw(17.))
                                 .on_click(cx.listener(|s, _, _, cx| {
@@ -82,6 +85,50 @@ impl Desktop {
                     }),
             );
         side = side
+            .when(!self.filtering, |side| {
+                side.child(
+                    t.nav("filter-projects", Icon::Search, self.t(Key::Search))
+                        .bg(rgb(t.page))
+                        .border_1()
+                        .border_color(rgb(t.line))
+                        .text_color(rgb(t.muted))
+                        .child(t.muted(if cfg!(target_os = "macos") {
+                            "⌘ F"
+                        } else {
+                            "Ctrl F"
+                        }))
+                        .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
+                )
+            })
+            .when(self.filtering, |b| {
+                b.child(
+                    bar()
+                        .h(px(34.))
+                        .px_2()
+                        .rounded_lg()
+                        .bg(rgb(t.page))
+                        .border_1()
+                        .border_color(rgb(if self.search.read(cx).focus.is_focused(w) {
+                            t.accent
+                        } else {
+                            t.line
+                        }))
+                        .child(Icon::Search.draw(15.))
+                        .child(div().flex_1().min_w_0().child(self.search.clone()))
+                        .child(
+                            t.control("close-filter")
+                                .aria_label(self.t(Key::Dismiss))
+                                .w(px(24.))
+                                .h(px(28.))
+                                .child(Icon::Close.draw(14.))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.clear_search(cx);
+                                    s.refocus = true;
+                                    cx.notify()
+                                })),
+                        ),
+                )
+            })
             .child(
                 bar()
                     .pl_2()
@@ -94,53 +141,19 @@ impl Desktop {
                             .child(self.t(Key::Projects)),
                     )
                     .child(
-                        t.control("filter-projects")
-                            .w(px(29.))
-                            .when(self.filtering, |b| b.bg(rgb(t.selected)))
-                            .child(Icon::Filter.draw(17.))
-                            .on_click(cx.listener(|s, _, w, cx| {
-                                if s.filtering {
-                                    s.clear_search(cx);
-                                    s.refocus = true;
-                                    cx.notify()
-                                } else {
-                                    s.show_search(w, cx)
-                                }
-                            })),
-                    )
-                    .child(
                         t.control("add-project")
+                            .aria_label(self.t(Key::Open))
                             .w(px(29.))
                             .child(Icon::FolderAdd.draw(17.))
                             .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
                     ),
             )
-            .when(self.filtering, |b| {
-                b.child(
-                    bar()
-                        .h(px(34.))
-                        .px_2()
-                        .rounded_lg()
-                        .bg(rgb(t.hover))
-                        .child(Icon::Search.draw(15.))
-                        .child(div().flex_1().min_w_0().child(self.search.clone()))
-                        .child(
-                            t.control("close-filter")
-                                .w(px(20.))
-                                .child(Icon::Close.draw(14.))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.clear_search(cx);
-                                    s.refocus = true;
-                                    cx.notify()
-                                })),
-                        ),
-                )
-            })
             .child(self.project_tree(cx));
         let mut tools = bar()
             .gap_2()
             .px_2()
-            .text_size(px(11.))
+            .text_size(px(12.))
+            .flex_wrap()
             .text_color(rgb(t.muted));
         for (name, ok) in &self.tools {
             tools = tools.child(
@@ -195,7 +208,6 @@ impl Desktop {
             let current = self.active.is_some_and(|j| self.chats[&j].root == path);
             let mut folder = column().id(("project", i)).flex_shrink_0().child(
                 bar()
-                    .group("folder")
                     .gap_0()
                     .h(px(34.))
                     .rounded(px(8.))
@@ -203,6 +215,9 @@ impl Desktop {
                     .child(
                         bar()
                             .id("toggle")
+                            .role(Role::Button)
+                            .aria_label(group.name.clone())
+                            .aria_expanded(group.expanded)
                             .flex_1()
                             .flex_shrink(1.)
                             .min_w_0()
@@ -228,11 +243,10 @@ impl Desktop {
                     )
                     .child(
                         t.control("new-chat")
+                            .aria_label(self.t(Key::New))
                             .w(px(28.))
                             .h(px(28.))
-                            .when(!current, |b| {
-                                b.invisible().group_hover("folder", |b| b.visible())
-                            })
+                            .text_color(rgb(if current { t.accent } else { t.muted }))
                             .child(Icon::New.draw(15.))
                             .on_click(
                                 cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)),
@@ -343,6 +357,8 @@ impl Desktop {
         let more = item.clone();
         t.control(("session", index))
             .group("session-row")
+            .aria_label(item.title.clone())
+            .aria_selected(selected)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -357,7 +373,11 @@ impl Desktop {
             .justify_start()
             .px_2()
             .gap_2()
-            .when(selected, |b| b.bg(rgb(t.selected)))
+            .when(selected, |b| {
+                b.bg(rgb(t.selected))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(t.accent))
+            })
             .child(
                 div()
                     .w(px(17.))
@@ -367,6 +387,7 @@ impl Desktop {
                     .child(
                         div()
                             .size(px(6.))
+                            .when(selected, |d| d.w(px(3.)).h(px(16.)))
                             .rounded_full()
                             .bg(rgb(color))
                             .when(!selected && status.is_none(), |d| d.opacity(0.45)),
@@ -391,10 +412,12 @@ impl Desktop {
             })
             .child(
                 t.control("session-actions")
-                    .w(px(22.))
+                    .aria_label(self.t(Key::ChatActions))
+                    .w(px(24.))
                     .h(px(24.))
-                    .invisible()
-                    .group_hover("session-row", |b| b.visible())
+                    .when(!selected, |b| {
+                        b.invisible().group_hover("session-row", |b| b.visible())
+                    })
                     .child("⋯")
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.session_menu = Some(SessionMenu {

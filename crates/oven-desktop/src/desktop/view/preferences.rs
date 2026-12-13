@@ -1,7 +1,7 @@
 use super::*;
 
 impl Desktop {
-    pub(super) fn preferences_view(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
         let mut languages = bar()
@@ -14,7 +14,7 @@ impl Desktop {
                     .when(self.lang == lang, |b| {
                         b.bg(rgb(t.bubble))
                             .text_color(rgb(t.accent))
-                            .child(Icon::Check.draw(14.))
+                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
                     })
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.lang != lang {
@@ -91,7 +91,7 @@ impl Desktop {
                 config = config.child(
                     bar()
                         .child(div().flex_1().child(self.t(*name)))
-                        .child(div().w(px(115.)).child(t.field(field))),
+                        .child(div().w(px(115.)).child(t.field(field, w, cx))),
                 )
             }
         }
@@ -131,6 +131,7 @@ impl Desktop {
                     .child(t.muted("Esc"))
                     .child(
                         t.control("close-settings")
+                            .aria_label(self.t(Key::Dismiss))
                             .w(px(32.))
                             .child(Icon::Close.draw(17.))
                             .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),

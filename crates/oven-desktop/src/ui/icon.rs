@@ -9,7 +9,7 @@ pub enum Icon {
     FolderOpen,
     FolderAdd,
     Search,
-    Filter,
+    Image,
     Language,
     Sidebar,
     Files,
@@ -31,8 +31,9 @@ pub enum Icon {
 impl Icon {
     pub fn draw(self, size: f32) -> Svg {
         let path = match self {
+            // A faceted O with a diagonal cut through the ring.
             Self::Oven => {
-                "M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM3 9h18M7 6h.2M10 6h.2M16 6h1M7 13h10v4H7Z"
+                "M2 8 8 2H16L19 5 15 9 13 7H10L7 10V14L5 16 2 13ZM22 16 16 22H8L5 19 9 15 11 17H14L17 14V10L19 8 22 11Z"
             }
             Self::Folder => "M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2Z",
             Self::FolderOpen => "M3 19V6q0-2 2-2h5l2 3h6q2 0 2 2M3 19l4-8h16l-4 8Z",
@@ -40,7 +41,9 @@ impl Icon {
             Self::New => "M12 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6M10 14l1-4 8-8 3 3-8 8Z",
 
             Self::Search => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
-            Self::Filter => "M3 6h18M7 12h10M10 18h4",
+            Self::Image => {
+                "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-5 5 6M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0"
+            }
             Self::Language => {
                 "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
             }
@@ -63,16 +66,17 @@ impl Icon {
             Self::Close => "M6 6l12 12M6 18 18 6",
             Self::Send => "M12 20V4m-7 7 7-7 7 7",
         };
+        let paint = if matches!(self, Self::Oven) {
+            r#"fill="black""#
+        } else {
+            r#"stroke="black" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round""#
+        };
         let source = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{path}" stroke="black" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{path}" {paint}/></svg>"#
         );
         svg()
             .data(source.as_bytes())
-            .text_color(gpui::rgb(match self {
-                Self::Send => 0xffffff,
-                Self::Oven | Self::Check => 0x3982ec,
-                _ => 0x818792,
-            }))
+            .text_color(gpui::rgb(0x767676))
             .size(px(size))
             .flex_shrink_0()
     }

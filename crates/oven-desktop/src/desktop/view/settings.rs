@@ -1,6 +1,6 @@
 use super::*;
 impl Desktop {
-    pub(super) fn setup(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn setup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut choices = bar();
         for name in ["deepseek", "openai", "anthropic"] {
@@ -11,7 +11,7 @@ impl Desktop {
                     .when(selected, |b| {
                         b.text_color(rgb(t.accent))
                             .bg(rgb(t.bubble))
-                            .child(Icon::Check.draw(14.))
+                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
                     }),
             );
         }
@@ -22,11 +22,11 @@ impl Desktop {
             .child(t.muted(self.t(Key::SetupHint)).mb_2())
             .child(t.muted(self.t(Key::ProviderName)))
             .child(choices)
-            .child(t.field(&c.setup.provider))
+            .child(t.field(&c.setup.provider, w, cx))
             .child(t.muted(self.t(Key::ApiCredential)).mt_1())
-            .child(t.field(&c.setup.key))
+            .child(t.field(&c.setup.key, w, cx))
             .child(t.muted(self.t(Key::Endpoint)).mt_1())
-            .child(t.field(&c.setup.endpoint))
+            .child(t.field(&c.setup.endpoint, w, cx))
             .child(
                 bar()
                     .mt_2()
@@ -63,15 +63,17 @@ impl Desktop {
         )
     }
 
-    pub(super) fn models(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let query = c.model.read(cx).text.trim().to_lowercase();
         let mut rows = column().id("choices").flex_1().overflow_y_scroll().gap_1();
+        let mut matched = false;
         for (i, m) in c.frame.levels.models.iter().enumerate() {
             if !m.id.to_lowercase().contains(&query) && !m.provider.to_lowercase().contains(&query)
             {
                 continue;
             }
+            matched = true;
             let model = m.id.clone();
             rows = rows.child(
                 self.action(("model", i), model.clone(), false, cx, move |c, _| {
@@ -80,11 +82,16 @@ impl Desktop {
                 .justify_start()
                 .h(px(40.))
                 .child(div().flex_1())
-                .child(t.muted(m.provider.clone()))
+                .child(
+                    t.muted(m.provider.clone())
+                        .max_w(px(140.))
+                        .truncate()
+                        .flex_shrink_0(),
+                )
                 .when(m.id == c.frame.levels.model, |b| {
                     b.bg(rgb(t.bubble))
                         .text_color(rgb(t.accent))
-                        .child(Icon::Check.draw(16.))
+                        .child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
                 }),
             );
         }
@@ -100,10 +107,26 @@ impl Desktop {
             )))
             .child(
                 bar()
-                    .child(div().flex_1().min_w_0().child(t.field(&c.model)))
+                    .child(div().flex_1().min_w_0().child(t.field(&c.model, w, cx)))
                     .child(self.action("switch", self.t(Key::Switch), true, cx, Chat::send)),
             )
-            .child(rows)
+            .child(rows.when(!matched, |list| {
+                list.child(
+                    column()
+                        .items_center()
+                        .py_6()
+                        .gap_2()
+                        .text_color(rgb(t.muted))
+                        .child(Icon::Search.draw(24.))
+                        .child(div().text_center().child(self.t(
+                            if c.frame.levels.models.is_empty() {
+                                Key::NoModels
+                            } else {
+                                Key::NoModelMatch
+                            },
+                        ))),
+                )
+            }))
             .child(self.panel_button("setup", self.t(Key::Configure), Panel::Setup, cx))
     }
 }

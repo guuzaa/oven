@@ -69,7 +69,10 @@ impl WindowCheck {
                 Arc::make_mut(&mut frame.history).rows.extend([
                     thought,
                     Arc::new(Row::new(RowKind::Tool("Read README.md".into()), "Oven")),
-                    Arc::new(Row::new(RowKind::Assistant, "已读取 **README.md**。")),
+                    Arc::new(Row::new(
+                        RowKind::Assistant,
+                        "已读取 **README.md**。\n\n|文件|数量|\n|---|---:|\n|`README.md`|1|",
+                    )),
                 ]);
                 chat.update(frame, cx);
                 Self::Folded

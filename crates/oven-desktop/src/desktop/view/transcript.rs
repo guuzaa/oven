@@ -1,4 +1,4 @@
-use super::markdown::{Styles, markdown};
+use super::markdown::{Block, Styles, Table, markdown};
 use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::model::FileChange;
 use gpui::{prelude::*, *};
@@ -214,6 +214,7 @@ impl Reading {
         let original = row.body.clone();
         let copy = t
             .control(("copy", index))
+            .aria_label(lang.get(Key::Copy))
             .w(px(30.))
             .text_color(rgb(t.muted))
             .child(Icon::Copy.draw(15.))
@@ -281,7 +282,7 @@ impl Reading {
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
                 let header = bar()
                     .gap_2()
-                    .child(div().text_color(rgb(t.accent)).child(Icon::Oven.draw(18.)))
+                    .child(Icon::Oven.draw(20.).text_color(rgb(t.ink)))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Oven"))
                     .when(matches!(row.kind, RowKind::Question(_)), |b| {
                         b.child(t.muted(lang.get(Key::Question)))
@@ -298,10 +299,27 @@ impl Reading {
                     .py_2()
                     .gap_1()
                     .child(header);
-                for (part, block) in markdown(&row.body, t).into_iter().enumerate() {
-                    let code = block.language.is_some();
+                // Allocate one selection ID per text block or table cell.
+                let mut part = 0;
+                for block in markdown(&row.body, t) {
+                    let (language, block) = match block {
+                        Block::Text(text) => (None, text),
+                        Block::Code(language, text) => (Some(language), text),
+                        Block::Table(table) => {
+                            let count = table.rows.len() * table.columns.len();
+                            message = message.child(self.table(
+                                (index, part),
+                                table,
+                                style,
+                                view.clone(),
+                            ));
+                            part += count;
+                            continue;
+                        }
+                    };
+                    let code = language.is_some();
                     let mut container = column().w_full();
-                    if let Some(language) = block.language {
+                    if let Some(language) = language {
                         let source = block.text.clone();
                         container = container.bg(rgb(t.faint)).rounded_lg().my_1().child(
                             bar()
@@ -327,6 +345,7 @@ impl Reading {
                         container,
                         view.clone(),
                     ));
+                    part += 1;
                 }
                 if let RowKind::Question(options) = &row.kind {
                     for option in options {
@@ -370,6 +389,7 @@ impl Reading {
                     .text_color(rgb(if row.failed { t.bad } else { t.muted }))
                     .child(
                         t.control(("expand", index))
+                            .aria_expanded(expanded)
                             .flex_1()
                             .min_w_0()
                             .justify_start()
@@ -380,7 +400,7 @@ impl Reading {
                             })
                             .when(row.failed, |b| b.child(lang.get(Key::Failed)))
                             .when(!thinking && !row.failed && !row.running, |b| {
-                                b.child(Icon::Check.draw(14.))
+                                b.child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
                             })
                             .child(div().flex_1().min_w_0().truncate().child(label))
                             .on_click(move |_, _, cx| {
@@ -467,6 +487,71 @@ impl Reading {
             }
         }
     }
+    fn table(
+        &self,
+        (index, first): (usize, usize),
+        table: Table,
+        style: TranscriptContext,
+        view: WeakEntity<crate::Desktop>,
+    ) -> Stateful<Div> {
+        use pulldown_cmark::Alignment;
+
+        let t = style.theme;
+        let columns = table.columns.len();
+        // Keep all rows in a single scroll viewport so the header stays aligned.
+        let mut grid = column().w_full().min_w(px(120. * columns as f32));
+        for (r, cells) in table.rows.into_iter().enumerate() {
+            let mut row = div()
+                .flex()
+                .w_full()
+                .flex_shrink_0()
+                .id(("row", r))
+                .role(Role::Row)
+                .when(r == 0, |d| {
+                    d.bg(rgb(t.surface)).font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(r > 0, |d| d.border_t_1().border_color(rgb(t.line)))
+                .when(r > 0 && r % 2 == 0, |d| d.bg(rgb(t.faint)));
+            for (c, (cell, align)) in cells.into_iter().zip(&table.columns).enumerate() {
+                let slot = div()
+                    .id(("cell", c))
+                    .role(if r == 0 {
+                        Role::ColumnHeader
+                    } else {
+                        Role::Cell
+                    })
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when(c > 0, |d| d.border_l_1().border_color(rgb(t.line)));
+                let content = div().w_full().px_3().py_2().text_align(match align {
+                    Alignment::Center => TextAlign::Center,
+                    Alignment::Right => TextAlign::Right,
+                    Alignment::None | Alignment::Left => TextAlign::Left,
+                });
+                row = row.child(slot.child(self.text(
+                    (index, first + r * columns + c),
+                    cell.text,
+                    cell.styles,
+                    (style, false),
+                    content,
+                    view.clone(),
+                )));
+            }
+            grid = grid.child(row);
+        }
+        div()
+            .id(("table", first))
+            .role(Role::Table)
+            .w_full()
+            .my_2()
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded_lg()
+            .overflow_x_scroll()
+            .child(grid)
+    }
+
     fn text(
         &self,
         index: (usize, usize),
@@ -540,7 +625,7 @@ impl Reading {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileChange, FileList, diff, markdown};
+    use super::{Block, FileChange, FileList, diff, markdown};
 
     #[test]
     fn thinking_preview_follows_stream_until_a_line_break() {
@@ -602,7 +687,9 @@ mod tests {
     #[test]
     fn selection_preserves_markdown_inside_and_outside_the_range() {
         let t = super::Theme::new(gpui::WindowAppearance::Light);
-        let block = markdown("**中文** 和 `code` *end*", t).remove(0);
+        let Block::Text(block) = markdown("**中文** 和 `code` *end*", t).remove(0) else {
+            panic!("expected text")
+        };
         let start = block.text.find('文').unwrap();
         let end = block.text.find("de").unwrap();
         let styles = super::selection_styles(block.styles, start..end, t);
@@ -629,8 +716,11 @@ mod tests {
             "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
             t,
         );
-        let text = &blocks[0].text;
-        let ranges = &blocks[0].styles;
+        let Block::Text(block) = &blocks[0] else {
+            panic!("expected text")
+        };
+        let text = &block.text;
+        let ranges = &block.styles;
         assert!(text.contains("中文 和 code"));
         assert!(ranges.iter().any(|(r, _)| &text[r.clone()] == "中文"));
         let edits = "- 旧\n+ 新";
