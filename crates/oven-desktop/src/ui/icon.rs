@@ -1,0 +1,72 @@
+use gpui::{Svg, prelude::*, px, svg};
+
+/// Inline strokes keep the native bundle independent of the working directory.
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Oven,
+    Folder,
+    New,
+    Chat,
+    Search,
+    History,
+    Language,
+    Sidebar,
+    Files,
+    Settings,
+    Agent,
+    Plan,
+    Ask,
+    Check,
+    Down,
+    Up,
+    Stop,
+    Copy,
+    Back,
+    Close,
+    Send,
+}
+impl Icon {
+    pub fn draw(self, size: f32) -> Svg {
+        let path = match self {
+            Self::Oven => {
+                "M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM3 9h18M7 6h.2M10 6h.2M16 6h1M7 13h10v4H7Z"
+            }
+            Self::Folder => "M3 7V5q0-1 2-1h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18",
+            Self::New => "M12 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6M10 14l1-4 8-8 3 3-8 8Z",
+            Self::Chat => "M8 4h9q4 0 4 4v6q0 4-4 4H9l-5 3v-5q-1-1-1-3V8q0-4 5-4Z",
+            Self::Search => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+            Self::History => "M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l4 2",
+            Self::Language => {
+                "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
+            }
+            Self::Sidebar => "M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM10 4v16",
+            Self::Files => "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h6M8 16h4",
+            Self::Settings => {
+                "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
+            }
+            Self::Agent => "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2ZM19 2v4m-2-2h4",
+            Self::Plan => "M3 6l2 2 4-5m3 3h9M3 14l2 2 4-5m3 3h9M12 20h9",
+            Self::Ask => "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM9 9a3 3 0 1 1 5 2l-2 2v1m0 3v.2",
+            Self::Check => "M4 12l5 5L20 6",
+            Self::Down => "M6 9l6 6 6-6",
+            Self::Up => "M6 15l6-6 6 6",
+            Self::Stop => "M6 6h12v12H6Z",
+            Self::Copy => "M9 9h11v12H9ZM15 6V3H4v12h2",
+            Self::Back => "M20 12H4m6-6-6 6 6 6",
+            Self::Close => "M6 6l12 12M6 18 18 6",
+            Self::Send => "M12 20V4m-7 7 7-7 7 7",
+        };
+        let source = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24"><path d="{path}" stroke="black" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        );
+        svg()
+            .data(source.as_bytes())
+            .text_color(gpui::rgb(match self {
+                Self::Send => 0xffffff,
+                Self::Oven | Self::Check => 0x3982ec,
+                _ => 0x818792,
+            }))
+            .size(px(size))
+            .flex_shrink_0()
+    }
+}

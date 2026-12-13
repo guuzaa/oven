@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Added
+- Switch recent desktop projects from the sidebar without losing drafts. Open Settings to change the language, select a model, configure providers or edit shared request and turn limits.
+- Desktop now supports English and Simplified Chinese, system appearance, recent projects, chat search and direct mode selection. Conversation views group tool details and keep pending questions with their chat.
 - Added the [Oven desktop preview](docs/desktop.md) with project selection, model setup, streaming conversations, pending requests, session history and file changes.
 - Persisted sessions now reject a concurrent writer across the CLI and desktop. Shutdown releases the session lock.
 - Frontends can use `AppBuilder::open_interactive()` to set up a provider without creating a session. `App::subscribe_bounded()` limits buffered events for slow views. `App::pending_request()` lets a newly attached view recover an unanswered question, approval or loop-limit prompt.

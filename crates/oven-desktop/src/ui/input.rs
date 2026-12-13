@@ -1,3 +1,5 @@
+use super::Theme;
+use crate::i18n::{Key, Locale};
 use gpui::{prelude::*, *};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -5,7 +7,7 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct Field {
     pub focus: FocusHandle,
     pub text: String,
-    hint: &'static str,
+    hint: Key,
     secret: bool,
     anchor: usize,
     cursor: usize,
@@ -28,7 +30,7 @@ fn byte(s: &str, units: usize) -> usize {
 }
 
 impl Field {
-    pub fn new(hint: &'static str, secret: bool, cx: &mut App) -> Entity<Self> {
+    pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             focus: cx.focus_handle(),
             text: String::new(),
@@ -134,6 +136,18 @@ impl Field {
             }
             (_, "home") | (true, "left") => self.select(0, shift, w, cx),
             (_, "end") | (true, "right") => self.select(self.text.len(), shift, w, cx),
+            (false, "up" | "down")
+                if self.hint == Key::Draft
+                    || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
+            {
+                if let Some(layout) = &self.layout
+                    && let Some(mut point) = layout.position_for_index(self.visual(self.cursor))
+                {
+                    // Hit-test the adjacent visual line, including soft wraps.
+                    point.y += layout.line_height() * if k.key == "up" { -0.5 } else { 1.5 };
+                    self.select(self.index(point), shift, w, cx)
+                }
+            }
             (false, "left") => self.select(
                 if !shift && !sel.is_empty() {
                     sel.start
@@ -160,7 +174,9 @@ impl Field {
                 }
                 self.replace_text_in_range(None, "", w, cx)
             }
-            (false, "enter") if shift => self.replace_text_in_range(None, "\n", w, cx),
+            (false, "enter") if shift && matches!(self.hint, Key::Draft | Key::AnswerHint) => {
+                self.replace_text_in_range(None, "\n", w, cx)
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -266,11 +282,12 @@ impl EntityInputHandler for Field {
 }
 impl Render for Field {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::new(_w.appearance());
         let focus = self.focus.clone();
         let entity = cx.entity();
         let empty = self.text.is_empty();
         let mut value = if empty {
-            self.hint.to_owned()
+            cx.global::<Locale>().get(self.hint).to_owned()
         } else if self.secret {
             "•".repeat(self.text.chars().count())
         } else {
@@ -285,7 +302,7 @@ impl Render for Field {
             (
                 self.visual(r.start)..self.visual(r.end),
                 HighlightStyle {
-                    background_color: Some(rgb(0xcde4fb).into()),
+                    background_color: Some(rgb(theme.highlight).into()),
                     ..Default::default()
                 },
             )
@@ -306,7 +323,7 @@ impl Render for Field {
             .text_size(px(14.))
             .cursor_text()
             .track_focus(&focus)
-            .when(empty, |d| d.text_color(rgb(0x939699)))
+            .when(empty, |d| d.text_color(rgb(theme.muted)))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(
                 MouseButton::Left,
@@ -344,7 +361,7 @@ impl Render for Field {
                         {
                             w.paint_quad(fill(
                                 Bounds::new(p, size(px(1.5), px(21.))),
-                                rgb(0x17695c),
+                                rgb(theme.accent),
                             ));
                             if reveal {
                                 let viewport = scroll.bounds();

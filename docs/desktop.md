@@ -12,23 +12,54 @@ The default members keep GPUI out of CLI builds on other targets.
 cargo run --locked -p oven-desktop
 ```
 
-Choose **打开项目** and select a trusted project directory. Oven loads
+Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
 integrations. The sidebar reports the shell, Git and ripgrep found on PATH.
-If prompted, enter a provider name and API key in **模型设置**. Saving updates
+If prompted, enter a provider name and API key in **Model settings** (模型设置). Saving updates
 the user config on disk. The optional Base URL changes the destination for
 provider requests. Use the model button below the draft to pick or type a
 model ID.
 
-Press Enter to send and Shift+Enter for a new line. The mode button cycles
-through agent, plan and ask. In agent mode tools can run without confirmation.
-When a request appears, use the arrow keys and Enter, click a response, or
-type a free answer for questions. Esc closes a panel first and otherwise
-cancels the active turn. The sidebar keeps live chats open across project
-switches. Reopen a project to see saved sessions with matching working
-directory metadata.
+## Desktop controls
 
-**文件变更** groups successful file_edit and file_write calls by path. It
+Oven follows the system appearance. It starts in Simplified Chinese for
+Chinese locales and English otherwise. Use **Settings → Language** to switch immediately. Oven stores the choice in `~/.oven/desktop-language`.
+Messages, tool output and backend diagnostics keep their original text.
+
+Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode
+menu beside the model. Use ↑/↓ and Enter to choose, or Esc to dismiss.
+Agent and Plan can edit files and run commands. Ask can read the project
+and requests confirmation for command execution.
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Open a folder | ⌘O | Ctrl+O |
+| Open settings | ⌘, | Ctrl+, |
+| Save configuration in Settings | ⌘S | Ctrl+S |
+| New chat in the current project | ⌘N | Ctrl+N |
+| Show or hide the sidebar | ⌘B | Ctrl+B |
+| Find a chat by title | ⌘F | Ctrl+F |
+| Send or open the first search result | Enter | Enter |
+| Insert a line break | Shift+Enter | Shift+Enter |
+
+Search includes open chats across projects and saved chats in the active
+project. Esc clears the search and returns focus to the current panel.
+Choose a recent folder on the welcome screen or click the project name
+above **New chat**. The menu shows up to 12 recent projects, including
+folders opened before sending a message. Desktop keeps its own list in
+`~/.oven/desktop-projects.json` and also looks up saved CLI projects.
+Switching back during the same app run restores that project's last active
+chat and draft. Select **Open project** to browse for another folder.
+The sidebar shows which chats are running or waiting for input.
+
+Scroll up to read earlier messages and use the jump button to return to
+the latest reply. Click a tool summary for details. The copy button
+copies the original message. When Oven asks a question, click a response,
+use the arrow keys and Enter, or type a free answer. Approvals require
+an explicit choice. Esc leaves composition to the input method, closes
+an open panel or menu, then cancels the active turn when in the chat.
+
+**Changes** (文件变更) groups successful file_edit and file_write calls by path. It
 shows the number of edits and added and removed lines for each file.
 Expand a file to read edits in order. The list renders up to 48 lines per
 chunk. Copy on the file header copies the full diff. Full writes show the
@@ -37,6 +68,35 @@ Changes made by shell commands and external editors are outside this view.
 Interrupted streaming text stays visible until the window closes. Only
 completed steps and the prompt are restored from the session file.
 Older sessions without working directory metadata remain available via CLI.
+
+## Settings
+
+Use **Settings** in the sidebar or chat header. Choose a language even
+before opening a project. With a project open, **Select a model** and
+**Configure provider** use the active chat.
+
+Under **User configuration**, edit the request timeout in seconds, retry
+count and step limit per turn. Save to apply these defaults to new chats.
+Project overrides in `.oven.toml` still apply. The form preserves comments
+and unrelated settings. If the same values changed on disk, use **Reload**
+to discard the form edits and read the current file.
+
+**Open config.toml** opens the shared user file with the system default
+application. **Show in folder** reveals it in the file manager. Either
+action creates the default template if the file is missing. This file can
+contain API keys.
+
+## Source layout
+
+- `src/main.rs` starts GPUI and arranges shutdown.
+- `src/runtime/` owns Tokio workers, project lookup and preference storage.
+  Each worker coalesces events into the latest snapshot for its chat.
+- `src/model/` projects events and saved history into messages, file
+  changes and requests without GPUI dependencies.
+- `src/desktop/` manages focus, navigation, per-chat state and commands.
+  Its `view/` modules render the sidebar, conversation, settings and diffs.
+- `src/ui/` provides shared input, icons and theme primitives.
+  Add both translations for each UI label in `src/i18n.rs`.
 
 ## Build and test
 

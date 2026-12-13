@@ -128,7 +128,47 @@ api_key = "dummy"
         if let Some(p) = f.pending
             && !answered
         {
-            assert_eq!(p.text, "选择语言");
+            assert_eq!(p.text.render(crate::i18n::Locale::En), "选择语言");
+            // Keep the first window subscribed while working in another chat.
+            let (other_quit, rx) = watch::channel(false);
+            let (tx, ready) = tokio::sync::oneshot::channel();
+            let second = tokio::spawn(connect(root.clone(), None, rx, tx));
+            let mut other = ready.await.unwrap().unwrap();
+            other
+                .send
+                .send(Command::SetMode {
+                    mode: AgentMode::Ask,
+                })
+                .unwrap();
+            other
+                .frames
+                .wait_for(|f| f.levels.mode == AgentMode::Ask)
+                .await
+                .unwrap();
+            assert!(other.frames.borrow().pending.is_none());
+            let restored = conn.frames.borrow().pending.clone().unwrap();
+            assert_eq!(restored.id, p.id);
+            assert_eq!(
+                restored
+                    .options
+                    .last()
+                    .unwrap()
+                    .0
+                    .render(crate::i18n::Locale::En),
+                "Skip"
+            );
+            assert_eq!(
+                restored
+                    .options
+                    .last()
+                    .unwrap()
+                    .0
+                    .render(crate::i18n::Locale::Zh),
+                "跳过"
+            );
+            assert_eq!(restored.options[0].1, p.options[0].1);
+            other_quit.send(true).unwrap();
+            second.await.unwrap();
             conn.send
                 .send(Command::Respond {
                     request_id: p.id,
@@ -153,6 +193,36 @@ api_key = "dummy"
     quit.send(true).unwrap();
     task.await.unwrap();
     let entries = saved(&root).await.unwrap();
+    assert_eq!(recent().await, vec![root.canonicalize().unwrap()]);
+    // Opening a folder before the first prompt must also make it switchable.
+    let other = root.parent().unwrap().join("项目 B");
+    std::fs::create_dir(&other).unwrap();
+    projects::remember(other.clone()).await.unwrap();
+    assert_eq!(
+        recent().await,
+        vec![other.clone(), root.canonicalize().unwrap()]
+    );
+    projects::remember(root.canonicalize().unwrap())
+        .await
+        .unwrap();
+    projects::remember(root.canonicalize().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(recent().await, vec![root.canonicalize().unwrap(), other]);
+    let traces = std::fs::read_dir(trace::trace_dir(&root))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .map(|entry| std::fs::read_to_string(entry.path()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(traces.iter().any(|trace| trace.lines().count() > 1));
+    for line in traces.iter().flat_map(|trace| trace.lines()) {
+        serde_json::from_str::<serde_json::Value>(line).unwrap();
+    }
+    preferences::save(crate::i18n::Locale::Zh).await.unwrap();
+    assert_eq!(preferences::load(), crate::i18n::Locale::Zh);
+    preferences::save(crate::i18n::Locale::En).await.unwrap();
+    assert_eq!(preferences::load(), crate::i18n::Locale::En);
     assert_eq!(entries.len(), 1);
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
@@ -184,7 +254,7 @@ api_key = "dummy"
                 f.history
                     .rows
                     .iter()
-                    .any(|r| r.label.contains("已停止") && r.body.contains("已收到"))
+                    .any(|r| r.kind == RowKind::Stopped && r.body.contains("已收到"))
             );
             break;
         }

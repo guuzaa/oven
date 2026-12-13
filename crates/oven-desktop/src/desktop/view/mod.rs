@@ -1,0 +1,268 @@
+mod conversation;
+mod preferences;
+mod settings;
+mod sidebar;
+pub(in crate::desktop) mod transcript;
+
+use super::*;
+use crate::model::{Row, RowKind};
+use crate::ui::{Icon, Theme, bar, column, heading};
+use oven_app::AgentMode;
+
+#[derive(Clone, Copy)]
+struct Style {
+    lang: Locale,
+    theme: Theme,
+}
+impl Desktop {
+    fn t(&self, key: Key) -> &'static str {
+        self.lang.get(key)
+    }
+
+    fn action(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        primary: bool,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Chat, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let i = self.active.unwrap();
+        self.theme
+            .button(id, label, primary)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active != Some(i) {
+                    return;
+                }
+                action(&mut s.chats[i], cx);
+                s.refocus = true;
+                cx.notify();
+            }))
+    }
+
+    fn panel_button(
+        &self,
+        id: &'static str,
+        title: impl Into<SharedString>,
+        panel: Panel,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        self.action(id, title, false, cx, move |c, _| {
+            c.mode_cursor = None;
+            c.panel = panel;
+        })
+    }
+
+    fn header(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut head = bar().h(px(56.)).px_4().gap_1();
+        if !self.sidebar_open {
+            head = head.child(
+                t.control("show-sidebar")
+                    .w(px(32.))
+                    .child(Icon::Sidebar.draw(18.))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.sidebar_open = true;
+                        cx.notify()
+                    })),
+            );
+        }
+        if c.panel == Panel::Chat {
+            head.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(c.title(self.lang)),
+            )
+            .child(
+                self.panel_button(
+                    "files",
+                    format!("{}  {}", self.t(Key::Changes), c.frame.history.files.len()),
+                    Panel::Files,
+                    cx,
+                )
+                .gap_2()
+                .child(Icon::Files.draw(16.)),
+            )
+            .child(
+                t.button("config", self.t(Key::Preferences), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
+                    .gap_2()
+                    .child(Icon::Settings.draw(16.)),
+            )
+        } else {
+            head.child(
+                self.panel_button("close", self.t(Key::Back), Panel::Chat, cx)
+                    .flex_row_reverse()
+                    .gap_2()
+                    .child(Icon::Back.draw(16.)),
+            )
+            .child(div().flex_1())
+            .child(t.muted("Esc"))
+        }
+    }
+
+    fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
+        let t = self.theme;
+        if let Some(error) = &c.frame.error {
+            let mut alert = bar()
+                .mx_5()
+                .px_3()
+                .py_1()
+                .rounded_lg()
+                .bg(rgb(t.removed))
+                .text_color(rgb(t.bad))
+                .child(
+                    div()
+                        .id("issue")
+                        .flex_1()
+                        .overflow_y_scroll()
+                        .max_h(px(64.))
+                        .child(error.render(self.lang)),
+                );
+            if !c.last.is_empty() && c.panel == Panel::Chat && c.draft.read(cx).text.is_empty() {
+                alert = alert.child(self.action(
+                    "restore",
+                    self.t(Key::Restore),
+                    false,
+                    cx,
+                    |c, cx| c.draft.update(cx, |f, cx| f.set(c.last.clone(), cx)),
+                ));
+            }
+            return Some(alert.child(self.action(
+                "clear",
+                self.t(Key::Dismiss),
+                false,
+                cx,
+                |c, _| c.frame.error = None,
+            )));
+        }
+        c.frame
+            .notice
+            .as_ref()
+            .filter(|(_, time)| time.elapsed() < Duration::from_secs(4))
+            .map(|(text, _)| t.muted(text.clone()).truncate().px_6().py_1())
+    }
+
+    fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.refocus) {
+            return;
+        }
+        if self.project_menu || self.preferences.open {
+            self.focus.focus(w, cx);
+            return;
+        }
+        let Some(i) = self.active else {
+            self.focus.focus(w, cx);
+            return;
+        };
+        let c = &self.chats[i];
+        let input = match c.panel {
+            Panel::Setup => Some(&c.provider),
+            Panel::Models => Some(&c.model),
+            Panel::Files => None,
+            Panel::Chat if c.mode_cursor.is_some() => None,
+            Panel::Chat => match &c.frame.pending {
+                Some(p) if p.free => Some(&c.answer),
+                Some(_) => None,
+                None => Some(&c.draft),
+            },
+        };
+        input
+            .map(|e| e.read(cx).focus.clone())
+            .unwrap_or_else(|| self.focus.clone())
+            .focus(w, cx)
+    }
+}
+
+impl Render for Desktop {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.restore_focus(w, cx);
+        self.theme = Theme::new(w.appearance());
+        let t = self.theme;
+        let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
+        if self.loading {
+            main = main.child(t.muted(self.t(Key::Opening)).p_3());
+        }
+        if let Some(error) = &self.error {
+            main = main.child(
+                bar()
+                    .bg(rgb(t.removed))
+                    .text_color(rgb(t.bad))
+                    .p_2()
+                    .child(
+                        div()
+                            .id("open-error")
+                            .max_h(px(60.))
+                            .overflow_y_scroll()
+                            .flex_1()
+                            .child(error.render(self.lang)),
+                    )
+                    .when(self.failed_open.is_some(), |b| {
+                        b.child(
+                            t.button("retry", self.t(Key::Retry), false)
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if let Some((root, id)) = s.failed_open.take() {
+                                        s.open(root, id, cx)
+                                    }
+                                })),
+                        )
+                    })
+                    .child(
+                        t.control("dismiss")
+                            .w(px(30.))
+                            .child(Icon::Close.draw(16.))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.error = None;
+                                s.failed_open = None;
+                                cx.notify()
+                            })),
+                    ),
+            );
+        }
+        if self.preferences.open {
+            main = main.child(self.preferences_view(cx))
+        } else if let Some(i) = self.active {
+            let chat = &self.chats[i];
+            main = main
+                .child(self.header(chat, cx))
+                .children(self.alert(chat, cx));
+            let content = match chat.panel {
+                Panel::Setup => self.setup(chat, cx),
+                Panel::Models => self.models(chat, cx),
+                Panel::Files => column()
+                    .flex_1()
+                    .child(heading(self.t(Key::Changes)).px_6().py_3())
+                    .child(self.messages(chat, cx)),
+                Panel::Chat => column()
+                    .flex_1()
+                    .child(self.messages(chat, cx))
+                    .child(self.composer(chat, cx)),
+            };
+            main = main.child(
+                column()
+                    .flex_1()
+                    .items_center()
+                    .child(content.w_full().max_w(px(900.))),
+            );
+        } else {
+            main = main.child(self.welcome(cx))
+        }
+        div()
+            .size_full()
+            .flex()
+            .bg(rgb(t.surface))
+            .text_color(rgb(t.ink))
+            .text_size(px(14.))
+            .line_height(px(21.))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .when(self.sidebar_open || self.active.is_none(), |root| {
+                root.child(self.sidebar(cx))
+            })
+            .child(main)
+    }
+}

@@ -1,11 +1,11 @@
-use crate::runtime::FileChange;
-use crate::{ACCENT, INK, MUTED, button, runtime::Row};
+use super::{Icon, Key, Row, RowKind, Style, Theme, bar, column};
+use crate::model::FileChange;
 use gpui::{prelude::*, *};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{collections::HashSet, ops::Range};
 
 type Styles = Vec<(Range<usize>, HighlightStyle)>;
-fn markdown(source: &str) -> (String, Styles) {
+fn markdown(source: &str, t: Theme) -> (String, Styles) {
     let mut text = String::new();
     let mut styles = vec![];
     let mut bold = 0;
@@ -50,8 +50,8 @@ fn markdown(source: &str) -> (String, Styles) {
                         HighlightStyle {
                             font_weight: (bold > 0).then_some(FontWeight::BOLD),
                             font_style: italic.then_some(FontStyle::Italic),
-                            background_color: (code || inline).then(|| rgb(0xeff3f2).into()),
-                            color: (code || inline).then(|| rgb(ACCENT).into()),
+                            background_color: (code || inline).then(|| rgb(t.faint).into()),
+                            color: (code || inline).then(|| rgb(t.accent).into()),
                             ..Default::default()
                         },
                     ));
@@ -63,7 +63,7 @@ fn markdown(source: &str) -> (String, Styles) {
     (text, styles)
 }
 
-fn diff(source: &str) -> Styles {
+fn diff(source: &str, t: Theme) -> Styles {
     let mut start = 0;
     source
         .split_inclusive('\n')
@@ -71,8 +71,8 @@ fn diff(source: &str) -> Styles {
             let range = start..start + line.len();
             start += line.len();
             let color = match line.as_bytes().first()? {
-                b'+' => 0xe0f6e9,
-                b'-' => 0xffe5e1,
+                b'+' => t.added,
+                b'-' => t.removed,
                 _ => return None,
             };
             Some((
@@ -125,19 +125,21 @@ impl FileList {
         self.items = next;
     }
 
-    pub fn render(
+    pub(super) fn render(
         &self,
         index: usize,
         files: &std::sync::Arc<Vec<FileChange>>,
         reading: &Reading,
         view: WeakEntity<crate::Desktop>,
+        style: Style,
     ) -> AnyElement {
+        let Style { lang, theme: t } = style;
         let (i, part) = self.items[index];
         let file = &files[i];
         if let Some(j) = part {
             let body = file.chunks[j].clone();
-            let highlights = diff(&body);
-            return reading.text(index, body, highlights, true, div().px_6(), view);
+            let highlights = diff(&body, t);
+            return reading.text(index, body, highlights, (t, true), div().px_6(), view);
         }
         let path = file.path.clone();
         let open = self.expanded.contains(&path);
@@ -150,40 +152,40 @@ impl FileList {
             .gap_2()
             .text_size(px(13.))
             .child(
-                button(("file", i), if open { "收起" } else { "展开" }, false).on_click(
-                    move |_, _, cx| {
-                        let _ = view.update(cx, |app, cx| {
-                            let chat = &mut app.chats[app.active.unwrap()];
-                            if !chat.files.expanded.remove(&path) {
-                                chat.files.expanded.insert(path.clone());
-                            }
-                            chat.changes.selection = None;
-                            chat.files.refresh(&chat.frame.history.files);
-                            cx.notify();
-                        });
-                    },
-                ),
+                t.button(
+                    ("file", i),
+                    lang.get(if open { Key::Collapse } else { Key::Expand }),
+                    false,
+                )
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |app, cx| {
+                        let chat = &mut app.chats[app.active.unwrap()];
+                        if !chat.files.expanded.remove(&path) {
+                            chat.files.expanded.insert(path.clone());
+                        }
+                        chat.changes.selection = None;
+                        chat.files.refresh(&chat.frame.history.files);
+                        cx.notify();
+                    });
+                }),
             )
             .child(div().flex_1().truncate().child(file.path.clone()))
+            .child(div().text_color(rgb(t.muted)).child(lang.edits(file.edits)))
             .child(
                 div()
-                    .text_color(rgb(MUTED))
-                    .child(format!("{} 次修改", file.edits)),
-            )
-            .child(
-                div()
-                    .text_color(rgb(ACCENT))
+                    .text_color(rgb(t.good))
                     .child(format!("+{}", file.added)),
             )
             .child(
                 div()
-                    .text_color(rgb(0xb33b2c))
+                    .text_color(rgb(t.bad))
                     .child(format!("−{}", file.removed)),
             )
             .child(
-                button(("copy-file", i), "复制", false).on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy[i].chunks.join("\n")));
-                }),
+                t.button(("copy-file", i), lang.get(Key::Copy), false)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy[i].chunks.join("\n")));
+                    }),
             )
             .into_any_element()
     }
@@ -204,91 +206,117 @@ impl Reading {
             ));
         }
     }
-    pub fn row(
+    pub(super) fn row(
         &self,
         index: usize,
         row: &Row,
         list: ListState,
         view: WeakEntity<crate::Desktop>,
+        style: Style,
     ) -> AnyElement {
-        let tool = !matches!(row.label.as_str(), "你" | "Oven" | "Oven · 已停止");
-        let expanded = self.expanded.contains(&index);
-        let toggle = view.clone();
-        let mut header = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_size(px(12.))
-            .text_color(rgb(if row.failed {
-                0xb33b2c
-            } else if tool {
-                MUTED
-            } else {
-                ACCENT
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!(
-                        "{}{}",
-                        if row.failed { "失败 · " } else { "" },
-                        row.label
-                    )),
-            );
-        if tool {
-            header = header.child(
-                button(
-                    ("expand", index),
-                    if expanded { "收起" } else { "展开" },
-                    false,
-                )
-                .on_click(move |_, _, cx| {
-                    let _ = toggle.update(cx, |app, cx| {
-                        let read = app.reading_mut();
-                        if !read.expanded.remove(&index) {
-                            read.expanded.insert(index);
-                        }
-                        list.remeasure_items(index..index + 1);
-                        cx.notify();
-                    });
-                }),
-            );
-        }
+        let Style { theme: t, lang } = style;
         let original = row.body.clone();
-        header = header.child(
-            button(("copy", index), "复制", false).on_click(move |_, _, cx| {
+        let copy = t
+            .control(("copy", index))
+            .w(px(30.))
+            .text_color(rgb(t.muted))
+            .child(Icon::Copy.draw(15.))
+            .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(original.clone()))
-            }),
-        );
-        let block = div().px_6().py_2().child(header);
-        if tool && !expanded {
-            return block
-                .child(
-                    div()
-                        .truncate()
-                        .text_color(rgb(MUTED))
-                        .child(row.body.lines().next().unwrap_or_default().to_owned()),
-                )
-                .into_any_element();
+            });
+        match &row.kind {
+            RowKind::User => {
+                let bubble = div()
+                    .max_w(relative(0.80))
+                    .bg(rgb(t.bubble))
+                    .rounded(px(16.))
+                    .rounded_br(px(5.))
+                    .px_4()
+                    .py_3();
+                bar()
+                    .w_full()
+                    .justify_end()
+                    .items_end()
+                    .px_6()
+                    .py_3()
+                    .gap_1()
+                    .child(copy)
+                    .child(self.text(index, row.body.clone(), vec![], (t, false), bubble, view))
+                    .into_any_element()
+            }
+            RowKind::Assistant | RowKind::Stopped => {
+                let header = bar()
+                    .gap_2()
+                    .child(div().text_color(rgb(t.accent)).child(Icon::Oven.draw(18.)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Oven"))
+                    .when(row.kind == RowKind::Stopped, |b| {
+                        b.child(t.muted(lang.get(Key::Stopped)))
+                    })
+                    .child(div().flex_1())
+                    .child(copy);
+                let block = column().w_full().px_6().py_2().gap_1().child(header);
+                let (body, styles) = markdown(&row.body, t);
+                self.text(index, body, styles, (t, false), block, view)
+            }
+            RowKind::Tool(summary) => {
+                let expanded = self.expanded.contains(&index);
+                let toggle = view.clone();
+                let label = if summary.is_empty() {
+                    lang.get(Key::Tool)
+                } else {
+                    summary
+                };
+                let header = bar()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .text_color(rgb(if row.failed { t.bad } else { t.muted }))
+                    .child(
+                        t.control(("expand", index))
+                            .flex_1()
+                            .min_w_0()
+                            .justify_start()
+                            .px_2()
+                            .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                            .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+                            .child(div().flex_1().truncate().child(label.to_owned()))
+                            .on_click(move |_, _, cx| {
+                                let _ = toggle.update(cx, |app, cx| {
+                                    let read = app.reading_mut();
+                                    if !read.expanded.remove(&index) {
+                                        read.expanded.insert(index);
+                                    }
+                                    list.remeasure_items(index..index + 1);
+                                    cx.notify()
+                                });
+                            }),
+                    )
+                    .child(copy);
+                let block = column().w_full().px_6().py_1().child(header);
+                if !expanded {
+                    return block
+                        .when(row.failed, |b| {
+                            b.child(
+                                t.muted(row.body.lines().next().unwrap_or_default().to_owned())
+                                    .px_2()
+                                    .truncate(),
+                            )
+                        })
+                        .into_any_element();
+                }
+                self.text(index, row.body.clone(), vec![], (t, true), block, view)
+            }
         }
-        let (body, styles) = if row.label == "Oven" {
-            markdown(&row.body)
-        } else {
-            (row.body.clone(), vec![])
-        };
-        self.text(index, body, styles, tool, block, view)
     }
     fn text(
         &self,
         index: usize,
         body: String,
         mut styles: Styles,
-        tool: bool,
+        presentation: (Theme, bool),
         block: Div,
         view: WeakEntity<crate::Desktop>,
     ) -> AnyElement {
+        let (t, tool) = presentation;
         if let Some((id, a, b, text)) = &self.selection
             && *id == index
             && a != b
@@ -297,7 +325,7 @@ impl Reading {
             styles = vec![(
                 *a.min(b)..*a.max(b),
                 HighlightStyle {
-                    background_color: Some(rgb(0xcfe4ff).into()),
+                    background_color: Some(rgb(t.highlight).into()),
                     ..Default::default()
                 },
             )]
@@ -310,11 +338,11 @@ impl Reading {
             .child(
                 div()
                     .cursor_text()
-                    .text_color(rgb(INK))
+                    .text_color(rgb(t.ink))
                     .line_height(px(23.))
                     .text_size(px(14.))
                     .when(tool, |d| {
-                        d.bg(rgb(0xf7f8f8))
+                        d.bg(rgb(t.faint))
                             .rounded_md()
                             .p_3()
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
@@ -386,11 +414,15 @@ mod tests {
 
     #[test]
     fn formatted_ranges_preserve_unicode() {
-        let (text, ranges) = markdown("# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```");
+        let t = super::Theme::new(gpui::WindowAppearance::Light);
+        let (text, ranges) = markdown(
+            "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
+            t,
+        );
         assert!(text.contains("中文 和 code"));
         assert!(ranges.iter().any(|(r, _)| &text[r.clone()] == "中文"));
         let edits = "- 旧\n+ 新";
-        let colors = diff(edits);
+        let colors = diff(edits, t);
         assert_eq!(colors.len(), 2);
         assert_eq!(&edits[colors[1].0.clone()], "+ 新");
     }

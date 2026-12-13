@@ -1,0 +1,99 @@
+use super::*;
+use runtime::settings::{self, Values};
+
+pub(super) struct Preferences {
+    pub open: bool,
+    pub fields: [Entity<Field>; 3],
+    pub initial: Option<Values>,
+    pub status: Option<Key>,
+    pub busy: bool,
+}
+impl Preferences {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            open: false,
+            fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
+            initial: None,
+            status: None,
+            busy: false,
+        }
+    }
+}
+impl Desktop {
+    pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.project_menu = false;
+        if self.preferences.open {
+            return;
+        }
+        self.preferences.open = true;
+        self.refocus = true;
+        if let Some(i) = self.active {
+            self.chats[i].mode_cursor = None
+        }
+        self.config_task(false, cx);
+        cx.notify()
+    }
+    pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.preferences.open = false;
+        self.refocus = true;
+        cx.notify()
+    }
+    pub(super) fn config_task(&mut self, save: bool, cx: &mut Context<Self>) {
+        let prefs = &mut self.preferences;
+        if prefs.busy {
+            return;
+        }
+        let job = if save {
+            let Some(old) = prefs.initial else { return };
+            let inputs = prefs.fields.each_ref().map(|f| f.read(cx).text.as_str());
+            let Ok(new) = settings::validate(inputs) else {
+                prefs.status = Some(Key::BadNumbers);
+                cx.notify();
+                return;
+            };
+            self.workers
+                .rt
+                .spawn_blocking(move || settings::save(old, new))
+        } else {
+            prefs.initial = None;
+            self.workers.rt.spawn_blocking(settings::load)
+        };
+        prefs.busy = true;
+        prefs.status = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = job.await.unwrap_or(Err(Key::ConfigFailed));
+            let _ = view.update(cx, |s, cx| {
+                let p = &mut s.preferences;
+                p.busy = false;
+                match result {
+                    Ok(values) => {
+                        p.initial = Some(values);
+                        for (field, value) in p.fields.iter().zip(values) {
+                            field.update(cx, |f, cx| f.set(value.to_string(), cx))
+                        }
+                        p.status = save.then_some(Key::ConfigSaved);
+                    }
+                    Err(key) => p.status = Some(key),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    pub(super) fn open_config(&self, reveal: bool, cx: &mut Context<Self>) {
+        let job = self.workers.rt.spawn(settings::ensure());
+        cx.spawn(async move |view, cx| {
+            let result = job.await.unwrap_or(Err(Key::ConfigFailed));
+            let _ = view.update(cx, |s, cx| match result {
+                Ok(path) if reveal => cx.reveal_path(&path),
+                Ok(path) => cx.open_with_system(&path),
+                Err(key) => {
+                    s.preferences.status = Some(key);
+                    cx.notify()
+                }
+            });
+        })
+        .detach()
+    }
+}
