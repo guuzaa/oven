@@ -268,7 +268,9 @@ installer.
 The [package check](../crates/oven-desktop/package/package_check.py)
 opens a temporary project whose name includes Chinese characters and a
 space, checks that invalid TOML fails, and validates recent projects and
-traces after exit. On macOS it extracts the archive and verifies its signature.
+traces after exit. On macOS it extracts the archive, verifies its signature and launches the
+bundle through Launch Services with a minimal PATH and a separate test home.
+It checks the selected project and waits for the worker shutdown marker.
 On hosted Windows runners it installs the package twice, checks each launch
 and runs the uninstaller. For a local macOS check after packaging, run
 `python3 crates/oven-desktop/package/package_check.py target/release`.

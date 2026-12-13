@@ -35,7 +35,7 @@ macOS Apple Silicon 已通过 release 构建、无窗口检查、含中文和空
 
 ### 已完成
 
-- [x] 建立[独立 GPUI 验证工程](scripts/desktop-smoke/)，`oven-desktop` 已加入根工作区，与 CLI 统一使用 Rust 1.100.1 和根锁文件。
+- [x] 将早期 GPUI 验证工程并入[桌面工程](crates/oven-desktop/)，`oven-desktop` 已加入根工作区，与 CLI 统一使用 Rust 1.100.1 和根锁文件。
 - [x] 在 macOS 编译并链接 GPUI，使用运行时着色器，通过无窗口的启动、模式切换和关闭检查。
 - [x] 提供 `open_interactive()`，允许在首次配置模型时打开工作区，不创建会话文件。
 - [x] 提供 `pending_request()`，让后来接入的窗口能恢复当前提问、审批或循环上限提示。取消当前轮次后不再返回该请求。
@@ -56,6 +56,7 @@ macOS Apple Silicon 已通过 release 构建、无窗口检查、含中文和空
 ### 1. 启动与首次对话
 
 - [x] 建立 `oven-desktop`，GPUI 主线程负责窗口和输入，Tokio 负责执行命令、接收事件和关闭运行时。
+- [x] macOS 解压后用 Launch Services 在精简 PATH 下启动，验证中文和空格路径、最近项目持久化及关闭后退出。
 - [ ] 从 Finder 或资源管理器启动，选择项目目录，检查工具路径、Shell 和模型配置，支持含空格和中文的路径。
 - [x] 完成首次配置、模型选择、发送消息和流式回复。配置错误时保留输入并提供重试入口。
 - [ ] 在 macOS 和 Windows 上用真实服务商验收首次对话，确认配置失败后能修正并收到流式回复。

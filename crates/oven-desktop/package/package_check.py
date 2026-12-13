@@ -35,6 +35,29 @@ def check_window(executable, home, project):
             json.loads(line)
 
 
+def check_launch_services(bundle, root):
+    # Launch Services does not propagate the app's exit status through open.
+    # Require the completion marker emitted after the workers shut down.
+    home = root / "启动 用户"
+    project = root / "启动 项目"
+    home.mkdir()
+    project.mkdir()
+    output = root / "launch.log"
+    output.touch()
+    subprocess.run([
+        "/usr/bin/open", "-n", "-W", "--stdout", output,
+        "--env", f"HOME={home}", "--env", f"USERPROFILE={home}",
+        "--env", "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+        bundle, "--args", "--window-check", project,
+    ], check=True, timeout=45)
+    if "mode update and conversation verified" not in output.read_text(encoding="utf-8"):
+        raise RuntimeError("Launch Services did not complete the native window check")
+    index = home / ".oven" / "desktop-projects.json"
+    paths = json.loads(index.read_text(encoding="utf-8"))
+    if not paths or not Path(paths[0]).samefile(project):
+        raise RuntimeError("Launch Services did not reopen the requested project")
+
+
 def check_package(release, root, windows_install, binary_only=False):
     project = root / "示例 项目"
     project.mkdir()
@@ -51,6 +74,7 @@ def check_package(release, root, windows_install, binary_only=False):
                        check=True, timeout=60)
         bundle = root / "Oven.app"
         subprocess.run(["codesign", "--verify", "--strict", bundle], check=True)
+        check_launch_services(bundle, root)
         check_window(bundle / "Contents" / "MacOS" / "Oven", home, project)
     elif sys.platform == "win32" and windows_install:
         # Inno also registers an uninstaller for the current Windows user.
