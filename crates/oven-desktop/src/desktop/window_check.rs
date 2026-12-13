@@ -15,6 +15,11 @@ pub(crate) enum WindowCheck {
     Folded,
     Expanded,
     Timeline,
+    Providers,
+    Preset,
+    Custom,
+    Models,
+    Settings,
 }
 
 impl WindowCheck {
@@ -127,7 +132,50 @@ impl WindowCheck {
                 Self::Timeline
             }
             Self::Timeline => {
-                return Some(chat.panel == Panel::Trace);
+                if chat.panel != Panel::Trace {
+                    return Some(false);
+                }
+                chat.switch_panel(Panel::Providers);
+                Self::Providers
+            }
+            Self::Providers => {
+                chat.configure(oven_llm::ProviderName::DeepSeek, cx);
+                Self::Preset
+            }
+            Self::Preset => {
+                if chat.setup.provider.read(cx).text != "deepseek" {
+                    return Some(false);
+                }
+                chat.configure(oven_llm::ProviderName::Custom(String::new()), cx);
+                Self::Custom
+            }
+            Self::Custom => {
+                if !chat.setup.endpoint.read(cx).text.is_empty()
+                    || !chat.setup.model.read(cx).text.is_empty()
+                {
+                    return Some(false);
+                }
+                chat.frame.levels.models = ["openai/example", "deepseek/example"]
+                    .into_iter()
+                    .map(|id| oven_app::ModelChoice {
+                        id: id.into(),
+                        provider: oven_llm::ProviderName::from(id.split_once('/').unwrap().0)
+                            .to_string(),
+                        effort_support: Default::default(),
+                    })
+                    .collect();
+                chat.frame.levels.model = "openai/example".into();
+                chat.frame.levels.provider.has_api_key = true;
+                chat.switch_panel(Panel::Models);
+                Self::Models
+            }
+            Self::Models => {
+                desktop.preferences.open = true;
+                desktop.preferences.expanded_provider = Some("OpenAI".into());
+                Self::Settings
+            }
+            Self::Settings => {
+                return Some(desktop.preferences.open);
             }
         };
         cx.notify();

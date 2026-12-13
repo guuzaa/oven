@@ -1,7 +1,7 @@
-use oven_llm::canonical_vendor;
+use oven_llm::{ModelId, canonical_vendor};
 
 use super::{CommandContext, CommandOutcome, SlashCommand};
-use crate::core::config::ProviderConfig;
+use crate::core::config::{ModelMetadata, ProviderConfig};
 use crate::core::error::AppError;
 
 pub struct Setup;
@@ -9,6 +9,7 @@ pub struct Setup;
 impl Setup {
     fn parse(args: &str) -> Result<ProviderConfig, AppError> {
         let mut cfg = ProviderConfig::default();
+        let mut limits = ModelMetadata::default();
         for token in args.split_whitespace() {
             let Some((key, value)) = token.split_once('=') else {
                 return Err(AppError::Runtime(format!(
@@ -20,6 +21,21 @@ impl Setup {
             }
             match key {
                 "name" => cfg.name = Some(canonical_vendor(value)),
+                "model" => cfg.model = Some(value.to_owned()),
+                "context_window" | "max_output_tokens" => {
+                    let n = value
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .ok_or_else(|| {
+                            AppError::Runtime(format!("{key} must be a positive integer"))
+                        })?;
+                    if key == "context_window" {
+                        limits.context_window = Some(n);
+                    } else {
+                        limits.max_output_tokens = Some(n);
+                    }
+                }
                 "api_key" => cfg.api_key = Some(value.to_string()),
                 "base_url" => cfg.base_url = Some(value.to_string()),
                 "protocol" => {
@@ -38,10 +54,24 @@ impl Setup {
                 }
                 _ => {
                     return Err(AppError::Runtime(format!(
-                        "unknown field '{key}'; expected name, api_key, base_url, protocol"
+                        "unknown field '{key}'; expected name, api_key, base_url, protocol, model, context_window or max_output_tokens"
                     )));
                 }
             }
+        }
+        if limits.context_window.is_some() || limits.max_output_tokens.is_some() {
+            let model = cfg
+                .model
+                .as_deref()
+                .ok_or_else(|| AppError::Runtime("model is required for token limits".into()))?;
+            if matches!((limits.context_window, limits.max_output_tokens), (Some(window), Some(output)) if output > window)
+            {
+                return Err(AppError::Runtime(
+                    "max_output_tokens exceeds context_window".into(),
+                ));
+            }
+            cfg.models
+                .insert(ModelId::from(model).wire_id().to_owned(), limits);
         }
         cfg.normalize();
         Ok(cfg)
@@ -175,6 +205,26 @@ mod tests {
                 assert_eq!(provider.protocol, Some(ProviderKind::Responses));
             }
             other => panic!("expected ProviderChanged, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn model_limits_apply_only_to_the_selected_model() {
+        let cfg = Setup::parse(
+            "context_window=128000 name=proxy model=proxy/local max_output_tokens=8192",
+        )
+        .unwrap();
+        assert_eq!(cfg.model.as_deref(), Some("local"));
+        assert_eq!(cfg.models["local"].context_window, Some(128000));
+        assert_eq!(cfg.models["local"].max_output_tokens, Some(8192));
+        assert_eq!(cfg.metadata.context_window, None);
+        for args in [
+            "context_window=1",
+            "model=x context_window=0",
+            "model=x max_output_tokens=-1",
+            "model=x context_window=2 max_output_tokens=3",
+        ] {
+            assert!(Setup::parse(args).is_err(), "{args}");
         }
     }
 

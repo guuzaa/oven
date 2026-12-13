@@ -41,7 +41,7 @@ impl Desktop {
             let mut buttons = bar();
             for (id, key, panel) in [
                 ("settings-model", Key::Models, Panel::Models),
-                ("settings-provider", Key::Configure, Panel::Setup),
+                ("settings-provider", Key::Configure, Panel::Providers),
             ] {
                 buttons =
                     buttons.child(t.button(id, self.t(key), false).bg(rgb(t.faint)).on_click(
@@ -54,12 +54,55 @@ impl Desktop {
                         }),
                     ));
             }
-            model = model
-                .child(
-                    t.muted(self.chats[&i].frame.levels.model.clone())
-                        .truncate(),
-                )
-                .child(buttons)
+            let levels = &self.chats[&i].frame.levels;
+            let active = levels.model.split(':').next().unwrap_or_default();
+            if !levels.provider.needs_setup() {
+                for (index, (name, choices)) in settings::groups(&levels.models, active, "")
+                    .into_iter()
+                    .enumerate()
+                {
+                    let expanded = p.expanded_provider.as_deref() == Some(name);
+                    let current = choices.iter().find(|m| m.id == active);
+                    let provider = name.to_owned();
+                    model = model.child(
+                        t.button(("settings-group", index), provider.clone(), false)
+                            .aria_expanded(expanded)
+                            .justify_start()
+                            .h(px(38.))
+                            .bg(rgb(t.faint))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(div().flex_1())
+                            .when_some(current, |b, m| {
+                                b.child(
+                                    t.muted(
+                                        oven_llm::ModelId::from(m.id.as_str()).wire_id().to_owned(),
+                                    )
+                                    .truncate(),
+                                )
+                                .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                            })
+                            .child(t.muted(choices.len().to_string()))
+                            .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.preferences.expanded_provider =
+                                    (!expanded).then(|| provider.clone());
+                                cx.notify();
+                            })),
+                    );
+                    if expanded {
+                        model = model.child(
+                            column()
+                                .id(("provider-models", index))
+                                .max_h(px(200.))
+                                .overflow_y_scroll()
+                                .children(
+                                    choices.into_iter().map(|m| self.model_row(m, active, cx)),
+                                ),
+                        );
+                    }
+                }
+            }
+            model = model.child(buttons);
         } else {
             model = model.child(t.muted(self.t(Key::ModelHint))).child(
                 t.nav("settings-open", Icon::Folder, self.t(Key::Open))

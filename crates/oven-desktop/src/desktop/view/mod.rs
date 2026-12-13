@@ -145,10 +145,20 @@ impl Desktop {
             })
         } else {
             head.child(
-                self.panel_button("close", self.t(Key::Back), Panel::Chat, cx)
-                    .flex_row_reverse()
-                    .gap_2()
-                    .child(Icon::Back.draw(16.)),
+                self.action(
+                    "close",
+                    self.t(if c.panel == Panel::Setup {
+                        Key::Providers
+                    } else {
+                        Key::Back
+                    }),
+                    false,
+                    cx,
+                    Chat::back,
+                )
+                .flex_row_reverse()
+                .gap_2()
+                .child(Icon::Back.draw(16.)),
             )
             .child(div().flex_1())
             .child(t.muted("Esc"))
@@ -218,9 +228,9 @@ impl Desktop {
         };
         let c = &self.chats[&i];
         let input = match c.panel {
-            Panel::Setup => Some(&c.setup.provider),
+            Panel::Setup => c.setup.fields().first().copied(),
             Panel::Models => Some(&c.model),
-            Panel::Files | Panel::Trace => None,
+            Panel::Files | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
             Panel::Chat => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
@@ -289,6 +299,7 @@ impl Render for Desktop {
                 .child(self.header(chat, cx))
                 .children(self.alert(chat, cx));
             let content = match chat.panel {
+                Panel::Providers => self.providers(chat, cx),
                 Panel::Setup => self.setup(w, chat, cx),
                 Panel::Models => self.models(w, chat, cx),
                 Panel::Trace => self.trace_panel(chat, cx),

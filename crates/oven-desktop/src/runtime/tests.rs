@@ -163,19 +163,23 @@ async fn run() {
     conn.send
         .send(slash(
             "setup",
-            format!("name=fixture api_key=dummy base_url=http://{url}/v1"),
+            format!("name=fixture api_key=dummy base_url=http://{url}/v1 protocol=completions model=local context_window=64000 max_output_tokens=4096"),
         ))
         .unwrap();
     conn.frames
-        .wait_for(|f| !f.levels.provider.needs_setup())
+        .wait_for(|f| !f.levels.provider.needs_setup() && f.commands_processed >= 2)
         .await
         .unwrap();
     assert_eq!(conn.frames.borrow().error, None);
+    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
+    assert_eq!(conn.frames.borrow().levels.context_window, Some(64000));
     conn.send
         .send(slash("model", "fixture/local".into()))
         .unwrap();
     conn.frames
-        .wait_for(|f| f.error.is_some() || f.levels.model == "fixture/local")
+        .wait_for(|f| {
+            f.error.is_some() || (f.commands_processed >= 3 && f.levels.model == "fixture/local")
+        })
         .await
         .unwrap();
     assert_eq!(conn.frames.borrow().error, None);

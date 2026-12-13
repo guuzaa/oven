@@ -15,11 +15,10 @@ cargo run --locked -p oven-desktop
 Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
 integrations.
-If prompted, enter a provider name and API key in **Configure provider** (配置服务商). Saving updates
-the user config on disk. The optional Base URL changes the destination for
-provider requests. If setup fails, correct the form and choose **Retry**.
-Use the model button below the draft to pick or type a
-model ID.
+If prompted, choose a provider and enter an API key. Review the model ID
+and base URL before choosing **Save and use**. This activates the model
+and updates the user configuration shared with the CLI. Use the model
+button below the draft to switch later.
 
 Below the input, **Context** shows the share of the model window used by
 the latest response (input plus output). **Cache hit** is the share of input
@@ -98,8 +97,16 @@ Older sessions without working directory metadata remain available via CLI.
 ## Settings
 
 Use **Settings** in the sidebar or chat header. Choose a language even
-before opening a project. With a project open, **Select a model** and
-**Configure provider** use the active chat.
+before opening a project. With a project open, expand a provider under
+**Model settings** to switch models. The current provider appears first.
+**Select a model** searches across providers and accepts a full model ID.
+
+Choose **Add model** for a list of built-in providers and saved custom
+providers. Built-in services offer their default model and endpoint when
+available. Anthropic requires an OpenAI-compatible proxy. For a **Custom
+provider**, enter a distinct name, choose Chat Completions or Responses,
+and supply the API key, model ID and base URL. Optional context and output
+limits apply to this model only. Esc returns to the provider list.
 
 Under **User configuration**, edit the request timeout in seconds, retry
 count and step limit per turn. Save to apply these defaults to new chats.

@@ -5,6 +5,7 @@ mod images;
 mod keyboard;
 mod mentions;
 mod preferences;
+mod provider;
 mod sessions;
 mod view;
 mod window_check;

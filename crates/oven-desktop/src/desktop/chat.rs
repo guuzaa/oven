@@ -1,3 +1,4 @@
+use super::provider::ProviderForm;
 use super::{Activity, Field, FileList, Reading};
 use crate::{
     i18n::{Caption, Key, Locale},
@@ -12,6 +13,7 @@ pub(super) const MODES: [AgentMode; 3] = [AgentMode::Agent, AgentMode::Plan, Age
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Panel {
     Chat,
+    Providers,
     Setup,
     Models,
     Files,
@@ -44,12 +46,6 @@ impl Feedback {
     }
 }
 
-pub(super) struct ProviderForm {
-    pub(super) provider: Entity<Field>,
-    pub(super) key: Entity<Field>,
-    pub(super) endpoint: Entity<Field>,
-    pub(super) configuring: bool,
-}
 pub(super) struct PromptState {
     pub(super) answer: Entity<Field>,
     pub(super) selected: Option<usize>,
@@ -64,36 +60,6 @@ pub(super) struct Composer {
     pub(super) importing: bool,
     sent_images: Vec<oven_llm::ImageRef>,
 }
-impl ProviderForm {
-    pub(super) fn preset(&mut self, name: &str, cx: &mut App) {
-        if self.provider.read(cx).text != name {
-            self.endpoint.update(cx, |f, cx| f.set(String::new(), cx));
-            self.key.update(cx, |f, cx| f.set(String::new(), cx));
-            self.provider.update(cx, |f, cx| f.set(name.into(), cx));
-        }
-    }
-    fn arguments(&self, cx: &App) -> Result<String, Key> {
-        let name = self.provider.read(cx).text.trim();
-        let key = self.key.read(cx).text.trim();
-        if name.is_empty()
-            || key.is_empty()
-            || name.contains(char::is_whitespace)
-            || key.contains(char::is_whitespace)
-        {
-            return Err(Key::InvalidProvider);
-        }
-        let endpoint = self.endpoint.read(cx).text.trim();
-        if endpoint.contains(char::is_whitespace) {
-            return Err(Key::InvalidUrl);
-        }
-        let mut args = format!("name={name} api_key={key}");
-        if !endpoint.is_empty() {
-            args.push_str(&format!(" base_url={endpoint}"))
-        }
-        Ok(args)
-    }
-}
-
 pub(super) struct Chat {
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
@@ -132,17 +98,12 @@ impl Chat {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
         let panel = if frame.levels.provider.needs_setup() {
-            Panel::Setup
+            Panel::Providers
         } else {
             Panel::Chat
         };
         let model = Field::new(Key::FilterModels, false, cx);
-        let provider = Field::new(Key::Provider, false, cx);
-        cx.observe(&provider, |_, _, cx| cx.notify()).detach();
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        if let Some(name) = &frame.levels.provider.name {
-            provider.update(cx, |s, cx| s.set(name.clone(), cx))
-        }
         Self {
             modified,
             root,
@@ -160,12 +121,7 @@ impl Chat {
             commands_sent: 0,
             reading: Reading::default(),
             changes: Reading::default(),
-            setup: ProviderForm {
-                provider,
-                key: Field::new(Key::ApiCredential, true, cx),
-                endpoint: Field::new(Key::Endpoint, false, cx),
-                configuring: false,
-            },
+            setup: ProviderForm::new(cx),
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
                 selected: None,
@@ -353,6 +309,18 @@ impl Chat {
             self.command(Command::SetMode { mode });
         }
     }
+    pub(super) fn back(&mut self, cx: &mut App) {
+        if self.panel == Panel::Setup {
+            self.setup
+                .key
+                .update(cx, |field, cx| field.set(String::new(), cx));
+            self.feedback.local = None;
+            self.switch_panel(Panel::Providers);
+        } else {
+            self.switch_panel(Panel::Chat);
+        }
+    }
+
     pub(super) fn switch_panel(&mut self, panel: Panel) {
         self.mode_cursor = None;
         self.panel = panel;
@@ -370,7 +338,7 @@ impl Chat {
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
-            Panel::Files | Panel::Trace => {}
+            Panel::Providers | Panel::Files | Panel::Trace => {}
         }
     }
 
@@ -402,7 +370,7 @@ impl Chat {
             return;
         }
         if self.frame.levels.provider.needs_setup() {
-            self.switch_panel(Panel::Setup);
+            self.switch_panel(Panel::Providers);
             return;
         }
         let text = self.composer.draft.read(cx).text.clone();

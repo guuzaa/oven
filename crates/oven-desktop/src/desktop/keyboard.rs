@@ -1,15 +1,10 @@
 use super::*;
-fn cycle_focus<const N: usize>(
-    fields: [&Entity<Field>; N],
-    reverse: bool,
-    w: &mut Window,
-    cx: &mut App,
-) {
+fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) {
     let current = fields.iter().position(|f| f.read(cx).focus.is_focused(w));
     let next = if reverse {
-        (current.unwrap_or(0) + N - 1) % N
+        (current.unwrap_or(0) + fields.len() - 1) % fields.len()
     } else {
-        current.map_or(0, |i| (i + 1) % N)
+        current.map_or(0, |i| (i + 1) % fields.len())
     };
     fields[next].read(cx).focus.clone().focus(w, cx);
 }
@@ -59,7 +54,7 @@ impl Desktop {
                     self.config_task(true, cx)
                 }
                 "tab" if self.preferences.initial.is_some() && !self.preferences.busy => {
-                    cycle_focus(fields.each_ref(), k.modifiers.shift, w, cx);
+                    cycle_focus(&fields.each_ref(), k.modifiers.shift, w, cx);
                 }
                 _ => return,
             }
@@ -89,6 +84,9 @@ impl Desktop {
             &c.setup.provider,
             &c.setup.key,
             &c.setup.endpoint,
+            &c.setup.model,
+            &c.setup.window,
+            &c.setup.output,
             &c.model,
         ]
         .iter()
@@ -128,13 +126,12 @@ impl Desktop {
         }
         match k.key.as_str() {
             "escape" if c.panel != Panel::Chat => {
-                c.switch_panel(Panel::Chat);
+                c.back(cx);
                 self.refocus = true
             }
             "escape" => c.cancel(),
             "tab" if c.panel == Panel::Setup => {
-                let fields = [&c.setup.provider, &c.setup.key, &c.setup.endpoint];
-                cycle_focus(fields, k.modifiers.shift, w, cx);
+                cycle_focus(&c.setup.fields(), k.modifiers.shift, w, cx);
             }
             "enter" if !k.modifiers.shift => {
                 c.send(cx);

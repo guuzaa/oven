@@ -26,6 +26,7 @@ pub enum Icon {
     Pin,
     Trash,
     Back,
+    Forward,
     Close,
     Send,
 }
@@ -64,6 +65,7 @@ impl Icon {
             Self::Pin => "M8 3h8m-7 0v6l-4 4v2h14v-2l-4-4V3m-3 12v6",
             Self::Trash => "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
             Self::Copy => "M9 9h11v12H9ZM15 6V3H4v12h2",
+            Self::Forward => "M9 6l6 6-6 6",
             Self::Back => "M20 12H4m6-6-6 6 6 6",
             Self::Close => "M6 6l12 12M6 18 18 6",
             Self::Send => "M12 20V4m-7 7 7-7 7 7",

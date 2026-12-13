@@ -3,6 +3,7 @@ use runtime::settings::{self, Values};
 
 pub(super) struct Preferences {
     pub open: bool,
+    pub expanded_provider: Option<String>,
     pub fields: [Entity<Field>; 3],
     pub initial: Option<Values>,
     pub status: Option<Key>,
@@ -12,6 +13,7 @@ impl Preferences {
     pub fn new(cx: &mut App) -> Self {
         Self {
             open: false,
+            expanded_provider: None,
             fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
             initial: None,
             status: None,
@@ -27,6 +29,7 @@ impl Desktop {
             return;
         }
         self.preferences.open = true;
+        self.preferences.expanded_provider = None;
         self.refocus = true;
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().mode_cursor = None

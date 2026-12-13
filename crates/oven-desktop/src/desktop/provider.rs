@@ -1,0 +1,174 @@
+use super::{Chat, Field, Key, Panel};
+use gpui::{App, Entity};
+use oven_llm::{ModelId, ProviderKind, ProviderName};
+
+pub(super) struct ProviderForm {
+    pub preset: Option<ProviderName>,
+    pub provider: Entity<Field>,
+    pub key: Entity<Field>,
+    pub endpoint: Entity<Field>,
+    pub model: Entity<Field>,
+    pub window: Entity<Field>,
+    pub output: Entity<Field>,
+    pub protocol: ProviderKind,
+    pub configuring: bool,
+}
+
+impl ProviderForm {
+    pub fn new(cx: &mut App) -> Self {
+        Self {
+            preset: None,
+            provider: Field::new(Key::Provider, false, cx),
+            key: Field::new(Key::ApiCredential, true, cx),
+            endpoint: Field::new(Key::Endpoint, false, cx),
+            model: Field::new(Key::ModelId, false, cx),
+            window: Field::new(Key::Optional, false, cx),
+            output: Field::new(Key::Optional, false, cx),
+            protocol: ProviderKind::Completions,
+            configuring: false,
+        }
+    }
+
+    pub fn fields(&self) -> Vec<&Entity<Field>> {
+        let mut fields = Vec::new();
+        if self.preset.is_none() {
+            fields.push(&self.provider);
+        }
+        fields.extend([&self.key, &self.model, &self.endpoint]);
+        if self.preset.is_none() {
+            fields.extend([&self.window, &self.output]);
+        }
+        fields
+    }
+
+    pub fn arguments(&self, cx: &App) -> Result<String, Key> {
+        let name = self.provider.read(cx).text.trim();
+        let key = self.key.read(cx).text.trim();
+        let model = self.model.read(cx).text.trim();
+        let endpoint = self.endpoint.read(cx).text.trim();
+        if name.is_empty()
+            || name.contains(['/', ':', '='])
+            || name.contains(char::is_whitespace)
+            || key.is_empty()
+            || key.contains(char::is_whitespace)
+        {
+            return Err(Key::InvalidProvider);
+        }
+        let custom = self.preset.is_none();
+        if custom && !matches!(ProviderName::from(name), ProviderName::Custom(_)) {
+            return Err(Key::ReservedProvider);
+        }
+        let required = self
+            .preset
+            .as_ref()
+            .and_then(ProviderName::base_url)
+            .is_none();
+        if (required && endpoint.is_empty()) || (!endpoint.is_empty() && !valid_url(endpoint)) {
+            return Err(Key::InvalidUrl);
+        }
+        if (required && model.is_empty())
+            || model.contains(char::is_whitespace)
+            || ModelId::from(model)
+                .vendor()
+                .is_some_and(|v| !ProviderName::from(name).matches_vendor(v))
+        {
+            return Err(Key::InvalidModel);
+        }
+        let mut args = format!("name={name} api_key={key}");
+        if !model.is_empty() {
+            args.push_str(&format!(" model={model}"));
+        }
+        if !endpoint.is_empty() {
+            args.push_str(&format!(" base_url={endpoint}"));
+        }
+        if custom {
+            args.push_str(&format!(" protocol={}", self.protocol));
+            let window = limit(&self.window.read(cx).text)?;
+            let output = limit(&self.output.read(cx).text)?;
+            if matches!((window, output), (Some(w), Some(o)) if o > w) {
+                return Err(Key::InvalidLimits);
+            }
+            if let Some(n) = window {
+                args.push_str(&format!(" context_window={n}"));
+            }
+            if let Some(n) = output {
+                args.push_str(&format!(" max_output_tokens={n}"));
+            }
+        }
+        Ok(args)
+    }
+}
+
+fn valid_url(url: &str) -> bool {
+    !url.contains(char::is_whitespace)
+        && url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+}
+
+fn limit(value: &str) -> Result<Option<u32>, Key> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0)
+        .map(Some)
+        .ok_or(Key::InvalidLimits)
+}
+
+impl Chat {
+    pub(super) fn configure(&mut self, provider: ProviderName, cx: &mut App) {
+        if self.setup.configuring {
+            return;
+        }
+        let levels = &self.frame.levels;
+        let name = provider.slug();
+        let active = (levels.provider.name.as_deref() == Some(name)).then_some(&levels.provider);
+        let saved = levels.configured_providers.iter().any(|n| n == name);
+        // Don't overwrite another saved provider's endpoint or model with catalog defaults.
+        let endpoint = active
+            .and_then(|p| p.base_url.as_deref())
+            .or_else(|| provider.base_url().filter(|_| !saved));
+        let model = active
+            .and_then(|p| p.model.as_deref())
+            .or_else(|| provider.default_model().filter(|_| !saved));
+        let form = &mut self.setup;
+        for (field, value) in [
+            (&form.provider, name),
+            (&form.endpoint, endpoint.unwrap_or_default()),
+            (&form.model, model.unwrap_or_default()),
+            (&form.key, ""),
+            (&form.window, ""),
+            (&form.output, ""),
+        ] {
+            field.update(cx, |f, cx| f.set(value.to_owned(), cx));
+        }
+        form.protocol = active
+            .and_then(|p| p.protocol)
+            .or_else(|| provider.default_protocol())
+            .unwrap_or(ProviderKind::Completions);
+        form.preset = (!matches!(provider, ProviderName::Custom(_))).then_some(provider);
+        self.dismiss_error();
+        self.switch_panel(Panel::Setup);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_optional_limits_and_endpoints() {
+        assert_eq!(limit(" "), Ok(None));
+        assert_eq!(limit(" 128000 "), Ok(Some(128000)));
+        for value in ["-1", "0", "1.1", "4294967296"] {
+            assert!(limit(value).is_err());
+        }
+        assert!(valid_url("http://localhost:8000/v1"));
+        assert!(!valid_url("https://"));
+        assert!(!valid_url("https://foo bar"));
+    }
+}
