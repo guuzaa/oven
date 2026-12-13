@@ -37,9 +37,9 @@ impl Desktop {
                     .cursor_pointer()
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .when(current, |b| b.bg(rgb(t.bubble)))
+                    .when(current, |b| b.bg(rgb(t.selected)))
                     .when(selected, |b| b.border_color(rgb(t.accent)))
-                    .hover(move |b| b.bg(rgb(t.hover)))
+                    .when(!current, |b| b.hover(move |b| b.bg(rgb(t.hover))))
                     .child(
                         div()
                             .flex()
@@ -69,7 +69,7 @@ impl Desktop {
                             .w(px(16.))
                             .text_color(rgb(t.accent))
                             .when(current, |b| {
-                                b.child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
+                                b.child(Icon::Check.draw(16.).text_color(rgb(t.accent)))
                             }),
                     )
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -113,10 +113,19 @@ impl Desktop {
                     .child(heading(self.t(Key::NoChanges)))
                     .child(t.muted(self.t(Key::ChangesHint)));
             } else if c.mode_cursor.is_none() {
-                empty = empty
-                    .child(heading(self.t(Key::Start)))
-                    .child(t.muted(self.t(Key::StartHint)).text_size(px(14.)))
-                    .child(div().w_full().max_w(px(520.)).child(self.modes(c, cx)));
+                empty = empty.child(
+                    column()
+                        .w_full()
+                        .max_w(px(536.))
+                        .gap_4()
+                        .child(
+                            column()
+                                .gap_1()
+                                .child(heading(self.t(Key::Start)))
+                                .child(t.muted(self.t(Key::StartHint)).text_size(px(14.))),
+                        )
+                        .child(self.modes(c, cx)),
+                );
             }
             return viewport.child(empty).into_any_element();
         }
@@ -424,7 +433,7 @@ impl Desktop {
                 t.control("add-image")
                     .px_2()
                     .aria_label(self.t(Key::Image))
-                    .child(Icon::Image.draw(16.))
+                    .child(Icon::Image.draw(17.).text_color(rgb(t.muted)))
                     .child(self.t(Key::Image))
                     .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
             );
@@ -437,9 +446,9 @@ impl Desktop {
                         .aria_expanded(c.mode_cursor.is_some())
                         .px_2()
                         .gap_1()
-                        .bg(rgb(t.bubble))
+                        .bg(rgb(t.selected))
                         .text_color(rgb(t.accent))
-                        .child(icon.draw(16.))
+                        .child(icon.draw(16.).text_color(rgb(t.accent)))
                         .child(mode)
                         .child(
                             if c.mode_cursor.is_some() {
@@ -507,7 +516,7 @@ impl Desktop {
                     .w(px(88.))
                     .bg(rgb(t.removed))
                     .text_color(rgb(t.bad))
-                    .child(Icon::Stop.draw(16.)),
+                    .child(Icon::Stop.draw(16.).text_color(rgb(t.bad))),
             );
         }
         let input = if pending.is_some() {
@@ -525,7 +534,8 @@ impl Desktop {
                     .border_color(rgb(if focused { t.accent } else { t.line }))
                     .shadow_sm()
                     .p_3()
-                    .gap_3()
+                    .pb_2()
+                    .gap_2()
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("image-drop")
                     .when(pending.is_none(), |card| {
@@ -561,7 +571,7 @@ impl Desktop {
                                 .child(input.clone()),
                         )
                     })
-                    .child(controls),
+                    .child(controls.border_t_1().border_color(rgb(t.line)).pt_2()),
             )
             .child(
                 bar()

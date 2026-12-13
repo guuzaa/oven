@@ -97,7 +97,7 @@ mod tests {
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
             let t = Theme::new(appearance);
             for bg in [t.page, t.surface, t.faint, t.hover, t.selected, t.bubble] {
-                for text in [t.ink, t.muted, t.accent] {
+                for text in [t.ink, t.muted, t.accent, t.good, t.bad] {
                     check(text, bg);
                 }
             }
@@ -105,7 +105,10 @@ mod tests {
             check(t.page, t.pressed);
             check(t.bad, t.removed);
             check(t.good, t.added);
-            check(t.ink, t.highlight);
+            for bg in [t.highlight, t.added, t.removed] {
+                check(t.ink, bg);
+            }
+            check(t.accent, t.highlight);
         }
     }
 }

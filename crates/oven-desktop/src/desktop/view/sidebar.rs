@@ -13,12 +13,12 @@ impl Desktop {
                     div()
                         .size(px(72.))
                         .rounded(px(21.))
-                        .bg(rgb(t.bubble))
+                        .bg(rgb(t.selected))
                         .text_color(rgb(t.accent))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(Icon::Folder.draw(34.)),
+                        .child(Icon::FolderOpen.draw(34.).text_color(rgb(t.accent))),
                 )
                 .child(heading(self.t(Key::Choose)))
                 .child(
@@ -49,11 +49,11 @@ impl Desktop {
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
-            .w(px(260.))
+            .w((w.viewport_size().width * 0.24).clamp(px(224.), px(288.)))
             .border_r_1()
             .border_color(rgb(t.line))
             .flex_shrink_0()
-            .px(px(14.))
+            .px_3()
             .pb_3()
             .gap_2()
             .child(
@@ -61,7 +61,7 @@ impl Desktop {
                     .h(px(60.))
                     .px_2()
                     .text_color(rgb(t.ink))
-                    .child(Icon::Oven.draw(28.).text_color(rgb(t.ink)))
+                    .child(Icon::Oven.draw(28.).text_color(rgb(t.accent)))
                     .child(
                         div()
                             .flex_1()
@@ -92,7 +92,7 @@ impl Desktop {
                         .border_1()
                         .border_color(rgb(t.line))
                         .text_color(rgb(t.muted))
-                        .child(t.muted(if cfg!(target_os = "macos") {
+                        .child(t.shortcut(if cfg!(target_os = "macos") {
                             "⌘ F"
                         } else {
                             "Ctrl F"
@@ -158,7 +158,9 @@ impl Desktop {
                     let selected = !self.preferences.open && self.chats[&id].panel == Panel::Memory;
                     footer.child(
                         t.nav("project-memory", Icon::Book, self.t(Key::Memory))
-                            .when(selected, |b| b.bg(rgb(t.selected)))
+                            .when(selected, |b| {
+                                b.bg(rgb(t.selected)).text_color(rgb(t.accent))
+                            })
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 if s.active == Some(id) {
                                     s.open_notes(cx);
@@ -168,8 +170,10 @@ impl Desktop {
                 })
                 .child(
                     t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
-                        .when(self.in_settings(), |b| b.bg(rgb(t.selected)))
-                        .child(t.muted(if cfg!(target_os = "macos") {
+                        .when(self.in_settings(), |b| {
+                            b.bg(rgb(t.selected)).text_color(rgb(t.accent))
+                        })
+                        .child(t.shortcut(if cfg!(target_os = "macos") {
                             "⌘ ,"
                         } else {
                             "Ctrl ,"
@@ -219,8 +223,12 @@ impl Desktop {
                             .gap_2()
                             .cursor_pointer()
                             .text_size(px(14.))
-                            .when(current, |b| b.font_weight(FontWeight::MEDIUM))
-                            .child(icon.draw(17.).text_color(rgb(t.muted)))
+                            .when(current, |b| b.font_weight(FontWeight::SEMIBOLD))
+                            .child(icon.draw(17.).text_color(rgb(if current {
+                                t.accent
+                            } else {
+                                t.muted
+                            })))
                             .child(div().flex_1().truncate().child(group.name.clone()))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 let searching = !s.search.read(cx).text.trim().is_empty();
@@ -239,8 +247,11 @@ impl Desktop {
                             .aria_label(self.t(Key::New))
                             .w(px(28.))
                             .h(px(28.))
-                            .text_color(rgb(if current { t.accent } else { t.muted }))
-                            .child(Icon::New.draw(15.))
+                            .child(Icon::New.draw(16.).text_color(rgb(if current {
+                                t.accent
+                            } else {
+                                t.muted
+                            })))
                             .on_click(
                                 cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)),
                             ),

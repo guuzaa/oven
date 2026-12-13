@@ -27,6 +27,16 @@ impl Theme {
             .text_color(rgb(self.muted))
             .child(label.into())
     }
+    pub fn shortcut(self, label: &'static str) -> Div {
+        self.muted(label)
+            .flex_shrink_0()
+            .px_1()
+            .line_height(px(18.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(rgb(self.line))
+            .bg(rgb(self.faint))
+    }
     pub fn control(self, id: impl Into<ElementId>) -> Stateful<Div> {
         self.base_control(id, self.hover)
     }
@@ -71,7 +81,7 @@ impl Theme {
             .justify_start()
             .px_2()
             .gap_3()
-            .child(icon.draw(17.))
+            .child(icon.draw(17.).text_color(rgb(self.muted)))
             .child(div().flex_1().min_w_0().truncate().child(label))
     }
     pub fn field(self, field: &Entity<Field>, w: &Window, cx: &App) -> Div {

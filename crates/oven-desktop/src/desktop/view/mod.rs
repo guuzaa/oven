@@ -144,7 +144,7 @@ impl Desktop {
                             .bg(rgb(t.surface))
                             .text_size(px(12.))
                             .when(!c.frame.history.files.is_empty(), |b| {
-                                b.bg(rgb(t.bubble)).text_color(rgb(t.accent))
+                                b.bg(rgb(t.selected)).text_color(rgb(t.accent))
                             })
                             .child(c.frame.history.files.len().to_string()),
                     )
