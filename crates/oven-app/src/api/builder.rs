@@ -18,7 +18,7 @@ use crate::ToolRegistry;
 use crate::capabilities::mcp::McpRegistry;
 use crate::capabilities::mcp::client::{DefaultMcpConnector, McpConnector};
 use crate::capabilities::memory::{
-    MemoryForgetTool, MemoryReadTool, MemorySearchTool, MemoryWriteTool,
+    MemoryForgetTool, MemoryListTool, MemoryReadTool, MemorySearchTool, MemoryWriteTool,
 };
 use crate::capabilities::skills::{Skill, SkillRegistry};
 use crate::capabilities::subagent::{Role as SubagentRole, SubagentParts, Subagents};
@@ -297,6 +297,7 @@ impl AppBuilder {
             .map_err(AppError::Mcp)?;
         base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
         if let Some(store) = &self.memory {
+            base.push(Arc::new(MemoryListTool(Arc::clone(store))));
             base.push(Arc::new(MemorySearchTool(Arc::clone(store))));
             base.push(Arc::new(MemoryReadTool::new(Arc::clone(store))));
             base.push(Arc::new(MemoryWriteTool::new(

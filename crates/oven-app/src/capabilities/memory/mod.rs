@@ -1,7 +1,7 @@
 mod forget;
+mod list;
 mod read;
 mod search;
-pub(crate) use search::MemorySearchTool;
 mod view;
 mod write;
 
@@ -10,7 +10,9 @@ use oven_proto::AgentError;
 use serde_json::{Value, json};
 
 pub(crate) use forget::MemoryForgetTool;
+pub(crate) use list::MemoryListTool;
 pub(crate) use read::MemoryReadTool;
+pub(crate) use search::MemorySearchTool;
 pub(crate) use view::present_memory_tool;
 pub(crate) use write::MemoryWriteTool;
 

@@ -13,7 +13,8 @@ pub(super) fn stats_paths(roots: &MemoryRoots, scope: MemoryScope, id: &MemoryId
         roots.workspace.hash(&mut hash);
         dir.push(format!("{:016x}", hash.finish()));
     }
-    let file = dir.join(format!("{id}.reads"));
+    // '+' cannot occur in a slug. Keep existing flat stats paths unchanged.
+    let file = dir.join(format!("{}.reads", id.as_str().replace('/', "+")));
     let runtime = if root.ends_with("memory") {
         root.with_file_name("memory-stats")
     } else {
@@ -67,7 +68,13 @@ impl MemoryStore {
                 }
             }
         }
-        if let Some(entry) = self.index.write().unwrap().get_mut(&(scope, id.clone())) {
+        if let Some(entry) = self
+            .index
+            .write()
+            .unwrap()
+            .notes
+            .get_mut(&(scope, id.clone()))
+        {
             entry.pinned = pinned;
         }
         Ok(())
@@ -79,7 +86,7 @@ impl MemoryStore {
         let [path, _] = stats_paths(&self.roots, scope, id);
         let reads = {
             let mut index = self.index.write().unwrap();
-            let Some(entry) = index.get_mut(&(scope, id.clone())) else {
+            let Some(entry) = index.notes.get_mut(&(scope, id.clone())) else {
                 return;
             };
             entry.reads = entry.reads.saturating_add(1);

@@ -5,7 +5,7 @@ use crate::model::{MAX_BODY, MAX_DESCRIPTION, MAX_ID, MemoryId, MemoryScope};
 pub const EMPTY_ID: &str = "memory id is empty";
 pub const LEADING_DASH: &str = "memory id must not start with '-'";
 pub const ID_TOO_LONG: &str = "memory id exceeds MAX_ID";
-pub const INVALID_ID: &str = "memory id must match [a-z0-9-]+";
+pub const INVALID_ID: &str = "memory id must contain lowercase slugs separated by /";
 pub const MISSING_FRONTMATTER: &str = "memory file is missing frontmatter";
 pub const MISSING_KIND: &str = "memory frontmatter is missing kind";
 pub const UNKNOWN_KIND: &str = "unknown memory kind";

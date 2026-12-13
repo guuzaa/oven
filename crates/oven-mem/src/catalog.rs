@@ -1,4 +1,6 @@
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::time::SystemTime;
 
 use crate::model::{MAX_CATALOG_CHARS, MemoryId, MemoryKind, MemoryScope};
@@ -29,109 +31,131 @@ pub struct IndexEntry {
     pub last_read: Option<SystemTime>,
 }
 
-/// The catalog as the model receives it: its text, and how many of the
-/// indexed memories that text holds. The ones it leaves out are over the
-/// budget and invisible to the model.
+/// Individual descriptions, topic links, and rows omitted by the shared budget.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CatalogCounts {
+    pub shown: usize,
+    pub total: usize,
+    pub topics: usize,
+    pub omitted: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     pub text: String,
     pub shown: usize,
+    pub total: usize,
+    pub topics: usize,
+    pub omitted: usize,
+}
+
+impl Catalog {
+    pub fn counts(&self) -> CatalogCounts {
+        CatalogCounts {
+            shown: self.shown,
+            total: self.total,
+            topics: self.topics,
+            omitted: self.omitted,
+        }
+    }
 }
 
 pub fn render_catalog(entries: &[IndexEntry]) -> Option<Catalog> {
-    let refs: Vec<&IndexEntry> = entries.iter().collect();
-    render_refs(&refs)
+    render_refs(entries.iter())
 }
 
-/// The catalog for entries the caller already holds by reference, so a
-/// caller that only reads the index does not have to copy it.
-pub(crate) fn render_refs(entries: &[&IndexEntry]) -> Option<Catalog> {
-    let mut ranked: Vec<_> = entries
-        .iter()
-        .copied()
-        .filter(|e| e.metadata.current())
-        .collect();
-    if ranked.is_empty() {
+const TOPICS: &str = "Topics (use memory_list with scope and path to browse):";
+const PINNED: &str = " [pinned]";
+
+/// Rank individual pins and preferences ahead of topics, then fill remaining
+/// space with root facts. A nested fact only consumes a row if it is pinned.
+pub(crate) fn render_refs<'a>(entries: impl Iterator<Item = &'a IndexEntry>) -> Option<Catalog> {
+    let mut counts = CatalogCounts::default();
+    let mut topics = BTreeMap::new();
+    let mut direct = Vec::new();
+    for e in entries.filter(|e| e.metadata.current()) {
+        counts.total += 1;
+        if let Some((topic, _)) = e.id.as_str().split_once('/') {
+            *topics.entry((e.scope, topic)).or_insert(0usize) += 1;
+            if !e.pinned && e.kind == MemoryKind::Fact {
+                continue;
+            }
+        }
+        direct.push(e);
+    }
+    if counts.total == 0 {
         return None;
     }
-
-    ranked.sort_by(|a, b| by_priority(a, b));
-    // Count each entry once. Reserve the exact footer for each possible prefix.
-    let mut cost = OPEN.len() + INTRO.len() + CLOSE.len() + 3;
-    let mut sections = [false; 2];
-    let mut shown = 0;
-    for (i, entry) in ranked.iter().enumerate() {
-        let (section, framing) = match entry.kind {
-            MemoryKind::Fact => (0, FACTS),
-            MemoryKind::Preference => (1, PREFERENCES),
+    direct.sort_by(|a, b| by_priority(a, b));
+    let priority = direct.partition_point(|e| e.pinned || e.kind == MemoryKind::Preference);
+    let note = |e: &&IndexEntry| {
+        let section = if e.kind == MemoryKind::Fact { 1 } else { 2 };
+        let pin = if e.pinned { PINNED } else { "" };
+        (
+            section,
+            format!(
+                "{ENTRY_PREFIX}{}/{} {}{pin}\n",
+                e.scope, e.id, e.description
+            ),
+        )
+    };
+    let rows = direct[..priority]
+        .iter()
+        .map(note)
+        .chain(topics.iter().map(|((scope, path), count)| {
+            let noun = if *count == 1 { "memory" } else { "memories" };
+            (
+                0,
+                format!("{ENTRY_PREFIX}{scope}/{path}/ ({count} {noun})\n"),
+            )
+        }))
+        .chain(direct[priority..].iter().map(note));
+    let headers = [TOPICS, FACTS, PREFERENCES];
+    let mut sections = [String::new(), String::new(), String::new()];
+    let mut text = format!("{OPEN}\n{INTRO}\n");
+    let mut remaining = MAX_CATALOG_CHARS - text.chars().count() - CLOSE.len() - 1;
+    counts.omitted = topics.len() + direct.len();
+    for (section, row) in rows {
+        let header = if sections[section].is_empty() {
+            headers[section].len() + 2
+        } else {
+            0
         };
-        if !sections[section] {
-            cost += framing.len() + 2;
-            sections[section] = true;
-        }
-        cost += ENTRY_PREFIX.len()
-            + entry.scope.as_str().len()
-            + entry.id.as_str().len()
-            + entry.description.chars().count()
-            + 3;
-        if cost > MAX_CATALOG_CHARS {
+        let hidden = counts.omitted - 1;
+        let footer = if hidden == 0 {
+            0
+        } else {
+            MORE_PREFIX.chars().count() + hidden.to_string().len() + MORE_SUFFIX.len() + 1
+        };
+        let cost = header + row.chars().count();
+        if cost + footer > remaining {
             break;
         }
-        let hidden = ranked.len() - i - 1;
-        if hidden == 0
-            || cost + MORE_PREFIX.chars().count() + hidden.to_string().len() + MORE_SUFFIX.len()
-                < MAX_CATALOG_CHARS
-        {
-            shown = i + 1;
+        remaining -= cost;
+        sections[section].push_str(&row);
+        counts.omitted = hidden;
+        if section == 0 {
+            counts.topics += 1;
+        } else {
+            counts.shown += 1;
         }
     }
+    for (header, section) in headers.into_iter().zip(sections) {
+        if !section.is_empty() {
+            let _ = write!(text, "\n{header}\n{section}");
+        }
+    }
+    if counts.omitted > 0 {
+        let _ = writeln!(text, "{MORE_PREFIX}{}{MORE_SUFFIX}", counts.omitted);
+    }
+    let _ = writeln!(text, "{CLOSE}");
     Some(Catalog {
-        text: compose(&ranked, shown),
-        shown,
+        text,
+        shown: counts.shown,
+        total: counts.total,
+        topics: counts.topics,
+        omitted: counts.omitted,
     })
-}
-
-fn compose(ranked: &[&IndexEntry], shown: usize) -> String {
-    let selected = &ranked[..shown];
-    let mut out = String::new();
-    out.push_str(OPEN);
-    out.push('\n');
-    out.push_str(INTRO);
-    out.push('\n');
-    push_section(&mut out, selected, MemoryKind::Fact, FACTS);
-    push_section(&mut out, selected, MemoryKind::Preference, PREFERENCES);
-    if shown < ranked.len() {
-        if shown == 0 {
-            out.push('\n');
-        }
-        let hidden = ranked.len() - shown;
-        out.push_str(MORE_PREFIX);
-        out.push_str(&hidden.to_string());
-        out.push_str(MORE_SUFFIX);
-        out.push('\n');
-    }
-    out.push_str(CLOSE);
-    out.push('\n');
-    out
-}
-
-fn push_section(out: &mut String, selected: &[&IndexEntry], kind: MemoryKind, framing: &str) {
-    let mut wrote = false;
-    for entry in selected.iter().filter(|entry| entry.kind == kind) {
-        if !wrote {
-            out.push('\n');
-            out.push_str(framing);
-            out.push('\n');
-            wrote = true;
-        }
-        out.push_str(ENTRY_PREFIX);
-        out.push_str(entry.scope.as_str());
-        out.push('/');
-        out.push_str(entry.id.as_str());
-        out.push(' ');
-        out.push_str(&entry.description);
-        out.push('\n');
-    }
 }
 
 fn by_priority(a: &IndexEntry, b: &IndexEntry) -> Ordering {
@@ -294,5 +318,66 @@ instructions say otherwise. The code cannot confirm or refute them.
             entry(MemoryScope::User, "b", MemoryKind::Fact, "short", 1),
         ];
         assert_eq!(render_catalog(&entries).unwrap().shown, 2);
+    }
+
+    #[test]
+    fn topics_collapse_descendants_and_promote_pins_and_preferences() {
+        let mut entries: Vec<_> = (0..1000)
+            .map(|i| {
+                entry(
+                    MemoryScope::Workspace,
+                    &format!("rust/ci/item-{i}"),
+                    MemoryKind::Fact,
+                    "nested",
+                    1,
+                )
+            })
+            .collect();
+        entries[0].pinned = true;
+        entries[1].metadata.status = Some("draft".into());
+        entries.push(entry(
+            MemoryScope::User,
+            "rust/style",
+            MemoryKind::Preference,
+            "small diffs",
+            2,
+        ));
+        entries.push(entry(
+            MemoryScope::Workspace,
+            "root",
+            MemoryKind::Fact,
+            "root fact",
+            2,
+        ));
+        let c = render_catalog(&entries).unwrap();
+        assert_eq!((c.shown, c.topics, c.total, c.omitted), (3, 2, 1001, 0));
+        assert!(c.text.contains("workspace/rust/ (999 memories)"));
+        assert!(c.text.contains("user/rust/ (1 memory)"));
+        assert!(c.text.contains("workspace/rust/ci/item-0 nested [pinned]"));
+        assert!(!c.text.contains("item-2"));
+        assert!(c.text.contains("user/rust/style small diffs"));
+        assert!(c.text.contains("workspace/root root fact"));
+        assert!(c.text.len() < 800);
+    }
+
+    #[test]
+    fn topic_overflow_uses_shared_budget_and_keeps_pinned_fact() {
+        let mut entries: Vec<_> = (0..500)
+            .map(|i| {
+                entry(
+                    MemoryScope::Workspace,
+                    &format!("topic-{i}/note"),
+                    MemoryKind::Fact,
+                    "hidden",
+                    1,
+                )
+            })
+            .collect();
+        entries[499].pinned = true;
+        let c = render_catalog(&entries).unwrap();
+        assert!(c.text.chars().count() <= MAX_CATALOG_CHARS);
+        assert_eq!(c.shown, 1);
+        assert_eq!(c.topics + c.omitted, 500);
+        assert!(c.omitted > 0 && c.text.contains(&format!("{} more not shown", c.omitted)));
     }
 }

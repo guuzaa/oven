@@ -61,7 +61,7 @@ impl Tool for MemoryWriteTool {
             "type": "object",
             "properties": {
                 "scope": scope_property(),
-                "id": { "type": "string", "description": "Slug to create or replace, e.g. \"proxy-requires-http2\"." },
+                "id": { "type": "string", "description": "Lowercase slug or slash-separated ID such as rust/build, without .md." },
                 "kind": { "type": "string", "enum": ["fact", "preference"] },
                 "description": { "type": "string", "description": "One line shown in the catalog." },
                 "tags":{"type":"array","items":{"type":"string","minLength":1}},

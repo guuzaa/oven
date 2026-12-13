@@ -47,11 +47,11 @@ pub(crate) fn parse_command(args: &str) -> Result<MemoryAction, AppError> {
 
 pub(crate) fn parse_ref(raw: &str) -> Result<MemoryRef, AppError> {
     match raw.split_once('/') {
-        Some((scope, id)) => Ok(MemoryRef::Scoped {
+        Some((scope @ ("user" | "workspace"), id)) => Ok(MemoryRef::Scoped {
             scope: parse_scope(scope).map_err(AppError::Runtime)?,
             id: parse_id(id).map_err(AppError::Runtime)?,
         }),
-        None => Ok(MemoryRef::Bare(parse_id(raw).map_err(AppError::Runtime)?)),
+        _ => Ok(MemoryRef::Bare(parse_id(raw).map_err(AppError::Runtime)?)),
     }
 }
 
@@ -94,6 +94,23 @@ pub(crate) async fn save_candidate(
 
 pub async fn open(root: &Path) -> Arc<MemoryStore> {
     Arc::new(MemoryStore::load(crate::dirs::memory_roots(root)).await)
+}
+
+pub async fn index_bundle(root: &Path, scope: &str) -> Result<String, AppError> {
+    let scope = parse_scope(scope).map_err(AppError::Runtime)?;
+    let count = MemoryStore::rebuild_at(crate::dirs::memory_roots(root), scope)
+        .await
+        .map_err(|e| AppError::Runtime(format!("index {scope}: {e}")))?;
+    Ok(format!("indexed {count} memories in {scope}/index.md"))
+}
+
+pub async fn index_after_edit(store: &MemoryStore, raw: &str) -> Result<(), AppError> {
+    let (scope, id) = resolve(store, &parse_ref(raw)?).map_err(AppError::Runtime)?;
+    store
+        .refresh_edited(scope, &id)
+        .await
+        .map_err(|e| AppError::Runtime(format!("edited memory, but index refresh failed: {e}")))?;
+    Ok(())
 }
 
 pub async fn list(store: &MemoryStore) -> String {
@@ -237,6 +254,7 @@ pub async fn file_path(store: &MemoryStore, raw: &str) -> Result<PathBuf, AppErr
     let (scope, id) = resolve(store, &parse_ref(raw)?).map_err(AppError::Runtime)?;
     store
         .path(scope, &id)
+        .await
         .map_err(|err| AppError::Runtime(err.to_string()))
 }
 
@@ -309,17 +327,41 @@ fn render_list(store: &MemoryStore) -> String {
 /// What the model gets to see. The catalog is truncated to its budget, so a
 /// memory can be listed here and still be invisible to the model.
 fn catalog_footer(store: &MemoryStore) -> Option<String> {
-    let (shown, total) = match store.frozen_counts() {
-        Some(counts) => counts,
-        None => (store.catalog()?.shown, store.current_count()),
+    let counts = store
+        .frozen_summary()
+        .or_else(|| store.catalog().map(|c| c.counts()))?;
+    let mut footer = if counts.topics == 0 {
+        format!(
+            "{CATALOG_LABEL}: {} of {} memories in the model's catalog",
+            counts.shown, counts.total
+        )
+    } else {
+        let summary = if counts.shown == 1 {
+            "summary"
+        } else {
+            "summaries"
+        };
+        let topic = if counts.topics == 1 {
+            "topic"
+        } else {
+            "topics"
+        };
+        let memory = if counts.total == 1 {
+            "memory"
+        } else {
+            "memories"
+        };
+        format!(
+            "{CATALOG_LABEL}: {} direct {summary}, {} {topic} via memory_list ({} current {memory})",
+            counts.shown, counts.topics, counts.total
+        )
     };
-    let mut footer = match shown == total {
-        true => format!("{CATALOG_LABEL}: {shown} of {total} memories in the model's catalog"),
-        false => format!(
-            "{CATALOG_LABEL}: {shown} of {total} memories in the model's catalog; \
-             the {MAX_CATALOG_CHARS}-char budget is full, use memory_search for the rest"
-        ),
-    };
+    if counts.omitted > 0 {
+        let _ = write!(
+            footer,
+            "; the {MAX_CATALOG_CHARS}-char budget is full, use memory_search or memory_list for the rest"
+        );
+    }
     if store.frozen_counts().is_some() && store.delta().is_some() {
         footer.push_str(" at startup, with subsequent changes sent separately");
     }
@@ -399,7 +441,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::core::memory::{DESCRIPTION_LABEL, KIND_LABEL, SOURCE_LABEL, UNKNOWN_SCOPE};
+    use crate::core::memory::{DESCRIPTION_LABEL, KIND_LABEL, SOURCE_LABEL};
 
     const PROXY_ID: &str = "proxy-requires-http2";
     const PROXY_DESCRIPTION: &str = "The internal proxy only speaks HTTP/2.";
@@ -438,6 +480,14 @@ mod tests {
             parse_command(&format!("  rm   {PREF_ID}  ")).unwrap(),
             MemoryAction::Remove(MemoryRef::Bare(id(PREF_ID)))
         );
+        assert_eq!(
+            parse_ref("rust/build").unwrap(),
+            MemoryRef::Bare(id("rust/build"))
+        );
+        assert_eq!(
+            parse_ref("workspace/rust/build").unwrap(),
+            scoped(MemoryScope::Workspace, "rust/build")
+        );
     }
 
     #[test]
@@ -446,10 +496,8 @@ mod tests {
             let err = parse_command(args).unwrap_err();
             assert_eq!(err.to_string(), USAGE, "{args}");
         }
-        let err = parse_command("show nope/proxy").unwrap_err();
-        assert_eq!(err.to_string(), format!("{UNKNOWN_SCOPE} 'nope'"));
         let err = parse_command("rm ../x").unwrap_err();
-        assert_eq!(err.to_string(), format!("{UNKNOWN_SCOPE} '..'"));
+        assert_eq!(err.to_string(), INVALID_ID);
         let err = parse_command("show workspace/../x").unwrap_err();
         assert_eq!(err.to_string(), INVALID_ID);
         let err = parse_command("rm A").unwrap_err();

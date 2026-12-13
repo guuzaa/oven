@@ -8,8 +8,8 @@
 - The package smoke test checks native window startup, worker updates, invalid projects and trace persistence. Windows CI also exercises installation, reinstallation and removal.
 
 ### Added
+- Memory bundles support topic directories alongside existing root notes. Use IDs like `rust/build` and relative Markdown links. Oven maintains directory indexes on changes. Run `oven mem index` after external edits.
 - Memory writes use OKF v0.3 metadata with tags, review dates and related Markdown links. Older notes upgrade on write. Use `oven mem deprecate OLD --by NEW` to retain a historical note and link its replacement.
-- `oven mem delete <REF>` is an alias for `oven mem rm <REF>`.
 - `oven mem stale -d` (or `--delete`) removes matching unpinned facts in both scopes. Run without the flag to preview.
 - Memory now supports search beyond the prompt budget, in-session updates, workspace fact extraction during compaction and `oven mem pin`, `unpin`, `stats` and `stale`.
 - Switch recent desktop projects from the sidebar without losing drafts. Open Settings to change the language, select a model, configure providers or edit shared request and turn limits.
@@ -20,6 +20,7 @@
 - Added an isolated [GPUI desktop smoke test](docs/desktop.md) for macOS and Windows. CLI builds remain independent of GPUI.
 
 ### Changed
+- Memory listings refresh from cached metadata. The model can browse topics with `memory_list` and still sees pinned notes, preferences and root facts directly within the prompt budget.
 - `oven mem stale` checks OKF review dates and keeps the 90-day age rule for legacy notes. Pass `--days` to filter both formats by file age. Rename legacy `index.md` or `log.md` notes to avoid reserved OKF filenames.
 - Raised the workspace minimum Rust version to 1.100.1. The desktop client now shares the root lockfile. Run it with `cargo run -p oven-desktop`.
 

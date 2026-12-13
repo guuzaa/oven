@@ -6463,7 +6463,7 @@ async fn compact_saves_workspace_fact_with_original_source_and_clean_summary() {
     std::fs::create_dir_all(&dir).unwrap();
     let session = Session::open(&dir, "s1").await.unwrap();
     let response = r#"brief
-OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"test output"},{"id":"invalid/id","description":"bad","body":"bad"}]"#;
+OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"test output"},{"id":"invalid/../id","description":"bad","body":"bad"}]"#;
     let mock = MockProvider::new(vec![text_response("one"), text_response(response)]);
     let handle = spawn_app_session(&app, Box::new(mock), session).await;
     handle.prompt("hello").await.unwrap();

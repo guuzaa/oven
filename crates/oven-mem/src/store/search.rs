@@ -10,14 +10,10 @@ impl MemoryStore {
                 .collect::<std::collections::BTreeSet<_>>()
         };
         let words = tokens(&description);
-        self.entries()
+        self.siblings(memory)
             .into_iter()
             .filter(|e| {
-                if !e.metadata.current()
-                    || e.scope != memory.scope
-                    || e.kind != memory.kind
-                    || e.id == memory.id
-                {
+                if !e.metadata.current() || e.kind != memory.kind || e.id == memory.id {
                     return false;
                 }
                 let other = e.description.to_lowercase();

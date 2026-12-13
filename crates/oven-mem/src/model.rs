@@ -16,22 +16,53 @@ pub struct MemoryId(String);
 
 impl MemoryId {
     pub fn new(raw: &str) -> Result<Self, MemoryError> {
-        if matches!(raw, "index" | "log") {
-            return Err(MemoryError::ReservedId);
-        }
         if raw.is_empty() {
             return Err(MemoryError::EmptyId);
         }
-        if !raw.chars().all(is_id_char) {
-            return Err(MemoryError::InvalidId);
-        }
-        if raw.starts_with(ID_DASH) {
-            return Err(MemoryError::LeadingDash);
-        }
-        if raw.chars().count() > MAX_ID {
+        if raw.len() > MAX_ID {
             return Err(MemoryError::IdTooLong);
         }
+        for segment in raw.split('/') {
+            Self::validate_segment(segment)?;
+        }
+        if matches!(raw.rsplit('/').next(), Some("index" | "log")) {
+            return Err(MemoryError::ReservedId);
+        }
         Ok(Self(raw.to_owned()))
+    }
+
+    pub(crate) fn validate_segment(segment: &str) -> Result<(), MemoryError> {
+        if segment.is_empty() || !segment.chars().all(is_id_char) {
+            return Err(MemoryError::InvalidId);
+        }
+        if segment.starts_with(ID_DASH) {
+            return Err(MemoryError::LeadingDash);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn directory(&self) -> &str {
+        self.0.rsplit_once('/').map_or("", |(parent, _)| parent)
+    }
+
+    pub(crate) fn relative_link(&self, link: &str) -> Option<Self> {
+        let path = link.split('#').next()?.strip_suffix(".md")?;
+        let mut parts: Vec<_> = if path.starts_with('/') || self.directory().is_empty() {
+            Vec::new()
+        } else {
+            self.directory().split('/').collect()
+        };
+        for part in path.strip_prefix('/').unwrap_or(path).split('/') {
+            match part {
+                "" => return None,
+                "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                _ => parts.push(part),
+            }
+        }
+        Self::new(&parts.join("/")).ok()
     }
 
     pub fn as_str(&self) -> &str {
@@ -114,7 +145,12 @@ mod tests {
     fn rejects_invalid_ids() {
         assert_eq!(MemoryId::new("../x"), Err(MemoryError::InvalidId));
         assert_eq!(MemoryId::new("../x").unwrap_err().to_string(), INVALID_ID);
-        assert_eq!(MemoryId::new("a/b"), Err(MemoryError::InvalidId));
+        assert!(MemoryId::new("a/b").is_ok());
+        for bad in [
+            "/a", "a/", "a//b", "a/../b", "a/./b", "a/-b", "a/log", "a/index", "a\\b", "a/b.md",
+        ] {
+            assert!(MemoryId::new(bad).is_err(), "{bad}");
+        }
         assert_eq!(MemoryId::new("A"), Err(MemoryError::InvalidId));
         assert_eq!(MemoryId::new(""), Err(MemoryError::EmptyId));
         assert_eq!(MemoryId::new("").unwrap_err().to_string(), EMPTY_ID);

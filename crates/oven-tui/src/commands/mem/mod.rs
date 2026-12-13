@@ -19,6 +19,8 @@ pub(crate) struct Args {
 
 #[derive(Debug, Subcommand)]
 enum MemCommand {
+    /// Rebuild the OKF index.md after manual edits
+    Index(ScopeArg),
     /// List saved memories, newest first
     Ls,
     /// Prioritize a memory in future catalogs
@@ -46,16 +48,21 @@ enum MemCommand {
     /// Show one memory
     Show(RefArg),
     /// Remove one memory
-    #[command(visible_alias = "delete")]
     Rm(RefArg),
     /// Open one memory in $VISUAL or $EDITOR
     Edit(RefArg),
 }
 
+#[derive(Debug, ClapArgs)]
+struct ScopeArg {
+    #[arg(long,default_value="workspace",value_parser=["workspace","user"])]
+    scope: String,
+}
+
 /// The memory a subcommand acts on.
 #[derive(Debug, ClapArgs)]
 pub(crate) struct RefArg {
-    /// `workspace/<id>`, `user/<id>`, or a bare id when it is unique
+    /// `workspace/<id>`, `user/<id>`, or a unique ID such as rust/build
     #[arg(value_name = "REF")]
     pub(crate) memory_ref: String,
 }
@@ -65,18 +72,26 @@ pub(crate) async fn run(args: &Args, root: &Path) -> ExitCode {
 }
 
 async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
-    let store = memory::open(root).await;
+    // Leave the normal load unpolled for index, which scans just one scope.
+    let store = memory::open(root);
     match &args.command {
-        MemCommand::Pin(r) => memory::pin(&store, &r.memory_ref, true).await,
-        MemCommand::Unpin(r) => memory::pin(&store, &r.memory_ref, false).await,
-        MemCommand::Stats => Ok(memory::stats(&store)),
+        MemCommand::Index(args) => memory::index_bundle(root, &args.scope).await,
+        MemCommand::Pin(r) => memory::pin(store.await.as_ref(), &r.memory_ref, true).await,
+        MemCommand::Unpin(r) => memory::pin(store.await.as_ref(), &r.memory_ref, false).await,
+        MemCommand::Stats => Ok(memory::stats(store.await.as_ref())),
         MemCommand::Deprecate { memory_ref, by } => {
-            memory::deprecate(&store, memory_ref, by.as_deref()).await
+            memory::deprecate(store.await.as_ref(), memory_ref, by.as_deref()).await
         }
-        MemCommand::Stale { days, delete } => memory::stale(&store, *days, *delete).await,
-        MemCommand::Ls => Ok(memory::list(&store).await),
-        MemCommand::Show(reference) => memory::show(&store, &reference.memory_ref).await,
-        MemCommand::Rm(reference) => memory::remove(&store, &reference.memory_ref).await,
-        MemCommand::Edit(reference) => edit::run(&store, reference).await,
+        MemCommand::Stale { days, delete } => {
+            memory::stale(store.await.as_ref(), *days, *delete).await
+        }
+        MemCommand::Ls => Ok(memory::list(store.await.as_ref()).await),
+        MemCommand::Show(reference) => {
+            memory::show(store.await.as_ref(), &reference.memory_ref).await
+        }
+        MemCommand::Rm(reference) => {
+            memory::remove(store.await.as_ref(), &reference.memory_ref).await
+        }
+        MemCommand::Edit(reference) => edit::run(store.await.as_ref(), reference).await,
     }
 }

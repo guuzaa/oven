@@ -277,6 +277,7 @@ async fn unloaded_matches_prompt_without_memory() {
     assert_eq!(disabled.driver, main_prompt(&common));
     assert!(!disabled.driver.contains(MEMORY_PROMPT));
     assert!(!disabled.driver.contains(MEMORY_TAG));
+    assert!(!has_tool(&disabled.driver_tools, "memory_list"));
     assert_eq!(
         disabled.explore,
         super::role_system(&common, super::EXPLORE_ROLE, super::EXPLORE_GUIDANCE)
@@ -298,6 +299,8 @@ async fn memory_read_is_in_the_explore_tool_set() {
     let tmp = tempdir::TempDir::new("memory-read-explore").unwrap();
     let captured = capture(tmp.path(), AppConfig::default()).await;
     assert!(has_tool(&captured.explore_tools, "memory_search"));
+    assert!(has_tool(&captured.explore_tools, "memory_list"));
+    assert!(has_tool(&captured.driver_tools, "memory_list"));
     assert!(
         captured
             .explore_tools

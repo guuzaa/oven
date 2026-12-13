@@ -78,19 +78,12 @@ impl Memory {
         use pulldown_cmark::{Event, Parser, Tag};
         let mut ids = Vec::new();
         for event in Parser::new(&self.body) {
-            if let Event::Start(Tag::Link { dest_url, .. }) = event {
-                let path = dest_url.split('#').next().unwrap_or_default();
-                let path = path
-                    .strip_prefix("./")
-                    .or_else(|| path.strip_prefix('/'))
-                    .unwrap_or(path);
-                if let Some(stem) = path.strip_suffix(".md")
-                    && let Ok(id) = MemoryId::new(stem)
-                    && id != self.id
-                    && !ids.contains(&id)
-                {
-                    ids.push(id);
-                }
+            if let Event::Start(Tag::Link { dest_url, .. }) = event
+                && let Some(id) = self.id.relative_link(&dest_url)
+                && id != self.id
+                && !ids.contains(&id)
+            {
+                ids.push(id);
             }
         }
         ids

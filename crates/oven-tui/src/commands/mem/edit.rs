@@ -26,7 +26,11 @@ pub(crate) async fn run(store: &MemoryStore, reference: &RefArg) -> Result<Strin
     if !status.success() {
         return Err(AppError::Runtime(format!("{EDITOR_FAILED}: {status}")));
     }
-    Ok(report(&path, &before, &read(&path)))
+    let after = read(&path);
+    if before != after {
+        memory::index_after_edit(store, &reference.memory_ref).await?;
+    }
+    Ok(report(&path, &before, &after))
 }
 
 /// The file the editor changed, named on the first line, with the lines that
