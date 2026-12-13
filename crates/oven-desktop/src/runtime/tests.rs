@@ -127,7 +127,11 @@ fn serve(listener: TcpListener) {
         write!(
             stream,
             "data: {}\n\ndata: [DONE]\n\n",
-            chunk(json!({}), Some(reason))
+            {
+                let mut last = chunk(json!({}), Some(reason));
+                last["usage"] = json!({"prompt_tokens": 80, "completion_tokens": 20, "total_tokens": 100, "prompt_tokens_details": {"cached_tokens": 50}});
+                last
+            }
         )
         .unwrap();
     }
@@ -254,6 +258,10 @@ async fn run() {
         }
     }
     assert!(streamed && answered && thinking);
+    let metrics = conn.frames.borrow().response.unwrap();
+    assert_eq!(metrics.usage.cache_read_tokens, 50);
+    assert_eq!(metrics.usage.output_tokens, 20);
+    assert!(metrics.provider_ms > 0);
     let before = conn.frames.borrow().history.clone();
     assert!(before.rows.windows(2).any(
         |pair| matches!(&pair[0].kind, RowKind::Question(options) if options.len()==1)
@@ -314,6 +322,17 @@ async fn run() {
         .await
         .unwrap();
     assert_eq!(recent().await, vec![root.canonicalize().unwrap(), other]);
+    let runs = crate::model::timeline::load(&root, &id).await.unwrap();
+    assert!(
+        runs.iter()
+            .any(|run| run.stats.steps > 0 && !run.spans.is_empty())
+    );
+    assert!(
+        crate::model::timeline::load(&root, "unrelated-session")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let traces = std::fs::read_dir(trace::trace_dir(&root))
         .unwrap()
         .flatten()

@@ -6,6 +6,7 @@ use std::{sync::Arc, time::Instant};
 pub struct Projection {
     frame: Frame,
     turn: live::Turn,
+    step_usage: Option<oven_llm::Usage>,
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
@@ -20,6 +21,7 @@ impl Projection {
             levels: initial.levels,
             pending,
             step: None,
+            response: None,
             live: Default::default(),
             commands_processed: 0,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
@@ -29,6 +31,7 @@ impl Projection {
         Self {
             frame,
             turn: Default::default(),
+            step_usage: None,
             history,
             interrupted: vec![],
             submitted: None,
@@ -50,6 +53,21 @@ impl Projection {
                 AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.step = Some(*index);
+                    self.step_usage = None;
+                }
+                AgentEvent::Usage { usage } => {
+                    self.step_usage = Some(*usage);
+                    self.frame.response = Some(super::ResponseMetrics {
+                        usage: *usage,
+                        provider_ms: 0,
+                    });
+                }
+                AgentEvent::Turn(TurnEvent::StepFinished { provider_ms, .. }) => {
+                    self.frame.response =
+                        self.step_usage.take().map(|usage| super::ResponseMetrics {
+                            usage,
+                            provider_ms: *provider_ms,
+                        });
                 }
                 AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
@@ -65,6 +83,8 @@ impl Projection {
         self.frame.live = Default::default();
         self.turn = Default::default();
         self.frame.step = None;
+        self.step_usage = None;
+        self.frame.response = None;
     }
 
     pub fn applied(&mut self, result: Result<CommandResult, String>) {
@@ -96,6 +116,16 @@ impl Projection {
             });
         }
         if current.levels.phase.is_idle() {
+            self.step_usage = None;
+            if frame
+                .response
+                .is_some_and(|r| r.usage != current.levels.last_turn_usage)
+                || (frame.levels.session.id.is_some()
+                    && frame.levels.session.id != current.levels.session.id)
+                || frame.levels.model != current.levels.model
+            {
+                frame.response = None;
+            }
             // Importing attachments can outlast a frame. Keep the pending
             // row until a turn starts or the persisted projection catches up.
             if self.submitted.as_ref().is_some_and(|r| r.images.is_empty()) || frame.error.is_some()

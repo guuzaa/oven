@@ -3,6 +3,7 @@ mod markdown;
 mod preferences;
 mod settings;
 mod sidebar;
+pub(in crate::desktop) mod trace;
 pub(in crate::desktop) mod transcript;
 
 use super::*;
@@ -106,6 +107,11 @@ impl Desktop {
                             .text_ellipsis_start()
                             .line_height(px(17.)),
                     ),
+            )
+            .child(
+                self.trace_button("trace", "Trace", cx)
+                    .flex_row_reverse()
+                    .child(Icon::Trace.draw(16.)),
             )
             .child(
                 self.panel_button("files", self.t(Key::Changes), Panel::Files, cx)
@@ -214,7 +220,7 @@ impl Desktop {
         let input = match c.panel {
             Panel::Setup => Some(&c.setup.provider),
             Panel::Models => Some(&c.model),
-            Panel::Files => None,
+            Panel::Files | Panel::Trace => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
             Panel::Chat => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
@@ -285,6 +291,7 @@ impl Render for Desktop {
             let content = match chat.panel {
                 Panel::Setup => self.setup(w, chat, cx),
                 Panel::Models => self.models(w, chat, cx),
+                Panel::Trace => self.trace_panel(chat, cx),
                 Panel::Files => column()
                     .flex_1()
                     .child(heading(self.t(Key::Changes)).px_6().py_3())

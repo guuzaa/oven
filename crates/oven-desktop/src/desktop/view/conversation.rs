@@ -538,12 +538,11 @@ impl Desktop {
                     .px_1()
                     .flex_wrap()
                     .justify_between()
-                    .child(
-                        t.muted(
-                            self.lang
-                                .token_usage(levels.context_tokens, levels.context_window),
-                        ),
-                    )
+                    .child(t.muted(self.lang.token_usage(
+                        c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
+                        levels.context_window,
+                        c.frame.response.map_or(0, |r| r.provider_ms),
+                    )))
                     .child(
                         t.muted(self.t(Key::Keys))
                             .when(!phase.is_idle(), |b| b.invisible()),

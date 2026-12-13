@@ -15,6 +15,7 @@ pub(super) enum Panel {
     Setup,
     Models,
     Files,
+    Trace,
 }
 
 #[derive(Default)]
@@ -108,6 +109,7 @@ pub(super) struct Chat {
     pub(super) list: ListState,
     pub(super) activity: Activity,
     pub(super) files: FileList,
+    pub(super) trace: super::view::trace::TracePanel,
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     pub(super) panel: Panel,
@@ -146,6 +148,7 @@ impl Chat {
             root,
             tx,
             done,
+            trace: Default::default(),
             files: FileList::new(&frame.history.files),
             frame,
             list,
@@ -302,6 +305,9 @@ impl Chat {
         }
         self.activity
             .update_list(&frame, &self.list, &self.frame, new_question);
+        if self.frame.levels.session.id != frame.levels.session.id {
+            self.trace = Default::default();
+        }
         self.frame = frame;
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
@@ -364,7 +370,7 @@ impl Chat {
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
-            Panel::Files => {}
+            Panel::Files | Panel::Trace => {}
         }
     }
 

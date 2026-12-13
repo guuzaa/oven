@@ -3,6 +3,7 @@ mod history;
 mod live;
 mod projection;
 mod prompt;
+pub mod timeline;
 use crate::i18n::Caption;
 pub use history::{FileChange, History, Row, RowKind};
 use oven_app::AppLevels;
@@ -17,11 +18,19 @@ pub struct Frame {
     pub pending: Option<Prompt>,
     pub live: Vec<Arc<Row>>,
     pub step: Option<usize>,
+    // Latest provider response in this window. Timings are not persisted in chat history.
+    pub response: Option<ResponseMetrics>,
     // A new allocation identifies a new occurrence, even for identical messages.
     pub error: Option<Arc<Caption>>,
     pub commands_processed: u64,
     pub notice: Option<(String, Instant)>,
 }
+#[derive(Clone, Copy)]
+pub struct ResponseMetrics {
+    pub usage: oven_llm::Usage,
+    pub provider_ms: u64,
+}
+
 pub fn chat_title(text: &str) -> String {
     text.chars().take(48).collect()
 }

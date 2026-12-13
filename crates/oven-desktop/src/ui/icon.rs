@@ -13,6 +13,7 @@ pub enum Icon {
     Language,
     Sidebar,
     Files,
+    Trace,
     Settings,
     Agent,
     Plan,
@@ -48,6 +49,7 @@ impl Icon {
                 "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
             }
             Self::Sidebar => "M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM10 4v16",
+            Self::Trace => "M3 4h13v3H3ZM7 11h8v3H7ZM12 18h9v3h-9Z",
             Self::Files => "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h6M8 16h4",
             Self::Settings => {
                 "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"

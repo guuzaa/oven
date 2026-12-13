@@ -14,6 +14,7 @@ pub(crate) enum WindowCheck {
     Streaming,
     Folded,
     Expanded,
+    Timeline,
 }
 
 impl WindowCheck {
@@ -98,13 +99,35 @@ impl WindowCheck {
             }
             Self::Expanded => {
                 chat.list.bounds_for_item(4)?;
-                return Some(
-                    chat.list.item_count() == 5
-                        && matches!(
-                            chat.activity.item(&chat.frame, 1),
-                            Item::Summary { open: true, .. }
-                        ),
-                );
+                if chat.list.item_count() != 5
+                    || !matches!(
+                        chat.activity.item(&chat.frame, 1),
+                        Item::Summary { open: true, .. }
+                    )
+                {
+                    return Some(false);
+                }
+                use crate::model::timeline::{Kind, Run, Span};
+                chat.trace = super::view::trace::TracePanel::from_runs(vec![Run {
+                    id: "window-check".into(),
+                    stats: oven_app::trace::TraceStats {
+                        elapsed_ms: 250,
+                        steps: 1,
+                        ..Default::default()
+                    },
+                    damaged: 0,
+                    spans: Arc::new(vec![Span {
+                        kind: Kind::Step(1),
+                        start_ms: 10,
+                        duration_ms: 240,
+                        status: None,
+                    }]),
+                }]);
+                chat.switch_panel(Panel::Trace);
+                Self::Timeline
+            }
+            Self::Timeline => {
+                return Some(chat.panel == Panel::Trace);
             }
         };
         cx.notify();

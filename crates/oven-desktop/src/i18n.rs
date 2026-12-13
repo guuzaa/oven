@@ -87,6 +87,19 @@ catalog! {
     Back:"返回对话","Back to chat";
     Dismiss:"关闭","Dismiss";
     Restore:"恢复输入","Restore draft";
+    TraceEvent:"事件","Event";
+    TraceStart:"起点","Start";
+    TraceDuration:"耗时","Duration";
+    TraceTitle:"执行时间线","Execution timeline";
+    TraceEmpty:"当前对话暂无记录。请在本轮结束后重新加载。","No traces for this chat. Reload after the turn ends.";
+    TraceLoading:"正在读取执行记录…","Loading traces…";
+    TracePartial:"部分记录不完整","Some records are incomplete";
+    TraceOlder:"上一次","Older";
+    TraceNewer:"下一次","Newer";
+    TraceTurn:"对话轮次","Turn";
+    TraceModel:"模型请求","Model";
+    TraceRejected:"已拒绝","Rejected";
+    TracePending:"本次运行暂无已结束的步骤","No finished steps in this run yet";
     Changes:"文件变更","Changes";
     NoChanges:"暂无文件变更","No changes yet";
     ChangesHint:"成功的文件写入和编辑会按路径汇总。","File writes and edits will appear here, grouped by path.";
@@ -162,21 +175,42 @@ impl Locale {
             Self::En => Self::Zh,
         }
     }
-    pub fn token_usage(self, used: u32, window: Option<u32>) -> String {
-        let label = match self {
-            Self::Zh => "上下文",
-            Self::En => "Context",
-        };
-        let Some(limit) = window.filter(|&n| n > 0) else {
-            return format!("{label} {used} tokens");
-        };
-        let percent = u64::from(used) * 100 / u64::from(limit);
-        let share = if used > 0 && percent == 0 {
-            "<1%".into()
+    pub fn token_usage(
+        self,
+        usage: oven_llm::Usage,
+        window: Option<u32>,
+        provider_ms: u64,
+    ) -> String {
+        fn percent(part: u32, total: u32) -> String {
+            if total == 0 {
+                return "—".into();
+            }
+            let tenths = u64::from(part) * 1000 / u64::from(total);
+            if part > 0 && tenths == 0 {
+                "<0.1%".into()
+            } else if tenths.is_multiple_of(10) {
+                format!("{}%", tenths / 10)
+            } else {
+                format!("{}.{}%", tenths / 10, tenths % 10)
+            }
+        }
+        let context = percent(
+            usage.input_tokens.saturating_add(usage.output_tokens),
+            window.unwrap_or_default(),
+        );
+        let cache = percent(usage.cache_read_tokens, usage.input_tokens);
+        let speed = if provider_ms == 0 || usage.output_tokens == 0 {
+            "—".into()
         } else {
-            format!("{percent}%")
+            format!(
+                "{:.1}",
+                f64::from(usage.output_tokens) * 1000. / provider_ms as f64
+            )
         };
-        format!("{label} {used} / {limit} tokens · {share}")
+        match self {
+            Self::Zh => format!("上下文 {context}  ·  缓存命中 {cache}  ·  {speed} tokens/s"),
+            Self::En => format!("Context {context}  ·  Cache hit {cache}  ·  {speed} tokens/s"),
+        }
     }
 
     pub fn age(self, seconds: u64) -> String {
@@ -278,20 +312,29 @@ impl Caption {
 mod tests {
     use super::*;
     #[test]
-    fn token_usage_handles_unknown_windows_and_small_shares() {
-        assert_eq!(Locale::Zh.token_usage(0, None), "上下文 0 tokens");
-        assert_eq!(Locale::En.token_usage(32, Some(0)), "Context 32 tokens");
+    fn token_usage_uses_response_time_and_does_not_double_count_cache() {
+        let usage = oven_llm::Usage {
+            input_tokens: 80,
+            output_tokens: 20,
+            cache_read_tokens: 50,
+            reasoning_tokens: 8,
+        };
         assert_eq!(
-            Locale::Zh.token_usage(32, Some(128000)),
-            "上下文 32 / 128000 tokens · <1%"
+            Locale::Zh.token_usage(usage, Some(400), 500),
+            "上下文 25%  ·  缓存命中 62.5%  ·  40.0 tokens/s"
         );
         assert_eq!(
-            Locale::En.token_usage(32000, Some(128000)),
-            "Context 32000 / 128000 tokens · 25%"
+            Locale::En.token_usage(usage, None, 0),
+            "Context —  ·  Cache hit 62.5%  ·  — tokens/s"
+        );
+        assert!(
+            Locale::En
+                .token_usage(usage, Some(200000), 500)
+                .contains("<0.1%")
         );
         assert_eq!(
-            Locale::Zh.token_usage(0, Some(8192)),
-            "上下文 0 / 8192 tokens · 0%"
+            Locale::Zh.token_usage(Default::default(), Some(8192), 0),
+            "上下文 0%  ·  缓存命中 —  ·  — tokens/s"
         );
     }
 

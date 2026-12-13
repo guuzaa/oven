@@ -21,9 +21,18 @@ provider requests. If setup fails, correct the form and choose **Retry**.
 Use the model button below the draft to pick or type a
 model ID.
 
-Below the input, **Context** shows the input and output tokens from the
-latest model response. When the model’s context window is known, the
-counter also shows its capacity and the percentage used.
+Below the input, **Context** shows the share of the model window used by
+the latest response (input plus output). **Cache hit** is the share of input
+tokens read from cache. Output tokens per second use the full model request
+time, including retries and excluding tool execution. The rate updates when
+a step finishes. Missing timing or window information appears as a dash.
+
+Choose **Trace** in the top right of a chat to see its recorded runs.
+The timeline shows turns, model requests and tool calls on a shared time
+axis, including overlapping work. Use **Older** and **Newer** to switch runs,
+**Reload** after a turn finishes, and Esc to return to the conversation.
+The view reads retained traces for this session and omits message text and
+tool output.
 
 ## Desktop controls
 
