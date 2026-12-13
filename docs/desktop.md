@@ -236,7 +236,10 @@ On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
 `Oven-macOS.zip`. Open the bundle from Finder. Local builds use an ad hoc
 signature. For distribution, set `OVEN_SIGN_IDENTITY` to the Developer ID
-identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain profile.
+Application identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain
+profile. Run `crates/oven-desktop/package/macos.sh --distribution` to require
+both. It builds a fresh bundle, signs, notarizes, staples and checks Gatekeeper
+before replacing the local preview archive.
 
 On Windows build with MSVC and the Windows SDK shader compiler on PATH.
 Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
