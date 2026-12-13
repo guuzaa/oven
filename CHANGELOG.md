@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Desktop
+- Search and edit project memory in Settings, inspect sources and mark outdated notes as deprecated. The editor checks for changes on disk before saving.
 - Undo and redo text edits with the original selection. Confirming an IME candidate creates one edit. Cancelling it preserves redo.
 - Double-click a word or triple-click a line to select it. On macOS, use Command with Backspace or Forward Delete to delete to a line boundary.
 - Focus and scroll to invalid provider fields. Retry setup without losing the first message draft.

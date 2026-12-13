@@ -294,8 +294,10 @@ impl Desktop {
                         .map(|item| item.modified),
                 };
                 let frame = conn.frames.borrow().clone();
-                s.chats
-                    .insert(i, Chat::new(root, modified, frame, conn.send, done, cx));
+                s.chats.insert(
+                    i,
+                    Chat::new(root, modified, frame, conn.send, conn.memory, done, cx),
+                );
                 cx.observe(&s.chats[&i].composer.draft, move |s, _, cx| {
                     s.refresh_mentions(i, cx)
                 })

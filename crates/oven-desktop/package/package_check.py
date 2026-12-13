@@ -88,6 +88,9 @@ def check_package(release, root, windows_install, binary_only=False):
     settings.mkdir(parents=True)
     language = settings / "desktop-language"
     language.write_text("zh-CN", encoding="utf-8")
+    note = project / ".oven" / "memory" / "upgrade.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("---\nkind: fact\ndescription: 项目约定\nsource: fixture\n---\n\n保留项目知识\n", encoding="utf-8")
     session, original = seed_session(settings, project)
     if binary_only:
         suffix = ".exe" if sys.platform == "win32" else ""

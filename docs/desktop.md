@@ -57,6 +57,19 @@ unknown**. Token counts then reflect only recorded responses.
 See the [desktop evaluation cases](../evals/desktop/README.md) for the
 repeatable tasks and batch cost report.
 
+## Project memory
+
+Open **Settings → Project memory** to search the active project's notes
+by ID, summary, content or source. Select a note to inspect its location
+and source, edit the summary and text, then choose **Save** or press ⌘S
+on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second
+click and keeps the file. **Cancel** discards the edit. Leaving the panel
+retains the editor in that chat until you return or close the window.
+
+**Reload** scans `.oven/memory` again. Saving checks the note against
+the version that opened in the editor. If it has changed, copy your edits,
+cancel and reload. The editor only lists workspace notes.
+
 ## Desktop controls
 
 Oven follows the system appearance. It starts in Simplified Chinese for

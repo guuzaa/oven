@@ -20,6 +20,9 @@ impl Desktop {
             && [
                 &c.composer.draft,
                 &c.prompt.answer,
+                &c.notes.search,
+                &c.notes.description,
+                &c.notes.body,
                 &c.setup.provider,
                 &c.setup.key,
                 &c.setup.endpoint,
@@ -101,6 +104,23 @@ impl Desktop {
         }
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
+        if c.panel == Panel::Memory && c.notes.selected.is_some() {
+            if cmd && k.key == "s" {
+                self.save_note(false, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if k.key == "tab" {
+                cycle_focus(
+                    &[&c.notes.description, &c.notes.body],
+                    k.modifiers.shift,
+                    w,
+                    cx,
+                );
+                cx.stop_propagation();
+                return;
+            }
+        }
         if cmd {
             match k.key.as_str() {
                 "n" => {

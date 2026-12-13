@@ -1,5 +1,6 @@
 mod conversation;
 mod markdown;
+pub(in crate::desktop) mod memory;
 pub(in crate::desktop) mod patch;
 mod preferences;
 mod progress;
@@ -262,6 +263,7 @@ impl Desktop {
                     c.setup.fields().first().copied()
                 }
             }
+            Panel::Memory => Some(c.notes.focus()),
             Panel::Models => Some(&c.model),
             Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
@@ -336,6 +338,7 @@ impl Render for Desktop {
                 Panel::Providers => self.providers(chat, cx),
                 Panel::Setup => self.setup(w, chat, cx),
                 Panel::Models => self.models(w, chat, cx),
+                Panel::Memory => self.notes_panel(w, chat, cx),
                 Panel::Trace => self.trace_panel(chat, cx),
                 Panel::Patch => self.patch_panel(chat, cx),
                 Panel::Files => column()

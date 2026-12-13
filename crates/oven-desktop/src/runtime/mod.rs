@@ -25,6 +25,7 @@ impl std::fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 pub struct Connection {
+    pub memory: std::sync::Arc<oven_mem::MemoryStore>,
     pub send: mpsc::UnboundedSender<Command>,
     pub frames: watch::Receiver<Frame>,
 }
@@ -40,10 +41,11 @@ pub async fn connect(
         let mut builder = AppBuilder::new(root);
         builder.load_config().await?;
         builder.load_memory().await;
-        Ok(builder.open_session(id.as_deref()).await?)
+        let memory = builder.memory_store().expect("memory loaded");
+        Ok((builder.open_session(id.as_deref()).await?, memory))
     }
     .await;
-    let app = match result {
+    let (app, memory) = match result {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -62,7 +64,11 @@ pub async fn connect(
     let mut projection = Projection::new(initial, prompt, app.startup_notice());
     let (send, mut commands) = mpsc::unbounded_channel();
     let (tx, frames) = watch::channel(projection.snapshot());
-    let _ = ready.send(Ok(Connection { send, frames }));
+    let _ = ready.send(Ok(Connection {
+        send,
+        frames,
+        memory,
+    }));
     loop {
         tokio::select! {
             _=quit.changed()=>break,

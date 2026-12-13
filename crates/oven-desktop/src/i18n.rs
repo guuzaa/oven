@@ -28,6 +28,18 @@ catalog! {
     ImageMissing:"图片不可用","Image unavailable";
     Importing:"正在读取图片…","Loading image…";
     Preferences:"设置","Settings";
+    Memory:"项目记忆","Project memory";
+    NoteSearch:"搜索标题、正文或来源","Search summaries, text or sources";
+    NoteSummary:"摘要","Summary";
+    NoteBody:"正文","Note text";
+    NoteSave:"保存","Save";
+    NoteEmpty:"没有匹配的项目记忆","No matching project notes";
+    NoteBusy:"正在处理项目记忆…","Updating project notes…";
+    NoteSource:"来源","Source";
+    NoteOld:"已过期","Deprecated";
+    NoteExpire:"标记过期","Mark deprecated";
+    NoteConfirm:"确认保存并标记过期","Save and deprecate";
+    NoteChanged:"原文已更新。请复制要保留的内容，取消编辑后重新加载。","This note changed. Copy your edits, cancel and reload.";
     Environment:"运行环境","Environment";
     MissingTool:"未在 PATH 中找到","Missing from PATH";
     ToolHint:"仅检查可执行文件路径。安装工具或修改 PATH 后请重启 Oven。","Checks executable paths only. Restart Oven after changing PATH or installing tools.";

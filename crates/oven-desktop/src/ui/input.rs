@@ -287,7 +287,7 @@ impl Field {
                 self.select(line_range(&self.text, self.cursor).end, shift, w, cx)
             }
             (false, "up" | "down")
-                if self.hint == Key::Draft
+                if matches!(self.hint, Key::Draft | Key::NoteBody)
                     || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
             {
                 if let Some(layout) = &self.layout
@@ -321,7 +321,11 @@ impl Field {
             (false, "backspace" | "delete") => {
                 self.delete_to(if k.key == "backspace" { prev() } else { next() }, w, cx)
             }
-            (false, "enter") if shift && matches!(self.hint, Key::Draft | Key::AnswerHint) => {
+            (false, "enter")
+                if self.hint == Key::NoteBody
+                    || shift
+                        && matches!(self.hint, Key::Draft | Key::AnswerHint | Key::NoteBody) =>
+            {
                 self.replace_text_in_range(None, "\n", w, cx)
             }
             _ => return,

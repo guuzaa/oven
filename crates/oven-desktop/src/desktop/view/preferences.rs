@@ -102,7 +102,17 @@ impl Desktop {
                     }
                 }
             }
-            model = model.child(buttons);
+            model = model.child(buttons).child(
+                t.button("memory", self.t(Key::Memory), false)
+                    .justify_start()
+                    .bg(rgb(t.faint))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active == Some(i) {
+                            s.close_settings(cx);
+                            s.open_notes(cx);
+                        }
+                    })),
+            );
         } else {
             model = model.child(t.muted(self.t(Key::ModelHint))).child(
                 t.nav("settings-open", Icon::Folder, self.t(Key::Open))

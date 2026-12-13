@@ -218,6 +218,11 @@ impl AppBuilder {
         self.config = config;
     }
 
+    /// Share this session's store with a frontend that edits notes.
+    pub fn memory_store(&self) -> Option<Arc<MemoryStore>> {
+        self.memory.clone()
+    }
+
     /// Load durable memory from the workspace and user roots. Without it the
     /// builder mounts no memory tools and adds nothing to the system prompt.
     pub async fn load_memory(&mut self) {

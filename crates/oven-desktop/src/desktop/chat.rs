@@ -19,6 +19,7 @@ pub(super) enum Panel {
     Files,
     Patch,
     Trace,
+    Memory,
 }
 
 #[derive(Default)]
@@ -64,6 +65,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Chat {
+    pub(super) notes: super::view::memory::Notes,
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
     pub(super) composer: Composer,
@@ -92,6 +94,7 @@ impl Chat {
         modified: Option<std::time::SystemTime>,
         frame: Frame,
         tx: mpsc::UnboundedSender<Command>,
+        memory: Arc<oven_mem::MemoryStore>,
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
@@ -128,6 +131,7 @@ impl Chat {
             commands_sent: 0,
             reading: Reading::default(),
             changes: Reading::default(),
+            notes: super::view::memory::Notes::new(memory, cx),
             setup: ProviderForm::new(cx),
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
@@ -193,7 +197,9 @@ impl Chat {
             .filter(|p| Some(p.id) != self.feedback.replying)
     }
     pub(super) fn can_evict(&self, cx: &App) -> bool {
-        self.composer.images.is_empty()
+        !self.notes.busy
+            && self.notes.selected.is_none()
+            && self.composer.images.is_empty()
             && !self.composer.importing
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
@@ -372,7 +378,7 @@ impl Chat {
             Panel::Chat if self.feedback.replying.is_some() => {}
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
-            Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
+            Panel::Memory | Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
         }
     }
 

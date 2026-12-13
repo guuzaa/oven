@@ -32,6 +32,8 @@ pub(crate) enum WindowCheck {
     Models,
     Settings,
     Restored,
+    Notes,
+    NoteEditor,
 }
 
 impl WindowCheck {
@@ -450,13 +452,37 @@ impl WindowCheck {
             }
             Self::Restored => {
                 let rows = &chat.frame.history.rows;
+                if !(chat.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
+                    && rows.len() == 2
+                    && rows[0].kind == RowKind::User
+                    && rows[0].body == "升级前的问题"
+                    && rows[1].kind == RowKind::Assistant
+                    && rows[1].body == "保留的回答")
+                {
+                    return Some(false);
+                }
+                desktop.open_notes(cx);
+                Self::Notes
+            }
+            Self::Notes => {
+                if chat.notes.busy {
+                    return None;
+                }
+                if chat.notes.rows.len() != 1
+                    || chat.notes.rows[0].source.as_deref() != Some("fixture")
+                {
+                    return Some(false);
+                }
+                chat.notes.select(Some(0), cx);
+                desktop.refocus = true;
+                Self::NoteEditor
+            }
+            Self::NoteEditor => {
+                let body = chat.notes.body.read(cx);
                 return Some(
-                    chat.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
-                        && rows.len() == 2
-                        && rows[0].kind == RowKind::User
-                        && rows[0].body == "升级前的问题"
-                        && rows[1].kind == RowKind::Assistant
-                        && rows[1].body == "保留的回答",
+                    chat.panel == Panel::Memory
+                        && body.focus.is_focused(w)
+                        && body.text.trim() == "保留项目知识",
                 );
             }
         };
