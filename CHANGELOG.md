@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Desktop
+- Inspect shell and tool paths in Settings. Failed submissions restore the draft when the input is still empty.
+- Read long questions above the composer and page through the options independently without moving the conversation.
+- Open **Changes → Git diff** to review and copy tracked changes under the project relative to HEAD.
+- Match timeline events to task numbers and see token totals and estimated costs, including calls made by nested agents. Missing prices or incomplete usage show an unknown cost.
+
 ## [0.1.8] - 2026-12-13
 
 ### Desktop preview

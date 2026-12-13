@@ -1,16 +1,19 @@
 //! Retain only structural details after reading a session's traces off the UI thread.
+use super::timeline_usage::{TaskUsage, tasks};
 use crate::i18n::Key;
 use oven_app::{AgentEvent, ToolEvent, ToolResult, TurnEvent, trace};
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 pub struct Run {
     pub id: String,
+    pub tasks: Arc<Vec<TaskUsage>>,
     pub stats: trace::TraceStats,
     pub spans: Arc<Vec<Span>>,
     pub damaged: usize,
 }
 
 pub struct Span {
+    pub task: usize,
     pub kind: Kind,
     pub start_ms: u64,
     pub duration_ms: u64,
@@ -38,6 +41,7 @@ pub async fn load(root: &Path, session: &str) -> Result<Vec<Run>, trace::TraceEr
 }
 
 fn project(trace: trace::Trace) -> Run {
+    let tasks = tasks(&trace.events, trace.damaged);
     let stats = trace::TraceStats::from_events(&trace.events);
     let base = trace.events.iter().map(|e| e.elapsed_ms).min().unwrap_or(0);
     let mut steps = HashMap::new();
@@ -87,6 +91,7 @@ fn project(trace: trace::Trace) -> Run {
         }
         .unwrap_or_else(|| now.saturating_sub(duration_ms));
         spans.push(Span {
+            task: tasks.indices[&(e.agent_id, e.turn_id)],
             kind,
             start_ms,
             duration_ms,
@@ -96,6 +101,7 @@ fn project(trace: trace::Trace) -> Run {
     spans.sort_by_key(|s| (s.start_ms, !matches!(s.kind, Kind::Turn)));
     Run {
         id: trace.run.map(|r| r.id().to_owned()).unwrap_or_default(),
+        tasks: Arc::new(tasks.usage),
         stats,
         spans: Arc::new(spans),
         damaged: trace.damaged,

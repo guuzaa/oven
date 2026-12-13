@@ -138,11 +138,11 @@ impl Desktop {
                 self.groups.take();
                 self.refocus = true
             }
-            "pageup" | "pagedown" if matches!(c.panel, Panel::Chat | Panel::Files) => {
+            "pageup" | "pagedown"
+                if matches!(c.panel, Panel::Chat | Panel::Files | Panel::Patch) =>
+            {
                 let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
-                if c.panel == Panel::Chat
-                    && c.pending().is_some_and(|p| !p.free || k.modifiers.shift)
-                {
+                if c.panel == Panel::Chat && c.pending().is_some() {
                     let handle = if k.modifiers.shift {
                         &c.prompt.options
                     } else {
@@ -153,7 +153,9 @@ impl Desktop {
                         .clamp(-handle.max_offset().y, px(0.));
                     handle.set_offset(offset);
                 } else {
-                    let list = if c.panel == Panel::Files {
+                    let list = if c.panel == Panel::Patch {
+                        &c.patch.list
+                    } else if c.panel == Panel::Files {
                         &c.files.state
                     } else {
                         &c.list

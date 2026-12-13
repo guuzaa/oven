@@ -109,6 +109,24 @@ impl Desktop {
                     .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
             )
         }
+        let mut environment = card()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.t(Key::Environment)),
+            )
+            .child(t.muted(self.t(Key::ToolHint)));
+        for (name, path) in &p.tools {
+            let value = match path {
+                Some(path) => t.muted(path.display().to_string()),
+                None => t.muted(self.t(Key::MissingTool)).text_color(rgb(t.bad)),
+            };
+            environment = environment.child(
+                bar()
+                    .child(div().w(px(84.)).child(*name))
+                    .child(value.flex_1().min_w_0()),
+            );
+        }
         let mut config = card()
             .child(
                 bar()
@@ -196,7 +214,8 @@ impl Desktop {
                             .gap_3()
                             .child(card().child(languages))
                             .child(model)
-                            .child(config),
+                            .child(config)
+                            .child(environment),
                     ),
             )
     }

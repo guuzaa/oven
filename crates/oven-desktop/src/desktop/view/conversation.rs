@@ -143,13 +143,13 @@ impl Desktop {
             }
             match c.activity.item(&c.frame, index) {
                 Item::Row(raw) => {
-                    let Some(row) = Activity::row(&c.frame, raw, style.lang) else {
+                    let Some(row) = Activity::row(&c.frame, raw) else {
                         return div().into_any_element();
                     };
                     if row.running && matches!(row.kind, RowKind::Thinking(_)) {
                         return transcript::thinking_preview(&row.body, style);
                     }
-                    c.reading.row(raw, &row, index, view.clone(), style)
+                    c.reading.row(raw, row, index, view.clone(), style)
                 }
                 Item::Summary {
                     first,
@@ -260,6 +260,30 @@ impl Desktop {
                     .child(div().flex_1())
                     .child(t.muted(self.t(Key::Options))),
             )
+            .when(p.free, |card| {
+                // Keep the question visible even while reading earlier messages.
+                let row = Row::new(RowKind::Question(vec![]), p.text.render(self.lang));
+                let style = TranscriptContext {
+                    chat: self.active.unwrap(),
+                    panel: Panel::Chat,
+                    lang: self.lang,
+                    theme: t,
+                };
+                card.child(
+                    div()
+                        .id("question")
+                        .track_scroll(&c.prompt.question)
+                        .max_h(px(112.))
+                        .overflow_y_scroll()
+                        .child(c.reading.row(
+                            c.frame.history.rows.len() + c.frame.live.len(),
+                            &row,
+                            c.list.item_count(),
+                            cx.weak_entity(),
+                            style,
+                        )),
+                )
+            })
             .when(!p.free, |card| {
                 card.child(
                     div()

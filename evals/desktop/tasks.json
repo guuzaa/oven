@@ -1,0 +1,23 @@
+[
+  {
+    "id": "turn-activity",
+    "base": "1c9ecfa8dca7fccb0e50d494d19ffaf584d3172b",
+    "prompt": "在桌面端按轮次折叠已完成的中间消息，保留用户消息和最终回答。展开时按原顺序显示思考、工具、提问与回答。",
+    "acceptance": "连续两轮对话中，展开第一轮不改变第二轮和流式尾部。摘要正确统计失败工具，直接回答与被中断的末尾输出保持可见。",
+    "tests": ["groups_all_intermediate_rows_by_turn_and_keeps_live_tail", "folds_earlier_text_but_keeps_direct_answers_and_interrupted_output"]
+  },
+  {
+    "id": "selection-and-labels",
+    "base": "7b906c0c7dd651e09c2d883920b0341449946c0a",
+    "prompt": "修复桌面端文本选择覆盖 Markdown 样式的问题，并让执行状态和工具标题在多行命令下只占一行。",
+    "acceptance": "跨中文粗体和行内代码选取文本时，选区背景变化，原有字重和前景色保留；选区外的代码背景和斜体不变。工具标题处理空白、CR、LF 和 CRLF。",
+    "tests": ["selection_preserves_markdown_inside_and_outside_the_range", "tool_labels_stay_on_one_line"]
+  },
+  {
+    "id": "provider-picker",
+    "base": "600f31b0e5c250aa0a6479cef279c9610b1077b6",
+    "prompt": "在桌面设置中按供应商分组模型，当前供应商优先。支持筛选同名模型、自定义端点和可选的上下文与输出上限。",
+    "acceptance": "交错输入仍按供应商归组，搜索忽略大小写和两端空格，切换保留完整模型 ID。拒绝非法端点和无效上限，空上限使用默认值。",
+    "tests": ["groups_interleaved_models_and_keeps_qualified_ids", "validates_optional_limits_and_endpoints"]
+  }
+]

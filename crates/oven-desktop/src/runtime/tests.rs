@@ -337,6 +337,14 @@ async fn run() {
             .unwrap()
             .is_empty()
     );
+    let recorded = runs.iter().find(|r| r.stats.input > 0).unwrap();
+    assert_eq!(recorded.tasks.len(), 1);
+    let task = &recorded.tasks[0];
+    assert_eq!(
+        (task.input, task.output),
+        (recorded.stats.input, recorded.stats.output)
+    );
+    assert_eq!(task.cost(), None); // Loopback provider has no catalog price.
     let traces = std::fs::read_dir(trace::trace_dir(&root))
         .unwrap()
         .flatten()

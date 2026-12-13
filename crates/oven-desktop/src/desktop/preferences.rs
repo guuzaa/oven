@@ -2,6 +2,7 @@ use super::*;
 use runtime::settings::{self, Values};
 
 pub(super) struct Preferences {
+    pub tools: runtime::environment::Tools,
     pub open: bool,
     pub expanded_provider: Option<String>,
     pub fields: [Entity<Field>; 3],
@@ -12,6 +13,7 @@ pub(super) struct Preferences {
 impl Preferences {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            tools: vec![],
             open: false,
             expanded_provider: None,
             fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
@@ -34,8 +36,24 @@ impl Desktop {
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().mode_cursor = None
         }
+        self.check_environment(cx);
         self.config_task(false, cx);
         cx.notify()
+    }
+    pub(super) fn check_environment(&self, cx: &mut Context<Self>) {
+        let job = self
+            .workers
+            .rt
+            .spawn_blocking(runtime::environment::inspect);
+        cx.spawn(async move |view, cx| {
+            if let Ok(tools) = job.await {
+                let _ = view.update(cx, |s, cx| {
+                    s.preferences.tools = tools;
+                    cx.notify()
+                });
+            }
+        })
+        .detach();
     }
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.preferences.open = false;

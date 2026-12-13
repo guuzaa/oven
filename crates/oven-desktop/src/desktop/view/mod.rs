@@ -1,5 +1,6 @@
 mod conversation;
 mod markdown;
+pub(in crate::desktop) mod patch;
 mod preferences;
 mod settings;
 mod sidebar;
@@ -230,7 +231,7 @@ impl Desktop {
         let input = match c.panel {
             Panel::Setup => c.setup.fields().first().copied(),
             Panel::Models => Some(&c.model),
-            Panel::Files | Panel::Trace | Panel::Providers => None,
+            Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
             Panel::Chat => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
@@ -303,9 +304,17 @@ impl Render for Desktop {
                 Panel::Setup => self.setup(w, chat, cx),
                 Panel::Models => self.models(w, chat, cx),
                 Panel::Trace => self.trace_panel(chat, cx),
+                Panel::Patch => self.patch_panel(chat, cx),
                 Panel::Files => column()
                     .flex_1()
-                    .child(heading(self.t(Key::Changes)).px_6().py_3())
+                    .child(
+                        bar()
+                            .px_6()
+                            .py_3()
+                            .child(heading(self.t(Key::Changes)))
+                            .child(div().flex_1())
+                            .child(self.patch_button(self.t(Key::GitDiff), cx)),
+                    )
                     .child(self.messages(chat, cx)),
                 Panel::Chat => column()
                     .flex_1()

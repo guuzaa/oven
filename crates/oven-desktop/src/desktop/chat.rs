@@ -17,6 +17,7 @@ pub(super) enum Panel {
     Setup,
     Models,
     Files,
+    Patch,
     Trace,
 }
 
@@ -59,6 +60,7 @@ pub(super) struct Composer {
     pub(super) images: Vec<oven_llm::ImageRef>,
     pub(super) importing: bool,
     sent_images: Vec<oven_llm::ImageRef>,
+    submission: Option<u64>,
 }
 pub(super) struct Chat {
     pub(super) setup: ProviderForm,
@@ -74,6 +76,7 @@ pub(super) struct Chat {
     commands_sent: u64,
     pub(super) list: ListState,
     pub(super) activity: Activity,
+    pub(super) patch: super::view::patch::Patch,
     pub(super) files: FileList,
     pub(super) trace: super::view::trace::TracePanel,
     pub(super) reading: Reading,
@@ -110,6 +113,7 @@ impl Chat {
             tx,
             done,
             trace: Default::default(),
+            patch: Default::default(),
             files: FileList::new(&frame.history.files),
             frame,
             list,
@@ -133,6 +137,7 @@ impl Chat {
                 draft: Field::new(Key::Draft, false, cx),
                 last: String::new(),
                 images: Vec::new(),
+                submission: None,
                 sent_images: Vec::new(),
                 importing: false,
             },
@@ -197,10 +202,20 @@ impl Chat {
         if processed || frame.pending.as_ref().map(|p| p.id) != self.feedback.replying {
             self.feedback.replying = None;
         }
+        // A fast refusal can reach the window before it ever sees Running.
+        let submitted = self
+            .composer
+            .submission
+            .is_some_and(|n| frame.commands_processed >= n);
+        if submitted {
+            self.composer.submission = None;
+        }
         if frame.error.is_some()
             && (!self.composer.last.is_empty() || !self.composer.sent_images.is_empty())
-            && self.frame.error.is_none()
-            && (self.frame.levels.phase.is_active() || !self.composer.sent_images.is_empty())
+            && (submitted
+                || self.frame.error.is_none()
+                    && (self.frame.levels.phase.is_active()
+                        || !self.composer.sent_images.is_empty()))
             && self.composer.images.is_empty()
             && self.composer.draft.read(cx).text.is_empty()
         {
@@ -245,11 +260,6 @@ impl Chat {
         if frame.pending.is_some() || frame.levels.phase.is_active() {
             self.mode_cursor = None;
         }
-        let new_question = frame
-            .pending
-            .as_ref()
-            .is_some_and(|p| p.free && Some(p.id) != previous)
-            && self.feedback.replying.is_none();
         if frame.levels.phase.is_idle()
             && (self.frame.levels.phase.is_active()
                 || !Arc::ptr_eq(&frame.history, &self.frame.history))
@@ -259,8 +269,7 @@ impl Chat {
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.rows.len());
         }
-        self.activity
-            .update_list(&frame, &self.list, &self.frame, new_question);
+        self.activity.update_list(&frame, &self.list, &self.frame);
         if self.frame.levels.session.id != frame.levels.session.id {
             self.trace = Default::default();
         }
@@ -323,6 +332,9 @@ impl Chat {
 
     pub(super) fn switch_panel(&mut self, panel: Panel) {
         self.mode_cursor = None;
+        if self.panel == Panel::Patch && panel != Panel::Patch {
+            self.patch = Default::default();
+        }
         self.panel = panel;
     }
 
@@ -338,7 +350,7 @@ impl Chat {
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
-            Panel::Providers | Panel::Files | Panel::Trace => {}
+            Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
         }
     }
 
@@ -366,7 +378,7 @@ impl Chat {
     }
 
     fn submit_message(&mut self, cx: &mut App) {
-        if !self.frame.levels.phase.is_idle() {
+        if !self.frame.levels.phase.is_idle() || self.composer.submission.is_some() {
             return;
         }
         if self.frame.levels.provider.needs_setup() {
@@ -390,6 +402,7 @@ impl Chat {
         if !self.command(Command::Submit { input }) {
             return;
         }
+        self.composer.submission = Some(self.commands_sent);
         self.composer.sent_images = std::mem::take(&mut self.composer.images);
         self.composer
             .draft

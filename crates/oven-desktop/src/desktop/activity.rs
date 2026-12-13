@@ -3,8 +3,8 @@ use crate::{
     i18n::{Caption, Key, Locale},
     model::{Frame, Row, RowKind},
 };
-use gpui::{ListOffset, ListState, px};
-use std::{borrow::Cow, collections::HashSet, sync::Arc};
+use gpui::ListState;
+use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Item {
@@ -103,7 +103,7 @@ impl Activity {
     }
 
     pub fn len(&self, f: &Frame) -> usize {
-        self.items.len() + f.live.len() + usize::from(f.pending.as_ref().is_some_and(|p| p.free))
+        self.items.len() + f.live.len()
     }
     pub fn item(&self, f: &Frame, position: usize) -> Item {
         self.items
@@ -112,23 +112,12 @@ impl Activity {
             .unwrap_or_else(|| Item::Row(f.history.rows.len() + (position - self.items.len())))
     }
 
-    pub fn row(f: &Frame, index: usize, lang: Locale) -> Option<Cow<'_, Row>> {
-        if let Some(row) = f
-            .history
+    pub fn row(f: &Frame, index: usize) -> Option<&Row> {
+        f.history
             .rows
             .get(index)
             .or_else(|| f.live.get(index - f.history.rows.len()))
-        {
-            return Some(Cow::Borrowed(row));
-        }
-        let p = f
-            .pending
-            .as_ref()
-            .filter(|p| p.free && index == f.history.rows.len() + f.live.len())?;
-        Some(Cow::Owned(Row::new(
-            RowKind::Question(vec![]),
-            p.text.render(lang),
-        )))
+            .map(Arc::as_ref)
     }
     // GPUI truncates long lines but preserves explicit line breaks.
     pub fn tool_label(summary: &str, lang: Locale) -> String {
@@ -161,13 +150,7 @@ impl Activity {
         }
     }
 
-    pub fn update_list(
-        &mut self,
-        f: &Frame,
-        list: &ListState,
-        previous: &Frame,
-        new_question: bool,
-    ) {
+    pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) {
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             self.items.len() + shared_prefix(&previous.live, &f.live)
         } else {
@@ -189,12 +172,6 @@ impl Activity {
         }
         if len == 0 {
             return;
-        }
-        if new_question && list.is_following_tail() {
-            list.scroll_to(ListOffset {
-                item_ix: len - 1,
-                offset_in_item: px(0.),
-            });
         }
         list.remeasure_items(prefix.min(old.min(len).saturating_sub(1))..len);
     }

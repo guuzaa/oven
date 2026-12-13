@@ -45,7 +45,7 @@ fn selection_styles(styles: Styles, selected: std::ops::Range<usize>, t: Theme) 
         .collect()
 }
 
-fn diff(source: &str, t: Theme) -> Styles {
+pub(super) fn diff(source: &str, t: Theme) -> Styles {
     let mut start = 0;
     source
         .split_inclusive('\n')
@@ -552,7 +552,7 @@ impl Reading {
             .child(grid)
     }
 
-    fn text(
+    pub(super) fn text(
         &self,
         index: (usize, usize),
         body: String,

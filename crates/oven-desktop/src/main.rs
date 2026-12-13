@@ -24,6 +24,15 @@ fn main() -> anyhow::Result<()> {
                 dirs.push(dir)
             }
         }
+        if let Some(home) = std::env::var_os("HOME") {
+            let cargo = PathBuf::from(home).join(".cargo/bin");
+            if cargo.is_absolute()
+                && !dirs.contains(&cargo)
+                && std::env::join_paths([&cargo]).is_ok()
+            {
+                dirs.push(cargo);
+            }
+        }
         // SAFETY: main has not started Tokio or the platform event loop yet.
         unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
     }

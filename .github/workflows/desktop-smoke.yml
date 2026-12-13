@@ -48,3 +48,7 @@ jobs:
         run: cargo clippy --release --locked -p oven-desktop --all-targets -- -D warnings
       - name: Exercise desktop and model encoders with GPUI features
         run: cargo test --release --locked -p oven-desktop -p oven-llm
+      - name: Build the native release executable
+        run: cargo build --release --locked -p oven-desktop
+      - name: Check native window, project startup and shutdown
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/oven-desktop/package/package_check.py target/desktop/release --binary-only

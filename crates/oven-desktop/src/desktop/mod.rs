@@ -84,6 +84,7 @@ impl Desktop {
             preview: None,
             refocus: false,
         };
+        desktop.check_environment(cx);
         // Relative timestamps should advance even when all chats are idle.
         cx.spawn(async move |view, cx| {
             loop {
@@ -186,7 +187,9 @@ impl Desktop {
 
     fn reading_mut(&mut self) -> &mut Reading {
         let chat = self.chats.get_mut(&self.active.unwrap()).unwrap();
-        if chat.panel == Panel::Files {
+        if chat.panel == Panel::Patch {
+            &mut chat.patch.reading
+        } else if chat.panel == Panel::Files {
             &mut chat.changes
         } else {
             &mut chat.reading

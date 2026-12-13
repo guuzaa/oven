@@ -4,6 +4,7 @@ mod live;
 mod projection;
 mod prompt;
 pub mod timeline;
+mod timeline_usage;
 use crate::i18n::Caption;
 pub use history::{FileChange, History, Row, RowKind};
 use oven_app::AppLevels;

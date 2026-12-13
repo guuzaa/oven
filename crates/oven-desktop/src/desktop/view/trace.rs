@@ -169,6 +169,36 @@ impl Desktop {
                     .child(t.muted(summary))
                     .when(run.damaged > 0, |d| d.child(self.t(Key::TracePartial))),
             );
+        let tasks = run.tasks.clone();
+        let panel = panel.when(!tasks.is_empty(), |panel| {
+            let height = 30. * tasks.len().min(3) as f32;
+            panel.child(
+                uniform_list(("trace-tasks", pos), tasks.len(), move |range, _, _| {
+                    range
+                        .map(|i| {
+                            let task = &tasks[i];
+                            let cost = match task.cost() {
+                                Some(n) => format!("{} ${n:.6}", lang.get(Key::EstimatedCost)),
+                                None => lang.get(Key::UnknownCost).to_owned(),
+                            };
+                            bar()
+                                .w_full()
+                                .h(px(30.))
+                                .text_size(px(13.))
+                                .child(format!("{} #{}", lang.get(Key::Task), i + 1))
+                                .child(
+                                    t.muted(format!("↑ {}  ↓ {} tokens", task.input, task.output)),
+                                )
+                                .child(div().flex_1())
+                                .child(cost)
+                        })
+                        .collect()
+                })
+                .h(px(height))
+                .w_full()
+                .flex_shrink_0(),
+            )
+        });
         let spans = run.spans.clone();
         if spans.is_empty() {
             return panel.child(t.muted(self.t(Key::TracePending)));
@@ -215,7 +245,12 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
         .border_b_1()
         .border_color(rgb(t.line))
         .text_size(px(13.))
-        .child(div().w(px(126.)).truncate().child(label))
+        .child(
+            div()
+                .w(px(126.))
+                .truncate()
+                .child(format!("#{}  {label}", span.task + 1)),
+        )
         .child(
             t.muted(format!("+{}", duration(span.start_ms)))
                 .w(px(78.))

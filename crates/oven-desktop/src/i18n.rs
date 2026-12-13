@@ -28,6 +28,9 @@ catalog! {
     ImageMissing:"图片不可用","Image unavailable";
     Importing:"正在读取图片…","Loading image…";
     Preferences:"设置","Settings";
+    Environment:"运行环境","Environment";
+    MissingTool:"未在 PATH 中找到","Missing from PATH";
+    ToolHint:"仅检查可执行文件路径。安装工具或修改 PATH 后请重启 Oven。","Checks executable paths only. Restart Oven after changing PATH or installing tools.";
     Language:"界面语言","Language";
     UserConfig:"用户配置","User configuration";
     EditConfig:"打开 config.toml","Open config.toml";
@@ -111,10 +114,16 @@ catalog! {
     TracePartial:"部分记录不完整","Some records are incomplete";
     TraceOlder:"上一次","Older";
     TraceNewer:"下一次","Newer";
+    Task:"任务","Task";
+    UnknownCost:"费用未知","Cost unknown";
+    EstimatedCost:"预估","Est.";
     TraceTurn:"对话轮次","Turn";
     TraceModel:"模型请求","Model";
     TraceRejected:"已拒绝","Rejected";
     TracePending:"本次运行暂无已结束的步骤","No finished steps in this run yet";
+    GitDiff:"Git 差异","Git diff";
+    GitScope:"当前项目中已跟踪文件相对 HEAD 的所有变更，包含其他人的修改。","All tracked changes under this folder since HEAD, including edits outside this chat.";
+    GitLoading:"正在读取 Git 差异…","Reading Git diff…";
     Changes:"文件变更","Changes";
     NoChanges:"暂无文件变更","No changes yet";
     ChangesHint:"成功的文件写入和编辑会按路径汇总。","File writes and edits will appear here, grouped by path.";

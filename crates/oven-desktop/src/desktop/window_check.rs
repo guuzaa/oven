@@ -14,6 +14,8 @@ pub(crate) enum WindowCheck {
     Streaming,
     Folded,
     Expanded,
+    Question,
+    Patch,
     Timeline,
     Providers,
     Preset,
@@ -112,6 +114,48 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
+                let mut frame = chat.frame.clone();
+                frame.levels.phase = AppPhase::Running {
+                    turn_id: TurnId::next(),
+                };
+                frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
+                    oven_app::ToolEvent::QuestionAsked {
+                        request_id: oven_app::UserRequestId::next(),
+                        question: oven_app::Question {
+                            question: "选择 **项目** 中的文件。\n\n".repeat(40),
+                            options: (0..20)
+                                .map(|i| oven_app::QuestionOption {
+                                    label: format!("选项 {i}"),
+                                    description: Some("包含空格的路径 ".repeat(8)),
+                                })
+                                .collect(),
+                        },
+                    },
+                ));
+                chat.update(frame, cx);
+                Self::Question
+            }
+            Self::Question => {
+                if chat.prompt.question.max_offset().y <= px(0.)
+                    || chat.prompt.options.max_offset().y <= px(0.)
+                    || chat.list.item_count() != 5
+                {
+                    return None;
+                }
+                let mut frame = chat.frame.clone();
+                frame.pending = None;
+                frame.levels.phase = AppPhase::Idle;
+                chat.update(frame, cx);
+                chat.switch_panel(Panel::Patch);
+                chat.patch
+                    .loaded(Ok(vec!["- 原内容\n+ 新内容\n".repeat(24); 120]));
+                Self::Patch
+            }
+            Self::Patch => {
+                chat.patch.list.bounds_for_item(0)?;
+                if chat.patch.list.item_count() != 120 {
+                    return Some(false);
+                }
                 use crate::model::timeline::{Kind, Run, Span};
                 chat.trace = super::view::trace::TracePanel::from_runs(vec![Run {
                     id: "window-check".into(),
@@ -121,7 +165,9 @@ impl WindowCheck {
                         ..Default::default()
                     },
                     damaged: 0,
+                    tasks: Arc::new(vec![Default::default()]),
                     spans: Arc::new(vec![Span {
+                        task: 0,
                         kind: Kind::Step(1),
                         start_ms: 10,
                         duration_ms: 240,

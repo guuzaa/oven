@@ -35,7 +35,7 @@ def check_window(executable, home, project):
             json.loads(line)
 
 
-def check_package(release, root, windows_install):
+def check_package(release, root, windows_install, binary_only=False):
     project = root / "示例 项目"
     project.mkdir()
     home = root / "test home"
@@ -43,7 +43,10 @@ def check_package(release, root, windows_install):
     settings.mkdir(parents=True)
     language = settings / "desktop-language"
     language.write_text("zh-CN", encoding="utf-8")
-    if sys.platform == "darwin":
+    if binary_only:
+        suffix = ".exe" if sys.platform == "win32" else ""
+        check_window(release / ("oven-desktop" + suffix), home, project)
+    elif sys.platform == "darwin":
         subprocess.run(["ditto", "-x", "-k", release / "Oven-macOS.zip", root],
                        check=True, timeout=60)
         bundle = root / "Oven.app"
@@ -75,7 +78,9 @@ def check_package(release, root, windows_install):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("release", type=Path)
-    parser.add_argument("--windows-install", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--windows-install", action="store_true")
+    mode.add_argument("--binary-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="oven-package-") as tmp:
-        check_package(args.release.resolve(), Path(tmp), args.windows_install)
+        check_package(args.release.resolve(), Path(tmp), args.windows_install, args.binary_only)

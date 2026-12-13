@@ -20,6 +20,12 @@ and base URL before choosing **Save and use**. This activates the model
 and updates the user configuration shared with the CLI. Use the model
 button below the draft to switch later.
 
+Open **Settings → Environment** to see the shell, Git, ripgrep and Cargo
+paths visible to the desktop process. This checks executable files without
+running them. On macOS, Oven adds standard system, Homebrew and user Cargo
+directories to Finder's PATH. Windows uses PowerShell. Restart the app after
+changing its launch environment. Missing optional tools do not block chat.
+
 Below the input, **Context** shows the share of the model window used by
 the latest response (input plus output). **Cache hit** is the share of input
 tokens read from cache. Output tokens per second use the full model request
@@ -32,6 +38,15 @@ axis, including overlapping work. Use **Older** and **Newer** to switch runs,
 **Reload** after a turn finishes, and Esc to return to the conversation.
 The view reads retained traces for this session and omits message text and
 tool output.
+
+Task numbers match the timeline rows. Each top-level turn starts a task.
+Nested agent requests contribute their own model's input and output tokens
+and estimated USD cost to the parent task. Estimates use the installed model
+catalog at viewing time and standard input rates even for cached tokens.
+Missing prices, incomplete usage reports or damaged traces show **Cost
+unknown**. Token counts then reflect only recorded responses.
+See the [desktop evaluation cases](../evals/desktop/README.md) for the
+repeatable tasks and batch cost report.
 
 ## Desktop controls
 
@@ -89,7 +104,12 @@ shows the number of edits and added and removed lines for each file.
 Expand a file to read edits in order. The list renders up to 48 lines per
 chunk. Copy on the file header copies the full diff. Full writes show the
 supplied contents as additions. Counts include every edit to the same line.
-Changes made by shell commands and external editors are outside this view.
+Choose **Changes → Git diff** for a separate snapshot of tracked changes
+under the project directory relative to HEAD. This includes staged and
+unstaged work, shell commands and edits made outside Oven. Untracked files
+are excluded. Git and an initial commit are required. Use **Reload** to
+refresh and **Copy** for the entire patch. Git represents binary changes
+with a notice. Non-UTF-8 text is displayed with replacement characters.
 Interrupted streaming text stays visible until the window closes. Only
 completed steps and the prompt are restored from the session file.
 Older sessions without working directory metadata remain available via CLI.
@@ -150,7 +170,9 @@ It also checks saved project metadata and parses the trace after shutdown.
 The window check requires a directory. It opens the project, changes mode
 and waits for the worker update. It then renders an in-memory conversation in the native window,
 checks the height of the single-line reasoning preview and expands a folded
-group containing reasoning and a tool call. This sends no model request and
+group containing reasoning and a tool call. It verifies separate scrolling
+for a long question and its answer choices, opens a 5,760-line simulated
+patch and displays the trace and settings panels. This sends no model request and
 does not save the simulated chat. Use a clean directory since startup loads
 project configuration, records it in recent projects and creates a trace.
 
@@ -174,6 +196,8 @@ then define `Signed` and supply the Inno Setup sign tool named `oven`.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
+It also builds the release executable and runs the native window check on
+both platforms using the package checker’s `--binary-only` mode.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
 
