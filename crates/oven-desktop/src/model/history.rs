@@ -1,4 +1,4 @@
-use oven_app::present_tool;
+use oven_app::{AnswerTool, Question, QuestionOption, present_tool};
 use oven_llm::{ContentBlock, Message, Role};
 use std::sync::Arc;
 
@@ -7,6 +7,9 @@ pub enum RowKind {
     User,
     Assistant,
     Stopped,
+    Question(Vec<QuestionOption>),
+    Reply,
+    Skipped,
     Tool(String),
 }
 #[derive(Clone)]
@@ -14,13 +17,29 @@ pub struct Row {
     pub kind: RowKind,
     pub body: String,
     pub failed: bool,
+    pub running: bool,
+    pub detail: Option<String>,
 }
 impl Row {
+    pub fn question(q: Question) -> Self {
+        Self::new(RowKind::Question(q.options), q.question)
+    }
+
+    pub fn answer(output: &str) -> Option<Self> {
+        if AnswerTool::was_skipped(output) {
+            Some(Self::new(RowKind::Skipped, ""))
+        } else {
+            AnswerTool::reply_from_output(output).map(|text| Self::new(RowKind::Reply, text))
+        }
+    }
+
     pub fn new(kind: RowKind, body: impl Into<String>) -> Self {
         Self {
             kind,
             body: body.into(),
             failed: false,
+            running: false,
+            detail: None,
         }
     }
 }
@@ -119,7 +138,17 @@ impl History {
                     }
                     ContentBlock::ToolUse(call) => {
                         let view = present_tool(call.name(), call.input());
-                        calls.insert(call.id(), (call, view));
+                        let row = if call.name() == AnswerTool::NAME
+                            && let Ok(q) = AnswerTool::parse(call.input())
+                        {
+                            Row::question(q)
+                        } else {
+                            let mut row = Row::new(RowKind::Tool(view.summary), "");
+                            row.detail = view.detail;
+                            row
+                        };
+                        calls.insert(call.id(), (call, self.rows.len()));
+                        self.rows.push(Arc::new(row));
                     }
                     ContentBlock::ToolResult {
                         tool_use_id,
@@ -137,14 +166,24 @@ impl History {
                             })
                             .collect::<Vec<_>>()
                             .join("\n");
-                        let mut row = Row::new(RowKind::Tool(String::new()), output);
-                        row.failed = *is_error;
-                        if let Some((call, view)) = calls.remove(tool_use_id.as_str()) {
-                            row.kind = RowKind::Tool(view.summary);
+                        if let Some((call, index)) = calls.remove(tool_use_id.as_str()) {
+                            if matches!(self.rows[index].kind, RowKind::Question(_)) {
+                                if !is_error && let Some(reply) = Row::answer(&output) {
+                                    self.rows.push(Arc::new(reply));
+                                    continue;
+                                }
+                                let mut row = Row::new(RowKind::Tool(call.name().into()), output);
+                                row.failed = *is_error;
+                                self.rows.push(Arc::new(row));
+                                continue;
+                            }
+                            let row = Arc::make_mut(&mut self.rows[index]);
+                            row.body = output;
+                            row.failed = *is_error;
                             if matches!(call.name(), "file_edit" | "file_write")
                                 && !is_error
                                 && let Some(path) = call.input()["path"].as_str()
-                                && let Some(diff) = view.detail
+                                && let Some(diff) = &row.detail
                             {
                                 let files = Arc::make_mut(&mut self.files);
                                 let index = files
@@ -157,10 +196,13 @@ impl History {
                                         });
                                         files.len() - 1
                                     });
-                                files[index].append(&diff);
+                                files[index].append(diff);
                             }
+                        } else {
+                            let mut row = Row::new(RowKind::Tool(String::new()), output);
+                            row.failed = *is_error;
+                            self.rows.push(Arc::new(row));
                         }
-                        self.rows.push(Arc::new(row));
                     }
                     _ => {}
                 }
@@ -210,5 +252,37 @@ mod tests {
         assert!(before.files.is_empty());
         assert_eq!(after.files[0].path, "a.rs");
         assert_eq!(after.files[0].edits, 1);
+    }
+    #[test]
+    fn answer_history_keeps_markdown_choices_free_text_and_skip() {
+        let prompt = "输出是什么？\n\n```cpp\nint n = 7;\n```";
+        for (output, kind, body) in [
+            ("the user answered: 7", RowKind::Reply, "7"),
+            ("the user answered: 其他想法", RowKind::Reply, "其他想法"),
+            (
+                "the user skipped the question without answering",
+                RowKind::Skipped,
+                "",
+            ),
+        ] {
+            let call = ContentBlock::tool_use(
+                "q",
+                "answer",
+                serde_json::json!({
+                    "question":prompt,"options":[{"label":"7","description":"整数"}]
+                }),
+            );
+            let mut cache = HistoryCache::default();
+            let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
+            let pending = cache.project(&messages);
+            assert_eq!(pending.rows[0].body, prompt);
+            messages.push(Arc::new(Message::tool_result("q", output, false)));
+            let history = cache.project(&messages);
+            assert_eq!(history.rows.len(), 2);
+            assert!(matches!(&history.rows[0].kind, RowKind::Question(opts)
+                if opts[0].description.as_deref() == Some("整数")));
+            assert_eq!(history.rows[1].kind, kind);
+            assert_eq!(history.rows[1].body, body);
+        }
     }
 }

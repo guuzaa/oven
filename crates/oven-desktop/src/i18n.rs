@@ -87,14 +87,23 @@ catalog! {
     AgentHelp:"直接执行任务，可修改文件和运行命令。","Work directly, edit files and run commands.";
     PlanHelp:"分解任务并跟踪进度，也可修改文件和运行命令。","Plan and track steps. Can also edit files and run commands.";
     AskHelp:"阅读项目并回答问题。运行命令前需你批准。","Read and explain the project. Commands require approval.";
-    Draft:"描述你想完成的任务…","Describe a task…";
+    Draft:"描述任务，输入 @ 引用项目文件…","Describe a task or type @ to mention a project file…";
+    MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss";
+    FindingFiles:"正在查找文件…","Finding files…";
+    NoFiles:"没有匹配的文件","No matching files";
     AnswerHint:"输入其他回答…","Type a different answer…";
     Latest:"回到最新消息","Jump to latest";
     Running:"执行中…","Working…";
+    WaitingModel:"等待模型响应","Waiting for model";
+    Thinking:"正在思考","Thinking";
+    Generating:"正在输出","Generating";
+    Stopping:"正在停止…","Stopping…";
     Stop:"停止","Stop";
     Reject:"拒绝","Reject";
     Approve:"允许本次","Allow once";
     Skip:"跳过","Skip";
+    Skipped:"已跳过此问题","Question skipped";
+    Question:"提问","Question";
     End:"结束","End";
     Continue:"继续","Continue";
     Answer:"回答","Reply";
@@ -177,7 +186,7 @@ pub enum Caption {
     Original(String),
     Approval(String, String),
     Limit(usize),
-    Step(usize),
+    Step(usize, Key),
 }
 impl From<String> for Caption {
     fn from(v: String) -> Self {
@@ -202,9 +211,9 @@ impl Caption {
                 Locale::Zh => format!("已达到 {n} 步上限，是否继续？"),
                 Locale::En => format!("Reached the step limit ({n}). Continue?"),
             },
-            Self::Step(n) => match lang {
-                Locale::Zh => format!("第 {n} 步 · 正在生成"),
-                Locale::En => format!("Step {n} · Generating"),
+            Self::Step(n, stage) => match lang {
+                Locale::Zh => format!("第 {n} 步 · {}", lang.get(*stage)),
+                Locale::En => format!("Step {n} · {}", lang.get(*stage)),
             },
         }
     }

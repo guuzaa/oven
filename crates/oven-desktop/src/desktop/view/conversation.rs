@@ -114,10 +114,19 @@ impl Desktop {
                     .reading
                     .row(index, row, state.clone(), view.clone(), style);
             }
-            if c.frame.live.is_empty() {
-                return div().h(px(1.)).into_any_element();
+            let offset = index - history.rows.len();
+            if let Some(row) = c.frame.activity.rows.get(offset) {
+                return c
+                    .reading
+                    .row(index, row, state.clone(), view.clone(), style);
             }
-            let live = Row::new(RowKind::Assistant, c.frame.live.as_str());
+            let live = if offset == c.frame.activity.rows.len() && !c.frame.live.is_empty() {
+                Row::new(RowKind::Assistant, c.frame.live.as_str())
+            } else if let Some(p) = c.frame.pending.as_ref().filter(|p| p.free) {
+                Row::new(RowKind::Question(vec![]), p.text.render(style.lang))
+            } else {
+                return div().into_any_element();
+            };
             c.reading
                 .row(index, &live, state.clone(), view.clone(), style)
         })
@@ -151,7 +160,11 @@ impl Desktop {
                     .when(c.prompt.selected == Some(j), |b| {
                         b.bg(rgb(t.bubble)).text_color(rgb(t.accent))
                     })
-                    .child(t.muted(format!("{}", j + 1)))
+                    .child(t.muted(if c.prompt.selected == Some(j) {
+                        "›"
+                    } else {
+                        "·"
+                    }))
                     .child(div().flex_1().child(label.render(self.lang)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.active != session {
@@ -188,18 +201,60 @@ impl Desktop {
                     .child(div().flex_1())
                     .child(t.muted(self.t(Key::Options))),
             )
-            .child(
-                div()
-                    .id("question")
-                    .track_scroll(&c.prompt.question)
-                    .max_h(px(86.))
-                    .overflow_y_scroll()
-                    .px_2()
-                    .child(p.text.render(self.lang)),
-            )
+            .when(!p.free, |card| {
+                card.child(
+                    div()
+                        .id("question")
+                        .track_scroll(&c.prompt.question)
+                        .max_h(px(86.))
+                        .overflow_y_scroll()
+                        .px_2()
+                        .child(p.text.render(self.lang)),
+                )
+            })
             .child(div().h(px(1.)).mx_2().my_1().bg(rgb(t.line)))
             .child(choices)
             .when(p.free, |b| b.child(t.muted(self.t(Key::FreeAnswer)).px_2()))
+    }
+
+    fn mention_list(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let id = self.active.unwrap();
+        let m = &c.composer.mentions;
+        let mut menu = column()
+            .p_1()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded_lg()
+            .shadow_sm();
+        if m.matches.is_empty() {
+            return menu.child(
+                t.muted(self.t(if m.loading {
+                    Key::FindingFiles
+                } else {
+                    Key::NoFiles
+                }))
+                .px_2()
+                .py_1(),
+            );
+        }
+        for (i, path) in m.matches.iter().enumerate() {
+            let chosen = path.clone();
+            let icon = if path.ends_with('/') {
+                Icon::Folder
+            } else {
+                Icon::Files
+            };
+            menu = menu.child(
+                t.nav(("mention", i), icon, path.clone())
+                    .when(m.selected == i, |row| {
+                        row.bg(rgb(t.bubble)).text_color(rgb(t.accent))
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx))),
+            );
+        }
+        menu.child(t.muted(self.t(Key::MentionKeys)).px_2().py_1())
     }
 
     pub(super) fn composer(&self, c: &Chat, cx: &Context<Self>) -> Div {
@@ -208,7 +263,10 @@ impl Desktop {
         let phase = &c.frame.levels.phase;
         let pending = c.pending();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
-        if !c.list.is_following_tail() && c.list.item_count() > 0 {
+        if !c.list.is_following_tail()
+            && c.list.item_count() > 0
+            && !pending.is_some_and(|p| p.free)
+        {
             footer = footer.child(
                 bar().justify_center().child(
                     self.action("latest", self.t(Key::Latest), false, cx, |c, _| {
@@ -219,28 +277,8 @@ impl Desktop {
                 ),
             );
         }
-        if phase.is_active() {
-            footer = footer.child(
-                bar()
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(t.accent)))
-                    .child(
-                        t.muted(c.frame.progress.render(self.lang))
-                            .flex_1()
-                            .truncate(),
-                    )
-                    .child(
-                        self.action("cancel", self.t(Key::Stop), false, cx, |c, _| c.cancel())
-                            .text_color(rgb(t.bad))
-                            .flex_row_reverse()
-                            .child(Icon::Stop.draw(15.)),
-                    ),
-            );
-        }
-        if let Some(p) = pending {
-            footer = footer.child(self.request(c, p, cx));
-            if !p.free {
-                return footer;
-            }
+        if pending.is_none() && c.mode_cursor.is_none() && c.composer.mentions.open() {
+            footer = footer.child(self.mention_list(c, cx));
         }
         if c.mode_cursor.is_some() {
             footer = footer.child(self.modes(c, cx).shadow_sm());
@@ -286,24 +324,41 @@ impl Desktop {
                         .text_color(rgb(t.muted))
                         .child(Icon::Down.draw(13.)),
                 );
-        } else {
-            controls = controls.child(t.muted(mode));
+        } else if phase.is_active() {
+            let status = if matches!(phase, oven_app::AppPhase::Cancelling { .. }) {
+                self.t(Key::Stopping).to_owned()
+            } else if pending.is_some() {
+                self.t(Key::Waiting).to_owned()
+            } else {
+                c.frame.progress.render(self.lang)
+            };
+            controls = controls
+                .child(div().size(px(7.)).rounded_full().bg(rgb(t.accent)))
+                .child(t.muted(status).flex_1().min_w_0().truncate());
         }
-        controls = controls.child(div().flex_1());
-        if phase.is_idle() || pending.is_some() {
+        if !phase.is_active() {
+            controls = controls.child(div().flex_1());
+        }
+        if pending.is_some_and(|p| p.free) {
             controls = controls.child(
-                self.action(
-                    "send",
-                    self.t(if pending.is_some() {
-                        Key::Answer
-                    } else {
-                        Key::Send
-                    }),
-                    true,
-                    cx,
-                    Chat::send,
-                )
-                .child(Icon::Send.draw(16.)),
+                self.action("answer", self.t(Key::Answer), true, cx, Chat::send)
+                    .child(Icon::Send.draw(16.)),
+            );
+        }
+        // Keep one fixed slot at the trailing edge, including while a request is pending.
+        if phase.is_idle() {
+            controls = controls.child(
+                self.action("send", self.t(Key::Send), true, cx, Chat::send)
+                    .w(px(88.))
+                    .child(Icon::Send.draw(16.)),
+            );
+        } else if phase.is_active() {
+            controls = controls.child(
+                self.action("cancel", self.t(Key::Stop), false, cx, |c, _| c.cancel())
+                    .w(px(88.))
+                    .bg(rgb(t.removed))
+                    .text_color(rgb(t.bad))
+                    .child(Icon::Stop.draw(16.)),
             );
         }
         footer
@@ -316,29 +371,39 @@ impl Desktop {
                     .shadow_sm()
                     .p_3()
                     .gap_3()
-                    .child(
-                        div()
-                            .px_1()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|s, _, _, cx| {
-                                    if let Some(i) = s.active
-                                        && s.chats.get_mut(&i).unwrap().mode_cursor.take().is_some()
-                                    {
-                                        cx.notify()
-                                    }
+                    .when_some(pending, |card, p| card.child(self.request(c, p, cx)))
+                    .when(pending.is_none_or(|p| p.free), |card| {
+                        card.child(
+                            div()
+                                .px_1()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|s, _, _, cx| {
+                                        if let Some(i) = s.active
+                                            && s.chats
+                                                .get_mut(&i)
+                                                .unwrap()
+                                                .mode_cursor
+                                                .take()
+                                                .is_some()
+                                        {
+                                            cx.notify()
+                                        }
+                                    }),
+                                )
+                                .child(if pending.is_some() {
+                                    c.prompt.answer.clone()
+                                } else {
+                                    c.composer.draft.clone()
                                 }),
-                            )
-                            .child(if pending.is_some() {
-                                c.prompt.answer.clone()
-                            } else {
-                                c.composer.draft.clone()
-                            }),
-                    )
+                        )
+                    })
                     .child(controls),
             )
-            .when(phase.is_idle(), |b| {
-                b.child(t.muted(self.t(Key::Keys)).text_center())
-            })
+            .child(
+                t.muted(self.t(Key::Keys))
+                    .text_center()
+                    .when(!phase.is_idle(), |b| b.invisible()),
+            )
     }
 }

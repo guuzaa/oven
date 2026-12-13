@@ -176,7 +176,13 @@ impl Reading {
                 cx.write_to_clipboard(ClipboardItem::new_string(original.clone()))
             });
         match &row.kind {
-            RowKind::User => {
+            RowKind::Skipped => bar()
+                .justify_end()
+                .px_6()
+                .py_2()
+                .child(t.muted(lang.get(Key::Skipped)))
+                .into_any_element(),
+            RowKind::User | RowKind::Reply => {
                 let bubble = div()
                     .max_w(relative(0.80))
                     .bg(rgb(t.bubble))
@@ -202,11 +208,14 @@ impl Reading {
                     ))
                     .into_any_element()
             }
-            RowKind::Assistant | RowKind::Stopped => {
+            RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
                 let header = bar()
                     .gap_2()
                     .child(div().text_color(rgb(t.accent)).child(Icon::Oven.draw(18.)))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Oven"))
+                    .when(matches!(row.kind, RowKind::Question(_)), |b| {
+                        b.child(t.muted(lang.get(Key::Question)))
+                    })
                     .when(row.kind == RowKind::Stopped, |b| {
                         b.child(t.muted(lang.get(Key::Stopped)))
                     })
@@ -249,6 +258,25 @@ impl Reading {
                         view.clone(),
                     ));
                 }
+                if let RowKind::Question(options) = &row.kind {
+                    for option in options {
+                        message = message.child(
+                            div()
+                                .rounded_md()
+                                .bg(rgb(t.faint))
+                                .py_1()
+                                .px_3()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(option.label.clone()),
+                                )
+                                .when_some(option.description.clone(), |b, text| {
+                                    b.child(t.muted(text))
+                                }),
+                        );
+                    }
+                }
                 message.into_any_element()
             }
             RowKind::Tool(summary) => {
@@ -270,7 +298,11 @@ impl Reading {
                             .justify_start()
                             .px_2()
                             .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                            .when(row.running, |b| b.child(lang.get(Key::Running)))
                             .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+                            .when(!row.failed && !row.running, |b| {
+                                b.child(Icon::Check.draw(14.))
+                            })
                             .child(div().flex_1().truncate().child(label.to_owned()))
                             .on_click(move |_, _, cx| {
                                 let _ = toggle.update(cx, |app, cx| {
@@ -299,14 +331,33 @@ impl Reading {
                         })
                         .into_any_element();
                 }
-                self.text(
-                    (index, 0),
-                    row.body.clone(),
-                    vec![],
-                    (style, true),
-                    block,
-                    view,
-                )
+                let mut content = block;
+                if !summary.is_empty() {
+                    content = content.child(div().px_2().text_size(px(13.)).child(summary.clone()));
+                }
+                if let Some(detail) = &row.detail {
+                    content = content.child(self.text(
+                        (index, 1),
+                        detail.clone(),
+                        diff(detail, t),
+                        (style, true),
+                        div().w_full(),
+                        view.clone(),
+                    ));
+                }
+                if !row.body.is_empty() {
+                    content = content
+                        .child(t.muted(lang.get(Key::Tool)).px_2().pt_1())
+                        .child(self.text(
+                            (index, 0),
+                            row.body.clone(),
+                            vec![],
+                            (style, true),
+                            div().w_full(),
+                            view,
+                        ));
+                }
+                content.into_any_element()
             }
         }
     }

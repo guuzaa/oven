@@ -20,6 +20,7 @@ impl Projection {
             pending,
             cancelled: false,
             live: Default::default(),
+            activity: Default::default(),
             progress: Key::Running.into(),
             commands_processed: 0,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
@@ -41,6 +42,7 @@ impl Projection {
     }
     pub fn lagged(&mut self) {
         self.frame.live = Default::default();
+        self.frame.activity = Default::default();
     }
 
     pub fn applied(&mut self, result: Result<CommandResult, String>) {
@@ -97,6 +99,7 @@ impl Projection {
                 frame.history = Arc::new(history);
             }
             frame.live = Default::default();
+            frame.activity = Default::default();
             frame.progress = Key::Running.into();
         }
         frame.levels = current.levels.clone();

@@ -143,7 +143,9 @@ impl Desktop {
             }
             "pageup" | "pagedown" if matches!(c.panel, Panel::Chat | Panel::Files) => {
                 let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
-                if c.panel == Panel::Chat && c.pending().is_some() {
+                if c.panel == Panel::Chat
+                    && c.pending().is_some_and(|p| !p.free || k.modifiers.shift)
+                {
                     let handle = if k.modifiers.shift {
                         &c.prompt.options
                     } else {

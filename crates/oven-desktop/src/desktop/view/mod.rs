@@ -280,6 +280,7 @@ impl Render for Desktop {
             .text_size(px(14.))
             .line_height(px(21.))
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
             .when(self.sidebar_open || self.active.is_none(), |root| {
                 root.child(self.sidebar(cx))

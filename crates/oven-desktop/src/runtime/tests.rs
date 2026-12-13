@@ -149,10 +149,11 @@ async fn run() {
         conn.frames.changed().await.unwrap();
         let f = conn.frames.borrow_and_update().clone();
         assert!(f.error.is_none(), "{:?}", f.error);
-        if let Some(p) = f.pending
+        if let Some(p) = &f.pending
             && !answered
         {
             assert_eq!(p.text.render(crate::i18n::Locale::En), "选择语言");
+            assert_eq!(f.row_count(), f.history.rows.len() + 1);
             // Keep the first window subscribed while working in another chat.
             let (other_quit, rx) = watch::channel(false);
             let (tx, ready) = tokio::sync::oneshot::channel();
@@ -209,6 +210,13 @@ async fn run() {
     }
     assert!(streamed && answered);
     let before = conn.frames.borrow().history.clone();
+    assert!(before.rows.windows(2).any(
+        |pair| matches!(&pair[0].kind, RowKind::Question(options) if options.len()==1)
+            && pair[0].body == "选择语言"
+            && pair[1].kind == RowKind::Reply
+            && pair[1].body == "中文"
+    ));
+    assert!(conn.frames.borrow().activity.rows.is_empty());
     conn.send
         .send(Command::SetMode {
             mode: AgentMode::Plan,
@@ -291,6 +299,10 @@ async fn run() {
         conn.frames.changed().await.unwrap();
         let f = conn.frames.borrow_and_update().clone();
         if !stopped && f.live.contains("已收到") {
+            assert!(matches!(
+                f.progress,
+                crate::i18n::Caption::Step(_, crate::i18n::Key::Generating)
+            ));
             conn.send
                 .send(Command::Cancel {
                     turn_id: f.levels.phase.turn_id().unwrap(),

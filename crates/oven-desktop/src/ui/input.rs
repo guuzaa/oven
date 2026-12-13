@@ -56,6 +56,18 @@ impl Field {
         self.reveal = true;
         cx.notify();
     }
+    pub fn caret(&self) -> Option<usize> {
+        (!self.composing() && self.cursor == self.anchor).then_some(self.cursor)
+    }
+    pub fn replace_bytes(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_text_in_range(Some(self.units(range)), text, w, cx);
+    }
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }

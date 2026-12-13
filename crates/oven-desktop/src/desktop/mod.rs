@@ -1,6 +1,7 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
 mod chat;
 mod keyboard;
+mod mentions;
 mod preferences;
 mod sessions;
 mod view;
@@ -281,6 +282,10 @@ impl Desktop {
                 let frame = conn.frames.borrow().clone();
                 s.chats
                     .insert(i, Chat::new(root, modified, frame, conn.send, done, cx));
+                cx.observe(&s.chats[&i].composer.draft, move |s, _, cx| {
+                    s.refresh_mentions(i, cx)
+                })
+                .detach();
                 s.activate(i, cx);
                 Some((i, conn.frames))
             }) else {

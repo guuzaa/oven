@@ -36,12 +36,16 @@ impl AnswerTool {
         output.strip_prefix(USER_ANSWER_PREFIX)
     }
 
+    pub fn was_skipped(output: &str) -> bool {
+        output == USER_SKIPPED
+    }
+
     pub fn view_input(input: &Value) -> ToolView {
         labeled(Self::VERB, input, "question")
     }
 
     /// Keep the full prompt so the frontend can wrap and page through it.
-    fn parse(value: &Value) -> Result<Question, String> {
+    pub fn parse(value: &Value) -> Result<Question, String> {
         let args = AnswerArgs::deserialize(value).map_err(|e| format!("answer: {e}"))?;
         let question = args.question.trim();
         if question.is_empty() {

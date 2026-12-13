@@ -1,0 +1,254 @@
+use super::*;
+use oven_app::FileMentions;
+use std::{ops::Range, sync::Mutex};
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+struct Token {
+    range: Range<usize>,
+    query: String,
+}
+
+impl Token {
+    fn at(text: &str, cursor: usize) -> Option<Self> {
+        let before = text.get(..cursor)?;
+        let start = before.rfind('@')?;
+        if before[..start].ends_with(|c: char| c.is_ascii_alphanumeric() || "._+-@".contains(c)) {
+            return None;
+        }
+        let path = &text[start + 1..];
+        let (query, end) = if let Some(quoted) = path.strip_prefix('"') {
+            let len = quoted.find(['"', '\n']).unwrap_or(quoted.len());
+            (&quoted[..len], start + 2 + len)
+        } else {
+            let len = path.find(char::is_whitespace).unwrap_or(path.len());
+            (&path[..len], start + 1 + len)
+        };
+        if cursor > end {
+            return None;
+        }
+        Some(Self {
+            range: start..end,
+            query: query.to_owned(),
+        })
+    }
+
+    fn replacement(&self, text: &str, path: &str) -> (Range<usize>, String) {
+        let mut range = self.range.clone();
+        let directory = path.ends_with('/');
+        let quoted = path.contains(char::is_whitespace);
+        let mut insert = if quoted {
+            format!("@\"{path}")
+        } else {
+            format!("@{path}")
+        };
+        if text[range.start..].starts_with("@\"") && text[range.end..].starts_with('"') {
+            range.end += 1;
+        }
+        if !directory {
+            if quoted {
+                insert.push('"');
+            }
+            if !text[range.end..].starts_with(char::is_whitespace) {
+                insert.push(' ');
+            }
+        }
+        (range, insert)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Mentions {
+    token: Option<Token>,
+    index: Arc<Mutex<Option<FileMentions>>>,
+    task: Option<Task<()>>,
+    pub matches: Vec<String>,
+    pub selected: usize,
+    pub loading: bool,
+}
+
+impl Mentions {
+    pub fn open(&self) -> bool {
+        self.token.is_some()
+    }
+    fn close(&mut self) {
+        self.token = None;
+        self.task = None;
+        self.matches.clear();
+        self.selected = 0;
+        self.loading = false;
+    }
+}
+
+impl Desktop {
+    pub(super) fn refresh_mentions(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get_mut(&id) else {
+            return;
+        };
+        let field = chat.composer.draft.read(cx);
+        let token = field
+            .caret()
+            .and_then(|cursor| Token::at(&field.text, cursor));
+        let m = &mut chat.composer.mentions;
+        if token == m.token {
+            return;
+        }
+        let fresh = !m.open();
+        m.close();
+        cx.notify();
+        let Some(token) = token else { return };
+        m.token = Some(token.clone());
+        m.loading = true;
+        let root = chat.root.clone();
+        let index = m.index.clone();
+        let workers = self.workers.clone();
+        m.task = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let query = token.query.clone();
+            let result = workers
+                .rt
+                .spawn_blocking(move || {
+                    let mut guard = index.lock().unwrap_or_else(|e| e.into_inner());
+                    if fresh || guard.is_none() {
+                        *guard = Some(FileMentions::open(root));
+                    }
+                    let mut matches = guard.as_mut().unwrap().search(&query);
+                    matches.retain(|p| {
+                        !(query.ends_with('/') && p == &query) && !p.contains(['\n', '\r'])
+                    });
+                    matches.truncate(6);
+                    matches
+                })
+                .await;
+            let _ = view.update(cx, |s, cx| {
+                let Some(c) = s.chats.get_mut(&id) else {
+                    return;
+                };
+                let m = &mut c.composer.mentions;
+                if m.token.as_ref() != Some(&token) {
+                    return;
+                }
+                m.matches = result.unwrap_or_default();
+                m.loading = false;
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn fill_mention(
+        &mut self,
+        id: ChatId,
+        path: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active != Some(id) {
+            return;
+        }
+        let Some(c) = self.chats.get_mut(&id) else {
+            return;
+        };
+        let m = &mut c.composer.mentions;
+        let Some(token) = &m.token else { return };
+        let draft = &c.composer.draft;
+        let field = draft.read(cx);
+        if field
+            .caret()
+            .and_then(|i| Token::at(&field.text, i))
+            .as_ref()
+            != Some(token)
+            || !m.matches.iter().any(|p| p == path)
+        {
+            return;
+        }
+        let (range, insert) = token.replacement(&field.text, path);
+        m.close();
+        draft.update(cx, |f, cx| {
+            f.replace_bytes(range, &insert, w, cx);
+            f.focus.focus(w, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn mention_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let c = self.chats.get_mut(&id).unwrap();
+        let field = c.composer.draft.read(cx);
+        let k = &e.keystroke;
+        if self.preferences.open
+            || self.session_menu.is_some()
+            || c.panel != Panel::Chat
+            || c.pending().is_some()
+            || c.mode_cursor.is_some()
+            || !field.focus.is_focused(w)
+            || field.composing()
+            || k.modifiers.shift
+            || k.modifiers.platform
+            || k.modifiers.control
+            || k.modifiers.alt
+        {
+            return;
+        }
+        let m = &mut c.composer.mentions;
+        if !m.open() {
+            return;
+        }
+        let n = m.matches.len();
+        match k.key.as_str() {
+            "escape" => m.close(),
+            "up" if n > 0 => m.selected = (m.selected + n - 1) % n,
+            "down" if n > 0 => m.selected = (m.selected + 1) % n,
+            "enter"
+                if n > 0
+                    && m.token
+                        .as_ref()
+                        .is_some_and(|t| t.query == m.matches[m.selected]) =>
+            {
+                return;
+            }
+            "tab" | "enter" if n > 0 => {
+                let path = m.matches[m.selected].clone();
+                self.fill_mention(id, &path, w, cx);
+            }
+            "tab" => {}
+            "enter" if m.loading => {}
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Token;
+
+    #[test]
+    fn caret_boundaries_and_email() {
+        assert!(Token::at("a@host", 6).is_none());
+        assert!(Token::at("中文 @src", 1).is_none());
+        assert!(Token::at("@src end", 5).is_none());
+        let text = "请看@src/main 后文";
+        let token = Token::at(text, "请看@src".len()).unwrap();
+        assert_eq!(token.query, "src/main");
+        let (range, insert) = token.replacement(text, "src/main.rs");
+        let mut result = text.to_owned();
+        result.replace_range(range, &insert);
+        assert_eq!(result, "请看@src/main.rs 后文");
+    }
+    #[test]
+    fn nested_paths_with_spaces_and_multiple_mentions() {
+        let text = "@lib.rs @文";
+        let token = Token::at(text, text.len()).unwrap();
+        let (range, insert) = token.replacement(text, "文件 目录/");
+        let mut next = text.to_owned();
+        next.replace_range(range, &insert);
+        let token = Token::at(&next, next.len()).unwrap();
+        assert_eq!(token.query, "文件 目录/");
+        let (range, insert) = token.replacement(&next, "文件 目录/a.cpp");
+        next.replace_range(range, &insert);
+        assert_eq!(next, "@lib.rs @\"文件 目录/a.cpp\" ");
+        assert!(Token::at(&next, next.len()).is_none());
+    }
+}
