@@ -126,7 +126,9 @@ catalog! {
     GitLoading:"正在读取 Git 差异…","Reading Git diff…";
     Changes:"文件变更","Changes";
     NoChanges:"暂无文件变更","No changes yet";
-    ChangesHint:"成功的文件写入和编辑会按路径汇总。","File writes and edits will appear here, grouped by path.";
+    Edit:"修改","Edit";
+    NoDetail:"无详细内容","No details";
+    ChangesHint:"文件写入、编辑和失败原因会按路径汇总。","Writes, edits and failures appear here, grouped by path.";
     Start:"从哪里开始？","What are we working on?";
     StartHint:"选择一种工作方式，或直接输入任务。","Choose how to work, or type a task below.";
     AgentHelp:"直接执行任务，可修改文件和运行命令。","Work directly, edit files and run commands.";
@@ -162,6 +164,7 @@ catalog! {
     Send:"发送","Send";
     Keys:"Enter 发送   ·   Shift + Enter 换行","Enter to send   ·   Shift + Enter for a new line";
     Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm";
+    CopyError:"复制完整错误信息","Copy full error";
     Copy:"复制","Copy";
     Expand:"展开","Expand";
     Collapse:"收起","Collapse";

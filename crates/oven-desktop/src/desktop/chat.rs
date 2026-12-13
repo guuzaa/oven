@@ -26,6 +26,7 @@ struct Feedback {
     local: Option<Caption>,
     dismissed: Option<Arc<Caption>>,
     replying: Option<oven_app::UserRequestId>,
+    cancel_sent: Option<oven_app::TurnId>,
 }
 impl Feedback {
     fn visible<'a>(&'a self, error: Option<&'a Arc<Caption>>) -> Option<&'a Caption> {
@@ -168,6 +169,13 @@ impl Chat {
                 }
             })
     }
+    pub(super) fn notice(&self) -> Option<&str> {
+        let (text, time) = self.frame.notice.as_ref()?;
+        if self.error().is_some() || time.elapsed() >= super::NOTICE_DURATION {
+            return None;
+        }
+        text.lines().map(str::trim).find(|line| !line.is_empty())
+    }
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }
@@ -202,6 +210,9 @@ impl Chat {
         // A reply in flight hides the card, but the draft still belongs to
         // the same request until the runtime confirms a different ID.
         let previous = self.frame.pending.as_ref().map(|p| p.id);
+        if frame.levels.phase.turn_id() != self.feedback.cancel_sent {
+            self.feedback.cancel_sent = None;
+        }
         let processed = frame.commands_processed == self.commands_sent;
         if processed || frame.pending.as_ref().map(|p| p.id) != self.feedback.replying {
             self.feedback.replying = None;
@@ -307,10 +318,18 @@ impl Chat {
         }
     }
     pub(super) fn cancel(&mut self) {
-        if let Some(turn_id) = self.frame.levels.phase.turn_id() {
-            self.command(Command::Cancel { turn_id });
-        } else if self.frame.levels.phase == AppPhase::Compacting {
-            self.command(Command::CancelCompaction);
+        match self.frame.levels.phase {
+            AppPhase::Running { turn_id } | AppPhase::Awaiting { turn_id }
+                if self.feedback.cancel_sent != Some(turn_id) =>
+            {
+                if self.command(Command::Cancel { turn_id }) {
+                    self.feedback.cancel_sent = Some(turn_id);
+                }
+            }
+            AppPhase::Compacting => {
+                self.command(Command::CancelCompaction);
+            }
+            _ => {}
         }
     }
     pub(super) fn select_mode(&mut self, mode: AgentMode) {

@@ -74,11 +74,17 @@ fn main() -> anyhow::Result<()> {
                 async {}
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1080.), px(760.)), cx);
+            let minimum = size(px(780.), px(580.));
+            let initial = if window_check {
+                minimum
+            } else {
+                size(px(1080.), px(760.))
+            };
+            let bounds = Bounds::centered(None, initial, cx);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(780.), px(580.))),
+                    window_min_size: Some(minimum),
                     ..Default::default()
                 },
                 move |w, cx| {

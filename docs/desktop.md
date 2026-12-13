@@ -114,13 +114,18 @@ use the arrow keys and Enter, or type a free answer. Approvals require
 an explicit choice. Returning to a waiting chat brings its request back
 into view. An unaccepted response keeps its draft until the request ID
 changes. Holding Enter or Esc does not repeat submission or cancellation.
-Esc leaves composition to the input method, closes
-an open panel or menu, then cancels the active turn when in the chat.
+During composition the input method handles Esc. Clear an active search or
+dismiss a menu or panel with Esc before cancelling the turn. Repeated presses
+send only one cancellation for that turn.
 
-**Changes** (文件变更) groups successful file_edit and file_write calls by path. It
-shows the number of edits and added and removed lines for each file.
-Expand a file to read edits in order. The list renders up to 48 lines per
-chunk. Copy on the file header copies the full diff. Full writes show the
+Brief notices use one line in the header for four seconds. Errors take
+priority. Scroll through a long error or copy its full text before dismissing it.
+
+**Changes** (文件变更) groups file_edit and file_write calls by path.
+Expand a file to read numbered attempts and failure messages in order, in
+chunks of up to 48 lines. Only successful edits contribute to the line
+counts and the copied diff. Files with only failed attempts have no copy
+button. Full writes show the
 supplied contents as additions. Counts include every edit to the same line.
 Choose **Changes → Git diff** for a separate snapshot of tracked changes
 under the project directory relative to HEAD. This includes staged and
@@ -187,7 +192,10 @@ It also closes a worker during a streaming response, checks the cancelled
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The window check requires a directory. It opens the project, changes mode
+The window check requires a directory and uses the minimum window size
+of 780 × 580. It checks that long errors and notices leave room for answers,
+expands a file with a failed edit between two successful edits, and tests
+Esc with a search, an open panel and a running turn. It opens the project, changes mode
 and waits for the worker update. It then renders an in-memory conversation in the native window,
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. It verifies separate scrolling

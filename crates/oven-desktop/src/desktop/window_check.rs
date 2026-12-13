@@ -15,11 +15,13 @@ pub(crate) enum WindowCheck {
     Folded,
     Expanded,
     Question,
+    Diagnostic,
     Away(UserRequestId),
     Returned(UserRequestId),
     Reading,
     Updated,
     Latest,
+    Files,
     Patch,
     Timeline,
     Providers,
@@ -44,7 +46,7 @@ impl WindowCheck {
         }
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
-        if chat.error().is_some() {
+        if chat.error().is_some() && !matches!(self, Self::Diagnostic) {
             return Some(false);
         }
         *self = match *self {
@@ -96,7 +98,7 @@ impl WindowCheck {
                     Arc::new(Row::new(RowKind::Tool("Read README.md".into()), "Oven")),
                     Arc::new(Row::new(
                         RowKind::Assistant,
-                        "已读取 **README.md**。\n\n|文件|数量|\n|---|---:|\n|`README.md`|1|",
+                        "已读取 **README.md**。\n\n```rust\nlet x = 1;\n```\n\n|文件|数量|\n|---|---:|\n|`README.md`|1|",
                     )),
                 ]);
                 chat.update(frame, cx);
@@ -159,6 +161,33 @@ impl WindowCheck {
                 {
                     return None;
                 }
+                chat.frame.notice = Some(("\n 已保存\n详情".into(), std::time::Instant::now()));
+                if chat.notice() != Some("已保存") {
+                    return Some(false);
+                }
+                chat.frame.error = Some(Arc::new("模拟错误详情\n".repeat(60).into()));
+                chat.prompt
+                    .answer
+                    .update(cx, |field, cx| field.set("多行输入\n".repeat(12), cx));
+                Self::Diagnostic
+            }
+            Self::Diagnostic => {
+                let question = chat.prompt.question.bounds();
+                let options = chat.prompt.options.bounds();
+                if chat.notice().is_some()
+                    || question.top() < px(0.)
+                    || question.bottom() > options.top()
+                    || options.bottom() + px(160.) > w.viewport_size().height
+                {
+                    return Some(false);
+                }
+                chat.dismiss_error();
+                chat.frame.notice.as_mut()?.1 -= super::NOTICE_DURATION;
+                if chat.notice().is_some() {
+                    return Some(false);
+                }
+                chat.frame.error = None;
+                chat.frame.notice = None;
                 let request = chat.pending()?.id;
                 chat.prompt
                     .answer
@@ -236,7 +265,24 @@ impl WindowCheck {
                 let mut frame = chat.frame.clone();
                 frame.levels.phase = AppPhase::Idle;
                 frame.live.clear();
+                let mut file = crate::model::FileChange {
+                    path: "示例 文件.rs".into(),
+                    ..Default::default()
+                };
+                file.append("- old\n+ new", false);
+                file.append("目标内容不唯一", true);
+                file.append("- new\n+ final", false);
+                Arc::make_mut(&mut frame.history).files = Arc::new(vec![file]);
                 chat.update(frame, cx);
+                chat.files.toggle("示例 文件.rs", &chat.frame.history.files);
+                chat.switch_panel(Panel::Files);
+                Self::Files
+            }
+            Self::Files => {
+                chat.files.state.bounds_for_item(2)?;
+                if chat.files.state.item_count() != 4 {
+                    return Some(false);
+                }
                 chat.switch_panel(Panel::Patch);
                 chat.patch
                     .loaded(Ok(vec!["- 原内容\n+ 新内容\n".repeat(24); 120]));
@@ -396,7 +442,6 @@ fn check_answer(
     desktop.key(&key("up"), w, cx);
     desktop.key(&key("enter"), w, cx);
     let chat = desktop.chats.get_mut(&id).unwrap();
-    chat.tx = worker;
     let Ok(Command::Respond {
         request_id,
         response: UserResponse::Approval(oven_app::ApprovalDecision::Approved),
@@ -408,5 +453,26 @@ fn check_answer(
     frame.commands_processed += 1;
     frame.pending = None;
     chat.update(frame, cx);
-    request_id == approval && rx.try_recv().is_err()
+    if request_id != approval || rx.try_recv().is_ok() {
+        return false;
+    }
+    let turn = chat.frame.levels.phase.turn_id();
+    chat.switch_panel(Panel::Files);
+    desktop.filtering = true;
+    // Esc dismisses search even after focus moved, then returns from the panel.
+    desktop.key(&key("escape"), w, cx);
+    if desktop.filtering || desktop.chats[&id].panel != Panel::Files {
+        return false;
+    }
+    desktop.key(&key("escape"), w, cx);
+    if desktop.chats[&id].panel != Panel::Chat || rx.try_recv().is_ok() {
+        return false;
+    }
+    desktop.key(&key("escape"), w, cx);
+    desktop.key(&key("escape"), w, cx);
+    let chat = desktop.chats.get_mut(&id).unwrap();
+    chat.tx = worker;
+    chat.frame.commands_processed += 1;
+    matches!(rx.try_recv(),Ok(Command::Cancel{turn_id}) if Some(turn_id)==turn)
+        && rx.try_recv().is_err()
 }

@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Desktop
+- Review failed edits alongside successful changes in order. Copy a file’s diff without error messages.
+- Read brief notices in the header and copy full errors while keeping approvals and answers accessible in small windows.
+- Clear an active search with Esc after focus moves away. Repeated presses send a single cancellation per turn.
 - Follow live activity above the draft and expand the task checklist. Returning to a waiting chat restores the request and any unsent answer.
 - Keep a rejected answer for retry, ignore held Enter and Esc keys, and discard incomplete streaming fragments after a subscription gap.
 - Navigate multiline drafts by line or word, extend selections with Shift and delete whole words with Option on macOS or Ctrl on Windows.

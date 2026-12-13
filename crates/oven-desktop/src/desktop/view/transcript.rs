@@ -86,6 +86,13 @@ impl FileList {
         list
     }
 
+    pub fn toggle(&mut self, path: &str, files: &[FileChange]) {
+        if !self.expanded.remove(path) {
+            self.expanded.insert(path.to_owned());
+        }
+        self.refresh(files);
+    }
+
     pub fn refresh(&mut self, files: &[FileChange]) {
         let mut next = vec![];
         for (i, file) in files.iter().enumerate() {
@@ -119,14 +126,32 @@ impl FileList {
         let (i, part) = self.items[index];
         let file = &files[i];
         if let Some(j) = part {
-            let body = file.chunks[j].clone();
-            let highlights = diff(&body, t);
+            let chunk = &file.chunks[j];
+            let mut block = column().w_full().px_6();
+            if chunk.first {
+                let label = if chunk.failed { Key::Failed } else { Key::Edit };
+                block = block.child(
+                    t.muted(format!("#{} · {}", chunk.attempt, lang.get(label)))
+                        .text_color(rgb(if chunk.failed { t.bad } else { t.muted }))
+                        .py_1(),
+                );
+            }
+            if chunk.body.is_empty() {
+                return block
+                    .child(t.muted(lang.get(Key::NoDetail)))
+                    .into_any_element();
+            }
+            let highlights = if chunk.failed {
+                vec![]
+            } else {
+                diff(&chunk.body, t)
+            };
             return reading.text(
                 (index, 0),
-                body,
+                chunk.body.to_string(),
                 highlights,
                 (style, true),
-                div().w_full().px_6(),
+                block,
                 view,
             );
         }
@@ -152,33 +177,39 @@ impl FileList {
                         let Some(chat) = style.current(app) else {
                             return;
                         };
-                        if !chat.files.expanded.remove(&path) {
-                            chat.files.expanded.insert(path.clone());
-                        }
                         chat.changes.selection = None;
-                        chat.files.refresh(&chat.frame.history.files);
+                        chat.files.toggle(&path, &chat.frame.history.files);
                         cx.notify();
                     });
                 }),
             )
             .child(div().flex_1().truncate().child(file.path.clone()))
-            .child(div().text_color(rgb(t.muted)).child(lang.edits(file.edits)))
-            .child(
-                div()
-                    .text_color(rgb(t.good))
-                    .child(format!("+{}", file.added)),
-            )
-            .child(
-                div()
-                    .text_color(rgb(t.bad))
-                    .child(format!("−{}", file.removed)),
-            )
-            .child(
-                t.button(("copy-file", i), lang.get(Key::Copy), false)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy[i].chunks.join("\n")));
-                    }),
-            )
+            .when(file.failures > 0, |d| {
+                d.child(div().text_color(rgb(t.bad)).child(format!(
+                    "{} {}",
+                    lang.get(Key::Failed),
+                    file.failures
+                )))
+            })
+            .when(file.edits > 0, |d| {
+                d.child(div().text_color(rgb(t.muted)).child(lang.edits(file.edits)))
+                    .child(
+                        div()
+                            .text_color(rgb(t.good))
+                            .child(format!("+{}", file.added)),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(t.bad))
+                            .child(format!("−{}", file.removed)),
+                    )
+                    .child(
+                        t.button(("copy-file", i), lang.get(Key::Copy), false)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy[i].diff()));
+                            }),
+                    )
+            })
             .into_any_element()
     }
 }
@@ -659,22 +690,25 @@ mod tests {
         let mut files = vec![
             FileChange {
                 path: "a.rs".into(),
-                chunks: vec!["a".into(), "b".into()],
+
                 ..Default::default()
             },
             FileChange {
                 path: "b.rs".into(),
-                chunks: vec!["c".into()],
+
                 ..Default::default()
             },
         ];
+        files[0].append("a", false);
+        files[0].append("b", true);
+        files[1].append("c", false);
         let mut list = FileList::new(&files);
         assert_eq!(list.state.item_count(), 2);
         list.expanded.insert("b.rs".into());
         list.expanded.insert("a.rs".into());
         list.refresh(&files);
         assert_eq!(list.state.item_count(), 5);
-        files[0].chunks.push("d".into());
+        files[0].append("d", false);
         list.refresh(&files);
         assert_eq!(list.items[3], (0, Some(2)));
         assert_eq!(list.items[4], (1, None));

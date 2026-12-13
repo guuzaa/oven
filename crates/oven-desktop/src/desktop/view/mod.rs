@@ -91,6 +91,18 @@ impl Desktop {
             );
         }
         if c.panel == Panel::Chat {
+            // Reuse the subtitle slot so a notice cannot move a pending approval.
+            let subtitle = match c.notice() {
+                Some(text) => t
+                    .muted(text.to_owned())
+                    .text_color(rgb(t.accent))
+                    .truncate(),
+                None => t
+                    .muted(c.root.display().to_string())
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_start(),
+            };
             head.child(
                 column()
                     .flex_1()
@@ -102,13 +114,7 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(c.title(self.lang)),
                     )
-                    .child(
-                        t.muted(c.root.display().to_string())
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_start()
-                            .line_height(px(17.)),
-                    ),
+                    .child(subtitle.line_height(px(17.))),
             )
             .child(
                 self.trace_button("trace", "Trace", cx)
@@ -162,58 +168,76 @@ impl Desktop {
                 .gap_2()
                 .child(Icon::Back.draw(16.)),
             )
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .when_some(c.notice(), |slot, text| {
+                        slot.child(
+                            t.muted(text.to_owned())
+                                .text_color(rgb(t.accent))
+                                .truncate(),
+                        )
+                    }),
+            )
             .child(t.muted("Esc"))
         }
     }
 
+    fn copy_error(&self, id: &'static str, message: String) -> Stateful<Div> {
+        self.theme
+            .control(id)
+            .w(px(30.))
+            .aria_label(self.t(Key::CopyError))
+            .child(Icon::Copy.draw(15.))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
+            })
+    }
+
     fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
-        if let Some(error) = c.error() {
-            let mut alert = bar()
-                .mx_5()
-                .px_3()
-                .py_1()
-                .rounded_lg()
-                .bg(rgb(t.removed))
-                .text_color(rgb(t.bad))
-                .child(
-                    div()
-                        .id("issue")
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .max_h(px(64.))
-                        .child(error.render(self.lang)),
+        let message = c.error()?.render(self.lang);
+        let mut alert = bar()
+            .mx_5()
+            .px_3()
+            .py_1()
+            .rounded_lg()
+            .bg(rgb(t.removed))
+            .text_color(rgb(t.bad))
+            .child(
+                div()
+                    .id("issue")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .max_h(px(if c.pending().is_some() { 34. } else { 64. }))
+                    .child(message.clone()),
+            )
+            .child(self.copy_error("copy-issue", message));
+        if !c.composer.last.is_empty()
+            && c.panel == Panel::Chat
+            && c.idle()
+            && c.composer.draft.read(cx).text.is_empty()
+            && c.composer.images.is_empty()
+        {
+            alert =
+                alert.child(
+                    self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
+                        if c.composer.draft.read(cx).text.is_empty() && c.idle() {
+                            c.composer
+                                .draft
+                                .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
+                        }
+                    }),
                 );
-            if !c.composer.last.is_empty()
-                && c.panel == Panel::Chat
-                && c.composer.draft.read(cx).text.is_empty()
-            {
-                alert = alert.child(self.action(
-                    "restore",
-                    self.t(Key::Restore),
-                    false,
-                    cx,
-                    |c, cx| {
-                        c.composer
-                            .draft
-                            .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
-                    },
-                ));
-            }
-            return Some(alert.child(self.action(
-                "clear",
-                self.t(Key::Dismiss),
-                false,
-                cx,
-                |c, _| c.dismiss_error(),
-            )));
         }
-        c.frame
-            .notice
-            .as_ref()
-            .filter(|(_, time)| time.elapsed() < Duration::from_secs(4))
-            .map(|(text, _)| t.muted(text.clone()).truncate().px_6().py_1())
+        Some(alert.child(
+            self.action("clear", self.t(Key::Dismiss), false, cx, |c, _| {
+                c.dismiss_error()
+            }),
+        ))
     }
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -270,6 +294,7 @@ impl Render for Desktop {
                             .flex_1()
                             .child(error.render(self.lang)),
                     )
+                    .child(self.copy_error("copy-open-error", error.render(self.lang)))
                     .when(self.failed_open.is_some(), |b| {
                         b.child(
                             t.button("retry", self.t(Key::Retry), false)

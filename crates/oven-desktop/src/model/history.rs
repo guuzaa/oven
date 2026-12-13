@@ -66,27 +66,60 @@ pub struct FileChange {
     pub edits: usize,
     pub added: usize,
     pub removed: usize,
-    pub chunks: Vec<String>,
+    pub failures: usize,
+    pub chunks: Vec<FileChunk>,
+}
+
+#[derive(Clone)]
+pub struct FileChunk {
+    pub attempt: usize,
+    pub first: bool,
+    pub failed: bool,
+    pub body: Arc<str>,
 }
 
 impl FileChange {
-    pub(crate) fn append(&mut self, diff: &str) {
-        self.edits += 1;
-        let mut chunk = String::new();
-        for (i, line) in diff.lines().enumerate() {
-            if i > 0 && i % 48 == 0 {
-                self.chunks.push(std::mem::take(&mut chunk));
-            }
-            self.added += usize::from(line.starts_with('+'));
-            self.removed += usize::from(line.starts_with('-'));
-            if !chunk.is_empty() {
-                chunk.push('\n');
-            }
-            chunk.push_str(line);
+    pub(crate) fn append(&mut self, text: &str, failed: bool) {
+        if failed {
+            self.failures += 1;
+        } else {
+            self.edits += 1;
         }
-        if !chunk.is_empty() {
-            self.chunks.push(chunk);
+        let attempt = self.edits + self.failures;
+        let mut lines = text.lines().peekable();
+        let mut first = true;
+        loop {
+            let mut chunk = String::new();
+            for (i, line) in lines.by_ref().take(48).enumerate() {
+                if !failed {
+                    self.added += usize::from(line.starts_with('+'));
+                    self.removed += usize::from(line.starts_with('-'));
+                }
+                if i > 0 {
+                    chunk.push('\n');
+                }
+                chunk.push_str(line);
+            }
+            self.chunks.push(FileChunk {
+                attempt,
+                first,
+                failed,
+                body: chunk.into(),
+            });
+            if lines.peek().is_none() {
+                break;
+            }
+            first = false;
         }
+    }
+
+    pub fn diff(&self) -> String {
+        self.chunks
+            .iter()
+            .filter(|c| !c.failed && !c.body.is_empty())
+            .map(|c| c.body.as_ref())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -211,9 +244,12 @@ impl History {
                             row.body = output;
                             row.failed = *is_error;
                             if matches!(call.name(), "file_edit" | "file_write")
-                                && !is_error
                                 && let Some(path) = call.input()["path"].as_str()
-                                && let Some(diff) = &row.detail
+                                && let Some(detail) = if *is_error {
+                                    Some(row.body.as_str())
+                                } else {
+                                    row.detail.as_deref()
+                                }
                             {
                                 let files = Arc::make_mut(&mut self.files);
                                 let index = files
@@ -226,7 +262,7 @@ impl History {
                                         });
                                         files.len() - 1
                                     });
-                                files[index].append(diff);
+                                files[index].append(detail, *is_error);
                             }
                         } else {
                             let mut row = Row::new(RowKind::Tool(String::new()), output);
@@ -298,6 +334,34 @@ mod tests {
         assert_eq!(after.files[0].path, "a.rs");
         assert_eq!(after.files[0].edits, 1);
     }
+    #[test]
+    fn failed_write_keeps_reason_in_order_without_changing_diff() {
+        let mut cache = HistoryCache::default();
+        let mut messages = Vec::new();
+        for (id, failed) in [("first", false), ("second", true), ("third", false)] {
+            messages.push(Arc::new(Message::assistant(vec![ContentBlock::tool_use(
+                id,
+                "file_write",
+                serde_json::json!({"path":"中文 文件","content":id}),
+            )])));
+            messages.push(Arc::new(Message::tool_result(
+                id,
+                "- denied\n+ retry",
+                failed,
+            )));
+        }
+        let history = cache.project(&messages, &[]);
+        let file = &history.files[0];
+        assert_eq!(
+            (file.edits, file.failures, file.added, file.removed),
+            (2, 1, 2, 0)
+        );
+        assert_eq!(file.diff(), "+ first\n+ third");
+        assert_eq!(file.chunks[1].body.as_ref(), "- denied\n+ retry");
+        assert!(file.chunks[1].failed);
+        assert_eq!(file.chunks[2].attempt, 3);
+    }
+
     #[test]
     fn answer_history_keeps_markdown_choices_free_text_and_skip() {
         let prompt = "输出是什么？\n\n```cpp\nint n = 7;\n```";

@@ -47,17 +47,19 @@ impl Desktop {
         if self.search.read(cx).focus.is_focused(w) && self.search.read(cx).composing() {
             return;
         }
+        if self.filtering && k.key == "escape" && !self.preferences.open {
+            self.clear_search(cx);
+            self.refocus = true;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if self.search.read(cx).focus.is_focused(w) && !cmd {
             if k.key == "enter" {
                 let first = self.groups(cx).iter().find_map(|g| g.chats.first());
                 if let Some(item) = first {
                     self.select_session(item.target.clone(), cx)
                 }
-                cx.stop_propagation()
-            } else if k.key == "escape" {
-                self.clear_search(cx);
-                self.refocus = true;
-                cx.notify();
                 cx.stop_propagation()
             }
             return;

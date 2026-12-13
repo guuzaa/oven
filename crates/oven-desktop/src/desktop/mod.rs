@@ -22,6 +22,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
 pub(crate) use window_check::WindowCheck;
 
+const NOTICE_DURATION: Duration = Duration::from_secs(4);
+
 impl Global for Locale {}
 pub struct Desktop {
     workers: Arc<Workers>,
@@ -330,7 +332,7 @@ impl Desktop {
                         s.trim_chats(cx);
                         if notify {
                             cx.spawn(async move |view, cx| {
-                                cx.background_executor().timer(Duration::from_secs(4)).await;
+                                cx.background_executor().timer(NOTICE_DURATION).await;
                                 let _ = view.update(cx, |_, cx| cx.notify());
                             })
                             .detach()

@@ -194,13 +194,15 @@ impl Desktop {
         .into_any_element()
     }
 
-    fn request(&self, c: &Chat, p: &crate::model::Prompt, cx: &Context<Self>) -> Div {
+    fn request(&self, c: &Chat, p: &crate::model::Prompt, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        // Reserve room for multiline answers and diagnostics at minimum height.
+        let limit = (w.viewport_size().height * 0.5 - px(238.)).clamp(px(52.), px(112.));
         let mut choices = column()
             .flex_shrink_0()
             .id("options")
             .track_scroll(&c.prompt.options)
-            .max_h(px(112.))
+            .max_h(limit)
             .overflow_y_scroll()
             .gap_1();
         for (j, (label, response)) in p.options.iter().enumerate() {
@@ -273,7 +275,7 @@ impl Desktop {
                     div()
                         .id("question")
                         .track_scroll(&c.prompt.question)
-                        .max_h(px(112.))
+                        .max_h(limit)
                         .overflow_y_scroll()
                         .child(c.reading.row(
                             c.frame.history.rows.len() + c.frame.live.len(),
@@ -289,7 +291,7 @@ impl Desktop {
                     div()
                         .id("question")
                         .track_scroll(&c.prompt.question)
-                        .max_h(px(86.))
+                        .max_h(limit.min(px(86.)))
                         .overflow_y_scroll()
                         .px_2()
                         .child(p.text.render(self.lang)),
@@ -520,7 +522,7 @@ impl Desktop {
                     .shadow_sm()
                     .p_3()
                     .gap_3()
-                    .when_some(pending, |card, p| card.child(self.request(c, p, cx)))
+                    .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("image-drop")
                     .when(pending.is_none(), |card| {
                         card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {

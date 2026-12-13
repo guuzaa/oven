@@ -502,11 +502,15 @@ fn large_edits_keep_order_and_counts_across_chunk_boundaries() {
         .map(|i| format!("+ 中文行 {i}"))
         .collect::<Vec<_>>()
         .join("\n");
-    file.append(&diff);
-    file.append("- 删除\n+ 替换");
+    file.append(&diff, false);
+    file.append("- 删除\n+ 替换", false);
     assert_eq!((file.edits, file.added, file.removed), (2, 5001, 1));
-    assert!(file.chunks.iter().all(|chunk| chunk.lines().count() <= 48));
-    assert_eq!(file.chunks.join("\n"), format!("{diff}\n- 删除\n+ 替换"));
+    assert!(
+        file.chunks
+            .iter()
+            .all(|chunk| chunk.body.lines().count() <= 48)
+    );
+    assert_eq!(file.diff(), format!("{diff}\n- 删除\n+ 替换"));
 }
 
 #[test]
