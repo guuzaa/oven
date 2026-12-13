@@ -28,6 +28,11 @@ catalog! {
     ImageMissing:"图片不可用","Image unavailable";
     Importing:"正在读取图片…","Loading image…";
     Preferences:"设置","Settings";
+    Handoff:"交接到新对话","Hand off to new chat";
+    HandoffRequests:"用户要求与约束（摘录）","User requests and constraints (excerpts)";
+    HandoffReply:"上一轮回复（摘录，需核对）","Previous reply (excerpt, verify before relying on it)";
+    HandoffFailures:"次失败","failed edits";
+    HandoffVerify:"请先核对当前代码和未完成事项，验证已有改动后继续。","Check the current code and outstanding tasks. Verify existing changes before continuing.";
     Memory:"项目记忆","Project memory";
     NoteInstruction:"导入项目指令","Import instructions";
     NoteReference:"导入历史资料","Import reference";

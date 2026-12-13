@@ -79,6 +79,17 @@ untouched.
 the version that opened in the editor. If it has changed, copy your edits,
 cancel and reload. The editor only lists workspace notes.
 
+## Hand off to another model
+
+Open a saved chat, wait for the turn to finish and choose **Hand off to new
+chat** from its sidebar menu. Review the draft and select a model before
+sending. The source conversation remains unchanged. The draft includes
+the session ID, model, first and five most recent user requests or answers,
+the last assistant reply, up to 30 changed file paths and the task checklist.
+Long excerpts end with an ellipsis. Check for omitted constraints and add
+any outstanding tests. The draft excludes tool output, reasoning, images
+and unsent input.
+
 ## Desktop controls
 
 Oven follows the system appearance. It starts in Simplified Chinese for

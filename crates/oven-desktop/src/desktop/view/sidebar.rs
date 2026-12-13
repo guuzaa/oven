@@ -265,8 +265,19 @@ impl Desktop {
         } else {
             Key::PinChat
         };
+        let handoff = match menu.item.target {
+            Target::Live(id)
+                if self
+                    .chats
+                    .get(&id)
+                    .is_some_and(|c| c.idle() && c.frame.levels.session.id.is_some()) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
         let content = column()
-            .w(px(184.))
+            .w(px(210.))
             .p_1()
             .rounded_lg()
             .bg(rgb(t.page))
@@ -282,6 +293,12 @@ impl Desktop {
                 t.nav("pin-session", Icon::Pin, self.t(label))
                     .on_click(cx.listener(move |s, _, _, cx| s.toggle_pin(&pin, cx))),
             )
+            .when_some(handoff, |b, id| {
+                b.child(
+                    t.nav("handoff", Icon::Forward, self.t(Key::Handoff))
+                        .on_click(cx.listener(move |s, _, _, cx| s.handoff(id, cx))),
+                )
+            })
             .child(
                 t.nav("delete-session", Icon::Trash, self.t(Key::DeleteChat))
                     .text_color(rgb(t.bad))

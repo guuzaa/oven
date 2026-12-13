@@ -34,6 +34,7 @@ pub(crate) enum WindowCheck {
     Restored,
     Notes,
     NoteEditor,
+    Handoff,
 }
 
 impl WindowCheck {
@@ -479,10 +480,24 @@ impl WindowCheck {
             }
             Self::NoteEditor => {
                 let body = chat.notes.body.read(cx);
+                if chat.panel != Panel::Memory
+                    || !body.focus.is_focused(w)
+                    || body.text.trim() != "保留项目知识"
+                {
+                    return Some(false);
+                }
+                desktop.handoff(active, cx);
+                Self::Handoff
+            }
+            Self::Handoff => {
+                let draft = &chat.composer.draft.read(cx).text;
                 return Some(
-                    chat.panel == Panel::Memory
-                        && body.focus.is_focused(w)
-                        && body.text.trim() == "保留项目知识",
+                    chat.frame.levels.session.id.is_none()
+                        && draft.contains("升级前的问题")
+                        && draft.contains("保留的回答")
+                        && draft.contains("upgrade-fixture")
+                        && chat.frame.history.rows.is_empty()
+                        && chat.frame.levels.phase.is_idle(),
                 );
             }
         };

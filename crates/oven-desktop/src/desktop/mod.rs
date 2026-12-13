@@ -1,6 +1,7 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
 mod activity;
 mod chat;
+mod handoff;
 mod images;
 mod keyboard;
 mod mentions;
@@ -44,7 +45,7 @@ pub struct Desktop {
     lang: Locale,
     theme: crate::ui::Theme,
     sidebar_open: bool,
-    failed_open: Option<(PathBuf, Option<String>)>,
+    failed_open: Option<(PathBuf, Option<String>, Option<String>)>,
     refocus: bool,
     preview: Option<oven_llm::ImageRef>,
 }
@@ -237,6 +238,15 @@ impl Desktop {
         .detach()
     }
     fn open(&mut self, root: PathBuf, id: Option<String>, cx: &mut Context<Self>) {
+        self.open_with_draft(root, id, None, cx)
+    }
+    fn open_with_draft(
+        &mut self,
+        root: PathBuf,
+        id: Option<String>,
+        draft: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(id) = &id
             && let Some(i) = self
                 .chats
@@ -279,7 +289,7 @@ impl Desktop {
                             Some(error) => error.0.into(),
                             None => e.to_string().into(),
                         });
-                        s.failed_open = Some((root, id));
+                        s.failed_open = Some((root, id, draft));
                         return None;
                     }
                 };
@@ -302,6 +312,12 @@ impl Desktop {
                     s.refresh_mentions(i, cx)
                 })
                 .detach();
+                if let Some(text) = draft {
+                    s.chats[&i]
+                        .composer
+                        .draft
+                        .update(cx, |f, cx| f.set(text, cx));
+                }
                 s.activate(i, cx);
                 Some((i, conn.frames))
             }) else {

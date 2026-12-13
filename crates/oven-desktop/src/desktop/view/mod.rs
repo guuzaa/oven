@@ -308,8 +308,8 @@ impl Render for Desktop {
                         b.child(
                             t.button("retry", self.t(Key::Retry), false)
                                 .on_click(cx.listener(|s, _, _, cx| {
-                                    if let Some((root, id)) = s.failed_open.take() {
-                                        s.open(root, id, cx)
+                                    if let Some((root, id, draft)) = s.failed_open.take() {
+                                        s.open_with_draft(root, id, draft, cx)
                                     }
                                 })),
                         )
