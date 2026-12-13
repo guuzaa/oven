@@ -318,6 +318,12 @@ impl MarkdownStream {
         self.seen = 0;
     }
 
+    /// Only the tail can change when more text arrives.
+    pub(super) fn render_parts(&mut self, body: &str) -> (&[MdLine], &[MdLine]) {
+        self.render(body);
+        self.lines.split_at(self.settled_len)
+    }
+
     /// Renders `body`, which extends the body of the previous call, and
     /// returns its lines.
     pub(super) fn render(&mut self, body: &str) -> &[MdLine] {
@@ -1187,7 +1193,7 @@ pub(super) fn layout_table(md: &MdLine, avail: usize) -> Option<Vec<MdLine>> {
     if !stacked && indent_w + gap_w + natural + table.drift <= avail {
         return None;
     }
-    // `take_cols` budgets by terminal width, so the columns reserve the drift:
+    // `wrap_md_plain` budgets by terminal width, so the columns reserve the drift:
     // a row that only fits the buffer would be re-wrapped outside its columns.
     let widths = fit_columns(
         &table.widths,
@@ -1601,7 +1607,7 @@ fn width_of(ch: char) -> usize {
 
 /// Extra columns the terminal advances for `ch` beyond the buffer: ambiguous
 /// characters are one cell wide and two on a CJK terminal, and the wrap budget
-/// in `take_cols` counts the wider width.
+/// in `wrap_md_plain` counts the wider width.
 fn drift_of(ch: char) -> usize {
     ch.width_cjk().unwrap_or(0).saturating_sub(width_of(ch))
 }
@@ -1820,7 +1826,7 @@ mod tests {
             .iter()
             .find(|line| line.source.contains("foo—"))
             .expect("body row");
-        // `take_cols` re-wraps anything wider than `avail` counting ambiguous
+        // `wrap_md_plain` re-wraps anything wider than `avail` counting ambiguous
         // glyphs double, which would spill the row outside its columns.
         for (avail, want) in [
             (20, vec!["a  foo—barbaz—qu", "   x—zug—zip"]),

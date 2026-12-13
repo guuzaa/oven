@@ -5612,3 +5612,134 @@ fn reading_a_diff_tracks_the_same_line_when_work_above_it_folds() {
             .any(|row| row.contains("done"))
     );
 }
+
+#[test]
+#[ignore = "manual timing of session restore, repaint and scrolling"]
+fn bench_transcript_history() {
+    use std::time::Instant;
+    for turns in [100, 1_000, 5_000] {
+        let history: Vec<_> = (0..turns)
+            .flat_map(|i| {
+                [
+                    (
+                        Arc::new(Message::user_text(format!("Review change number {i}"))),
+                        0,
+                        None,
+                    ),
+                    (
+                        Arc::new(Message::assistant_text("The change looks good.")),
+                        0,
+                        None,
+                    ),
+                ]
+            })
+            .collect();
+        let mut restore = Vec::new();
+        let mut frame = Vec::new();
+        let mut scroll = Vec::new();
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        let state = State::new();
+        for _ in 0..7 {
+            let mut t = Transcript::new();
+            let start = Instant::now();
+            t.seed_timed(&history);
+            restore.push(start.elapsed());
+            terminal.draw(|f| t.draw(f, f.area(), &state)).unwrap();
+            assert!(t.has_sticky_prompt());
+            let start = Instant::now();
+            for _ in 0..10 {
+                terminal.draw(|f| t.draw(f, f.area(), &state)).unwrap();
+            }
+            frame.push(start.elapsed() / 10);
+            let start = Instant::now();
+            for _ in 0..10 {
+                t.scroll_up(20);
+                t.scroll_down(20);
+                std::hint::black_box(t.top);
+            }
+            scroll.push(start.elapsed() / 10);
+        }
+        restore.sort();
+        frame.sort();
+        scroll.sort();
+        eprintln!(
+            "{turns} turns: seed {:?}, redraw {:?}, scroll pair {:?}",
+            restore[3], frame[3], scroll[3]
+        );
+    }
+}
+
+#[test]
+#[ignore = "manual timing of streaming Markdown layout after a long answer"]
+fn bench_transcript_stream() {
+    for lines in [20, 200, 2_000] {
+        let prefix = "- **Change** in `src/main.rs` with 中文 text\n".repeat(lines);
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let mut t = stream_markdown(&[&prefix, "tail"], 80);
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                t.push_stream(LineKind::Text, " more");
+                t.rewrap_stream();
+                std::hint::black_box(&t.wrapped_stream);
+            }
+            samples.push(start.elapsed() / 10);
+            assert_eq!(t.wrapped_stream.len(), lines + 1);
+        }
+        samples.sort();
+        eprintln!("{lines} lines, tail update: {:?}", samples[3]);
+    }
+}
+
+#[test]
+#[ignore = "manual timing of one long unbroken Markdown line"]
+fn bench_transcript_long_line() {
+    for bytes in [4096, 32768, 65536] {
+        let text = "abcdefgh".repeat(bytes / 8);
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let start = std::time::Instant::now();
+            let t = stream_markdown(&[&text], 80);
+            samples.push(start.elapsed());
+            assert!(t.wrapped_stream.len() > bytes / 80);
+        }
+        samples.sort();
+        eprintln!("{bytes} bytes, single line: {:?}", samples[3]);
+    }
+}
+
+#[test]
+fn streaming_reuses_settled_lines_across_blanks_and_resizes() {
+    let mut t = Transcript::new();
+    t.push_prompt(LineKind::User, "question");
+    let mut body = String::new();
+    for (width, chunk) in [
+        (44, "## Heading\n\n- **bold** 中文\n- two\n"),
+        (44, "   \n\n   "),
+        (44, "text\n\n| a | b |\n"),
+        (21, "| --- | --- |\n| left | right |\n"),
+        (21, "\n```rust\nfn main() {}\n```\n"),
+        (21, "end"),
+        (70, " of reply"),
+    ] {
+        body.push_str(chunk);
+        t.push_stream(LineKind::Text, chunk);
+        if t.area.width != width {
+            ready(&mut t, Rect::new(0, 0, width, 60));
+        } else {
+            t.rewrap_stream();
+        }
+        let mut fresh = Transcript::new();
+        fresh.push_prompt(LineKind::User, "question");
+        fresh.push_stream(LineKind::Text, &body);
+        ready(&mut fresh, t.area);
+        assert_eq!(
+            span_fingerprint(&t.wrapped_stream),
+            span_fingerprint(&fresh.wrapped_stream)
+        );
+    }
+    let start = t.wrapped.len() + 1;
+    let end = t.total_lines() - 1;
+    select_rows(&mut t, start, end);
+    assert_eq!(t.selected_text().as_deref(), Some(body.as_str()));
+}

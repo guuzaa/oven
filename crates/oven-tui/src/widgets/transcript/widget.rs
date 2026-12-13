@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,13 @@ const RETRY_NOTICE_MIN_WAIT_MS: u64 = 1000;
 /// The reason a cancelled turn gives.
 const CANCELLED_REASON: &str = "cancelled";
 
+/// A settled Markdown prefix and its visual rows (including the separator).
+#[derive(Default)]
+struct StreamPrefix {
+    markdown_lines: usize,
+    visual_rows: usize,
+}
+
 pub struct Transcript {
     pub(super) rows: Vec<Row>,
     pub(super) wrapped: Vec<Line<'static>>,
@@ -59,12 +67,17 @@ pub struct Transcript {
     copies: Vec<LineCopy>,
     /// Wrapped-line offset where each row starts, parallel to `rows`.
     row_offsets: Vec<usize>,
+    /// Logical indices survive reflow. Wrapped positions come from row_offsets.
+    prompt_rows: Vec<usize>,
+    /// New or toggled bodies to check on the next automatic fold.
+    pending_folds: BTreeSet<usize>,
     streaming: String,
     stream_kind: LineKind,
     /// Whether new streamed text needs to be parsed and wrapped for display.
     stream_dirty: bool,
     /// The streaming body, parsed once per line instead of once per frame.
     markdown: MarkdownStream,
+    stream_prefix: StreamPrefix,
     pub(super) wrapped_stream: Vec<Line<'static>>,
     stream_copies: Vec<LineCopy>,
     /// None follows newest content; Some is an anchored wrapped-line index.
@@ -96,10 +109,13 @@ impl Transcript {
             wrapped: Vec::new(),
             copies: Vec::new(),
             row_offsets: Vec::new(),
+            prompt_rows: Vec::new(),
+            pending_folds: BTreeSet::new(),
             streaming: String::new(),
             stream_kind: LineKind::Text,
             stream_dirty: false,
             markdown: MarkdownStream::new(),
+            stream_prefix: StreamPrefix::default(),
             wrapped_stream: Vec::new(),
             stream_copies: Vec::new(),
             top: None,
@@ -155,10 +171,7 @@ impl Transcript {
     }
 
     pub(crate) fn rewind_text(&self) -> Option<String> {
-        let row = self
-            .rows
-            .iter()
-            .rfind(|row| matches!(row.kind, LineKind::User | LineKind::Shell))?;
+        let row = &self.rows[*self.prompt_rows.last()?];
         Some(if row.kind == LineKind::Shell {
             oven_app::display_shell_line(&row.text)
         } else {
@@ -439,13 +452,17 @@ impl Transcript {
 
     /// The prompt row whose wrapped lines hold `line`.
     fn prompt_row_containing(&self, line: usize) -> Option<usize> {
-        self.rows.iter().enumerate().find_map(|(idx, row)| {
-            if !row.kind.is_prompt() {
-                return None;
-            }
-            let (start, end) = self.row_span(idx)?;
-            (start <= line && line < end).then_some(idx)
-        })
+        let idx = self.row_at_line(line)?;
+        self.rows[idx].kind.is_prompt().then_some(idx)
+    }
+
+    fn row_at_line(&self, line: usize) -> Option<usize> {
+        if line >= self.wrapped.len() {
+            return None;
+        }
+        self.row_offsets
+            .partition_point(|&offset| offset <= line)
+            .checked_sub(1)
     }
 
     /// The wrapped lines of one row, from its first line to the start of the
@@ -664,6 +681,13 @@ impl Transcript {
     }
 
     fn append_row(&mut self, kind: LineKind, text: String, collapsible: Option<Collapsible>) {
+        let idx = self.rows.len();
+        if kind.is_prompt() {
+            self.prompt_rows.push(idx);
+        }
+        if collapsible.is_some() {
+            self.pending_folds.insert(idx);
+        }
         self.rows.push(Row {
             kind,
             text,
@@ -672,15 +696,20 @@ impl Transcript {
             prompt_scroll: 0,
             prompt_body: 0,
         });
+        if self.wrapped.is_empty() {
+            self.stream_prefix = StreamPrefix::default();
+        }
         self.row_offsets.push(self.wrapped.len());
-        self.wrap_row(self.rows.len() - 1);
+        self.wrap_row(idx);
     }
 
     /// Closes every body a new row opens, and rewraps just those rows: a row
     /// rewrapped in place shifts the ones after it as a block, so walking the
     /// rows forwards keeps every span valid for the next one.
     fn collapse_open(&mut self) {
-        for idx in 0..self.rows.len() {
+        // A pinned child can keep its parent open. Toggling that child
+        // registers the parent again. Live edits fold in close_changes.
+        while let Some(idx) = self.pending_folds.pop_first() {
             if self
                 .changes
                 .as_ref()
@@ -814,6 +843,7 @@ impl Transcript {
         self.wrapped_stream.clear();
         self.stream_copies.clear();
         self.markdown.reset();
+        self.stream_prefix = StreamPrefix::default();
         (
             self.stream_kind,
             trim_message(&std::mem::take(&mut self.streaming)),
@@ -1012,9 +1042,9 @@ impl Transcript {
 
     pub(super) fn rewrap_stream(&mut self) {
         self.stream_dirty = false;
-        self.wrapped_stream.clear();
-        self.stream_copies.clear();
         let width = self.width();
+        self.wrapped_stream.truncate(self.stream_prefix.visual_rows);
+        self.stream_copies.truncate(self.stream_prefix.visual_rows);
         if width == 0 || self.streaming.is_empty() {
             return;
         }
@@ -1028,36 +1058,44 @@ impl Transcript {
         if body.is_empty() {
             return;
         }
-        let mut lines = Vec::new();
-        let mut copies = Vec::new();
         let mut buf = Buf {
-            lines: &mut lines,
-            copies: &mut copies,
+            lines: &mut self.wrapped_stream,
+            copies: &mut self.stream_copies,
         };
+        let separator = !self.wrapped.is_empty();
+        if separator && buf.lines.is_empty() {
+            buf.push_visual(Line::from(""));
+        }
         if self.stream_kind == LineKind::Text {
-            wrap_markdown_into(&mut buf, self.markdown.render(body), width);
+            let (settled, tail) = self.markdown.render_parts(body);
+            let offset = self.stream_prefix.markdown_lines;
+            wrap_markdown_into(&mut buf, &settled[offset..], width, offset);
+            let boundary = buf.lines.len();
+            wrap_markdown_into(&mut buf, tail, width, settled.len());
+            while buf.lines.last().is_some_and(|line| !line_has_glyph(line)) {
+                buf.lines.pop();
+                buf.copies.pop();
+            }
+            // A blank line hidden at the caret may become visible later.
+            // Only advance past rows that survived the trim.
+            if boundary <= buf.lines.len() {
+                self.stream_prefix = StreamPrefix {
+                    markdown_lines: settled.len(),
+                    visual_rows: boundary,
+                };
+            }
         } else {
             wrap_body_into(&mut buf, self.stream_kind, body, width);
-        }
-        if self.stream_kind == LineKind::Text {
-            while lines.last().is_some_and(|line| !line_has_glyph(line)) {
-                lines.pop();
-                copies.pop();
+            if separator && buf.lines.len() == 1 {
+                buf.lines.clear();
+                buf.copies.clear();
             }
         }
-        if lines.is_empty() {
-            return;
-        }
-        if !self.wrapped.is_empty() {
-            self.wrapped_stream.push(Line::from(""));
-            self.stream_copies.push(LineCopy::Visual);
-        }
-        self.wrapped_stream.append(&mut lines);
-        self.stream_copies.append(&mut copies);
         debug_assert_eq!(self.wrapped_stream.len(), self.stream_copies.len());
     }
 
     pub(super) fn rewrap_all(&mut self) {
+        self.stream_prefix = StreamPrefix::default();
         self.wrapped.clear();
         self.copies.clear();
         self.row_offsets.clear();
@@ -1235,20 +1273,18 @@ impl Transcript {
     /// Prompt of the turn that contains `line`: the latest user or shell row
     /// whose wrapped lines start at or before it.
     fn sticky_prompt_range(&self, line: usize) -> Option<(usize, usize)> {
-        let mut found = None;
-        for (idx, row) in self.rows.iter().enumerate() {
-            if !row.kind.is_prompt() {
-                continue;
-            }
-            let Some(range) = self.row_wrapped_range(idx) else {
-                continue;
-            };
-            if range.0 > line {
-                break;
-            }
-            found = Some(range);
+        if self.wrapped.is_empty() {
+            return None;
         }
-        found
+        let end = self
+            .prompt_rows
+            .partition_point(|&idx| self.row_offsets[idx] <= line);
+        // The separator belongs to the new row for scrolling, but the
+        // previous prompt stays pinned until the new frame actually starts.
+        self.prompt_rows[..end].iter().rev().find_map(|&idx| {
+            self.row_wrapped_range(idx)
+                .filter(|&(start, _)| start <= line)
+        })
     }
 
     /// Raw wrapped span of a prompt, including its frame, so scrolling can
@@ -1296,10 +1332,7 @@ impl Transcript {
             return None;
         }
         let line = self.pos_at(column, row).line;
-        let idx = self
-            .row_offsets
-            .partition_point(|&offset| offset <= line)
-            .checked_sub(1)?;
+        let idx = self.row_at_line(line)?;
         let headers = &self.rows[idx].headers;
         let pos = headers
             .partition_point(|header| header.line <= line)
@@ -1349,6 +1382,7 @@ impl Transcript {
         }
         let opening_diff = kind == Some(LineKind::Diff) && target.is_expanded();
         let pinned = target.open_state().pinned;
+        self.pending_folds.insert(row);
         if self.rows[row].kind == LineKind::Changes {
             self.reading_diff = opening_diff;
         }

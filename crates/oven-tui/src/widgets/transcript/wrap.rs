@@ -303,7 +303,7 @@ pub(super) fn wrap_row_into(
 
 pub(super) fn wrap_body_into(buf: &mut Buf<'_>, kind: LineKind, text: &str, width: usize) {
     if kind == LineKind::Text {
-        wrap_markdown_into(buf, &render_markdown(text), width);
+        wrap_markdown_into(buf, &render_markdown(text), width, 0);
         return;
     }
     for line in format_lines(kind, text) {
@@ -1073,23 +1073,20 @@ fn wrap_line_into(buf: &mut Buf<'_>, line: &Line<'static>, width: usize, kind: L
     }
 }
 
-struct Glyph {
-    ch: char,
-    style: Style,
-    /// Columns in the copy map. Matches the markdown run, which is the cell
-    /// the buffer (and a mouse click) uses.
+pub(super) fn wrap_markdown_into(
+    buf: &mut Buf<'_>,
+    md_lines: &[MdLine],
     width: usize,
-    /// Columns the terminal advances. Ambiguous glyphs such as `•` and `│`
-    /// are one cell here and two on a CJK terminal.
-    terminal: usize,
-}
-
-pub(super) fn wrap_markdown_into(buf: &mut Buf<'_>, md_lines: &[MdLine], width: usize) {
+    offset: usize,
+) {
+    if md_lines.is_empty() {
+        return;
+    }
     let first = line_prefix(LineKind::Text);
     let rest = continuation_prefix(LineKind::Text, &first);
     let style = LineKind::Text.style();
     for (i, md) in md_lines.iter().enumerate() {
-        let gutter = if i == 0 {
+        let gutter = if offset == 0 && i == 0 {
             first.as_str()
         } else {
             rest.as_str()
@@ -1100,11 +1097,7 @@ pub(super) fn wrap_markdown_into(buf: &mut Buf<'_>, md_lines: &[MdLine], width: 
 
 fn wrap_md_line(buf: &mut Buf<'_>, gutter: &str, gutter_style: Style, md: &MdLine, width: usize) {
     let gutter_w = gutter.width();
-    let body_cols = glyphs_of(&md.spans)
-        .iter()
-        .map(|glyph| glyph.width)
-        .sum::<usize>();
-    let avail = markdown_body_budget(width, gutter_w, body_cols);
+    let avail = markdown_body_budget(width, gutter_w, md);
     if let Some(lines) = layout_table(md, avail) {
         let continuation = " ".repeat(gutter_w);
         for (i, line) in lines.iter().enumerate() {
@@ -1129,49 +1122,67 @@ fn wrap_md_plain(
     hard_break: bool,
 ) {
     let gutter_w = gutter.width();
-    let glyphs = glyphs_of(&md.spans);
-    let body_cols = glyphs.iter().map(|glyph| glyph.width).sum::<usize>();
-    let avail = markdown_body_budget(width, gutter_w, body_cols);
+    let avail = markdown_body_budget(width, gutter_w, md);
     let hang = md.hang.min(avail.saturating_sub(1));
-    let continuation = " ".repeat(gutter_w);
-    if body_cols == 0 {
-        buf.push_md(
-            Line::from(vec![
-                Span::styled(gutter.to_string(), gutter_style),
-                Span::raw(""),
-            ]),
-            md,
-            gutter_w,
-            0,
-            0,
-            hard_break,
-        );
-        return;
-    }
+    let mut glyphs = md
+        .spans
+        .iter()
+        .flat_map(|span| span.content.chars().map(move |ch| (ch, span.style)))
+        .peekable();
     let mut from = 0;
-    let mut first = true;
-    while from < body_cols {
-        let room = if first { avail } else { avail - hang }.max(1);
-        let to = take_cols(&glyphs, from, room);
-        if to <= from {
+    loop {
+        let first = from == 0;
+        let indent = if first { 0 } else { hang };
+        let room = avail - indent;
+        let prefix = if first {
+            gutter.to_owned()
+        } else {
+            " ".repeat(gutter_w)
+        };
+        let mut spans = vec![Span::styled(prefix, gutter_style)];
+        if indent > 0 {
+            spans.push(Span::raw(" ".repeat(indent)));
+        }
+
+        // Advance through the source once. Copy offsets use buffer columns,
+        // while wrapping also reserves the wider CJK terminal advance.
+        let mut to = from;
+        let mut taken = 0;
+        let mut run = None;
+        while let Some(&(ch, style)) = glyphs.peek() {
+            let cells = column_width(ch);
+            let terminal = terminal_width(ch);
+            // Zero-width glyphs at a break stay with the preceding glyph.
+            if cells > 0 && taken > 0 && taken + terminal > room {
+                break;
+            }
+            glyphs.next();
+            if cells > 0 {
+                taken += terminal;
+                to += cells;
+            }
+            if run != Some(style) {
+                spans.push(Span::styled(String::new(), style));
+                run = Some(style);
+            }
+            spans.last_mut().unwrap().content.to_mut().push(ch);
+        }
+        if to == 0 {
+            spans.truncate(1);
+            spans.push(Span::raw(""));
+        }
+        buf.push_md(
+            Line::from(spans),
+            md,
+            gutter_w + indent,
+            from,
+            to,
+            first && hard_break,
+        );
+        if glyphs.peek().is_none() {
             break;
         }
-        let origin = if first { gutter_w } else { gutter_w + hang };
-        let mut spans = vec![Span::styled(
-            if first {
-                gutter.to_string()
-            } else {
-                continuation.clone()
-            },
-            gutter_style,
-        )];
-        if !first && hang > 0 {
-            spans.push(Span::raw(" ".repeat(hang)));
-        }
-        spans.extend(spans_between(&glyphs, from, to));
-        buf.push_md(Line::from(spans), md, origin, from, to, first && hard_break);
         from = to;
-        first = false;
     }
 }
 
@@ -1180,9 +1191,15 @@ fn wrap_md_plain(
 /// The last screen column stays empty. A glyph there arms pending wrap, so
 /// the cursor drops a row before the next move. While a reply streams, that
 /// gap opens under the text and the caret jumps into it.
-fn markdown_body_budget(width: usize, gutter_w: usize, unwrapped: usize) -> usize {
+fn markdown_body_budget(width: usize, gutter_w: usize, md: &MdLine) -> usize {
     if width == 0 {
-        return unwrapped.max(1);
+        return md
+            .spans
+            .iter()
+            .flat_map(|s| s.content.chars())
+            .map(column_width)
+            .sum::<usize>()
+            .max(1);
     }
     let limit = width.saturating_sub(1);
     limit.saturating_sub(gutter_w).max(1)
@@ -1194,90 +1211,6 @@ fn column_width(ch: char) -> usize {
 
 fn terminal_width(ch: char) -> usize {
     ch.width_cjk().unwrap_or(0).max(column_width(ch))
-}
-
-fn glyphs_of(spans: &[Span<'static>]) -> Vec<Glyph> {
-    spans
-        .iter()
-        .flat_map(|span| {
-            span.content.chars().map(|ch| Glyph {
-                ch,
-                style: span.style,
-                width: column_width(ch),
-                terminal: terminal_width(ch),
-            })
-        })
-        .collect()
-}
-
-fn take_cols(glyphs: &[Glyph], from_col: usize, room: usize) -> usize {
-    let mut col = 0;
-    let mut end = from_col;
-    let mut taken = 0;
-    for glyph in glyphs {
-        let next = col + glyph.width;
-        if glyph.width > 0 && next <= from_col {
-            col = next;
-            continue;
-        }
-        if glyph.width == 0 {
-            continue;
-        }
-        if taken > 0 && taken + glyph.terminal > room {
-            break;
-        }
-        taken += glyph.terminal;
-        end = next;
-        col = next;
-        if taken >= room {
-            break;
-        }
-    }
-    end
-}
-
-fn spans_between(glyphs: &[Glyph], from: usize, to: usize) -> Vec<Span<'static>> {
-    let mut col = 0;
-    let mut spans = Vec::new();
-    let mut text = String::new();
-    let mut style = Style::default();
-    let mut open = false;
-    let flush = |spans: &mut Vec<Span<'static>>, text: &mut String, style: Style| {
-        if text.is_empty() {
-            return;
-        }
-        let taken = std::mem::take(text);
-        spans.push(if style == Style::default() {
-            Span::raw(taken)
-        } else {
-            Span::styled(taken, style)
-        });
-    };
-    for glyph in glyphs {
-        let next = col + glyph.width;
-        // An invisible glyph rides along with its neighbours: the segment that
-        // covers its position takes it, and one exactly at a break stays with
-        // the visible glyph before it. Only position zero has no earlier
-        // segment to do the taking.
-        let inside = if glyph.width == 0 {
-            col <= to && (from == 0 || col > from)
-        } else {
-            col < to && next > from
-        };
-        if inside {
-            if open && style != glyph.style {
-                flush(&mut spans, &mut text, style);
-            }
-            text.push(glyph.ch);
-            style = glyph.style;
-            open = true;
-        }
-        if glyph.width > 0 {
-            col = next;
-        }
-    }
-    flush(&mut spans, &mut text, style);
-    spans
 }
 
 fn line_prefix(kind: LineKind) -> String {
@@ -1469,7 +1402,7 @@ mod tests {
             lines: &mut lines,
             copies: &mut copies,
         };
-        wrap_markdown_into(&mut buf, &render_markdown(text), width);
+        wrap_markdown_into(&mut buf, &render_markdown(text), width, 0);
         lines.iter().map(ToString::to_string).collect()
     }
 
