@@ -44,22 +44,6 @@ pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
     Ok(found)
 }
 
-pub fn tools() -> Vec<(&'static str, bool)> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let names = if cfg!(windows) {
-        ["powershell.exe", "git.exe", "rg.exe"]
-    } else {
-        ["bash", "git", "rg"]
-    };
-    names
-        .into_iter()
-        .map(|name| {
-            let found = std::env::split_paths(&path).any(|dir| dir.join(name).is_file());
-            (name, found)
-        })
-        .collect::<Vec<_>>()
-}
-
 /// The CLI records one last session per canonical project. Inspect only
 /// metadata here, never load a project's integrations until it is selected.
 async fn session_roots() -> Vec<std::path::PathBuf> {

@@ -33,7 +33,6 @@ pub struct Desktop {
     pins: sessions::Pins,
     session_menu: Option<sessions::SessionMenu>,
     error: Option<Caption>,
-    tools: Vec<(&'static str, bool)>,
     recent: Vec<PathBuf>,
     expanded: std::collections::HashSet<PathBuf>,
     filtering: bool,
@@ -81,7 +80,6 @@ impl Desktop {
             pins: sessions::Pins::load(),
             session_menu: None,
             error: None,
-            tools: runtime::tools(),
             preview: None,
             refocus: false,
         };

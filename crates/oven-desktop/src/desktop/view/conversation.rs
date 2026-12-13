@@ -360,7 +360,8 @@ impl Desktop {
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
-        let phase = &c.frame.levels.phase;
+        let levels = &c.frame.levels;
+        let phase = &levels.phase;
         let pending = c.pending();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
         if !c.list.is_following_tail()
@@ -533,9 +534,20 @@ impl Desktop {
                     .child(controls),
             )
             .child(
-                t.muted(self.t(Key::Keys))
-                    .text_center()
-                    .when(!phase.is_idle(), |b| b.invisible()),
+                bar()
+                    .px_1()
+                    .flex_wrap()
+                    .justify_between()
+                    .child(
+                        t.muted(
+                            self.lang
+                                .token_usage(levels.context_tokens, levels.context_window),
+                        ),
+                    )
+                    .child(
+                        t.muted(self.t(Key::Keys))
+                            .when(!phase.is_idle(), |b| b.invisible()),
+                    ),
             )
     }
 }

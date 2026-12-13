@@ -5,7 +5,7 @@ pub mod settings;
 mod workers;
 use crate::{i18n::Key, model::*};
 use oven_app::*;
-pub use projects::{ProjectHistory, SavedChat, recent, saved, tools};
+pub use projects::{ProjectHistory, SavedChat, recent, saved};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{broadcast::error::TryRecvError, mpsc, watch};
 pub use workers::{Preference, Workers};

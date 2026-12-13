@@ -14,12 +14,16 @@ cargo run --locked -p oven-desktop
 
 Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
-integrations. The sidebar reports the shell, Git and ripgrep found on PATH.
+integrations.
 If prompted, enter a provider name and API key in **Configure provider** (配置服务商). Saving updates
 the user config on disk. The optional Base URL changes the destination for
 provider requests. If setup fails, correct the form and choose **Retry**.
 Use the model button below the draft to pick or type a
 model ID.
+
+Below the input, **Context** shows the input and output tokens from the
+latest model response. When the model’s context window is known, the
+counter also shows its capacity and the percentage used.
 
 ## Desktop controls
 

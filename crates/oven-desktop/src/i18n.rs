@@ -67,7 +67,6 @@ catalog! {
     Opening:"正在打开项目…","Opening project…";
     NoDirectory:"项目目录不可用","Project folder is unavailable";
     NoStore:"未找到会话存储目录","Session storage is unavailable";
-    Missing:"未找到","missing";
     Closed:"会话已关闭","Session closed";
     Expired:"请求已失效，请检查当前状态","This request is no longer active.";
     SaveFailed:"无法保存语言偏好","Could not save your language preference";
@@ -163,6 +162,23 @@ impl Locale {
             Self::En => Self::Zh,
         }
     }
+    pub fn token_usage(self, used: u32, window: Option<u32>) -> String {
+        let label = match self {
+            Self::Zh => "上下文",
+            Self::En => "Context",
+        };
+        let Some(limit) = window.filter(|&n| n > 0) else {
+            return format!("{label} {used} tokens");
+        };
+        let percent = u64::from(used) * 100 / u64::from(limit);
+        let share = if used > 0 && percent == 0 {
+            "<1%".into()
+        } else {
+            format!("{percent}%")
+        };
+        format!("{label} {used} / {limit} tokens · {share}")
+    }
+
     pub fn age(self, seconds: u64) -> String {
         let (n, zh, en) = match seconds {
             0..60 => {
@@ -261,6 +277,24 @@ impl Caption {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn token_usage_handles_unknown_windows_and_small_shares() {
+        assert_eq!(Locale::Zh.token_usage(0, None), "上下文 0 tokens");
+        assert_eq!(Locale::En.token_usage(32, Some(0)), "Context 32 tokens");
+        assert_eq!(
+            Locale::Zh.token_usage(32, Some(128000)),
+            "上下文 32 / 128000 tokens · <1%"
+        );
+        assert_eq!(
+            Locale::En.token_usage(32000, Some(128000)),
+            "Context 32000 / 128000 tokens · 25%"
+        );
+        assert_eq!(
+            Locale::Zh.token_usage(0, Some(8192)),
+            "上下文 0 / 8192 tokens · 0%"
+        );
+    }
+
     #[test]
     fn compact_sidebar_times() {
         assert_eq!(Locale::Zh.age(59), "刚刚");

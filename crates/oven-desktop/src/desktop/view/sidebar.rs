@@ -149,26 +149,8 @@ impl Desktop {
                     ),
             )
             .child(self.project_tree(cx));
-        let mut tools = bar()
-            .gap_2()
-            .px_2()
-            .text_size(px(12.))
-            .flex_wrap()
-            .text_color(rgb(t.muted));
-        for (name, ok) in &self.tools {
-            tools = tools.child(
-                div()
-                    .when(!*ok, |d| d.text_color(rgb(t.bad)))
-                    .child(if *ok {
-                        name.to_string()
-                    } else {
-                        format!("{} {}", name, self.t(Key::Missing))
-                    }),
-            )
-        }
         side.child(
             column()
-                .gap_1()
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(t.line))
@@ -181,8 +163,7 @@ impl Desktop {
                             "Ctrl ,"
                         }))
                         .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
-                )
-                .child(tools),
+                ),
         )
     }
 
