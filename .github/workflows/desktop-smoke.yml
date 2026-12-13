@@ -3,10 +3,26 @@ name: Desktop smoke
 on:
   workflow_dispatch:
   push:
-    branches: [master, desktop]
-    paths: ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/desktop-smoke/**", ".github/workflows/desktop-smoke.yml"]
+    branches: [master]
+    paths:
+      [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "scripts/desktop-smoke/**",
+        ".github/workflows/desktop-smoke.yml",
+      ]
   pull_request:
-    paths: ["crates/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/desktop-smoke/**", ".github/workflows/desktop-smoke.yml"]
+    paths:
+      [
+        "crates/**",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "scripts/desktop-smoke/**",
+        ".github/workflows/desktop-smoke.yml",
+      ]
 
 permissions:
   contents: read
