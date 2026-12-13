@@ -109,11 +109,51 @@ impl Desktop {
                     .files
                     .render(index, &history.files, &c.changes, view.clone(), style);
             }
-            let Some(row) = Activity(&c.frame).row(index, style.lang) else {
-                return div().into_any_element();
-            };
-            c.reading
-                .row(index, &row, state.clone(), view.clone(), style)
+            match c.activity.item(&c.frame, index) {
+                Item::Row(raw) => {
+                    let Some(row) = Activity::row(&c.frame, raw, style.lang) else {
+                        return div().into_any_element();
+                    };
+                    if row.running && matches!(row.kind, RowKind::Thinking(_)) {
+                        return transcript::thinking_preview(&row.body, style);
+                    }
+                    c.reading.row(raw, &row, index, view.clone(), style)
+                }
+                Item::Summary {
+                    first,
+                    thoughts,
+                    tools,
+                    failed,
+                    open,
+                } => {
+                    let label = Caption::Process(thoughts, tools, failed).render(style.lang);
+                    let toggle = view.clone();
+                    div()
+                        .px_6()
+                        .py_1()
+                        .child(
+                            t.control(("process", first))
+                                .px_2()
+                                .gap_2()
+                                .text_color(rgb(if failed > 0 { t.bad } else { t.muted }))
+                                .child(if open { Icon::Up } else { Icon::Down }.draw(14.))
+                                .child(label)
+                                .on_click(move |_, _, cx| {
+                                    let _ = toggle.update(cx, |app, cx| {
+                                        if let Some(chat) = style.current(app) {
+                                            chat.activity.toggle(
+                                                first,
+                                                &chat.frame.history.rows,
+                                                &chat.list,
+                                            );
+                                            cx.notify();
+                                        }
+                                    });
+                                }),
+                        )
+                        .into_any_element()
+                }
+            }
         })
         .flex_1()
         .w_full()
@@ -310,7 +350,7 @@ impl Desktop {
                         .child(Icon::Down.draw(13.)),
                 );
         } else if phase.is_active() {
-            let status = Activity(&c.frame).status(self.lang);
+            let status = Activity::status(&c.frame, self.lang);
             controls = controls
                 .child(div().size(px(7.)).rounded_full().bg(rgb(t.accent)))
                 .child(t.muted(status).flex_1().min_w_0().truncate());

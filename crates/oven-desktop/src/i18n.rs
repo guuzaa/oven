@@ -188,6 +188,7 @@ pub enum Caption {
     Approval(String, String),
     Limit(usize),
     Step(usize, Key),
+    Process(usize, usize, usize),
 }
 impl From<String> for Caption {
     fn from(v: String) -> Self {
@@ -212,6 +213,28 @@ impl Caption {
                 Locale::Zh => format!("已达到 {n} 步上限，是否继续？"),
                 Locale::En => format!("Reached the step limit ({n}). Continue?"),
             },
+            Self::Process(thoughts, tools, failed) => {
+                let mut parts = Vec::new();
+                if *thoughts > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{thoughts} 段思考"),
+                        Locale::En => format!("Reasoning × {thoughts}"),
+                    });
+                }
+                if *tools > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{tools} 次工具调用"),
+                        Locale::En => format!("Tool calls × {tools}"),
+                    });
+                }
+                if *failed > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{failed} 次失败"),
+                        Locale::En => format!("{failed} failed"),
+                    });
+                }
+                parts.join(" · ")
+            }
             Self::Step(n, stage) => match lang {
                 Locale::Zh => format!("第 {n} 步 · {}", lang.get(*stage)),
                 Locale::En => format!("Step {n} · {}", lang.get(*stage)),

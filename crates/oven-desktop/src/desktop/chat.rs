@@ -103,6 +103,7 @@ pub(super) struct Chat {
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
+    pub(super) activity: Activity,
     pub(super) files: FileList,
     pub(super) reading: Reading,
     pub(super) changes: Reading,
@@ -118,7 +119,8 @@ impl Chat {
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
-        let list = ListState::new(Activity(&frame).len(), ListAlignment::Top, px(300.));
+        let activity = Activity::new(&frame);
+        let list = ListState::new(activity.len(&frame), ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
@@ -144,6 +146,7 @@ impl Chat {
             files: FileList::new(&frame.history.files),
             frame,
             list,
+            activity,
             panel,
             model,
             mode_cursor: None,
@@ -269,10 +272,11 @@ impl Chat {
             .as_ref()
             .is_some_and(|p| p.free && Some(p.id) != previous)
             && self.feedback.replying.is_none();
-        if frame.levels.phase.is_idle() {
-            self.reading.end_turn();
+        if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
+            self.reading.end_turn(self.frame.history.rows.len());
         }
-        Activity(&frame).update_list(&self.list, &self.frame, new_question);
+        self.activity
+            .update_list(&frame, &self.list, &self.frame, new_question);
         self.frame = frame;
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {

@@ -4,6 +4,34 @@ use crate::model::FileChange;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
 
+fn current_line(text: &str) -> &str {
+    text.rsplit(['\n', '\r']).next().unwrap_or_default()
+}
+
+pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
+    let t = style.theme;
+    bar()
+        .w_full()
+        .h(px(40.))
+        .px_6()
+        .gap_2()
+        .overflow_hidden()
+        .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
+        .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_size(px(13.))
+                .text_color(rgb(t.muted))
+                .child(current_line(text).to_owned()),
+        )
+        .into_any_element()
+}
+
 fn diff(source: &str, t: Theme) -> Styles {
     let mut start = 0;
     source
@@ -145,28 +173,11 @@ impl FileList {
 #[derive(Default)]
 pub struct Reading {
     expanded: HashSet<usize>,
-    folded_live: Option<usize>,
     selection: Option<((usize, usize), usize, usize, String)>,
 }
 impl Reading {
-    fn toggle(&mut self, index: usize, auto_open: bool) {
-        if auto_open {
-            self.folded_live = (self.folded_live != Some(index)).then_some(index);
-        } else if !self.expanded.remove(&index) {
-            self.expanded.insert(index);
-        }
-    }
-
-    fn is_open(&self, index: usize, auto_open: bool) -> bool {
-        if auto_open {
-            self.folded_live != Some(index)
-        } else {
-            self.expanded.contains(&index)
-        }
-    }
-
-    pub fn end_turn(&mut self) {
-        self.folded_live = None;
+    pub fn end_turn(&mut self, start: usize) {
+        self.expanded.retain(|&i| i < start);
     }
 
     pub fn copy(&self, cx: &mut App) {
@@ -182,7 +193,7 @@ impl Reading {
         &self,
         index: usize,
         row: &Row,
-        list: ListState,
+        position: usize,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
     ) -> AnyElement {
@@ -302,11 +313,9 @@ impl Reading {
             }
             RowKind::Thinking(_) | RowKind::Tool(_) => {
                 let thinking = matches!(row.kind, RowKind::Thinking(_));
-                let auto_open = thinking && row.running;
-                let expanded = self.is_open(index, auto_open);
+                let expanded = self.expanded.contains(&index);
                 let toggle = view.clone();
                 let label = match &row.kind {
-                    RowKind::Thinking(_) if row.running => lang.get(Key::Thinking).to_owned(),
                     RowKind::Thinking(Some(ms)) if *ms < 1000 => {
                         format!("{} · {ms} ms", lang.get(Key::Thought))
                     }
@@ -341,8 +350,11 @@ impl Reading {
                                     let Some(chat) = style.current(app) else {
                                         return;
                                     };
-                                    chat.reading.toggle(index, auto_open);
-                                    list.remeasure_items(index..index + 1);
+                                    let open = &mut chat.reading.expanded;
+                                    if !open.remove(&index) {
+                                        open.insert(index);
+                                    }
+                                    chat.list.remeasure_items(position..position + 1);
                                     cx.notify()
                                 });
                             }),
@@ -499,17 +511,30 @@ mod tests {
     use super::{FileChange, FileList, diff, markdown};
 
     #[test]
-    fn thinking_is_open_while_running_and_collapsed_when_done() {
-        let mut read = super::Reading::default();
-        assert!(read.is_open(1, true));
-        read.toggle(1, true);
-        assert!(!read.is_open(1, true));
-        assert!(read.is_open(2, true));
-        assert!(!read.is_open(2, false));
-        read.toggle(2, false);
-        assert!(read.is_open(2, false));
-        read.end_turn();
-        assert!(read.is_open(1, true));
+    fn thinking_preview_follows_stream_until_a_line_break() {
+        let mut body = String::new();
+        for (delta, expected) in [
+            ("第一句。", "第一句。"),
+            ("第二句！", "第一句。第二句！"),
+            ("\r", ""),
+            ("\n下一", "下一"),
+            ("行", "下一行"),
+            ("\n\n第三行\n第四行", "第四行"),
+            ("\n", ""),
+        ] {
+            body.push_str(delta);
+            assert_eq!(super::current_line(&body), expected);
+        }
+        let long = "👩‍💻".repeat(80);
+        assert_eq!(super::current_line(&long), long);
+    }
+
+    #[test]
+    fn finished_turn_closes_only_its_own_details() {
+        let mut r = super::Reading::default();
+        r.expanded.extend([1, 4, 6]);
+        r.end_turn(4);
+        assert_eq!(r.expanded.into_iter().collect::<Vec<_>>(), [1]);
     }
 
     #[test]
