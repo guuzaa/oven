@@ -99,6 +99,31 @@ impl MemoryStore {
         self.save(memory, false).await
     }
 
+    /// Update a note from an editor without replacing a newer on-disk revision.
+    /// Returns false when the note changed since the editor opened it.
+    pub async fn edit_if_unchanged(
+        &self,
+        original: &Memory,
+        description: String,
+        body: String,
+        deprecate: bool,
+    ) -> Result<bool, MemoryError> {
+        let _guard = self.mutation.lock().await;
+        let mut current = self.read(original.scope, &original.id).await?;
+        if &current != original {
+            return Ok(false);
+        }
+        current.description = description.trim().to_owned();
+        current.body = body;
+        crate::format::validate(&current.description, &current.body)?;
+        if deprecate && current.metadata.current() {
+            current.metadata.status = Some("deprecated".into());
+            current.metadata.superseded_by = None;
+        }
+        self.publish(current, false).await?;
+        Ok(true)
+    }
+
     /// Compaction may only add new knowledge.
     pub async fn insert_candidate(&self, memory: Memory) -> Result<PutOutcome, MemoryError> {
         self.save(memory, true).await
@@ -823,6 +848,39 @@ mod tests {
         })
         .await;
         (tmp, workspace, store)
+    }
+
+    #[tokio::test]
+    async fn editor_preserves_source_and_rejects_changed_or_deleted_notes() {
+        let (_tmp, _, store) = workspace_store("memory-editor").await;
+        let note = sample("design", "before", "detail", Some("session-1"));
+        store.put(note.clone()).await.unwrap();
+        let before = store.read(note.scope, &note.id).await.unwrap();
+        assert!(
+            store
+                .edit_if_unchanged(&before, "after".into(), "edited".into(), true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .edit_if_unchanged(&before, "stale".into(), "".into(), false)
+                .await
+                .unwrap()
+        );
+        let after = store.read(note.scope, &note.id).await.unwrap();
+        assert_eq!(after.source, note.source);
+        assert_eq!(after.description, "after");
+        assert_eq!(after.body.trim(), "edited");
+        assert!(!after.metadata.current());
+        store.forget(note.scope, &note.id).await.unwrap();
+        assert!(
+            store
+                .edit_if_unchanged(&after, "restore".into(), "".into(), false)
+                .await
+                .is_err()
+        );
+        assert!(!store.contains(note.scope, &note.id));
     }
 
     #[tokio::test]
