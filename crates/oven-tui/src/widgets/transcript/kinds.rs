@@ -18,6 +18,8 @@ pub(crate) enum LineKind {
     Activity,
     Changes,
     Text,
+    Question,
+    Answer,
     Tool,
     Diff,
     ToolResult(bool),
@@ -36,7 +38,8 @@ impl LineKind {
         match self {
             LineKind::User => theme::user(),
             LineKind::Shell => theme::shell(),
-            LineKind::Text => theme::assistant(),
+            LineKind::Text | LineKind::Question => theme::assistant(),
+            LineKind::Answer => theme::user(),
             LineKind::Thinking
             | LineKind::Changes
             | LineKind::Activity
@@ -58,7 +61,14 @@ impl LineKind {
     /// An approval wears its mark the same way: one mark for one notice, however long the
     /// call it asks about is.
     pub(super) fn gutter_once(self) -> bool {
-        matches!(self, LineKind::Text | LineKind::Failed | LineKind::Approval)
+        matches!(
+            self,
+            LineKind::Text
+                | LineKind::Question
+                | LineKind::Answer
+                | LineKind::Failed
+                | LineKind::Approval
+        )
     }
 
     /// A submitted prompt: the header of a turn. It stays pinned while that
@@ -72,6 +82,8 @@ impl LineKind {
             LineKind::User => "› ",
             LineKind::Shell => "$ ",
             LineKind::Text => "∙ ",
+            LineKind::Question => "? ",
+            LineKind::Answer => "› ",
             LineKind::Failed => "✗ ",
             LineKind::Approval => "◆ ",
             LineKind::Thinking

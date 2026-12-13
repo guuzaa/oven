@@ -50,8 +50,13 @@ pub fn split(
     if todos_h > 0 {
         constraints.push(Constraint::Length(todos_h));
     }
+    // Requests sit above the composer so the answer stays at the bottom.
+    // Completion lists still open below the field they complete.
+    if prompt_open && overlay_h > 0 {
+        constraints.push(Constraint::Length(overlay_h));
+    }
     constraints.push(Constraint::Length(input_h));
-    if overlay_h > 0 {
+    if !prompt_open && overlay_h > 0 {
         constraints.push(Constraint::Length(overlay_h));
     }
     constraints.push(Constraint::Length(STATUS_H));
@@ -79,13 +84,10 @@ pub fn split(
         i += 1;
         area
     });
-    let input = chunks[i];
-    i += 1;
-    let overlay = (overlay_h > 0).then(|| {
-        let area = chunks[i];
-        i += 1;
-        area
-    });
+    let above = prompt_open && overlay_h > 0;
+    let input = chunks[i + usize::from(above)];
+    let overlay = (overlay_h > 0).then(|| chunks[i + usize::from(!above)]);
+    i += 1 + usize::from(overlay.is_some());
     let status = chunks[i];
 
     Regions {
@@ -114,6 +116,7 @@ mod tests {
         bands.extend(regions.todos);
         bands.push(regions.input);
         bands.extend(regions.overlay);
+        bands.sort_by_key(|band| band.y);
         bands.push(regions.status);
         let mut y = area.y;
         for band in bands {
@@ -150,6 +153,7 @@ mod tests {
     fn a_question_stays_readable_with_a_tall_answer_and_task_list() {
         let regions = split(area(40, 9), 10, 1, 2, 3, 12, true);
         assert_eq!(regions.overlay.unwrap().height, 4);
+        assert_eq!(regions.overlay.unwrap().bottom(), regions.input.y);
         assert_eq!(regions.input.height, 3);
         assert_tiles(&regions, area(40, 9));
     }

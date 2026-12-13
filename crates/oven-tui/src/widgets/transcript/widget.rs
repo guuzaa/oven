@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -9,8 +9,9 @@ use super::collapsible::{Collapsible, Section};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use oven_app::{
-    AgentEvent, AppEvent, AppEventKind, COMPACTION_CANCELLED, CompactionEvent, LocalShell,
-    NOTICE_MARK, ShellEvent, StreamEvent, ToolEvent, ToolResult, ToolView, TurnEvent, present_tool,
+    AgentEvent, AnswerTool, AppEvent, AppEventKind, COMPACTION_CANCELLED, CompactionEvent,
+    LocalShell, NOTICE_MARK, ShellEvent, StreamEvent, ToolEvent, ToolResult, ToolView, TurnEvent,
+    present_tool,
 };
 use oven_llm::{ContentBlock, Message, Role};
 use ratatui::Frame;
@@ -50,8 +51,6 @@ pub(super) const PROVIDER_RETRIED: &str = "provider retried";
 /// How long a provider had to wait before it was asked again, for the wait
 /// to be worth a line of its own in the transcript.
 const RETRY_NOTICE_MIN_WAIT_MS: u64 = 1000;
-/// The reason a cancelled turn gives.
-const CANCELLED_REASON: &str = "cancelled";
 
 /// A settled Markdown prefix and its visual rows (including the separator).
 #[derive(Default)]
@@ -92,6 +91,8 @@ pub struct Transcript {
     /// it sums tool counts across steps.
     activity: Activity,
     activity_row: Option<usize>,
+    /// History may group multiple tool calls before their replies.
+    pending_questions: BTreeMap<String, String>,
     changes: Option<ChangeSet>,
     reading_diff: bool,
     follow_hint: Option<u16>,
@@ -127,6 +128,7 @@ impl Transcript {
             last_collapsible_click: None,
             activity: Activity::default(),
             activity_row: None,
+            pending_questions: BTreeMap::new(),
             changes: None,
             reading_diff: false,
             follow_hint: None,
@@ -182,6 +184,7 @@ impl Transcript {
     /// Closes the current response the way a completed turn does. The prompt
     /// row stays where it is, so the turn keeps its header after it ends.
     pub(crate) fn finish_response(&mut self) {
+        self.pending_questions.clear();
         self.stop_live_thinking();
         self.flush_streaming();
         self.seal_activity();
@@ -296,6 +299,7 @@ impl Transcript {
                 Role::System => {}
             }
         }
+        self.pending_questions.clear();
         self.seal_activity();
         self.close_changes();
     }
@@ -540,6 +544,17 @@ impl Transcript {
 
     fn note_tool_start(&mut self, call_id: &str, name: &str, view: &ToolView) {
         self.stop_live_thinking();
+        if name == AnswerTool::NAME {
+            let question = view
+                .summary
+                .strip_prefix(AnswerTool::VERB)
+                .map(str::trim_start)
+                .filter(|text| !text.is_empty())
+                .unwrap_or(&view.summary);
+            self.pending_questions
+                .insert(call_id.to_owned(), question.to_owned());
+            return;
+        }
         if matches!(name, "file_edit" | "file_write")
             && let Some((_, path)) = view.summary.split_once(' ')
             && !path.is_empty()
@@ -589,6 +604,22 @@ impl Transcript {
     }
 
     fn note_tool_end(&mut self, call_id: &str, ok: bool, output: &str, detail: Option<&str>) {
+        if let Some(question) = self.pending_questions.remove(call_id) {
+            // Keep subsequent thinking below the reply. A replayed parallel
+            // tool may still need to finish in the preceding activity.
+            if !self.activity.tools_running() {
+                self.seal_activity();
+            }
+            self.push_row(LineKind::Question, &question);
+            if !ok {
+                self.push_row(LineKind::Error, output);
+            } else if let Some(answer) = detail.or_else(|| AnswerTool::reply_from_output(output)) {
+                self.push_row(LineKind::Answer, answer);
+            } else {
+                self.push_row(LineKind::System, output);
+            }
+            return;
+        }
         let landed = detail.filter(|text| !text.is_empty());
         if let Some(changes) = &mut self.changes {
             let idx = changes.row;
@@ -794,31 +825,20 @@ impl Transcript {
     /// Settles what a turn left open: the thinking that was still live, the
     /// answer it did not finish, and the activity that was open.
     fn settle_pending(&mut self) {
+        self.pending_questions.clear();
         self.stop_live_thinking();
         self.flush_partial();
         self.seal_activity();
     }
 
-    /// Closes a turn that stopped before the model answered: the reason it
-    /// stopped, then the turn-end line that says how it ended and how long
-    /// the turn ran. A failure and a cancellation have the same shape —
-    /// only the reason and its colour differ.
-    fn end_turn_unfinished(
-        &mut self,
-        kind: LineKind,
-        reason: &str,
-        outcome: Outcome,
-        duration_ms: u64,
-    ) {
-        self.settle_pending();
-        self.push_row(kind, reason);
-        self.push_outcome(outcome, duration_ms);
-    }
-
     /// The turn-end line of a turn that did not end with an answer.
     fn push_outcome(&mut self, outcome: Outcome, duration_ms: u64) {
         if duration_ms == 0 {
-            self.push_turn_end("", LineKind::Separator);
+            let label = match outcome {
+                Outcome::Cancelled => outcome.label(),
+                Outcome::Failed => "",
+            };
+            self.push_turn_end(label, LineKind::Separator);
             return;
         }
         self.push_turn_end(
@@ -1734,22 +1754,15 @@ impl Transcript {
                     self.end_turn(*duration_ms);
                 }
                 AgentEvent::Turn(TurnEvent::Cancelled { duration_ms, .. }) => {
-                    self.end_turn_unfinished(
-                        LineKind::System,
-                        CANCELLED_REASON,
-                        Outcome::Cancelled,
-                        *duration_ms,
-                    );
+                    self.settle_pending();
+                    self.push_outcome(Outcome::Cancelled, *duration_ms);
                 }
                 AgentEvent::Turn(TurnEvent::Failed {
                     error, duration_ms, ..
                 }) => {
-                    self.end_turn_unfinished(
-                        LineKind::Error,
-                        &error.message,
-                        Outcome::Failed,
-                        *duration_ms,
-                    );
+                    self.settle_pending();
+                    self.push_row(LineKind::Error, &error.message);
+                    self.push_outcome(Outcome::Failed, *duration_ms);
                 }
             },
             AppEventKind::Shell(ev) => match ev {

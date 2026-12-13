@@ -257,13 +257,22 @@ counter used for animations).
 ├──────────────────────────┤
 │ todos       (0..=6)      │
 ├──────────────────────────┤
+│ request      (0..=n)     │
+├──────────────────────────┤
 │ input        (1..=10)    │
 ├──────────────────────────┤
-│ overlay      (0..=n)     │
+│ completions  (0..=n)     │
 ├──────────────────────────┤
 │ status       (1)         │
 └──────────────────────────┘
 ```
+
+Questions and approvals open above the composer. Scroll the text with the
+wheel or PgUp/PgDn. The choices stay below the text. Space toggles automatic
+scrolling for a question until you start typing. Long selected options scroll
+horizontally and the left and right arrows move them manually. After a reply,
+the transcript shows the question and answer together, including on resume.
+The reply stays part of the current turn, so rewinding still targets its original prompt.
 
 A submitted prompt is appended to `Transcript` before any turn events arrive.
 It is therefore the first row of its turn and shares scrolling, selection, and
@@ -372,8 +381,9 @@ line reaches the transcript or the persisted history.
 
 ### Status bar
 
-One row: `model [effort] · mode · root · usage · [ctx n%]`, with a spinner
-prefixed while busy. The trailing hint is context-sensitive:
+The bottom row shows `model [effort] · mode · root · usage · [ctx n%]`.
+The top composer border shows activity, including `cancelling…` while a
+cancellation is pending. The bottom border shows the available keys.
 
 | Hint | Text |
 | --- | --- |
@@ -489,19 +499,10 @@ own `Separator` computed from the user prompt's timestamp to the answer's, so th
 `Worked for 1.2s` line survives a resume; a message that ended in a tool call
 has none, because the answer it led to is still to come.
 
-A turn that stops before the model answered is drawn in the same shape as one
-that finished, so the end of a turn is always in the same place: the reason
-first, then the line that says how it ended and how long it ran. A failure is
-a red row with the reason, in the words of whoever gave it, followed by
-`✗ Failed after 1.2s` — the mark and the word in bold red, the timing detail
-in the muted colour. The mark opens the row once, so a narrow terminal hangs
-the rest of the line under it. A cancellation is a dim `cancelled` row
-followed by `Cancelled after 1.2s`. The reason is never labelled twice: a
-provider that failed says `provider: api error (500): boom`, and the row says
-that, not `failed: provider: api error (500): boom`. Whatever text the answer
-had already streamed is marked with `…`, because it was cut off — the same
-marker a cancelled answer has always carried, now shared by every ending that
-stopped early.
+An interrupted turn ends with a single muted line such as `Cancelled after 1.2s`.
+When no duration is available it reads `Cancelled`. The transcript keeps any
+partial response and marks its end with `…`. A failed turn shows the error
+followed by `✗ Failed after 1.2s`.
 
 ### Subagents
 

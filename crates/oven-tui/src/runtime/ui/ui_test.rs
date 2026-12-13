@@ -869,6 +869,51 @@ async fn finished_turn_ui(root: &tempdir::TempDir) -> Ui {
 }
 
 #[tokio::test]
+async fn interrupting_a_turn_keeps_the_session_draft_and_partial_reply() {
+    let root = tempdir::TempDir::new("oven-ui-interrupt").unwrap();
+    let mut ui = test_ui(&root).await;
+    ui.transcript.start_user_turn("previous prompt");
+    ui.state.busy = true;
+    ui.input.set_text("next draft");
+    let agent_id = ui.views.main_id();
+    let event = |event| {
+        AppEvent::agent(AgentEventEnvelope {
+            agent_id,
+            turn_id: TurnId(1),
+            at: 0,
+            elapsed_ms: 0,
+            event,
+        })
+    };
+    ui.apply_event(&event(AgentEvent::Stream(
+        oven_app::StreamEvent::TextDelta {
+            text: "partial reply".into(),
+        },
+    )));
+    assert!(!ui.handle_key(esc()));
+    assert!(ui.esc_armed());
+    assert!(!ui.handle_key(esc()));
+    assert!(!ui.esc_armed());
+    assert!(!ui.rewinding);
+    ui.apply_event(&event(AgentEvent::Turn(TurnEvent::Cancelled {
+        duration_ms: 1547,
+    })));
+    ui.state.busy = false;
+    let mut terminal = Terminal::new(TestBackend::new(80, 18)).unwrap();
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let screen = buffer_text(terminal.backend().buffer());
+    assert!(screen.contains("partial reply…"), "{screen}");
+    assert!(screen.contains("Cancelled after 1.5s"), "{screen}");
+    assert_eq!(screen.to_lowercase().matches("cancelled").count(), 1);
+    assert!(screen.contains("next draft"), "{screen}");
+    assert!(!screen.contains("working…"));
+    assert_eq!(
+        ui.transcript.rewind_text().as_deref(),
+        Some("previous prompt")
+    );
+}
+
+#[tokio::test]
 async fn a_single_esc_only_arms_the_rewind() {
     let root = tempdir::TempDir::new("oven-ui-esc-arm").unwrap();
     let mut ui = finished_turn_ui(&root).await;

@@ -781,16 +781,12 @@ fn compaction_cancelled_appends_system_line() {
 }
 
 #[test]
-fn cancelled_appends_system_line() {
+fn cancellation_without_a_duration_still_has_one_visible_label() {
     let mut t = Transcript::new();
     t.push_prompt(LineKind::User, "q");
     t.on_event(&cancelled());
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::System, LineKind::Separator]
-    );
-    assert_eq!(t.rows[1].text.as_str(), "cancelled");
-    assert_eq!(t.rows[2].text.as_str(), "");
+    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::Separator]);
+    assert_eq!(t.rows[1].text.as_str(), "Cancelled");
 }
 
 #[test]
@@ -2641,12 +2637,43 @@ fn an_answer_row_ends_on_the_answer_the_user_picked() {
         Some("postgres"),
     ));
 
-    assert_eq!(t.rows[0].text, "Asked 1 question");
-    assert_eq!(
-        diff_items(&t),
-        vec![("Asked which database?".to_string(), "postgres".to_string())],
-        "the row ends on the answer, not on the choices offered"
-    );
+    assert_eq!(kinds_of(&t), vec![LineKind::Question, LineKind::Answer]);
+    assert_eq!(row_texts(&t), vec!["which database?", "postgres"]);
+    assert!(t.rewind_text().is_none());
+
+    let mut restored = Transcript::new();
+    restored.seed(&[
+        Message::assistant(vec![ContentBlock::ToolUse(ToolUse::new(
+            "c1",
+            "answer",
+            serde_json::json!({"question": "which database?"}),
+        ))]),
+        Message::tool_result("c1", "the user answered: postgres", false),
+    ]);
+    assert_eq!(kinds_of(&restored), kinds_of(&t));
+    assert_eq!(row_texts(&restored), row_texts(&t));
+}
+
+#[test]
+fn questions_in_one_history_message_keep_their_own_replies() {
+    let mut t = Transcript::new();
+    t.seed(&[
+        Message::assistant(vec![
+            ContentBlock::ToolUse(ToolUse::new(
+                "a",
+                "answer",
+                serde_json::json!({"question": "First?"}),
+            )),
+            ContentBlock::ToolUse(ToolUse::new(
+                "b",
+                "answer",
+                serde_json::json!({"question": "Second?"}),
+            )),
+        ]),
+        Message::tool_result("a", "the user answered: one", false),
+        Message::tool_result("b", "the user answered: two", false),
+    ]);
+    assert_eq!(row_texts(&t), vec!["First?", "one", "Second?", "two"]);
 }
 
 #[test]
@@ -5078,12 +5105,8 @@ fn a_cancelled_turn_says_it_was_cancelled_and_how_long_it_ran() {
     t.on_event(&cancelled_in(1_547));
     wide(&mut t);
 
-    assert_eq!(
-        kinds_of(&t),
-        vec![LineKind::User, LineKind::System, LineKind::Separator]
-    );
-    assert_eq!(t.rows[1].text.as_str(), "cancelled");
-    assert_eq!(t.rows[2].text.as_str(), CANCELLED_1_5S);
+    assert_eq!(kinds_of(&t), vec![LineKind::User, LineKind::Separator]);
+    assert_eq!(t.rows[1].text.as_str(), CANCELLED_1_5S);
 }
 
 #[test]

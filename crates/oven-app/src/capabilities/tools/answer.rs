@@ -31,6 +31,11 @@ impl AnswerTool {
     pub const NAME: &'static str = "answer";
     pub const VERB: &'static str = "Asked";
 
+    /// Recover a reply from a saved tool result, which has no live detail field.
+    pub fn reply_from_output(output: &str) -> Option<&str> {
+        output.strip_prefix(USER_ANSWER_PREFIX)
+    }
+
     pub fn view_input(input: &Value) -> ToolView {
         labeled(Self::VERB, input, "question")
     }

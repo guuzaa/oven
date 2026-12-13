@@ -40,6 +40,7 @@ pub struct StatusBar {
     context_tokens: u32,
     context_window: Option<u32>,
     compacting: bool,
+    cancelling: bool,
     activity: Marquee,
     reply: Option<String>,
     reply_until: Option<Instant>,
@@ -60,6 +61,7 @@ impl StatusBar {
             context_tokens: 0,
             context_window: None,
             compacting: false,
+            cancelling: false,
             activity: Marquee::default(),
             reply: None,
             reply_until: None,
@@ -82,6 +84,7 @@ impl StatusBar {
     /// turns: while one runs it reports its own usage as it goes, and the
     /// snapshot lags behind until the turn ends.
     pub fn sync(&mut self, levels: &AppLevels) {
+        self.cancelling = matches!(levels.phase, oven_app::AppPhase::Cancelling { .. });
         self.model.clone_from(&levels.model);
         self.effort = levels.reasoning_effort;
         self.effort_support = levels
@@ -174,7 +177,9 @@ impl StatusBar {
         waiting: bool,
         area: Rect,
     ) -> Option<Line<'static>> {
-        let label = if waiting {
+        let label = if self.cancelling {
+            "cancelling…"
+        } else if waiting {
             "waiting for input"
         } else if self.compacting {
             COMPACTING
@@ -626,6 +631,29 @@ mod tests {
             ..idle_levels()
         });
         assert_eq!(bar.usage, rewound);
+    }
+
+    #[test]
+    fn cancelling_replaces_working_until_idle() {
+        let mut bar = bar();
+        let mut state = State::new();
+        state.busy = true;
+        let area = Rect::new(0, 0, 60, 3);
+        bar.sync(&AppLevels {
+            phase: AppPhase::Cancelling {
+                turn_id: TurnId::next(),
+            },
+            ..idle_levels()
+        });
+        assert!(
+            bar.activity_title(&state, false, area)
+                .unwrap()
+                .to_string()
+                .contains("cancelling…")
+        );
+        bar.sync(&idle_levels());
+        state.busy = false;
+        assert!(bar.activity_title(&state, false, area).is_none());
     }
 
     #[test]
