@@ -201,11 +201,14 @@ impl Chat {
         self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
             && (self.frame.history.rows.is_empty() || self.frame.levels.session.id.is_some())
-            && (self.tx.is_closed()
-                || (self.frame.levels.phase.is_idle()
-                    && self.frame.pending.is_none()
-                    && !self.setup.configuring
-                    && self.commands_sent == self.frame.commands_processed))
+            && self.idle()
+    }
+    pub(super) fn idle(&self) -> bool {
+        self.tx.is_closed()
+            || (self.frame.levels.phase.is_idle()
+                && self.frame.pending.is_none()
+                && !self.setup.configuring
+                && self.commands_sent == self.frame.commands_processed)
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
         let previous = self.pending().map(|p| p.id);

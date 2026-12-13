@@ -1,4 +1,6 @@
+mod actions;
 use super::*;
+pub(super) use actions::{Pins, SessionMenu};
 use std::{cmp::Reverse, collections::HashMap, path::Path, time::SystemTime};
 use tokio::sync::oneshot;
 
@@ -10,6 +12,8 @@ pub(super) struct ChatId(u64);
 #[derive(Default)]
 pub(super) struct Navigation {
     next: u64,
+    // Hide deletes even if a history scan started before deletion finishes later.
+    pub(super) removed: std::collections::HashSet<String>,
     // Oldest first. This order is independent of sidebar modification times.
     usage: Vec<ChatId>,
     closing: HashMap<String, oneshot::Receiver<()>>,
@@ -90,6 +94,7 @@ pub(super) enum Target {
 pub(super) struct Item {
     pub target: Target,
     pub title: SharedString,
+    pub pinned: bool,
     pub modified: Option<SystemTime>,
 }
 pub(super) struct Group {
@@ -112,8 +117,8 @@ fn sort_chats<'a>(items: &mut [std::rc::Rc<Item>], saved_id: impl Fn(ChatId) -> 
         }
     }
     items.sort_by(|a, b| {
-        Reverse(a.modified)
-            .cmp(&Reverse(b.modified))
+        Reverse((a.pinned, a.modified))
+            .cmp(&Reverse((b.pinned, b.modified)))
             .then_with(|| key(a, &saved_id).cmp(&key(b, &saved_id)))
     });
 }
@@ -127,7 +132,10 @@ fn name(path: &Path) -> String {
 
 impl Desktop {
     pub(super) fn trim_chats(&mut self, cx: &App) {
-        while let Some(id) = self.navigation.evict(|id| self.chats[&id].can_evict(cx)) {
+        while let Some(id) = self
+            .navigation
+            .evict(|id| !self.pins.drafts.contains(&id) && self.chats[&id].can_evict(cx))
+        {
             let chat = self.chats.remove(&id).unwrap();
             self.groups.take();
             let saved = chat.frame.levels.session.id.clone();
@@ -218,6 +226,13 @@ impl Desktop {
                         if folder_match || title.to_lowercase().contains(&query) {
                             chats.push(std::rc::Rc::new(Item {
                                 target: Target::Live(i),
+                                pinned: self.pins.drafts.contains(&i)
+                                    || c.frame
+                                        .levels
+                                        .session
+                                        .id
+                                        .as_ref()
+                                        .is_some_and(|key| self.pins.saved.contains(key)),
                                 title: title.into(),
                                 modified: c.modified,
                             }))
@@ -225,10 +240,12 @@ impl Desktop {
                     }
                     for item in self.saved.get(root).into_iter().flatten() {
                         if !live_ids.contains(item.id.as_str())
+                            && !self.navigation.removed.contains(&item.id)
                             && (folder_match || item.title.to_lowercase().contains(&query))
                         {
                             chats.push(std::rc::Rc::new(Item {
                                 target: Target::Saved(root.clone(), item.id.clone()),
+                                pinned: self.pins.saved.contains(&item.id),
                                 title: item.title.clone().into(),
                                 modified: Some(item.modified),
                             }))
@@ -294,10 +311,39 @@ mod tests {
     }
 
     #[test]
+    fn pins_group_live_and_saved_chats_without_changing_dates() {
+        let mut rows =
+            [("live", true, 2), ("old", true, 1), ("new", false, 3)].map(|(id, pinned, secs)| {
+                Rc::new(Item {
+                    target: if id == "live" {
+                        Target::Live(ChatId(1))
+                    } else {
+                        Target::Saved(Default::default(), id.into())
+                    },
+                    title: id.into(),
+                    pinned,
+                    modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
+                })
+            });
+        sort_chats(&mut rows, |_| Some("live"));
+        assert_eq!(
+            rows.each_ref().map(|r| r.title.as_str()),
+            ["live", "old", "new"]
+        );
+        Rc::get_mut(&mut rows[0]).unwrap().pinned = false;
+        sort_chats(&mut rows, |_| Some("live"));
+        assert_eq!(
+            rows.each_ref().map(|r| r.title.as_str()),
+            ["old", "new", "live"]
+        );
+    }
+
+    #[test]
     fn opening_an_old_chat_preserves_order_even_with_equal_times() {
         let item = |target, title: &'static str, secs| {
             Rc::new(Item {
                 target,
+                pinned: false,
                 title: title.into(),
                 modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
             })

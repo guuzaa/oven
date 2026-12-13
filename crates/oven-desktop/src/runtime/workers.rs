@@ -10,6 +10,7 @@ use tokio::{
 pub enum Preference {
     Language(Locale),
     Project(PathBuf),
+    Pins(std::collections::BTreeSet<String>),
 }
 type Save = (Preference, oneshot::Sender<std::io::Result<()>>);
 
@@ -27,6 +28,7 @@ impl Workers {
             while let Some(Some((change, result))) = rx.recv().await {
                 let saved = match change {
                     Preference::Language(lang) => preferences::save(lang).await,
+                    Preference::Pins(ids) => preferences::save_pins(&ids).await,
                     Preference::Project(root) => super::projects::remember(root).await,
                 };
                 let _ = result.send(saved);
@@ -71,6 +73,30 @@ impl Workers {
         }));
         (rx, done)
     }
+    pub fn delete(
+        &self,
+        id: String,
+        prior: Option<oneshot::Receiver<()>>,
+    ) -> oneshot::Receiver<anyhow::Result<()>> {
+        let (tx, rx) = oneshot::channel();
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(self.rt.spawn(async move {
+            if let Some(done) = prior {
+                let _ = done.await;
+            }
+            let result = async {
+                let dir = oven_app::dirs::sessions_dir()
+                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+                oven_app::session::delete(&dir, &id).await?;
+                Ok(())
+            }
+            .await;
+            let _ = tx.send(result);
+        }));
+        rx
+    }
+
     pub fn shutdown(&self) {
         self.quit.send_replace(true);
         let _ = self.settings.send(None);

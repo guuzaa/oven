@@ -17,6 +17,13 @@ fn cycle_focus<const N: usize>(
 impl Desktop {
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        if self.session_menu.take().is_some() {
+            cx.notify();
+            if k.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
+        }
         let cmd = if cfg!(target_os = "macos") {
             k.modifiers.platform
         } else {

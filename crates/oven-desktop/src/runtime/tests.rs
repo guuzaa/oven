@@ -263,6 +263,11 @@ async fn run() {
     for line in traces.iter().flat_map(|trace| trace.lines()) {
         serde_json::from_str::<serde_json::Value>(line).unwrap();
     }
+    let pins = std::collections::BTreeSet::from([entries[0].id.clone()]);
+    preferences::save_pins(&pins).await.unwrap();
+    assert_eq!(preferences::pins(), pins);
+    preferences::save_pins(&Default::default()).await.unwrap();
+    assert!(preferences::pins().is_empty());
     preferences::save(crate::i18n::Locale::Zh).await.unwrap();
     assert_eq!(preferences::load(), crate::i18n::Locale::Zh);
     preferences::save(crate::i18n::Locale::En).await.unwrap();

@@ -24,6 +24,8 @@ pub struct Desktop {
     saved: runtime::ProjectHistory,
     groups: std::cell::OnceCell<Vec<sessions::Group>>,
     navigation: Navigation,
+    pins: sessions::Pins,
+    session_menu: Option<sessions::SessionMenu>,
     error: Option<Caption>,
     tools: Vec<(&'static str, bool)>,
     recent: Vec<PathBuf>,
@@ -69,6 +71,8 @@ impl Desktop {
             saved: Default::default(),
             groups: Default::default(),
             navigation: Default::default(),
+            pins: sessions::Pins::load(),
+            session_menu: None,
             error: None,
             tools: runtime::tools(),
             refocus: false,
@@ -227,6 +231,12 @@ impl Desktop {
             self.activate(i, cx);
             return;
         }
+        if id
+            .as_ref()
+            .is_some_and(|key| self.navigation.removed.contains(key))
+        {
+            return;
+        }
         self.failed_open = None;
         self.error = None;
         cx.notify();
@@ -299,6 +309,7 @@ impl Desktop {
                         {
                             s.refocus = true
                         }
+                        s.promote_pin(i, cx);
                         s.trim_chats(cx);
                         if notify {
                             cx.spawn(async move |view, cx| {

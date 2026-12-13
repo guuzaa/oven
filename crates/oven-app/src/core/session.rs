@@ -486,8 +486,45 @@ async fn save_recent(dir: &Path, map: &BTreeMap<String, String>) -> Result<(), S
         .map_err(|e| SessionError::Io(path.clone(), e))
 }
 
+// Serialize concurrent index updates from different chats in one process.
+static RECENT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Delete a saved conversation only after obtaining the same writer lock as resume.
+/// The lock file itself must survive so all writers continue using the same inode.
+pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
+    let candidate = Session::open(dir, id).await?;
+    // The previous writer may still be releasing its lock immediately after shutdown.
+    let mut writer = candidate.clone().lock_writer().await;
+    for delay in [10, 30, 60] {
+        if !matches!(writer, Err(SessionError::Busy(_))) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        writer = candidate.clone().lock_writer().await;
+    }
+    let session = writer?;
+    let _guard = RECENT_WRITE.lock().await;
+    let mut recent = load_recent(dir).await?;
+    let removed: BTreeMap<_, _> = recent.extract_if(.., |_, value| value == id).collect();
+    if !removed.is_empty() {
+        save_recent(dir, &recent).await?;
+    }
+    match fs::remove_file(session.path()).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => {
+            if !removed.is_empty() {
+                recent.extend(removed);
+                save_recent(dir, &recent).await?;
+            }
+            Err(SessionError::Io(session.path, e))
+        }
+    }
+}
+
 /// Remember that `session_id` is the most recent session used in `root`.
 pub async fn record_recent(dir: &Path, root: &Path, session_id: &str) -> Result<(), SessionError> {
+    let _guard = RECENT_WRITE.lock().await;
     let mut map = load_recent(dir).await?;
     map.insert(canonical_root(root), session_id.to_string());
     save_recent(dir, &map).await
@@ -690,6 +727,57 @@ mod tests {
     use super::*;
     use oven_llm::{ContentBlock, Message};
     use oven_proto::{SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
+
+    #[tokio::test]
+    async fn delete_requires_writer_and_only_removes_matching_session() {
+        let tmp = tmp();
+        let dir = tmp.path();
+        let first = Session::open(dir, "first")
+            .await
+            .unwrap()
+            .lock_writer()
+            .await
+            .unwrap();
+        let second = Session::open(dir, "second").await.unwrap();
+        fs::write(first.path(), b"one").await.unwrap();
+        fs::write(second.path(), b"two").await.unwrap();
+        let root = dir.join("root");
+        let other = dir.join("other");
+        record_recent(dir, &root, "first").await.unwrap();
+        record_recent(dir, &other, "second").await.unwrap();
+        assert!(matches!(
+            delete(dir, "first").await,
+            Err(SessionError::Busy(_))
+        ));
+        assert_eq!(
+            recent_session_id(dir, &root).await.unwrap().as_deref(),
+            Some("first")
+        );
+        assert!(first.path().is_file());
+        drop(first);
+        delete(dir, "first").await.unwrap();
+        assert!(!dir.join("first.jsonl").exists());
+        assert_eq!(recent_session_id(dir, &root).await.unwrap(), None);
+        assert_eq!(
+            recent_session_id(dir, &other).await.unwrap().as_deref(),
+            Some("second")
+        );
+        assert_eq!(fs::read(second.path()).await.unwrap(), b"two");
+        delete(dir, "first").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_delete_keeps_recent_session() {
+        let tmp = tmp();
+        let dir = tmp.path();
+        fs::create_dir(dir.join("blocked.jsonl")).await.unwrap();
+        record_recent(dir, dir, "blocked").await.unwrap();
+        assert!(delete(dir, "blocked").await.is_err());
+        assert_eq!(
+            recent_session_id(dir, dir).await.unwrap().as_deref(),
+            Some("blocked")
+        );
+    }
 
     #[tokio::test]
     async fn only_one_session_writer_until_last_clone_drops() {

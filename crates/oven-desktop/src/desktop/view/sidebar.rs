@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::sessions::{Item, Target};
+use super::super::sessions::{Item, SessionMenu, Target};
 impl Desktop {
     pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -260,6 +260,53 @@ impl Desktop {
         tree
     }
 
+    pub(super) fn session_popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let menu = self.session_menu.as_ref()?;
+        let t = self.theme;
+        let pin = menu.item.clone();
+        let delete = menu.item.clone();
+        let label = if pin.pinned {
+            Key::UnpinChat
+        } else {
+            Key::PinChat
+        };
+        let content = column()
+            .w(px(184.))
+            .p_1()
+            .rounded_lg()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .shadow_lg()
+            .occlude()
+            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
+                s.session_menu = None;
+                cx.notify();
+            }))
+            .child(
+                t.nav("pin-session", Icon::Pin, self.t(label))
+                    .on_click(cx.listener(move |s, _, _, cx| s.toggle_pin(&pin, cx))),
+            )
+            .child(
+                t.nav("delete-session", Icon::Trash, self.t(Key::DeleteChat))
+                    .text_color(rgb(t.bad))
+                    .on_click(
+                        cx.listener(move |s, _, w, cx| s.confirm_delete(delete.clone(), w, cx)),
+                    ),
+            );
+        Some(
+            deferred(
+                anchored()
+                    .position_mode(AnchoredPositionMode::Window)
+                    .position(menu.position)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(content),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
     fn session_row(
         &self,
         index: usize,
@@ -292,7 +339,21 @@ impl Desktop {
         } else {
             t.muted
         };
+        let right = item.clone();
+        let more = item.clone();
         t.control(("session", index))
+            .group("session-row")
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                    s.session_menu = Some(SessionMenu {
+                        item: right.clone(),
+                        position: e.position,
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .justify_start()
             .px_2()
             .gap_2()
@@ -318,6 +379,9 @@ impl Desktop {
                     .truncate()
                     .child(item.title.clone()),
             )
+            .when(item.pinned, |row| {
+                row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
+            })
             .when_some(caption, |b, text| {
                 b.child(
                     t.muted(text)
@@ -325,6 +389,22 @@ impl Desktop {
                         .when(status.is_some(), |b| b.text_color(rgb(t.accent))),
                 )
             })
+            .child(
+                t.control("session-actions")
+                    .w(px(22.))
+                    .h(px(24.))
+                    .invisible()
+                    .group_hover("session-row", |b| b.visible())
+                    .child("⋯")
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.session_menu = Some(SessionMenu {
+                            item: more.clone(),
+                            position: w.mouse_position(),
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            )
             .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)))
     }
 }

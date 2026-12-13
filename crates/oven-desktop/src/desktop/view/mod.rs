@@ -285,5 +285,6 @@ impl Render for Desktop {
                 root.child(self.sidebar(cx))
             })
             .child(main)
+            .children(self.session_popup(cx))
     }
 }

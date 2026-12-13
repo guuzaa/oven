@@ -45,6 +45,12 @@ catalog! {
     Choose:"选择一个项目","Choose a project";
     ChooseHint:"选择你信任的文件夹，Oven 将在其中读取文件、执行命令和保存变更。","Choose a trusted folder. Oven can read files, run commands and save changes there.";
     New:"新建对话","New chat";
+    PinChat:"置顶对话","Pin chat";
+    UnpinChat:"取消置顶","Unpin chat";
+    DeleteChat:"删除对话","Delete chat";
+    ConfirmDelete:"永久删除这条对话及其草稿？此操作无法撤销，项目文件不受影响。","Permanently delete this chat and its draft? This cannot be undone. Project files will be kept.";
+    CancelDelete:"取消","Cancel";
+    ChatBusy:"请等对话空闲后再删除。","Wait for the chat to become idle before deleting it.";
     Projects:"项目","Projects";
 
     Search:"搜索项目或对话","Search projects and chats";

@@ -43,3 +43,27 @@ pub async fn save(lang: Locale) -> std::io::Result<()> {
     tokio::fs::create_dir_all(path.parent().unwrap()).await?;
     tokio::fs::write(path, lang.code()).await
 }
+
+fn pins_path() -> std::io::Result<PathBuf> {
+    oven_app::dirs::config_home()
+        .map(|dir| dir.join("desktop-pins.json"))
+        .ok_or(std::io::ErrorKind::NotFound.into())
+}
+
+pub fn pins() -> std::collections::BTreeSet<String> {
+    pins_path()
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub async fn save_pins(ids: &std::collections::BTreeSet<String>) -> std::io::Result<()> {
+    let path = pins_path()?;
+    let parent = path.parent().unwrap();
+    tokio::fs::create_dir_all(parent).await?;
+    let temp = tempfile::NamedTempFile::new_in(parent)?;
+    tokio::fs::write(temp.path(), serde_json::to_vec(ids)?).await?;
+    temp.persist(path)?;
+    Ok(())
+}
