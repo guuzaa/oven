@@ -145,9 +145,30 @@ impl FileList {
 #[derive(Default)]
 pub struct Reading {
     expanded: HashSet<usize>,
+    folded_live: Option<usize>,
     selection: Option<((usize, usize), usize, usize, String)>,
 }
 impl Reading {
+    fn toggle(&mut self, index: usize, auto_open: bool) {
+        if auto_open {
+            self.folded_live = (self.folded_live != Some(index)).then_some(index);
+        } else if !self.expanded.remove(&index) {
+            self.expanded.insert(index);
+        }
+    }
+
+    fn is_open(&self, index: usize, auto_open: bool) -> bool {
+        if auto_open {
+            self.folded_live != Some(index)
+        } else {
+            self.expanded.contains(&index)
+        }
+    }
+
+    pub fn end_turn(&mut self) {
+        self.folded_live = None;
+    }
+
     pub fn copy(&self, cx: &mut App) {
         if let Some((_, a, b, s)) = &self.selection
             && a != b
@@ -279,13 +300,22 @@ impl Reading {
                 }
                 message.into_any_element()
             }
-            RowKind::Tool(summary) => {
-                let expanded = self.expanded.contains(&index);
+            RowKind::Thinking(_) | RowKind::Tool(_) => {
+                let thinking = matches!(row.kind, RowKind::Thinking(_));
+                let auto_open = thinking && row.running;
+                let expanded = self.is_open(index, auto_open);
                 let toggle = view.clone();
-                let label = if summary.is_empty() {
-                    lang.get(Key::Tool)
-                } else {
-                    summary
+                let label = match &row.kind {
+                    RowKind::Thinking(_) if row.running => lang.get(Key::Thinking).to_owned(),
+                    RowKind::Thinking(Some(ms)) if *ms < 1000 => {
+                        format!("{} · {ms} ms", lang.get(Key::Thought))
+                    }
+                    RowKind::Thinking(Some(ms)) => {
+                        format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
+                    }
+                    RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
+                    RowKind::Tool(s) if !s.is_empty() => s.clone(),
+                    _ => lang.get(Key::Tool).to_owned(),
                 };
                 let header = bar()
                     .gap_1()
@@ -298,21 +328,20 @@ impl Reading {
                             .justify_start()
                             .px_2()
                             .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
-                            .when(row.running, |b| b.child(lang.get(Key::Running)))
+                            .when(row.running && !thinking, |b| {
+                                b.child(lang.get(Key::Running))
+                            })
                             .when(row.failed, |b| b.child(lang.get(Key::Failed)))
-                            .when(!row.failed && !row.running, |b| {
+                            .when(!thinking && !row.failed && !row.running, |b| {
                                 b.child(Icon::Check.draw(14.))
                             })
-                            .child(div().flex_1().truncate().child(label.to_owned()))
+                            .child(div().flex_1().truncate().child(label))
                             .on_click(move |_, _, cx| {
                                 let _ = toggle.update(cx, |app, cx| {
                                     let Some(chat) = style.current(app) else {
                                         return;
                                     };
-                                    let read = &mut chat.reading;
-                                    if !read.expanded.remove(&index) {
-                                        read.expanded.insert(index);
-                                    }
+                                    chat.reading.toggle(index, auto_open);
                                     list.remeasure_items(index..index + 1);
                                     cx.notify()
                                 });
@@ -332,7 +361,34 @@ impl Reading {
                         .into_any_element();
                 }
                 let mut content = block;
-                if !summary.is_empty() {
+                if thinking {
+                    return content
+                        .child(
+                            self.text(
+                                (index, 0),
+                                row.body.clone(),
+                                vec![(
+                                    0..row.body.len(),
+                                    HighlightStyle {
+                                        color: Some(rgb(t.muted).into()),
+                                        ..Default::default()
+                                    },
+                                )],
+                                (style, false),
+                                div()
+                                    .w_full()
+                                    .ml_2()
+                                    .pl_3()
+                                    .border_l_2()
+                                    .border_color(rgb(t.line)),
+                                view,
+                            ),
+                        )
+                        .into_any_element();
+                }
+                if let RowKind::Tool(summary) = &row.kind
+                    && !summary.is_empty()
+                {
                     content = content.child(div().px_2().text_size(px(13.)).child(summary.clone()));
                 }
                 if let Some(detail) = &row.detail {
@@ -441,6 +497,20 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::{FileChange, FileList, diff, markdown};
+
+    #[test]
+    fn thinking_is_open_while_running_and_collapsed_when_done() {
+        let mut read = super::Reading::default();
+        assert!(read.is_open(1, true));
+        read.toggle(1, true);
+        assert!(!read.is_open(1, true));
+        assert!(read.is_open(2, true));
+        assert!(!read.is_open(2, false));
+        read.toggle(2, false);
+        assert!(read.is_open(2, false));
+        read.end_turn();
+        assert!(read.is_open(1, true));
+    }
 
     #[test]
     fn expanding_and_collapsing_keeps_later_files_in_order() {

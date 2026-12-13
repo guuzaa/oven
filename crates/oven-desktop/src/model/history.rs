@@ -1,4 +1,4 @@
-use oven_app::{AnswerTool, Question, QuestionOption, present_tool};
+use oven_app::{AnswerTool, Question, QuestionOption, ToolView, present_tool};
 use oven_llm::{ContentBlock, Message, Role};
 use std::sync::Arc;
 
@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub enum RowKind {
     User,
     Assistant,
+    Thinking(Option<u64>),
     Stopped,
     Question(Vec<QuestionOption>),
     Reply,
@@ -21,6 +22,12 @@ pub struct Row {
     pub detail: Option<String>,
 }
 impl Row {
+    pub fn tool(view: ToolView) -> Self {
+        let mut row = Self::new(RowKind::Tool(view.summary), "");
+        row.detail = view.detail;
+        row
+    }
+
     pub fn question(q: Question) -> Self {
         Self::new(RowKind::Question(q.options), q.question)
     }
@@ -92,7 +99,7 @@ impl HistoryCache {
         self.history.clone()
     }
 
-    pub fn project(&mut self, messages: &[Arc<Message>]) -> Arc<History> {
+    pub fn project(&mut self, messages: &[Arc<Message>], times: &[Option<u64>]) -> Arc<History> {
         let prefix = self.messages.len();
         let extends = messages.len() >= prefix
             && self
@@ -113,19 +120,28 @@ impl HistoryCache {
             0
         };
         self.messages.extend_from_slice(&messages[start..]);
-        self.unmatched_calls = Arc::make_mut(&mut self.history).append(&messages[start..]);
+        self.unmatched_calls = Arc::make_mut(&mut self.history)
+            .append(&messages[start..], times.get(start..).unwrap_or_default());
         self.snapshot()
     }
 }
 impl History {
-    fn append(&mut self, messages: &[Arc<Message>]) -> bool {
+    fn append(&mut self, messages: &[Arc<Message>], times: &[Option<u64>]) -> bool {
         let mut calls = std::collections::HashMap::new();
-        for msg in messages {
+        for (i, msg) in messages.iter().enumerate() {
             if msg.role == Role::System {
                 continue;
             }
             for block in &msg.content {
                 match block {
+                    ContentBlock::Thinking { thinking }
+                        if msg.role == Role::Assistant && !thinking.trim().is_empty() =>
+                    {
+                        self.rows.push(Arc::new(Row::new(
+                            RowKind::Thinking(times.get(i).copied().flatten()),
+                            thinking,
+                        )));
+                    }
                     ContentBlock::Text { text } if !text.is_empty() => {
                         self.rows.push(Arc::new(Row::new(
                             if msg.role == Role::User {
@@ -137,15 +153,12 @@ impl History {
                         )))
                     }
                     ContentBlock::ToolUse(call) => {
-                        let view = present_tool(call.name(), call.input());
                         let row = if call.name() == AnswerTool::NAME
                             && let Ok(q) = AnswerTool::parse(call.input())
                         {
                             Row::question(q)
                         } else {
-                            let mut row = Row::new(RowKind::Tool(view.summary), "");
-                            row.detail = view.detail;
-                            row
+                            Row::tool(present_tool(call.name(), call.input()))
                         };
                         calls.insert(call.id(), (call, self.rows.len()));
                         self.rows.push(Arc::new(row));
@@ -220,18 +233,18 @@ mod tests {
     fn append_reuses_rows_and_replacement_or_rewind_rebuilds() {
         let mut cache = HistoryCache::default();
         let mut messages = vec![Arc::new(Message::user_text("first"))];
-        let first = cache.project(&messages);
-        assert!(Arc::ptr_eq(&first, &cache.project(&messages)));
+        let first = cache.project(&messages, &[]);
+        assert!(Arc::ptr_eq(&first, &cache.project(&messages, &[])));
         messages.push(Arc::new(Message::assistant_text("second")));
-        let next = cache.project(&messages);
+        let next = cache.project(&messages, &[]);
         assert!(Arc::ptr_eq(&first.rows[0], &next.rows[0]));
         assert!(Arc::ptr_eq(&first.files, &next.files));
         assert_eq!(first.rows.len(), 1);
         assert_eq!(next.rows.len(), 2);
         messages[0] = Arc::new(Message::user_text("changed"));
-        assert_eq!(cache.project(&messages).rows[0].body, "changed");
-        assert_eq!(cache.project(&messages[..1]).rows.len(), 1);
-        assert!(cache.project(&[]).rows.is_empty());
+        assert_eq!(cache.project(&messages, &[]).rows[0].body, "changed");
+        assert_eq!(cache.project(&messages[..1], &[]).rows.len(), 1);
+        assert!(cache.project(&[], &[]).rows.is_empty());
     }
 
     #[test]
@@ -245,9 +258,9 @@ mod tests {
             }),
         );
         let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
-        let before = cache.project(&messages);
+        let before = cache.project(&messages, &[]);
         messages.push(Arc::new(Message::tool_result("edit", "ok", false)));
-        let after = cache.project(&messages);
+        let after = cache.project(&messages, &[]);
         assert!(matches!(&after.rows[0].kind, RowKind::Tool(label) if !label.is_empty()));
         assert!(before.files.is_empty());
         assert_eq!(after.files[0].path, "a.rs");
@@ -274,10 +287,10 @@ mod tests {
             );
             let mut cache = HistoryCache::default();
             let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
-            let pending = cache.project(&messages);
+            let pending = cache.project(&messages, &[]);
             assert_eq!(pending.rows[0].body, prompt);
             messages.push(Arc::new(Message::tool_result("q", output, false)));
-            let history = cache.project(&messages);
+            let history = cache.project(&messages, &[]);
             assert_eq!(history.rows.len(), 2);
             assert!(matches!(&history.rows[0].kind, RowKind::Question(opts)
                 if opts[0].description.as_deref() == Some("整数")));

@@ -1,0 +1,203 @@
+//! Fold deltas before publishing a snapshot. A watch receiver may skip frames.
+use super::{Row, RowKind};
+use oven_app::{AnswerTool, Question, StreamEvent, ToolCallId, ToolEvent};
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Default)]
+pub(super) struct Turn {
+    calls: HashMap<ToolCallId, usize>,
+    question: Option<Question>,
+    pub cancelled: bool,
+}
+
+impl Turn {
+    pub fn tool(&mut self, rows: &mut Vec<Arc<Row>>, event: &ToolEvent) {
+        match event {
+            ToolEvent::Started {
+                call_id,
+                name,
+                view,
+            } => {
+                finish_stream(rows, None);
+                // The exclusive answer request carries the full structured question.
+                if name != AnswerTool::NAME {
+                    self.calls.insert(*call_id, rows.len());
+                    let mut row = Row::tool(view.clone());
+                    row.running = true;
+                    rows.push(Arc::new(row));
+                }
+            }
+            ToolEvent::QuestionAsked { question, .. } => self.question = Some(question.clone()),
+            ToolEvent::OutputDelta { call_id, text, .. } => {
+                if let Some(&index) = self.calls.get(call_id) {
+                    Arc::make_mut(&mut rows[index]).body.push_str(text);
+                }
+            }
+            ToolEvent::Finished {
+                call_id,
+                name,
+                result,
+                detail,
+                ..
+            } => {
+                if name == AnswerTool::NAME {
+                    if let Some(q) = self.question.take() {
+                        rows.push(Arc::new(Row::question(q)));
+                    }
+                    if result.is_success()
+                        && let Some(reply) = Row::answer(result.output())
+                    {
+                        rows.push(Arc::new(reply));
+                        return;
+                    }
+                }
+                let index = self.calls.remove(call_id).unwrap_or_else(|| {
+                    rows.push(Arc::new(Row::new(RowKind::Tool(name.clone()), "")));
+                    rows.len() - 1
+                });
+                let row = Arc::make_mut(&mut rows[index]);
+                row.running = false;
+                row.failed = !result.is_success();
+                if !result.output().is_empty() {
+                    row.body = result.output().into();
+                }
+                if row.detail.is_none() && detail.as_deref() != Some(row.body.as_str()) {
+                    row.detail = detail.clone();
+                }
+            }
+            ToolEvent::ApprovalRequested { .. } => {}
+        }
+    }
+}
+
+pub(super) fn finish_stream(rows: &mut [Arc<Row>], duration: Option<u64>) {
+    if let Some(last) = rows.last_mut()
+        && last.running
+        && matches!(last.kind, RowKind::Assistant | RowKind::Thinking(_))
+    {
+        let row = Arc::make_mut(last);
+        row.running = false;
+        if let RowKind::Thinking(ms) = &mut row.kind {
+            *ms = duration;
+        }
+    }
+}
+
+pub(super) fn stream(rows: &mut Vec<Arc<Row>>, event: &StreamEvent) {
+    let (kind, text) = match event {
+        StreamEvent::ThinkingDone { duration_ms } => {
+            return finish_stream(rows, Some(*duration_ms));
+        }
+        StreamEvent::ThinkingDelta { text } => (RowKind::Thinking(None), text),
+        StreamEvent::TextDelta { text } => (RowKind::Assistant, text),
+    };
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = rows.last_mut()
+        && last.running
+        && last.kind == kind
+    {
+        Arc::make_mut(last).body.push_str(text);
+    } else {
+        // Very short thinking spans have no ThinkingDone event.
+        finish_stream(rows, None);
+        let mut row = Row::new(kind, text);
+        row.running = true;
+        rows.push(Arc::new(row));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oven_app::{ToolOutputStream, ToolResult, ToolView};
+
+    #[test]
+    fn untimed_thought_ends_before_text() {
+        let mut rows = vec![];
+        stream(
+            &mut rows,
+            &StreamEvent::ThinkingDelta {
+                text: "first".into(),
+            },
+        );
+        let snapshot = rows.clone();
+        stream(
+            &mut rows,
+            &StreamEvent::TextDelta {
+                text: "second".into(),
+            },
+        );
+        assert!(snapshot[0].running);
+        assert_eq!(rows[0].kind, RowKind::Thinking(None));
+        assert!(!rows[0].running);
+        assert_eq!(rows[1].kind, RowKind::Assistant);
+        assert!(rows[1].running);
+    }
+
+    #[test]
+    fn parallel_tools_stream_and_finish_in_start_order() {
+        let mut tools = Turn::default();
+        let mut rows = vec![];
+        stream(
+            &mut rows,
+            &StreamEvent::TextDelta {
+                text: "before".into(),
+            },
+        );
+        let a = ToolCallId::next();
+        let b = ToolCallId::next();
+        for (call_id, name) in [(a, "first"), (b, "second")] {
+            tools.tool(
+                &mut rows,
+                &ToolEvent::Started {
+                    call_id,
+                    name: name.into(),
+                    view: ToolView::named(name),
+                },
+            );
+        }
+        assert!(!rows[0].running);
+        tools.tool(
+            &mut rows,
+            &ToolEvent::OutputDelta {
+                call_id: a,
+                stream: ToolOutputStream::Stdout,
+                text: "partial".into(),
+            },
+        );
+        let old = rows.clone();
+        for (call_id, result) in [
+            (
+                b,
+                ToolResult::Rejected {
+                    reason: "refused".into(),
+                },
+            ),
+            (
+                a,
+                ToolResult::Success {
+                    output: "complete".into(),
+                },
+            ),
+        ] {
+            tools.tool(
+                &mut rows,
+                &ToolEvent::Finished {
+                    call_id,
+                    name: "tool".into(),
+                    result,
+                    detail: None,
+                    duration_ms: 3,
+                },
+            );
+        }
+        assert_eq!(rows[0].body, "before");
+        assert_eq!(old[1].body, "partial");
+        assert!(old[1].running);
+        assert_eq!(rows[1].body, "complete");
+        assert!(!rows[1].running);
+        assert_eq!(rows[2].body, "refused");
+        assert!(rows[2].failed);
+    }
+}

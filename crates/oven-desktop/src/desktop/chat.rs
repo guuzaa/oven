@@ -1,9 +1,9 @@
-use super::{Field, FileList, Reading};
+use super::{Activity, Field, FileList, Reading};
 use crate::{
     i18n::{Caption, Key, Locale},
     model::{Frame, Prompt, RowKind},
 };
-use gpui::{App, Entity, FollowMode, ListAlignment, ListOffset, ListState, ScrollHandle, px};
+use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Input, UserResponse};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
@@ -118,7 +118,7 @@ impl Chat {
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
-        let list = ListState::new(frame.row_count(), ListAlignment::Top, px(300.));
+        let list = ListState::new(Activity(&frame).len(), ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
@@ -269,37 +269,11 @@ impl Chat {
             .as_ref()
             .is_some_and(|p| p.free && Some(p.id) != previous)
             && self.feedback.replying.is_none();
-        let len = frame.row_count();
-        // Parallel tools can finish in any order, changing a row above the tail.
-        let dirty = self
-            .frame
-            .activity
-            .rows
-            .iter()
-            .zip(&frame.activity.rows)
-            .position(|(old, new)| !Arc::ptr_eq(old, new))
-            .map(|i| frame.history.rows.len() + i)
-            .unwrap_or(usize::MAX);
-        let dirty = if !self.frame.activity.rows.is_empty() && frame.activity.rows.is_empty() {
-            self.frame.history.rows.len().saturating_sub(1)
-        } else {
-            dirty
-        };
+        if frame.levels.phase.is_idle() {
+            self.reading.end_turn();
+        }
+        Activity(&frame).update_list(&self.list, &self.frame, new_question);
         self.frame = frame;
-        let old = self.list.item_count();
-        if len != old {
-            self.list.splice(old.min(len)..old, len.saturating_sub(old))
-        }
-        if new_question && self.list.is_following_tail() {
-            self.list.scroll_to(ListOffset {
-                item_ix: len - 1,
-                offset_in_item: px(0.),
-            });
-        }
-        if len > 0 {
-            self.list
-                .remeasure_items(dirty.min(old.min(len).saturating_sub(1))..len)
-        }
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
         self.dismiss_error();

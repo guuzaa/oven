@@ -80,6 +80,17 @@ fn serve(listener: TcpListener) {
             json!({"content":"已收到"})
         };
         let chunk = |delta: serde_json::Value, reason: Option<&str>| json!({"id":"reply","model":"local","choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+        if posts == 2 {
+            for part in ["检查", "输入"] {
+                write!(
+                    stream,
+                    "data: {}\n\n",
+                    chunk(json!({"reasoning_content":part}), None)
+                )
+                .unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
         write!(stream, "data: {}\n\n", chunk(delta, None)).unwrap();
         std::thread::sleep(Duration::from_millis(150));
         if posts == 3 {
@@ -145,6 +156,7 @@ async fn run() {
         .unwrap();
     let mut answered = false;
     let mut streamed = false;
+    let mut thinking = false;
     loop {
         conn.frames.changed().await.unwrap();
         let f = conn.frames.borrow_and_update().clone();
@@ -153,7 +165,7 @@ async fn run() {
             && !answered
         {
             assert_eq!(p.text.render(crate::i18n::Locale::En), "选择语言");
-            assert_eq!(f.row_count(), f.history.rows.len() + 1);
+            assert!(f.live.is_empty());
             // Keep the first window subscribed while working in another chat.
             let (other_quit, rx) = watch::channel(false);
             let (tx, ready) = tokio::sync::oneshot::channel();
@@ -203,12 +215,18 @@ async fn run() {
                 .unwrap();
             answered = true;
         }
-        streamed |= f.live.contains("已收到");
+        thinking |= f.live.last().is_some_and(|r| {
+            r.kind == RowKind::Thinking(None) && r.running && r.body == "检查输入"
+        });
+        streamed |= f
+            .live
+            .last()
+            .is_some_and(|r| r.kind == RowKind::Assistant && r.body.contains("已收到"));
         if f.levels.phase.is_idle() && f.history.rows.iter().any(|r| r.body == "已收到") {
             break;
         }
     }
-    assert!(streamed && answered);
+    assert!(streamed && answered && thinking);
     let before = conn.frames.borrow().history.clone();
     assert!(before.rows.windows(2).any(
         |pair| matches!(&pair[0].kind, RowKind::Question(options) if options.len()==1)
@@ -216,7 +234,7 @@ async fn run() {
             && pair[1].kind == RowKind::Reply
             && pair[1].body == "中文"
     ));
-    assert!(conn.frames.borrow().activity.rows.is_empty());
+    assert!(conn.frames.borrow().live.is_empty());
     conn.send
         .send(Command::SetMode {
             mode: AgentMode::Plan,
@@ -289,6 +307,13 @@ async fn run() {
         conn.frames.borrow().history.rows.last().unwrap().body,
         "已收到"
     );
+    assert!(conn.frames.borrow().history.rows.windows(2).any(
+        |pair| matches!(pair[0].kind, RowKind::Thinking(Some(ms)) if ms>0)
+            && pair[0].body == "检查输入"
+            && !pair[0].running
+            && pair[1].kind == RowKind::Assistant
+            && pair[1].body == "已收到"
+    ));
     conn.send
         .send(Command::Submit {
             input: Input::Chat("中断测试".into()),
@@ -298,11 +323,12 @@ async fn run() {
     loop {
         conn.frames.changed().await.unwrap();
         let f = conn.frames.borrow_and_update().clone();
-        if !stopped && f.live.contains("已收到") {
-            assert!(matches!(
-                f.progress,
-                crate::i18n::Caption::Step(_, crate::i18n::Key::Generating)
-            ));
+        if !stopped
+            && f.live
+                .last()
+                .is_some_and(|r| r.kind == RowKind::Assistant && r.body.contains("已收到"))
+        {
+            assert!(f.live.last().unwrap().running);
             conn.send
                 .send(Command::Cancel {
                     turn_id: f.levels.phase.turn_id().unwrap(),

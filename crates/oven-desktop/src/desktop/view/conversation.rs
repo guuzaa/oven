@@ -109,26 +109,11 @@ impl Desktop {
                     .files
                     .render(index, &history.files, &c.changes, view.clone(), style);
             }
-            if let Some(row) = history.rows.get(index) {
-                return c
-                    .reading
-                    .row(index, row, state.clone(), view.clone(), style);
-            }
-            let offset = index - history.rows.len();
-            if let Some(row) = c.frame.activity.rows.get(offset) {
-                return c
-                    .reading
-                    .row(index, row, state.clone(), view.clone(), style);
-            }
-            let live = if offset == c.frame.activity.rows.len() && !c.frame.live.is_empty() {
-                Row::new(RowKind::Assistant, c.frame.live.as_str())
-            } else if let Some(p) = c.frame.pending.as_ref().filter(|p| p.free) {
-                Row::new(RowKind::Question(vec![]), p.text.render(style.lang))
-            } else {
+            let Some(row) = Activity(&c.frame).row(index, style.lang) else {
                 return div().into_any_element();
             };
             c.reading
-                .row(index, &live, state.clone(), view.clone(), style)
+                .row(index, &row, state.clone(), view.clone(), style)
         })
         .flex_1()
         .w_full()
@@ -325,13 +310,7 @@ impl Desktop {
                         .child(Icon::Down.draw(13.)),
                 );
         } else if phase.is_active() {
-            let status = if matches!(phase, oven_app::AppPhase::Cancelling { .. }) {
-                self.t(Key::Stopping).to_owned()
-            } else if pending.is_some() {
-                self.t(Key::Waiting).to_owned()
-            } else {
-                c.frame.progress.render(self.lang)
-            };
+            let status = Activity(&c.frame).status(self.lang);
             controls = controls
                 .child(div().size(px(7.)).rounded_full().bg(rgb(t.accent)))
                 .child(t.muted(status).flex_1().min_w_0().truncate());

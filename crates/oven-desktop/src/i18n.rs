@@ -95,6 +95,7 @@ catalog! {
     Latest:"回到最新消息","Jump to latest";
     Running:"执行中…","Working…";
     WaitingModel:"等待模型响应","Waiting for model";
+    Thought:"思考过程","Reasoning";
     Thinking:"正在思考","Thinking";
     Generating:"正在输出","Generating";
     Stopping:"正在停止…","Stopping…";

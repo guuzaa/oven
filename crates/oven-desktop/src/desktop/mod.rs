@@ -1,4 +1,5 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
+mod activity;
 mod chat;
 mod keyboard;
 mod mentions;
@@ -10,6 +11,7 @@ use crate::{
     runtime::{self, Workers},
     ui::input::Field,
 };
+use activity::Activity;
 use chat::{Chat, MODES, Panel};
 use gpui::{prelude::*, *};
 use sessions::{ChatId, Navigation};

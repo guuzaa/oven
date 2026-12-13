@@ -1,10 +1,11 @@
-use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache};
+use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::Key;
-use oven_app::{AppEventKind, AppState, CommandResult, Input};
-use std::sync::Arc;
+use oven_app::{AgentEvent, AppEventKind, AppState, CommandResult, Input, TurnEvent};
+use std::{sync::Arc, time::Instant};
 
 pub struct Projection {
     frame: Frame,
+    turn: live::Turn,
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
@@ -15,13 +16,11 @@ impl Projection {
         let mut history = HistoryCache::default();
 
         let frame = Frame {
-            history: history.project(&initial.history),
+            history: history.project(&initial.history, &initial.history_thinking_ms),
             levels: initial.levels,
             pending,
-            cancelled: false,
+            step: None,
             live: Default::default(),
-            activity: Default::default(),
-            progress: Key::Running.into(),
             commands_processed: 0,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
             notice: None,
@@ -29,6 +28,7 @@ impl Projection {
 
         Self {
             frame,
+            turn: Default::default(),
             history,
             interrupted: vec![],
             submitted: None,
@@ -37,12 +37,34 @@ impl Projection {
     pub fn snapshot(&self) -> Frame {
         self.frame.clone()
     }
-    pub fn event(&mut self, event: &AppEventKind) {
-        self.frame.event(event);
+    pub fn event(&mut self, kind: &AppEventKind) {
+        match kind {
+            AppEventKind::Error { message } => {
+                self.frame.error = Some(Arc::new(message.clone().into()))
+            }
+            AppEventKind::Notification { text } => {
+                self.frame.notice = Some((text.clone(), Instant::now()))
+            }
+            AppEventKind::Agent(a) if a.agent_id == self.frame.levels.agent_id => match &a.event {
+                AgentEvent::Stream(event) => live::stream(&mut self.frame.live, event),
+                AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+                    live::finish_stream(&mut self.frame.live, None);
+                    self.frame.step = Some(*index);
+                }
+                AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
+                AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
+                    self.frame.error = Some(Arc::new(error.to_string().into()))
+                }
+                AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, event),
+                _ => {}
+            },
+            _ => {}
+        }
     }
     pub fn lagged(&mut self) {
         self.frame.live = Default::default();
-        self.frame.activity = Default::default();
+        self.turn = Default::default();
+        self.frame.step = None;
     }
 
     pub fn applied(&mut self, result: Result<CommandResult, String>) {
@@ -77,16 +99,21 @@ impl Projection {
                 self.interrupted.clear()
             }
             let old = self.history.snapshot();
-            let base = self.history.project(&current.history);
-            let cancelled = frame.cancelled;
-            if frame.cancelled && !frame.live.is_empty() {
-                let row = Row::new(
-                    RowKind::Stopped,
-                    Arc::unwrap_or_clone(std::mem::take(&mut frame.live)),
-                );
-                self.interrupted.push((base.rows.len(), Arc::new(row)));
+            let base = self
+                .history
+                .project(&current.history, &current.history_thinking_ms);
+            let cancelled = self.turn.cancelled;
+            if cancelled
+                && let Some(last) = frame.live.last()
+                && last.kind == RowKind::Assistant
+                && last.running
+            {
+                self.interrupted.push((
+                    base.rows.len(),
+                    Arc::new(Row::new(RowKind::Stopped, &last.body)),
+                ));
             }
-            frame.cancelled = false;
+            self.turn = Default::default();
             if self.interrupted.is_empty() {
                 frame.history = base;
             } else if frame.levels.phase.is_active() || cancelled || !Arc::ptr_eq(&old, &base) {
@@ -99,8 +126,7 @@ impl Projection {
                 frame.history = Arc::new(history);
             }
             frame.live = Default::default();
-            frame.activity = Default::default();
-            frame.progress = Key::Running.into();
+            frame.step = None;
         }
         frame.levels = current.levels.clone();
         frame.pending = pending;
