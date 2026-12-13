@@ -1,8 +1,5 @@
 use oven_app::{dirs, session};
-use oven_llm::Role;
-use oven_proto::Record;
 use std::{collections::HashMap, path::PathBuf, time::SystemTime};
-use tokio::io::{AsyncBufReadExt, BufReader};
 pub struct SavedChat {
     pub id: String,
     pub title: String,
@@ -20,64 +17,12 @@ pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
     let Some(dir) = dirs::sessions_dir() else {
         return Ok(found);
     };
-    if roots.is_empty() || !dir.is_dir() {
-        return Ok(found);
-    }
-    let mut entries = tokio::fs::read_dir(&dir).await?;
-
-    'entries: while let Some(entry) = entries.next_entry().await? {
-        let path = entry.path();
-        if path.extension().is_none_or(|x| x != "jsonl") {
-            continue;
-        }
-        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        // Only inspect the meta and first user record, even for large transcripts.
-        if !entry.file_type().await?.is_file() {
-            continue;
-        }
-        let Ok(file) = tokio::fs::File::open(&path).await else {
-            continue;
-        };
-        let mut lines = BufReader::new(file).lines();
-        let mut project = None;
-        while let Ok(Some(line)) = lines.next_line().await {
-            if line.trim().is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<Record>(&line) {
-                Ok(Record::SessionMeta(m)) => {
-                    project = m
-                        .working_dir
-                        .map(PathBuf::from)
-                        .filter(|root| found.contains_key(root));
-                    if project.is_none() {
-                        continue 'entries;
-                    }
-                }
-                Ok(Record::Message { message, .. }) if message.role == Role::User => {
-                    if let Some(chats) = project.as_ref().and_then(|root| found.get_mut(root)) {
-                        let modified = entry
-                            .metadata()
-                            .await
-                            .and_then(|m| m.modified())
-                            .unwrap_or(SystemTime::UNIX_EPOCH);
-                        chats.push(SavedChat {
-                            id: id.to_owned(),
-                            title: message.text().chars().take(64).collect(),
-                            modified,
-                        });
-                    }
-                    break;
-                }
-                _ if project.is_none() => continue 'entries,
-                _ => {}
-            }
-        }
-    }
-    for entries in found.values_mut() {
-        entries.sort_unstable_by_key(|c| std::cmp::Reverse(c.modified))
+    for summary in session::summaries(&dir, roots).await? {
+        found.entry(summary.root).or_default().push(SavedChat {
+            id: summary.id,
+            title: crate::model::chat_title(&summary.first_user_text),
+            modified: summary.modified,
+        });
     }
     Ok(found)
 }
@@ -104,11 +49,7 @@ async fn session_roots() -> Vec<std::path::PathBuf> {
     let Some(dir) = dirs::sessions_dir() else {
         return vec![];
     };
-    let Ok(bytes) = tokio::fs::read(dir.join("cwd_latest.json")).await else {
-        return vec![];
-    };
-    let Ok(index) = serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes)
-    else {
+    let Ok(index) = session::load_recent(&dir).await else {
         return vec![];
     };
     let mut paths = vec![];

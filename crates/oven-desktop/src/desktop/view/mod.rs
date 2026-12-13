@@ -11,9 +11,22 @@ use crate::ui::{Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 
 #[derive(Clone, Copy)]
-struct Style {
+struct TranscriptContext {
+    chat: ChatId,
+    panel: Panel,
     lang: Locale,
     theme: Theme,
+}
+impl TranscriptContext {
+    fn current(self, desktop: &mut Desktop) -> Option<&mut Chat> {
+        if desktop.active != Some(self.chat) {
+            return None;
+        }
+        desktop
+            .chats
+            .get_mut(&self.chat)
+            .filter(|c| c.panel == self.panel)
+    }
 }
 impl Desktop {
     fn t(&self, key: Key) -> &'static str {
@@ -35,7 +48,8 @@ impl Desktop {
                 if s.active != Some(i) {
                     return;
                 }
-                action(&mut s.chats[i], cx);
+                action(s.chats.get_mut(&i).unwrap(), cx);
+                s.groups.take();
                 s.refocus = true;
                 cx.notify();
             }))
@@ -49,8 +63,7 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         self.action(id, title, false, cx, move |c, _| {
-            c.mode_cursor = None;
-            c.panel = panel;
+            c.switch_panel(panel);
         })
     }
 
@@ -108,7 +121,7 @@ impl Desktop {
 
     fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
-        if let Some(error) = &c.frame.error {
+        if let Some(error) = c.error() {
             let mut alert = bar()
                 .mx_5()
                 .px_3()
@@ -124,13 +137,20 @@ impl Desktop {
                         .max_h(px(64.))
                         .child(error.render(self.lang)),
                 );
-            if !c.last.is_empty() && c.panel == Panel::Chat && c.draft.read(cx).text.is_empty() {
+            if !c.composer.last.is_empty()
+                && c.panel == Panel::Chat
+                && c.composer.draft.read(cx).text.is_empty()
+            {
                 alert = alert.child(self.action(
                     "restore",
                     self.t(Key::Restore),
                     false,
                     cx,
-                    |c, cx| c.draft.update(cx, |f, cx| f.set(c.last.clone(), cx)),
+                    |c, cx| {
+                        c.composer
+                            .draft
+                            .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
+                    },
                 ));
             }
             return Some(alert.child(self.action(
@@ -138,7 +158,7 @@ impl Desktop {
                 self.t(Key::Dismiss),
                 false,
                 cx,
-                |c, _| c.frame.error = None,
+                |c, _| c.dismiss_error(),
             )));
         }
         c.frame
@@ -160,16 +180,16 @@ impl Desktop {
             self.focus.focus(w, cx);
             return;
         };
-        let c = &self.chats[i];
+        let c = &self.chats[&i];
         let input = match c.panel {
-            Panel::Setup => Some(&c.provider),
+            Panel::Setup => Some(&c.setup.provider),
             Panel::Models => Some(&c.model),
             Panel::Files => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
-            Panel::Chat => match &c.frame.pending {
-                Some(p) if p.free => Some(&c.answer),
+            Panel::Chat => match c.pending() {
+                Some(p) if p.free => Some(&c.prompt.answer),
                 Some(_) => None,
-                None => Some(&c.draft),
+                None => Some(&c.composer.draft),
             },
         };
         input
@@ -185,7 +205,7 @@ impl Render for Desktop {
         self.theme = Theme::new(w.appearance());
         let t = self.theme;
         let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
-        if self.loading {
+        if self.navigation.loading() {
             main = main.child(t.muted(self.t(Key::Opening)).p_3());
         }
         if let Some(error) = &self.error {
@@ -227,7 +247,7 @@ impl Render for Desktop {
         if self.preferences.open {
             main = main.child(self.preferences_view(cx))
         } else if let Some(i) = self.active {
-            let chat = &self.chats[i];
+            let chat = &self.chats[&i];
             main = main
                 .child(self.header(chat, cx))
                 .children(self.alert(chat, cx));

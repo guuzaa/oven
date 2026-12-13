@@ -11,6 +11,7 @@ use crate::{
 };
 use chat::{Chat, MODES, Panel};
 use gpui::{prelude::*, *};
+use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
 
@@ -18,14 +19,14 @@ impl Global for Locale {}
 pub struct Desktop {
     workers: Arc<Workers>,
     focus: FocusHandle,
-    chats: Vec<Chat>,
-    active: Option<usize>,
+    chats: std::collections::BTreeMap<ChatId, Chat>,
+    active: Option<ChatId>,
     saved: runtime::ProjectHistory,
-    loading: bool,
+    groups: std::cell::OnceCell<Vec<sessions::Group>>,
+    navigation: Navigation,
     error: Option<Caption>,
     tools: Vec<(&'static str, bool)>,
     recent: Vec<PathBuf>,
-    last_chat: std::collections::HashMap<PathBuf, usize>,
     expanded: std::collections::HashSet<PathBuf>,
     filtering: bool,
     preferences: preferences::Preferences,
@@ -46,7 +47,11 @@ impl Desktop {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let search = Field::new(Key::Search, false, cx);
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |s: &mut Self, _, cx| {
+            s.groups.take();
+            cx.notify()
+        })
+        .detach();
         let mut desktop = Desktop {
             theme: crate::ui::Theme::new(w.appearance()),
             search,
@@ -54,16 +59,16 @@ impl Desktop {
             recent: vec![],
             expanded: Default::default(),
             filtering: false,
-            last_chat: Default::default(),
             preferences: preferences::Preferences::new(cx),
             sidebar_open: true,
             failed_open: None,
             workers: owner,
             focus,
-            chats: vec![],
+            chats: Default::default(),
             active: None,
             saved: Default::default(),
-            loading: false,
+            groups: Default::default(),
+            navigation: Default::default(),
             error: None,
             tools: runtime::tools(),
             refocus: false,
@@ -91,6 +96,7 @@ impl Desktop {
         cx.spawn(async move |view, cx| {
             if let Ok(recent) = task.await {
                 let _ = view.update(cx, |s, cx| {
+                    s.groups.take();
                     for root in recent {
                         if !s.recent.contains(&root) {
                             s.recent.push(root)
@@ -110,9 +116,10 @@ impl Desktop {
     }
 
     fn switch_language(&mut self, cx: &mut Context<Self>) {
+        self.groups.take();
         self.lang = self.lang.other();
         cx.set_global(self.lang);
-        for chat in &self.chats {
+        for chat in self.chats.values() {
             chat.list.remeasure();
             chat.files.state.remeasure();
         }
@@ -137,23 +144,29 @@ impl Desktop {
         .detach();
     }
 
-    fn activate(&mut self, i: usize, cx: &mut Context<Self>) {
+    fn activate(&mut self, i: ChatId, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get(&i) else {
+            return;
+        };
+        let root = chat.root.clone();
+        self.navigation.cancel();
         if let Some(previous) = self.active {
-            self.chats[previous].mode_cursor = None
+            self.chats.get_mut(&previous).unwrap().mode_cursor = None
         }
         self.preferences.open = false;
-        let root = self.chats[i].root.clone();
-        self.last_chat.insert(root.clone(), i);
+        self.navigation.touch(i);
+        self.groups.take();
         self.expanded.insert(root.clone());
         if !self.recent.contains(&root) {
             self.recent.insert(0, root.clone());
             self.load_history(vec![root.clone()], cx);
         }
-        if self.active.is_none_or(|j| self.chats[j].root != root) {
+        if self.active.is_none_or(|j| self.chats[&j].root != root) {
             self.persist(runtime::Preference::Project(root), Key::RecentFailed, cx);
         }
         self.clear_search(cx);
         self.active = Some(i);
+        self.trim_chats(cx);
         self.refocus = true;
         self.error = None;
         self.failed_open = None;
@@ -161,7 +174,7 @@ impl Desktop {
     }
 
     fn reading_mut(&mut self) -> &mut Reading {
-        let chat = &mut self.chats[self.active.unwrap()];
+        let chat = self.chats.get_mut(&self.active.unwrap()).unwrap();
         if chat.panel == Panel::Files {
             &mut chat.changes
         } else {
@@ -170,7 +183,10 @@ impl Desktop {
     }
     fn switch_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let root = root.canonicalize().unwrap_or(root);
-        if let Some(&i) = self.last_chat.get(&root) {
+        if let Some(i) = self
+            .navigation
+            .most_recent(|id| self.chats[&id].root == root)
+        {
             self.activate(i, cx)
         } else {
             self.open(root, None, cx)
@@ -202,29 +218,34 @@ impl Desktop {
         .detach()
     }
     fn open(&mut self, root: PathBuf, id: Option<String>, cx: &mut Context<Self>) {
-        if self.loading {
-            return;
-        }
         if let Some(id) = &id
             && let Some(i) = self
                 .chats
                 .iter()
-                .position(|c| c.frame.levels.session.id.as_ref() == Some(id))
+                .find_map(|(&i, c)| (c.frame.levels.session.id.as_ref() == Some(id)).then_some(i))
         {
             self.activate(i, cx);
             return;
         }
         self.failed_open = None;
-        self.loading = true;
         self.error = None;
         cx.notify();
-        let workers = &self.workers;
-        let rx = workers.open(root.clone(), id.clone());
+        let Some(i) = self.navigation.begin(id.as_deref()) else {
+            return;
+        };
+        let prior = self.navigation.take_shutdown(id.as_deref());
+        let (rx, done) = self.workers.open(root.clone(), id.clone(), prior);
         cx.spawn(async move |view, cx| {
             let result = rx.await.map_err(anyhow::Error::from).and_then(|r| r);
 
             let Ok(Some((i, mut frames))) = view.update(cx, |s, cx| {
-                s.loading = false;
+                if !s.navigation.finish(i, id.as_deref()) {
+                    if result.is_ok() {
+                        drop(result);
+                        s.navigation.track_shutdown(id, done);
+                    }
+                    return None;
+                }
                 cx.notify();
                 let conn = match result {
                     Ok(c) => c,
@@ -238,56 +259,18 @@ impl Desktop {
                     }
                 };
 
-                let frame = conn.frames.borrow().clone();
-                let i = s.chats.len();
-                let list = ListState::new(frame.history.rows.len(), ListAlignment::Top, px(300.));
-                list.set_follow_mode(FollowMode::Tail);
-                let weak = cx.weak_entity();
-                list.set_scroll_handler(move |_, _, cx| {
-                    let _ = weak.update(cx, |_, cx| cx.notify());
-                });
-                let panel = if frame.levels.provider.needs_setup() {
-                    Panel::Setup
-                } else {
-                    Panel::Chat
-                };
-                let model = Field::new(Key::FilterModels, false, cx);
-                let provider = Field::new(Key::Provider, false, cx);
-                cx.observe(&provider, |_, _, cx| cx.notify()).detach();
-                cx.observe(&model, |_, _, cx| cx.notify()).detach();
-                if let Some(name) = &frame.levels.provider.name {
-                    provider.update(cx, |s, cx| s.set(name.clone(), cx))
-                }
-                s.chats.push(Chat {
-                    modified: s
+                // Only a newly created chat gets a fresh timestamp on open.
+                let modified = match &id {
+                    None => Some(std::time::SystemTime::now()),
+                    Some(id) => s
                         .saved
                         .get(&root)
-                        .and_then(|entries| {
-                            entries.iter().find(|item| Some(&item.id) == id.as_ref())
-                        })
+                        .and_then(|entries| entries.iter().find(|item| &item.id == id))
                         .map(|item| item.modified),
-                    root,
-                    tx: conn.send,
-                    files: FileList::new(&frame.history.files),
-                    frame,
-                    list,
-                    panel,
-                    provider,
-                    key: Field::new(Key::ApiCredential, true, cx),
-                    endpoint: Field::new(Key::Endpoint, false, cx),
-                    draft: Field::new(Key::Draft, false, cx),
-                    answer: Field::new(Key::AnswerHint, false, cx),
-                    model,
-                    selected: None,
-                    mode_cursor: None,
-                    replied: None,
-                    question: ScrollHandle::new(),
-                    options: ScrollHandle::new(),
-                    configuring: false,
-                    reading: Reading::default(),
-                    changes: Reading::default(),
-                    last: String::new(),
-                });
+                };
+                let frame = conn.frames.borrow().clone();
+                s.chats
+                    .insert(i, Chat::new(root, modified, frame, conn.send, done, cx));
                 s.activate(i, cx);
                 Some((i, conn.frames))
             }) else {
@@ -297,19 +280,26 @@ impl Desktop {
                 let frame = frames.borrow_and_update().clone();
                 if view
                     .update(cx, |s, cx| {
-                        let chat = &mut s.chats[i];
+                        let Some(chat) = s.chats.get_mut(&i) else {
+                            return;
+                        };
                         let old = chat.panel;
-                        let pending = chat.frame.pending.as_ref().map(|p| p.id);
+                        let pending = chat.pending().map(|p| p.id);
                         let notify = frame.notice != chat.frame.notice;
+                        if !Arc::ptr_eq(&frame.history, &chat.frame.history)
+                            || frame.levels.session.id != chat.frame.levels.session.id
+                        {
+                            s.groups.take();
+                        }
                         chat.update(frame, cx);
                         if s.active == Some(i)
                             && !s.preferences.open
                             && !s.filtering
-                            && (old != chat.panel
-                                || pending != chat.frame.pending.as_ref().map(|p| p.id))
+                            && (old != chat.panel || pending != chat.pending().map(|p| p.id))
                         {
                             s.refocus = true
                         }
+                        s.trim_chats(cx);
                         if notify {
                             cx.spawn(async move |view, cx| {
                                 cx.background_executor().timer(Duration::from_secs(4)).await;
@@ -335,14 +325,14 @@ impl Desktop {
         requested: &mut Option<oven_app::AgentMode>,
         cx: &mut Context<Self>,
     ) -> Option<bool> {
-        if self.loading {
+        if self.navigation.loading() {
             return None;
         }
         if self.error.is_some() || self.chats.len() != 1 {
             return Some(false);
         }
-        let chat = &mut self.chats[0];
-        if chat.frame.error.is_some() {
+        let chat = self.chats.values_mut().next()?;
+        if chat.error().is_some() {
             return Some(false);
         }
         if let Some(mode) = *requested {

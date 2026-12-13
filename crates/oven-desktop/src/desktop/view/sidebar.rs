@@ -184,7 +184,7 @@ impl Desktop {
         if groups.is_empty() && self.filtering {
             tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
         }
-        for (i, group) in groups.into_iter().enumerate() {
+        for (i, group) in groups.iter().enumerate() {
             let path = group.root.clone();
             let toggle = path.clone();
             let icon = if group.expanded {
@@ -192,7 +192,7 @@ impl Desktop {
             } else {
                 Icon::Folder
             };
-            let current = self.active.is_some_and(|j| self.chats[j].root == path);
+            let current = self.active.is_some_and(|j| self.chats[&j].root == path);
             let mut folder = column().id(("project", i)).flex_shrink_0().child(
                 bar()
                     .group("folder")
@@ -213,9 +213,10 @@ impl Desktop {
                             .text_size(px(14.))
                             .when(current, |b| b.font_weight(FontWeight::MEDIUM))
                             .child(icon.draw(17.).text_color(rgb(t.muted)))
-                            .child(div().flex_1().truncate().child(group.name))
+                            .child(div().flex_1().truncate().child(group.name.clone()))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 let searching = !s.search.read(cx).text.trim().is_empty();
+                                s.groups.take();
                                 s.clear_search(cx);
                                 if searching || !s.expanded.remove(&toggle) {
                                     s.expanded.insert(toggle.clone());
@@ -240,7 +241,7 @@ impl Desktop {
             );
             if group.expanded {
                 if group.chats.is_empty() {
-                    let root = group.root;
+                    let root = group.root.clone();
                     folder = folder.child(
                         t.nav("empty-new", Icon::New, self.t(Key::New))
                             .text_color(rgb(t.muted))
@@ -249,8 +250,8 @@ impl Desktop {
                             ),
                     );
                 }
-                for (j, item) in group.chats.into_iter().enumerate() {
-                    folder = folder.child(self.session_row(j, item, cx))
+                for (j, item) in group.chats.iter().enumerate() {
+                    folder = folder.child(self.session_row(j, item.clone(), cx))
                 }
                 folder = folder.pb_2()
             }
@@ -259,14 +260,19 @@ impl Desktop {
         tree
     }
 
-    fn session_row(&self, index: usize, item: Item, cx: &Context<Self>) -> Stateful<Div> {
+    fn session_row(
+        &self,
+        index: usize,
+        item: std::rc::Rc<Item>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
         let (selected, status) = match &item.target {
             Target::Live(i) => {
-                let chat = &self.chats[*i];
+                let chat = &self.chats[i];
                 (
                     self.active == Some(*i) && !self.preferences.open,
-                    if chat.frame.pending.is_some() {
+                    if chat.pending().is_some() {
                         Some(Key::Waiting)
                     } else if chat.frame.levels.phase.is_active() {
                         Some(Key::Running)
@@ -305,7 +311,13 @@ impl Desktop {
                             .when(!selected && status.is_none(), |d| d.opacity(0.45)),
                     ),
             )
-            .child(div().flex_1().min_w_0().truncate().child(item.title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(item.title.clone()),
+            )
             .when_some(caption, |b, text| {
                 b.child(
                     t.muted(text)

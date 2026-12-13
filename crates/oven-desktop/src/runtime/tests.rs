@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::sync::Arc;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
@@ -169,6 +170,7 @@ async fn run() {
                 .await
                 .unwrap();
             assert!(other.frames.borrow().pending.is_none());
+            assert_eq!(other.frames.borrow().commands_processed, 1);
             let restored = conn.frames.borrow().pending.clone().unwrap();
             assert_eq!(restored.id, p.id);
             assert_eq!(
@@ -224,8 +226,12 @@ async fn run() {
         .status()
         .unwrap();
     assert!(probe.success());
-    quit.send(true).unwrap();
+    // Closing one chat must release its writer even while the window and
+    // frame subscription stay alive. The same session is reopened below.
+    drop(conn.send);
     task.await.unwrap();
+    assert!(conn.frames.has_changed().is_err());
+    assert!(!*quit.borrow());
     let other_root = root.parent().unwrap().join("另一项目");
     let mut groups = saved(&[root.clone(), other_root.clone()]).await.unwrap();
     assert!(groups[&other_root].is_empty());

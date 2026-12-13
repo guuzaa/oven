@@ -4,21 +4,15 @@ impl Desktop {
         let t = self.theme;
         let mut choices = bar();
         for name in ["deepseek", "openai", "anthropic"] {
-            let selected = c.provider.read(cx).text == name;
+            let selected = c.setup.provider.read(cx).text == name;
             choices = choices.child(
-                self.action(name, name, false, cx, move |c, cx| {
-                    if c.provider.read(cx).text != name {
-                        c.endpoint.update(cx, |f, cx| f.set(String::new(), cx));
-                        c.key.update(cx, |f, cx| f.set(String::new(), cx));
-                        c.provider.update(cx, |f, cx| f.set(name.into(), cx))
-                    }
-                })
-                .bg(rgb(t.faint))
-                .when(selected, |b| {
-                    b.text_color(rgb(t.accent))
-                        .bg(rgb(t.bubble))
-                        .child(Icon::Check.draw(14.))
-                }),
+                self.action(name, name, false, cx, move |c, cx| c.setup.preset(name, cx))
+                    .bg(rgb(t.faint))
+                    .when(selected, |b| {
+                        b.text_color(rgb(t.accent))
+                            .bg(rgb(t.bubble))
+                            .child(Icon::Check.draw(14.))
+                    }),
             );
         }
         let form = column()
@@ -28,31 +22,36 @@ impl Desktop {
             .child(t.muted(self.t(Key::SetupHint)).mb_2())
             .child(t.muted(self.t(Key::ProviderName)))
             .child(choices)
-            .child(t.field(&c.provider))
+            .child(t.field(&c.setup.provider))
             .child(t.muted(self.t(Key::ApiCredential)).mt_1())
-            .child(t.field(&c.key))
+            .child(t.field(&c.setup.key))
             .child(t.muted(self.t(Key::Endpoint)).mt_1())
-            .child(t.field(&c.endpoint))
+            .child(t.field(&c.setup.endpoint))
             .child(
                 bar()
                     .mt_2()
-                    .when(c.configuring, |b| b.child(t.muted(self.t(Key::Connecting))))
+                    .when(c.setup.configuring, |b| {
+                        b.child(t.muted(self.t(Key::Connecting)))
+                    })
                     .when(!c.frame.levels.phase.is_idle(), |b| {
                         b.child(t.muted(self.t(Key::WaitForTurn)))
                     })
-                    .when(!c.configuring && c.frame.levels.phase.is_idle(), |b| {
-                        b.child(self.action(
-                            "save",
-                            self.t(if c.frame.error.is_some() {
-                                Key::Retry
-                            } else {
-                                Key::Save
-                            }),
-                            true,
-                            cx,
-                            Chat::send,
-                        ))
-                    })
+                    .when(
+                        !c.setup.configuring && c.frame.levels.phase.is_idle(),
+                        |b| {
+                            b.child(self.action(
+                                "save",
+                                self.t(if c.error().is_some() {
+                                    Key::Retry
+                                } else {
+                                    Key::Save
+                                }),
+                                true,
+                                cx,
+                                Chat::send,
+                            ))
+                        },
+                    )
                     .child(self.panel_button("model-list", self.t(Key::Models), Panel::Models, cx)),
             );
         column().flex_1().child(
@@ -76,8 +75,7 @@ impl Desktop {
             let model = m.id.clone();
             rows = rows.child(
                 self.action(("model", i), model.clone(), false, cx, move |c, _| {
-                    c.slash("model", model.clone());
-                    c.panel = Panel::Chat;
+                    c.select_model(model.clone());
                 })
                 .justify_start()
                 .h(px(40.))

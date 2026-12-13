@@ -4379,7 +4379,6 @@ dependencies = [
  "gpui_platform",
  "oven-app",
  "oven-llm",
- "oven-proto",
  "pulldown-cmark",
  "serde_json",
  "tempdir",

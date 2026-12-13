@@ -1,5 +1,5 @@
 use super::markdown::{Styles, markdown};
-use super::{Icon, Key, Row, RowKind, Style, Theme, bar, column};
+use super::{Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::model::FileChange;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
@@ -72,9 +72,9 @@ impl FileList {
         files: &std::sync::Arc<Vec<FileChange>>,
         reading: &Reading,
         view: WeakEntity<crate::Desktop>,
-        style: Style,
+        style: TranscriptContext,
     ) -> AnyElement {
-        let Style { lang, theme: t } = style;
+        let TranscriptContext { lang, theme: t, .. } = style;
         let (i, part) = self.items[index];
         let file = &files[i];
         if let Some(j) = part {
@@ -84,7 +84,7 @@ impl FileList {
                 (index, 0),
                 body,
                 highlights,
-                (t, true),
+                (style, true),
                 div().w_full().px_6(),
                 view,
             );
@@ -108,7 +108,9 @@ impl FileList {
                 )
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |app, cx| {
-                        let chat = &mut app.chats[app.active.unwrap()];
+                        let Some(chat) = style.current(app) else {
+                            return;
+                        };
                         if !chat.files.expanded.remove(&path) {
                             chat.files.expanded.insert(path.clone());
                         }
@@ -161,9 +163,9 @@ impl Reading {
         row: &Row,
         list: ListState,
         view: WeakEntity<crate::Desktop>,
-        style: Style,
+        style: TranscriptContext,
     ) -> AnyElement {
-        let Style { theme: t, lang } = style;
+        let TranscriptContext { theme: t, lang, .. } = style;
         let original = row.body.clone();
         let copy = t
             .control(("copy", index))
@@ -194,7 +196,7 @@ impl Reading {
                         (index, 0),
                         row.body.clone(),
                         vec![],
-                        (t, false),
+                        (style, false),
                         bubble,
                         view,
                     ))
@@ -242,7 +244,7 @@ impl Reading {
                         (index, part),
                         block.text,
                         block.styles,
-                        (t, code),
+                        (style, code),
                         container,
                         view.clone(),
                     ));
@@ -272,7 +274,10 @@ impl Reading {
                             .child(div().flex_1().truncate().child(label.to_owned()))
                             .on_click(move |_, _, cx| {
                                 let _ = toggle.update(cx, |app, cx| {
-                                    let read = app.reading_mut();
+                                    let Some(chat) = style.current(app) else {
+                                        return;
+                                    };
+                                    let read = &mut chat.reading;
                                     if !read.expanded.remove(&index) {
                                         read.expanded.insert(index);
                                     }
@@ -294,7 +299,14 @@ impl Reading {
                         })
                         .into_any_element();
                 }
-                self.text((index, 0), row.body.clone(), vec![], (t, true), block, view)
+                self.text(
+                    (index, 0),
+                    row.body.clone(),
+                    vec![],
+                    (style, true),
+                    block,
+                    view,
+                )
             }
         }
     }
@@ -303,11 +315,12 @@ impl Reading {
         index: (usize, usize),
         body: String,
         mut styles: Styles,
-        presentation: (Theme, bool),
+        presentation: (TranscriptContext, bool),
         block: Div,
         view: WeakEntity<crate::Desktop>,
     ) -> AnyElement {
-        let (t, tool) = presentation;
+        let (style, tool) = presentation;
+        let t = style.theme;
         if let Some((id, a, b, text)) = &self.selection
             && *id == index
             && a != b
@@ -344,6 +357,9 @@ impl Reading {
                             layout.index_for_position(e.position).unwrap_or_else(|i| i),
                         );
                         let _ = weak.update(cx, |app, cx| {
+                            if style.current(app).is_none() {
+                                return;
+                            }
                             app.focus.focus(w, cx);
                             app.reading_mut().selection = Some((index, pos, pos, body.clone()));
                             cx.notify();
@@ -352,7 +368,9 @@ impl Reading {
                     .on_mouse_move(move |e, _, cx| {
                         if e.dragging() {
                             let _ = view.update(cx, |app, cx| {
-                                if let Some((id, _, end, text)) = &mut app.reading_mut().selection
+                                if style.current(app).is_some()
+                                    && let Some((id, _, end, text)) =
+                                        &mut app.reading_mut().selection
                                     && *id == index
                                 {
                                     *end = text.floor_char_boundary(

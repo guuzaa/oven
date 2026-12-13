@@ -1,5 +1,5 @@
-use oven_app::{AppState, present_tool};
-use oven_llm::{ContentBlock, Role};
+use oven_app::present_tool;
+use oven_llm::{ContentBlock, Message, Role};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl Row {
     }
 }
 /// Chunk before publishing so an expanded file only shapes visible lines.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FileChange {
     pub path: String,
     pub edits: usize,
@@ -55,25 +55,60 @@ impl FileChange {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct History {
     // Cloning the list to append the pending input must not copy tool bodies.
     pub rows: Vec<Arc<Row>>,
     pub files: Arc<Vec<FileChange>>,
 }
+#[derive(Default)]
+pub(super) struct HistoryCache {
+    messages: Vec<Arc<Message>>,
+    history: Arc<History>,
+    unmatched_calls: bool,
+}
+
+impl HistoryCache {
+    pub fn snapshot(&self) -> Arc<History> {
+        self.history.clone()
+    }
+
+    pub fn project(&mut self, messages: &[Arc<Message>]) -> Arc<History> {
+        let prefix = self.messages.len();
+        let extends = messages.len() >= prefix
+            && self
+                .messages
+                .iter()
+                .zip(messages)
+                .all(|(a, b)| Arc::ptr_eq(a, b));
+        if extends && messages.len() == prefix {
+            return self.snapshot();
+        }
+        // A result may refer to a call in a previous batch. Replay that case,
+        // as well as rewinds and compactions, with a complete call map.
+        let start = if extends && !self.unmatched_calls {
+            prefix
+        } else {
+            self.history = Arc::default();
+            self.messages.clear();
+            0
+        };
+        self.messages.extend_from_slice(&messages[start..]);
+        self.unmatched_calls = Arc::make_mut(&mut self.history).append(&messages[start..]);
+        self.snapshot()
+    }
+}
 impl History {
-    pub fn read(state: &AppState) -> Self {
-        let mut result = Self::default();
-        let mut files: Vec<FileChange> = vec![];
+    fn append(&mut self, messages: &[Arc<Message>]) -> bool {
         let mut calls = std::collections::HashMap::new();
-        for msg in &state.history {
+        for msg in messages {
             if msg.role == Role::System {
                 continue;
             }
             for block in &msg.content {
                 match block {
                     ContentBlock::Text { text } if !text.is_empty() => {
-                        result.rows.push(Arc::new(Row::new(
+                        self.rows.push(Arc::new(Row::new(
                             if msg.role == Role::User {
                                 RowKind::User
                             } else {
@@ -111,6 +146,7 @@ impl History {
                                 && let Some(path) = call.input()["path"].as_str()
                                 && let Some(diff) = view.detail
                             {
+                                let files = Arc::make_mut(&mut self.files);
                                 let index = files
                                     .iter()
                                     .position(|file| file.path == path)
@@ -124,13 +160,55 @@ impl History {
                                 files[index].append(&diff);
                             }
                         }
-                        result.rows.push(Arc::new(row));
+                        self.rows.push(Arc::new(row));
                     }
                     _ => {}
                 }
             }
         }
-        result.files = Arc::new(files);
-        result
+        !calls.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_reuses_rows_and_replacement_or_rewind_rebuilds() {
+        let mut cache = HistoryCache::default();
+        let mut messages = vec![Arc::new(Message::user_text("first"))];
+        let first = cache.project(&messages);
+        assert!(Arc::ptr_eq(&first, &cache.project(&messages)));
+        messages.push(Arc::new(Message::assistant_text("second")));
+        let next = cache.project(&messages);
+        assert!(Arc::ptr_eq(&first.rows[0], &next.rows[0]));
+        assert!(Arc::ptr_eq(&first.files, &next.files));
+        assert_eq!(first.rows.len(), 1);
+        assert_eq!(next.rows.len(), 2);
+        messages[0] = Arc::new(Message::user_text("changed"));
+        assert_eq!(cache.project(&messages).rows[0].body, "changed");
+        assert_eq!(cache.project(&messages[..1]).rows.len(), 1);
+        assert!(cache.project(&[]).rows.is_empty());
+    }
+
+    #[test]
+    fn result_in_next_batch_keeps_tool_label_and_diff() {
+        let mut cache = HistoryCache::default();
+        let call = ContentBlock::tool_use(
+            "edit",
+            "file_edit",
+            serde_json::json!({
+                "path": "a.rs", "edit": [{"old_string":"a", "new_string":"b"}]
+            }),
+        );
+        let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
+        let before = cache.project(&messages);
+        messages.push(Arc::new(Message::tool_result("edit", "ok", false)));
+        let after = cache.project(&messages);
+        assert!(matches!(&after.rows[0].kind, RowKind::Tool(label) if !label.is_empty()));
+        assert!(before.files.is_empty());
+        assert_eq!(after.files[0].path, "a.rs");
+        assert_eq!(after.files[0].edits, 1);
     }
 }

@@ -46,13 +46,19 @@ impl Desktop {
                 buttons =
                     buttons.child(t.button(id, self.t(key), false).bg(rgb(t.faint)).on_click(
                         cx.listener(move |s, _, _, cx| {
-                            s.chats[i].panel = panel;
+                            if s.active != Some(i) {
+                                return;
+                            }
+                            s.chats.get_mut(&i).unwrap().switch_panel(panel);
                             s.close_settings(cx)
                         }),
                     ));
             }
             model = model
-                .child(t.muted(self.chats[i].frame.levels.model.clone()).truncate())
+                .child(
+                    t.muted(self.chats[&i].frame.levels.model.clone())
+                        .truncate(),
+                )
                 .child(buttons)
         } else {
             model = model.child(t.muted(self.t(Key::ModelHint))).child(

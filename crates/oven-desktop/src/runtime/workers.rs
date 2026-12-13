@@ -48,15 +48,28 @@ impl Workers {
         &self,
         root: PathBuf,
         id: Option<String>,
-    ) -> oneshot::Receiver<anyhow::Result<Connection>> {
+        prior: Option<oneshot::Receiver<()>>,
+    ) -> (
+        oneshot::Receiver<anyhow::Result<Connection>>,
+        oneshot::Receiver<()>,
+    ) {
         let (tx, rx) = oneshot::channel();
-        self.tasks.lock().unwrap().push(self.rt.spawn(connect(
-            root,
-            id,
-            self.quit.subscribe(),
-            tx,
-        )));
-        rx
+        let (finished, done) = oneshot::channel();
+        let quit = self.quit.subscribe();
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(self.rt.spawn(async move {
+            // A recently evicted session can still be releasing its writer.
+            if let Some(done) = prior {
+                let _ = done.await;
+                if *quit.borrow() {
+                    return;
+                }
+            }
+            connect(root, id, quit, tx).await;
+            let _ = finished.send(());
+        }));
+        (rx, done)
     }
     pub fn shutdown(&self) {
         self.quit.send_replace(true);

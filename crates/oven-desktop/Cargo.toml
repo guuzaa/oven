@@ -9,7 +9,6 @@ publish = false
 [dependencies]
 oven-app = { workspace = true }
 oven-llm = { workspace = true }
-oven-proto = { workspace = true }
 anyhow = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }

@@ -21,6 +21,7 @@ impl Preferences {
 }
 impl Desktop {
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.navigation.cancel();
         self.clear_search(cx);
         if self.preferences.open {
             return;
@@ -28,7 +29,7 @@ impl Desktop {
         self.preferences.open = true;
         self.refocus = true;
         if let Some(i) = self.active {
-            self.chats[i].mode_cursor = None
+            self.chats.get_mut(&i).unwrap().mode_cursor = None
         }
         self.config_task(false, cx);
         cx.notify()

@@ -11,6 +11,7 @@ fn mode_info(mode: AgentMode) -> (&'static str, Icon, Key) {
 impl Desktop {
     fn modes(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let session = self.active;
         let mut rows = column()
             .gap_1()
             .p_2()
@@ -43,7 +44,11 @@ impl Desktop {
                         b.child(div().text_color(rgb(t.accent)).child(Icon::Check.draw(16.)))
                     })
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        s.chats[s.active.unwrap()].select_mode(mode);
+                        if s.active != session {
+                            return;
+                        }
+                        let Some(i) = session else { return };
+                        s.chats.get_mut(&i).unwrap().select_mode(mode);
                         s.refocus = true;
                         cx.notify();
                     })),
@@ -85,7 +90,9 @@ impl Desktop {
         }
         let view = cx.weak_entity();
         let i = self.active.unwrap();
-        let style = Style {
+        let style = TranscriptContext {
+            chat: i,
+            panel: c.panel,
             theme: t,
             lang: self.lang,
         };
@@ -93,7 +100,9 @@ impl Desktop {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
-            let c = &entity.read(cx).chats[i];
+            let Some(c) = entity.read(cx).chats.get(&i) else {
+                return div().into_any_element();
+            };
             let history = &c.frame.history;
             if files {
                 return c
@@ -108,7 +117,7 @@ impl Desktop {
             if c.frame.live.is_empty() {
                 return div().h(px(1.)).into_any_element();
             }
-            let live = Row::new(RowKind::Assistant, &c.frame.live);
+            let live = Row::new(RowKind::Assistant, c.frame.live.as_str());
             c.reading
                 .row(index, &live, state.clone(), view.clone(), style)
         })
@@ -122,7 +131,7 @@ impl Desktop {
         let mut choices = column()
             .flex_shrink_0()
             .id("options")
-            .track_scroll(&c.options)
+            .track_scroll(&c.prompt.options)
             .max_h(px(112.))
             .overflow_y_scroll()
             .gap_1();
@@ -139,7 +148,7 @@ impl Desktop {
                     .rounded_md()
                     .text_size(px(13.))
                     .hover(move |s| s.bg(rgb(t.hover)))
-                    .when(c.selected == Some(j), |b| {
+                    .when(c.prompt.selected == Some(j), |b| {
                         b.bg(rgb(t.bubble)).text_color(rgb(t.accent))
                     })
                     .child(t.muted(format!("{}", j + 1)))
@@ -148,8 +157,8 @@ impl Desktop {
                         if s.active != session {
                             return;
                         }
-                        let c = &mut s.chats[session.unwrap()];
-                        if c.frame.pending.as_ref().is_some_and(|p| p.id == id) {
+                        let c = s.chats.get_mut(&session.unwrap()).unwrap();
+                        if c.pending().is_some_and(|p| p.id == id) {
                             c.respond(answer.clone());
                             s.refocus = true;
                             cx.notify()
@@ -182,7 +191,7 @@ impl Desktop {
             .child(
                 div()
                     .id("question")
-                    .track_scroll(&c.question)
+                    .track_scroll(&c.prompt.question)
                     .max_h(px(86.))
                     .overflow_y_scroll()
                     .px_2()
@@ -195,8 +204,9 @@ impl Desktop {
 
     pub(super) fn composer(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let session = self.active;
         let phase = &c.frame.levels.phase;
-        let pending = c.frame.pending.as_ref();
+        let pending = c.pending();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
         if !c.list.is_following_tail() && c.list.item_count() > 0 {
             footer = footer.child(
@@ -254,8 +264,12 @@ impl Desktop {
                             }
                             .draw(13.),
                         )
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            let c = &mut s.chats[s.active.unwrap()];
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active != session {
+                                return;
+                            }
+                            let Some(i) = session else { return };
+                            let c = s.chats.get_mut(&i).unwrap();
                             c.mode_cursor = if c.mode_cursor.is_some() {
                                 None
                             } else {
@@ -309,16 +323,16 @@ impl Desktop {
                                 MouseButton::Left,
                                 cx.listener(|s, _, _, cx| {
                                     if let Some(i) = s.active
-                                        && s.chats[i].mode_cursor.take().is_some()
+                                        && s.chats.get_mut(&i).unwrap().mode_cursor.take().is_some()
                                     {
                                         cx.notify()
                                     }
                                 }),
                             )
                             .child(if pending.is_some() {
-                                c.answer.clone()
+                                c.prompt.answer.clone()
                             } else {
-                                c.draft.clone()
+                                c.composer.draft.clone()
                             }),
                     )
                     .child(controls),

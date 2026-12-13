@@ -175,13 +175,24 @@ impl Session {
     /// comes first: the file is refused when its meta is read, before the
     /// records behind it are read at all.
     pub async fn load_records(&self) -> Result<Vec<Record>, SessionError> {
+        let mut out = Vec::new();
+        self.read_until(|record| {
+            out.push(record);
+            false
+        })
+        .await?;
+        Ok(out)
+    }
+
+    // Use the same version checks and legacy decoding for previews and resume.
+    async fn read_until(&self, mut stop: impl FnMut(Record) -> bool) -> Result<(), SessionError> {
         let file = match fs::File::open(&self.path).await {
             Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(SessionError::Io(self.path.clone(), e)),
         };
         let mut lines = BufReader::new(file).lines();
-        let mut out = Vec::new();
+        let mut first = true;
         let mut line_no = 0usize;
         // Same rule as `session_format_version`: the first record names the
         // file's format.
@@ -211,16 +222,21 @@ impl Session {
                 Some(Ok(named)) => {
                     // A later meta is read in its own format but does not
                     // change the file's.
-                    if out.is_empty() {
+                    if first {
                         version = named;
                     }
                     named
                 }
                 None => version,
             };
-            out.extend(parse_value(value, line_version).map_err(parse_error)?);
+            for record in parse_value(value, line_version).map_err(parse_error)? {
+                first = false;
+                if stop(record) {
+                    return Ok(());
+                }
+            }
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Append many records (messages and token usage) in one open/flush
@@ -363,6 +379,83 @@ impl SessionStore {
     }
 }
 
+/// A project-scoped preview. The remainder of the session is only validated on resume.
+pub struct SessionSummary {
+    pub root: PathBuf,
+    pub id: String,
+    pub first_user_text: String,
+    pub modified: std::time::SystemTime,
+}
+
+/// Scan once for the requested projects without acquiring writer locks.
+/// Files without project metadata or a user message have no preview.
+pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSummary>, SessionError> {
+    let mut summaries = Vec::new();
+    if roots.is_empty() {
+        return Ok(summaries);
+    }
+    let mut entries = match fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(summaries),
+        Err(e) => return Err(SessionError::Io(dir.to_owned(), e)),
+    };
+    while let Some(entry) = entries
+        .next_entry()
+        .await
+        .map_err(|e| SessionError::Io(dir.to_owned(), e))?
+    {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "jsonl")
+            || !entry.file_type().await.is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if validate_id(id).is_err() {
+            continue;
+        }
+        let session = Session {
+            id: id.to_owned(),
+            path,
+            writer: None,
+        };
+        let mut root = None;
+        let mut text = None;
+        let result = session
+            .read_until(|record| match record {
+                Record::SessionMeta(meta) => {
+                    root = meta
+                        .working_dir
+                        .map(PathBuf::from)
+                        .filter(|path| roots.contains(path));
+                    root.is_none()
+                }
+                Record::Message { message, .. } if message.role == oven_llm::Role::User => {
+                    text = Some(message.text());
+                    true
+                }
+                _ => root.is_none(),
+            })
+            .await;
+        if let (Ok(()), Some(root), Some(first_user_text)) = (result, root, text) {
+            let modified = entry
+                .metadata()
+                .await
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            summaries.push(SessionSummary {
+                root,
+                id: session.id,
+                first_user_text,
+                modified,
+            });
+        }
+    }
+    Ok(summaries)
+}
+
 /// `cwd_latest.json`: a map of canonical workspace root to the session id most
 /// recently used there. Kept separate from the session files so a `/continue`
 /// can resolve "which session did I last use in this directory?" with a single
@@ -371,7 +464,8 @@ fn recent_path(dir: &Path) -> PathBuf {
     dir.join("cwd_latest.json")
 }
 
-async fn load_recent(dir: &Path) -> Result<BTreeMap<String, String>, SessionError> {
+/// Most recent session ID for each canonical project root.
+pub async fn load_recent(dir: &Path) -> Result<BTreeMap<String, String>, SessionError> {
     let path = recent_path(dir);
     match fs::read_to_string(&path).await {
         Ok(text) => serde_json::from_str(&text).map_err(|e| SessionError::Parse(path, 1, e)),
@@ -782,6 +876,38 @@ mod tests {
         assert!(Session::open(tmp.path(), "../escape").await.is_err());
         assert!(Session::open(tmp.path(), "a/b").await.is_err());
         assert!(Session::open(tmp.path(), "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn summaries_decode_legacy_messages_and_stop_after_first_user() {
+        let tmp = tmp();
+        let session = Session::open(tmp.path(), "preview").await.unwrap();
+        let meta = Record::SessionMeta(SessionMeta {
+            root: "/ws".into(),
+            created_at: 1,
+            format_version: SESSION_FORMAT_WITHOUT_VERSION,
+            working_dir: Some("/ws".into()),
+        });
+        let user = Message::user_text("你好");
+        let data = format!(
+            "{}\n{}\ninvalid tail\n",
+            serde_json::to_string(&meta).unwrap(),
+            serde_json::to_string(&user).unwrap()
+        );
+        fs::write(session.path(), data).await.unwrap();
+        let summaries_here = summaries(tmp.path(), &[PathBuf::from("/ws")])
+            .await
+            .unwrap();
+        assert_eq!(summaries_here.len(), 1);
+        assert_eq!(summaries_here[0].first_user_text, "你好");
+        assert_eq!(summaries_here[0].id, "preview");
+        assert!(
+            summaries(tmp.path(), &[PathBuf::from("/other")])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(session.load_records().await.is_err());
     }
 
     #[tokio::test]
