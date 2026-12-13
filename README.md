@@ -26,6 +26,9 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 
 ## Install
 
+For the native macOS or Windows app, see [Install the desktop preview](docs/desktop.md#install-the-desktop-preview).
+The commands below install the CLI.
+
 macOS / Linux:
 
 ```bash

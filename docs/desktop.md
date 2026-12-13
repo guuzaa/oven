@@ -6,6 +6,36 @@ session format and tools with the CLI. Both clients use Rust 1.100.1 and the roo
 `Cargo.lock`. Use `cargo test --workspace --locked` for all eight crates.
 The default members keep GPUI out of CLI builds on other targets.
 
+## Install the desktop preview
+
+Choose a [release](https://github.com/guuzaa/oven/releases) that includes
+the desktop asset for your platform. The CLI archives and terminal install
+scripts are separate.
+
+| Platform | Asset | Installation |
+| --- | --- | --- |
+| macOS on Apple Silicon | `Oven-macOS.zip` | Extract the ZIP, move Oven.app to Applications and open it from Finder. |
+| Windows x64 | `Oven-Windows-x64.exe` | Run the per-user installer and launch Oven from the Start menu. |
+
+Preview builds may have an ad hoc macOS signature or an unsigned Windows
+installer. The OS may block them. Use a trusted signed distribution or build
+from source. Intel Macs, Windows ARM64 and Linux desktop builds are outside
+the current preview targets.
+
+**Upgrade.** Close Oven before replacing the app or running the new installer.
+Back up the user folder `~/.oven` and project-local `.oven` directories first.
+After upgrading, open the same project and check an existing conversation
+and its attachments. Updates are manual.
+
+**Uninstall.** Quit Oven, then remove Oven.app on macOS or use Installed
+apps on Windows. Keep the user and project data for the CLI or a later
+installation. Those directories can contain API keys and private history.
+
+**Known limits.** One writer can open a saved conversation at a time.
+Unsent drafts and partial responses survive only in the running window.
+Windows, clean-machine installation, native IME behavior and real-provider
+onboarding still need release acceptance.
+
 ## Run locally
 
 ```sh
