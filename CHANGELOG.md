@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Removed
+- `oven-app` removed `/profile` and the quality preset API. Use `/model <id> [effort]` to select a model and reasoning effort. Existing configs retain provider settings. The next config save drops `active_profile` and `[profiles.*]`. `AppConfig::save_provider_at` now takes only the path and provider overlay.
+
 ### Added
 - `oven trace show` defaults to the latest run and supports `--failed`. The tree links subagents to their parent tools. `oven trace stats` shows per-run totals and `/trace` shows live counts.
 - Format 2 records the session and model per turn. Session queries follow session changes during a run. Readers also accept older files and recover intact events after truncated UTF-8.

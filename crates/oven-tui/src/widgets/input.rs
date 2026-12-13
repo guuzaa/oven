@@ -591,7 +591,7 @@ mod tests {
             ("clear".into(), "Clear conversation history.".into()),
             ("exit".into(), "End the session.".into()),
             ("model".into(), "Switch model and reasoning effort.".into()),
-            ("profile".into(), "Switch the quality profile.".into()),
+            ("plan".into(), "Enter plan mode.".into()),
             ("setup".into(), "Configure provider.".into()),
         ]
     }

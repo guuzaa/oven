@@ -1,9 +1,9 @@
 mod live;
 
-pub(crate) use live::{apply_without_driver, queued_notice, save_provider_overlay};
+pub(crate) use live::{apply_without_driver, queued_notice};
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use oven_agent::{
@@ -101,10 +101,6 @@ impl Shared {
     /// What the running turn reads while it works.
     pub(crate) fn inbox(&self) -> Arc<TurnInbox> {
         Arc::clone(&self.inbox)
-    }
-
-    pub(crate) fn user_config_path(&self) -> Option<&Path> {
-        self.user_config_path.as_deref()
     }
 
     fn active_turn(&self) -> MutexGuard<'_, Option<ActiveTurn>> {

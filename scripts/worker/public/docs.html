@@ -47,7 +47,7 @@
           <nav class="doc-toc" aria-label="On this page">
             <a href="#trace">Trace a turn</a>
             <a href="#loop">Agent loop</a>
-            <a href="#model">Model &amp; profiles</a>
+            <a href="#model">Model &amp; effort</a>
             <a href="#tools">Tool calls</a>
             <a href="#plan">Plan &amp; todos</a>
             <a href="#subagents">Subagents</a>
@@ -138,36 +138,27 @@
       </section>
 
       <section id="model">
-        <h2 data-reveal>Model, effort &amp; profiles</h2>
+        <h2 data-reveal>Model &amp; effort</h2>
         <p class="doc-intro" data-reveal>
           The model and the reasoning effort are one selection, read again at every step. The effort is a single axis —
           <code>none</code>, <code>minimal</code>, <code>low</code>, <code>medium</code>, <code>high</code>,
-          <code>xhigh</code>, <code>max</code>, or a token budget — and how it reaches the wire is the vendor's business,
-          not ours. A <b>profile</b> is a name we choose for a level of quality; each vendor keeps it with its own model.
-          Pick a vendor to see what it reads.
+          <code>xhigh</code>, <code>max</code>, or a token budget.
+          Pick a vendor to see how it interprets the selected effort.
         </p>
         <div class="model" data-reveal>
-          <div class="model-main">
-            <div class="tabs" role="tablist" aria-label="Vendor" id="model-vendors"></div>
-            <article class="mode model-detail" aria-live="polite">
-              <p class="mode-tag" id="model-tag"></p>
-              <h3 id="model-title"></h3>
-              <p id="model-text"></p>
-              <pre class="doc-code" id="model-code"></pre>
-              <p class="model-takes" id="model-takes"></p>
-            </article>
-          </div>
-          <div class="model-side">
-            <h4>The profile table</h4>
-            <pre class="doc-code" id="profile-config"></pre>
-            <p class="model-note" id="profile-note"></p>
-          </div>
+          <div class="tabs" role="tablist" aria-label="Vendor" id="model-vendors"></div>
+          <article class="mode model-detail" aria-live="polite">
+            <p class="mode-tag" id="model-tag"></p>
+            <h3 id="model-title"></h3>
+            <p id="model-text"></p>
+            <pre class="doc-code" id="model-code"></pre>
+            <p class="model-takes" id="model-takes"></p>
+          </article>
         </div>
         <ul class="facts" data-reveal>
           <li><b>One axis.</b> <code>/model &lt;id&gt; [none|minimal|low|medium|high|xhigh|max|budget]</code>. Unset means "no preference": no reasoning field goes out at all and the upstream default applies.</li>
           <li><b>Request and options are separate.</b> The request is the conversation and the model it goes to; the options are how we ask — sampling, reasoning effort, provider-private fields. One request can go out with different options.</li>
           <li><b>The model decides.</b> A model with levels takes those levels, one with only a switch reads any level as "on", one with a fixed depth takes no field at all — and the switch says it out loud: <code>zhipu/glm-5.3 only has a reasoning switch; high will be treated as on</code>.</li>
-          <li><b>Profiles are promises.</b> <code>/profile balanced</code> expands to a model per vendor, and a vendor without that binding refuses the switch instead of quietly keeping something else. <code>/model</code> unbinds the profile: you asked for a model, not for a quality level.</li>
         </ul>
       </section>
 

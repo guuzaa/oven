@@ -25,7 +25,7 @@ const TRACE = [
   {
     chapter: "start",
     title: "oven starts",
-    text: "AppBuilder loads the config — the providers, the quality profiles and the one in effect — the AGENTS.md / CLAUDE.md instructions, skills, MCP servers and the memory index, then builds the system prompt once — base, environment, instructions, skills, memory catalog. It mounts the tools, creates the driver agent and the subagent roles on the one event bus they publish on, and starts the runtime actor, which waits on its inbox.",
+    text: "AppBuilder loads the provider configuration, the AGENTS.md / CLAUDE.md instructions, skills, MCP servers and the memory index, then builds the system prompt once — base, environment, instructions, skills, memory catalog. It mounts the tools, creates the driver agent and the subagent roles on the one event bus they publish on, and starts the runtime actor, which waits on its inbox.",
     lanes: ["app", "mem", "host"],
     events: ["AppState { levels: { phase: Idle, mode: Plan, … } }"],
     where: ["crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
@@ -35,7 +35,7 @@ const TRACE = [
   {
     chapter: "input",
     title: "You press Enter",
-    text: "The composer hands the text to App::submit, which classifies it once: a registered /command — /profile picks a quality level, /model a model and an effort — !cmd for your own shell, otherwise chat. The driver is idle, so it goes to the runtime's inbox; a chat typed while tools run is parked and rides along with the next request.",
+    text: "The composer hands the text to App::submit, which classifies it once: a registered slash command such as /model, !cmd for your own shell, otherwise chat. The driver is idle, so it goes to the runtime's inbox; a chat typed while tools run is parked and rides along with the next request.",
     lanes: ["tui", "app"],
     events: ['Input::Chat("add a --json flag to `tiny ls`")'],
     where: ["crates/oven-tui/src/runtime/ui/keys.rs", "crates/oven-app/src/api/input.rs"],
@@ -62,7 +62,7 @@ const TRACE = [
   {
     chapter: "loop",
     title: "Step 1 · build the request",
-    text: "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab, /model or /profile mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
+    text: "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab or /model mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
     lanes: ["agent"],
     events: ["Turn(StepStarted { index: 1 })"],
     where: ["crates/oven-agent/src/runtime/agent/request.rs", "crates/oven-agent/src/core/prompt_template/plan.md"],
@@ -351,24 +351,12 @@ const MODES = {
   ask: "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",
 };
 
-// One profile, as the config writes it: a name we choose, and one line per
-// vendor. The table below is the example config; the page shows what the
-// name means on each vendor.
-const PROFILE = {
-  name: "balanced",
-  table: `[profiles.balanced]
-deepseek = { model = "deepseek-v4-flash", effort = "medium" }
-moonshot  = { model = "kimi-k3",          effort = "high"   }`,
-};
-
-// How each vendor reads a reasoning effort, and what the profile means there.
 const VENDORS = {
   deepseek: {
     title: "DeepSeek · the level channel",
     text: "The levels are not continuous — none, low, high, max, and no medium. A level the model does not have is clamped down to the closest one it has, by strength rather than by index, so medium falls to low.",
     code: `reasoning_effort: "high"`,
     takes: "none · low · high · max",
-    profile: { model: "deepseek-v4-flash", effort: "medium", note: "deepseek has no medium, so the effort is clamped down to low and the switch says so" },
   },
   moonshot: {
     title: "Moonshot · a channel per model",
@@ -376,21 +364,18 @@ const VENDORS = {
     code: `reasoning_effort: "max"        // kimi-k3
 thinking: { type: "enabled" }   // kimi-k2.6`,
     takes: "kimi-k3: low · high · max · kimi-k2.6: on / off",
-    profile: { model: "kimi-k3", effort: "high", note: "kimi-k3 takes high, so the effort lands as it was asked" },
   },
   zhipu: {
     title: "Zhipu · the switch channel",
     text: "GLM has no levels: it takes thinking.type and nothing else. Sending reasoning_effort would be dropped in silence, so oven does not send it — and the switch says so out loud.",
     code: `thinking: { type: "enabled" }`,
     takes: "on / off",
-    profile: null,
   },
   xai: {
     title: "xAI · the level channel",
     text: "Grok takes low, medium, high and xhigh. The build models reason at a fixed depth, so they take no reasoning field at all: the request carries nothing and the model decides.",
     code: `reasoning: { effort: "high" }   // the Responses protocol`,
     takes: "low · medium · high · xhigh",
-    profile: null,
   },
   minimax: {
     title: "MiniMax · both channels",
@@ -399,7 +384,6 @@ thinking: { type: "enabled" }   // kimi-k2.6`,
 thinking: { type: "disabled" }      // MiniMax-M3
 reasoning_split: true`,
     takes: "M3.1-Flash: low · medium · high · xhigh · max · M3: on / off",
-    profile: null,
   },
 };
 
@@ -508,7 +492,7 @@ const QUIZ = [
 
 const PHASES = [
   { id: "idle", label: "Idle", text: "Nothing running; the composer is free. A chat or a !shell line starts a turn; slash commands run and stay idle." },
-  { id: "running", label: "Running", text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /profile, /agents and cancel apply at once; everything else waits in the inbox. Subagents never appear here." },
+  { id: "running", label: "Running", text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancel apply at once; everything else waits in the inbox. Subagents never appear here." },
   { id: "awaiting", label: "Awaiting", text: "Parked on you: a tool approval, the step limit or the model's question. Your reply returns it to Running; a rejection or cancel ends the turn." },
   { id: "cancelling", label: "Cancelling", text: "Esc Esc cancelled the turn's token. The turn reports Cancelled and the phase returns to Idle; its subagents stop too." },
   { id: "compacting", label: "Compacting", text: "After a turn past the threshold, or on /compact: the history becomes one summary message in a fresh session file. There is no turn to cancel." },
@@ -869,7 +853,6 @@ function initModel() {
   if (!tabs) {
     return;
   }
-  document.getElementById("profile-config").textContent = PROFILE.table;
   tabList(tabs, Object.keys(VENDORS), (id) => {
     const vendor = VENDORS[id];
     document.getElementById("model-tag").textContent = id;
@@ -877,10 +860,6 @@ function initModel() {
     document.getElementById("model-text").textContent = vendor.text;
     document.getElementById("model-code").textContent = vendor.code;
     document.getElementById("model-takes").textContent = `takes: ${vendor.takes}`;
-    const note = document.getElementById("profile-note");
-    note.textContent = vendor.profile
-      ? `On ${id}, /profile ${PROFILE.name} picks ${vendor.profile.model} with ${vendor.profile.effort} — ${vendor.profile.note}.`
-      : `On ${id} the table has no line for ${PROFILE.name}, so the switch is refused: a profile is a promise about quality, and without a binding oven cannot keep it here.`;
   });
 }
 
