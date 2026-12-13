@@ -138,6 +138,8 @@ catalog! {
     TraceDuration:"耗时","Duration";
     TraceTitle:"执行时间线","Execution timeline";
     TraceEmpty:"当前对话暂无记录。请在本轮结束后重新加载。","No traces for this chat. Reload after the turn ends.";
+    ByModel:"按模型","By model";
+    ByTask:"按任务","By task";
     TraceLoading:"正在读取执行记录…","Loading traces…";
     TracePartial:"部分记录不完整","Some records are incomplete";
     TraceOlder:"上一次","Older";

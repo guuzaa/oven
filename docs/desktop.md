@@ -48,6 +48,11 @@ axis, including overlapping work. Use **Older** and **Newer** to switch runs,
 The view reads retained traces for this session and omits message text and
 tool output.
 
+Choose **By model** to break each task down by model ID. **By task**
+returns to the combined totals. The ↻ indicator shows the retry count and
+total wait in milliseconds. Retry events have no separate billed usage,
+so Oven does not assign a speculative charge to them.
+
 Task numbers match the timeline rows. Each top-level turn starts a task.
 Nested agent requests contribute their own model's input and output tokens
 and estimated USD cost to the parent task. Estimates use the installed model

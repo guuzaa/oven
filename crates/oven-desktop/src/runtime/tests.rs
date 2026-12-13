@@ -356,7 +356,7 @@ async fn run() {
     );
     let recorded = runs.iter().find(|r| r.stats.input > 0).unwrap();
     assert_eq!(recorded.tasks.len(), 1);
-    let task = &recorded.tasks[0];
+    let task = &recorded.tasks[0].total;
     assert_eq!(
         (task.input, task.output),
         (recorded.stats.input, recorded.stats.output)
