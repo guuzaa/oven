@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::activity::Activity;
+use super::changes::ChangeSet;
 use super::collapsible::{Collapsible, Section};
 
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
@@ -28,7 +29,7 @@ use super::wrap::{
     format_outcome, format_thought, line_display_width, line_has_glyph, paint_rows, paint_visible,
     shimmer_phase, shows_whole, sticky_prompt_window, sticky_row_index, stream_caret_line,
     tail_lines, trim_message, wrap_body_into, wrap_collapsible_into, wrap_markdown_into,
-    wrap_row_into,
+    wrap_open_body, wrap_row_into, wrap_title,
 };
 
 const MOUSE_SCROLL_STEP: u16 = 3;
@@ -78,6 +79,9 @@ pub struct Transcript {
     /// it sums tool counts across steps.
     activity: Activity,
     activity_row: Option<usize>,
+    changes: Option<ChangeSet>,
+    reading_diff: bool,
+    follow_hint: Option<u16>,
     /// Wrapped-line start and height of the prompt pinned at the top of the
     /// last draw. Scroll math uses it so a wheel step moves the body, not
     /// the header.
@@ -107,6 +111,9 @@ impl Transcript {
             last_collapsible_click: None,
             activity: Activity::default(),
             activity_row: None,
+            changes: None,
+            reading_diff: false,
+            follow_hint: None,
             sticky_prompt: None,
             render_start: 0,
         }
@@ -116,6 +123,7 @@ impl Transcript {
     pub(super) fn push_prompt(&mut self, kind: LineKind, text: &str) {
         self.stop_live_thinking();
         self.seal_activity();
+        self.close_changes();
         self.push_row(kind, text);
     }
 
@@ -164,6 +172,7 @@ impl Transcript {
         self.stop_live_thinking();
         self.flush_streaming();
         self.seal_activity();
+        self.finish_preview();
     }
 
     /// Rebuilds the rows from a history without promoting the last user
@@ -199,6 +208,7 @@ impl Transcript {
                                     self.push_row(LineKind::System, notice_body(text));
                                 } else {
                                     turn_started_at = Some(*ts);
+                                    self.close_changes();
                                     self.push_row(LineKind::User, text);
                                 }
                             }
@@ -255,6 +265,7 @@ impl Transcript {
                             ContentBlock::ToolUse(call) => {
                                 self.note_tool_start(
                                     call.id(),
+                                    call.name(),
                                     &present_tool(call.name(), call.input()),
                                 );
                                 emitted = true;
@@ -273,6 +284,7 @@ impl Transcript {
             }
         }
         self.seal_activity();
+        self.close_changes();
     }
 
     pub(super) fn total_lines(&self) -> usize {
@@ -330,6 +342,9 @@ impl Transcript {
     /// new rows.
     fn anchor_scroll(&mut self, origin: usize) {
         self.top = (self.body_start(Some(origin)) < self.body_start(None)).then_some(origin);
+        if self.top.is_none() {
+            self.reading_diff = false;
+        }
     }
 
     /// First wrapped body line `top` draws. `None` follows the tail.
@@ -487,8 +502,50 @@ impl Transcript {
         start + sticky_row_index(frame_len, usize::from(sticky_height), rel_y)
     }
 
-    fn note_tool_start(&mut self, call_id: &str, view: &ToolView) {
+    fn finish_preview(&mut self) {
+        if let Some(changes) = &mut self.changes {
+            let idx = changes.row;
+            if let Some(first) = changes.clear_preview(&mut self.rows[idx]) {
+                self.rewrap_suffix(idx, first, false);
+            }
+        }
+    }
+
+    fn close_changes(&mut self) {
+        self.finish_preview();
+        self.reading_diff = false;
+        if let Some(changes) = self.changes.take() {
+            let idx = changes.row;
+            self.rows[idx].collapsible.as_mut().unwrap().collapse_tree();
+            self.rewrap_row(idx);
+        }
+    }
+
+    fn note_tool_start(&mut self, call_id: &str, name: &str, view: &ToolView) {
         self.stop_live_thinking();
+        if matches!(name, "file_edit" | "file_write")
+            && let Some((_, path)) = view.summary.split_once(' ')
+            && !path.is_empty()
+            && let Some(patch) = view.detail.as_deref()
+        {
+            if self.activity.is_flat_thinking() {
+                self.seal_activity();
+            }
+            if self.changes.is_none() {
+                self.changes = Some(ChangeSet::new(self.rows.len()));
+                self.append_row(
+                    LineKind::Changes,
+                    String::new(),
+                    Some(Collapsible::from_sections(Vec::new())),
+                );
+            }
+            let changes = self.changes.as_mut().unwrap();
+            let idx = changes.row;
+            let first = changes.start(&mut self.rows[idx], call_id, path, &view.summary, patch);
+            self.rewrap_suffix(idx, first, true);
+            return;
+        }
+        let row = self.ensure_activity();
         if !view.collapse {
             let kind = if view.detail.is_some() {
                 LineKind::Diff
@@ -496,60 +553,61 @@ impl Transcript {
                 LineKind::Tool
             };
             let body = view.detail.clone().unwrap_or_default();
-            self.activity
-                .start_standalone(call_id.to_string(), kind, view.summary.clone(), body);
+            self.activity.start_standalone(
+                &mut self.rows[row],
+                call_id.to_string(),
+                kind,
+                view.summary.clone(),
+                body,
+            );
         } else {
-            self.activity
-                .start_call(call_id.to_string(), &view.summary, view.detail.as_deref());
+            self.activity.start_call(
+                &mut self.rows[row],
+                call_id.to_string(),
+                &view.summary,
+                view.detail.as_deref(),
+            );
         }
-        self.sync_activity();
+        self.rewrap_activity_tail(row, true);
     }
 
     fn note_tool_end(&mut self, call_id: &str, ok: bool, output: &str, detail: Option<&str>) {
         let landed = detail.filter(|text| !text.is_empty());
-        if self
-            .activity
-            .finish_call(call_id, landed, !ok, (!ok).then_some(output))
-        {
-            if !ok || landed.is_some() {
-                self.sync_activity();
+        if let Some(changes) = &mut self.changes {
+            let idx = changes.row;
+            if let Some(first) = changes.finish(&mut self.rows[idx], call_id, ok, output, landed) {
+                self.rewrap_suffix(idx, first, true);
+                return;
             }
-            return;
         }
-        let shown = standalone_output(ok, output);
-        if self
+        let Some(row) = self.activity_row else { return };
+        let redraw = self
             .activity
-            .finish_standalone(call_id, ok, shown.as_deref())
-        {
-            self.sync_activity();
+            .finish_call(
+                &mut self.rows[row],
+                call_id,
+                landed,
+                !ok,
+                (!ok).then_some(output),
+            )
+            .unwrap_or_else(|| {
+                self.activity.finish_standalone(
+                    &mut self.rows[row],
+                    call_id,
+                    ok,
+                    standalone_output(ok, output),
+                )
+            });
+        if redraw {
+            self.rewrap_row(row);
         }
     }
 
     fn note_seed_result(&mut self, tool_use_id: &str, is_error: bool, content: &[ContentBlock]) {
-        let output = result_text(content);
-        let error = is_error.then_some(output.as_str());
-        if self
-            .activity
-            .finish_call(tool_use_id, None, is_error, error)
-        {
-            if is_error {
-                self.sync_activity();
-            }
-            return;
-        }
-        let shown = standalone_output(!is_error, &output);
-        if self
-            .activity
-            .finish_standalone(tool_use_id, !is_error, shown.as_deref())
-        {
-            self.sync_activity();
-        }
+        self.note_tool_end(tool_use_id, !is_error, &result_text(content), None);
     }
 
-    fn sync_activity(&mut self) {
-        if self.activity.is_empty() {
-            return;
-        }
+    fn ensure_activity(&mut self) -> usize {
         if self.activity_row.is_none() {
             // Open from the start: the row shows the newest of its body while
             // the turn runs. A row the user closed reads as closed, so a later
@@ -561,29 +619,7 @@ impl Transcript {
             );
             self.activity_row = Some(self.rows.len() - 1);
         }
-        self.paint_activity();
-    }
-
-    fn paint_activity(&mut self) {
-        let Some(row) = self.activity_row else {
-            return;
-        };
-        if let Some(body) = self.rows[row].collapsible.as_ref() {
-            self.activity.absorb(body.sections());
-        }
-        self.activity.apply_pending_fold();
-        let Some(open) = self.rows[row]
-            .collapsible
-            .as_ref()
-            .map(Collapsible::open_state)
-        else {
-            return;
-        };
-        let (title, sections) = self.activity.project();
-        let body = Collapsible::from_sections(sections).with_open_state(open);
-        self.rows[row].text = title;
-        self.rows[row].collapsible = Some(body);
-        self.rewrap_row(row);
+        self.activity_row.expect("activity just opened")
     }
 
     /// Stops appending to the open activity. The row stays, folded unless the
@@ -611,41 +647,10 @@ impl Transcript {
     /// `live` is a thinking window still receiving deltas. Seeded thoughts are
     /// already finished, so they must not be retitled when the next tool starts.
     fn push_thinking(&mut self, title: &str, text: &str, live: bool) {
-        if self.activity.push_thinking(title, text, live) {
-            self.patch_live_thought(title, text);
-            return;
-        }
-        self.sync_activity();
-    }
-
-    /// A delta on the thought already at the end of the row. The tool sections
-    /// stay as they are; only that thought's text is extended.
-    fn patch_live_thought(&mut self, title: &str, delta: &str) {
-        let Some(row) = self.activity_row else {
-            self.sync_activity();
-            return;
-        };
-        if self.activity.is_flat_thinking() {
-            self.rows[row].text = title.to_string();
-            if let Some(body) = self.rows[row].collapsible.as_mut() {
-                body.append(delta);
-            }
-            self.rewrap_row(row);
-            return;
-        }
-        let Some(idx) = self.activity.live_thinking_index() else {
-            self.sync_activity();
-            return;
-        };
-        let patched = self.rows[row]
-            .collapsible
-            .as_mut()
-            .is_some_and(|body| body.append_item_text(idx, title, delta));
-        if patched {
-            self.rewrap_row(row);
-        } else {
-            self.sync_activity();
-        }
+        let row = self.ensure_activity();
+        self.activity
+            .push_thinking(&mut self.rows[row], title, text, live);
+        self.rewrap_activity_tail(row, false);
     }
 
     fn push_row_with_detail(
@@ -676,6 +681,13 @@ impl Transcript {
     /// rows forwards keeps every span valid for the next one.
     fn collapse_open(&mut self) {
         for idx in 0..self.rows.len() {
+            if self
+                .changes
+                .as_ref()
+                .is_some_and(|changes| changes.row == idx)
+            {
+                continue;
+            }
             let closes = self.rows[idx]
                 .collapsible
                 .as_mut()
@@ -787,6 +799,7 @@ impl Transcript {
     }
 
     fn push_turn_end(&mut self, text: &str, kind: LineKind) {
+        self.finish_preview();
         if matches!(
             self.rows.last().map(|r| r.kind),
             Some(LineKind::Separator) | None
@@ -847,6 +860,70 @@ impl Transcript {
         debug_assert_eq!(self.wrapped.len(), self.copies.len());
     }
 
+    /// Appends and thinking deltas only change the newest section and
+    /// possibly the title. A pinned item's end is a stable split point:
+    /// keep all preceding lines, including their copy data and markers.
+    /// Resizes, toggles and out-of-order results use the full layout.
+    fn rewrap_activity_tail(&mut self, idx: usize, retitle: bool) {
+        let row = &self.rows[idx];
+        let body = row.collapsible.as_ref().expect("activity body");
+        let newest = body.sections().len().saturating_sub(1);
+        let Some(&section) = self.activity.pinned.range(..newest).next_back() else {
+            return self.rewrap_row(idx);
+        };
+        self.rewrap_suffix(idx, section + 1, retitle);
+    }
+
+    /// Keep the prefix through the previous item, including any open edit
+    /// history nested below it. A changed summary can reuse its old space
+    /// as long as it still occupies the same number of lines.
+    fn rewrap_suffix(&mut self, idx: usize, first: usize, retitle: bool) {
+        let Some(section) = first.checked_sub(1) else {
+            return self.rewrap_row(idx);
+        };
+        let row = &self.rows[idx];
+        let body = row.collapsible.as_ref().expect("collapsible row");
+        // A closed row or a zero-width viewport has no nested markers.
+        let Ok(marker) = row
+            .headers
+            .binary_search_by(|h| h.path.as_slice().cmp(&[section]))
+        else {
+            return self.rewrap_row(idx);
+        };
+        let header = &row.headers[marker];
+        let mut live = self.live_body(idx);
+        live.first_section = first;
+        live.newest_only = true;
+        let start = header.line + header.height + header.body_lines;
+        let end = self.row_span(idx).expect("activity row").1;
+        let mut lines = Vec::new();
+        let mut copies = Vec::new();
+        let mut buf = Buf {
+            lines: &mut lines,
+            copies: &mut copies,
+        };
+        if retitle {
+            let title = &row.headers[0];
+            let updated = wrap_title(&mut buf, row.kind, &row.text, body, self.width());
+            if updated.height != title.height {
+                // A new summary line shifts all cached sections.
+                return self.rewrap_row(idx);
+            }
+            self.wrapped[title.line..title.line + title.height].swap_with_slice(buf.lines);
+            buf.lines.clear();
+            buf.copies.clear();
+        }
+        let headers = wrap_open_body(&mut buf, body, row.kind, self.width(), live);
+        let retained = &mut self.rows[idx].headers;
+        let keep = retained.partition_point(|header| header.line < start);
+        retained.truncate(keep);
+        retained.extend(headers.into_iter().map(|mut header| {
+            header.line += start;
+            header
+        }));
+        self.replace_wrapped(idx, start, end, lines, copies);
+    }
+
     /// Rewraps one row where it stands: the wrapped lines above it stay as they
     /// are and the rows after it move as a block, so an event that touches a
     /// single row — a retitled burst, a thinking delta — pays for that row
@@ -876,13 +953,36 @@ impl Transcript {
         }
         self.rows[idx].headers = headers;
         self.finish_prompt_window(idx, body);
+        self.replace_wrapped(idx, start, end, lines, copies);
+    }
+
+    fn replace_wrapped(
+        &mut self,
+        idx: usize,
+        start: usize,
+        end: usize,
+        lines: Vec<Line<'static>>,
+        copies: Vec<LineCopy>,
+    ) {
         let delta = shift_of(end - start, lines.len());
         self.wrapped.splice(start..end, lines);
         self.copies.splice(start..end, copies);
         debug_assert_eq!(self.wrapped.len(), self.copies.len());
         if delta != 0 {
-            for offset in &mut self.row_offsets[idx + 1..] {
+            for (offset, row) in self.row_offsets[idx + 1..]
+                .iter_mut()
+                .zip(&mut self.rows[idx + 1..])
+            {
                 *offset = offset.saturating_add_signed(delta);
+                for header in &mut row.headers {
+                    header.line = header.line.saturating_add_signed(delta);
+                }
+            }
+            if self.reading_diff
+                && let Some(top) = &mut self.top
+                && *top >= end
+            {
+                *top = top.saturating_add_signed(delta);
             }
             self.shift_selection(end, delta);
         }
@@ -902,6 +1002,8 @@ impl Transcript {
             return Live::default();
         }
         Live {
+            first_section: 0,
+            newest_only: self.activity.pinned.is_empty(),
             growing: true,
             streaming: self.activity.live_thinking_index(),
             thought: self.activity.is_flat_thinking(),
@@ -1113,6 +1215,12 @@ impl Transcript {
     }
 
     fn clamp_top(&mut self, total: usize, height: usize) {
+        if self.reading_diff
+            && let Some(top) = self.top
+        {
+            self.top = Some(top.min(self.body_start(None)));
+            return;
+        }
         if height == 0 || total == 0 {
             return;
         }
@@ -1184,16 +1292,22 @@ impl Transcript {
     }
 
     fn collapsible_header_at(&self, column: u16, row: u16) -> Option<(usize, Header)> {
+        if self.follow_hint == Some(row) {
+            return None;
+        }
         let line = self.pos_at(column, row).line;
         let idx = self
-            .rows
-            .iter()
-            .position(|r| r.headers.iter().any(|header| header.line == line))?;
-        let header = self.rows[idx]
-            .headers
-            .iter()
-            .find(|header| header.line == line)?
-            .clone();
+            .row_offsets
+            .partition_point(|&offset| offset <= line)
+            .checked_sub(1)?;
+        let headers = &self.rows[idx].headers;
+        let pos = headers
+            .partition_point(|header| header.line <= line)
+            .checked_sub(1)?;
+        let header = headers[pos].clone();
+        if line - header.line >= header.height {
+            return None;
+        }
         Some((idx, header))
     }
 
@@ -1233,13 +1347,25 @@ impl Transcript {
         } else {
             target.toggle();
         }
-        // The first body line the last layout would draw, so the toggled
-        // block keeps the screen row it was clicked on. A live row keeps
-        // following the tail instead: it grows as the turn runs.
+        let opening_diff = kind == Some(LineKind::Diff) && target.is_expanded();
+        let pinned = target.open_state().pinned;
+        if self.rows[row].kind == LineKind::Changes {
+            self.reading_diff = opening_diff;
+        }
+        if self.activity_row == Some(row)
+            && let [index] = header.path.as_slice()
+        {
+            if pinned {
+                self.activity.pinned.insert(*index);
+            } else {
+                self.activity.pinned.remove(index);
+            }
+        }
+        // Opening a large diff should show its beginning even in a live row.
         let (_, start) = self.layout_viewport(self.area.height);
         let following = self.top.is_none();
         self.rewrap_row(row);
-        self.top = if following && self.activity_row == Some(row) {
+        self.top = if following && self.activity_row == Some(row) && !opening_diff {
             None
         } else {
             Some(start)
@@ -1283,10 +1409,20 @@ impl Transcript {
     /// calls folds into its own header, while a thought on its own keeps its
     /// body until the row is sealed.
     fn retire_thinking(&mut self, title: &str) {
-        if !self.activity.retire_thinking(title) {
-            return;
+        let Some(row) = self.activity_row else { return };
+        let thought = self.activity.live_thinking_index();
+        if self.activity.retire_thinking(&mut self.rows[row], title) {
+            if thought.is_some_and(|idx| {
+                self.rows[row]
+                    .collapsible
+                    .as_ref()
+                    .is_some_and(|body| body.sections().len() == idx + 1)
+            }) {
+                self.rewrap_activity_tail(row, false);
+            } else {
+                self.rewrap_row(row);
+            }
         }
-        self.sync_activity();
     }
 
     /// Header lines that should shimmer: the activity's own title, and the
@@ -1314,10 +1450,11 @@ impl Transcript {
 
     fn header_line(&self, row: usize, path: &[usize]) -> Option<usize> {
         self.rows.get(row).and_then(|row| {
-            row.headers
-                .iter()
-                .find(|header| header.path == path)
-                .map(|header| header.line)
+            let pos = row
+                .headers
+                .binary_search_by(|header| header.path.as_slice().cmp(path))
+                .ok()?;
+            Some(row.headers[pos].line)
         })
     }
 
@@ -1356,8 +1493,18 @@ impl Transcript {
 }
 
 impl Transcript {
+    fn resume_following(&mut self) {
+        self.reading_diff = false;
+        self.follow_hint = None;
+        self.top = None;
+    }
+
     pub(crate) fn handle_key(&mut self, key: KeyEvent, _state: &State) -> KeyResult {
         match key.code {
+            KeyCode::End if self.top.is_some() && key.modifiers.is_empty() => {
+                self.resume_following();
+                KeyResult::Handled
+            }
             KeyCode::PageUp => {
                 let page = u16::try_from(self.height().max(1)).unwrap_or(u16::MAX);
                 self.scroll_up(page);
@@ -1390,6 +1537,13 @@ impl Transcript {
                     self.scroll_down(MOUSE_SCROLL_STEP);
                 }
                 self.update_hover(in_area, mouse.column, mouse.row);
+                KeyResult::Handled
+            }
+            MouseEventKind::Down(MouseButton::Left)
+                if in_area && self.follow_hint == Some(mouse.row) =>
+            {
+                self.last_collapsible_click = None;
+                self.resume_following();
                 KeyResult::Handled
             }
             MouseEventKind::Down(MouseButton::Left) if in_area => {
@@ -1474,10 +1628,14 @@ impl Transcript {
                         &format!("approval required · {}", view.summary),
                     );
                 }
-                AgentEvent::Tool(ToolEvent::Started { call_id, view, .. }) => {
+                AgentEvent::Tool(ToolEvent::Started {
+                    call_id,
+                    name,
+                    view,
+                }) => {
                     self.stop_live_thinking();
                     self.flush_streaming();
-                    self.note_tool_start(&call_id.0.to_string(), view);
+                    self.note_tool_start(&call_id.0.to_string(), name, view);
                 }
                 AgentEvent::Tool(ToolEvent::Finished {
                     call_id,
@@ -1642,11 +1800,12 @@ impl Transcript {
                 *line = Cow::Owned(apply_shimmer(line, phase));
             }
         }
-        if let Some(header) = &self.hovered_collapsible
-            && header.line >= start
-            && let Some(line) = visible.get_mut(header.line - start)
-        {
-            *line = Cow::Owned(apply_hover(line, self.width()));
+        if let Some(header) = &self.hovered_collapsible {
+            for y in header.line.max(start)..(header.line + header.height).min(end) {
+                if let Some(line) = visible.get_mut(y - start) {
+                    *line = Cow::Owned(apply_hover(line, self.width()));
+                }
+            }
         }
         if self.is_live_text()
             && end == total
@@ -1661,6 +1820,19 @@ impl Transcript {
         }
         for (i, line) in visible.iter_mut().enumerate() {
             paint_selection(line, start + i, sel);
+        }
+        self.follow_hint = None;
+        if self.reading_diff
+            && end < total
+            && height > 1
+            && sel.is_none()
+            && let Some(last) = visible.last_mut()
+        {
+            self.follow_hint = Some(content_area.bottom() - 1);
+            *last = Cow::Owned(Line::styled(
+                format!(" ↓ {} lines below · End", total - end + 1),
+                theme::dim(),
+            ));
         }
         // Leave the last column unwritten. A glyph there arms pending wrap,
         // which opens a blank row and the caret lands under it.

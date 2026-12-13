@@ -837,7 +837,7 @@ fn a_folded_diff_stays_folded_when_thinking_continues() {
             .any(|line| line_text(line).contains(needle))
     };
     assert!(has(&t, "Edited src/main.rs"), "the row says what it edited");
-    assert!(!has(&t, "- old"), "the diff waits folded");
+    assert!(has(&t, "- old"), "the latest edit previews automatically");
     let diff_row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, diff_row);
     assert!(has(&t, "- old"), "the user opens the diff");
@@ -849,7 +849,7 @@ fn a_folded_diff_stays_folded_when_thinking_continues() {
     assert!(!has(&t, "- old"), "a folded diff stays folded");
 
     t.on_event(&completed());
-    toggle_row(&mut t, 0);
+
     assert!(
         has(&t, "Edited src/main.rs"),
         "the folded diff is still there"
@@ -858,7 +858,7 @@ fn a_folded_diff_stays_folded_when_thinking_continues() {
 }
 
 #[test]
-fn edits_across_steps_sum_in_the_activity_title() {
+fn edits_across_steps_share_one_change_list() {
     let mut t = Transcript::new();
     t.on_event(&thinking("first"));
     t.on_event(&thinking_done(1_000));
@@ -873,16 +873,16 @@ fn edits_across_steps_sum_in_the_activity_title() {
     ));
     t.on_event(&tool_end(2, true, EDIT_SUCCESS));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
-    assert_eq!(t.rows[0].text, "Edited 2 files");
     assert_eq!(
-        item_titles(&t, 0),
-        vec![
-            "Thought for 1s".to_string(),
-            "Edited src/main.rs".to_string(),
-            "Thought for 0.5s".to_string(),
-            "Edited src/lib.rs".to_string(),
-        ]
+        kinds_of(&t),
+        vec![LineKind::Activity, LineKind::Changes, LineKind::Activity]
+    );
+    assert_eq!(t.rows[0].text, "Thought for 1s");
+    assert_eq!(t.rows[2].text, "Thought for 0.5s");
+    assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2");
+    assert_eq!(
+        item_titles(&t, 1),
+        ["Edited src/main.rs  +1 -1", "Edited src/lib.rs  +1 -1"]
     );
 }
 
@@ -920,23 +920,23 @@ fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
 }
 
 #[test]
-fn tool_steps_without_thinking_stay_one_activity() {
+fn tool_steps_without_thinking_share_one_change_list() {
     let t = two_edits_without_thinking(&[]);
     assert_eq!(
         kinds_of(&t),
         vec![
             LineKind::User,
-            LineKind::Activity,
+            LineKind::Changes,
             LineKind::Text,
             LineKind::Separator
         ]
     );
-    assert_eq!(t.rows[1].text, "Edited 2 files");
+    assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2");
     assert_eq!(
         item_titles(&t, 1),
         vec![
-            "Edited src/main.rs".to_string(),
-            "Edited src\\lib.rs".to_string()
+            "Edited src/main.rs  +1 -1".to_string(),
+            "Edited src\\lib.rs  +1 -1".to_string()
         ]
     );
 }
@@ -950,42 +950,33 @@ fn blank_text_between_tool_steps_does_not_split_the_activity() {
             kinds_of(&t),
             vec![
                 LineKind::User,
-                LineKind::Activity,
+                LineKind::Changes,
                 LineKind::Text,
                 LineKind::Separator
             ],
             "gap {gap:?}"
         );
-        assert_eq!(t.rows[1].text, "Edited 2 files", "gap {gap:?}");
+        assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2", "gap {gap:?}");
         assert_eq!(t.rows[2].text, "done", "gap {gap:?}");
     }
 }
 
 #[test]
-fn visible_text_between_tool_steps_still_splits_the_activity() {
-    const ASIDE: &str = "checking";
-    let t = two_edits_without_thinking(&[text_delta(ASIDE)]);
+fn visible_text_between_tool_steps_keeps_the_turn_change_list() {
+    let t = two_edits_without_thinking(&[text_delta("checking")]);
     assert_eq!(
         kinds_of(&t),
-        vec![
+        [
             LineKind::User,
-            LineKind::Activity,
+            LineKind::Changes,
             LineKind::Text,
-            LineKind::Activity,
             LineKind::Text,
-            LineKind::Separator,
+            LineKind::Separator
         ]
     );
     assert_eq!(
         row_texts(&t),
-        vec![
-            "fix it",
-            "Edited 1 file",
-            ASIDE,
-            "Edited 1 file",
-            "done",
-            ""
-        ]
+        ["fix it", "Edited 2 files  +2 -2", "checking", "done", ""]
     );
 }
 
@@ -1017,16 +1008,16 @@ fn seeded_blank_text_between_edits_stays_one_activity() {
         kinds_of(&t),
         vec![
             LineKind::User,
-            LineKind::Activity,
+            LineKind::Changes,
             LineKind::Text,
             LineKind::Separator
         ]
     );
-    assert_eq!(t.rows[1].text, "Edited 2 files");
+    assert_eq!(t.rows[1].text, "Edited 2 files  +2 -2");
 }
 
 #[test]
-fn interleaved_work_stays_behind_one_collapse() {
+fn interleaved_work_keeps_changes_separate_from_folded_tools() {
     let mut t = Transcript::new();
     t.push_prompt(LineKind::User, "fix it");
     t.on_event(&thinking("look around"));
@@ -1050,6 +1041,7 @@ fn interleaved_work_stays_behind_one_collapse() {
         vec![
             LineKind::User,
             LineKind::Activity,
+            LineKind::Changes,
             LineKind::Text,
             LineKind::Separator
         ]
@@ -1077,7 +1069,7 @@ fn interleaved_work_stays_behind_one_collapse() {
     );
 
     toggle_row(&mut t, 1);
-    assert!(item_titles(&t, 1).len() >= 3);
+    assert!(item_titles(&t, 1).len() >= 2);
     assert!(
         t.wrapped
             .iter()
@@ -1333,7 +1325,7 @@ fn expanding_a_block_grows_downward_and_keeps_its_header() {
 }
 
 #[test]
-fn next_message_collapses_previous_details() {
+fn answer_folds_thinking_and_keeps_the_file_list() {
     let mut t = Transcript::new();
     t.on_event(&thinking("plan"));
     assert!(
@@ -1343,14 +1335,14 @@ fn next_message_collapses_previous_details() {
 
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, true, "edited"));
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
-    assert!(t.rows[0].collapsible.as_ref().unwrap().is_expanded());
-    assert_eq!(t.rows[0].text, "Edited 1 file");
+    assert_eq!(kinds_of(&t), vec![LineKind::Activity, LineKind::Changes]);
+    assert!(t.rows[1].collapsible.as_ref().unwrap().is_expanded());
+    assert_eq!(t.rows[1].text, "Edited 1 file  +1 -1");
 
     t.on_event(&text_delta("done"));
     t.on_event(&completed());
     assert!(!t.rows[0].collapsible.as_ref().unwrap().is_expanded());
-    assert_eq!(t.rows[1].text, "done");
+    assert_eq!(t.rows[2].text, "done");
 }
 
 #[test]
@@ -1905,7 +1897,7 @@ fn open_tool_burst_body_shows_only_the_newest_call() {
 }
 
 #[test]
-fn the_activity_row_opens_while_the_turn_runs_and_folds_when_it_ends() {
+fn turn_end_keeps_the_file_list_and_closes_the_preview() {
     let mut t = Transcript::new();
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
@@ -1919,16 +1911,12 @@ fn the_activity_row_opens_while_the_turn_runs_and_folds_when_it_ends() {
         has(&t, "Edited src/main.rs"),
         "the running turn says what it edited"
     );
-    assert!(!has(&t, "- old"), "the diff waits folded");
+    assert!(has(&t, "- old"), "the latest edit previews automatically");
 
     t.on_event(&completed());
-    assert_eq!(
-        t.rows[0].headers.len(),
-        1,
-        "the turn ending folds the row away"
-    );
+    assert_eq!(t.rows[0].headers.len(), 2, "the file list remains");
 
-    toggle_row(&mut t, 0);
+    assert!(!has(&t, "- old"));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
     assert!(has(&t, "- old"), "the user opens it again");
@@ -2125,8 +2113,7 @@ fn an_opened_section_survives_the_end_of_the_turn() {
     );
 }
 
-/// A diff waits folded: the live row names the file, and the user opens the
-/// diff when they want to read it.
+/// A preview can be pinned and then folded by the reader.
 #[test]
 fn a_live_diff_folds_and_opens_again() {
     let mut t = Transcript::new();
@@ -2139,7 +2126,7 @@ fn a_live_diff_folds_and_opens_again() {
             .any(|line| line_text(line).contains(needle))
     };
     assert!(has(&t, "Edited src/main.rs"), "the live row names the file");
-    assert!(!has(&t, "- old"), "the diff waits folded");
+    assert!(has(&t, "- old"), "the latest edit previews automatically");
 
     let diff_row = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, diff_row);
@@ -2152,7 +2139,7 @@ fn a_live_diff_folds_and_opens_again() {
 }
 
 #[test]
-fn live_diff_burst_shows_only_the_newest_edit() {
+fn live_diff_burst_shows_all_titles_and_only_the_newest_preview() {
     let mut t = Transcript::new();
     for i in 1..=10 {
         t.on_event(&tool_start(
@@ -2163,6 +2150,7 @@ fn live_diff_burst_shows_only_the_newest_edit() {
                 "edit": [{ "old_string": "old", "new_string": "new" }]
             }),
         ));
+        t.on_event(&tool_end(i as u64, true, EDIT_SUCCESS));
     }
     ready(&mut t, Rect::new(0, 0, 80, 40));
     let has = |t: &Transcript, needle: &str| {
@@ -2175,32 +2163,20 @@ fn live_diff_burst_shows_only_the_newest_edit() {
         has(&t, "Edited src/f10.rs"),
         "the open row shows the newest edit"
     );
+    assert_eq!(t.rows[0].headers.len(), 11);
     assert_eq!(
-        t.rows[0].headers.len(),
-        2,
-        "the edits before it are not drawn"
+        t.wrapped
+            .iter()
+            .filter(|line| line_text(line).contains("- old"))
+            .count(),
+        1
     );
-    assert!(!has(&t, "- old"), "the diff waits folded");
-
     t.on_event(&completed());
-    let has = |needle: &str| {
-        t.wrapped
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(
-        !has("Edited src/f10.rs"),
-        "the burst closes once the turn moves on"
-    );
-
-    let row = wrapped_row_of(&t, "Edited 10 files");
-    double_click(&mut t, 2, row);
-    let has = |needle: &str| {
-        t.wrapped
-            .iter()
-            .any(|line| line_text(line).contains(needle))
-    };
-    assert!(has("Edited src/f01.rs") && has("Edited src/f10.rs"));
+    assert!(has(&t, "Edited src/f01.rs") && has(&t, "Edited src/f10.rs"));
+    assert!(!has(&t, "- old"));
+    t.push_prompt(LineKind::User, "next");
+    assert!(has(&t, "Edited 10 files"));
+    assert!(!has(&t, "Edited src/f10.rs"));
 }
 
 /// Columns an 80-wide body has under its 3-column prefix.
@@ -2371,14 +2347,17 @@ fn file_edit_aggregates_with_a_nested_diff() {
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
-    assert_eq!(t.rows[0].text, "Edited 1 file");
+    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    assert_eq!(t.rows[0].text, "Edited 1 file  +1 -1");
     let burst = t.rows[0].collapsible.as_ref().expect("burst detail");
     assert!(burst.is_expanded(), "the edit shows while its turn runs");
     assert_eq!(burst.body(), "");
     assert_eq!(
         diff_items(&t),
-        [("Edited src/main.rs".to_string(), "- old\n+ new".to_string())]
+        [(
+            "Edited src/main.rs  +1 -1".to_string(),
+            "- old\n+ new".to_string()
+        )]
     );
     assert!(
         t.wrapped
@@ -2420,19 +2399,19 @@ fn file_write_aggregates_with_a_nested_diff() {
     t.on_event(&tool_start(2, "file_write", file_write_input()));
     t.on_event(&tool_end(2, true, "wrote 17 bytes to out.txt"));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
-    assert_eq!(t.rows[0].text, "Wrote 1 file");
+    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    assert_eq!(t.rows[0].text, "Wrote 1 file  +2 -0");
     assert_eq!(
         diff_items(&t),
         [(
-            "Wrote out.txt".to_string(),
+            "Wrote out.txt  +2 -0".to_string(),
             "+ line one\n+ line two".to_string()
         )]
     );
 }
 
 #[test]
-fn mixed_burst_keeps_calls_in_invocation_order() {
+fn a_command_after_an_edit_gets_its_own_activity() {
     let mut t = Transcript::new();
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_start(
@@ -2443,13 +2422,16 @@ fn mixed_burst_keeps_calls_in_invocation_order() {
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
     t.on_event(&tool_end(2, true, "ok"));
 
-    assert_eq!(t.rows[0].text, "Edited 1 file, Ran 1 command");
+    assert_eq!(t.rows[0].text, "Edited 1 file  +1 -1");
     assert_eq!(
         diff_items(&t),
-        [("Edited src/main.rs".to_string(), "- old\n+ new".to_string())]
+        [(
+            "Edited src/main.rs  +1 -1".to_string(),
+            "- old\n+ new".to_string()
+        )]
     );
     assert_eq!(
-        t.rows[0].collapsible.as_ref().expect("burst detail").body(),
+        t.rows[1].collapsible.as_ref().expect("burst detail").body(),
         "Ran cargo test"
     );
 }
@@ -2460,12 +2442,12 @@ fn failed_edit_counts_and_explains_itself() {
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, false, EDIT_ERROR));
 
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
-    assert_eq!(t.rows[0].text, "1 failed");
+    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    assert_eq!(t.rows[0].text, "Changes · 1 failed");
     assert_eq!(
         diff_items(&t),
         [(
-            "Edited src/main.rs".to_string(),
+            "Edited src/main.rs · 1 failed".to_string(),
             format!("- old\n+ new\n{EDIT_ERROR}")
         )]
     );
@@ -2482,11 +2464,14 @@ fn seed_file_edit_aggregates_with_a_nested_diff() {
         ))]),
         Message::tool_result("e1", EDIT_SUCCESS, false),
     ]);
-    assert_eq!(kinds_of(&t), vec![LineKind::Activity]);
-    assert_eq!(t.rows[0].text, "Edited 1 file");
+    assert_eq!(kinds_of(&t), vec![LineKind::Changes]);
+    assert_eq!(t.rows[0].text, "Edited 1 file  +1 -1");
     assert_eq!(
         diff_items(&t),
-        [("Edited src/main.rs".to_string(), "- old\n+ new".to_string())]
+        [(
+            "Edited src/main.rs  +1 -1".to_string(),
+            "- old\n+ new".to_string()
+        )]
     );
     assert!(!t.rows[0].collapsible.as_ref().unwrap().is_expanded());
 }
@@ -2503,7 +2488,10 @@ fn diff_double_click_toggles_burst_detail() {
             .iter()
             .any(|line| line_text(line).contains("- old"))
     };
-    assert!(!has(&t), "the burst collapses once the turn moves on");
+    assert!(has(&t), "preview persists while the answer streams");
+    t.on_event(&completed());
+    assert!(!has(&t));
+    toggle_row(&mut t, 0);
 
     let row = wrapped_row_of(&t, "Edited 1 file");
     double_click(&mut t, 2, row);
@@ -2553,6 +2541,7 @@ fn nested_item_double_click_toggles_only_its_own_diff() {
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
     t.on_event(&tool_end(2, true, EDIT_SUCCESS));
     t.on_event(&text_delta("done"));
+    t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 12));
     let has = |needle: &str, t: &Transcript| {
         t.wrapped
@@ -2561,6 +2550,7 @@ fn nested_item_double_click_toggles_only_its_own_diff() {
     };
     assert!(!has("- old", &t) && !has("- libold", &t));
 
+    toggle_row(&mut t, 0);
     let row = wrapped_row_of(&t, "Edited 2 files");
     double_click(&mut t, 2, row);
     assert!(
@@ -2673,7 +2663,10 @@ fn an_edit_row_ends_on_the_lines_the_edit_moved() {
 
     assert_eq!(
         diff_items(&t),
-        vec![("Edited src/main.rs".to_string(), EDIT_LANDED.to_string())],
+        vec![(
+            "Edited src/main.rs  +1 -1".to_string(),
+            EDIT_LANDED.to_string()
+        )],
         "the row ends on where the edit landed, not on the diff it asked for"
     );
 }
@@ -5174,5 +5167,448 @@ fn a_wait_the_user_did_not_felt_is_not_a_line() {
     assert!(
         !rows.iter().any(|row| row.contains("provider retried")),
         "a wait that was short is not worth a line: {rows:?}"
+    );
+}
+
+/// Run with cargo test -p oven-tui --lib --release bench_activity_stream -- --ignored --nocapture
+#[test]
+#[ignore = "manual timing of event handling and transcript layout"]
+fn bench_activity_stream() {
+    let landed = "- 42:let before = 1;\n+ 42:let after = 2;\n".repeat(100);
+    for count in [10, 100, 500] {
+        let events: Vec<_> = (1..=count)
+            .flat_map(|id| {
+                [
+                    tool_start(id, "file_edit", file_edit_input()),
+                    finished(
+                        id,
+                        ToolResult::Success {
+                            output: EDIT_SUCCESS.into(),
+                        },
+                        Some(&landed),
+                    ),
+                ]
+            })
+            .collect();
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let mut t = Transcript::new();
+            wide(&mut t);
+            let start = std::time::Instant::now();
+            for event in &events {
+                t.on_event(event);
+            }
+            samples.push(start.elapsed());
+            assert_eq!(t.rows[0].headers.len(), 2);
+            assert_eq!(
+                t.rows[0]
+                    .collapsible
+                    .as_mut()
+                    .unwrap()
+                    .item_mut(0)
+                    .unwrap()
+                    .sections()
+                    .len(),
+                count as usize
+            );
+        }
+        samples.sort();
+        eprintln!("{count} edits, median {:?}", samples[3]);
+    }
+}
+
+#[test]
+#[ignore = "manual timing of long diff layout"]
+fn bench_activity_stream_long_diff() {
+    let mut t = Transcript::new();
+    ready(&mut t, Rect::new(0, 0, 80, 24));
+    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
+    let line = format!("+ 1:{}", "a".repeat(100_000));
+    t.on_event(&finished(
+        1,
+        ToolResult::Success {
+            output: EDIT_SUCCESS.into(),
+        },
+        Some(&line),
+    ));
+    let item = item_row_of(&t, 0, "Edited src/main.rs");
+    double_click(&mut t, 2, item);
+    let mut samples = Vec::new();
+    for _ in 0..7 {
+        let start = std::time::Instant::now();
+        t.rewrap_all();
+        samples.push(start.elapsed());
+        assert!(t.wrapped.len() > 1000);
+    }
+    samples.sort();
+    eprintln!("100k diff line, median {:?}", samples[3]);
+}
+
+#[test]
+fn wrapped_diff_title_opens_from_its_last_line_and_shows_the_start() {
+    let mut t = Transcript::new();
+    let area = Rect::new(0, 0, 24, 10);
+    ready(&mut t, area);
+    t.on_event(&tool_start(
+        1,
+        "file_edit",
+        file_edit_input_at("src/long_directory_name/main.rs"),
+    ));
+    let patch = format!("- 8:first\n{}", "+ 8:more\n".repeat(40));
+    t.on_event(&finished(
+        1,
+        ToolResult::Success {
+            output: EDIT_SUCCESS.into(),
+        },
+        Some(&patch),
+    ));
+    t.top = Some(0);
+    let header = &t.rows[0].headers[1];
+    assert!(header.height > 1);
+    let last = (header.line + header.height - 1) as u16;
+    double_click(&mut t, 2, last);
+    assert!(
+        drawn_rows(&mut t, area.width, area.height)
+            .iter()
+            .any(|line| line.contains("- 8:first"))
+    );
+    double_click(&mut t, 2, last);
+    assert!(
+        !t.wrapped
+            .iter()
+            .any(|line| line_text(line).contains("first"))
+    );
+}
+
+#[test]
+fn pinned_diff_receives_its_own_late_result_across_a_thought() {
+    let mut t = Transcript::new();
+    ready(&mut t, Rect::new(0, 0, 80, 24));
+    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
+    let item = item_row_of(&t, 0, "Edited src/main.rs");
+    double_click(&mut t, 2, item);
+    t.on_event(&thinking("next step"));
+    t.on_event(&tool_start(
+        2,
+        "file_edit",
+        file_edit_input_at("src/lib.rs"),
+    ));
+    for (id, patch) in [(2, "+ 7:second"), (1, "+ 1:first")] {
+        t.on_event(&finished(
+            id,
+            ToolResult::Success {
+                output: EDIT_SUCCESS.into(),
+            },
+            Some(patch),
+        ));
+    }
+    assert_eq!(
+        diff_items(&t),
+        [
+            ("Edited src/main.rs  +1 -0".into(), "+ 1:first".into()),
+            ("Edited src/lib.rs  +1 -0".into(), "+ 7:second".into()),
+        ]
+    );
+    assert!(
+        t.wrapped
+            .iter()
+            .any(|line| line_text(line).contains("+ 1:first"))
+    );
+    assert!(
+        t.wrapped
+            .iter()
+            .any(|line| line_text(line).contains("+ 7:second"))
+    );
+}
+
+#[test]
+fn wrapped_landed_diff_aligns_chinese_code_and_keeps_its_color() {
+    let mut t = Transcript::new();
+    ready(&mut t, Rect::new(0, 0, 26, 20));
+    t.on_event(&tool_start(1, "file_edit", file_edit_input()));
+    let patch = "+ 123:这是一段很长的中文代码，应该完整保留";
+    t.on_event(&finished(
+        1,
+        ToolResult::Success {
+            output: EDIT_SUCCESS.into(),
+        },
+        Some(patch),
+    ));
+    let item = item_row_of(&t, 0, "Edited src/main.rs");
+    double_click(&mut t, 2, item);
+    let lines = &t.wrapped[item as usize + t.rows[0].headers[1].height..];
+    assert!(lines.len() > 1);
+    let mut joined = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        assert!(line_display_width(line) <= 26);
+        assert_eq!(line.spans[1].style.bg, Some(Color::LightGreen));
+        if i > 0 {
+            assert_eq!(line.spans[0].width(), lines[0].spans[0].width() + 6);
+        }
+        joined.push_str(&line.spans[1].content);
+    }
+    assert_eq!(joined, patch);
+}
+
+fn pinned_edits(count: u64, pairs: usize) -> Transcript {
+    let mut t = Transcript::new();
+    ready(&mut t, Rect::new(0, 0, 80, 6000));
+    let patch = "- 42:let before = 1;\n+ 42:let after = 2;\n".repeat(pairs);
+    for id in 1..=count {
+        t.on_event(&tool_start(
+            id,
+            "file_edit",
+            file_edit_input_at(&format!("pin{id}.rs")),
+        ));
+        t.on_event(&finished(
+            id,
+            ToolResult::Success {
+                output: EDIT_SUCCESS.into(),
+            },
+            Some(&patch),
+        ));
+        let y = t.rows[0].headers.last().unwrap().line as u16;
+        double_click(&mut t, 2, y);
+    }
+    assert_eq!(t.wrapped.len(), 1 + count as usize * (1 + 2 * pairs));
+    t
+}
+
+#[test]
+#[ignore = "manual timing of streaming with two open diffs"]
+fn bench_activity_stream_pinned() {
+    let deltas = vec![thinking("继续检查 "); 100];
+    let edits: Vec<_> = (3..103)
+        .map(|id| tool_start(id, "file_edit", file_edit_input()))
+        .collect();
+    for (label, events) in [("thinking", deltas), ("tools", edits)] {
+        let mut samples = Vec::new();
+        for _ in 0..7 {
+            let mut t = pinned_edits(2, 500);
+            ready(&mut t, Rect::new(0, 0, 80, 24));
+            let start = std::time::Instant::now();
+            for event in &events {
+                t.on_event(event);
+            }
+            samples.push(start.elapsed());
+            assert_eq!(
+                t.rows[0].headers.len(),
+                if label == "thinking" { 3 } else { 4 }
+            );
+            assert!(t.wrapped.len() > 2003);
+        }
+        samples.sort();
+        eprintln!("2 open diffs, 100 {label} events, median {:?}", samples[3]);
+    }
+}
+
+fn assert_matches_full_layout(t: &mut Transcript) {
+    let lines = t.wrapped.clone();
+    let headers: Vec<_> = t.rows.iter().map(|row| row.headers.clone()).collect();
+    let selected = t.selected_text();
+    t.rewrap_all();
+    assert_eq!(lines, t.wrapped);
+    for (before, row) in headers.iter().zip(&t.rows) {
+        assert!(before == &row.headers, "header positions or sizes changed");
+    }
+    assert_eq!(selected, t.selected_text());
+}
+
+#[test]
+fn pinned_prefix_matches_full_layout_across_resize_toggle_and_completion() {
+    let mut t = pinned_edits(2, 3);
+    for width in [80, 14, 32] {
+        ready(&mut t, Rect::new(0, 0, width, 120));
+        for event in [thinking("查看"), thinking(" next"), thinking_done(200)] {
+            t.on_event(&event);
+            assert_matches_full_layout(&mut t);
+        }
+        t.on_event(&tool_start(width as u64, "file_edit", file_edit_input()));
+        assert_matches_full_layout(&mut t);
+    }
+    let item = t.rows[0].headers[2].line as u16;
+    double_click(&mut t, 2, item);
+    t.on_event(&thinking("after unpin"));
+    assert_matches_full_layout(&mut t);
+    // Open the entire timeline, including unpinned sections after the first diff.
+    double_click(&mut t, 2, 0);
+    double_click(&mut t, 2, 0);
+    t.on_event(&tool_start(99, "file_edit", file_edit_input()));
+    t.on_event(&thinking("tail"));
+    assert_matches_full_layout(&mut t);
+    t.on_event(&tool_end(14, false, EDIT_ERROR));
+    t.on_event(&thinking(" after failure"));
+    assert_matches_full_layout(&mut t);
+    t.on_event(&completed());
+    assert_matches_full_layout(&mut t);
+}
+
+#[test]
+fn an_anchored_selection_in_a_pinned_diff_survives_tail_updates() {
+    let mut t = pinned_edits(2, 20);
+    ready(&mut t, Rect::new(0, 0, 80, 12));
+    t.top = Some(8);
+    drawn_rows(&mut t, 80, 12);
+    let state = State::new();
+    t.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, 2), &state);
+    t.handle_mouse(
+        mouse(MouseEventKind::Drag(MouseButton::Left), 20, 3),
+        &state,
+    );
+    let before = t.selected_text().expect("selected diff lines");
+    for event in [
+        thinking("one"),
+        thinking(" two"),
+        tool_start(3, "file_edit", file_edit_input()),
+    ] {
+        t.on_event(&event);
+        assert_eq!(t.selected_text().as_ref(), Some(&before));
+        assert_eq!(t.top, Some(8));
+    }
+    assert_matches_full_layout(&mut t);
+}
+
+#[test]
+fn file_preview_survives_thinking_commands_and_prose_until_turn_end() {
+    let mut t = Transcript::new();
+    wide(&mut t);
+    for event in [
+        tool_start(1, "file_edit", file_edit_input()),
+        tool_end(1, true, EDIT_SUCCESS),
+        thinking("verify"),
+        tool_start(2, "bash", serde_json::json!({"command":"cargo check"})),
+        tool_end(2, true, "ok"),
+        text_delta("done"),
+    ] {
+        t.on_event(&event);
+        assert!(
+            t.wrapped
+                .iter()
+                .any(|line| line_text(line).contains("+ new"))
+        );
+    }
+    t.on_event(&completed());
+    assert!(
+        t.wrapped
+            .iter()
+            .any(|line| line_text(line).contains("Edited src/main.rs  +1 -1"))
+    );
+    assert!(
+        !t.wrapped
+            .iter()
+            .any(|line| line_text(line).contains("+ new"))
+    );
+}
+
+#[test]
+fn repeated_edits_preserve_invocation_order_and_count_only_successes() {
+    let mut t = Transcript::new();
+    ready(&mut t, Rect::new(0, 0, 80, 30));
+    for id in 1..=3 {
+        t.on_event(&tool_start(
+            id,
+            "file_edit",
+            file_edit_input_at("path with spaces.rs"),
+        ));
+    }
+    for (id, patch) in [(3, "+ 20:third"), (1, "- 7:first\n+ 7:changed")] {
+        t.on_event(&finished(
+            id,
+            ToolResult::Success {
+                output: EDIT_SUCCESS.into(),
+            },
+            Some(patch),
+        ));
+    }
+    t.on_event(&tool_end(2, false, EDIT_ERROR));
+    assert_eq!(t.rows[0].text, "Edited 1 file · 2 edits  +2 -1 · 1 failed");
+    assert_eq!(t.rows[0].headers.len(), 2);
+    assert!(
+        t.wrapped
+            .iter()
+            .any(|l| line_text(l).contains("+ 20:third"))
+    );
+    assert!(!t.wrapped.iter().any(|l| line_text(l).contains("- 7:first")));
+    let file = item_row_of(&t, 0, "path with spaces.rs");
+    double_click(&mut t, 2, file);
+    assert_eq!(t.rows[0].headers.len(), 5);
+    let first = item_row_of(&t, 0, "Edit 1 · L7");
+    let failed = item_row_of(&t, 0, "Edit 2 · failed");
+    let third = item_row_of(&t, 0, "Edit 3 · L20");
+    assert!(first < failed && failed < third);
+    double_click(&mut t, 2, failed);
+    assert!(t.wrapped.iter().any(|l| line_text(l).contains(EDIT_ERROR)));
+    t.on_event(&tool_start(4, "file_edit", file_edit_input_at("other.rs")));
+    t.on_event(&tool_end(4, true, EDIT_SUCCESS));
+    assert_matches_full_layout(&mut t);
+    t.on_event(&completed());
+    t.push_prompt(LineKind::User, "next");
+    assert!(t.wrapped.iter().any(|l| line_text(l).contains(EDIT_ERROR)));
+}
+
+#[test]
+fn preview_is_bounded_by_visual_lines_and_end_resumes_following() {
+    let mut t = Transcript::new();
+    ready(&mut t, Rect::new(0, 0, 60, 15));
+    t.on_event(&tool_start(
+        1,
+        "file_write",
+        serde_json::json!({"path":"long.rs","content":"x".repeat(5000)}),
+    ));
+    t.on_event(&tool_end(1, true, "written"));
+    assert_eq!(t.rows[0].headers[1].body_lines, 9);
+    assert!(line_text(t.wrapped.last().unwrap()).contains("double-click"));
+    double_click(&mut t, 2, 1);
+    let before = drawn_rows(&mut t, 60, 15);
+    assert!(before.last().unwrap().contains("End"));
+    t.on_event(&thinking("progress"));
+    assert_eq!(&drawn_rows(&mut t, 60, 15)[..14], &before[..14]);
+    assert!(matches!(
+        t.handle_key(
+            KeyEvent::new(KeyCode::End, crossterm::event::KeyModifiers::NONE),
+            &State::new()
+        ),
+        KeyResult::Handled
+    ));
+    assert!(t.top.is_none());
+    assert!(
+        drawn_rows(&mut t, 60, 15)
+            .iter()
+            .any(|line| line.contains("progress"))
+    );
+}
+
+#[test]
+fn reading_a_diff_tracks_the_same_line_when_work_above_it_folds() {
+    let mut t = Transcript::new();
+    let area = Rect::new(0, 0, 60, 18);
+    ready(&mut t, area);
+    t.on_event(&tool_start(1, "bash", serde_json::json!({"command":"ls"})));
+    t.on_event(&tool_end(1, true, "ok"));
+    let content: String = (0..100).map(|n| format!("line {n}\n")).collect();
+    t.on_event(&tool_start(
+        2,
+        "file_write",
+        serde_json::json!({"path":"output.txt", "content":content}),
+    ));
+    t.on_event(&tool_end(2, true, "ok"));
+    let file = item_row_of(&t, 1, "Wrote output.txt");
+    double_click(&mut t, 2, file);
+    t.scroll_down(25);
+    let first = drawn_rows(&mut t, area.width, area.height)[0].clone();
+    assert!(first.contains("line "));
+    t.on_event(&text_delta("done"));
+    let rows = drawn_rows(&mut t, area.width, area.height);
+    assert_eq!(rows[0], first);
+    assert!(rows.last().unwrap().contains("End"));
+    t.handle_mouse(
+        mouse(MouseEventKind::Down(MouseButton::Left), 2, area.height - 1),
+        &State::new(),
+    );
+    assert!(t.top.is_none());
+    assert!(
+        drawn_rows(&mut t, area.width, area.height)
+            .iter()
+            .any(|row| row.contains("done"))
     );
 }

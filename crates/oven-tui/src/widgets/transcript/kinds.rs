@@ -16,6 +16,7 @@ pub(crate) enum LineKind {
     Thinking,
     /// One collapsed run of thinking and tool calls between visible text.
     Activity,
+    Changes,
     Text,
     Tool,
     Diff,
@@ -37,6 +38,7 @@ impl LineKind {
             LineKind::Shell => theme::shell(),
             LineKind::Text => theme::assistant(),
             LineKind::Thinking
+            | LineKind::Changes
             | LineKind::Activity
             | LineKind::Tool
             | LineKind::Diff
@@ -73,6 +75,7 @@ impl LineKind {
             LineKind::Failed => "✗ ",
             LineKind::Approval => "◆ ",
             LineKind::Thinking
+            | LineKind::Changes
             | LineKind::Activity
             | LineKind::Tool
             | LineKind::ToolResult(_)
@@ -128,6 +131,10 @@ pub(super) struct Row {
 /// empty path is the row itself.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Header {
+    /// Includes continuation lines of a wrapped title.
+    pub(super) height: usize,
+    /// Wrapped lines below this item, excluding its clickable title.
+    pub(super) body_lines: usize,
     pub(super) line: usize,
     pub(super) path: Vec<usize>,
 }

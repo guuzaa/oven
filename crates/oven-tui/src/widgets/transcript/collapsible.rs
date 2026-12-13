@@ -13,6 +13,7 @@ pub(super) enum Section {
 
 pub(super) struct Collapsible {
     sections: Vec<Section>,
+    pub(super) preview: bool,
     expanded: bool,
     pinned: bool,
 }
@@ -30,6 +31,7 @@ impl Collapsible {
     pub(super) fn from_sections(sections: Vec<Section>) -> Self {
         Self {
             sections,
+            preview: false,
             expanded: true,
             pinned: false,
         }
@@ -67,24 +69,11 @@ impl Collapsible {
     }
 }
 
-impl Section {
-    pub(super) fn with_open(self, open: OpenState) -> Self {
-        match self {
-            Self::Item {
-                kind,
-                title,
-                detail,
-            } => Self::Item {
-                kind,
-                title,
-                detail: detail.with_open_state(open),
-            },
-            other => other,
-        }
-    }
-}
-
 impl Collapsible {
+    pub(super) fn sections_mut(&mut self) -> &mut Vec<Section> {
+        &mut self.sections
+    }
+
     /// Appends `text` to the nested item at `idx` and sets its title.
     pub(super) fn append_item_text(&mut self, idx: usize, title: &str, text: &str) -> bool {
         match self.sections.get_mut(idx) {
@@ -136,6 +125,7 @@ impl Collapsible {
     }
 
     pub(super) fn toggle(&mut self) {
+        self.preview = false;
         self.expanded = !self.expanded;
         self.pinned = self.expanded;
     }
@@ -213,13 +203,6 @@ pub(super) struct OpenState {
 }
 
 impl OpenState {
-    pub(super) fn expanded() -> Self {
-        Self {
-            expanded: true,
-            pinned: false,
-        }
-    }
-
     pub(super) fn collapsed() -> Self {
         Self {
             expanded: false,

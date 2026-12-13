@@ -438,6 +438,9 @@ pub(super) fn apply_hover(line: &Line<'static>, width: usize) -> Line<'static> {
 /// What a row that is still growing shows.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Live {
+    pub newest_only: bool,
+    /// Earlier sections are already in the transcript's wrapped buffer.
+    pub first_section: usize,
     /// The row is still being written to.
     pub growing: bool,
     /// The section that is still being written, if any.
@@ -453,6 +456,7 @@ impl Live {
     fn nested(self) -> Self {
         Self {
             streaming: None,
+            first_section: 0,
             ..self
         }
     }
@@ -544,32 +548,47 @@ pub(super) fn wrap_collapsible_into(
     if separator {
         buf.push_visual(Line::from(""));
     }
+    let mut headers = vec![wrap_title(buf, kind, title, collapsible, width)];
+    if collapsible.is_expanded() {
+        headers.extend(wrap_open_body(buf, collapsible, kind, width, live));
+    }
+    headers
+}
+
+pub(super) fn wrap_title(
+    buf: &mut Buf<'_>,
+    kind: LineKind,
+    title: &str,
+    collapsible: &Collapsible,
+    width: usize,
+) -> Header {
     let style = kind.style();
     let header = Line::from(vec![
         Span::styled(marker_prefix(collapsible, 0), style),
         Span::styled(title.to_string(), style),
     ]);
-    let mut headers = vec![Header {
-        line: buf.len(),
+    let line = buf.len();
+    wrap_marker(buf, header, width, kind);
+    Header {
+        line,
+        height: buf.len() - line,
+        body_lines: 0,
         path: Vec::new(),
-    }];
-    wrap_line_into(buf, &header, width, kind);
-    if collapsible.is_expanded() {
-        if live.growing && !collapsible.open_state().pinned {
-            headers.extend(wrap_live_body(buf, collapsible, kind, width, live));
-        } else {
-            headers.extend(wrap_sections_into(
-                buf,
-                collapsible,
-                kind,
-                width,
-                0,
-                &[],
-                live,
-            ));
-        }
     }
-    headers
+}
+
+pub(super) fn wrap_open_body(
+    buf: &mut Buf<'_>,
+    collapsible: &Collapsible,
+    kind: LineKind,
+    width: usize,
+    live: Live,
+) -> Vec<Header> {
+    if live.growing && !collapsible.open_state().pinned {
+        wrap_live_body(buf, collapsible, kind, width, live)
+    } else {
+        wrap_sections_into(buf, collapsible, kind, width, 0, &[], live)
+    }
 }
 
 /// The body of a row that is still growing: the sections the user opened and
@@ -585,7 +604,12 @@ fn wrap_live_body(
     let sections = collapsible.sections();
     let newest = sections.len().saturating_sub(1);
     let mut headers = Vec::new();
-    for (index, section) in sections.iter().enumerate() {
+    let first = if live.newest_only {
+        newest
+    } else {
+        live.first_section
+    };
+    for (index, section) in sections.iter().enumerate().skip(first) {
         if index != newest && !opened(section) {
             continue;
         }
@@ -605,12 +629,16 @@ fn wrap_live_body(
                     Span::styled(title.clone(), style),
                 ]);
                 let line = buf.len();
-                wrap_line_into(buf, &marker, width, *item_kind);
+                wrap_marker(buf, marker, width, *item_kind);
                 let path = vec![index];
+                let marker_index = headers.len();
                 headers.push(Header {
+                    height: buf.len() - line,
+                    body_lines: 0,
                     line,
                     path: path.clone(),
                 });
+                let body_start = buf.len();
                 match body {
                     Body::Whole => headers.extend(wrap_sections_into(
                         buf,
@@ -631,6 +659,7 @@ fn wrap_live_body(
                     )),
                     Body::None => {}
                 }
+                headers[marker_index].body_lines = buf.len() - body_start;
             }
         }
     }
@@ -750,13 +779,89 @@ fn wrap_text_into<'a>(
     depth: usize,
     width: usize,
 ) {
+    let prefix = body_prefix(depth);
+    let style = kind.style();
     for part in parts {
-        let style = kind.style();
+        if kind == LineKind::Diff {
+            wrap_diff_line(buf, &prefix, part, width, usize::MAX);
+            continue;
+        }
         let line = Line::from(vec![
-            Span::styled(body_prefix(depth), style),
-            Span::styled(part.to_string(), diff_line_style(part, style, kind)),
+            Span::styled(prefix.clone(), style),
+            Span::styled(part.to_string(), style),
         ]);
         wrap_line_into(buf, &line, width, kind);
+    }
+}
+
+/// Keep the sign and landed line number on the first row. Continuations
+/// align with the source text and keep the original addition/removal style.
+fn wrap_diff_line(buf: &mut Buf<'_>, prefix: &str, part: &str, width: usize, end: usize) -> bool {
+    let style = LineKind::Diff.style();
+    let highlight = diff_line_style(part, style, LineKind::Diff);
+    let columns = if width == 0 {
+        usize::MAX
+    } else {
+        width.saturating_sub(prefix.width()).max(1)
+    };
+    if part.len() <= columns.saturating_mul(4) && part.width() <= columns {
+        buf.push_visual(Line::from(vec![
+            Span::styled(prefix.to_owned(), style),
+            Span::styled(part.to_owned(), highlight),
+        ]));
+        return false;
+    }
+    let mut rest = part;
+    let mut gutter = prefix.to_owned();
+    let mut room = columns;
+    loop {
+        let (chunk, next) = split_prefix(rest, room);
+        buf.push_visual(Line::from(vec![
+            Span::styled(gutter.clone(), style),
+            Span::styled(chunk.to_owned(), highlight),
+        ]));
+        if next.is_empty() {
+            return false;
+        }
+        if buf.len() >= end {
+            return true;
+        }
+        if rest.len() == part.len()
+            && let Some(code) = part.strip_prefix("+ ").or_else(|| part.strip_prefix("- "))
+        {
+            let digits = code.bytes().take_while(u8::is_ascii_digit).count();
+            let indent = if digits > 0 && code.as_bytes().get(digits) == Some(&b':') {
+                digits + 3
+            } else {
+                2
+            };
+            if columns >= indent + 2 {
+                gutter.push_str(&" ".repeat(indent));
+                room -= indent;
+            }
+        }
+        rest = next;
+    }
+}
+
+/// Bound previews by screen rows, including wrapped source lines.
+fn wrap_preview(buf: &mut Buf<'_>, detail: &Collapsible, depth: usize, width: usize) {
+    const PREVIEW_ROWS: usize = 8;
+    let text = detail
+        .single_text()
+        .or_else(|| match detail.sections().last()? {
+            Section::Item { detail, .. } => detail.single_text(),
+            _ => None,
+        });
+    let Some(text) = text else { return };
+    let end = buf.len() + PREVIEW_ROWS;
+    let prefix = body_prefix(depth);
+    for line in text.lines() {
+        if buf.len() == end || wrap_diff_line(buf, &prefix, line, width, end) {
+            let hint = clip_head("… more · double-click title", body_columns(width, depth));
+            buf.push_visual(Line::styled(format!("{prefix}{hint}"), theme::dim()));
+            break;
+        }
     }
 }
 
@@ -770,7 +875,12 @@ fn wrap_sections_into(
     live: Live,
 ) -> Vec<Header> {
     let mut headers = Vec::new();
-    for (idx, section) in collapsible.sections().iter().enumerate() {
+    for (idx, section) in collapsible
+        .sections()
+        .iter()
+        .enumerate()
+        .skip(live.first_section)
+    {
         let mut path = path.to_vec();
         path.push(idx);
         match section {
@@ -796,11 +906,15 @@ fn wrap_sections_into(
                     Span::styled(title.clone(), style),
                 ]);
                 let line = buf.len();
-                wrap_line_into(buf, &marker, width, *item_kind);
+                wrap_marker(buf, marker, width, *item_kind);
+                let marker_index = headers.len();
                 headers.push(Header {
+                    height: buf.len() - line,
+                    body_lines: 0,
                     line,
                     path: path.clone(),
                 });
+                let body_start = buf.len();
                 match body {
                     Body::Whole => headers.extend(wrap_sections_into(
                         buf,
@@ -819,8 +933,10 @@ fn wrap_sections_into(
                         body_columns(width, depth + 1),
                         &path,
                     )),
+                    Body::None if detail.preview => wrap_preview(buf, detail, depth + 1, width),
                     Body::None => {}
                 }
+                headers[marker_index].body_lines = buf.len() - body_start;
             }
         }
     }
@@ -901,6 +1017,16 @@ fn failure_spans(text: &str) -> Vec<Span<'static>> {
         Span::styled(label.to_string(), theme::fail_bold()),
         Span::styled(format!(" {detail}"), theme::dim()),
     ]
+}
+
+/// Most headers fit on one row. Transfer their spans directly instead of
+/// allocating a second gutter and copying the title during line breaking.
+fn wrap_marker(buf: &mut Buf<'_>, marker: Line<'static>, width: usize, kind: LineKind) {
+    if width == 0 || line_display_width(&marker) <= width {
+        buf.push_visual(marker);
+    } else {
+        wrap_line_into(buf, &marker, width, kind);
+    }
 }
 
 fn wrap_line_into(buf: &mut Buf<'_>, line: &Line<'static>, width: usize, kind: LineKind) {
@@ -1197,6 +1323,11 @@ pub(crate) fn split_at_width(s: &str, max_width: usize) -> (&str, &str) {
     if s.width() <= max_width {
         return (s, "");
     }
+    split_prefix(s, max_width)
+}
+
+/// Consume one row without scanning the rest of a long line.
+fn split_prefix(s: &str, max_width: usize) -> (&str, &str) {
     let mut width = 0;
     for (i, ch) in s.char_indices() {
         let cw = ch.width().unwrap_or(0);
@@ -1282,6 +1413,8 @@ mod tests {
         };
         let collapsible = Collapsible::from_sections(sections);
         let live = Live {
+            first_section: 0,
+            newest_only: false,
             growing: true,
             streaming,
             thought,
@@ -1303,6 +1436,8 @@ mod tests {
         };
         let collapsible = Collapsible::from_sections(sections);
         let live = Live {
+            first_section: 0,
+            newest_only: false,
             growing: true,
             streaming,
             thought: true,

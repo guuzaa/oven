@@ -1,4 +1,5 @@
 mod activity;
+mod changes;
 mod collapsible;
 mod kinds;
 mod markdown;

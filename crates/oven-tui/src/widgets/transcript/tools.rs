@@ -57,23 +57,22 @@ struct ToolGroup {
     count: usize,
 }
 
-struct Call {
-    label: String,
-    diff: Option<String>,
-    error: Option<String>,
-}
-
 #[derive(Default)]
 pub(super) struct ToolBurst {
+    /// Indices point directly into the row, including intervening thoughts.
     pending: HashMap<String, usize>,
     groups: Vec<ToolGroup>,
-    /// Concrete calls in invocation order, shown when the burst is expanded.
-    calls: Vec<Call>,
     failed: usize,
 }
 
 impl ToolBurst {
-    pub(super) fn start(&mut self, call_id: String, summary: &str, detail: Option<&str>) -> usize {
+    pub(super) fn start(
+        &mut self,
+        body: &mut Collapsible,
+        call_id: String,
+        summary: &str,
+        detail: Option<&str>,
+    ) {
         let label = normalize(summary);
         let kind = action_of(&label).into();
         if let Some(group) = self.groups.iter_mut().find(|group| group.kind == kind) {
@@ -84,50 +83,66 @@ impl ToolBurst {
                 count: SINGLE_CALL,
             });
         }
-        let idx = self.calls.len();
-        self.pending.insert(call_id, idx);
-        self.calls.push(Call {
-            label,
-            diff: detail.map(str::to_string),
-            error: None,
+        self.pending.insert(call_id, body.sections().len());
+        body.sections_mut().push(match detail {
+            Some(text) => Section::Item {
+                kind: LineKind::Diff,
+                title: label,
+                detail: Collapsible::collapsed(text),
+            },
+            None => Section::Text(label),
         });
-        idx
     }
 
-    pub(super) fn section_at(&self, idx: usize) -> Option<Section> {
-        self.calls.get(idx).map(section_of)
-    }
-
-    /// Marks a call done: counts the failure, replaces its body with the one
-    /// the tool ended on — a question tool shows the answer the user picked —
-    /// and keeps the error, beside a diff or under a plain call, so expanding
-    /// the burst explains it.
+    /// Returns whether layout changed, or None for a call outside this burst.
     pub(super) fn finish(
         &mut self,
+        body: &mut Collapsible,
         call_id: &str,
-        detail: Option<&str>,
+        landed: Option<&str>,
         failed: bool,
         error: Option<&str>,
-    ) -> bool {
-        let Some(&idx) = self.pending.get(call_id) else {
-            return false;
-        };
-        self.pending.remove(call_id);
+    ) -> Option<bool> {
+        let idx = self.pending.remove(call_id)?;
+        let section = &mut body.sections_mut()[idx];
         if failed {
             self.failed += 1;
+            let label = match section {
+                Section::Text(label) | Section::Item { title: label, .. } => label,
+            };
+            self.drop_action(action_of(label).into());
         }
-        let Some(call) = self.calls.get_mut(idx) else {
-            return true;
-        };
-        if let Some(detail) = detail.filter(|text| !text.is_empty()) {
-            call.diff = Some(detail.to_string());
+        let mut redraw = failed;
+        if let Some(text) = landed.filter(|s| !s.is_empty()) {
+            match section {
+                Section::Item { detail, .. } => {
+                    redraw |= detail.is_expanded();
+                    *detail = Collapsible::new(text).with_open_state(detail.open_state());
+                }
+                Section::Text(label) => {
+                    // A plain call can acquire its first detail on completion.
+                    *section = Section::Item {
+                        kind: LineKind::Diff,
+                        title: std::mem::take(label),
+                        detail: Collapsible::new(text),
+                    };
+                    redraw = true;
+                }
+            }
         }
-        if failed {
-            call.error = error.filter(|text| !text.is_empty()).map(str::to_string);
-            let kind = action_of(&self.calls[idx].label).into();
-            self.drop_action(kind);
+        if failed && let Some(message) = error.filter(|s| !s.is_empty()) {
+            match section {
+                Section::Text(label) => {
+                    label.push('\n');
+                    label.push_str(message);
+                }
+                Section::Item { detail, .. } => {
+                    detail.append("\n");
+                    detail.append(message);
+                }
+            }
         }
-        true
+        Some(redraw)
     }
 
     /// Takes one call out of the title's action counts: a call that failed is
@@ -159,45 +174,6 @@ impl ToolBurst {
     pub(super) fn is_running(&self) -> bool {
         !self.pending.is_empty()
     }
-
-    #[cfg(test)]
-    pub(super) fn body(&self) -> String {
-        self.calls
-            .iter()
-            .filter(|call| call.diff.is_none())
-            .map(|call| call.label.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    /// Calls in invocation order: plain calls as body lines, diff calls as
-    /// nested items that each expand to their own diff.
-    #[cfg(test)]
-    pub(super) fn sections(&self) -> Vec<Section> {
-        self.calls.iter().map(section_of).collect()
-    }
-}
-
-fn section_of(call: &Call) -> Section {
-    match &call.diff {
-        None => Section::Text(match &call.error {
-            Some(error) => format!("{}\n{error}", call.label),
-            None => call.label.clone(),
-        }),
-        Some(diff) => {
-            // The diff waits folded: the title says what changed, and the
-            // reader opens the diff when they want to read it.
-            let mut detail = Collapsible::collapsed(diff.clone());
-            if let Some(error) = &call.error {
-                detail.append(&format!("\n{error}"));
-            }
-            Section::Item {
-                kind: LineKind::Diff,
-                title: call.label.clone(),
-                detail,
-            }
-        }
-    }
 }
 
 fn normalize(summary: &str) -> String {
@@ -210,7 +186,7 @@ fn action_of(label: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Section, ToolBurst};
+    use super::{Collapsible, Section, ToolBurst};
 
     fn titles(sections: &[Section]) -> Vec<String> {
         sections
@@ -225,15 +201,16 @@ mod tests {
     #[test]
     fn groups_calls_by_kind_with_call_details_as_body() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Searched todo in src", None);
-        burst.start("2".into(), "Searched\n config in src", None);
-        burst.start("3".into(), "Found **/*.rs in src", None);
-        burst.start("4".into(), "Read src/main.rs", None);
-        assert!(burst.finish("2", None, true, None));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "Searched todo in src", None);
+        burst.start(&mut body, "2".into(), "Searched\n config in src", None);
+        burst.start(&mut body, "3".into(), "Found **/*.rs in src", None);
+        burst.start(&mut body, "4".into(), "Read src/main.rs", None);
+        assert!(burst.finish(&mut body, "2", None, true, None).is_some());
 
         assert_eq!(burst.title(), "Searched 2 patterns, Read 1 file, 1 failed");
         assert_eq!(
-            burst.body(),
+            body.body(),
             "Searched todo in src\nSearched config in src\nFound **/*.rs in src\nRead src/main.rs"
         );
     }
@@ -241,39 +218,57 @@ mod tests {
     #[test]
     fn unknown_tool_carries_its_count_only_when_repeated() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "web_search", None);
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "web_search", None);
         assert_eq!(burst.title(), "web_search");
-        burst.start("2".into(), "web_search", None);
+        burst.start(&mut body, "2".into(), "web_search", None);
         assert_eq!(burst.title(), "web_search ×2");
     }
 
     #[test]
     fn finish_ignores_calls_outside_the_burst() {
         let mut burst = ToolBurst::default();
-        assert!(!burst.finish("missing", None, true, None));
+        let mut body = Collapsible::from_sections(vec![]);
+        assert!(
+            burst
+                .finish(&mut body, "missing", None, true, None)
+                .is_none()
+        );
         assert_eq!(burst.title(), "");
     }
 
     #[test]
     fn file_edits_read_as_edited_files() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Edited src/main.rs", Some("- old\n+ new"));
-        burst.start("2".into(), "Wrote out.txt", Some("+ hi"));
-        assert!(burst.finish("1", None, false, None));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(
+            &mut body,
+            "1".into(),
+            "Edited src/main.rs",
+            Some("- old\n+ new"),
+        );
+        burst.start(&mut body, "2".into(), "Wrote out.txt", Some("+ hi"));
+        assert!(burst.finish(&mut body, "1", None, false, None).is_some());
         assert_eq!(burst.title(), "Edited 1 file, Wrote 1 file");
         assert_eq!(
-            titles(&burst.sections()),
+            titles(body.sections()),
             ["item:Edited src/main.rs", "item:Wrote out.txt"]
         );
-        assert_eq!(burst.body(), "");
+        assert_eq!(body.body(), "");
     }
 
     #[test]
     fn a_diff_waits_folded() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Edited src/main.rs", Some("- old\n+ new"));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(
+            &mut body,
+            "1".into(),
+            "Edited src/main.rs",
+            Some("- old\n+ new"),
+        );
 
-        let [Section::Item { detail, .. }] = &burst.sections()[..] else {
+        let [Section::Item { detail, .. }] = body.sections() else {
             panic!("expected one item with a detail");
         };
         assert!(!detail.is_expanded(), "the reader opens the diff");
@@ -282,10 +277,15 @@ mod tests {
     #[test]
     fn a_landed_detail_replaces_what_the_call_ran_with() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Asked which database?", None);
-        assert!(burst.finish("1", Some("postgres"), false, None));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "Asked which database?", None);
+        assert!(
+            burst
+                .finish(&mut body, "1", Some("postgres"), false, None)
+                .is_some()
+        );
 
-        let [Section::Item { title, detail, .. }] = &burst.sections()[..] else {
+        let [Section::Item { title, detail, .. }] = body.sections() else {
             panic!("expected one item with a detail");
         };
         assert_eq!(title, "Asked which database?");
@@ -295,39 +295,53 @@ mod tests {
     #[test]
     fn fetches_are_counted_in_the_burst_title() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Fetched https://example.com", None);
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "Fetched https://example.com", None);
         assert_eq!(burst.title(), "Fetched 1 page");
-        burst.start("2".into(), "Fetched https://example.com/docs", None);
+        burst.start(
+            &mut body,
+            "2".into(),
+            "Fetched https://example.com/docs",
+            None,
+        );
         assert_eq!(burst.title(), "Fetched 2 pages");
     }
 
     #[test]
     fn questions_are_counted_in_the_burst_title() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Asked which database?", None);
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "Asked which database?", None);
         assert_eq!(burst.title(), "Asked 1 question");
-        burst.start("2".into(), "Asked sqlite or postgres?", None);
+        burst.start(&mut body, "2".into(), "Asked sqlite or postgres?", None);
         assert_eq!(burst.title(), "Asked 2 questions");
     }
 
     #[test]
     fn a_failed_plain_call_keeps_its_error_in_the_body() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "write", None);
-        assert!(burst.finish("1", None, true, Some("unknown tool: write")));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "write", None);
+        assert!(
+            burst
+                .finish(&mut body, "1", None, true, Some("unknown tool: write"))
+                .is_some()
+        );
 
         assert_eq!(burst.title(), "1 failed");
-        assert_eq!(
-            titles(&burst.sections()),
-            ["text:write\nunknown tool: write"]
-        );
+        assert_eq!(titles(body.sections()), ["text:write\nunknown tool: write"]);
     }
 
     #[test]
     fn a_failed_call_names_no_tool_in_the_title() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Ran ls", None);
-        assert!(burst.finish("1", None, true, Some("no such file")));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "Ran ls", None);
+        assert!(
+            burst
+                .finish(&mut body, "1", None, true, Some("no such file"))
+                .is_some()
+        );
 
         assert_eq!(burst.title(), "1 failed");
     }
@@ -335,11 +349,25 @@ mod tests {
     #[test]
     fn a_failed_call_leaves_the_title_with_the_failure_alone() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Edited src/main.rs", Some("- old\n+ new"));
-        burst.start("2".into(), "edit", None);
-        assert!(burst.finish("2", None, true, Some("unknown tool: edit")));
-        burst.start("3".into(), "edit", None);
-        assert!(burst.finish("3", None, true, Some("unknown tool: edit")));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(
+            &mut body,
+            "1".into(),
+            "Edited src/main.rs",
+            Some("- old\n+ new"),
+        );
+        burst.start(&mut body, "2".into(), "edit", None);
+        assert!(
+            burst
+                .finish(&mut body, "2", None, true, Some("unknown tool: edit"))
+                .is_some()
+        );
+        burst.start(&mut body, "3".into(), "edit", None);
+        assert!(
+            burst
+                .finish(&mut body, "3", None, true, Some("unknown tool: edit"))
+                .is_some()
+        );
 
         assert_eq!(burst.title(), "Edited 1 file, 2 failed");
     }
@@ -347,9 +375,19 @@ mod tests {
     #[test]
     fn a_failed_call_shares_no_count_with_the_call_it_mimics() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Edited src/main.rs", Some("- old\n+ new"));
-        burst.start("2".into(), "Edited", None);
-        assert!(burst.finish("2", None, true, Some("unknown tool: Edited")));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(
+            &mut body,
+            "1".into(),
+            "Edited src/main.rs",
+            Some("- old\n+ new"),
+        );
+        burst.start(&mut body, "2".into(), "Edited", None);
+        assert!(
+            burst
+                .finish(&mut body, "2", None, true, Some("unknown tool: Edited"))
+                .is_some()
+        );
 
         assert_eq!(burst.title(), "Edited 1 file, 1 failed");
     }
@@ -357,11 +395,21 @@ mod tests {
     #[test]
     fn failed_diff_keeps_its_error_inside_the_item() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Edited src/main.rs", Some("- old\n+ new"));
-        assert!(burst.finish("1", None, true, Some("old_string not found")));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(
+            &mut body,
+            "1".into(),
+            "Edited src/main.rs",
+            Some("- old\n+ new"),
+        );
+        assert!(
+            burst
+                .finish(&mut body, "1", None, true, Some("old_string not found"))
+                .is_some()
+        );
 
         assert_eq!(burst.title(), "1 failed");
-        let [Section::Item { detail, .. }] = &burst.sections()[..] else {
+        let [Section::Item { detail, .. }] = body.sections() else {
             panic!("expected one diff item");
         };
         assert_eq!(detail.body(), "- old\n+ new\nold_string not found");
@@ -370,10 +418,11 @@ mod tests {
     #[test]
     fn plain_calls_stay_body_lines_between_diff_items() {
         let mut burst = ToolBurst::default();
-        burst.start("1".into(), "Ran cargo test", None);
-        burst.start("2".into(), "Edited src/main.rs", Some("- old"));
+        let mut body = Collapsible::from_sections(vec![]);
+        burst.start(&mut body, "1".into(), "Ran cargo test", None);
+        burst.start(&mut body, "2".into(), "Edited src/main.rs", Some("- old"));
         assert_eq!(
-            titles(&burst.sections()),
+            titles(body.sections()),
             ["text:Ran cargo test", "item:Edited src/main.rs"]
         );
     }
