@@ -1,5 +1,5 @@
 use super::{Chat, Field, Key, Panel};
-use gpui::{App, Entity};
+use gpui::{App, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
 
 pub(super) struct ProviderForm {
@@ -12,6 +12,8 @@ pub(super) struct ProviderForm {
     pub output: Entity<Field>,
     pub protocol: ProviderKind,
     pub configuring: bool,
+    pub invalid: Option<Entity<Field>>,
+    pub scroll: ScrollHandle,
 }
 
 impl ProviderForm {
@@ -26,6 +28,8 @@ impl ProviderForm {
             output: Field::new(Key::Optional, false, cx),
             protocol: ProviderKind::Completions,
             configuring: false,
+            invalid: None,
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -41,22 +45,43 @@ impl ProviderForm {
         fields
     }
 
-    pub fn arguments(&self, cx: &App) -> Result<String, Key> {
+    // Validation can add a banner and shrink the viewport. Measure after layout.
+    pub fn reveal(&self, field: &Entity<Field>, w: &mut Window) {
+        let field = field.clone();
+        let scroll = self.scroll.clone();
+        w.on_next_frame(move |w, cx| {
+            if !field.read(cx).focus.is_focused(w) {
+                return;
+            }
+            let bounds = field.read(cx).bounds();
+            let viewport = scroll.bounds();
+            let mut offset = scroll.offset();
+            if bounds.top() < viewport.top() + px(32.) {
+                offset.y += viewport.top() + px(32.) - bounds.top();
+            } else if bounds.bottom() > viewport.bottom() - px(12.) {
+                offset.y -= bounds.bottom() - viewport.bottom() + px(12.);
+            } else {
+                return;
+            }
+            scroll.set_offset(offset);
+            w.refresh();
+        });
+    }
+
+    pub fn arguments(&self, cx: &App) -> Result<String, (Key, &Entity<Field>)> {
         let name = self.provider.read(cx).text.trim();
         let key = self.key.read(cx).text.trim();
         let model = self.model.read(cx).text.trim();
         let endpoint = self.endpoint.read(cx).text.trim();
-        if name.is_empty()
-            || name.contains(['/', ':', '='])
-            || name.contains(char::is_whitespace)
-            || key.is_empty()
-            || key.contains(char::is_whitespace)
-        {
-            return Err(Key::InvalidProvider);
+        if name.is_empty() || name.contains(['/', ':', '=']) || name.contains(char::is_whitespace) {
+            return Err((Key::InvalidProvider, &self.provider));
+        }
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return Err((Key::InvalidCredential, &self.key));
         }
         let custom = self.preset.is_none();
         if custom && !matches!(ProviderName::from(name), ProviderName::Custom(_)) {
-            return Err(Key::ReservedProvider);
+            return Err((Key::ReservedProvider, &self.provider));
         }
         let required = self
             .preset
@@ -64,7 +89,7 @@ impl ProviderForm {
             .and_then(ProviderName::base_url)
             .is_none();
         if (required && endpoint.is_empty()) || (!endpoint.is_empty() && !valid_url(endpoint)) {
-            return Err(Key::InvalidUrl);
+            return Err((Key::InvalidUrl, &self.endpoint));
         }
         if (required && model.is_empty())
             || model.contains(char::is_whitespace)
@@ -72,7 +97,7 @@ impl ProviderForm {
                 .vendor()
                 .is_some_and(|v| !ProviderName::from(name).matches_vendor(v))
         {
-            return Err(Key::InvalidModel);
+            return Err((Key::InvalidModel, &self.model));
         }
         let mut args = format!("name={name} api_key={key}");
         if !model.is_empty() {
@@ -83,10 +108,10 @@ impl ProviderForm {
         }
         if custom {
             args.push_str(&format!(" protocol={}", self.protocol));
-            let window = limit(&self.window.read(cx).text)?;
-            let output = limit(&self.output.read(cx).text)?;
+            let window = limit(&self.window.read(cx).text).map_err(|e| (e, &self.window))?;
+            let output = limit(&self.output.read(cx).text).map_err(|e| (e, &self.output))?;
             if matches!((window, output), (Some(w), Some(o)) if o > w) {
-                return Err(Key::InvalidLimits);
+                return Err((Key::InvalidLimits, &self.output));
             }
             if let Some(n) = window {
                 args.push_str(&format!(" context_window={n}"));
@@ -101,6 +126,9 @@ impl ProviderForm {
 
 fn valid_url(url: &str) -> bool {
     !url.contains(char::is_whitespace)
+        && !url.contains('\\')
+        && url::Url::parse(url)
+            .is_ok_and(|u| u.has_host() && u.query().is_none() && u.fragment().is_none())
         && url
             .strip_prefix("https://")
             .or_else(|| url.strip_prefix("http://"))
@@ -137,6 +165,7 @@ impl Chat {
             .and_then(|p| p.model.as_deref())
             .or_else(|| provider.default_model().filter(|_| !saved));
         let form = &mut self.setup;
+        form.scroll = ScrollHandle::new();
         for (field, value) in [
             (&form.provider, name),
             (&form.endpoint, endpoint.unwrap_or_default()),
@@ -169,6 +198,16 @@ mod tests {
         }
         assert!(valid_url("http://localhost:8000/v1"));
         assert!(!valid_url("https://"));
-        assert!(!valid_url("https://foo bar"));
+        assert!(valid_url("https://[::1]:8443/v1/"));
+        for url in [
+            "https://foo bar",
+            "http://:80",
+            "https://example:bad",
+            "https:///path",
+            "http://example?x=1",
+            "https://example/#fragment",
+        ] {
+            assert!(!valid_url(url), "{url}");
+        }
     }
 }

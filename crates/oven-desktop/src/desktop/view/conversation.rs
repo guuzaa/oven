@@ -88,7 +88,7 @@ impl Desktop {
 
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
         let t = self.theme;
-        let files = c.panel == Panel::Files;
+        let files = c.background_panel() == Panel::Files;
         let state = if files {
             c.files.state.clone()
         } else {
@@ -153,6 +153,7 @@ impl Desktop {
                 }
                 Item::Summary {
                     first,
+                    duration_ms,
                     thoughts,
                     messages,
                     tools,
@@ -168,10 +169,13 @@ impl Desktop {
                         .child(
                             t.control(("process", first))
                                 .px_2()
-                                .gap_2()
-                                .text_color(rgb(if failed > 0 { t.bad } else { t.muted }))
-                                .child(if open { Icon::Up } else { Icon::Down }.draw(14.))
-                                .child(label)
+                                .gap_1()
+                                .text_size(px(14.))
+                                .text_color(rgb(t.muted))
+                                .aria_label(label)
+                                .aria_expanded(open)
+                                .child(Activity::title(duration_ms, style.lang))
+                                .child(if open { Icon::Down } else { Icon::Forward }.draw(16.))
                                 .on_click(move |_, _, cx| {
                                     let _ = toggle.update(cx, |app, cx| {
                                         if let Some(chat) = style.current(app) {
@@ -194,13 +198,15 @@ impl Desktop {
         .into_any_element()
     }
 
-    fn request(&self, c: &Chat, p: &crate::model::Prompt, cx: &Context<Self>) -> Div {
+    fn request(&self, c: &Chat, p: &crate::model::Prompt, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        // Reserve room for multiline answers and diagnostics at minimum height.
+        let limit = (w.viewport_size().height * 0.5 - px(238.)).clamp(px(52.), px(112.));
         let mut choices = column()
             .flex_shrink_0()
             .id("options")
             .track_scroll(&c.prompt.options)
-            .max_h(px(112.))
+            .max_h(limit)
             .overflow_y_scroll()
             .gap_1();
         for (j, (label, response)) in p.options.iter().enumerate() {
@@ -273,7 +279,7 @@ impl Desktop {
                     div()
                         .id("question")
                         .track_scroll(&c.prompt.question)
-                        .max_h(px(112.))
+                        .max_h(limit)
                         .overflow_y_scroll()
                         .child(c.reading.row(
                             c.frame.history.rows.len() + c.frame.live.len(),
@@ -289,7 +295,7 @@ impl Desktop {
                     div()
                         .id("question")
                         .track_scroll(&c.prompt.question)
-                        .max_h(px(86.))
+                        .max_h(limit.min(px(86.)))
                         .overflow_y_scroll()
                         .px_2()
                         .child(p.text.render(self.lang)),
@@ -408,6 +414,9 @@ impl Desktop {
         if c.mode_cursor.is_some() {
             footer = footer.child(self.modes(c, cx).shadow_sm());
         }
+        if pending.is_none() && c.mode_cursor.is_none() && !c.composer.mentions.open() {
+            footer = footer.children(self.progress(c, cx));
+        }
         let (mode, icon, _) = mode_info(c.frame.levels.mode);
         let mut controls = bar().gap_1();
         if pending.is_none() {
@@ -473,19 +482,16 @@ impl Desktop {
                     .text_color(rgb(t.muted))
                     .child(Icon::Down.draw(13.)),
                 );
-        } else if phase.is_active() {
-            let status = Activity::status(&c.frame, self.lang);
-            controls = controls
-                .child(div().size(px(7.)).rounded_full().bg(rgb(t.accent)))
-                .child(t.muted(status).flex_1().min_w_0().truncate());
         }
-        if !phase.is_active() {
-            controls = controls.child(div().flex_1());
-        }
-        if pending.is_some_and(|p| p.free) {
+        controls = controls.child(div().flex_1());
+        if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
             controls = controls.child(
-                self.action("answer", self.t(Key::Answer), true, cx, Chat::send)
-                    .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
+                self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
+                    if c.panel == Panel::Chat && c.pending().is_some_and(|p| p.id == request) {
+                        c.send(cx)
+                    }
+                })
+                .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
         // Keep one fixed slot at the trailing edge, including while a request is pending.
@@ -520,7 +526,7 @@ impl Desktop {
                     .shadow_sm()
                     .p_3()
                     .gap_3()
-                    .when_some(pending, |card, p| card.child(self.request(c, p, cx)))
+                    .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("image-drop")
                     .when(pending.is_none(), |card| {
                         card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {

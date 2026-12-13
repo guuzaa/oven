@@ -19,6 +19,7 @@ pub(super) enum Panel {
     Files,
     Patch,
     Trace,
+    Memory,
 }
 
 #[derive(Default)]
@@ -26,6 +27,7 @@ struct Feedback {
     local: Option<Caption>,
     dismissed: Option<Arc<Caption>>,
     replying: Option<oven_app::UserRequestId>,
+    cancel_sent: Option<oven_app::TurnId>,
 }
 impl Feedback {
     fn visible<'a>(&'a self, error: Option<&'a Arc<Caption>>) -> Option<&'a Caption> {
@@ -63,6 +65,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Chat {
+    pub(super) notes: super::view::memory::Notes,
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
     pub(super) composer: Composer,
@@ -82,6 +85,9 @@ pub(super) struct Chat {
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     pub(super) panel: Panel,
+    // First entry is the panel beneath settings. Later entries are nested pages.
+    settings_path: Vec<Panel>,
+    pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
 }
 impl Chat {
@@ -90,6 +96,7 @@ impl Chat {
         modified: Option<std::time::SystemTime>,
         frame: Frame,
         tx: mpsc::UnboundedSender<Command>,
+        memory: Arc<oven_mem::MemoryStore>,
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
@@ -119,12 +126,15 @@ impl Chat {
             list,
             activity,
             panel,
+            settings_path: Vec::new(),
             model,
+            todos_open: false,
             mode_cursor: None,
             feedback: Default::default(),
             commands_sent: 0,
             reading: Reading::default(),
             changes: Reading::default(),
+            notes: super::view::memory::Notes::new(memory, cx),
             setup: ProviderForm::new(cx),
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
@@ -166,6 +176,13 @@ impl Chat {
                 }
             })
     }
+    pub(super) fn notice(&self) -> Option<&str> {
+        let (text, time) = self.frame.notice.as_ref()?;
+        if self.error().is_some() || time.elapsed() >= super::NOTICE_DURATION {
+            return None;
+        }
+        text.lines().map(str::trim).find(|line| !line.is_empty())
+    }
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }
@@ -173,6 +190,7 @@ impl Chat {
         self.feedback.local = Some(error.into());
     }
     pub(super) fn dismiss_error(&mut self) {
+        self.setup.invalid = None;
         self.feedback.dismiss(self.frame.error.clone());
     }
     pub(super) fn pending(&self) -> Option<&Prompt> {
@@ -182,7 +200,9 @@ impl Chat {
             .filter(|p| Some(p.id) != self.feedback.replying)
     }
     pub(super) fn can_evict(&self, cx: &App) -> bool {
-        self.composer.images.is_empty()
+        !self.notes.busy
+            && self.notes.selected.is_none()
+            && self.composer.images.is_empty()
             && !self.composer.importing
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
@@ -197,7 +217,12 @@ impl Chat {
                 && self.commands_sent == self.frame.commands_processed)
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
-        let previous = self.pending().map(|p| p.id);
+        // A reply in flight hides the card, but the draft still belongs to
+        // the same request until the runtime confirms a different ID.
+        let previous = self.frame.pending.as_ref().map(|p| p.id);
+        if frame.levels.phase.turn_id() != self.feedback.cancel_sent {
+            self.feedback.cancel_sent = None;
+        }
         let processed = frame.commands_processed == self.commands_sent;
         if processed || frame.pending.as_ref().map(|p| p.id) != self.feedback.replying {
             self.feedback.replying = None;
@@ -224,13 +249,7 @@ impl Chat {
                 .draft
                 .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
         }
-        if frame
-            .pending
-            .as_ref()
-            .map(|p| p.id)
-            .filter(|id| Some(*id) != self.feedback.replying)
-            != previous
-        {
+        if frame.pending.as_ref().map(|p| p.id) != previous {
             self.prompt.selected = None;
             self.prompt.question = ScrollHandle::new();
             self.prompt.options = ScrollHandle::new();
@@ -256,6 +275,9 @@ impl Chat {
         }
         if !Arc::ptr_eq(&self.frame.history.files, &frame.history.files) {
             self.files.refresh(&frame.history.files);
+        }
+        if frame.pending.is_some() || frame.levels.todos.is_empty() {
+            self.todos_open = false;
         }
         if frame.pending.is_some() || frame.levels.phase.is_active() {
             self.mode_cursor = None;
@@ -306,10 +328,18 @@ impl Chat {
         }
     }
     pub(super) fn cancel(&mut self) {
-        if let Some(turn_id) = self.frame.levels.phase.turn_id() {
-            self.command(Command::Cancel { turn_id });
-        } else if self.frame.levels.phase == AppPhase::Compacting {
-            self.command(Command::CancelCompaction);
+        match self.frame.levels.phase {
+            AppPhase::Running { turn_id } | AppPhase::Awaiting { turn_id }
+                if self.feedback.cancel_sent != Some(turn_id) =>
+            {
+                if self.command(Command::Cancel { turn_id }) {
+                    self.feedback.cancel_sent = Some(turn_id);
+                }
+            }
+            AppPhase::Compacting => {
+                self.command(Command::CancelCompaction);
+            }
+            _ => {}
         }
     }
     pub(super) fn select_mode(&mut self, mode: AgentMode) {
@@ -318,19 +348,61 @@ impl Chat {
             self.command(Command::SetMode { mode });
         }
     }
-    pub(super) fn back(&mut self, cx: &mut App) {
+    pub(super) fn back(&mut self, cx: &mut App) -> bool {
         if self.panel == Panel::Setup {
             self.setup
                 .key
                 .update(cx, |field, cx| field.set(String::new(), cx));
             self.feedback.local = None;
             self.switch_panel(Panel::Providers);
+        } else if let Some(previous) = self.settings_path.pop() {
+            self.panel = previous;
+            return self.settings_path.is_empty();
         } else {
             self.switch_panel(Panel::Chat);
+        }
+        false
+    }
+
+    pub(super) fn in_settings(&self) -> bool {
+        !self.settings_path.is_empty()
+    }
+
+    pub(super) fn background_panel(&self) -> Panel {
+        match self.settings_path.first() {
+            // A form's input entities can only be mounted in one place.
+            Some(Panel::Models | Panel::Providers | Panel::Setup) => Panel::Chat,
+            Some(origin) => *origin,
+            None => self.panel,
+        }
+    }
+
+    pub(super) fn open_panel(&mut self, panel: Panel, from_settings: bool) {
+        if from_settings || self.in_settings() {
+            self.settings_path.push(self.panel);
+            self.panel = panel;
+        } else {
+            self.switch_panel(panel);
+        }
+    }
+
+    pub(super) fn leave_settings(&mut self, cx: &mut App) {
+        if let Some(&origin) = self.settings_path.first() {
+            if self.panel == Panel::Setup {
+                self.back(cx);
+            }
+            self.panel = origin;
+            self.settings_path.clear();
         }
     }
 
     pub(super) fn switch_panel(&mut self, panel: Panel) {
+        if !matches!(panel, Panel::Providers | Panel::Models | Panel::Setup)
+            && let Some(&origin) = self.settings_path.first()
+        {
+            self.panel = origin;
+            self.settings_path.clear();
+        }
         self.mode_cursor = None;
         if self.panel == Panel::Patch && panel != Panel::Patch {
             self.patch = Default::default();
@@ -348,25 +420,40 @@ impl Chat {
         match self.panel {
             Panel::Setup => self.submit_setup(cx),
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
+            Panel::Chat if self.feedback.replying.is_some() => {}
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
-            Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
+            Panel::Memory | Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
         }
     }
 
     fn submit_setup(&mut self, cx: &App) {
-        if self.setup.configuring || !self.frame.levels.phase.is_idle() {
+        if self.setup.configuring
+            || !self.frame.levels.phase.is_idle()
+            || self
+                .setup
+                .fields()
+                .iter()
+                .any(|field| field.read(cx).composing())
+        {
             return;
         }
         match self.setup.arguments(cx) {
             Ok(args) => self.setup.configuring = self.slash("setup", args),
-            Err(key) => self.feedback.local = Some(key.into()),
+            Err((key, field)) => {
+                self.setup.invalid = Some(field.clone());
+                self.feedback.local = Some(key.into());
+            }
         }
     }
 
     fn submit_answer(&mut self, cx: &App) {
         if let Some(p) = self.pending() {
-            let text = self.prompt.answer.read(cx).text.trim();
+            let field = self.prompt.answer.read(cx);
+            if field.composing() {
+                return;
+            }
+            let text = field.text.trim();
             if p.free && !text.is_empty() {
                 self.respond(UserResponse::Answer(AnswerResponse::Answered {
                     answer: text.into(),
@@ -378,7 +465,10 @@ impl Chat {
     }
 
     fn submit_message(&mut self, cx: &mut App) {
-        if !self.frame.levels.phase.is_idle() || self.composer.submission.is_some() {
+        if !self.frame.levels.phase.is_idle()
+            || self.composer.submission.is_some()
+            || self.composer.draft.read(cx).composing()
+        {
             return;
         }
         if self.frame.levels.provider.needs_setup() {

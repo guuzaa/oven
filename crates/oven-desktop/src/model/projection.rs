@@ -17,10 +17,15 @@ impl Projection {
         let mut history = HistoryCache::default();
 
         let frame = Frame {
-            history: history.project(&initial.history, &initial.history_thinking_ms),
+            history: history.project(
+                &initial.history,
+                &initial.history_thinking_ms,
+                &initial.history_timestamps,
+            ),
             levels: initial.levels,
             pending,
             step: None,
+            recovering: false,
             response: None,
             live: Default::default(),
             commands_processed: 0,
@@ -49,8 +54,14 @@ impl Projection {
                 self.frame.notice = Some((text.clone(), Instant::now()))
             }
             AppEventKind::Agent(a) if a.agent_id == self.frame.levels.agent_id => match &a.event {
+                // Deltas after a gap are only a suffix. Resume at the next
+                // known step boundary or rebuild from the settled history.
+                AgentEvent::Stream(_) | AgentEvent::Tool(_) | AgentEvent::Usage { .. }
+                    if self.frame.recovering => {}
+                AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
                 AgentEvent::Stream(event) => live::stream(&mut self.frame.live, event),
                 AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+                    self.frame.recovering = false;
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.step = Some(*index);
                     self.step_usage = None;
@@ -80,6 +91,7 @@ impl Projection {
         }
     }
     pub fn lagged(&mut self) {
+        self.frame.recovering = true;
         self.frame.live = Default::default();
         self.turn = Default::default();
         self.frame.step = None;
@@ -116,6 +128,7 @@ impl Projection {
             });
         }
         if current.levels.phase.is_idle() {
+            frame.recovering = false;
             self.step_usage = None;
             if frame
                 .response
@@ -138,9 +151,11 @@ impl Projection {
                 self.interrupted.clear()
             }
             let old = self.history.snapshot();
-            let base = self
-                .history
-                .project(&current.history, &current.history_thinking_ms);
+            let base = self.history.project(
+                &current.history,
+                &current.history_thinking_ms,
+                &current.history_timestamps,
+            );
             if !Arc::ptr_eq(&base, &old) {
                 self.submitted = None;
             }
@@ -170,7 +185,13 @@ impl Projection {
             frame.live = Default::default();
             frame.step = None;
         }
-        frame.levels = current.levels.clone();
+        // The runtime publishes the settled checklist only at turn end.
+        // Preserve the driver's live updates across unrelated watch snapshots.
+        let mut levels = current.levels.clone();
+        if levels.phase.is_active() && !frame.recovering {
+            levels.todos = std::mem::take(&mut frame.levels.todos);
+        }
+        frame.levels = levels;
         frame.pending = pending;
     }
 }

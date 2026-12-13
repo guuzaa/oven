@@ -50,7 +50,7 @@ const icons = new Map([
               href={"#" + v.id}
               aria-current={v === initial ? "true" : undefined}
             >
-              <span class="font-mono">{v.id}</span>
+              <span class="font-mono">{v.label}</span>
               <span class="text-secondary">
                 {v.pending ? "Unreleased" : v === latest ? "Latest" : v.date}
               </span>
@@ -90,7 +90,7 @@ const icons = new Map([
             </svg>
             <div class="flex items-center gap-3">
               <h2 class="text-4xl font-semibold tracking-tighter sm:text-5xl">
-                <a href={"#" + v.id}>{v.id}</a>
+                <a href={"#" + v.id}>{v.label}</a>
               </h2>
               {(v === latest || v.pending) && (
                 <span class="flex items-center gap-1.5 rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold">

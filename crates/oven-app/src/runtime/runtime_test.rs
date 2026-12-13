@@ -902,6 +902,57 @@ async fn model_slash_model_only_keeps_effort() {
 }
 
 #[tokio::test]
+async fn setup_retries_rejected_provider_and_keeps_other_discovered_models() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+
+    let server = MockServer::start().await;
+    Mock::given(path("/bad/models"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/good/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [{"id": "extra"}]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let tmp = tempdir::TempDir::new("app-setup-retry").unwrap();
+    let config = tmp.path().join("config.toml");
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_path_buf(),
+        AppConfig::default(),
+        Some(config.clone()),
+    );
+    let setup = |route: &str| {
+        format!(
+            "/setup name=fixture api_key=dummy base_url={}/{route} model=local protocol=completions",
+            server.uri()
+        )
+    };
+    let mut events = handle.subscribe();
+    handle.submit(handle.classify(&setup("bad"))).await.unwrap();
+    wait_settled(&mut events).await;
+    assert!(!config.exists());
+    assert!(handle.configured_providers().is_empty());
+    wait_setup(&handle, &setup("good")).await;
+    assert_eq!(handle.state().levels.model, "fixture/local");
+    wait_setup(
+        &handle,
+        "/setup name=deepseek api_key=dummy base_url=http://127.0.0.1:1/v1",
+    )
+    .await;
+    let levels = handle.state().levels;
+    assert_eq!(levels.model, "deepseek/deepseek-v4-flash");
+    assert!(levels.models.iter().any(|m| m.id == "fixture/extra"));
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn setup_slash_persists_and_registers_provider() {
     let tmp = tempdir::TempDir::new("app-runtime-setup").unwrap();
     let cfg_path = tmp.path().join("config.toml");
@@ -917,7 +968,9 @@ async fn setup_slash_persists_and_registers_provider() {
 
     let mut rx = handle.subscribe();
     handle
-        .submit(handle.classify("/setup name=deepseek api_key=sk-test"))
+        .submit(
+            handle.classify("/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1"),
+        )
         .await
         .unwrap();
     let mut out = String::new();
@@ -939,7 +992,7 @@ async fn setup_slash_persists_and_registers_provider() {
     assert!(out.contains("name=deepseek"));
     assert!(!out.contains("kind="));
     assert!(out.contains("model=deepseek-v4-flash"));
-    assert!(out.contains("base_url=https://api.deepseek.com"));
+    assert!(out.contains("base_url=http://127.0.0.1:1/v1"));
     assert!(out.contains("api_key=(set)"));
     assert!(!out.contains("sk-test"));
     assert!(out.contains(cfg_path.to_str().unwrap()));
@@ -948,7 +1001,7 @@ async fn setup_slash_persists_and_registers_provider() {
     assert!(saved.contains("active = \"deepseek\""));
     assert!(!saved.contains("kind"));
     assert!(saved.contains("model = \"deepseek-v4-flash\""));
-    assert!(saved.contains("base_url = \"https://api.deepseek.com\""));
+    assert!(saved.contains("base_url = \"http://127.0.0.1:1/v1\""));
     assert!(saved.contains("api_key = \"sk-test\""));
     assert!(saved.contains("reasoning_effort = \"medium\""));
     assert!(out.contains("reasoning_effort=medium"));
@@ -979,7 +1032,11 @@ async fn setup_registers_without_dropping_existing_vendor() {
     )
     .await;
     assert!(notice.contains("base_url=http://127.0.0.1:1/v1"));
-    wait_setup(&handle, "/setup name=deepseek api_key=sk-test").await;
+    wait_setup(
+        &handle,
+        "/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1",
+    )
+    .await;
 
     let providers = handle.configured_providers();
     assert!(providers.contains(&"xai".to_string()), "{providers:?}");
@@ -1052,7 +1109,9 @@ async fn setup_uses_target_provider_reasoning_effort() {
 
     let mut rx = handle.subscribe();
     handle
-        .submit(handle.classify("/setup name=deepseek api_key=sk-test"))
+        .submit(
+            handle.classify("/setup name=deepseek api_key=sk-test base_url=http://127.0.0.1:1/v1"),
+        )
         .await
         .unwrap();
     loop {
@@ -1105,8 +1164,16 @@ async fn setup_persists_multiple_vendors_and_reuses_saved_key() {
         Some(cfg_path.clone()),
     );
 
-    wait_setup(&handle, "/setup name=deepseek api_key=sk-ds").await;
-    wait_setup(&handle, "/setup name=xai api_key=xai-key").await;
+    wait_setup(
+        &handle,
+        "/setup name=deepseek api_key=sk-ds base_url=http://127.0.0.1:1/v1",
+    )
+    .await;
+    wait_setup(
+        &handle,
+        "/setup name=xai api_key=xai-key base_url=http://127.0.0.1:1/v1",
+    )
+    .await;
 
     let saved = std::fs::read_to_string(&cfg_path).unwrap();
     assert!(saved.contains("[providers.deepseek]"));

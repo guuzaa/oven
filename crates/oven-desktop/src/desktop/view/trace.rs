@@ -7,6 +7,7 @@ pub(in crate::desktop) struct TracePanel {
     error: Option<String>,
     runs: Vec<Run>,
     selected: usize,
+    by_model: bool,
 }
 
 impl TracePanel {
@@ -84,6 +85,19 @@ impl Desktop {
             bar()
                 .child(heading(self.t(Key::TraceTitle)))
                 .child(div().flex_1())
+                .when(!state.runs.is_empty(), |b| {
+                    b.child(self.action(
+                        "by-model",
+                        self.t(if state.by_model {
+                            Key::ByTask
+                        } else {
+                            Key::ByModel
+                        }),
+                        false,
+                        cx,
+                        |c, _| c.trace.by_model = !c.trace.by_model,
+                    ))
+                })
                 .when(!state.loading, |b| {
                     b.child(
                         self.trace_button("reload-trace", self.t(Key::Reload), cx)
@@ -169,33 +183,61 @@ impl Desktop {
                     .child(t.muted(summary))
                     .when(run.damaged > 0, |d| d.child(self.t(Key::TracePartial))),
             );
-        let tasks = run.tasks.clone();
-        let panel = panel.when(!tasks.is_empty(), |panel| {
-            let height = 30. * tasks.len().min(3) as f32;
+        let by_model = state.by_model;
+        let panel = panel.when(!run.tasks.is_empty(), |panel| {
+            let tasks = run.tasks.clone();
+            let mut rows = vec![];
+            if by_model {
+                for (i, task) in tasks.iter().enumerate() {
+                    for j in 0..task.models.len().max(1) {
+                        rows.push((i, j));
+                    }
+                }
+            }
+            let count = if by_model { rows.len() } else { tasks.len() };
+            let height = 34. * count.min(3) as f32;
+            let id = if by_model {
+                "trace-models"
+            } else {
+                "trace-tasks"
+            };
             panel.child(
-                uniform_list(("trace-tasks", pos), tasks.len(), move |range, _, _| {
+                uniform_list((id, pos), count, move |range, _, _| {
                     range
-                        .map(|i| {
-                            let task = &tasks[i];
+                        .map(|idx| {
+                            let (i, j) = if by_model { rows[idx] } else { (idx, 0) };
+                            let (label, task) = if by_model
+                                && let Some((name, model)) = tasks[i].models.iter().nth(j)
+                            {
+                                (format!("#{} {name}", i + 1), model)
+                            } else {
+                                (
+                                    format!("{} #{}", lang.get(Key::Task), i + 1),
+                                    &tasks[i].total,
+                                )
+                            };
                             let cost = match task.cost() {
                                 Some(n) => format!("{} ${n:.6}", lang.get(Key::EstimatedCost)),
                                 None => lang.get(Key::UnknownCost).to_owned(),
                             };
                             bar()
-                                .w_full()
-                                .h(px(30.))
+                                .h(px(34.))
+                                .flex_shrink_0()
                                 .text_size(px(13.))
-                                .child(format!("{} #{}", lang.get(Key::Task), i + 1))
-                                .child(
-                                    t.muted(format!("↑ {}  ↓ {} tokens", task.input, task.output)),
-                                )
-                                .child(div().flex_1())
+                                .child(div().flex_1().min_w_0().truncate().child(label))
+                                .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
+                                .when(task.retries > 0, |r| {
+                                    r.child(t.muted(format!(
+                                        "↻ {} · {} ms",
+                                        task.retries, task.waited_ms
+                                    )))
+                                })
                                 .child(cost)
                         })
                         .collect()
                 })
-                .h(px(height))
                 .w_full()
+                .h(px(height))
                 .flex_shrink_0(),
             )
         });

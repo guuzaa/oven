@@ -6,9 +6,10 @@ export function releasesFrom(html: string) {
     .split(/(?=<h2\b)/)
     .filter((block) => block.startsWith("<h2"));
   const versions = blocks.map((block) => {
-    const heading = /^<h2\b[^>]*>\[([^\]]+)\]\s*-\s*([^<]+)<\/h2>/.exec(block);
+    const heading = /^<h2\b[^>]*>(?:\[([^\]]+)\]\s*-\s*([^<]+)|Unreleased)<\/h2>/.exec(block);
     if (!heading) throw new Error("Unexpected changelog heading: " + block.split("</h2>")[0]);
-    const [, version, date] = heading;
+    const [, version, date = "Unreleased"] = heading;
+    const id = version ? "v" + version : "unreleased";
     const sections = block
       .slice(heading[0].length)
       .trim()
@@ -21,7 +22,13 @@ export function releasesFrom(html: string) {
           count: part.match(/<li\b/g)?.length ?? 0,
         };
       });
-    return { id: "v" + version, date, pending: date.toLowerCase() === "unreleased", sections };
+    return {
+      id,
+      label: version ? id : "Upcoming",
+      date,
+      pending: date.toLowerCase() === "unreleased",
+      sections,
+    };
   });
   const latest = versions.find((v) => !v.pending);
   if (!versions.length) throw new Error("No versions in CHANGELOG.md");

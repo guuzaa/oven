@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Desktop
+- Hand off a saved chat to a new editable draft and choose another model before sending.
+- Import instructions and reference material with source attribution. Compare code references in extracted notes against the recorded Git revision.
+- Group estimated task costs, token usage, retry counts and wait times by model in Trace.
+- Exercise desktop packages in CI, including a local first conversation, legacy session recovery and Launch Services startup on macOS.
+- Add opt-in distribution signing scripts for macOS and Windows. Default CI artifacts remain previews.
+- Search and edit project memory from the sidebar, inspect sources and mark outdated notes as deprecated. The editor checks for changes on disk before saving.
+- Undo and redo text edits with the original selection. Confirming an IME candidate creates one edit. Cancelling it preserves redo.
+- Double-click a word or triple-click a line to select it. On macOS, use Command with Backspace or Forward Delete to delete to a line boundary.
+- Focus and scroll to invalid provider fields. Retry setup without losing the first message draft.
+- Keep the previous model and saved configuration when the edited provider rejects model discovery with HTTP 401 or 403. This also applies to shared `/setup` commands.
+- Review failed edits alongside successful changes in order. Copy a file’s diff without error messages.
+- Read brief notices in the header and copy full errors while keeping approvals and answers accessible in small windows.
+- Clear an active search with Esc after focus moves away. Repeated presses send a single cancellation per turn.
+- Follow live activity above the draft and expand the task checklist. Returning to a waiting chat restores the request and any unsent answer.
+- Keep a rejected answer for retry, ignore held Enter and Esc keys, and discard incomplete streaming fragments after a subscription gap.
+- Navigate multiline drafts by line or word, extend selections with Shift and delete whole words with Option on macOS or Ctrl on Windows.
 - Inspect shell and tool paths in Settings. Failed submissions restore the draft when the input is still empty.
 - Read long questions above the composer and page through the options independently without moving the conversation.
 - Open **Changes → Git diff** to review and copy tracked changes under the project relative to HEAD.

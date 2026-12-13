@@ -1,6 +1,7 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
 mod activity;
 mod chat;
+mod handoff;
 mod images;
 mod keyboard;
 mod mentions;
@@ -22,6 +23,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
 pub(crate) use window_check::WindowCheck;
 
+const NOTICE_DURATION: Duration = Duration::from_secs(4);
+
 impl Global for Locale {}
 pub struct Desktop {
     workers: Arc<Workers>,
@@ -42,7 +45,7 @@ pub struct Desktop {
     lang: Locale,
     theme: crate::ui::Theme,
     sidebar_open: bool,
-    failed_open: Option<(PathBuf, Option<String>)>,
+    failed_open: Option<(PathBuf, Option<String>, Option<String>)>,
     refocus: bool,
     preview: Option<oven_llm::ImageRef>,
 }
@@ -157,13 +160,18 @@ impl Desktop {
     }
 
     fn activate(&mut self, i: ChatId, cx: &mut Context<Self>) {
-        let Some(chat) = self.chats.get(&i) else {
+        let Some(chat) = self.chats.get_mut(&i) else {
             return;
         };
+        if chat.pending().is_some() {
+            chat.switch_panel(Panel::Chat);
+        }
         let root = chat.root.clone();
         self.navigation.cancel();
         if let Some(previous) = self.active {
-            self.chats.get_mut(&previous).unwrap().mode_cursor = None
+            let previous = self.chats.get_mut(&previous).unwrap();
+            previous.leave_settings(cx);
+            previous.mode_cursor = None
         }
         self.preferences.open = false;
         self.navigation.touch(i);
@@ -232,6 +240,15 @@ impl Desktop {
         .detach()
     }
     fn open(&mut self, root: PathBuf, id: Option<String>, cx: &mut Context<Self>) {
+        self.open_with_draft(root, id, None, cx)
+    }
+    fn open_with_draft(
+        &mut self,
+        root: PathBuf,
+        id: Option<String>,
+        draft: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(id) = &id
             && let Some(i) = self
                 .chats
@@ -274,7 +291,7 @@ impl Desktop {
                             Some(error) => error.0.into(),
                             None => e.to_string().into(),
                         });
-                        s.failed_open = Some((root, id));
+                        s.failed_open = Some((root, id, draft));
                         return None;
                     }
                 };
@@ -289,12 +306,20 @@ impl Desktop {
                         .map(|item| item.modified),
                 };
                 let frame = conn.frames.borrow().clone();
-                s.chats
-                    .insert(i, Chat::new(root, modified, frame, conn.send, done, cx));
+                s.chats.insert(
+                    i,
+                    Chat::new(root, modified, frame, conn.send, conn.memory, done, cx),
+                );
                 cx.observe(&s.chats[&i].composer.draft, move |s, _, cx| {
                     s.refresh_mentions(i, cx)
                 })
                 .detach();
+                if let Some(text) = draft {
+                    s.chats[&i]
+                        .composer
+                        .draft
+                        .update(cx, |f, cx| f.set(text, cx));
+                }
                 s.activate(i, cx);
                 Some((i, conn.frames))
             }) else {
@@ -327,7 +352,7 @@ impl Desktop {
                         s.trim_chats(cx);
                         if notify {
                             cx.spawn(async move |view, cx| {
-                                cx.background_executor().timer(Duration::from_secs(4)).await;
+                                cx.background_executor().timer(NOTICE_DURATION).await;
                                 let _ = view.update(cx, |_, cx| cx.notify());
                             })
                             .detach()

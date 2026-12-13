@@ -11,6 +11,7 @@ pub(super) enum Item {
     Row(usize),
     Summary {
         first: usize,
+        duration_ms: Option<u64>,
         thoughts: usize,
         tools: usize,
         messages: usize,
@@ -38,43 +39,64 @@ impl Activity {
         let mut start = 0;
         for turn in rows.chunk_by(|_, next| next.kind != RowKind::User) {
             let first = usize::from(turn[0].kind == RowKind::User);
-            let has_answer = matches!(
-                turn.last().unwrap().kind,
-                RowKind::Assistant | RowKind::Stopped
-            );
-            let end = turn.len() - usize::from(has_answer);
+            // A final answer can span several text blocks and precede tool or thinking rows.
+            let answer = turn
+                .iter()
+                .rposition(|r| matches!(r.kind, RowKind::Assistant | RowKind::Stopped));
+            let visible = |i: usize| {
+                answer.is_some_and(|last| {
+                    i == last
+                        || (turn[i].kind == RowKind::Assistant
+                            && turn[i].message_index.is_some()
+                            && turn[i].message_index == turn[last].message_index)
+                })
+            };
             if first == 1 {
                 self.items.push(Item::Row(start));
             }
-            if first < end {
+            let mut open = false;
+            let mut folded = (first..turn.len()).filter(|&i| !visible(i)).peekable();
+            if let Some(&index) = folded.peek() {
                 let mut thoughts = 0;
                 let mut tools = 0;
                 let mut failed = 0;
-                for row in &turn[first..end] {
+                let mut messages = 0;
+                for i in folded {
+                    let row = &turn[i];
                     match row.kind {
                         RowKind::Thinking(_) => thoughts += 1,
                         RowKind::Tool(_) => tools += 1,
-                        _ => {}
+                        _ => messages += 1,
                     }
                     failed += usize::from(row.failed);
                 }
-                let open = self.open.contains(&(start + first));
+                let duration_ms = if first == 1 {
+                    turn[0].timestamp_ms.and_then(|begin| {
+                        turn[1..]
+                            .iter()
+                            .filter_map(|r| r.timestamp_ms)
+                            .max()?
+                            .checked_sub(begin)
+                    })
+                } else {
+                    None
+                };
+                open = self.open.contains(&(start + index));
                 self.items.push(Item::Summary {
-                    first: start + first,
+                    first: start + index,
+                    duration_ms,
                     thoughts,
                     tools,
-                    messages: end - first - thoughts - tools,
+                    messages,
                     failed,
                     open,
                 });
-                if open {
-                    self.items
-                        .extend((start + first..start + end).map(Item::Row));
-                }
             }
-            if has_answer {
-                self.items.push(Item::Row(start + end));
-            }
+            self.items.extend(
+                (first..turn.len())
+                    .filter(|&i| open || visible(i))
+                    .map(|i| Item::Row(start + i)),
+            );
             start += turn.len();
         }
     }
@@ -131,12 +153,28 @@ impl Activity {
         }
     }
 
+    pub fn title(duration_ms: Option<u64>, lang: Locale) -> String {
+        let Some(ms) = duration_ms else {
+            return lang.get(Key::Activity).into();
+        };
+        let seconds = ms / 1000;
+        let time = match seconds {
+            0..60 if ms / 100 % 10 != 0 => format!("{seconds}.{}s", ms / 100 % 10),
+            0..60 => format!("{seconds}s"),
+            _ => format!("{}m {}s", seconds / 60, seconds % 60),
+        };
+        format!("{} {time}", lang.get(Key::WorkedFor))
+    }
+
     pub fn status(f: &Frame, lang: Locale) -> String {
         if matches!(f.levels.phase, oven_app::AppPhase::Cancelling { .. }) {
             return lang.get(Key::Stopping).into();
         }
         if f.pending.is_some() {
             return lang.get(Key::Waiting).into();
+        }
+        if f.recovering {
+            return lang.get(Key::Recovering).into();
         }
         let stage = match f.live.iter().rev().find(|r| r.running).map(|r| &r.kind) {
             Some(RowKind::Tool(summary)) => return Self::tool_label(summary, lang),
@@ -188,6 +226,63 @@ fn shared_prefix(a: &[Arc<Row>], b: &[Arc<Row>]) -> usize {
 mod tests {
     use super::*;
     #[test]
+    fn keeps_all_final_text_blocks_visible_with_trailing_activity() {
+        use RowKind::*;
+        let mut rows = [
+            User,
+            Assistant,
+            Tool("read".into()),
+            Assistant,
+            Assistant,
+            Thinking(None),
+        ]
+        .map(|kind| Arc::new(Row::new(kind, "text")));
+        for (i, row) in rows.iter_mut().enumerate() {
+            let row = Arc::make_mut(row);
+            row.message_index = Some(i.min(3));
+            row.timestamp_ms = Some(1000 + if i >= 3 { 181_000 } else { 0 });
+        }
+        let mut activity = Activity::default();
+        activity.rebuild(&rows);
+        assert!(matches!(
+            activity.items.as_slice(),
+            [
+                Item::Row(0),
+                Item::Summary {
+                    first: 1,
+                    duration_ms: Some(181_000),
+                    messages: 1,
+                    ..
+                },
+                Item::Row(3),
+                Item::Row(4)
+            ]
+        ));
+        let list = ListState::new(4, gpui::ListAlignment::Top, gpui::px(100.));
+        activity.toggle(1, &rows, &list);
+        assert_eq!(
+            &activity.items[2..],
+            &[
+                Item::Row(1),
+                Item::Row(2),
+                Item::Row(3),
+                Item::Row(4),
+                Item::Row(5)
+            ]
+        );
+    }
+
+    #[test]
+    fn activity_title_uses_turn_time() {
+        assert_eq!(
+            Activity::title(Some(181_000), Locale::En),
+            "Worked for 3m 1s"
+        );
+        assert_eq!(Activity::title(Some(1500), Locale::Zh), "用时 1.5s");
+        assert_eq!(Activity::title(None, Locale::En), "Activity");
+    }
+
+    #[test]
     fn tool_labels_stay_on_one_line() {
         let label = |s: &str| Activity::tool_label(s, Locale::Zh);
         assert_eq!(label("读取 文件"), "读取 文件");
@@ -230,6 +325,7 @@ mod tests {
                 Item::Row(0),
                 Item::Summary {
                     first: 1,
+                    duration_ms: None,
                     thoughts: 2,
                     tools: 1,
                     messages: 3,
@@ -240,6 +336,7 @@ mod tests {
                 Item::Row(8),
                 Item::Summary {
                     first: 9,
+                    duration_ms: None,
                     thoughts: 0,
                     tools: 1,
                     messages: 0,
@@ -298,6 +395,7 @@ mod tests {
                 Item::Row(0),
                 Item::Summary {
                     first: 1,
+                    duration_ms: None,
                     thoughts: 0,
                     tools: 0,
                     messages: 1,
@@ -310,6 +408,7 @@ mod tests {
                 Item::Row(5),
                 Item::Summary {
                     first: 6,
+                    duration_ms: None,
                     thoughts: 0,
                     tools: 1,
                     messages: 1,

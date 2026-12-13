@@ -91,7 +91,9 @@ impl Desktop {
             .flex_1()
             .p_6()
             .gap_3()
-            .child(heading(self.t(Key::Providers)))
+            .when(!c.in_settings(), |b| {
+                b.child(heading(self.t(Key::Providers)))
+            })
             .child(t.muted(self.t(Key::SetupHint)))
             .child(list)
             .child(
@@ -113,7 +115,12 @@ impl Desktop {
                 .gap_1()
                 .flex_shrink_0()
                 .child(t.muted(self.t(label)))
-                .child(t.field(input, w, cx))
+                .child(
+                    t.field(input, w, cx)
+                        .when(setup.invalid.as_ref() == Some(input), |f| {
+                            f.border_color(rgb(t.bad))
+                        }),
+                )
         };
         let mut form = column()
             .w_full()
@@ -197,6 +204,7 @@ impl Desktop {
             .child(
                 div()
                     .id("setup-scroll")
+                    .track_scroll(&setup.scroll)
                     .size_full()
                     .overflow_y_scroll()
                     .child(column().items_center().px_6().py_4().child(form)),
@@ -215,7 +223,12 @@ impl Desktop {
                         b.child(t.muted(self.t(Key::WaitForTurn)))
                     })
                     .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
-                        b.child(self.action("save", self.t(Key::SaveModel), true, cx, Chat::send))
+                        let label = if c.error().is_some() {
+                            Key::Retry
+                        } else {
+                            Key::SaveModel
+                        };
+                        b.child(self.action("save", self.t(label), true, cx, Chat::send))
                     }),
             )
     }
@@ -300,7 +313,7 @@ impl Desktop {
             .p_6()
             .child(
                 bar()
-                    .child(heading(self.t(Key::Models)))
+                    .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
                     .child(div().flex_1())
                     .child(
                         self.panel_button("setup", self.t(Key::Configure), Panel::Providers, cx)

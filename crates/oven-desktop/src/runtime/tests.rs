@@ -78,6 +78,7 @@ fn serve(listener: TcpListener) {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
         let get = line.starts_with("GET ");
+        let reject = line.starts_with("GET /reject/");
         let mut len = 0;
         loop {
             line.clear();
@@ -90,6 +91,14 @@ fn serve(listener: TcpListener) {
         }
         let mut body = vec![0; len];
         reader.read_exact(&mut body).unwrap();
+        if reject {
+            write!(
+                stream,
+                "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\nrejected"
+            )
+            .unwrap();
+            continue;
+        }
         if get {
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"data\":[{{\"id\":\"local\"}}]}}").unwrap();
             continue;
@@ -120,7 +129,7 @@ fn serve(listener: TcpListener) {
         }
         write!(stream, "data: {}\n\n", chunk(delta, None)).unwrap();
         std::thread::sleep(Duration::from_millis(150));
-        if posts == 3 {
+        if posts == 3 || posts == 5 {
             continue;
         }
         let reason = if posts == 1 { "tool_calls" } else { "stop" };
@@ -173,13 +182,21 @@ async fn run() {
     assert_eq!(conn.frames.borrow().error, None);
     assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
     assert_eq!(conn.frames.borrow().levels.context_window, Some(64000));
+    let config = std::env::current_dir().unwrap().join(".oven/config.toml");
+    let original = std::fs::read(&config).unwrap();
+    conn.send.send(slash("setup",format!("name=fixture api_key=invalid base_url=http://{url}/reject protocol=completions model=wrong"))).unwrap();
+    conn.frames
+        .wait_for(|f| f.commands_processed >= 3 && f.error.is_some())
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
+    assert_eq!(std::fs::read(config).unwrap(), original);
+
     conn.send
         .send(slash("model", "fixture/local".into()))
         .unwrap();
     conn.frames
-        .wait_for(|f| {
-            f.error.is_some() || (f.commands_processed >= 3 && f.levels.model == "fixture/local")
-        })
+        .wait_for(|f| f.commands_processed >= 4 && f.levels.model == "fixture/local")
         .await
         .unwrap();
     assert_eq!(conn.frames.borrow().error, None);
@@ -339,7 +356,7 @@ async fn run() {
     );
     let recorded = runs.iter().find(|r| r.stats.input > 0).unwrap();
     assert_eq!(recorded.tasks.len(), 1);
-    let task = &recorded.tasks[0];
+    let task = &recorded.tasks[0].total;
     assert_eq!(
         (task.input, task.output),
         (recorded.stats.input, recorded.stats.output)
@@ -366,7 +383,7 @@ async fn run() {
     assert_eq!(preferences::load(), crate::i18n::Locale::En);
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root, Some(id), rx, tx));
+    let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
     assert_eq!(
         conn.frames.borrow().history.rows.last().unwrap().body,
@@ -432,6 +449,38 @@ async fn run() {
             .count(),
         1
     );
+    // Quit during a provider call. The final prompt and cancelled trace
+    // must be durable before another worker acquires this session.
+    conn.send
+        .send(Command::Submit {
+            input: Input::Chat("关闭窗口".into()),
+        })
+        .unwrap();
+    conn.frames
+        .wait_for(|f| {
+            f.live
+                .iter()
+                .any(|row| row.running && row.kind == RowKind::Assistant)
+        })
+        .await
+        .unwrap();
+    quit.send(true).unwrap();
+    task.await.unwrap();
+    assert!(conn.frames.has_changed().is_err());
+    let runs = crate::model::timeline::load(&root, &id).await.unwrap();
+    assert!(
+        runs.iter()
+            .any(|r| r.damaged == 0 && r.stats.cancelled >= 2)
+    );
+    let (tx, ready) = tokio::sync::oneshot::channel();
+    let (quit, rx) = watch::channel(false);
+    let task = tokio::spawn(connect(root, Some(id), rx, tx));
+    let reopened = ready.await.unwrap().unwrap();
+    let rows = reopened.frames.borrow().history.rows.clone();
+    assert_eq!(rows.last().unwrap().body, "关闭窗口");
+    assert_eq!(rows.last().unwrap().kind, RowKind::User);
+    assert!(rows.iter().any(|r| r.body == "继续对话"));
+    assert!(reopened.frames.borrow().pending.is_none());
     quit.send(true).unwrap();
     task.await.unwrap();
 }
@@ -470,9 +519,120 @@ fn large_edits_keep_order_and_counts_across_chunk_boundaries() {
         .map(|i| format!("+ 中文行 {i}"))
         .collect::<Vec<_>>()
         .join("\n");
-    file.append(&diff);
-    file.append("- 删除\n+ 替换");
+    file.append(&diff, false);
+    file.append("- 删除\n+ 替换", false);
     assert_eq!((file.edits, file.added, file.removed), (2, 5001, 1));
-    assert!(file.chunks.iter().all(|chunk| chunk.lines().count() <= 48));
-    assert_eq!(file.chunks.join("\n"), format!("{diff}\n- 删除\n+ 替换"));
+    assert!(
+        file.chunks
+            .iter()
+            .all(|chunk| chunk.body.lines().count() <= 48)
+    );
+    assert_eq!(file.diff(), format!("{diff}\n- 删除\n+ 替换"));
+}
+
+#[test]
+fn lag_recovery() {
+    isolated("runtime::tests::lag_recovery", async {
+        let app = AppBuilder::new(std::env::current_dir().unwrap())
+            .with_trace_mode(trace::TraceMode::Quiet)
+            .open_interactive()
+            .await
+            .unwrap();
+        let mut events = app.subscribe_bounded();
+        let mut state = app.state();
+        let mut projection = Projection::new(state.clone(), None, None);
+        let turn_id = TurnId::next();
+        let agent_id = state.levels.agent_id;
+        let delta = |text: &str| {
+            AppEventKind::Agent(AgentEventEnvelope {
+                agent_id,
+                turn_id,
+                elapsed_ms: 0,
+                at: 0,
+                event: AgentEvent::Stream(StreamEvent::TextDelta { text: text.into() }),
+            })
+        };
+        state.levels.phase = AppPhase::Running { turn_id };
+        projection.reconcile(&state, None);
+        projection.event(&delta("prefix"));
+        assert_eq!(projection.snapshot().live.len(), 1);
+        for _ in 0..1024 {
+            app.stop_subagents();
+        }
+        drain_events(&mut events, &mut projection);
+        assert!(projection.snapshot().recovering);
+        assert!(projection.snapshot().notice.is_none());
+        app.stop_subagents();
+        drain_events(&mut events, &mut projection);
+        assert!(projection.snapshot().notice.is_some());
+        let request_id = UserRequestId::next();
+        let prompt = Prompt::from_event(AgentEvent::Turn(TurnEvent::LoopLimitReached {
+            request_id,
+            max_iters: 10,
+        }));
+        state.levels.phase = AppPhase::Awaiting { turn_id };
+        projection.reconcile(&state, prompt);
+        assert_eq!(projection.snapshot().pending.unwrap().id, request_id);
+        projection.event(&delta("suffix"));
+        assert!(projection.snapshot().live.is_empty());
+        state.levels.phase = AppPhase::Idle;
+        state
+            .history
+            .push(Arc::new(oven_llm::Message::assistant_text(
+                "prefix + missing + suffix",
+            )));
+        projection.reconcile(&state, None);
+        let frame = projection.snapshot();
+        assert!(!frame.recovering && frame.pending.is_none() && frame.live.is_empty());
+        assert_eq!(frame.history.rows.len(), 1);
+        assert_eq!(frame.history.rows[0].body, "prefix + missing + suffix");
+        app.shutdown().await;
+    });
+}
+
+#[test]
+fn live_checklist_follows_only_the_driver_until_idle() {
+    isolated(
+        "runtime::tests::live_checklist_follows_only_the_driver_until_idle",
+        async {
+            let app = AppBuilder::new(std::env::current_dir().unwrap())
+                .with_trace_mode(trace::TraceMode::Quiet)
+                .open_interactive()
+                .await
+                .unwrap();
+            let mut state = app.state();
+            let mut projection = Projection::new(state.clone(), None, None);
+            let turn_id = TurnId::next();
+            state.levels.phase = AppPhase::Running { turn_id };
+            let changed = |agent_id, content: &str| {
+                AppEventKind::Agent(AgentEventEnvelope {
+                    agent_id,
+                    turn_id,
+                    elapsed_ms: 0,
+                    at: 0,
+                    event: AgentEvent::TodosChanged {
+                        todos: TodoList {
+                            items: vec![TodoItem {
+                                id: "1".into(),
+                                content: content.into(),
+                                status: TodoStatus::InProgress,
+                            }],
+                        },
+                    },
+                })
+            };
+            projection.event(&changed(state.levels.agent_id, "driver"));
+            projection.reconcile(&state, None);
+            projection.event(&changed(AgentId::next(), "child"));
+            projection.reconcile(&state, None);
+            assert_eq!(
+                projection.snapshot().levels.todos.items[0].content,
+                "driver"
+            );
+            state.levels.phase = AppPhase::Idle;
+            projection.reconcile(&state, None);
+            assert!(projection.snapshot().levels.todos.is_empty());
+            app.shutdown().await;
+        },
+    );
 }

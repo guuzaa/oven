@@ -154,9 +154,21 @@ impl Desktop {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(t.line))
+                .when_some(self.active, |footer, id| {
+                    let selected = !self.preferences.open && self.chats[&id].panel == Panel::Memory;
+                    footer.child(
+                        t.nav("project-memory", Icon::Book, self.t(Key::Memory))
+                            .when(selected, |b| b.bg(rgb(t.selected)))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                if s.active == Some(id) {
+                                    s.open_notes(cx);
+                                }
+                            })),
+                    )
+                })
                 .child(
                     t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
-                        .when(self.preferences.open, |b| b.bg(rgb(t.selected)))
+                        .when(self.in_settings(), |b| b.bg(rgb(t.selected)))
                         .child(t.muted(if cfg!(target_os = "macos") {
                             "⌘ ,"
                         } else {
@@ -265,8 +277,19 @@ impl Desktop {
         } else {
             Key::PinChat
         };
+        let handoff = match menu.item.target {
+            Target::Live(id)
+                if self
+                    .chats
+                    .get(&id)
+                    .is_some_and(|c| c.idle() && c.frame.levels.session.id.is_some()) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
         let content = column()
-            .w(px(184.))
+            .w(px(210.))
             .p_1()
             .rounded_lg()
             .bg(rgb(t.page))
@@ -282,6 +305,12 @@ impl Desktop {
                 t.nav("pin-session", Icon::Pin, self.t(label))
                     .on_click(cx.listener(move |s, _, _, cx| s.toggle_pin(&pin, cx))),
             )
+            .when_some(handoff, |b, id| {
+                b.child(
+                    t.nav("handoff", Icon::Forward, self.t(Key::Handoff))
+                        .on_click(cx.listener(move |s, _, _, cx| s.handoff(id, cx))),
+                )
+            })
             .child(
                 t.nav("delete-session", Icon::Trash, self.t(Key::DeleteChat))
                     .text_color(rgb(t.bad))
@@ -313,7 +342,7 @@ impl Desktop {
             Target::Live(i) => {
                 let chat = &self.chats[i];
                 (
-                    self.active == Some(*i) && !self.preferences.open,
+                    self.active == Some(*i) && !self.in_settings(),
                     if chat.pending().is_some() {
                         Some(Key::Waiting)
                     } else if chat.frame.levels.phase.is_active() {

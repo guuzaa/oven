@@ -24,10 +24,48 @@ impl Preferences {
     }
 }
 impl Desktop {
+    pub(super) fn in_settings(&self) -> bool {
+        self.preferences.open || self.active.is_some_and(|i| self.chats[&i].in_settings())
+    }
+
+    pub(super) fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        let Some(i) = self.active else { return };
+        self.chats
+            .get_mut(&i)
+            .unwrap()
+            .open_panel(panel, self.preferences.open);
+        self.preferences.open = false;
+        self.groups.take();
+        self.refocus = true;
+        cx.notify();
+    }
+
+    pub(super) fn navigate_back(&mut self, cx: &mut Context<Self>) {
+        if self.preferences.open {
+            self.close_settings(cx);
+            return;
+        }
+        if let Some(i) = self.active {
+            self.preferences.open = self.chats.get_mut(&i).unwrap().back(cx);
+            self.refocus = true;
+            cx.notify();
+        }
+    }
+
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
+        self.session_menu = None;
         self.navigation.cancel();
         self.clear_search(cx);
         if self.preferences.open {
+            return;
+        }
+        if let Some(i) = self.active
+            && self.chats[&i].in_settings()
+        {
+            self.chats.get_mut(&i).unwrap().leave_settings(cx);
+            self.preferences.open = true;
+            self.refocus = true;
+            cx.notify();
             return;
         }
         self.preferences.open = true;
@@ -56,6 +94,9 @@ impl Desktop {
         .detach();
     }
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if let Some(i) = self.active {
+            self.chats.get_mut(&i).unwrap().leave_settings(cx);
+        }
         self.preferences.open = false;
         self.refocus = true;
         cx.notify()

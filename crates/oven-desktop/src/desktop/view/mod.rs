@@ -1,7 +1,9 @@
 mod conversation;
 mod markdown;
+pub(in crate::desktop) mod memory;
 pub(in crate::desktop) mod patch;
 mod preferences;
+mod progress;
 mod settings;
 mod sidebar;
 pub(in crate::desktop) mod trace;
@@ -64,9 +66,15 @@ impl Desktop {
         panel: Panel,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        self.action(id, title, false, cx, move |c, _| {
-            c.switch_panel(panel);
-        })
+        let i = self.active.unwrap();
+        self.theme
+            .button(id, title, false)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active != Some(i) {
+                    return;
+                }
+                s.open_panel(panel, cx);
+            }))
     }
 
     fn header(&self, c: &Chat, cx: &Context<Self>) -> Div {
@@ -89,7 +97,20 @@ impl Desktop {
                     })),
             );
         }
-        if c.panel == Panel::Chat {
+        let panel = c.background_panel();
+        if panel == Panel::Chat {
+            // Reuse the subtitle slot so a notice cannot move a pending approval.
+            let subtitle = match c.notice() {
+                Some(text) => t
+                    .muted(text.to_owned())
+                    .text_color(rgb(t.accent))
+                    .truncate(),
+                None => t
+                    .muted(c.root.display().to_string())
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_start(),
+            };
             head.child(
                 column()
                     .flex_1()
@@ -101,13 +122,7 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(c.title(self.lang)),
                     )
-                    .child(
-                        t.muted(c.root.display().to_string())
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_start()
-                            .line_height(px(17.)),
-                    ),
+                    .child(subtitle.line_height(px(17.))),
             )
             .child(
                 self.trace_button("trace", "Trace", cx)
@@ -145,74 +160,90 @@ impl Desktop {
                 )
             })
         } else {
-            head.child(
-                self.action(
-                    "close",
-                    self.t(if c.panel == Panel::Setup {
-                        Key::Providers
-                    } else {
-                        Key::Back
-                    }),
-                    false,
-                    cx,
-                    Chat::back,
+            let label = if panel == Panel::Setup {
+                Key::Providers
+            } else {
+                Key::Back
+            };
+            head.when(!self.in_settings(), |head| {
+                head.child(
+                    t.button("close", self.t(label), false)
+                        .flex_row_reverse()
+                        .gap_2()
+                        .child(Icon::Back.draw(16.))
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
                 )
-                .flex_row_reverse()
-                .gap_2()
-                .child(Icon::Back.draw(16.)),
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .when_some(c.notice(), |slot, text| {
+                        slot.child(
+                            t.muted(text.to_owned())
+                                .text_color(rgb(t.accent))
+                                .truncate(),
+                        )
+                    }),
             )
-            .child(div().flex_1())
-            .child(t.muted("Esc"))
+            .when(!self.in_settings(), |head| head.child(t.muted("Esc")))
         }
+    }
+
+    fn copy_error(&self, id: &'static str, message: String) -> Stateful<Div> {
+        self.theme
+            .control(id)
+            .w(px(30.))
+            .aria_label(self.t(Key::CopyError))
+            .child(Icon::Copy.draw(15.))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
+            })
     }
 
     fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
-        if let Some(error) = c.error() {
-            let mut alert = bar()
-                .mx_5()
-                .px_3()
-                .py_1()
-                .rounded_lg()
-                .bg(rgb(t.removed))
-                .text_color(rgb(t.bad))
-                .child(
-                    div()
-                        .id("issue")
-                        .flex_1()
-                        .overflow_y_scroll()
-                        .max_h(px(64.))
-                        .child(error.render(self.lang)),
+        let message = c.error()?.render(self.lang);
+        let mut alert = bar()
+            .mx_5()
+            .px_3()
+            .py_1()
+            .rounded_lg()
+            .bg(rgb(t.removed))
+            .text_color(rgb(t.bad))
+            .child(
+                div()
+                    .id("issue")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .max_h(px(if c.pending().is_some() { 34. } else { 64. }))
+                    .child(message.clone()),
+            )
+            .child(self.copy_error("copy-issue", message));
+        if !c.composer.last.is_empty()
+            && c.panel == Panel::Chat
+            && c.idle()
+            && c.composer.draft.read(cx).text.is_empty()
+            && c.composer.images.is_empty()
+        {
+            alert =
+                alert.child(
+                    self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
+                        if c.composer.draft.read(cx).text.is_empty() && c.idle() {
+                            c.composer
+                                .draft
+                                .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
+                        }
+                    }),
                 );
-            if !c.composer.last.is_empty()
-                && c.panel == Panel::Chat
-                && c.composer.draft.read(cx).text.is_empty()
-            {
-                alert = alert.child(self.action(
-                    "restore",
-                    self.t(Key::Restore),
-                    false,
-                    cx,
-                    |c, cx| {
-                        c.composer
-                            .draft
-                            .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
-                    },
-                ));
-            }
-            return Some(alert.child(self.action(
-                "clear",
-                self.t(Key::Dismiss),
-                false,
-                cx,
-                |c, _| c.dismiss_error(),
-            )));
         }
-        c.frame
-            .notice
-            .as_ref()
-            .filter(|(_, time)| time.elapsed() < Duration::from_secs(4))
-            .map(|(text, _)| t.muted(text.clone()).truncate().px_6().py_1())
+        Some(alert.child(
+            self.action("clear", self.t(Key::Dismiss), false, cx, |c, _| {
+                c.dismiss_error()
+            }),
+        ))
     }
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -229,7 +260,15 @@ impl Desktop {
         };
         let c = &self.chats[&i];
         let input = match c.panel {
-            Panel::Setup => c.setup.fields().first().copied(),
+            Panel::Setup => {
+                if let Some(field) = &c.setup.invalid {
+                    c.setup.reveal(field, w);
+                    Some(field)
+                } else {
+                    c.setup.fields().first().copied()
+                }
+            }
+            Panel::Memory => Some(c.notes.focus()),
             Panel::Models => Some(&c.model),
             Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
@@ -269,12 +308,13 @@ impl Render for Desktop {
                             .flex_1()
                             .child(error.render(self.lang)),
                     )
+                    .child(self.copy_error("copy-open-error", error.render(self.lang)))
                     .when(self.failed_open.is_some(), |b| {
                         b.child(
                             t.button("retry", self.t(Key::Retry), false)
                                 .on_click(cx.listener(|s, _, _, cx| {
-                                    if let Some((root, id)) = s.failed_open.take() {
-                                        s.open(root, id, cx)
+                                    if let Some((root, id, draft)) = s.failed_open.take() {
+                                        s.open_with_draft(root, id, draft, cx)
                                     }
                                 })),
                         )
@@ -292,17 +332,17 @@ impl Render for Desktop {
                     ),
             );
         }
-        if self.preferences.open {
-            main = main.child(self.preferences_view(w, cx))
-        } else if let Some(i) = self.active {
-            let chat = &self.chats[&i];
-            main = main
-                .child(self.header(chat, cx))
-                .children(self.alert(chat, cx));
-            let content = match chat.panel {
+        let active = self.active.map(|i| &self.chats[&i]);
+        if let Some(chat) = active {
+            main = main.child(self.header(chat, cx));
+            if !chat.in_settings() {
+                main = main.children(self.alert(chat, cx));
+            }
+            let content = match chat.background_panel() {
                 Panel::Providers => self.providers(chat, cx),
                 Panel::Setup => self.setup(w, chat, cx),
                 Panel::Models => self.models(w, chat, cx),
+                Panel::Memory => self.notes_panel(w, chat, cx),
                 Panel::Trace => self.trace_panel(chat, cx),
                 Panel::Patch => self.patch_panel(chat, cx),
                 Panel::Files => column()
@@ -346,6 +386,9 @@ impl Render for Desktop {
             })
             .child(main)
             .children(self.session_popup(cx))
+            .when(self.in_settings(), |root| {
+                root.child(self.settings_overlay(w, cx))
+            })
             .when_some(self.preview.clone(), |root, image| {
                 root.child(
                     div()

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./scripts/worker/public/icon.svg" alt="Oven" width="112" height="112" />
+<img src="./scripts/worker/website/public/icon.svg" alt="Oven" width="112" height="112" />
 
 # Oven
 
@@ -25,6 +25,9 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 > **Status: not production-ready.**
 
 ## Install
+
+For the native macOS or Windows app, see [Install the desktop preview](docs/desktop.md#install-the-desktop-preview).
+The commands below install the CLI.
 
 macOS / Linux:
 

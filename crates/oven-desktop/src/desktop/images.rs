@@ -69,6 +69,7 @@ impl Desktop {
         let chat = &self.chats[&id];
         if chat.panel != Panel::Chat
             || chat.pending().is_some()
+            || chat.composer.draft.read(cx).composing()
             || !chat.composer.draft.read(cx).focus.is_focused(w)
         {
             return;

@@ -1,5 +1,5 @@
 use super::*;
-fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) {
+fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) -> usize {
     let current = fields.iter().position(|f| f.read(cx).focus.is_focused(w));
     let next = if reverse {
         (current.unwrap_or(0) + fields.len() - 1) % fields.len()
@@ -7,11 +7,35 @@ fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mu
         current.map_or(0, |i| (i + 1) % fields.len())
     };
     fields[next].read(cx).focus.clone().focus(w, cx);
+    next
 }
 
 impl Desktop {
     pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
+        if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
+            return;
+        }
+        if let Some(c) = self.active.and_then(|i| self.chats.get(&i))
+            && [
+                &c.composer.draft,
+                &c.prompt.answer,
+                &c.notes.search,
+                &c.notes.description,
+                &c.notes.body,
+                &c.setup.provider,
+                &c.setup.key,
+                &c.setup.endpoint,
+                &c.setup.model,
+                &c.setup.window,
+                &c.setup.output,
+                &c.model,
+            ]
+            .iter()
+            .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
+        {
+            return;
+        }
         if self.session_menu.take().is_some() {
             cx.notify();
             if k.key == "escape" {
@@ -24,7 +48,14 @@ impl Desktop {
         } else {
             k.modifiers.control
         };
-        if self.search.read(cx).composing() {
+        if self.search.read(cx).focus.is_focused(w) && self.search.read(cx).composing() {
+            return;
+        }
+        if self.filtering && k.key == "escape" && !self.preferences.open {
+            self.clear_search(cx);
+            self.refocus = true;
+            cx.notify();
+            cx.stop_propagation();
             return;
         }
         if self.search.read(cx).focus.is_focused(w) && !cmd {
@@ -33,11 +64,6 @@ impl Desktop {
                 if let Some(item) = first {
                     self.select_session(item.target.clone(), cx)
                 }
-                cx.stop_propagation()
-            } else if k.key == "escape" {
-                self.clear_search(cx);
-                self.refocus = true;
-                cx.notify();
                 cx.stop_propagation()
             }
             return;
@@ -48,7 +74,7 @@ impl Desktop {
                 return;
             }
             match k.key.as_str() {
-                "escape" => self.close_settings(cx),
+                "escape" => self.navigate_back(cx),
                 "s" if cmd => self.config_task(true, cx),
                 "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
                     self.config_task(true, cx)
@@ -66,6 +92,9 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if self.in_settings() && (cmd || !matches!(k.key.as_str(), "escape" | "tab" | "enter")) {
+            return;
+        }
         if cmd && k.key == "f" {
             self.show_search(w, cx);
             cx.stop_propagation();
@@ -78,21 +107,22 @@ impl Desktop {
         }
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
-        if [
-            &c.composer.draft,
-            &c.prompt.answer,
-            &c.setup.provider,
-            &c.setup.key,
-            &c.setup.endpoint,
-            &c.setup.model,
-            &c.setup.window,
-            &c.setup.output,
-            &c.model,
-        ]
-        .iter()
-        .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
-        {
-            return;
+        if c.panel == Panel::Memory && c.notes.selected.is_some() {
+            if cmd && k.key == "s" {
+                self.save_note(false, cx);
+                cx.stop_propagation();
+                return;
+            }
+            if k.key == "tab" {
+                cycle_focus(
+                    &[&c.notes.description, &c.notes.body],
+                    k.modifiers.shift,
+                    w,
+                    cx,
+                );
+                cx.stop_propagation();
+                return;
+            }
         }
         if cmd {
             match k.key.as_str() {
@@ -126,12 +156,14 @@ impl Desktop {
         }
         match k.key.as_str() {
             "escape" if c.panel != Panel::Chat => {
-                c.back(cx);
-                self.refocus = true
+                self.navigate_back(cx);
             }
+            "escape" if c.todos_open => c.todos_open = false,
             "escape" => c.cancel(),
             "tab" if c.panel == Panel::Setup => {
-                cycle_focus(&c.setup.fields(), k.modifiers.shift, w, cx);
+                let fields = c.setup.fields();
+                let next = cycle_focus(&fields, k.modifiers.shift, w, cx);
+                c.setup.reveal(fields[next], w);
             }
             "enter" if !k.modifiers.shift => {
                 c.send(cx);

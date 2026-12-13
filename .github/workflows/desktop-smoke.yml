@@ -11,6 +11,7 @@ on:
         "Cargo.lock",
         "rust-toolchain.toml",
         ".github/actions/desktop-setup/**",
+        ".github/actions/desktop-package/**",
         ".github/workflows/desktop-smoke.yml",
       ]
   pull_request:
@@ -21,6 +22,7 @@ on:
         "Cargo.lock",
         "rust-toolchain.toml",
         ".github/actions/desktop-setup/**",
+        ".github/actions/desktop-package/**",
         ".github/workflows/desktop-smoke.yml",
       ]
 
@@ -52,3 +54,4 @@ jobs:
         run: cargo build --release --locked -p oven-desktop
       - name: Check native window, project startup and shutdown
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/oven-desktop/package/package_check.py target/desktop/release --binary-only
+      - uses: ./.github/actions/desktop-package

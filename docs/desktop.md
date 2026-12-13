@@ -6,6 +6,36 @@ session format and tools with the CLI. Both clients use Rust 1.100.1 and the roo
 `Cargo.lock`. Use `cargo test --workspace --locked` for all eight crates.
 The default members keep GPUI out of CLI builds on other targets.
 
+## Install the desktop preview
+
+Choose a [release](https://github.com/guuzaa/oven/releases) that includes
+the desktop asset for your platform. The CLI archives and terminal install
+scripts are separate.
+
+| Platform | Asset | Installation |
+| --- | --- | --- |
+| macOS on Apple Silicon | `Oven-macOS.zip` | Extract the ZIP, move Oven.app to Applications and open it from Finder. |
+| Windows x64 | `Oven-Windows-x64.exe` | Run the per-user installer and launch Oven from the Start menu. |
+
+Preview builds may have an ad hoc macOS signature or an unsigned Windows
+installer. The OS may block them. Use a trusted signed distribution or build
+from source. Intel Macs, Windows ARM64 and Linux desktop builds are outside
+the current preview targets.
+
+**Upgrade.** Close Oven before replacing the app or running the new installer.
+Back up the user folder `~/.oven` and project-local `.oven` directories first.
+After upgrading, open the same project and check an existing conversation
+and its attachments. Updates are manual.
+
+**Uninstall.** Quit Oven, then remove Oven.app on macOS or use Installed
+apps on Windows. Keep the user and project data for the CLI or a later
+installation. Those directories can contain API keys and private history.
+
+**Known limits.** One writer can open a saved conversation at a time.
+Unsent drafts and partial responses survive only in the running window.
+Windows, clean-machine installation, native IME behavior and real-provider
+onboarding still need release acceptance.
+
 ## Run locally
 
 ```sh
@@ -18,7 +48,16 @@ integrations.
 If prompted, choose a provider and enter an API key. Review the model ID
 and base URL before choosing **Save and use**. This activates the model
 and updates the user configuration shared with the CLI. Use the model
-button below the draft to switch later.
+button below the draft to switch later. If setup fails, correct the fields
+and choose **Retry**. Oven scrolls to the first invalid field. Tab and
+Shift+Tab keep the focused field in view. The form keeps your entries while
+it stays open and clears the API key on success or when you leave the form.
+The message draft stays in the chat.
+
+If the model list request returns HTTP 401 or 403, Oven keeps the previous
+configuration. Check the key and its permission to list models. Providers
+that time out or lack a model list can still use a manually entered model.
+Send a message to confirm the model can respond.
 
 Open **Settings → Environment** to see the shell, Git, ripgrep and Cargo
 paths visible to the desktop process. This checks executable files without
@@ -39,6 +78,11 @@ axis, including overlapping work. Use **Older** and **Newer** to switch runs,
 The view reads retained traces for this session and omits message text and
 tool output.
 
+Choose **By model** to break each task down by model ID. **By task**
+returns to the combined totals. The ↻ indicator shows the retry count and
+total wait in milliseconds. Retry events have no separate billed usage,
+so Oven does not assign a speculative charge to them.
+
 Task numbers match the timeline rows. Each top-level turn starts a task.
 Nested agent requests contribute their own model's input and output tokens
 and estimated USD cost to the parent task. Estimates use the installed model
@@ -47,6 +91,52 @@ Missing prices, incomplete usage reports or damaged traces show **Cost
 unknown**. Token counts then reflect only recorded responses.
 See the [desktop evaluation cases](../evals/desktop/README.md) for the
 repeatable tasks and batch cost report.
+
+## Project memory
+
+Choose **Project memory** above **Settings** in the sidebar to search the active project's notes
+by ID, summary, content or source. Select a note to inspect its location
+and source, edit the summary and text, then choose **Save** or press ⌘S
+on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second
+click and keeps the file. **Cancel** discards the edit. Leaving the panel
+retains the editor in that chat until you return or close the window.
+
+Use **Import instructions** for project rules you endorse or **Import
+reference** for historical material. Pick one UTF-8 file up to 256 KiB.
+Review and edit the preview before saving. The summary is limited to
+120 characters and the body to 4,000. Instructions become preferences and
+references become facts. The saved source is project-relative for files
+under the project and otherwise includes the full path. Review this before
+sharing the project memory directory. Cancel leaves the source and store
+untouched.
+
+**Reload** scans `.oven/memory` again. Saving checks the note against
+the version that opened in the editor. If it has changed, copy your edits,
+cancel and reload. The editor only lists workspace notes.
+
+When an Agent chat is idle, **Summarize and extract notes** asks for
+confirmation before calling the current model. This can incur costs.
+Oven continues with a summary and retains the original session. During
+compaction the model can suggest up to three verified facts, including
+decisions, rationale and failed approaches. Extraction is optional.
+
+When the model supplies project paths, Oven records up to eight tracked
+files and the current HEAD commit. Opening the note compares those files
+with that revision, including local edits. A difference prompts review.
+It does not prove the note is wrong. The recorded revision is the baseline
+at extraction time, not necessarily the commit that introduced the code.
+Notes without references have no automatic comparison.
+
+## Hand off to another model
+
+Open a saved chat, wait for the turn to finish and choose **Hand off to new
+chat** from its sidebar menu. Review the draft and select a model before
+sending. The source conversation remains unchanged. The draft includes
+the session ID, model, first and five most recent user requests or answers,
+the last assistant reply, up to 30 changed file paths and the task checklist.
+Long excerpts end with an ellipsis. Check for omitted constraints and add
+any outstanding tests. The draft excludes tool output, reasoning, images
+and unsent input.
 
 ## Desktop controls
 
@@ -69,6 +159,25 @@ and requests confirmation for command execution.
 | Find a project or chat | ⌘F | Ctrl+F |
 | Send or open the first search result | Enter | Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
+| Select all, copy, cut, paste | ⌘A, ⌘C, ⌘X, ⌘V | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V |
+| Undo a text edit | ⌘Z | Ctrl+Z |
+| Redo a text edit | ⇧⌘Z | Ctrl+Y or Ctrl+Shift+Z |
+| Move to the start or end of the current line | ⌘← / ⌘→ | Home / End |
+| Move to the start or end of the draft | ⌘↑ / ⌘↓ | Ctrl+Home / Ctrl+End |
+| Move by word | Option+← / → | Ctrl+← / → |
+| Delete by word | Option+Backspace / Delete | Ctrl+Backspace / Delete |
+
+Hold Shift while moving to extend a selection. Line shortcuts use explicit
+line breaks. Word movement uses Unicode boundaries. In an input field,
+double-click a word to select it or triple-click to select the line.
+On macOS, ⌘Backspace deletes to the start of the line and ⌘Forward Delete
+deletes to its end.
+
+Undo restores the text and selection together. A paste or a confirmed IME
+composition counts as one edit. Cancelling composition preserves redo.
+Each field keeps up to 100 steps in memory, with a 2 MiB limit per undo
+or redo stack. Sending a draft or switching to a new question resets the
+corresponding field's history. API key fields disable copy, cut and history.
 
 The **Projects** sidebar groups open and saved chats under their folders.
 Click a folder to expand or collapse it. Several folders can stay open at
@@ -94,15 +203,30 @@ and have their own copy button. Use Page Up and Page Down in the conversation
 or file list. During a pending request these keys scroll the question.
 Hold Shift to scroll the options independently.
 
+While a turn is running, the line above the composer shows its activity.
+When the agent writes a checklist, expand **Checklist** to see item status.
+The count excludes cancelled items. Esc collapses the list. A pending
+request takes its place until answered. If streaming events are lost,
+Oven discards the incomplete output, resumes at the next model step and
+refreshes from saved history when the turn settles.
+
 When Oven asks a question, click a response,
 use the arrow keys and Enter, or type a free answer. Approvals require
-an explicit choice. Esc leaves composition to the input method, closes
-an open panel or menu, then cancels the active turn when in the chat.
+an explicit choice. Returning to a waiting chat brings its request back
+into view. An unaccepted response keeps its draft until the request ID
+changes. Holding Enter or Esc does not repeat submission or cancellation.
+During composition the input method handles Esc. Clear an active search or
+dismiss a menu or panel with Esc before cancelling the turn. Repeated presses
+send only one cancellation for that turn.
 
-**Changes** (文件变更) groups successful file_edit and file_write calls by path. It
-shows the number of edits and added and removed lines for each file.
-Expand a file to read edits in order. The list renders up to 48 lines per
-chunk. Copy on the file header copies the full diff. Full writes show the
+Brief notices use one line in the header for four seconds. Errors take
+priority. Scroll through a long error or copy its full text before dismissing it.
+
+**Changes** (文件变更) groups file_edit and file_write calls by path.
+Expand a file to read numbered attempts and failure messages in order, in
+chunks of up to 48 lines. Only successful edits contribute to the line
+counts and the copied diff. Files with only failed attempts have no copy
+button. Full writes show the
 supplied contents as additions. Counts include every edit to the same line.
 Choose **Changes → Git diff** for a separate snapshot of tracked changes
 under the project directory relative to HEAD. This includes staged and
@@ -165,14 +289,33 @@ pending request. It runs as part of `cargo test` without a model request.
 The loopback model test starts with an empty home. It exercises a failed
 setup, a corrected provider URL, model selection, a question across two
 chats, streaming, writer exclusion, restore, cancellation and a follow-up.
-It also checks saved project metadata and parses the trace after shutdown.
+It verifies that a rejected replacement leaves the saved configuration and
+working model intact. It also closes a worker during a streaming response, checks the cancelled
+trace and reopens the saved session. The lag test overflows the bounded
+event queue and checks resubscription and history recovery.
 
-The window check requires a directory. It opens the project, changes mode
+The package checker also launches a separate first-chat window in a
+temporary home against a local HTTP fixture. It rejects the first setup,
+accepts the correction, advertises a second model and verifies the request
+uses that model. The check requires an intermediate streamed fragment,
+one message submission and a saved final reply. It uses dummy credentials.
+
+The standalone window check requires a directory and uses the minimum window size
+of 780 × 580. It checks that long errors and notices leave room for answers,
+expands a file with a failed edit between two successful edits, and tests
+Esc with a search, an open panel and a running turn. It opens the project, changes mode
 and waits for the worker update. It then renders an in-memory conversation in the native window,
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. It verifies separate scrolling
-for a long question and its answer choices, opens a 5,760-line simulated
-patch and displays the trace and settings panels. This sends no model request and
+for a long question and its answer choices. It switches between two chats,
+simulates IME updates, cancellation and confirmation through GPUI, and
+checks undo, redo and reverse selection after multiline paste. It supplies
+paste text directly to leave the system clipboard untouched. It checks single submission
+and explicit approval, and verifies the reading position during an update
+to a 1,000-message conversation. It also opens a 5,760-line simulated patch
+and displays the trace and settings panels. The setup check captures form
+submissions locally, simulates a rejected key and a successful retry, and
+checks focus, scrolling and draft retention. This sends no model request and
 does not save the simulated chat. Use a clean directory since startup loads
 project configuration, records it in recent projects and creates a trace.
 
@@ -180,30 +323,37 @@ On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
 `Oven-macOS.zip`. Open the bundle from Finder. Local builds use an ad hoc
 signature. For distribution, set `OVEN_SIGN_IDENTITY` to the Developer ID
-identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain profile.
+Application identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain
+profile. Run `crates/oven-desktop/package/macos.sh --distribution` to require
+both. It builds a fresh bundle, signs, notarizes, staples and checks Gatekeeper
+before replacing the local preview archive.
 
 On Windows build with MSVC and the Windows SDK shader compiler on PATH.
 Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
 
 ```powershell
 cargo build --release --locked -p oven-desktop
-& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" crates/oven-desktop/package/windows.iss
+./crates/oven-desktop/package/windows.ps1
 ```
 
-When setting `CARGO_TARGET_DIR`, pass the absolute release directory as
-`/DBuildDir=...` to ISCC. For signed packaging sign the executable first,
-then define `Signed` and supply the Inno Setup sign tool named `oven`.
+The script uses `CARGO_TARGET_DIR` or the workspace target directory.
+For distribution, put the Windows SDK's `signtool.exe` on PATH, set
+`OVEN_WINDOWS_THUMBPRINT` to the certificate thumbprint in the current
+user's certificate store and pass `-Distribution`. It signs the executable,
+installer and uninstaller and checks the executable and installer signatures,
+timestamps and expected signer. Keep the private key in the signing environment.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
 It also builds the release executable and runs the native window check on
 both platforms using the package checker’s `--binary-only` mode.
+Both platforms also build and test the same preview packages used by Release CI.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
 packages on version tags. It uploads each package as a workflow artifact
-before verification so failed builds can be diagnosed. Once both desktop
+even when package verification fails, for diagnosis. Once both desktop
 packages pass verification and the CLI builds succeed, the GitHub release
 includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
 the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
@@ -212,9 +362,14 @@ installer.
 The [package check](../crates/oven-desktop/package/package_check.py)
 opens a temporary project whose name includes Chinese characters and a
 space, checks that invalid TOML fails, and validates recent projects and
-traces after exit. On macOS it extracts the archive and verifies its signature.
+traces after exit. On macOS it extracts the archive, verifies its signature and launches the
+bundle through Launch Services with a minimal PATH and a separate test home.
+It checks the selected project and waits for the worker shutdown marker.
 On hosted Windows runners it installs the package twice, checks each launch
-and runs the uninstaller. For a local macOS check after packaging, run
+and runs the uninstaller. The package checker seeds a format-2 session in
+the temporary home. The app must reopen both Chinese messages, and the
+original session must remain byte-for-byte intact after the checks, including
+Windows uninstall. For a local macOS check after packaging, run
 `python3 crates/oven-desktop/package/package_check.py target/release`.
 
 Distribution signing, notarization,
