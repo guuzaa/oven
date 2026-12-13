@@ -694,6 +694,60 @@ async fn trace_recovers_a_split_utf8_character() {
 }
 
 #[tokio::test]
+async fn active_trace_allows_data_io_and_recovers_an_abandoned_lock() {
+    let dir = tempdir::TempDir::new("oven-trace-live-io").unwrap();
+    let run = start(None);
+    let id = run.id().to_owned();
+    let path = trace_path(dir.path(), &id);
+    let marker = path.with_extension("lock");
+    let (tx, rx) = mpsc::unbounded_channel();
+    let settings = TraceSettings {
+        keep: 0,
+        ..Default::default()
+    };
+    let writer = TraceWriter::new(dir.path().into(), run, rx, settings).unwrap();
+    let task = tokio::spawn(writer.run());
+    tx.send(Arc::new(completed())).unwrap();
+    wait_for(&path, "completed").await;
+    assert!(marker.exists());
+    // A shared lock on the JSONL would block writes on Windows. On Unix
+    // this independent exclusive lock also catches that regression.
+    let data = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    data.try_lock().unwrap();
+    drop(data);
+    assert_eq!(
+        read_trace(dir.path(), &id, None)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+    tx.send(Arc::new(completed())).unwrap();
+    drop(tx);
+    task.await.unwrap();
+    assert!(!marker.exists());
+    assert_eq!(
+        read_trace(dir.path(), &id, None)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        2
+    );
+
+    // A killed writer leaves a marker but no OS lock.
+    std::fs::write(&marker, b"").unwrap();
+    assert_eq!(prune_traces(dir.path(), Some(0), None).await.unwrap(), 1);
+    assert!(!marker.exists());
+    assert!(!path.exists());
+}
+
+#[tokio::test]
 async fn trace_pruning_skips_active_writers() {
     let dir = tempdir::TempDir::new("oven-trace-live").unwrap();
     let run = start(None);

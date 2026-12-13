@@ -1,5 +1,5 @@
 use super::{TraceError, io, list_traces, reader::find_trace, trace_path};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::fs;
 
@@ -25,9 +25,53 @@ pub async fn prune_traces(
     prune_closed(root, keep, older_than, None, 0).await
 }
 
-// The writer holds a shared lock from before publication until close. Acquire
-// the exclusive lock before counting a file toward retention or deleting it.
+// Windows enforces shared locks even against writes by the lock owner.
+// Keep the writer's lock off the JSONL file so readers can follow a live run.
+pub(super) struct ActiveRun {
+    path: PathBuf,
+    _lock: std::fs::File,
+}
+
+impl ActiveRun {
+    pub(super) async fn acquire(trace: &Path) -> std::io::Result<Self> {
+        Self::lock_marker(trace, true).await
+    }
+
+    async fn lock_marker(trace: &Path, create: bool) -> std::io::Result<Self> {
+        let path = trace.with_extension("lock");
+        let file = fs::OpenOptions::new()
+            .create(create)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .await?
+            .into_std()
+            .await;
+        file.try_lock()?;
+        Ok(Self { path, _lock: file })
+    }
+}
+
+impl Drop for ActiveRun {
+    fn drop(&mut self) {
+        // Unlink while locked. A crash or failed unlink leaves an unlocked
+        // marker, which the next cleanup can reclaim.
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+// A writer takes its lock before publishing the trace. Check the lock,
+// not just the marker's existence, before counting or deleting the file.
 async fn lock_closed(path: &Path) -> Result<Option<std::fs::File>, TraceError> {
+    match ActiveRun::lock_marker(path, false).await {
+        Ok(stale) => drop(stale),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+        Err(e) => return Err(io(&path.with_extension("lock"), e)),
+    }
+    // Serialize competing removals and respect older writers that locked
+    // the data file itself.
     let file = match fs::OpenOptions::new()
         .read(true)
         .write(true)

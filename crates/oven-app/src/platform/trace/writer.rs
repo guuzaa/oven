@@ -1,5 +1,8 @@
 use super::{
-    TraceMode, TraceRun, TraceSettings, retention::prune_closed, skeleton::skeleton, trace_path,
+    TraceMode, TraceRun, TraceSettings,
+    retention::{ActiveRun, prune_closed},
+    skeleton::skeleton,
+    trace_path,
 };
 use oven_proto::{AgentEvent, AgentEventEnvelope, AppEvent, AppEventKind, TurnEvent};
 use std::path::PathBuf;
@@ -90,14 +93,17 @@ impl TraceWriter {
     /// rest of the run is still worth having, and the loss is reported when
     /// the run ends.
     pub async fn run(mut self) {
-        if let Err(error) = self.open().await {
-            tracing::warn!(
-                path = %self.path().display(),
-                error = %error,
-                "the trace could not be opened"
-            );
-            return;
-        }
+        let active = match self.open().await {
+            Ok(active) => active,
+            Err(error) => {
+                tracing::warn!(
+                    path = %self.path().display(),
+                    error = %error,
+                    "the trace could not be opened"
+                );
+                return;
+            }
+        };
         while let Some(event) = self.events.recv().await {
             let AppEventKind::Agent(envelope) = &event.kind else {
                 continue;
@@ -124,6 +130,7 @@ impl TraceWriter {
                 "the trace is incomplete: some events were lost"
             );
         }
+        drop(self.file.take());
         if self.keep == 0 {
             return;
         }
@@ -134,12 +141,7 @@ impl TraceWriter {
                 return;
             }
         };
-        if let Some(file) = self.file.take() {
-            let file = file.into_inner().into_std().await;
-            if let Err(error) = file.unlock() {
-                tracing::warn!(%error, "could not release trace lock");
-            }
-        }
+        drop(active);
         self.prune().await;
     }
 
@@ -166,7 +168,7 @@ impl TraceWriter {
     ///
     /// The file exists from the start of the run, so a run that raised no
     /// event at all is still a run that happened.
-    async fn open(&mut self) -> std::io::Result<()> {
+    async fn open(&mut self) -> std::io::Result<ActiveRun> {
         let path = self.path();
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).await?;
@@ -184,17 +186,13 @@ impl TraceWriter {
                 Err(error) => return Err(error),
             }
         }
+        let active = ActiveRun::acquire(&path).await?;
         let pending = path.with_extension("pending");
         let file = fs::OpenOptions::new()
             .create_new(true)
-            .read(true)
             .write(true)
             .open(&pending)
-            .await?
-            .into_std()
-            .await;
-        file.try_lock_shared()?;
-        let file = fs::File::from_std(file);
+            .await?;
         let mut line = serde_json::to_string(&self.run).map_err(std::io::Error::other)?;
         line.push('\n');
         let mut file = BufWriter::with_capacity(WRITE_BUFFER_BYTES, file);
@@ -202,7 +200,7 @@ impl TraceWriter {
         file.flush().await?;
         fs::rename(&pending, &path).await?;
         self.file = Some(file);
-        Ok(())
+        Ok(active)
     }
 
     /// Appends one event.
