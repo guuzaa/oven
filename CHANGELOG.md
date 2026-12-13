@@ -1,32 +1,35 @@
 # Changelog
 
-## [0.1.8] - Unreleased
+## [0.1.8] - 2026-12-13
 
 ### Desktop preview
-- Expand multiple project folders in the sidebar, filter saved and live chats across projects and start a chat from any folder.
-- Code blocks show their language and copy independently. Page Up and Page Down scroll messages or a pending question. Hold Shift to page through response options.
-- The package smoke test checks native window startup, worker updates, invalid projects and trace persistence. Windows CI also exercises installation, reinstallation and removal.
+- Try the [Oven desktop preview](docs/desktop.md) on Apple Silicon macOS and Windows x64 with `cargo run --locked -p oven-desktop`. It shares provider settings, sessions and tools with the CLI.
+- Search open and saved chats across projects, start a chat from any folder and switch projects without losing drafts. Choose Agent, Plan or Ask for each conversation.
+- Settings groups models by provider and lets you edit shared request and turn limits. The desktop follows the system appearance and supports English and Simplified Chinese.
+- Follow streaming replies, expand a turn to inspect tool calls and file changes, and answer pending questions in the relevant chat. Markdown tables render inline and each code block has a copy button.
+- Use Page Up and Page Down to scroll messages or a pending question. Hold Shift to page through answer choices.
+- Open **Trace** to compare model requests and tool calls on a timeline. The composer shows context usage, cache hit rate and output tokens per second.
 
-### Added
-- Memory bundles support topic directories alongside existing root notes. Use IDs like `rust/build` and relative Markdown links. Oven maintains directory indexes on changes. Run `oven mem index` after external edits.
-- Memory writes use OKF v0.3 metadata with tags, review dates and related Markdown links. Older notes upgrade on write. Use `oven mem deprecate OLD --by NEW` to retain a historical note and link its replacement.
-- `oven mem stale -d` (or `--delete`) removes matching unpinned facts in both scopes. Run without the flag to preview.
-- Memory now supports search beyond the prompt budget, in-session updates, workspace fact extraction during compaction and `oven mem pin`, `unpin`, `stats` and `stale`.
-- Switch recent desktop projects from the sidebar without losing drafts. Open Settings to change the language, select a model, configure providers or edit shared request and turn limits.
-- Desktop now supports English and Simplified Chinese, system appearance, recent projects, chat search and direct mode selection. Conversation views group tool details and keep pending questions with their chat.
-- Added the [Oven desktop preview](docs/desktop.md) with project selection, model setup, streaming conversations, pending requests, session history and file changes.
-- Persisted sessions now reject a concurrent writer across the CLI and desktop. Shutdown releases the session lock.
-- Frontends can use `AppBuilder::open_interactive()` to set up a provider without creating a session. `App::subscribe_bounded()` limits buffered events for slow views. `App::pending_request()` lets a newly attached view recover an unanswered question, approval or loop-limit prompt.
-- Added an isolated [GPUI desktop smoke test](docs/desktop.md) for macOS and Windows. CLI builds remain independent of GPUI.
+### Image input
+- Send up to four PNG or JPEG images per message, with or without text. On desktop, drop files into the composer or paste a screenshot. In the TUI, use `/attach <path>` or `/paste-image`, then `/preview N` or `/detach N` to review or remove an image.
+- Follow-up requests send images still in context to the selected model, including after a provider switch. When backing up a session, keep its [attachment directory](docs/image-input.md) alongside the JSONL file.
 
-### Changed
-- Memory listings refresh from cached metadata. The model can browse topics with `memory_list` and still sees pinned notes, preferences and root facts directly within the prompt budget.
-- `oven mem stale` checks OKF review dates and keeps the 90-day age rule for legacy notes. Pass `--days` to filter both formats by file age. Rename legacy `index.md` or `log.md` notes to avoid reserved OKF filenames.
-- Raised the workspace minimum Rust version to 1.100.1. The desktop client now shares the root lockfile. Run it with `cargo run -p oven-desktop`.
+### Memory
+- Organize notes in topic directories using IDs such as `rust/build` and relative Markdown links. Oven updates directory indexes automatically. Run `oven mem index` after external edits.
+- The agent can browse topics with `memory_list`, search beyond the prompt budget and update notes during a session. Compaction can extract workspace facts. Use `oven mem pin`, `unpin` and `stats` to manage memory.
+- New and edited notes use OKF v0.3 metadata with tags and review dates. Rename legacy notes named `index.md` or `log.md` to avoid reserved filenames. Use `oven mem deprecate OLD --by NEW` to link a note to its replacement.
+- `oven mem stale` checks review dates and uses a 90-day age limit for legacy notes. Pass `--days` to filter both formats by file age. Preview the matches before adding `--delete` to remove unpinned facts across both scopes.
+
+### Build and API changes
+- Building from source requires Rust 1.100.1 or later. The desktop shares the workspace lockfile. Default CLI builds remain independent of GPUI.
+- Desktop package tests check window startup, worker updates, invalid projects and trace persistence. Windows CI also checks installation, reinstallation and removal.
+- **Breaking:** Handle `Input::Images` in exhaustive matches on `oven-proto` inputs and `ImageSource::Asset` in matches on `oven-llm` image sources. See the [oven-llm 0.9.0 changelog](crates/oven-llm/CHANGELOG.md) for attachment handling.
+- Frontends can configure a provider before opening a session with `AppBuilder::open_interactive()`, limit buffered events with `App::subscribe_bounded()` and recover pending prompts with `App::pending_request()`.
 
 ### Fixed
-- Provider setup keeps an explicitly supplied base URL when configuring a known vendor for the first time.
-- Tool calls without raw JSON now serialize nested arguments in consistent key order across the CLI and desktop. Valid raw arguments are still replayed byte for byte.
+- Only one CLI or desktop instance can write to a saved session at a time. Shutting down releases the lock.
+- Provider setup preserves an explicit base URL the first time you configure a known vendor.
+- Tool calls without raw JSON now serialize nested arguments in consistent key order across the CLI and desktop. Valid raw arguments still replay byte for byte.
 
 ## [0.1.7] - 2026-12-13
 
