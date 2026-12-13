@@ -1,0 +1,28 @@
+name: Desktop preview package
+description: Build and verify a macOS bundle or Windows installer.
+runs:
+  using: composite
+  steps:
+    - name: Bundle macOS app
+      if: runner.os == 'macOS'
+      shell: bash
+      run: crates/oven-desktop/package/macos.sh
+
+    - name: Build Windows installer
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DBuildDir=$env:CARGO_TARGET_DIR\release" crates/oven-desktop/package/windows.iss
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+    - name: Verify extracted app and native window
+      if: runner.os == 'macOS'
+      shell: bash
+      run: python3 crates/oven-desktop/package/package_check.py "$CARGO_TARGET_DIR/release"
+
+    - name: Install, open, reinstall and uninstall on Windows
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        RUNNER_ENVIRONMENT: ${{ runner.environment }}
+      run: python crates/oven-desktop/package/package_check.py "$env:CARGO_TARGET_DIR\release" --windows-install

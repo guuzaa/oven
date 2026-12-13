@@ -254,12 +254,13 @@ then define `Signed` and supply the Inno Setup sign tool named `oven`.
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
 It also builds the release executable and runs the native window check on
 both platforms using the package checker’s `--binary-only` mode.
+Both platforms also build and test the same preview packages used by Release CI.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
 packages on version tags. It uploads each package as a workflow artifact
-before verification so failed builds can be diagnosed. Once both desktop
+even when package verification fails, for diagnosis. Once both desktop
 packages pass verification and the CLI builds succeed, the GitHub release
 includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
 the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
