@@ -9,7 +9,23 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Match the tag to the workspace version
+        run: |
+          python3 - <<'PYTHON'
+          import os, tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["workspace"]["package"]["version"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match workspace version {version}")
+          PYTHON
+
   build:
+    needs: verify-version
     runs-on: ${{ matrix.os }}
     env:
       BUILD_TARGET: ${{ matrix.target }}
@@ -39,7 +55,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.94.0"
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
 
       - name: Cargo cache
@@ -67,11 +83,11 @@ jobs:
         if: runner.os == 'Linux'
         env:
           ZIG_TARGET: ${{ matrix.zig_target || matrix.target }}
-        run: cargo zigbuild --release --target "$ZIG_TARGET"
+        run: cargo zigbuild -p oven-tui --locked --release --target "$ZIG_TARGET"
 
       - name: Build for macOS
         if: runner.os == 'macOS'
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build -p oven-tui --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
@@ -92,6 +108,7 @@ jobs:
           if-no-files-found: error
 
   build-msvc:
+    needs: verify-version
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     env:
@@ -113,7 +130,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.94.0"
+          toolchain: "1.100.1"
           targets: ${{ matrix.target }}
 
       - name: Cargo cache
@@ -125,7 +142,7 @@ jobs:
               release-${{ matrix.target }}-
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build -p oven-tui --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: pwsh

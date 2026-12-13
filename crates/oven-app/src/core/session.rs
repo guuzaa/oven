@@ -37,6 +37,10 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 
 #[derive(Debug, Error)]
 pub enum SessionError {
+    #[error(
+        "session {0} is already open for writing. Close it in the other window or terminal first."
+    )]
+    Busy(String),
     #[error("session io {0}: {1}")]
     Io(PathBuf, #[source] std::io::Error),
     #[error("session parse {0} line {1}: {2}")]
@@ -99,6 +103,8 @@ pub(crate) fn record_session_span(id: &str) {
 pub struct Session {
     id: String,
     path: PathBuf,
+    // Held across JSONL replacement and shared by all runtime clones.
+    writer: Option<Arc<std::fs::File>>,
 }
 
 impl Session {
@@ -110,9 +116,32 @@ impl Session {
             .await
             .map_err(|e| SessionError::Io(dir.to_path_buf(), e))?;
         Ok(Self {
+            writer: None,
             id: id.to_string(),
             path: dir.join(format!("{id}.jsonl")),
         })
+    }
+
+    // A separate, stable inode keeps the lock valid across rewinds. Never
+    // unlink it on release, since a new owner may already hold the lock.
+    pub(crate) async fn lock_writer(mut self) -> Result<Self, SessionError> {
+        let path = self.path.with_extension("lock");
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .await
+            .map_err(|e| SessionError::Io(path.clone(), e))?
+            .into_std()
+            .await;
+        file.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => SessionError::Busy(self.id.clone()),
+            std::fs::TryLockError::Error(e) => SessionError::Io(path, e),
+        })?;
+        self.writer = Some(Arc::new(file));
+        Ok(self)
     }
 
     pub async fn resolve(dir: &Path, id: Option<&str>) -> Result<Self, SessionError> {
@@ -567,6 +596,22 @@ mod tests {
     use super::*;
     use oven_llm::{ContentBlock, Message};
     use oven_proto::{SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
+
+    #[tokio::test]
+    async fn only_one_session_writer_until_last_clone_drops() {
+        let dir = tmp();
+        let session = Session::open(dir.path(), "shared").await.unwrap();
+        let writer = session.clone().lock_writer().await.unwrap();
+        let other = writer.clone();
+        drop(writer);
+        assert!(matches!(
+            session.clone().lock_writer().await,
+            Err(SessionError::Busy(_))
+        ));
+        assert!(session.load_records().await.unwrap().is_empty());
+        drop(other);
+        session.lock_writer().await.unwrap();
+    }
 
     fn tmp() -> tempdir::TempDir {
         tempdir::TempDir::new("oven-session").unwrap()

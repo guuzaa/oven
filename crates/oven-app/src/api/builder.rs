@@ -423,22 +423,28 @@ impl AppBuilder {
         out
     }
 
+    /// Open an interactive workspace without creating session files or
+    /// updating the recent-session index. Allows setup before a provider is ready.
+    pub async fn open_interactive(&self) -> Result<App, AppError> {
+        let agents = self.build_interactive_agent(None).await?;
+        self.log_open(&agents.main);
+        Ok(spawn_runtime(
+            AppId::next(),
+            agents,
+            None,
+            self.root.clone(),
+            self.config.clone(),
+            AppConfig::default_user_config_path(),
+        ))
+    }
+
     /// Start with a persisted session under the platform data dir. `Some(id)`
     /// resumes that session when its file exists; otherwise (or for `None`) a
     /// new session is started with an auto-generated uuid v7 id that the
     /// caller never has to provide.
     pub async fn open_session(&self, session_id: Option<&str>) -> Result<App, AppError> {
         let Some(dir) = dirs::sessions_dir() else {
-            let agents = self.build_interactive_agent(None).await?;
-            self.log_open(&agents.main);
-            return Ok(spawn_runtime(
-                AppId::next(),
-                agents,
-                None,
-                self.root.clone(),
-                self.config.clone(),
-                AppConfig::default_user_config_path(),
-            ));
+            return self.open_interactive().await;
         };
         self.open_session_in(&dir, session_id).await
     }
@@ -449,7 +455,10 @@ impl AppBuilder {
         sessions_dir: &Path,
         session_id: Option<&str>,
     ) -> Result<App, AppError> {
-        let session = Session::resolve(sessions_dir, session_id).await?;
+        let session = Session::resolve(sessions_dir, session_id)
+            .await?
+            .lock_writer()
+            .await?;
         let span = session_span(Some(session.id()));
         async {
             let prior = session.load_records().await?;

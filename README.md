@@ -10,12 +10,12 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 
 <p>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-ff8550" alt="Platform: macOS, Linux, Windows" />
-<img src="https://img.shields.io/badge/rust-1.94%2B-ff8550" alt="Rust 1.94+" />
+<img src="https://img.shields.io/badge/rust-1.100.1%2B-ff8550" alt="Rust 1.100.1+" />
 <a href="https://github.com/guuzaa/oven/releases/latest"><img src="https://img.shields.io/github/v/release/guuzaa/oven?label=release&color=ff8550" alt="Latest release" /></a>
 <a href="https://github.com/guuzaa/oven/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff8550" alt="License: MIT" /></a>
 </p>
 
-[Install](#install) · [Usage](#usage) · [Configuration](#configuration) ·
+[Desktop preview](docs/desktop.md) · [Install](#install) · [Usage](#usage) · [Configuration](#configuration) ·
 [Interactive mode](#interactive-mode) · [Build from source](#build-from-source) ·
 [License](#license)
 
@@ -244,8 +244,12 @@ Oven writes a rotating log to `~/.oven/logs/oven.log` (10 MiB per file, one back
 
 ## Build from source
 
+Rustup selects Rust 1.100.1 from `rust-toolchain.toml`. The default members
+build the CLI and libraries. On macOS and Windows, use
+`cargo run -p oven-desktop` for the [desktop preview](docs/desktop.md).
+
 ```bash
-cargo build -r
+cargo build --release --locked -p oven-tui
 ./target/release/oven
 ```
 

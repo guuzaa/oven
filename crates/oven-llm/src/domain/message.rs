@@ -139,7 +139,13 @@ impl ToolUse {
     pub fn wire_arguments(&self) -> String {
         match self.raw_arguments.as_deref() {
             Some(raw) if self.arguments().is_ok() => raw.to_owned(),
-            _ => self.input.to_string(),
+            _ => {
+                // GPUI 启用 serde_json 的 preserve_order。显式排序让不同前端
+                // 重放同一条历史记录时，嵌套参数也有相同的字节序列。
+                let mut input = self.input.clone();
+                input.sort_all_objects();
+                input.to_string()
+            }
         }
     }
 
@@ -408,6 +414,16 @@ mod tests {
             call.wire_arguments(),
             r#"{"limit":10,"path":"src/main.rs"}"#
         );
+    }
+
+    #[test]
+    fn fallback_sorts_nested_objects_without_reordering_arrays() {
+        let call = ToolUse::new(
+            "t1",
+            "example",
+            serde_json::json!({"z": [{"b": 2, "a": 1}, 0], "a": 3}),
+        );
+        assert_eq!(call.wire_arguments(), r#"{"a":3,"z":[{"a":1,"b":2},0]}"#);
     }
 
     /// 残缺的 `arguments` 不能原样回放，否则下一次 provider 请求会因非法 JSON 失败。

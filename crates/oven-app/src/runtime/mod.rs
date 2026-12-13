@@ -263,6 +263,15 @@ impl Runtime {
     /// even if shutdown arrives in the same moment. A cancel or a shutdown
     /// before that returns the summary request without touching the session.
     async fn drive_compaction(&mut self, cancel: CancellationToken) {
+        // A failed lock must leave the old history and writer intact.
+        let next = match self.prepare_session().await {
+            Ok(next) => next,
+            Err(error) => {
+                self.finish_compaction(Err(AgentError::from(error.to_string())))
+                    .await;
+                return;
+            }
+        };
         let outcome = {
             let compact = self.agent.compact(&cancel);
             tokio::pin!(compact);
@@ -276,13 +285,15 @@ impl Runtime {
                 result = &mut compact => result,
             }
         };
+        if outcome.is_ok() {
+            self.switch_session(next);
+        }
         self.finish_compaction(outcome).await;
     }
 
     async fn finish_compaction(&mut self, outcome: Result<CompactStats, AgentError>) {
         match outcome {
             Ok(stats) => {
-                self.switch_session().await;
                 if let Some(store) = &self.session {
                     self.agent.ensure_session_meta(store.root.clone());
                 }
@@ -405,11 +416,17 @@ impl Runtime {
     }
 
     async fn clear_session(&mut self) {
+        match self.prepare_session().await {
+            Ok(next) => self.switch_session(next),
+            Err(error) => {
+                self.emit_error(error.to_string());
+                return;
+            }
+        }
         self.agent.clear_history();
         self.agent.set_todos(TodoList::default());
         self.shared.subagents.clear();
         self.shared.sync_subagents();
-        self.switch_session().await;
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());
         }
@@ -535,16 +552,22 @@ impl Runtime {
         self.emit_history_changed(HistoryChangeReason::Rewound);
     }
 
-    async fn switch_session(&mut self) {
-        if let Some(store) = &self.session {
-            let id = uuid::Uuid::now_v7().to_string();
-            match Session::open(&store.dir, &id).await {
-                Ok(next) => {
-                    record_session_span(next.id());
-                    store.set_current(next);
-                }
-                Err(e) => self.emit_error(e.to_string()),
-            }
+    async fn prepare_session(&self) -> Result<Option<Session>, SessionError> {
+        let Some(store) = &self.session else {
+            return Ok(None);
+        };
+        Ok(Some(
+            Session::resolve(&store.dir, None)
+                .await?
+                .lock_writer()
+                .await?,
+        ))
+    }
+
+    fn switch_session(&self, next: Option<Session>) {
+        if let (Some(store), Some(next)) = (&self.session, next) {
+            record_session_span(next.id());
+            store.set_current(next);
         }
     }
 }

@@ -172,6 +172,12 @@ impl Shared {
         }
     }
 
+    pub(crate) fn pending_request(&self) -> Option<(TurnId, AgentEvent)> {
+        let turn = self.active_turn();
+        let active = turn.as_ref().filter(|turn| !turn.cancel.is_cancelled())?;
+        Some((active.turn_id, requested_event(active.awaiting.as_ref()?)))
+    }
+
     /// Delivers the answer to the request the turn is waiting on. `false` when
     /// no such request is open, or when the answer does not fit it.
     pub(crate) fn respond(&self, request_id: UserRequestId, response: UserResponse) -> bool {
@@ -457,6 +463,18 @@ mod tests {
         shared.cancel(turn_id);
 
         assert!(!cancel.is_cancelled());
+    }
+
+    #[test]
+    fn cancellation_hides_the_request_before_the_turn_ends() {
+        let shared = shared();
+        let turn_id = TurnId::next();
+        shared.begin_turn(turn_id, CancellationToken::new());
+        let (request, _reply) = loop_limit();
+        assert!(shared.submit(turn_id, request));
+        assert_eq!(shared.pending_request().unwrap().0, turn_id);
+        shared.cancel(turn_id);
+        assert!(shared.pending_request().is_none());
     }
 
     #[test]

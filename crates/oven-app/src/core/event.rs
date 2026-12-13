@@ -11,9 +11,11 @@ use oven_proto::{
     AgentEvent, AgentEventEnvelope, AgentId, AppEvent, AppEventKind, EventSink, StreamEvent,
     ToolEvent, TurnEvent, TurnId,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 
 use crate::platform::trace::{self, TraceSettings, TraceWriter};
+
+const UI_EVENT_CAPACITY: usize = 512;
 
 /// The channels the bus fans out to.
 ///
@@ -26,12 +28,20 @@ pub(crate) struct Subscribers(Arc<Mutex<Routes>>);
 #[derive(Default)]
 struct Routes {
     frontends: Vec<mpsc::UnboundedSender<Arc<AppEvent>>>,
+    ui: Option<broadcast::Sender<Arc<AppEvent>>>,
     trace: Option<TraceTask>,
 }
 
 impl Subscribers {
     fn lock(&self) -> std::sync::MutexGuard<'_, Routes> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn subscribe_bounded(&self) -> broadcast::Receiver<Arc<AppEvent>> {
+        self.lock()
+            .ui
+            .get_or_insert_with(|| broadcast::Sender::new(UI_EVENT_CAPACITY))
+            .subscribe()
     }
 
     pub(crate) fn subscribe(&self) -> mpsc::UnboundedReceiver<Arc<AppEvent>> {
@@ -182,7 +192,11 @@ impl EventBus {
         // Serialize fan-out and trace shutdown under one lock. Skip events
         // that the trace writer would discard before they enter its queue.
         let mut routes = self.subscribers.lock();
-        let Routes { frontends, trace } = &mut *routes;
+        let Routes {
+            frontends,
+            ui,
+            trace,
+        } = &mut *routes;
         let mut trace_sender = None;
         if let AppEventKind::Agent(envelope) = &kind {
             if let Some(task) = trace {
@@ -205,10 +219,14 @@ impl EventBus {
                 return;
             }
         }
-        if frontends.is_empty() && trace_sender.is_none() {
+        let ui = ui.as_ref().filter(|sender| sender.receiver_count() > 0);
+        if frontends.is_empty() && ui.is_none() && trace_sender.is_none() {
             return;
         }
         let event = Arc::new(AppEvent { kind });
+        if let Some(ui) = ui {
+            let _ = ui.send(Arc::clone(&event));
+        }
         frontends.retain(|subscriber| subscriber.send(Arc::clone(&event)).is_ok());
         if let Some(tx) = trace_sender {
             let _ = tx.send(event);
@@ -266,6 +284,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_suspended_view_detects_lag_without_blocking_other_views() {
+        let bus = EventBus::new();
+        let mut suspended = bus.subscribers.subscribe_bounded();
+        let mut live = bus.subscribers.subscribe_bounded();
+        for index in 0..=UI_EVENT_CAPACITY {
+            bus.emit(AppEventKind::Notification {
+                text: index.to_string(),
+            });
+            assert!(live.try_recv().is_ok());
+        }
+        assert!(matches!(
+            suspended.try_recv(),
+            Err(broadcast::error::TryRecvError::Lagged(1))
+        ));
+        drop(suspended);
+        drop(live);
+        let mut reopened = bus.subscribers.subscribe_bounded();
+        assert!(matches!(
+            reopened.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        bus.emit(AppEventKind::Exited);
+        assert!(matches!(
+            reopened.try_recv().unwrap().kind,
+            AppEventKind::Exited
+        ));
+    }
+
+    #[test]
     fn two_trace_buses_have_independent_origins() {
         let first = EventBus::new();
         let second = EventBus::new();
@@ -292,7 +339,7 @@ mod tests {
         for mode in [trace::TraceMode::Skeleton, trace::TraceMode::Full] {
             let bus = EventBus::new();
             let mut a = bus.subscribers.subscribe();
-            let mut b = bus.subscribers.subscribe();
+            let mut b = bus.subscribers.subscribe_bounded();
             let (sender, mut trace) = mpsc::unbounded_channel();
             bus.subscribers.lock().trace = Some(TraceTask {
                 id: "test".into(),

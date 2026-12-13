@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use oven_llm::{Message, Usage};
 use oven_proto::{
-    AgentId, AgentMode, AppEvent, AppId, AppState, Command, CommandResult, Input, NodeInfo,
-    ProviderView, TodoList, TurnId, UserRequestId, UserResponse,
+    AgentEvent, AgentId, AgentMode, AppEvent, AppId, AppState, Command, CommandResult, Input,
+    NodeInfo, ProviderView, TodoList, TurnId, UserRequestId, UserResponse,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::api::builder::AppBuilder;
@@ -182,6 +182,20 @@ impl App {
     /// one reference count rather than a copy each.
     pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Arc<AppEvent>> {
         self.subscribers.subscribe()
+    }
+
+    /// Subscribe to a bounded stream for views that may stop draining events.
+    /// On `Lagged`, resubscribe before reading [Self::state] and [Self::pending_request].
+    /// Transient deltas are not replayed. Use [Self::subscribe] for lossless consumers.
+    pub fn subscribe_bounded(&self) -> broadcast::Receiver<Arc<AppEvent>> {
+        self.subscribers.subscribe_bounded()
+    }
+
+    /// The driver's current approval, question or loop-limit prompt. Subscribe
+    /// first, then reconcile by request ID. A concurrent reply may still win.
+    /// Release any watch borrow before calling this or sending a command.
+    pub fn pending_request(&self) -> Option<(TurnId, AgentEvent)> {
+        self.shared.pending_request()
     }
 
     pub fn slash_commands(&self) -> Vec<(String, String)> {
