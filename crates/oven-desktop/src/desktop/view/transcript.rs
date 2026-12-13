@@ -1,5 +1,5 @@
 use super::markdown::{Styles, markdown};
-use super::{Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::model::FileChange;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
@@ -30,6 +30,19 @@ pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyEleme
                 .child(current_line(text).to_owned()),
         )
         .into_any_element()
+}
+
+fn selection_styles(styles: Styles, selected: std::ops::Range<usize>, t: Theme) -> Styles {
+    // Split at selection boundaries before assigning the background. GPUI
+    // doesn't guarantee precedence when two highlights set the same color.
+    combine_highlights(styles, [(selected.clone(), HighlightStyle::default())])
+        .map(|(range, mut style)| {
+            if selected.contains(&range.start) {
+                style.background_color = Some(rgb(t.highlight).into());
+            }
+            (range, style)
+        })
+        .collect()
 }
 
 fn diff(source: &str, t: Theme) -> Styles {
@@ -348,7 +361,7 @@ impl Reading {
                         format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
                     }
                     RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
-                    RowKind::Tool(s) if !s.is_empty() => s.clone(),
+                    RowKind::Tool(s) => Activity::tool_label(s, lang),
                     _ => lang.get(Key::Tool).to_owned(),
                 };
                 let header = bar()
@@ -369,7 +382,7 @@ impl Reading {
                             .when(!thinking && !row.failed && !row.running, |b| {
                                 b.child(Icon::Check.draw(14.))
                             })
-                            .child(div().flex_1().truncate().child(label))
+                            .child(div().flex_1().min_w_0().truncate().child(label))
                             .on_click(move |_, _, cx| {
                                 let _ = toggle.update(cx, |app, cx| {
                                     let Some(chat) = style.current(app) else {
@@ -470,13 +483,7 @@ impl Reading {
             && a != b
             && body == *text
         {
-            styles = vec![(
-                *a.min(b)..*a.max(b),
-                HighlightStyle {
-                    background_color: Some(rgb(t.highlight).into()),
-                    ..Default::default()
-                },
-            )]
+            styles = selection_styles(styles, *a.min(b)..*a.max(b), t);
         }
         let styled = StyledText::new(body.clone()).with_highlights(styles);
         let layout = styled.layout().clone();
@@ -590,6 +597,29 @@ mod tests {
         list.refresh(&files);
         assert_eq!(list.state.item_count(), 3);
         assert_eq!(list.items, [(0, None), (1, None), (1, Some(0))]);
+    }
+
+    #[test]
+    fn selection_preserves_markdown_inside_and_outside_the_range() {
+        let t = super::Theme::new(gpui::WindowAppearance::Light);
+        let block = markdown("**中文** 和 `code` *end*", t).remove(0);
+        let start = block.text.find('文').unwrap();
+        let end = block.text.find("de").unwrap();
+        let styles = super::selection_styles(block.styles, start..end, t);
+        let spans: Vec<_> = styles.iter().map(|(r, _)| &block.text[r.clone()]).collect();
+        assert_eq!(spans, ["中", "文", " 和 ", "co", "de", "end"]);
+        for (range, style) in &styles {
+            if (start..end).contains(&range.start) {
+                assert_eq!(style.background_color, Some(gpui::rgb(t.highlight).into()));
+            }
+        }
+        assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::BOLD));
+        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.accent).into()));
+        assert_eq!(
+            styles[4].1.background_color,
+            Some(gpui::rgb(t.faint).into())
+        );
+        assert_eq!(styles[5].1.font_style, Some(gpui::FontStyle::Italic));
     }
 
     #[test]

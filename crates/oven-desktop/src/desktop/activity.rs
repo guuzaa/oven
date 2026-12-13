@@ -130,6 +130,18 @@ impl Activity {
             p.text.render(lang),
         )))
     }
+    // GPUI truncates long lines but preserves explicit line breaks.
+    pub fn tool_label(summary: &str, lang: Locale) -> String {
+        let summary = summary.trim();
+        if summary.is_empty() {
+            return lang.get(Key::Tool).to_owned();
+        }
+        match summary.split_once(['\r', '\n']) {
+            Some((first, _)) => format!("{} …", first.trim_end()),
+            None => summary.to_owned(),
+        }
+    }
+
     pub fn status(f: &Frame, lang: Locale) -> String {
         if matches!(f.levels.phase, oven_app::AppPhase::Cancelling { .. }) {
             return lang.get(Key::Stopping).into();
@@ -138,7 +150,7 @@ impl Activity {
             return lang.get(Key::Waiting).into();
         }
         let stage = match f.live.iter().rev().find(|r| r.running).map(|r| &r.kind) {
-            Some(RowKind::Tool(summary)) => return summary.clone(),
+            Some(RowKind::Tool(summary)) => return Self::tool_label(summary, lang),
             Some(RowKind::Thinking(_)) => Key::Thinking,
             Some(RowKind::Assistant) => Key::Generating,
             _ => Key::WaitingModel,
@@ -198,6 +210,20 @@ fn shared_prefix(a: &[Arc<Row>], b: &[Arc<Row>]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tool_labels_stay_on_one_line() {
+        let label = |s: &str| Activity::tool_label(s, Locale::Zh);
+        assert_eq!(label("读取 文件"), "读取 文件");
+        assert_eq!(
+            label("Ran python3 - <<'PY'\nprint(1)\nPY"),
+            "Ran python3 - <<'PY' …"
+        );
+        assert_eq!(label("运行\r\n第二行"), "运行 …");
+        assert_eq!(label("运行\r第二行"), "运行 …");
+        assert_eq!(label("运行\n"), "运行");
+        assert_eq!(label("  \n"), Locale::Zh.get(Key::Tool));
+    }
+
     #[test]
     fn groups_all_intermediate_rows_by_turn_and_keeps_live_tail() {
         use RowKind::*;
