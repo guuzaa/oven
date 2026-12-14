@@ -78,7 +78,11 @@ impl Desktop {
                         if nested.is_none()
                             && matches!(self.preferences.section, None | Some(Section::Language))
                         {
-                            320.
+                            if self.preferences.section.is_none() {
+                                440.
+                            } else {
+                                320.
+                            }
                         } else {
                             720.
                         },
@@ -106,6 +110,8 @@ impl Desktop {
                         Section::Language => Icon::Language,
                         Section::Models => Icon::Agent,
                         Section::Config => Icon::Settings,
+                        Section::Mcp => Icon::Fork,
+                        Section::Skills => Icon::Book,
                         Section::Environment => Icon::Trace,
                     };
                     let detail = match section {
@@ -159,6 +165,9 @@ impl Desktop {
             }
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
+            Some(section @ (Section::Mcp | Section::Skills)) => {
+                self.extension_preferences(section, w, cx)
+            }
             Some(Section::Environment) => self.environment_preferences(),
         };
         column().flex_1().min_h_0().child(
@@ -317,5 +326,129 @@ impl Desktop {
             );
         }
         config
+    }
+}
+
+const MCP_EXAMPLE: &str = r#"[mcps.local]
+command = "example"
+args = []
+
+[mcps.remote]
+url = "https://example.org/mcp""#;
+
+impl Desktop {
+    fn extension_preferences(&self, section: Section, w: &Window, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut content = column().gap_3();
+        let Some(ext) = &self.preferences.extension else {
+            return content;
+        };
+        let mcp = section == Section::Mcp;
+        content =
+            content.child(t.muted(self.t(if mcp { Key::ConfigHint } else { Key::SkillHint })));
+        if ext.busy {
+            return content.child(t.muted(self.t(Key::Running)));
+        }
+        if let Some(key) = ext.status {
+            content = content.child(
+                t.muted(self.t(key))
+                    .when(key != Key::ConfigSaved, |d| d.text_color(rgb(t.bad))),
+            );
+        }
+        if ext.editing {
+            if mcp {
+                content = content
+                    .child(self.t(Key::McpHint))
+                    .child(t.muted(MCP_EXAMPLE).p_3().rounded_md().bg(rgb(t.faint)));
+            }
+            for (i, field) in ext.fields.iter().enumerate() {
+                let label = if mcp {
+                    "~/.oven/config.toml · TOML"
+                } else {
+                    self.t([Key::SkillName, Key::NoteSummary, Key::NoteBody][i])
+                };
+                content = content.child(
+                    column()
+                        .gap_1()
+                        .child(t.muted(label))
+                        .child(t.field(field, w, cx)),
+                );
+            }
+            return content.child(
+                bar()
+                    .justify_end()
+                    .child(
+                        t.button("cancel-extension", self.t(Key::CancelDelete), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.edit_extension(false, cx))),
+                    )
+                    .child(
+                        t.button("save-extension", self.t(Key::NoteSave), true)
+                            .on_click(cx.listener(|s, _, _, cx| s.save_extension(cx))),
+                    ),
+            );
+        }
+        let mut buttons = bar().flex_wrap().child(
+            t.button("reload-extension", self.t(Key::Reload), false)
+                .on_click(cx.listener(move |s, _, _, cx| s.load_extensions(section, cx))),
+        );
+        if ext.status == Some(Key::BadConfig) {
+            buttons = buttons.child(
+                t.button("open-config", self.t(Key::EditConfig), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
+            );
+        } else {
+            buttons = buttons.child(
+                t.button(
+                    "edit-extension",
+                    self.t(if mcp { Key::EditMcp } else { Key::AddSkill }),
+                    true,
+                )
+                .on_click(cx.listener(|s, _, _, cx| s.edit_extension(true, cx))),
+            );
+        }
+        content = content.child(buttons).child(t.muted(format!(
+            "{} · {}",
+            self.t(section.title()),
+            ext.catalog.rows.len()
+        )));
+        for (i, (name, path)) in ext.catalog.rows.iter().enumerate() {
+            let file = path.clone();
+            let reveal = path.clone();
+            content = content.child(
+                bar()
+                    .rounded_lg()
+                    .p_2()
+                    .bg(rgb(t.surface))
+                    .child(
+                        column()
+                            .flex_1()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .child(name.clone()),
+                            )
+                            .child(
+                                t.muted(path.display().to_string())
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis_start(),
+                            ),
+                    )
+                    .child(
+                        t.button(("extension-file", i), self.t(Key::Edit), false)
+                            .on_click(move |_, _, cx| cx.open_with_system(&file)),
+                    )
+                    .child(
+                        t.control(("extension-folder", i))
+                            .w(px(34.))
+                            .aria_label(self.t(Key::Reveal))
+                            .child(Icon::Folder.draw(16.))
+                            .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                    ),
+            );
+        }
+        content
     }
 }

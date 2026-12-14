@@ -36,6 +36,8 @@ pub(crate) enum WindowCheck {
     Languages,
     Config,
     Environment,
+    Extension(Section),
+    ExtensionEditor(Section),
     ModelPreferences,
     SettingsHome,
     SettingsProviders,
@@ -47,6 +49,7 @@ pub(crate) enum WindowCheck {
     SettingsClosed,
     Restored,
     Notes,
+    NotePreview,
     NoteEditor,
     Handoff,
     FirstChat,
@@ -57,9 +60,10 @@ pub(crate) enum WindowCheck {
     Complete,
     Ready,
     AnswerMenu,
-    EditAnswer,
+    AnswerFooter,
+    EditInput,
     FieldMenu,
-    Branched,
+    Branched(String),
     DraftBranch,
 }
 
@@ -210,12 +214,56 @@ impl WindowCheck {
                 if chat.frame.history.rows.get(index)?.body != "流式回复" {
                     return Some(false);
                 }
-                desktop.message_action(index, Key::Edit, w, cx);
-                Self::EditAnswer
+                desktop.key(&key("escape"), w, cx);
+                Self::AnswerFooter
             }
-            Self::EditAnswer => {
+            Self::AnswerFooter => {
+                let bounds = chat
+                    .list
+                    .bounds_for_item(chat.list.item_count().checked_sub(1)?)?;
+                // Hit the first control at the bottom of the answer, below the text.
+                let position = gpui::point(bounds.left() + px(38.), bounds.bottom() - px(25.));
+                w.defer(cx, move |w, cx| {
+                    w.dispatch_event(
+                        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                            position,
+                            button: gpui::MouseButton::Left,
+                            click_count: 1,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    w.dispatch_event(
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            position,
+                            button: gpui::MouseButton::Left,
+                            click_count: 1,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                });
+                Self::Branched(chat.frame.levels.session.id.clone()?)
+            }
+            Self::Branched(ref original) => {
+                if chat.frame.levels.session.id.as_ref() == Some(original)
+                    || chat.frame.history.rows.last()?.body != "流式回复"
+                    || chat.frame.levels.session.id.is_none()
+                {
+                    return Some(false);
+                }
+                let index = chat
+                    .frame
+                    .history
+                    .rows
+                    .iter()
+                    .position(|r| r.kind == RowKind::User)?;
+                desktop.message_action(index, Key::Edit, w, cx);
+                Self::EditInput
+            }
+            Self::EditInput => {
                 let editor = desktop.editor.as_ref()?;
-                if editor.field.read(cx).text != "流式回复" {
+                if editor.field.read(cx).text != "首次对话测试" {
                     return Some(false);
                 }
                 editor.field.update(cx, |f, cx| {
@@ -244,41 +292,27 @@ impl WindowCheck {
                 // Exercise the exact clipboard payloads without modifying the system clipboard.
                 let valid = editor.field.update(cx, |f, cx| {
                     let copy = f.copy_selection(false, w, cx).and_then(|item| item.text());
-                    if copy.as_deref() != Some("流式回复") || f.text != "流式回复" {
+                    if copy.as_deref() != Some("首次对话测试") || f.text != "首次对话测试"
+                    {
                         return false;
                     }
                     let cut = f.copy_selection(true, w, cx).and_then(|item| item.text());
                     if copy != cut || !f.text.is_empty() || f.menu_actions() != [Key::Paste] {
                         return false;
                     }
-                    f.paste("修改后的回复", w, cx);
+                    f.paste("修改后的输入", w, cx);
                     true
                 });
                 if !valid {
                     return Some(false);
                 }
                 desktop.branch(editor.index, Some(editor.field.read(cx).text.clone()), cx);
-                Self::Branched
-            }
-            Self::Branched => {
-                if chat.frame.history.rows.last()?.body != "修改后的回复"
-                    || chat.frame.levels.session.id.is_none()
-                {
-                    return Some(false);
-                }
-                let index = chat
-                    .frame
-                    .history
-                    .rows
-                    .iter()
-                    .position(|r| r.kind == RowKind::User)?;
-                desktop.message_action(index, Key::Fork, w, cx);
                 Self::DraftBranch
             }
             Self::DraftBranch => {
                 return Some(
                     chat.frame.history.rows.is_empty()
-                        && chat.composer.draft.read(cx).text == "首次对话测试"
+                        && chat.composer.draft.read(cx).text == "修改后的输入"
                         && desktop.chats.values().any(|c| {
                             c.frame
                                 .history
@@ -705,11 +739,41 @@ impl WindowCheck {
                     return Some(false);
                 }
                 desktop.key(&key("escape"), w, cx);
-                desktop.key(&key("up"), w, cx);
-                desktop.key(&key("up"), w, cx);
+                desktop.key(&key("down"), w, cx);
                 desktop.key(&key("enter"), w, cx);
-                desktop.preferences.expanded_provider = Some("OpenAI".into());
-                Self::ModelPreferences
+                Self::Extension(Section::Mcp)
+            }
+            Self::Extension(section) => {
+                if desktop.preferences.section != Some(section) {
+                    return Some(false);
+                }
+                let ext = desktop.preferences.extension.as_ref()?;
+                if ext.busy {
+                    return None;
+                }
+                if ext.status.is_some() {
+                    return Some(false);
+                }
+                desktop.edit_extension(true, cx);
+                Self::ExtensionEditor(section)
+            }
+            Self::ExtensionEditor(section) => {
+                let ext = desktop.preferences.extension.as_ref()?;
+                if !ext.editing || !ext.fields[0].read(cx).focus.is_focused(w) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                desktop.key(&key("escape"), w, cx);
+                desktop.key(&key("down"), w, cx);
+                if section == Section::Mcp {
+                    desktop.key(&key("enter"), w, cx);
+                    Self::Extension(Section::Skills)
+                } else {
+                    desktop.key(&key("down"), w, cx);
+                    desktop.key(&key("enter"), w, cx);
+                    desktop.preferences.expanded_provider = Some("OpenAI".into());
+                    Self::ModelPreferences
+                }
             }
             Self::ModelPreferences => {
                 if desktop.preferences.section != Some(Section::Models) {
@@ -817,6 +881,13 @@ impl WindowCheck {
                 }
                 chat.notes.select(Some(0), cx);
                 desktop.refocus = true;
+                Self::NotePreview
+            }
+            Self::NotePreview => {
+                if chat.notes.editing || chat.notes.focus().is_some() {
+                    return Some(false);
+                }
+                desktop.key(&key("enter"), w, cx);
                 Self::NoteEditor
             }
             Self::NoteEditor => {

@@ -78,6 +78,24 @@ impl Desktop {
             return;
         }
         if self.preferences.open {
+            if let Some(ext) = &self.preferences.extension
+                && ext.editing
+            {
+                let fields = ext.fields.iter().collect::<Vec<_>>();
+                if fields.iter().any(|f| f.read(cx).composing()) {
+                    return;
+                }
+                match k.key.as_str() {
+                    "s" if cmd => self.save_extension(cx),
+                    "tab" => {
+                        cycle_focus(&fields, k.modifiers.shift, w, cx);
+                    }
+                    "escape" => self.edit_extension(false, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+                return;
+            }
             let fields = &self.preferences.fields;
             if fields.iter().any(|f| f.read(cx).composing()) {
                 return;
@@ -145,7 +163,21 @@ impl Desktop {
         }
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
-        if c.panel == Panel::Memory && c.notes.selected.is_some() {
+        if c.panel == Panel::Memory && c.notes.selected.is_some() && !c.notes.editing {
+            match k.key.as_str() {
+                "escape" => c.notes.select(None, cx),
+                "enter" => c.notes.editing = true,
+                "c" if cmd => cx.write_to_clipboard(ClipboardItem::new_string(
+                    c.notes.body.read(cx).text.clone(),
+                )),
+                _ => return,
+            }
+            self.refocus = true;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
+        if c.panel == Panel::Memory && c.notes.editing {
             if cmd && k.key == "s" {
                 self.save_note(false, cx);
                 cx.stop_propagation();

@@ -36,7 +36,6 @@ catalog! {
     Cut:"剪切","Cut","切り取り","잘라내기";
     Paste:"粘贴","Paste","貼り付け","붙여넣기";
     Fork:"从此处分叉","Branch from here","ここから分岐","여기서 분기";
-    EditBranch:"编辑并分叉","Edit in new branch","編集して分岐","편집 후 분기";
     DeleteProject:"删除项目","Delete project","プロジェクトを削除","프로젝트 삭제";
     ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿？此操作无法撤销，项目文件将保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Project files will be kept.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。プロジェクトファイルは保持されます。","프로젝트의 모든 대화, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 프로젝트 파일은 유지됩니다.";
     WorkedFor:"用时","Worked for","所要時間","소요 시간";
@@ -73,6 +72,16 @@ catalog! {
     MissingTool:"未在 PATH 中找到","Missing from PATH","PATH にありません","PATH에 없음";
     ToolHint:"仅检查可执行文件路径。安装工具或修改 PATH 后请重启 Oven。","Checks executable paths only. Restart Oven after changing PATH or installing tools.","実行ファイルのパスのみ確認します。ツールのインストールや PATH の変更後は Oven を再起動してください。","실행 파일 경로만 확인합니다. 도구 설치 또는 PATH 변경 후 Oven을 다시 시작하세요.";
     Language:"界面语言","Language","表示言語","표시 언어";
+    Mcp:"MCP 服务器","MCP servers","MCP サーバー","MCP 서버";
+    Skills:"技能 · SKILL","Skills · SKILL","スキル · SKILL","스킬 · SKILL";
+    SkillHint:"新建用户技能，下一次对话生效。项目 .oven/skills 下的同名技能优先。","Create a user skill for new chats. Project skills in .oven/skills take precedence.","ユーザースキルは新しいチャットに適用されます。.oven/skills の同名スキルが優先されます。","새 채팅에 적용됩니다. 프로젝트 .oven/skills의 같은 이름이 우선합니다.";
+    SkillName:"技能名称","Skill name","スキル名","스킬 이름";
+    BadSkill:"请填写全部内容。名称只允许字母、数字、连字符和下划线。","Complete all fields. Use letters, numbers, hyphens or underscores in names.","全項目を入力してください。名前には文字、数字、ハイフン、下線が使えます。","모든 항목을 입력하세요. 이름에는 문자, 숫자, 하이픈, 밑줄만 허용됩니다.";
+    SkillExists:"技能目录已存在，请换一个名称。","Skill folder already exists. Choose another name.","既存のフォルダーです。別の名前を指定してください。","이미 있는 폴더입니다. 다른 이름을 선택하세요.";
+    AddSkill:"新建技能","Create skill","スキルを作成","스킬 만들기";
+    McpHint:"仅编辑用户配置的 [mcps] 部分。清空后保存会移除全部用户服务器。","Edit only [mcps]. Saving an empty section removes all user servers.","[mcps] のみ編集できます。空で保存すると全ユーザーサーバーを削除します。","[mcps]만 편집하세요. 비워서 저장하면 사용자 서버가 모두 삭제됩니다.";
+    BadMcp:"请检查 TOML 格式，每个 [mcps.名称] 需填写 command 或 HTTP(S) url。","Check TOML. Each [mcps.name] needs a command or HTTP(S) URL.","各 [mcps.名前] に command または HTTP(S) url が必要です。","TOML을 확인하세요. [mcps.이름]에 command 또는 HTTP(S) url이 필요합니다.";
+    EditMcp:"编辑用户 MCP 配置","Edit user MCP settings","ユーザー MCP 設定を編集","사용자 MCP 설정 편집";
     UserConfig:"用户配置","User configuration","ユーザー設定","사용자 설정";
     EditConfig:"打开 config.toml","Open config.toml","config.toml を開く","config.toml 열기";
     Reveal:"显示位置","Show in folder","フォルダで表示","폴더에서 보기";

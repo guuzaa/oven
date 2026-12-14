@@ -18,49 +18,65 @@ struct Branch {
     draft: Option<Draft>,
 }
 
+impl Row {
+    pub(super) fn branch_action(&self) -> Option<Key> {
+        self.message_index?;
+        match self.kind {
+            RowKind::User | RowKind::Reply => Some(Key::Edit),
+            RowKind::Assistant => Some(Key::Fork),
+            _ => None,
+        }
+    }
+}
+
 impl Branch {
     // A question tool and its reply form one exchange. At that boundary,
     // turn the question into assistant text so no unresolved call is replayed.
     fn at(rows: &[Arc<Row>], raw: usize, edited: Option<String>) -> Option<Self> {
         let row = rows.get(raw)?;
-        let text = edited.unwrap_or_else(|| row.body.clone());
-        let mut draft = None;
-        let mut index = row.message_index?;
-        let mut answer = None;
-        match row.kind {
-            RowKind::User => {
-                draft = Some(Draft {
-                    text,
-                    images: row.images.clone(),
-                });
-            }
-            RowKind::Reply => {
-                let question = rows[..raw]
-                    .iter()
-                    .rposition(|r| matches!(r.kind, RowKind::Question(_)))?;
-                let prefix = Self::at(rows, question, None)?;
-                index = prefix.index;
-                answer = prefix.answer;
-                draft = Some(Draft {
-                    text,
-                    images: vec![],
-                });
-            }
-            RowKind::Assistant | RowKind::Question(_) => {
-                let mut parts: Vec<_> = rows[..raw]
-                    .iter()
-                    .filter(|r| r.message_index == Some(index) && r.kind == RowKind::Assistant)
-                    .map(|r| r.body.as_str())
-                    .collect();
-                parts.push(&text);
-                answer = Some(parts.join("\n\n"));
-            }
-            _ => return None,
+        let expected = if edited.is_some() {
+            Key::Edit
+        } else {
+            Key::Fork
+        };
+        if row.branch_action()? != expected {
+            return None;
         }
+        let Some(text) = edited else {
+            return Self::answer(rows, raw);
+        };
+        let mut branch = if row.kind == RowKind::Reply {
+            let question = rows[..raw]
+                .iter()
+                .rposition(|r| matches!(r.kind, RowKind::Question(_)))?;
+            Self::answer(rows, question)?
+        } else {
+            Self {
+                index: row.message_index?,
+                answer: None,
+                draft: None,
+            }
+        };
+        branch.draft = Some(Draft {
+            text,
+            images: row.images.clone(),
+        });
+        Some(branch)
+    }
+
+    fn answer(rows: &[Arc<Row>], raw: usize) -> Option<Self> {
+        let row = rows.get(raw)?;
+        let index = row.message_index?;
+        let mut parts: Vec<_> = rows[..raw]
+            .iter()
+            .filter(|r| r.message_index == Some(index) && r.kind == RowKind::Assistant)
+            .map(|r| r.body.as_str())
+            .collect();
+        parts.push(&row.body);
         Some(Self {
             index,
-            answer,
-            draft,
+            answer: Some(parts.join("\n\n")),
+            draft: None,
         })
     }
 }
@@ -148,7 +164,7 @@ impl Desktop {
         let Some(row) = Activity::row(&c.frame, index) else {
             return;
         };
-        if !c.idle() || self.branching || row.message_index.is_none() {
+        if !c.idle() || self.branching || row.branch_action() != Some(action) {
             return;
         }
         if action == Key::Edit {
@@ -232,8 +248,12 @@ mod tests {
         let prompt = Branch::at(&rows, 0, Some("new".into())).unwrap();
         assert_eq!(prompt.index, 0);
         assert_eq!(prompt.draft.unwrap().text, "new");
-        let question = Branch::at(&rows, 1, None).unwrap();
-        assert_eq!(question.answer.as_deref(), Some("which?"));
+        for i in [0, 1, 2] {
+            assert!(Branch::at(&rows, i, None).is_none());
+        }
+        for i in [1, 3, 4] {
+            assert!(Branch::at(&rows, i, Some("edited".into())).is_none());
+        }
         let reply = Branch::at(&rows, 2, Some("B".into())).unwrap();
         assert_eq!(reply.index, 1);
         assert_eq!(reply.answer.as_deref(), Some("which?"));
@@ -243,11 +263,8 @@ mod tests {
             Some("first")
         );
         assert_eq!(
-            Branch::at(&rows, 4, Some("edited".into()))
-                .unwrap()
-                .answer
-                .as_deref(),
-            Some("first\n\nedited")
+            Branch::at(&rows, 4, None).unwrap().answer.as_deref(),
+            Some("first\n\nlast")
         );
     }
 }

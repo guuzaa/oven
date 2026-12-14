@@ -252,7 +252,14 @@ impl Desktop {
             return;
         }
         if self.preferences.open {
-            self.focus.focus(w, cx);
+            if let Some(ext) = &self.preferences.extension
+                && ext.editing
+                && !ext.busy
+            {
+                ext.fields[0].read(cx).focus.clone().focus(w, cx);
+            } else {
+                self.focus.focus(w, cx);
+            }
             return;
         }
         let Some(i) = self.active else {
@@ -269,7 +276,7 @@ impl Desktop {
                     c.setup.fields().first().copied()
                 }
             }
-            Panel::Memory => Some(c.notes.focus()),
+            Panel::Memory => c.notes.focus(),
             Panel::Models => Some(&c.model),
             Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,

@@ -256,27 +256,27 @@ impl Reading {
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
         let mut actions = bar().gap_0();
-        if idle && super::message_actions::editable(row) {
-            for (id, icon, label, key) in [
-                ("edit", Icon::New, Key::EditBranch, Key::Edit),
-                ("branch", Icon::Fork, Key::Fork, Key::Fork),
-            ] {
-                let target = view.clone();
-                actions = actions.child(
-                    t.control((id, index))
-                        .w(px(28.))
-                        .aria_label(lang.get(label))
-                        .text_color(rgb(t.muted))
-                        .child(icon.draw(15.))
-                        .on_click(move |_, w, cx| {
-                            let _ = target.update(cx, |s, cx| {
-                                if style.current(s).is_some() {
-                                    s.message_action(index, key, w, cx);
-                                }
-                            });
-                        }),
-                );
-            }
+        if idle && let Some(key) = row.branch_action() {
+            let (id, icon) = if key == Key::Edit {
+                ("edit", Icon::New)
+            } else {
+                ("branch", Icon::Fork)
+            };
+            let target = view.clone();
+            actions = actions.child(
+                t.control((id, index))
+                    .w(px(28.))
+                    .aria_label(lang.get(key))
+                    .text_color(rgb(t.muted))
+                    .child(icon.draw(15.))
+                    .on_click(move |_, w, cx| {
+                        let _ = target.update(cx, |s, cx| {
+                            if style.current(s).is_some() {
+                                s.message_action(index, key, w, cx);
+                            }
+                        });
+                    }),
+            );
         }
         let copy_view = view.clone();
         let copy = t
@@ -366,9 +366,7 @@ impl Reading {
                     })
                     .when(row.kind == RowKind::Stopped, |b| {
                         b.child(t.muted(lang.get(Key::Stopped)))
-                    })
-                    .child(div().flex_1())
-                    .child(actions.child(copy));
+                    });
                 let mut message = column()
                     .id(("message", index))
                     .w_full()
@@ -457,7 +455,7 @@ impl Reading {
                         );
                     }
                 }
-                message.into_any_element()
+                message.child(actions.child(copy)).into_any_element()
             }
             RowKind::Thinking(_) | RowKind::Tool(_) => {
                 let thinking = matches!(row.kind, RowKind::Thinking(_));

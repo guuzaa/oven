@@ -1,13 +1,5 @@
 use super::*;
 
-pub(super) fn editable(row: &Row) -> bool {
-    row.message_index.is_some()
-        && matches!(
-            row.kind,
-            RowKind::User | RowKind::Assistant | RowKind::Question(_) | RowKind::Reply
-        )
-}
-
 impl Desktop {
     pub(super) fn message_popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (position, index) = self.message_menu?;
@@ -20,16 +12,18 @@ impl Desktop {
             s.message_menu = None;
             cx.notify();
         }));
-        for (id, icon, label, action) in [
-            ("copy-message", Icon::Copy, Key::Copy, Key::Copy),
-            ("edit-message", Icon::New, Key::EditBranch, Key::Edit),
-            ("branch-message", Icon::Fork, Key::Fork, Key::Fork),
+        for (id, icon, action) in [
+            ("copy-message", Icon::Copy, Key::Copy),
+            ("edit-message", Icon::New, Key::Edit),
+            ("branch-message", Icon::Fork, Key::Fork),
         ] {
-            if action != Key::Copy && (!row.is_some_and(editable) || !c.idle() || self.branching) {
+            if action != Key::Copy
+                && (row.and_then(Row::branch_action) != Some(action) || !c.idle() || self.branching)
+            {
                 continue;
             }
             menu =
-                menu.child(self.theme.nav(id, icon, self.t(label)).on_click(
+                menu.child(self.theme.nav(id, icon, self.t(action)).on_click(
                     cx.listener(move |s, _, w, cx| s.message_action(index, action, w, cx)),
                 ));
         }
@@ -63,7 +57,7 @@ impl Desktop {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.t(Key::EditBranch)),
+                                .child(self.t(Key::Edit)),
                         )
                         .child(t.field(&field, w, cx))
                         .child(
@@ -77,14 +71,16 @@ impl Desktop {
                                             cx.notify();
                                         })),
                                 )
-                                .child(t.button("save-edit", self.t(Key::Fork), true).on_click(
-                                    cx.listener(move |s, _, _, cx| {
-                                        let text = field.read(cx).text.clone();
-                                        if !text.trim().is_empty() {
-                                            s.branch(index, Some(text), cx);
-                                        }
-                                    }),
-                                )),
+                                .child(
+                                    t.button("save-edit", self.t(Key::Continue), true).on_click(
+                                        cx.listener(move |s, _, _, cx| {
+                                            let text = field.read(cx).text.clone();
+                                            if !text.trim().is_empty() {
+                                                s.branch(index, Some(text), cx);
+                                            }
+                                        }),
+                                    ),
+                                ),
                         ),
                 ),
         )

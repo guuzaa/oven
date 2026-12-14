@@ -2,19 +2,23 @@ use super::*;
 use runtime::settings::{self, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Section {
+pub(crate) enum Section {
     Language,
     Models,
     Config,
     Environment,
+    Mcp,
+    Skills,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::Language,
         Self::Models,
         Self::Config,
         Self::Environment,
+        Self::Mcp,
+        Self::Skills,
     ];
 
     pub fn title(self) -> Key {
@@ -22,12 +26,15 @@ impl Section {
             Self::Language => Key::Language,
             Self::Models => Key::Settings,
             Self::Config => Key::UserConfig,
+            Self::Mcp => Key::Mcp,
+            Self::Skills => Key::Skills,
             Self::Environment => Key::Environment,
         }
     }
 }
 
 pub(super) struct Preferences {
+    pub extension: Option<super::extensions::Extensions>,
     pub section: Option<Section>,
     pub cursor: Option<usize>,
     pub tools: runtime::environment::Tools,
@@ -41,6 +48,7 @@ pub(super) struct Preferences {
 impl Preferences {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            extension: None,
             section: None,
             cursor: None,
             tools: vec![],
@@ -64,6 +72,7 @@ impl Desktop {
             .get_mut(&i)
             .unwrap()
             .open_panel(panel, self.preferences.open);
+        self.preferences.extension = None;
         self.preferences.open = false;
         self.groups.take();
         self.refocus = true;
@@ -72,6 +81,9 @@ impl Desktop {
 
     pub(super) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
         self.preferences.section = Some(section);
+        if matches!(section, Section::Mcp | Section::Skills) {
+            self.load_extensions(section, cx);
+        }
         self.preferences.cursor = None;
         self.refocus = true;
         cx.notify();
@@ -80,6 +92,7 @@ impl Desktop {
     pub(super) fn navigate_back(&mut self, cx: &mut Context<Self>) {
         if self.preferences.open {
             if let Some(section) = self.preferences.section.take() {
+                self.preferences.extension = None;
                 self.preferences.cursor = Section::ALL.iter().position(|&item| item == section);
                 self.refocus = true;
                 cx.notify();
@@ -142,6 +155,7 @@ impl Desktop {
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().leave_settings(cx);
         }
+        self.preferences.extension = None;
         self.preferences.open = false;
         self.refocus = true;
         cx.notify()

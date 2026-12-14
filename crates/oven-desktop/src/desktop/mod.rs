@@ -2,6 +2,7 @@
 mod activity;
 mod branch;
 mod chat;
+mod extensions;
 mod handoff;
 mod images;
 mod keyboard;

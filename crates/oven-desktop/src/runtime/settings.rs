@@ -52,14 +52,7 @@ pub fn save(old: Values, new: Values) -> Result<Values, Key> {
     update(&path()?, old, new)
 }
 fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
-    // Replace the target of a linked config without removing the link.
-    let resolved;
-    let path = if path.is_symlink() {
-        resolved = path.canonicalize().map_err(|_| Key::ConfigFailed)?;
-        resolved.as_path()
-    } else {
-        path
-    };
+    let path = &resolve(path)?;
     let source = read(path)?;
     if parse(&source)? != old {
         return Err(Key::ConfigChanged);
@@ -80,6 +73,17 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
     }
     let text = doc.to_string();
     let values = parse(&text)?;
+    persist(path, &source, &text)?;
+    Ok(values)
+}
+fn resolve(path: &Path) -> Result<PathBuf, Key> {
+    if path.is_symlink() {
+        path.canonicalize().map_err(|_| Key::ConfigFailed)
+    } else {
+        Ok(path.to_owned())
+    }
+}
+fn persist(path: &Path, source: &str, text: &str) -> Result<(), Key> {
     let parent = path.parent().ok_or(Key::ConfigFailed)?;
     std::fs::create_dir_all(parent).map_err(|_| Key::ConfigFailed)?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|_| Key::ConfigFailed)?;
@@ -90,12 +94,143 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
         return Err(Key::ConfigChanged);
     }
     file.persist(path).map_err(|_| Key::ConfigFailed)?;
-    Ok(values)
+    Ok(())
+}
+
+fn mcp_section(doc: &DocumentMut) -> String {
+    let mut section = DocumentMut::new();
+    if let Some(item) = doc.get("mcps") {
+        section["mcps"] = item.clone();
+    }
+    section.to_string()
+}
+
+pub fn mcp_config(path: &Path, edits: Option<(String, String)>) -> Result<String, Key> {
+    let path = resolve(path)?;
+    let source = read(&path)?;
+    let mut doc = source.parse::<DocumentMut>().map_err(|_| Key::BadConfig)?;
+    let current = mcp_section(&doc);
+    let Some((initial, text)) = edits else {
+        return Ok(current);
+    };
+    if initial != current {
+        return Err(Key::ConfigChanged);
+    }
+    let mut input = text.parse::<DocumentMut>().map_err(|_| Key::BadMcp)?;
+    if input.iter().any(|(key, _)| key != "mcps") {
+        return Err(Key::BadMcp);
+    }
+    let config: AppConfig = toml::from_str(&text).map_err(|_| Key::BadMcp)?;
+    let mut registry = oven_app::mcp::McpRegistry::new();
+    for (name, server) in config.mcps {
+        if name.trim().is_empty() {
+            return Err(Key::BadMcp);
+        }
+        if let Some(endpoint) = server.url.as_deref().filter(|s| !s.trim().is_empty()) {
+            let url = url::Url::parse(endpoint).map_err(|_| Key::BadMcp)?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(Key::BadMcp);
+            }
+        }
+        registry.register(name, server).map_err(|_| Key::BadMcp)?;
+    }
+    if let Some(item) = input.remove("mcps") {
+        doc["mcps"] = item;
+    } else {
+        doc.remove("mcps");
+    }
+    let updated = doc.to_string();
+    parse(&updated)?;
+    persist(&path, &source, &updated)?;
+    Ok(mcp_section(&doc))
+}
+
+pub fn create_skill(dir: &Path, [name, description, body]: [String; 3]) -> Result<(), Key> {
+    let name = name.trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        || description.trim().is_empty()
+        || body.trim().is_empty()
+    {
+        return Err(Key::BadSkill);
+    }
+    let content = format!(
+        "---\ndescription: {}\n---\n\n{}\n",
+        serde_json::Value::String(description.trim().into()),
+        body.trim_end()
+    );
+    std::fs::create_dir_all(dir).map_err(|_| Key::ConfigFailed)?;
+    let folder = dir.join(name);
+    std::fs::create_dir(&folder).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            Key::SkillExists
+        } else {
+            Key::ConfigFailed
+        }
+    })?;
+    persist(&folder.join(oven_app::SKILL_FILE), "", &content)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mcp_round_trip_is_scoped_and_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "max_iters = 10 # keep\n[providers.openai]\nmodel = 'test'\n";
+        std::fs::write(&path, original).unwrap();
+        assert_eq!(mcp_config(&path, None).unwrap(), "");
+        for invalid in [
+            "max_iters = 2",
+            "[mcps.bad]",
+            "[mcps.bad]\nurl='bad'",
+            "[mcps",
+        ] {
+            assert_eq!(
+                mcp_config(&path, Some((String::new(), invalid.into()))),
+                Err(Key::BadMcp)
+            );
+            assert_eq!(read(&path).unwrap(), original);
+        }
+        let text = "[mcps.local]\ncommand='example'\nargs=['one']\n[mcps.remote]\nurl='https://example.org/mcp'\n";
+        let saved = mcp_config(&path, Some((String::new(), text.into()))).unwrap();
+        assert_eq!(saved, mcp_config(&path, None).unwrap());
+        assert!(!saved.contains("providers"));
+        assert_eq!(
+            toml::from_str::<AppConfig>(&read(&path).unwrap())
+                .unwrap()
+                .mcps
+                .len(),
+            2
+        );
+        assert_eq!(
+            mcp_config(&path, Some(Default::default())),
+            Err(Key::ConfigChanged)
+        );
+        mcp_config(&path, Some((saved, String::new()))).unwrap();
+        assert_eq!(read(&path).unwrap(), original);
+    }
+
+    #[tokio::test]
+    async fn skill_is_discoverable_and_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let create = |id: &str| {
+            create_skill(
+                dir.path(),
+                [id.into(), "Use: \"test\"".into(), "body".into()],
+            )
+        };
+        assert_eq!(create("../bad"), Err(Key::BadSkill));
+        create("test-skill").unwrap();
+        assert_eq!(create("test-skill"), Err(Key::SkillExists));
+        let mut registry = oven_app::SkillRegistry::new();
+        registry.load_from_dirs(&[dir.path().to_owned()]).await;
+        assert!(registry.contains("test-skill"));
+    }
+
     #[test]
     fn edits_preserve_comments_and_detect_conflicts() {
         let dir = tempfile::tempdir().unwrap();
