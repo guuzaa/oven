@@ -1,4 +1,5 @@
 ---
+import HeaderWaves from "../components/HeaderWaves.astro";
 import Layout from "../layouts/Layout.astro";
 import {
   ArrowUp,
@@ -109,31 +110,11 @@ const references = [
     <article class="manual min-w-0">
       <section id="start">
         <header class="relative isolate overflow-hidden rounded-2xl border border-rule bg-surface p-6 sm:p-9">
-          <svg
-            aria-hidden="true"
+          <HeaderWaves
             class="absolute right-0 bottom-0 -z-10 h-44 translate-x-1/2 text-brand/50 sm:translate-x-1/3 lg:translate-x-1/4"
-            viewBox="0 0 440 180"
-            fill="none"
-          >
-            {Array.from({ length: 36 }, (_, i) => (
-              <path
-                stroke="currentColor"
-                opacity={1 - i * 0.022}
-                d={
-                  "M0 200 C160 " +
-                  (125 + i * 6) +
-                  " 165 " +
-                  (40 - i * 3) +
-                  " 285 " +
-                  (84 + i * 3) +
-                  " S420 " +
-                  (25 + i * 4) +
-                  " 480 " +
-                  (-50 + i * 5)
-                }
-              />
-            ))}
-          </svg>
+            count={36}
+            fade={0.022}
+          />
           <p class="eyebrow">Oven documentation</p>
           <h1 class="heading">Quickstart</h1>
           <p class="mt-4 max-w-[26rem] text-balance text-secondary max-sm:max-w-[75%]">

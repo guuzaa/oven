@@ -6,6 +6,7 @@ use crate::core::memory::{DESCRIPTION_LABEL, KIND_LABEL, SOURCE_LABEL};
 use crate::core::session::{Session, canonical_root};
 use crate::memory::{AMBIGUOUS_MEMORY, MEMORY_DISABLED, NO_MEMORIES, REMOVED_MEMORY};
 use crate::platform::trace::TraceMode;
+use crate::test_support::MockProvider;
 use crate::{App, AppBuilder, NOTICE_MARK, NodeStatus};
 use crate::{LocalShell, runtime::*};
 use oven_mem::NOT_FOUND;
@@ -164,55 +165,6 @@ fn thinking_response(thinking: &str, text: &str) -> Response {
     let mut response = text_response(text);
     response.content.insert(0, ContentBlock::thinking(thinking));
     response
-}
-
-struct MockProvider {
-    responses: std::sync::Mutex<std::collections::VecDeque<Response>>,
-}
-
-impl MockProvider {
-    fn new(responses: Vec<Response>) -> Self {
-        Self {
-            responses: std::sync::Mutex::new(responses.into()),
-        }
-    }
-}
-
-#[async_trait]
-impl Provider for MockProvider {
-    async fn complete(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("mock".into())
-    }
 }
 
 /// Provider that records every request model and echoes it back, so tests
@@ -1840,54 +1792,63 @@ async fn open_session_resumes_existing_id() {
     assert_eq!(loaded.iter().filter(|m| m.role == Role::User).count(), 2);
 }
 
+struct BlockOnceProvider {
+    name: &'static str,
+    reply: &'static str,
+    release: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+#[async_trait]
+impl Provider for BlockOnceProvider {
+    async fn complete(
+        &self,
+        _req: &Request,
+        _options: &CallOptions,
+    ) -> Result<Response, ProviderError> {
+        let rx = self.release.lock().unwrap().take();
+        if let Some(rx) = rx {
+            let _ = rx.await;
+        }
+        Ok(text_response(self.reply))
+    }
+
+    async fn stream(
+        &self,
+        _req: &Request,
+        _options: &CallOptions,
+    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
+        Err(ProviderError::Api {
+            status: 500,
+            body: "no stream".into(),
+        })
+    }
+
+    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
+        ModelInfo::non_streaming(&self.provider_name(), id)
+    }
+
+    fn provider_name(&self) -> ProviderName {
+        ProviderName::Custom(self.name.into())
+    }
+}
+
+fn block_once(name: &'static str, reply: &'static str) -> (oneshot::Sender<()>, BlockOnceProvider) {
+    let (tx, rx) = oneshot::channel();
+    (
+        tx,
+        BlockOnceProvider {
+            name,
+            reply,
+            release: Mutex::new(Some(rx)),
+        },
+    )
+}
+
 #[tokio::test]
 async fn cancel_during_turn_returns_idle() {
-    use tokio::sync::oneshot;
-
-    struct BlockProvider {
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait]
-    impl Provider for BlockProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-            }
-            Ok(text_response("late"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("block".into())
-        }
-    }
-
     // stream fails → agent falls back to complete, which blocks
     // until we cancel (cancel wins the select over complete).
-    let (tx, rx) = oneshot::channel();
-    let provider = BlockProvider {
-        release: Mutex::new(Some(rx)),
-    };
+    let (tx, provider) = block_once("block", "late");
 
     let tmp = tempdir::TempDir::new("app-runtime-cancel").unwrap();
     let app = AppBuilder::new(tmp.path());
@@ -1919,52 +1880,9 @@ async fn cancel_during_turn_returns_idle() {
 
 #[tokio::test]
 async fn user_input_during_turn_is_buffered_and_runs_after() {
-    use tokio::sync::oneshot;
-
-    struct BlockOnceProvider {
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait]
-    impl Provider for BlockOnceProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-            }
-            Ok(text_response("done"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("block-once".into())
-        }
-    }
-
     // The first turn blocks until released; a UserInput sent while it is
     // in flight must be buffered and run as its own turn afterwards.
-    let (tx, rx) = oneshot::channel();
-    let provider = BlockOnceProvider {
-        release: Mutex::new(Some(rx)),
-    };
+    let (tx, provider) = block_once("block-once", "done");
 
     let tmp = tempdir::TempDir::new("app-runtime-buffer").unwrap();
     let app = AppBuilder::new(tmp.path());
@@ -2448,53 +2366,10 @@ async fn rewind_all_turns_clears_session_content() {
 
 #[tokio::test]
 async fn rewind_during_turn_is_queued_until_turn_ends() {
-    use tokio::sync::oneshot;
-
-    struct BlockOnceProvider {
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait]
-    impl Provider for BlockOnceProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-            }
-            Ok(text_response("done"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("rewind-block".into())
-        }
-    }
-
     // Rewind sent while a turn is in flight must be applied after the
     // turn completes (the TUI never does this, but a stale sender or
     // boundary race must stay safe).
-    let (tx, rx) = oneshot::channel();
-    let provider = BlockOnceProvider {
-        release: Mutex::new(Some(rx)),
-    };
+    let (tx, provider) = block_once("rewind-block", "done");
 
     let tmp = tempdir::TempDir::new("app-runtime-rewind-queue").unwrap();
     let app = AppBuilder::new(tmp.path());
@@ -3767,50 +3642,7 @@ async fn successful_turn_lifecycle_matches_invariants() {
 
 #[tokio::test]
 async fn cancelled_turn_lifecycle_matches_invariants() {
-    use tokio::sync::oneshot;
-
-    struct BlockProvider {
-        release: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait]
-    impl Provider for BlockProvider {
-        async fn complete(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<Response, ProviderError> {
-            let rx = self.release.lock().unwrap().take();
-            if let Some(rx) = rx {
-                let _ = rx.await;
-            }
-            Ok(text_response("late"))
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "no stream".into(),
-            })
-        }
-
-        fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-            ModelInfo::non_streaming(&self.provider_name(), id)
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("block-lifecycle".into())
-        }
-    }
-
-    let (tx, rx) = oneshot::channel();
-    let provider = BlockProvider {
-        release: Mutex::new(Some(rx)),
-    };
+    let (tx, provider) = block_once("block-lifecycle", "late");
     let tmp = tempdir::TempDir::new("app-runtime-cancel-lifecycle").unwrap();
     let app = AppBuilder::new(tmp.path());
     let handle = spawn_app(&app, Box::new(provider)).await;
@@ -4286,41 +4118,48 @@ fn parallel_tool_response(calls: &[(&str, &str, serde_json::Value)]) -> Response
     }
 }
 
-/// Answers subagents only once both of them have asked: a driver that runs
-/// its calls one after another can therefore never finish the turn.
-struct RendezvousProvider {
-    responses: std::sync::Mutex<std::collections::VecDeque<Response>>,
-    arrived: tokio::sync::Barrier,
+enum SubagentWait {
+    Both(tokio::sync::Barrier),
+    Delay(Duration),
 }
 
-impl RendezvousProvider {
-    fn new(responses: Vec<Response>) -> Self {
+struct SubagentProvider {
+    driver: MockProvider,
+    wait: SubagentWait,
+}
+
+impl SubagentProvider {
+    fn rendezvous(responses: Vec<Response>) -> Self {
         Self {
-            responses: std::sync::Mutex::new(responses.into()),
-            arrived: tokio::sync::Barrier::new(2),
+            driver: MockProvider::new(responses),
+            wait: SubagentWait::Both(tokio::sync::Barrier::new(2)),
+        }
+    }
+    fn slow(responses: Vec<Response>, delay: Duration) -> Self {
+        Self {
+            driver: MockProvider::new(responses),
+            wait: SubagentWait::Delay(delay),
         }
     }
 }
 
 #[async_trait]
-impl Provider for RendezvousProvider {
+impl Provider for SubagentProvider {
     async fn complete(
         &self,
         req: &Request,
-        _options: &CallOptions,
+        options: &CallOptions,
     ) -> Result<Response, ProviderError> {
-        if is_subagent(req) {
-            self.arrived.wait().await;
-            return Ok(text_response("the subagent's report"));
+        if !is_subagent(req) {
+            return self.driver.complete(req, options).await;
         }
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
+        match &self.wait {
+            SubagentWait::Both(barrier) => {
+                barrier.wait().await;
+            }
+            SubagentWait::Delay(delay) => tokio::time::sleep(*delay).await,
+        }
+        Ok(text_response("the subagent's report"))
     }
 
     async fn stream(
@@ -4339,7 +4178,13 @@ impl Provider for RendezvousProvider {
     }
 
     fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("rendezvous".into())
+        ProviderName::Custom(
+            match self.wait {
+                SubagentWait::Both(_) => "rendezvous",
+                SubagentWait::Delay(_) => "slow-subagent",
+            }
+            .into(),
+        )
     }
 }
 
@@ -4359,7 +4204,7 @@ async fn tool_calls_in_one_step_run_concurrently() {
             }),
         )
     };
-    let mock = RendezvousProvider::new(vec![
+    let mock = SubagentProvider::rendezvous(vec![
         parallel_tool_response(&[delegate("c1", "one"), delegate("c2", "two")]),
         text_response("both done"),
     ]);
@@ -4869,63 +4714,6 @@ async fn a_subagent_usage_does_not_become_the_drivers_context() {
     handle.shutdown().await;
 }
 
-/// Answers a subagent's request slowly and the driver's from a script, so a
-/// test can cancel while a subagent is mid-flight.
-struct SlowSubagentProvider {
-    responses: std::sync::Mutex<std::collections::VecDeque<Response>>,
-    delay: Duration,
-}
-
-impl SlowSubagentProvider {
-    fn new(responses: Vec<Response>, delay: Duration) -> Self {
-        Self {
-            responses: std::sync::Mutex::new(responses.into()),
-            delay,
-        }
-    }
-}
-
-#[async_trait]
-impl Provider for SlowSubagentProvider {
-    async fn complete(
-        &self,
-        req: &Request,
-        _options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
-        if is_subagent(req) {
-            tokio::time::sleep(self.delay).await;
-            return Ok(text_response("the subagent's report"));
-        }
-        self.responses
-            .lock()
-            .unwrap()
-            .pop_front()
-            .ok_or_else(|| ProviderError::Api {
-                status: 500,
-                body: "no more mock responses".into(),
-            })
-    }
-
-    async fn stream(
-        &self,
-        _req: &Request,
-        _options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        Err(ProviderError::Api {
-            status: 500,
-            body: "stream disabled in mock".into(),
-        })
-    }
-
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
-    }
-
-    fn provider_name(&self) -> ProviderName {
-        ProviderName::Custom("slow-subagent".into())
-    }
-}
-
 /// A subagent runs with its own system prompt, which is what tells its
 /// requests apart from the driver's.
 fn is_subagent(req: &Request) -> bool {
@@ -4941,7 +4729,7 @@ fn is_subagent(req: &Request) -> bool {
 async fn agents_applies_mid_turn_while_clear_waits() {
     let tmp = tempdir::TempDir::new("app-runtime-agents-mid-turn").unwrap();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-    let mock = SlowSubagentProvider::new(
+    let mock = SubagentProvider::slow(
         vec![tool_response(
             "c1",
             "task",
@@ -5146,7 +4934,7 @@ async fn shutdown_reports_prompts_that_never_ran() {
 async fn cancelling_a_turn_cancels_its_subagent() {
     let tmp = tempdir::TempDir::new("app-runtime-subagent-cancel").unwrap();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
-    let mock = SlowSubagentProvider::new(
+    let mock = SubagentProvider::slow(
         vec![tool_response(
             "c1",
             "task",

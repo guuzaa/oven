@@ -97,13 +97,12 @@ impl FileMentionPopup {
         if !self.is_open() {
             return;
         }
-        list::draw_choice_list(
+        list::draw_suggestions(
             f,
             area,
             EMPTY_HINT,
-            self.matches
-                .iter()
-                .map(|path| (format!("@{path}"), String::new())),
+            '@',
+            self.matches.iter().map(|path| (path.as_str(), "")),
             self.selected,
         );
     }

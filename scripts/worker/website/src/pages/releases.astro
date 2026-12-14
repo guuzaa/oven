@@ -1,4 +1,5 @@
 ---
+import HeaderWaves from "../components/HeaderWaves.astro";
 import Layout from "../layouts/Layout.astro";
 import { compiledContent } from "../../../../../CHANGELOG.md";
 import { releasesFrom } from "../lib/releases";
@@ -63,31 +64,11 @@ const icons = new Map([
       {versions.map((v) => (
         <article id={v.id} class:list={["scroll-mt-36", { initial: v === initial }]}>
           <header class="relative isolate overflow-hidden rounded-2xl border border-rule bg-surface px-6 py-8 sm:p-10">
-            <svg
-              viewBox="0 0 440 180"
-              fill="none"
-              aria-hidden="true"
+            <HeaderWaves
               class="absolute inset-y-0 right-0 -z-10 h-full w-auto translate-x-1/2 text-brand/60 sm:translate-x-0"
-            >
-              {Array.from({ length: 38 }, (_, i) => (
-                <path
-                  stroke="currentColor"
-                  opacity={1 - i * 0.019}
-                  d={
-                    "M0 200 C160 " +
-                    (125 + i * 6) +
-                    " 165 " +
-                    (40 - i * 3) +
-                    " 285 " +
-                    (84 + i * 3) +
-                    " S420 " +
-                    (25 + i * 4) +
-                    " 480 " +
-                    (-50 + i * 5)
-                  }
-                />
-              ))}
-            </svg>
+              count={38}
+              fade={0.019}
+            />
             <div class="flex items-center gap-3">
               <h2 class="text-4xl font-semibold tracking-tighter sm:text-5xl">
                 <a href={"#" + v.id}>{v.label}</a>

@@ -1,0 +1,19 @@
+---
+interface Props {
+  class: string;
+  count: number;
+  fade: number;
+}
+
+const { class: className, count, fade } = Astro.props;
+---
+
+<svg aria-hidden="true" class={className} viewBox="0 0 440 180" fill="none">
+  {Array.from({ length: count }, (_, i) => (
+    <path
+      stroke="currentColor"
+      opacity={1 - i * fade}
+      d={`M0 200 C160 ${125 + i * 6} 165 ${40 - i * 3} 285 ${84 + i * 3} S420 ${25 + i * 4} 480 ${-50 + i * 5}`}
+    />
+  ))}
+</svg>

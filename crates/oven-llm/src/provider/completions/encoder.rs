@@ -18,6 +18,7 @@ use crate::domain::message::{ContentBlock, Message, Role};
 use crate::domain::options::CallOptions;
 use crate::domain::request::Request;
 use crate::domain::tool::{Tool, ToolChoice};
+use crate::provider::message::{encode_user_or_tool, system_text};
 use crate::provider::vendor::Channels;
 
 /// `encode_request` 及其子函数的编码失败原因。
@@ -117,9 +118,14 @@ fn encode_message(
 ) -> Result<(), CompletionsEncodeError> {
     match message.role {
         Role::System => out.push(encode_system_message(message)?),
-        Role::User => encode_user_message(message, out)?,
+        Role::User | Role::Tool => encode_user_or_tool(
+            message,
+            out,
+            CompletionsEncodeError::InvalidContent,
+            encode_user_parts,
+            encode_tool_result,
+        )?,
         Role::Assistant => out.push(encode_assistant_message(message)?),
-        Role::Tool => encode_tool_message(message, out)?,
     }
     Ok(())
 }
@@ -127,17 +133,7 @@ fn encode_message(
 /// 编码一条 `Role::System` 消息：仅允许 `Text` 内容块，其余内容块返回
 /// `EncodeError::InvalidContent`。
 fn encode_system_message(message: &Message) -> Result<WireMessage, CompletionsEncodeError> {
-    let mut text = String::new();
-    for block in &message.content {
-        match block {
-            ContentBlock::Text { text: t } => text.push_str(t),
-            other => {
-                return Err(CompletionsEncodeError::InvalidContent(format!(
-                    "system message may only contain text blocks, found {other:?}"
-                )));
-            }
-        }
-    }
+    let text = system_text(message).map_err(CompletionsEncodeError::InvalidContent)?;
     Ok(WireMessage {
         role: "system".to_string(),
         content: Some(text.into()),
@@ -145,64 +141,13 @@ fn encode_system_message(message: &Message) -> Result<WireMessage, CompletionsEn
     })
 }
 
-/// 编码一条 `Role::User` 消息：按内容块出现顺序，将连续的 `Text`/`Image`
-/// 块合并为一条 `user` wire 消息，将 `ToolResult` 块展开为独立的
-/// `role: "tool"` wire 消息，保持与其他内容块的相对顺序。
-///
-/// `ToolUse` 块不允许出现在 `Role::User` 消息中，返回
-/// `EncodeError::InvalidContent`。
-fn encode_user_message(
-    message: &Message,
-    out: &mut Vec<WireMessage>,
-) -> Result<(), CompletionsEncodeError> {
-    let mut pending: Vec<&ContentBlock> = Vec::new();
-
-    for block in &message.content {
-        match block {
-            ContentBlock::Text { .. } | ContentBlock::Image { .. } => {
-                pending.push(block);
-            }
-            ContentBlock::Thinking { .. } => {
-                return Err(CompletionsEncodeError::InvalidContent(
-                    "Thinking block is not allowed in a Role::User message".to_string(),
-                ));
-            }
-            ContentBlock::ToolUse(_) => {
-                return Err(CompletionsEncodeError::InvalidContent(
-                    "ToolUse block is not allowed in a Role::User message".to_string(),
-                ));
-            }
-            ContentBlock::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            } => {
-                flush_user_parts(&mut pending, out)?;
-                out.push(encode_tool_result(tool_use_id, content, *is_error)?);
-            }
-        }
-    }
-
-    flush_user_parts(&mut pending, out)?;
-    Ok(())
-}
-
-/// 将累积的连续 `Text`/`Image` 内容块合并为一条 `role: "user"` wire 消息并
-/// 追加到 `out`；若没有累积任何块则不产生消息。清空 `pending`。
-///
-fn flush_user_parts(
-    pending: &mut Vec<&ContentBlock>,
-    out: &mut Vec<WireMessage>,
-) -> Result<(), CompletionsEncodeError> {
-    if pending.is_empty() {
-        return Ok(());
-    }
+fn encode_user_parts(pending: &[ContentBlock]) -> Result<WireMessage, CompletionsEncodeError> {
     let content = if pending
         .iter()
         .any(|b| matches!(b, ContentBlock::Image { .. }))
     {
         let mut parts = Vec::with_capacity(pending.len());
-        for block in pending.drain(..) {
+        for block in pending {
             parts.push(match block {
                 ContentBlock::Text { text } => serde_json::json!({"type":"text","text":text}),
                 ContentBlock::Image { source } => {
@@ -217,19 +162,18 @@ fn flush_user_parts(
         serde_json::Value::Array(parts)
     } else {
         let mut text = String::new();
-        for block in pending.drain(..) {
+        for block in pending {
             if let ContentBlock::Text { text: part } = block {
                 text.push_str(part);
             }
         }
         text.into()
     };
-    out.push(WireMessage {
+    Ok(WireMessage {
         role: "user".into(),
         content: Some(content),
         ..Default::default()
-    });
-    Ok(())
+    })
 }
 
 /// 编码一个 `ContentBlock::ToolResult` 为一条独立的 `role: "tool"` wire
@@ -263,31 +207,6 @@ fn encode_tool_result(
         tool_call_id: Some(tool_use_id.to_string()),
         ..Default::default()
     })
-}
-
-/// 编码一条 `Role::Tool` 消息：将每个 `ToolResult` 块展开为独立的
-/// `role: "tool"` wire 消息，保持原始顺序。仅允许 `ToolResult` 内容块。
-fn encode_tool_message(
-    message: &Message,
-    out: &mut Vec<WireMessage>,
-) -> Result<(), CompletionsEncodeError> {
-    for block in &message.content {
-        match block {
-            ContentBlock::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            } => {
-                out.push(encode_tool_result(tool_use_id, content, *is_error)?);
-            }
-            other => {
-                return Err(CompletionsEncodeError::InvalidContent(format!(
-                    "Role::Tool message may only contain ToolResult blocks, found {other:?}"
-                )));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// 编码一条 `Role::Assistant` 消息：合并 `Text` 块为 `content`，合并
@@ -494,12 +413,12 @@ mod tests {
             },
         };
         let mut out = Vec::new();
-        encode_user_message(
+        encode_message(
             &Message::user(vec![image.clone(), ContentBlock::text("compare"), remote]),
             &mut out,
         )
         .unwrap();
-        encode_user_message(&Message::user(vec![image]), &mut out).unwrap();
+        encode_message(&Message::user(vec![image]), &mut out).unwrap();
         let first = serde_json::json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}});
         assert_eq!(
             out[0].content,
@@ -521,7 +440,7 @@ mod tests {
             },
         ]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].role, "user");
         assert_eq!(out[0].content, Some("here is the result:".into()));
@@ -546,7 +465,7 @@ mod tests {
             },
         ]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         let tool_call_ids: Vec<Option<String>> =
             out.iter().map(|m| m.tool_call_id.clone()).collect();
         assert_eq!(
@@ -565,7 +484,7 @@ mod tests {
             is_error: true,
         }]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         assert_eq!(out[0].content, Some("Error: boom".into()));
     }
 
@@ -581,7 +500,7 @@ mod tests {
             is_error: false,
         }]);
         let mut out = Vec::new();
-        let err = encode_user_message(&message, &mut out).unwrap_err();
+        let err = encode_message(&message, &mut out).unwrap_err();
         assert_eq!(
             err,
             CompletionsEncodeError::UnsupportedToolResultContent("call_1".to_string())
@@ -596,7 +515,7 @@ mod tests {
             serde_json::json!({}),
         )]);
         let mut out = Vec::new();
-        let err = encode_user_message(&message, &mut out).unwrap_err();
+        let err = encode_message(&message, &mut out).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
     }
 
@@ -608,7 +527,7 @@ mod tests {
             is_error: false,
         }]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].role, "tool");
     }
@@ -751,7 +670,7 @@ mod tests {
             },
         ]);
         let mut out = Vec::new();
-        encode_tool_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].role, "tool");
         assert_eq!(out[0].tool_call_id.as_deref(), Some("call_1"));
@@ -765,7 +684,7 @@ mod tests {
     fn tool_message_non_tool_result_errors() {
         let message = Message::tool(vec![ContentBlock::text("oops")]);
         let mut out = Vec::new();
-        let err = encode_tool_message(&message, &mut out).unwrap_err();
+        let err = encode_message(&message, &mut out).unwrap_err();
         assert!(matches!(err, CompletionsEncodeError::InvalidContent(_)));
     }
 

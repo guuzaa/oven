@@ -103,60 +103,14 @@ impl SlashCommand for Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::subagent::Subagents;
-    use async_trait::async_trait;
-    use futures::stream::BoxStream;
-    use oven_agent::Agent;
-    use oven_llm::{
-        CallOptions, ModelId, ModelInfo, Provider, ProviderError, ProviderKind, ProviderName,
-        Request, Response, Result as LlmResult, Router, StreamEvent,
-    };
-
-    struct MockProvider;
-
-    #[async_trait]
-    impl Provider for MockProvider {
-        async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> LlmResult<BoxStream<'static, LlmResult<StreamEvent>>> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-
-        fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-            None
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("mock".into())
-        }
-    }
-
-    fn fresh_agent() -> Agent {
-        let mut router = Router::new();
-        router.register(Box::new(MockProvider));
-        Agent::new(router, Vec::new())
-    }
+    use crate::commands::test_support::with_context;
+    use oven_llm::ProviderKind;
+    use oven_llm::ProviderName;
 
     fn run(args: &str) -> Result<CommandOutcome, AppError> {
-        with_context(|cx| Setup.execute(cx, args))
-    }
-
-    fn with_context<T>(run: impl FnOnce(&mut CommandContext<'_>) -> T) -> T {
-        let mut agent = fresh_agent();
-        let subagents = Subagents::bare(agent.id(), agent.router_handle());
-        run(&mut CommandContext::with_agent(&mut agent, &subagents))
+        with_context(ProviderName::Custom("mock".into()), |cx| {
+            Setup.execute(cx, args)
+        })
     }
 
     #[test]

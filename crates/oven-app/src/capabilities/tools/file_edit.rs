@@ -6,10 +6,10 @@ use aho_corasick::AhoCorasick;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::{labeled, require_str, resolve_within};
+use super::{file_path_schema, file_write_caps, labeled, require_str, resolve_within};
 use oven_agent::{Tool, ToolCaps, ToolOutcome, TurnContext};
 use oven_proto::AgentError;
-use oven_proto::{ToolPermission, ToolView};
+use oven_proto::ToolView;
 
 pub struct FileEditTool {
     root: PathBuf,
@@ -229,11 +229,7 @@ impl Tool for FileEditTool {
         Self::view_input(input)
     }
     fn caps(&self) -> ToolCaps {
-        ToolCaps {
-            permission: ToolPermission::Write,
-            exclusive: true,
-            ..Default::default()
-        }
+        file_write_caps()
     }
     fn description(&self) -> &'static str {
         "Edit a file by replacing text. `edit` is an array of {old_string, \
@@ -245,7 +241,7 @@ impl Tool for FileEditTool {
         Arc::new(json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path relative to the workspace root." },
+                "path": file_path_schema(),
                 "edit": {
                     "type": "array",
                     "description": "Edits to apply to the file, in order.",

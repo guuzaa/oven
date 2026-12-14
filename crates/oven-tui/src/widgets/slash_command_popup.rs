@@ -3,7 +3,7 @@ use oven_app::complete;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::list::{self, MAX_LIST_ROWS};
+use super::list;
 
 const EMPTY_HINT: &str = "no matching command";
 
@@ -89,13 +89,14 @@ impl SlashCommandPopup {
         if !self.open {
             return;
         }
-        list::draw_choice_list(
+        list::draw_suggestions(
             f,
             area,
             EMPTY_HINT,
-            self.matches().iter().take(MAX_LIST_ROWS).map(|&idx| {
+            '/',
+            self.matches().into_iter().map(|idx| {
                 let (name, desc) = &self.commands[idx];
-                (format!("/{name}"), desc.clone())
+                (name.as_str(), desc.as_str())
             }),
             self.selected,
         );

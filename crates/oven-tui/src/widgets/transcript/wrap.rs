@@ -584,86 +584,7 @@ pub(super) fn wrap_open_body(
     width: usize,
     live: Live,
 ) -> Vec<Header> {
-    if live.growing && !collapsible.open_state().pinned {
-        wrap_live_body(buf, collapsible, kind, width, live)
-    } else {
-        wrap_sections_into(buf, collapsible, kind, width, 0, &[], live)
-    }
-}
-
-/// The body of a row that is still growing: the sections the user opened and
-/// the newest one, so a growing row cannot scroll older rows out of the view
-/// and an opened section keeps its place as more arrives.
-fn wrap_live_body(
-    buf: &mut Buf<'_>,
-    collapsible: &Collapsible,
-    kind: LineKind,
-    width: usize,
-    live: Live,
-) -> Vec<Header> {
-    let sections = collapsible.sections();
-    let newest = sections.len().saturating_sub(1);
-    let mut headers = Vec::new();
-    let first = if live.newest_only {
-        newest
-    } else {
-        live.first_section
-    };
-    for (index, section) in sections.iter().enumerate().skip(first) {
-        if index != newest && !opened(section) {
-            continue;
-        }
-        match section {
-            Section::Text(text) => {
-                wrap_live_text_into(buf, live, text, kind, 0, width);
-            }
-            Section::Item {
-                kind: item_kind,
-                title,
-                detail,
-            } => {
-                let style = item_kind.style();
-                let body = section_body(live, index, *item_kind, detail);
-                let marker = Line::from(vec![
-                    Span::styled(marker_with(marker_open(live, body, detail), 1), style),
-                    Span::styled(title.clone(), style),
-                ]);
-                let line = buf.len();
-                wrap_marker(buf, marker, width, *item_kind);
-                let path = vec![index];
-                let marker_index = headers.len();
-                headers.push(Header {
-                    height: buf.len() - line,
-                    body_lines: 0,
-                    line,
-                    path: path.clone(),
-                });
-                let body_start = buf.len();
-                match body {
-                    Body::Whole => headers.extend(wrap_sections_into(
-                        buf,
-                        detail,
-                        *item_kind,
-                        width,
-                        1,
-                        &path,
-                        live.nested(),
-                    )),
-                    Body::Line => headers.extend(wrap_live_detail(
-                        buf,
-                        detail,
-                        *item_kind,
-                        width,
-                        body_columns(width, 1),
-                        &path,
-                    )),
-                    Body::None => {}
-                }
-                headers[marker_index].body_lines = buf.len() - body_start;
-            }
-        }
-    }
-    headers
+    wrap_sections_into(buf, collapsible, kind, width, &[], live)
 }
 
 /// The text of a section of a growing row: a thought shows the line it is
@@ -704,7 +625,7 @@ fn wrap_live_detail(
             wrap_text_into(buf, std::iter::once(line.as_str()), kind, 1, width);
             Vec::new()
         }
-        None => wrap_sections_into(buf, detail, kind, width, 1, path, Live::default()),
+        None => wrap_sections_into(buf, detail, kind, width, path, Live::default()),
     }
 }
 
@@ -870,19 +791,24 @@ fn wrap_sections_into(
     collapsible: &Collapsible,
     kind: LineKind,
     width: usize,
-    depth: usize,
     path: &[usize],
     live: Live,
 ) -> Vec<Header> {
+    let depth = path.len();
+    let compact = depth == 0 && live.growing && !collapsible.open_state().pinned;
+    let sections = collapsible.sections();
+    let newest = sections.len().saturating_sub(1);
+    let first = if compact && live.newest_only {
+        newest
+    } else {
+        live.first_section
+    };
     let mut headers = Vec::new();
-    for (idx, section) in collapsible
-        .sections()
-        .iter()
-        .enumerate()
-        .skip(live.first_section)
-    {
-        let mut path = path.to_vec();
-        path.push(idx);
+    for (idx, section) in sections.iter().enumerate().skip(first) {
+        // An unpinned growing row keeps only opened sections and its newest one.
+        if compact && idx != newest && !opened(section) {
+            continue;
+        }
         match section {
             Section::Text(text) => {
                 if live.growing && depth == 0 {
@@ -896,6 +822,8 @@ fn wrap_sections_into(
                 title,
                 detail,
             } => {
+                let mut path = path.to_vec();
+                path.push(idx);
                 let style = item_kind.style();
                 let body = section_body(live, idx, *item_kind, detail);
                 let marker = Line::from(vec![
@@ -921,7 +849,6 @@ fn wrap_sections_into(
                         detail,
                         *item_kind,
                         width,
-                        depth + 1,
                         &path,
                         live.nested(),
                     )),
@@ -933,7 +860,9 @@ fn wrap_sections_into(
                         body_columns(width, depth + 1),
                         &path,
                     )),
-                    Body::None if detail.preview => wrap_preview(buf, detail, depth + 1, width),
+                    Body::None if !compact && detail.preview => {
+                        wrap_preview(buf, detail, depth + 1, width)
+                    }
                     Body::None => {}
                 }
                 headers[marker_index].body_lines = buf.len() - body_start;
@@ -1324,12 +1253,55 @@ mod tests {
         "first\nsome long line that wraps many many times over a narrow column\nlast",
     ];
 
+    #[test]
+    fn folded_headers_track_wrapped_lines_at_both_depths() {
+        let outer = Collapsible::from_sections(vec![Section::Item {
+            kind: LineKind::Diff,
+            title: "a long nested header".into(),
+            detail: Collapsible::new("first\nsecond"),
+        }]);
+        let mut root = Collapsible::from_sections(vec![Section::Item {
+            kind: LineKind::Diff,
+            title: "a long outer header".into(),
+            detail: outer,
+        }]);
+        for (growing, expanded) in [(false, true), (false, false), (true, true), (true, false)] {
+            let mut lines = Vec::new();
+            let mut copies = Vec::new();
+            let mut buf = Buf {
+                lines: &mut lines,
+                copies: &mut copies,
+            };
+            let headers = wrap_open_body(
+                &mut buf,
+                &root,
+                LineKind::Diff,
+                12,
+                Live {
+                    growing,
+                    ..Live::default()
+                },
+            );
+            assert_eq!(headers.len(), 2);
+            let parent = &headers[0];
+            let child = &headers[1];
+            assert_eq!(parent.path, [0]);
+            assert_eq!(child.path, [0, 0]);
+            assert_eq!(parent.line, 0);
+            assert_eq!(child.line, parent.height);
+            assert_eq!(parent.body_lines, child.height + child.body_lines);
+            assert_eq!(child.body_lines > 0, expanded);
+            assert_eq!(parent.height + parent.body_lines, buf.len());
+            root.item_mut(0).unwrap().item_mut(0).unwrap().toggle();
+        }
+    }
+
     fn render_live(sections: Vec<Section>, width: usize, streaming: Option<usize>) -> Vec<String> {
-        render_call_or_thought(sections, width, streaming, true)
+        render_call_or_thought(sections, width, streaming, true, false)
     }
 
     fn render_call(sections: Vec<Section>, width: usize) -> Vec<String> {
-        render_call_or_thought(sections, width, None, false)
+        render_call_or_thought(sections, width, None, false, false)
     }
 
     fn render_call_or_thought(
@@ -1337,6 +1309,7 @@ mod tests {
         width: usize,
         streaming: Option<usize>,
         thought: bool,
+        pinned: bool,
     ) -> Vec<String> {
         let mut lines = Vec::new();
         let mut copies = Vec::new();
@@ -1344,7 +1317,10 @@ mod tests {
             lines: &mut lines,
             copies: &mut copies,
         };
-        let collapsible = Collapsible::from_sections(sections);
+        let mut collapsible = Collapsible::from_sections(sections);
+        if pinned {
+            collapsible.toggle_pinned();
+        }
         let live = Live {
             first_section: 0,
             newest_only: false,
@@ -1352,38 +1328,7 @@ mod tests {
             streaming,
             thought,
         };
-        wrap_live_body(&mut buf, &collapsible, LineKind::Thinking, width, live);
-        lines.iter().map(ToString::to_string).collect()
-    }
-
-    fn render_growing(
-        sections: Vec<Section>,
-        width: usize,
-        streaming: Option<usize>,
-    ) -> Vec<String> {
-        let mut lines = Vec::new();
-        let mut copies = Vec::new();
-        let mut buf = Buf {
-            lines: &mut lines,
-            copies: &mut copies,
-        };
-        let collapsible = Collapsible::from_sections(sections);
-        let live = Live {
-            first_section: 0,
-            newest_only: false,
-            growing: true,
-            streaming,
-            thought: true,
-        };
-        wrap_sections_into(
-            &mut buf,
-            &collapsible,
-            LineKind::Thinking,
-            width,
-            0,
-            &[],
-            live,
-        );
+        wrap_open_body(&mut buf, &collapsible, LineKind::Thinking, width, live);
         lines.iter().map(ToString::to_string).collect()
     }
 
@@ -1582,13 +1527,15 @@ mod tests {
 
     #[test]
     fn a_growing_body_shows_finished_sections_by_their_title() {
-        let rows = render_growing(
+        let rows = render_call_or_thought(
             vec![
                 thought("done", "the whole thought"),
                 thought("writing", "the line it is on"),
             ],
             40,
             Some(1),
+            true,
+            true,
         );
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows[0].contains("done"), "{rows:?}");

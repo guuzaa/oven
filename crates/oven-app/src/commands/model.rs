@@ -102,59 +102,11 @@ impl SlashCommand for Model {
 mod tests {
     use super::*;
     use crate::capabilities::subagent::Subagents;
-    use async_trait::async_trait;
-    use futures::stream::BoxStream;
-    use oven_agent::Agent;
-    use oven_llm::{
-        CallOptions, ModelInfo, Provider, ProviderError, ProviderName, Request, Response,
-        Result as LlmResult, Router, StreamEvent,
-    };
-
-    struct MockProvider;
-
-    #[async_trait]
-    impl Provider for MockProvider {
-        async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> LlmResult<BoxStream<'static, LlmResult<StreamEvent>>> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-
-        fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-            None
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::DeepSeek
-        }
-    }
-
-    fn fresh_agent() -> Agent {
-        let mut router = Router::new();
-        router.register(Box::new(MockProvider));
-        Agent::new(router, Vec::new())
-    }
+    use crate::commands::test_support::{fresh_agent, with_context};
+    use oven_llm::ProviderName;
 
     fn run(args: &str) -> Result<CommandOutcome, AppError> {
-        with_context(|cx| Model.execute(cx, args))
-    }
-
-    fn with_context<T>(run: impl FnOnce(&mut CommandContext<'_>) -> T) -> T {
-        let mut agent = fresh_agent();
-        let subagents = Subagents::bare(agent.id(), agent.router_handle());
-        run(&mut CommandContext::with_agent(&mut agent, &subagents))
+        with_context(ProviderName::DeepSeek, |cx| Model.execute(cx, args))
     }
 
     #[test]
@@ -169,7 +121,7 @@ mod tests {
 
     #[test]
     fn model_only_keeps_current_effort() {
-        let mut agent = fresh_agent();
+        let mut agent = fresh_agent(ProviderName::DeepSeek);
         agent.set_reasoning_effort(Some(ReasoningEffort::High));
         let subagents = Subagents::bare(agent.id(), agent.router_handle());
         let mut cx = CommandContext::with_agent(&mut agent, &subagents);

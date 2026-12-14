@@ -22,6 +22,8 @@ mod commands;
 mod core;
 mod platform;
 mod runtime;
+#[cfg(test)]
+mod test_support;
 
 pub use api::{App, AppBuilder};
 pub use capabilities::mcp;

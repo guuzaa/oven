@@ -69,6 +69,20 @@ pub fn truncate_str(s: &str, max_width: usize) -> String {
     out
 }
 
+pub(super) fn draw_suggestions<'a>(
+    f: &mut Frame<'_>,
+    area: Rect,
+    empty_hint: &str,
+    prefix: char,
+    items: impl Iterator<Item = (&'a str, &'a str)>,
+    selected: usize,
+) {
+    let rows = items
+        .take(MAX_LIST_ROWS)
+        .map(|(name, description)| (format!("{prefix}{name}"), description));
+    draw_choice_list(f, area, empty_hint, rows, selected);
+}
+
 pub fn draw_choice_list<N, D>(
     f: &mut Frame<'_>,
     area: Rect,

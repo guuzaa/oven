@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use super::{labeled, numbered, require_str, resolve_within};
+use super::{file_path_schema, labeled, numbered, require_str, resolve_within};
 use oven_agent::{Tool, ToolOutcome, TurnContext};
 use oven_proto::AgentError;
 use oven_proto::ToolView;
@@ -44,7 +44,7 @@ impl Tool for FileReadTool {
         Arc::new(json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "File path relative to the workspace root." },
+                "path": file_path_schema(),
                 "offset": { "type": "integer", "description": "1-based first line to read. Defaults to 1." },
                 "limit": { "type": "integer", "description": "Maximum number of lines to read. Defaults to all." }
             },

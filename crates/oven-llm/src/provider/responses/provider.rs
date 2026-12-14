@@ -1,47 +1,28 @@
-//! `OpenAIResponsesProvider`：OpenAI Responses API 协议的 `Provider`
-//! 实现（传输层）。
-//!
-//! 本模块负责把 domain 层的 `Request`/`Response`/`StreamEvent` 与
-//! `encoder`/`decoder` 串联起来，完成实际的 HTTP 调用：
-//! - `build_body_bytes`：`encoder::encode_request` 的结果直序列化成字节；需要
-//!   合并 `provider_options` 时走 `build_body`
-//! - `post_responses`：POST `responses`，把非 2xx 状态码映射为具体的
-//!   `ProviderError` 变体
-//! - `Provider::complete` / `Provider::stream`：分别对接非流式响应解码与
-//!   基于 `eventsource-stream` 的 SSE 流式解码
-//! - `Provider::known_models` / `Provider::list_models`：模型元数据查询
-
-use async_trait::async_trait;
-use eventsource_stream::Eventsource;
-use futures::StreamExt;
-use futures::stream::BoxStream;
 use reqwest::header::HeaderMap;
 use secrecy::SecretString;
+use serde::Serialize;
 
 use super::decoder::{self, StreamDecoder};
 use super::encoder;
 use super::types::{ResponseEvent, ResponseObject};
 use crate::ProviderName;
-use crate::domain::{CallOptions, ModelId, Request, Response, StreamEvent};
+use crate::domain::{CallOptions, Request, Response, StreamEvent};
 use crate::provider::catalog;
-use crate::provider::endpoint::Endpoint;
-use crate::provider::model::ModelInfo;
-use crate::provider::{
-    DEEPSEEK_BASE_URL, GROK_BASE_URL, OPENAI_BASE_URL, Provider, ProviderError, ProviderKind,
-};
+use crate::provider::transport::{Frame, HttpProvider, Protocol};
+use crate::provider::vendor::Channels;
+use crate::provider::{DEEPSEEK_BASE_URL, GROK_BASE_URL, ProviderError, ProviderKind};
 
 /// OpenAI Responses API 协议的通用 `Provider` 实现。
 ///
 /// 通过 `base_url` 区分具体服务商（DeepSeek / Grok / OpenAI 官方等），wire
 /// 格式（`types.rs`/`encoder.rs`/`decoder.rs`）在这些服务商之间完全共享。
-pub struct ResponsesProvider {
-    endpoint: Endpoint,
-}
+pub type ResponsesProvider = HttpProvider<Responses>;
+pub struct Responses;
 
 impl ResponsesProvider {
     /// 通过 `ProviderName` 派发构造。已知的 Responses API 服务商会自动填入
-    /// 对应的 `base_url` 与模型元数据；对其他服务商，请改用 [`with_base_url`]
-    /// 或 [`with_models`]。
+    /// 对应的 `base_url` 与模型元数据；对其他服务商，请改用 [`Self::with_base_url`]
+    /// 或 [`Self::with_models`]。
     ///
     /// 没有 Responses API 预设的服务商（`Anthropic` / `Moonshot` / `Zhipu` /
     /// `Custom`）返回 [`ProviderError::UnsupportedProvider`] 而不是 panic：
@@ -62,44 +43,6 @@ impl ResponsesProvider {
                 kind: ProviderKind::Responses,
                 name: provider_name,
             }),
-        }
-    }
-
-    /// 构造一个不带静态模型元数据、不带额外请求头的 provider（显式指定
-    /// `base_url`，可用于 `Custom` 服务商）。
-    pub fn with_base_url(
-        base_url: impl Into<String>,
-        provider_name: ProviderName,
-        api_key: impl Into<SecretString>,
-    ) -> Self {
-        Self::with_models(
-            base_url,
-            provider_name,
-            api_key,
-            Vec::new(),
-            HeaderMap::new(),
-        )
-    }
-
-    /// 构造一个带静态模型元数据与额外请求头的 provider。
-    ///
-    /// `api_key` 接受 `SecretString`，也接受任何能转换为它的类型（例如
-    /// `String` 或 `&str`）——内部始终以 `SecretString` 存储，drop 时零化。
-    pub fn with_models(
-        base_url: impl Into<String>,
-        provider_name: ProviderName,
-        api_key: impl Into<SecretString>,
-        known_models: Vec<ModelInfo>,
-        extra_headers: HeaderMap,
-    ) -> Self {
-        Self {
-            endpoint: Endpoint::new(
-                base_url,
-                provider_name,
-                api_key,
-                known_models,
-                extra_headers,
-            ),
         }
     }
 
@@ -127,209 +70,65 @@ impl ResponsesProvider {
             HeaderMap::new(),
         )
     }
-
-    /// OpenAI 官方预设：`base_url = https://api.openai.com/v1`，空模型目录
-    /// （官方模型迭代快，硬编码容易过期，调用方应优先使用 `list_models()`
-    /// 或自行通过 `with_models` 传入）。
-    pub fn openai(api_key: impl Into<SecretString>) -> Self {
-        Self::with_models(
-            OPENAI_BASE_URL,
-            ProviderName::OpenAI,
-            api_key,
-            Vec::new(),
-            HeaderMap::new(),
-        )
-    }
-
-    /// Encodes a `Request` into the JSON request body that goes out: the
-    /// standard wire JSON from `encoder::encode_request`, then every key of
-    /// `options.provider_options` merged into it. A `provider_options` key
-    /// that names a standard field overwrites it.
-    pub(crate) fn build_body(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-        model: Option<&ModelInfo>,
-        stream: bool,
-    ) -> Result<serde_json::Value, ProviderError> {
-        let reasoning = self.endpoint.reasoning_channels(options, model);
-        let wire = encoder::encode_request(req, options, reasoning, stream)?;
-        let body = serde_json::to_value(wire).map_err(|err| {
-            ProviderError::ResponsesEncode(encoder::EncodeError::InvalidContent(err.to_string()))
-        })?;
-        Ok(Endpoint::merge_provider_options(
-            body,
-            &options.provider_options,
-        ))
-    }
-
-    /// The request body as the bytes that go out. With nothing to merge into
-    /// it, the wire request serializes straight to bytes instead of passing
-    /// through a `serde_json::Value` tree first.
-    fn build_body_bytes(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-        model: Option<&ModelInfo>,
-        stream: bool,
-    ) -> Result<Vec<u8>, ProviderError> {
-        let encode_error = |err: serde_json::Error| {
-            ProviderError::ResponsesEncode(encoder::EncodeError::InvalidContent(err.to_string()))
-        };
-        if self.endpoint.sends_wire_as_is(options) {
-            let reasoning = self.endpoint.reasoning_channels(options, model);
-            let wire = encoder::encode_request(req, options, reasoning, stream)?;
-            return serde_json::to_vec(&wire).map_err(encode_error);
-        }
-        let body = self.build_body(req, options, model, stream)?;
-        serde_json::to_vec(&body).map_err(encode_error)
-    }
-
-    async fn post_responses(
-        &self,
-        body_bytes: Vec<u8>,
-    ) -> Result<reqwest::Response, ProviderError> {
-        self.endpoint.post("responses", body_bytes).await
-    }
 }
 
-#[async_trait]
-impl Provider for ResponsesProvider {
-    /// 发送一次非流式请求（强制 `stream = false`）。
-    async fn complete(
-        &self,
+impl Protocol for Responses {
+    const KIND: ProviderKind = ProviderKind::Responses;
+    const PATH: &'static str = "responses";
+    const EARLY_EOF: &'static str = "stream ended before response.completed";
+    type WireResponse = ResponseObject;
+    type Decoder = StreamDecoder;
+
+    fn encode(
         req: &Request,
         options: &CallOptions,
-    ) -> Result<Response, ProviderError> {
-        let model = self.resolve_model(&options.model);
-        self.endpoint
-            .validate_known_model(req, options, model, false)?;
-        let body = self.build_body_bytes(req, options, model, false)?;
-        let response = self.post_responses(body).await?;
-
-        let body_bytes = response.bytes().await?;
-        let wire: ResponseObject = serde_json::from_slice(&body_bytes)
-            .map_err(|e| ProviderError::ResponsesDecode(decoder::DecodeError::Json(e)))?;
-
-        decoder::decode_response(wire).map_err(ProviderError::from)
+        reasoning: Channels,
+        stream: bool,
+    ) -> Result<impl Serialize, ProviderError> {
+        Ok(encoder::encode_request(req, options, reasoning, stream)?)
     }
 
-    /// 发送一次流式请求（强制 `stream = true`），基于 `eventsource-stream`
-    /// 解析 SSE 字节流，逐个事件委托给 `StreamDecoder`。Responses API 没有
-    /// `[DONE]` 标记：终止事件是 `response.completed` / `response.incomplete`；
-    /// 连接在终止事件之前结束时会产出 `ProviderError::Stream`，不伪造
-    /// `MessageStop`。
-    async fn stream(
-        &self,
-        req: &Request,
-        options: &CallOptions,
-    ) -> Result<BoxStream<'static, Result<StreamEvent, ProviderError>>, ProviderError> {
-        let model = self.resolve_model(&options.model);
-        self.endpoint
-            .validate_known_model(req, options, model, true)?;
-        let body = self.build_body_bytes(req, options, model, true)?;
-        let response = self.post_responses(body).await?;
-
-        let byte_stream = Box::pin(response.bytes_stream());
-        let mut sse_stream = byte_stream.eventsource();
-
-        let stream = async_stream::stream! {
-            let mut decoder_state = StreamDecoder::new();
-
-            while let Some(event) = sse_stream.next().await {
-                let event = match event {
-                    Ok(event) => event,
-                    Err(err) => {
-                        yield Err(ProviderError::Stream(
-                            crate::domain::StreamCollectorError::Stream(err.to_string()),
-                        ));
-                        return;
-                    }
-                };
-
-                if event.data.trim().is_empty() {
-                    continue;
-                }
-
-                let wire_event: ResponseEvent = match serde_json::from_str(&event.data) {
-                    Ok(event) => event,
-                    Err(err) => {
-                        yield Err(ProviderError::ResponsesDecode(
-                            decoder::DecodeError::Json(err),
-                        ));
-                        return;
-                    }
-                };
-
-                match decoder_state.decode_event(wire_event) {
-                    Ok(events) => {
-                        for stream_event in events {
-                            yield Ok(stream_event);
-                        }
-                        if decoder_state.is_awaiting_done() {
-                            match decoder_state.finish() {
-                                Ok(events) => {
-                                    for stream_event in events {
-                                        yield Ok(stream_event);
-                                    }
-                                }
-                                Err(err) => {
-                                    yield Err(ProviderError::ResponsesDecode(err));
-                                }
-                            }
-                            return;
-                        }
-                    }
-                    Err(err) => {
-                        yield Err(ProviderError::ResponsesDecode(err));
-                        return;
-                    }
-                }
-            }
-
-            // The loop only exits normally (without an early `return`) when the
-            // underlying SSE stream ended without ever seeing a terminal event.
-            yield Err(ProviderError::Stream(
-                crate::domain::StreamCollectorError::Stream(
-                    "stream ended before response.completed".to_string(),
-                ),
-            ));
-        };
-
-        Ok(stream.boxed())
+    fn encode_error(error: serde_json::Error) -> ProviderError {
+        encoder::EncodeError::InvalidContent(error.to_string()).into()
     }
 
-    fn known_models(&self) -> Vec<ModelInfo> {
-        self.endpoint.known_models()
+    fn decode_error(error: serde_json::Error) -> ProviderError {
+        decoder::DecodeError::Json(error).into()
     }
 
-    fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        self.endpoint.resolve_model(id)
+    fn decode(wire: ResponseObject) -> Result<Response, ProviderError> {
+        Ok(decoder::decode_response(wire)?)
     }
 
-    fn protocol(&self) -> Option<crate::ProviderKind> {
-        Some(crate::ProviderKind::Responses)
+    fn decode_data(decoder: &mut StreamDecoder, data: &str) -> Result<Frame, ProviderError> {
+        if data.trim().is_empty() {
+            return Ok(Frame {
+                events: vec![],
+                terminal: false,
+            });
+        }
+        let event: ResponseEvent = serde_json::from_str(data).map_err(Self::decode_error)?;
+        Ok(Frame {
+            events: decoder.decode_event(event)?,
+            terminal: decoder.is_awaiting_done(),
+        })
     }
 
-    fn provider_name(&self) -> ProviderName {
-        self.endpoint.provider_name.clone()
-    }
-
-    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        self.endpoint
-            .list_models(|err| ProviderError::ResponsesDecode(decoder::DecodeError::Json(err)))
-            .await
+    fn finish(decoder: &mut StreamDecoder) -> Result<Vec<StreamEvent>, ProviderError> {
+        Ok(decoder.finish()?)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::super::testdata::deepseek_sse;
     use super::*;
+    use crate::provider::ModelInfo;
+    use crate::provider::Provider;
+    use crate::provider::transport::test_support::{api_key, sample_request, sent_body, wire_body};
+    use futures::StreamExt;
 
-    use crate::domain::message::{ContentBlock, Message};
+    use crate::domain::message::ContentBlock;
     use crate::domain::reasoning::ReasoningEffort;
     use crate::domain::stream::StreamCollector;
     use crate::provider::http;
@@ -346,31 +145,8 @@ mod tests {
         catalog::models_for(&ProviderName::Grok, ProviderKind::Responses)
     }
 
-    fn api_key(value: &str) -> SecretString {
-        SecretString::new(value.to_string().into())
-    }
-
-    fn sample_request() -> Request {
-        Request {
-            messages: vec![Arc::new(Message::user(vec![ContentBlock::text("hi")]))],
-            ..Default::default()
-        }
-    }
-
     fn sample_options() -> CallOptions {
         CallOptions::new("deepseek-v4-flash")
-    }
-
-    /// The wire body of one call. The model is resolved against the catalog
-    /// once, and both the validation and the reasoning channels read that
-    /// same metadata.
-    fn wire_body(
-        provider: &ResponsesProvider,
-        req: &Request,
-        options: &CallOptions,
-    ) -> serde_json::Value {
-        let model = provider.resolve_model(&options.model);
-        provider.build_body(req, options, model, false).unwrap()
     }
 
     // --- constructors ---
@@ -549,18 +325,6 @@ mod tests {
         let object = body.as_object().unwrap();
         assert_eq!(object["model"], "deepseek-v4-flash");
         assert!(object.get("text").is_none());
-    }
-
-    fn sent_body(
-        provider: &ResponsesProvider,
-        req: &Request,
-        options: &CallOptions,
-    ) -> serde_json::Value {
-        let model = provider.resolve_model(&options.model);
-        let bytes = provider
-            .build_body_bytes(req, options, model, false)
-            .unwrap();
-        serde_json::from_slice(&bytes).unwrap()
     }
 
     #[test]

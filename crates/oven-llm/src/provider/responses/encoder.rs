@@ -16,6 +16,7 @@ use crate::domain::message::{ContentBlock, Message, Role};
 use crate::domain::options::CallOptions;
 use crate::domain::request::Request;
 use crate::domain::tool::{Tool, ToolChoice};
+use crate::provider::message::{encode_user_or_tool, system_text};
 use crate::provider::vendor::Channels;
 
 /// `encode_request` 及其子函数的编码失败原因。
@@ -81,9 +82,14 @@ pub(crate) fn encode_request(
 fn encode_message(message: &Message, out: &mut Vec<ResponseInputItem>) -> Result<(), EncodeError> {
     match message.role {
         Role::System => out.push(encode_system_message(message)?),
-        Role::User => encode_user_message(message, out)?,
+        Role::User | Role::Tool => encode_user_or_tool(
+            message,
+            out,
+            EncodeError::InvalidContent,
+            encode_user_parts,
+            encode_tool_result,
+        )?,
         Role::Assistant => encode_assistant_message(message, out)?,
-        Role::Tool => encode_tool_message(message, out)?,
     }
     Ok(())
 }
@@ -92,80 +98,15 @@ fn encode_message(message: &Message, out: &mut Vec<ResponseInputItem>) -> Result
 /// 产出 `{"type":"message","role":"system","content":"..."}` 输入项；其余
 /// 内容块返回 `EncodeError::InvalidContent`。
 fn encode_system_message(message: &Message) -> Result<ResponseInputItem, EncodeError> {
-    let mut text = String::new();
-    for block in &message.content {
-        match block {
-            ContentBlock::Text { text: t } => text.push_str(t),
-            other => {
-                return Err(EncodeError::InvalidContent(format!(
-                    "system message may only contain text blocks, found {other:?}"
-                )));
-            }
-        }
-    }
+    let text = system_text(message).map_err(EncodeError::InvalidContent)?;
     Ok(ResponseInputItem::Message {
         role: "system".to_string(),
         content: InputMessageContent::Text(text),
     })
 }
 
-/// 编码一条 `Role::User` 消息：按内容块出现顺序，将连续的 `Text`/`Image`
-/// 块合并为 message 输入项，将 `ToolResult` 块展开为独立的
-/// `function_call_output` 输入项，保持相对顺序。
-///
-/// `Thinking` / `ToolUse` 块不允许出现在 `Role::User` 消息中，返回
-/// `EncodeError::InvalidContent`。
-fn encode_user_message(
-    message: &Message,
-    out: &mut Vec<ResponseInputItem>,
-) -> Result<(), EncodeError> {
-    let mut pending: Vec<&ContentBlock> = Vec::new();
-
-    for block in &message.content {
-        match block {
-            ContentBlock::Text { .. } | ContentBlock::Image { .. } => {
-                pending.push(block);
-            }
-            ContentBlock::Thinking { .. } => {
-                return Err(EncodeError::InvalidContent(
-                    "Thinking block is not allowed in a Role::User message".to_string(),
-                ));
-            }
-            ContentBlock::ToolUse(_) => {
-                return Err(EncodeError::InvalidContent(
-                    "ToolUse block is not allowed in a Role::User message".to_string(),
-                ));
-            }
-            ContentBlock::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            } => {
-                flush_user_parts(&mut pending, out)?;
-                out.push(encode_tool_result(tool_use_id, content, *is_error)?);
-            }
-        }
-    }
-
-    flush_user_parts(&mut pending, out)?;
-    Ok(())
-}
-
-/// 将累积的连续 `Text`/`Image` 内容块合并为一个 message 输入项并追加到
-/// `out`；若没有累积任何块则不产生输入项。清空 `pending`。
-///
-/// 纯文本（单个 `Text` 块）时 `content` 用字符串表示；多部分（多个文本块、
-/// 或含图片）时用 `input_text` / `input_image` 内容部分数组表示。Base64
-/// 图片编码为 data URL，URL 图片直接透传。
-fn flush_user_parts(
-    pending: &mut Vec<&ContentBlock>,
-    out: &mut Vec<ResponseInputItem>,
-) -> Result<(), EncodeError> {
-    if pending.is_empty() {
-        return Ok(());
-    }
-
-    let content = match pending[..] {
+fn encode_user_parts(pending: &[ContentBlock]) -> Result<ResponseInputItem, EncodeError> {
+    let content = match pending {
         [ContentBlock::Text { text }] => InputMessageContent::Text(text.clone()),
         _ => {
             let parts = pending
@@ -186,12 +127,10 @@ fn flush_user_parts(
         }
     };
 
-    out.push(ResponseInputItem::Message {
+    Ok(ResponseInputItem::Message {
         role: "user".to_string(),
         content,
-    });
-    pending.clear();
-    Ok(())
+    })
 }
 
 fn encode_tool_result(
@@ -220,31 +159,6 @@ fn encode_tool_result(
         call_id: tool_use_id.to_string(),
         output,
     })
-}
-
-/// 编码一条 `Role::Tool` 消息：将每个 `ToolResult` 块展开为独立的
-/// `function_call_output` 输入项，保持原始顺序。仅允许 `ToolResult` 内容块。
-fn encode_tool_message(
-    message: &Message,
-    out: &mut Vec<ResponseInputItem>,
-) -> Result<(), EncodeError> {
-    for block in &message.content {
-        match block {
-            ContentBlock::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            } => {
-                out.push(encode_tool_result(tool_use_id, content, *is_error)?);
-            }
-            other => {
-                return Err(EncodeError::InvalidContent(format!(
-                    "Role::Tool message may only contain ToolResult blocks, found {other:?}"
-                )));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// 编码一条 `Role::Assistant` 消息：将连续的 `Text` 块合并为一个 message
@@ -537,7 +451,7 @@ mod tests {
             },
         ]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         assert_eq!(out.len(), 1);
         match &out[0] {
             ResponseInputItem::Message { content, .. } => match content {
@@ -571,7 +485,7 @@ mod tests {
             },
         }]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         match &out[0] {
             ResponseInputItem::Message { content, .. } => match content {
                 InputMessageContent::Parts(parts) => {
@@ -599,7 +513,7 @@ mod tests {
             },
         ]);
         let mut out = Vec::new();
-        encode_user_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         assert_eq!(out.len(), 2);
         assert!(matches!(&out[0], ResponseInputItem::Message { .. }));
         match &out[1] {
@@ -615,7 +529,7 @@ mod tests {
     fn tool_result_error_prefixes_output() {
         let message = Message::tool_result("call_1", "boom", true);
         let mut out = Vec::new();
-        encode_tool_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         match &out[0] {
             ResponseInputItem::FunctionCallOutput { output, .. } => {
                 assert_eq!(output, "Error: boom");
@@ -636,7 +550,7 @@ mod tests {
             is_error: false,
         }]);
         let mut out = Vec::new();
-        encode_tool_message(&message, &mut out).unwrap();
+        encode_message(&message, &mut out).unwrap();
         match &out[0] {
             ResponseInputItem::FunctionCallOutput { output, .. } => {
                 let parsed: serde_json::Value = serde_json::from_str(output).unwrap();
@@ -655,7 +569,7 @@ mod tests {
             serde_json::json!({}),
         )]);
         let mut out = Vec::new();
-        let err = encode_user_message(&message, &mut out).unwrap_err();
+        let err = encode_message(&message, &mut out).unwrap_err();
         assert!(matches!(err, EncodeError::InvalidContent(_)));
     }
 

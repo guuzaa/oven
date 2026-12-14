@@ -30,11 +30,11 @@ use std::path::{Path, PathBuf};
 use std::string::String;
 use std::sync::Arc;
 
-use oven_agent::Tool;
+use oven_agent::{Tool, ToolCaps};
 use oven_host::numbered;
 use oven_proto::AgentError;
-use oven_proto::ToolView;
-use serde_json::Value;
+use oven_proto::{ToolPermission, ToolView};
+use serde_json::{Value, json};
 
 #[cfg(test)]
 use oven_agent::{CancellationToken, Selection, TurnContext};
@@ -136,6 +136,18 @@ impl ToolRegistry {
 
 fn resolve_within(root: &Path, rel: &str) -> Result<PathBuf, AgentError> {
     oven_host::resolve_within(root, rel).map_err(|error| AgentError::from(error.to_string()))
+}
+
+fn file_path_schema() -> Value {
+    json!({ "type": "string", "description": "File path relative to the workspace root." })
+}
+
+fn file_write_caps() -> ToolCaps {
+    ToolCaps {
+        permission: ToolPermission::Write,
+        exclusive: true,
+        ..Default::default()
+    }
 }
 
 fn require_str<'a>(args: &'a Value, key: &str, tool: &str) -> Result<&'a str, AgentError> {

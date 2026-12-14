@@ -5,7 +5,8 @@
 //! 流式部分：`StreamDecoder`，把 Responses API 的按 `output_index` 组织的
 //! 事件流升维为 Anthropic 风格的块事件序列。
 
-use std::collections::{HashMap, HashSet};
+use crate::provider::blocks::OpenBlocks;
+use std::collections::HashMap;
 
 use thiserror::Error;
 
@@ -172,20 +173,12 @@ pub(crate) struct StreamDecoder {
     /// wire 的 `output_index` → 本解码器分配的内容块索引。一个输出项只对应
     /// 一个内容块（`content_index` 被忽略）。
     item_block_map: HashMap<u64, usize>,
-    /// 当前仍处于「已开启但未关闭」状态的内容块索引集合。
-    open_blocks: HashSet<usize>,
-    /// 下一个待分配的内容块索引。
-    next_block_index: usize,
+    blocks: OpenBlocks,
     /// 是否出现过 function_call 输出项（决定终止时的 `stop_reason`）。
     saw_tool_call: bool,
 }
 
 impl StreamDecoder {
-    /// 构造一个处于 `Initial` 阶段的新解码器。
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
     /// 当前是否已收到终止事件（等待 `finish()` 产出 `MessageStop`）。
     pub(crate) fn is_awaiting_done(&self) -> bool {
         self.phase == StreamPhase::AwaitingDone
@@ -230,8 +223,7 @@ impl StreamDecoder {
             }
             ResponseEvent::ResponseOutputItemDone { output_index, .. } => {
                 if let Some(index) = self.item_block_map.remove(&output_index) {
-                    self.open_blocks.remove(&index);
-                    events.push(StreamEvent::ContentBlockStop { index });
+                    self.blocks.close(index, &mut events);
                 }
             }
             ResponseEvent::ResponseContentPartAdded { .. }
@@ -327,7 +319,7 @@ impl StreamDecoder {
             }
             StreamPhase::Streaming => {
                 let mut events = Vec::new();
-                self.close_open_blocks(&mut events);
+                self.blocks.close_all(&mut events);
                 events.push(StreamEvent::MessageDelta {
                     stop_reason: None,
                     usage: None,
@@ -347,7 +339,7 @@ impl StreamDecoder {
         fallback_status: &str,
         events: &mut Vec<StreamEvent>,
     ) {
-        self.close_open_blocks(events);
+        self.blocks.close_all(events);
         let status = response.status.as_deref().unwrap_or(fallback_status);
         let reason = response
             .incomplete_details
@@ -444,28 +436,9 @@ impl StreamDecoder {
             return index;
         }
 
-        let index = self.allocate_block_index();
+        let index = self.blocks.allocate();
         self.item_block_map.insert(output_index, index);
-        self.open_blocks.insert(index);
         events.push(StreamEvent::ContentBlockStart { index, block });
-        index
-    }
-
-    /// 为所有仍处于 `open_blocks` 中的内容块索引产出 `ContentBlockStop`，
-    /// 并清空 `open_blocks`。
-    fn close_open_blocks(&mut self, events: &mut Vec<StreamEvent>) {
-        let mut indices: Vec<usize> = self.open_blocks.iter().copied().collect();
-        indices.sort_unstable();
-        for index in indices {
-            events.push(StreamEvent::ContentBlockStop { index });
-        }
-        self.open_blocks.clear();
-    }
-
-    /// 分配并递增下一个内容块索引。
-    fn allocate_block_index(&mut self) -> usize {
-        let index = self.next_block_index;
-        self.next_block_index += 1;
         index
     }
 }
@@ -738,7 +711,7 @@ mod tests {
         assert!(!events.is_empty());
         assert!(matches!(events[0], ResponseEvent::ResponseCreated { .. }));
 
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let mut decoded = Vec::new();
         for event in events {
             decoded.extend(decoder.decode_event(event).unwrap());
@@ -830,7 +803,7 @@ mod tests {
     #[test]
     fn deepseek_log_replay_collects_into_response() {
         let events = log_events_from_sse(&deepseek_sse());
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let mut collector = StreamCollector::new();
         for event in events {
             for stream_event in decoder.decode_event(event).unwrap() {
@@ -876,7 +849,7 @@ mod tests {
         let events = log_events_from_sse(&grok_sse());
         assert!(!events.is_empty());
 
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let mut collector = StreamCollector::new();
         for event in events {
             for stream_event in decoder.decode_event(event).unwrap() {
@@ -921,7 +894,7 @@ mod tests {
 
     #[test]
     fn streaming_incomplete_terminates_with_max_tokens() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_event(
                 serde_json::from_value(serde_json::json!({
@@ -962,7 +935,7 @@ mod tests {
 
     #[test]
     fn streaming_failed_returns_failed_error() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_event(
                 serde_json::from_value(serde_json::json!({
@@ -1007,7 +980,7 @@ mod tests {
 
     #[test]
     fn streaming_data_after_finish_errors() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_event(
                 serde_json::from_value(serde_json::json!({
@@ -1041,14 +1014,14 @@ mod tests {
 
     #[test]
     fn finish_without_start_errors() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let err = decoder.finish().unwrap_err();
         assert!(matches!(err, DecodeError::MissingStart));
     }
 
     #[test]
     fn completed_with_partial_usage_still_terminates() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let mut collector = StreamCollector::new();
         for value in [
             serde_json::json!({
@@ -1099,7 +1072,7 @@ mod tests {
 
     #[test]
     fn completed_with_failed_status_returns_failed_error() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_event(
                 serde_json::from_value(serde_json::json!({

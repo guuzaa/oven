@@ -6,6 +6,7 @@ on:
     paths:
       - "scripts/worker/**"
       - "CHANGELOG.md"
+      - "docs/logo/01-prompt.svg"
       - ".github/workflows/worker-deploy.yml"
   workflow_dispatch:
 

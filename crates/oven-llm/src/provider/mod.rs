@@ -1,15 +1,18 @@
 //! `provider` 层：`Provider` trait、错误类型与模型能力信息。
 
+mod blocks;
 mod builder;
 pub(crate) mod catalog;
 mod completions;
 pub(crate) mod endpoint;
 mod error;
 pub(crate) mod http;
+mod message;
 pub mod model;
 mod responses;
 mod retry;
 mod router;
+mod transport;
 pub mod validate;
 mod vendor;
 #[cfg(test)]

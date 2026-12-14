@@ -204,65 +204,22 @@ impl Default for SlashRegistry {
 }
 
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::subagent::Subagents;
-    use async_trait::async_trait;
-    use futures::stream::BoxStream;
-    use oven_llm::{
-        CallOptions, Message, ModelId, ModelInfo, Provider, ProviderError, ProviderName, Request,
-        Response, Result as LlmResult, Router, StreamEvent,
-    };
+    use crate::commands::test_support::{fresh_agent, with_context};
+    use oven_llm::Message;
+    use oven_llm::ProviderName;
     use oven_proto::{TodoItem, TodoList, TodoStatus};
-
-    struct MockProvider;
-
-    #[async_trait]
-    impl Provider for MockProvider {
-        async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-
-        async fn stream(
-            &self,
-            _req: &Request,
-            _options: &CallOptions,
-        ) -> LlmResult<BoxStream<'static, LlmResult<StreamEvent>>> {
-            Err(ProviderError::Api {
-                status: 500,
-                body: "unused".into(),
-            })
-        }
-
-        fn resolve_model(&self, _id: &ModelId) -> Option<&ModelInfo> {
-            None
-        }
-
-        fn provider_name(&self) -> ProviderName {
-            ProviderName::Custom("mock".into())
-        }
-    }
-
-    fn fresh_agent() -> Agent {
-        let mut router = Router::new();
-        router.register(Box::new(MockProvider));
-        Agent::new(router, Vec::new())
-    }
-
-    fn with_context<T>(run: impl FnOnce(&mut CommandContext<'_>) -> T) -> T {
-        let mut agent = fresh_agent();
-        let subagents = Subagents::bare(agent.id(), agent.router_handle());
-        let mut cx = CommandContext::with_agent(&mut agent, &subagents);
-        run(&mut cx)
-    }
 
     #[test]
     fn passthrough_when_unknown_command() {
         let reg = SlashRegistry::with_builtin();
-        let outcome = with_context(|cx| reg.run(cx, "nope", "")).unwrap();
+        let outcome = with_context(ProviderName::Custom("mock".into()), |cx| {
+            reg.run(cx, "nope", "")
+        })
+        .unwrap();
         assert!(matches!(outcome, CommandOutcome::Passthrough));
     }
 
@@ -324,7 +281,7 @@ mod tests {
     #[test]
     fn clear_wipes_history() {
         let reg = SlashRegistry::with_builtin();
-        let mut agent = fresh_agent();
+        let mut agent = fresh_agent(ProviderName::Custom("mock".into()));
         agent.push_history(Message::user_text("hi"));
         agent.set_todos(TodoList {
             items: vec![TodoItem {
@@ -349,7 +306,10 @@ mod tests {
     #[test]
     fn exit_returns_exit_outcome() {
         let reg = SlashRegistry::with_builtin();
-        let outcome = with_context(|cx| reg.run(cx, "exit", "")).unwrap();
+        let outcome = with_context(ProviderName::Custom("mock".into()), |cx| {
+            reg.run(cx, "exit", "")
+        })
+        .unwrap();
         assert!(matches!(outcome, CommandOutcome::Exit));
     }
 
@@ -373,7 +333,10 @@ mod tests {
         }
         let mut reg = SlashRegistry::new();
         reg.register(Box::new(Echo));
-        let out = with_context(|cx| reg.run(cx, "echo", "hello world")).unwrap();
+        let out = with_context(ProviderName::Custom("mock".into()), |cx| {
+            reg.run(cx, "echo", "hello world")
+        })
+        .unwrap();
         match out {
             CommandOutcome::Reply(s) => assert_eq!(s, "hello world"),
             _ => panic!("expected Reply"),

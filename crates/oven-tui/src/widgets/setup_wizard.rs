@@ -170,13 +170,21 @@ impl SetupWizard {
     }
 
     pub(crate) fn handle_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        match self.stage {
-            Stage::Name => self.handle_name_key(key),
-            Stage::CustomName => self.handle_text_stage(key, Stage::CustomName),
-            Stage::BaseUrl => self.handle_text_stage(key, Stage::BaseUrl),
-            Stage::Protocol => self.handle_protocol_key(key),
-            Stage::ApiKey => self.handle_api_key(key),
+        if let Some(ch) = typing_char(key) {
+            self.buffer.push(ch);
+        } else if key.code == KeyCode::Backspace {
+            self.buffer.pop();
+        } else {
+            return match self.stage {
+                Stage::Name => self.handle_name_key(key),
+                Stage::CustomName => self.handle_text_stage(key, Stage::CustomName),
+                Stage::BaseUrl => self.handle_text_stage(key, Stage::BaseUrl),
+                Stage::Protocol => self.handle_protocol_key(key),
+                Stage::ApiKey => self.handle_api_key(key),
+            };
         }
+        self.selected = 0;
+        SetupWizardAction::Handled
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
@@ -228,15 +236,7 @@ impl SetupWizard {
     }
 
     fn handle_text_stage(&mut self, key: KeyEvent, stage: Stage) -> SetupWizardAction {
-        if let Some(ch) = typing_char(key) {
-            self.buffer.push(ch);
-            return SetupWizardAction::Handled;
-        }
         match key.code {
-            KeyCode::Backspace => {
-                self.buffer.pop();
-                SetupWizardAction::Handled
-            }
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let value = self.buffer.trim();
                 if value.is_empty() {
@@ -270,13 +270,7 @@ impl SetupWizard {
     /// Typing at a list stage narrows it instead of moving the cursor; `Tab`
     /// writes the highlighted item into the composer filter.
     fn handle_list_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        if let Some(ch) = typing_char(key) {
-            self.buffer.push(ch);
-            self.selected = 0;
-        } else if key.code == KeyCode::Backspace {
-            self.buffer.pop();
-            self.selected = 0;
-        } else if key.code == KeyCode::Tab
+        if key.code == KeyCode::Tab
             && let Some(id) = self.selected_id()
         {
             self.buffer = id.to_string();
@@ -306,15 +300,7 @@ impl SetupWizard {
     }
 
     fn handle_api_key(&mut self, key: KeyEvent) -> SetupWizardAction {
-        if let Some(ch) = typing_char(key) {
-            self.buffer.push(ch);
-            return SetupWizardAction::Handled;
-        }
         match key.code {
-            KeyCode::Backspace => {
-                self.buffer.pop();
-                SetupWizardAction::Handled
-            }
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let value = self.buffer.trim();
                 if value.is_empty() && self.requires_new_key() {

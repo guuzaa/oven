@@ -3,7 +3,8 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use crate::provider::blocks::OpenBlocks;
+use std::collections::HashMap;
 
 use thiserror::Error;
 
@@ -170,10 +171,7 @@ pub(crate) struct StreamDecoder {
     phase: StreamPhase,
     /// OpenAI 的工具调用 `index` → 本解码器分配的内容块索引。
     tool_block_map: HashMap<u32, usize>,
-    /// 当前仍处于「已开启但未关闭」状态的内容块索引集合。
-    open_blocks: HashSet<usize>,
-    /// 下一个待分配的内容块索引。
-    next_block_index: usize,
+    blocks: OpenBlocks,
     /// 文本块（若已开启）对应的内容块索引；文本块全局只会开启一次。
     text_block_index: Option<usize>,
     /// 思维块（若已开启）对应的内容块索引；思维块全局只会开启一次。
@@ -185,11 +183,6 @@ pub(crate) struct StreamDecoder {
 }
 
 impl StreamDecoder {
-    /// 构造一个处于 `Initial` 阶段的新解码器。
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
     /// 处理一个 SSE chunk，返回本次调用产出的事件列表（可能为空）。
     ///
     /// - `Stopped` 阶段调用 → `DecodeError::DataAfterStop`
@@ -240,7 +233,7 @@ impl StreamDecoder {
         self.decode_delta(&choice.delta, &mut events);
 
         if let Some(finish_reason) = choice.finish_reason {
-            self.close_open_blocks(&mut events);
+            self.blocks.close_all(&mut events);
             let stop_reason = map_stop_reason(&finish_reason);
             self.stop_reason = stop_reason;
             events.push(StreamEvent::MessageDelta {
@@ -311,9 +304,8 @@ impl StreamDecoder {
             return index;
         }
 
-        let index = self.allocate_block_index();
+        let index = self.blocks.allocate();
         self.text_block_index = Some(index);
-        self.open_blocks.insert(index);
         events.push(StreamEvent::ContentBlockStart {
             index,
             block: ContentBlock::Text {
@@ -330,9 +322,8 @@ impl StreamDecoder {
             return index;
         }
 
-        let index = self.allocate_block_index();
+        let index = self.blocks.allocate();
         self.thinking_block_index = Some(index);
-        self.open_blocks.insert(index);
         events.push(StreamEvent::ContentBlockStart {
             index,
             block: ContentBlock::Thinking {
@@ -389,9 +380,8 @@ impl StreamDecoder {
             return index;
         }
 
-        let index = self.allocate_block_index();
+        let index = self.blocks.allocate();
         self.tool_block_map.insert(wire_index, index);
-        self.open_blocks.insert(index);
         events.push(StreamEvent::ContentBlockStart {
             index,
             block: ContentBlock::ToolUse(ToolUse::new(
@@ -400,24 +390,6 @@ impl StreamDecoder {
                 serde_json::Value::String(String::new()),
             )),
         });
-        index
-    }
-
-    /// 为所有仍处于 `open_blocks` 中的内容块索引产出 `ContentBlockStop`，
-    /// 并清空 `open_blocks`。
-    fn close_open_blocks(&mut self, events: &mut Vec<StreamEvent>) {
-        let mut indices: Vec<usize> = self.open_blocks.iter().copied().collect();
-        indices.sort_unstable();
-        for index in indices {
-            events.push(StreamEvent::ContentBlockStop { index });
-        }
-        self.open_blocks.clear();
-    }
-
-    /// 分配并递增下一个内容块索引。
-    fn allocate_block_index(&mut self) -> usize {
-        let index = self.next_block_index;
-        self.next_block_index += 1;
         index
     }
 }
@@ -924,7 +896,7 @@ mod tests {
 
     #[test]
     fn first_chunk_produces_message_start() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let chunk = stream_chunk(vec![text_delta_choice("hi", None)], None);
         let events = decoder.decode_chunk(chunk).unwrap();
         match &events[0] {
@@ -940,7 +912,7 @@ mod tests {
 
     #[test]
     fn text_delta_opens_block_once_then_emits_deltas() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let events1 = decoder
             .decode_chunk(stream_chunk(vec![text_delta_choice("Hel", None)], None))
             .unwrap();
@@ -973,7 +945,7 @@ mod tests {
 
     #[test]
     fn tool_call_delta_opens_block_per_distinct_index() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let events1 = decoder
             .decode_chunk(stream_chunk(
                 vec![tool_delta_choice(
@@ -1039,7 +1011,7 @@ mod tests {
 
     #[test]
     fn finish_reason_closes_open_blocks_then_emits_message_delta() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_chunk(stream_chunk(vec![text_delta_choice("hi", None)], None))
             .unwrap();
@@ -1083,7 +1055,7 @@ mod tests {
 
     #[test]
     fn awaiting_done_with_nonempty_choices_returns_data_after_finish() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_chunk(stream_chunk(
                 vec![text_delta_choice("hi", Some("stop"))],
@@ -1099,7 +1071,7 @@ mod tests {
 
     #[test]
     fn awaiting_done_with_empty_choices_and_no_usage_is_noop() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_chunk(stream_chunk(
                 vec![text_delta_choice("hi", Some("stop"))],
@@ -1113,7 +1085,7 @@ mod tests {
 
     #[test]
     fn trailing_usage_chunk_reaches_response_usage() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let mut collector = StreamCollector::new();
         for chunk in [
             stream_chunk(vec![text_delta_choice("hi", None)], None),
@@ -1157,7 +1129,7 @@ mod tests {
 
     #[test]
     fn finish_from_streaming_reports_the_reply_was_cut_off() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_chunk(stream_chunk(vec![text_delta_choice("hi", None)], None))
             .unwrap();
@@ -1168,7 +1140,7 @@ mod tests {
 
     #[test]
     fn finish_from_awaiting_done_emits_only_message_stop() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_chunk(stream_chunk(
                 vec![text_delta_choice("hi", Some("stop"))],
@@ -1183,7 +1155,7 @@ mod tests {
 
     #[test]
     fn finish_from_initial_returns_missing_choice() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         let err = decoder.finish().unwrap_err();
         assert!(matches!(err, CompletionsDecodeError::MissingChoice));
     }
@@ -1192,7 +1164,7 @@ mod tests {
 
     #[test]
     fn stopped_decode_chunk_and_finish_return_data_after_stop() {
-        let mut decoder = StreamDecoder::new();
+        let mut decoder = StreamDecoder::default();
         decoder
             .decode_chunk(stream_chunk(
                 vec![text_delta_choice("hi", Some("stop"))],
