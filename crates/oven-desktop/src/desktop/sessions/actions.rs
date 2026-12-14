@@ -269,6 +269,7 @@ impl Desktop {
                     Ok(ids) => {
                         s.saved.remove(&root);
                         s.expanded.remove(&root);
+                        s.session_limits.remove(&root);
                         s.recent.retain(|r| r != &root);
                         for id in ids {
                             s.pins.saved.remove(&id);

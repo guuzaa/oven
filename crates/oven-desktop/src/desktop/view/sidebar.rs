@@ -1,6 +1,27 @@
 use super::*;
 
 use super::super::sessions::{Item, SessionMenu, Target};
+
+const SESSION_PAGE: usize = 6;
+
+fn visible_sessions<T>(
+    items: &[T],
+    limit: usize,
+    active: impl Fn(&T) -> bool,
+) -> impl Iterator<Item = (usize, &T)> {
+    let mut remaining = limit.saturating_sub(items.iter().filter(|item| active(item)).count());
+    items.iter().enumerate().filter(move |(_, item)| {
+        if active(item) {
+            return true;
+        }
+        if remaining == 0 {
+            return false;
+        }
+        remaining -= 1;
+        true
+    })
+}
+
 impl Desktop {
     pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -238,6 +259,8 @@ impl Desktop {
                                 if searching || !s.expanded.remove(&toggle) {
                                     s.expanded.insert(toggle.clone());
                                     s.load_history(vec![toggle.clone()], cx);
+                                } else {
+                                    s.session_limits.remove(&toggle);
                                 }
                                 s.refocus = true;
                                 cx.notify()
@@ -280,8 +303,38 @@ impl Desktop {
                             ),
                     );
                 }
-                for (j, item) in group.chats.iter().enumerate() {
-                    folder = folder.child(self.session_row(j, item.clone(), cx))
+                let limit = if self.search.read(cx).text.trim().is_empty() {
+                    self.session_limits
+                        .get(&group.root)
+                        .copied()
+                        .unwrap_or(SESSION_PAGE)
+                } else {
+                    group.chats.len()
+                };
+                let mut shown = 0;
+                for (j, item) in visible_sessions(&group.chats, limit, |item| {
+                    matches!(item.target, Target::Live(id) if self.active == Some(id)
+                        || self.chats[&id].frame.levels.phase.is_active()
+                        || self.chats[&id].pending().is_some())
+                }) {
+                    folder = folder.child(self.session_row(j, item.clone(), cx));
+                    shown += 1;
+                }
+                if shown < group.chats.len() {
+                    let root = group.root.clone();
+                    folder = folder.child(
+                        t.control("more-sessions")
+                            .justify_start()
+                            .px_2()
+                            .gap_2()
+                            .text_color(rgb(t.muted))
+                            .child(Icon::Down.draw(17.))
+                            .child(self.t(Key::More))
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.session_limits.insert(root.clone(), shown + SESSION_PAGE);
+                                cx.notify();
+                            })),
+                    );
                 }
                 folder = folder.pb_2()
             }
@@ -436,13 +489,19 @@ impl Desktop {
             .when(item.pinned, |row| {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
             })
-            .when_some(caption, |b, text| {
-                b.child(
-                    t.muted(text)
-                        .flex_shrink_0()
-                        .when(status.is_some(), |b| b.text_color(rgb(t.accent))),
-                )
+            .when(matches!(status, Some(Key::Running)), |b| {
+                b.child(answer_dots(t, self.lang))
             })
+            .when_some(
+                caption.filter(|_| !matches!(status, Some(Key::Running))),
+                |b, text| {
+                    b.child(
+                        t.muted(text)
+                            .flex_shrink_0()
+                            .when(status.is_some(), |b| b.text_color(rgb(t.accent))),
+                    )
+                },
+            )
             .child(
                 t.control("session-actions")
                     .aria_label(self.t(Key::ChatActions))
@@ -462,5 +521,25 @@ impl Desktop {
                     })),
             )
             .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SESSION_PAGE, visible_sessions};
+
+    #[test]
+    fn recent_sessions_reserve_space_for_active_chats_in_sorted_order() {
+        let sessions: Vec<_> = (0..14).collect();
+        let shown = |limit, from| {
+            visible_sessions(&sessions, limit, |i| *i >= from)
+                .map(|(_, item)| *item)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(SESSION_PAGE, 14), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(shown(SESSION_PAGE, 12), [0, 1, 2, 3, 12, 13]);
+        assert_eq!(shown(SESSION_PAGE, 7), [7, 8, 9, 10, 11, 12, 13]);
+        assert_eq!(shown(12, 12), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13]);
+        assert_eq!(shown(18, 7), sessions);
     }
 }

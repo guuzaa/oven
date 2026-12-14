@@ -194,6 +194,7 @@ catalog! {
     NoFiles:"没有匹配的文件","No matching files","該当するファイルなし","일치하는 파일 없음";
     AnswerHint:"输入其他回答…","Type a different answer…","別の回答を入力…","다른 답변 입력…";
     Latest:"回到最新消息","Jump to latest","最新のメッセージへ","최신 메시지로";
+    More:"加载更多","More","さらに表示","더 보기";
     Running:"执行中…","Working…","実行中…","실행 중…";
     Checklist:"任务清单","Checklist","タスク一覧","작업 목록";
     TodoDone:"已完成","Done","完了","완료";

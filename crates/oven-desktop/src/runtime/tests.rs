@@ -5,6 +5,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
 };
+use tokio::sync::broadcast;
 
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
@@ -567,7 +568,7 @@ fn lag_recovery() {
             .open_interactive()
             .await
             .unwrap();
-        let mut events = app.subscribe_bounded();
+        let (sender, mut events) = broadcast::channel(1);
         let mut state = app.state();
         let mut projection = Projection::new(state.clone(), None, None);
         let turn_id = TurnId::next();
@@ -585,15 +586,23 @@ fn lag_recovery() {
         projection.reconcile(&state, None);
         projection.event(&delta("prefix"));
         assert_eq!(projection.snapshot().live.len(), 1);
-        for _ in 0..1024 {
-            app.stop_subagents();
-        }
+        // Overwrite the delta and leave a stale notice for resubscription to skip.
+        sender
+            .send(Arc::new(AppEvent::new(delta("missing"))))
+            .unwrap();
+        sender
+            .send(Arc::new(AppEvent::notification("stale")))
+            .unwrap();
         drain_events(&mut events, &mut projection);
         assert!(projection.snapshot().recovering);
+        assert!(projection.snapshot().live.is_empty());
         assert!(projection.snapshot().notice.is_none());
-        app.stop_subagents();
+        assert!(events.is_empty());
+        sender
+            .send(Arc::new(AppEvent::notification("fresh")))
+            .unwrap();
         drain_events(&mut events, &mut projection);
-        assert!(projection.snapshot().notice.is_some());
+        assert_eq!(projection.snapshot().notice.unwrap().0, "fresh");
         let request_id = UserRequestId::next();
         let prompt = Prompt::from_event(AgentEvent::Turn(TurnEvent::LoopLimitReached {
             request_id,

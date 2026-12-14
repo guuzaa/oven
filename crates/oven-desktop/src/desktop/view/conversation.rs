@@ -155,6 +155,15 @@ impl Desktop {
                     let Some(row) = Activity::row(&c.frame, raw) else {
                         return div().into_any_element();
                     };
+                    if Activity::answering(&c.frame) == Some(raw) {
+                        return bar()
+                            .w_full()
+                            .justify_end()
+                            .h(px(32.))
+                            .px_2()
+                            .child(answer_dots(style.theme, style.lang))
+                            .into_any_element();
+                    }
                     if row.running && matches!(row.kind, RowKind::Thinking(_)) {
                         return transcript::thinking_preview(&row.body, style);
                     }

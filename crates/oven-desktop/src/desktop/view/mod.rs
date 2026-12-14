@@ -22,6 +22,28 @@ struct TranscriptContext {
     lang: Locale,
     theme: Theme,
 }
+fn answer_dots(theme: Theme, lang: Locale) -> Stateful<Div> {
+    bar()
+        .id("answer-dots")
+        .aria_label(lang.get(Key::Running))
+        .gap(px(3.))
+        .flex_shrink_0()
+        .children((0..3usize).map(move |i| {
+            div()
+                .size(px(5.))
+                .rounded_full()
+                .bg(rgb(theme.accent))
+                .with_animation(
+                    ("dot", i),
+                    Animation::new(Duration::from_millis(1050)).repeat_synced(),
+                    move |dot, phase| {
+                        let wave = (phase - i as f32 * 0.16) * std::f32::consts::TAU;
+                        dot.opacity(0.6 - 0.4 * wave.cos())
+                    },
+                )
+        }))
+}
+
 impl TranscriptContext {
     fn current(self, desktop: &mut Desktop) -> Option<&mut Chat> {
         if desktop.active != Some(self.chat) {

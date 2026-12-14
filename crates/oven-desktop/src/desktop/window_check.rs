@@ -360,7 +360,7 @@ impl WindowCheck {
             Self::Streaming => {
                 let bounds = chat.list.bounds_for_item(1)?;
                 if bounds.size.height != px(40.)
-                    || chat.list.bounds_for_item(0)?.size.height < px(90.)
+                    || chat.list.bounds_for_item(0)?.size.height != px(32.)
                 {
                     return Some(false);
                 }
@@ -378,6 +378,10 @@ impl WindowCheck {
                     )),
                 ]);
                 chat.update(frame, cx);
+                chat.list.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
                 Self::Folded
             }
             Self::Folded => {
@@ -392,11 +396,14 @@ impl WindowCheck {
                 else {
                     return Some(false);
                 };
-                if chat.list.item_count() != 3 {
+                if chat.list.item_count() != 3
+                    || chat.list.bounds_for_item(0)?.size.height < px(90.)
+                {
                     return Some(false);
                 }
                 chat.activity
                     .toggle(first, &chat.frame.history.rows, &chat.list);
+                chat.list.scroll_to_end();
                 Self::Expanded
             }
             Self::Expanded => {
