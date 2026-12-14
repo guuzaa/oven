@@ -12,16 +12,13 @@ The crate is layered, and a layer reaches only into the ones below it:
 `platform`. One edge moves the other way: the runtime assembles the `App`
 handle the facade hands out.
 
-A frontend reaches the app through one handle, `App`, in three ways:
+A frontend sends input and control messages through its `App` handle.
 
-```
-App::apply(Command) ──▶ inbox ──▶ Runtime::run ──▶ AppEvent ──▶ App::subscribe()
-                                   │
-App::cancel / set_mode /           ├─ Agent (turns, tools, todos, history)
-    respond / stop_subagent(s) ──▶ ├─ shell (host process)
-    (applied by the caller,        ├─ SlashRegistry (/model, /setup, …)
-     through `Shared`)             ├─ SessionStore (JSONL on disk)
-                                   └─ Shared.state: watch::Sender<AppState>
+```text
+App::submit ── input queue ──────────▶ Runtime ──▶ Agent / shell / session
+App::set_mode / respond / cancel ────▶ Control (owned by Runtime)
+App::subscribe ◀────────────────────── event bus
+App::watch_state ◀──────────────────── published state
 ```
 
 Every request a frontend makes is a `Command`, and `App::apply` is the one
@@ -29,10 +26,10 @@ entry that applies it. The methods beside it — `submit`, `steer`, `unpark`,
 `cancel`, `respond` — are the same commands spelled out for callers that stay
 in Rust.
 
-What has to wait for the conversation driver goes through the inbox, one input
-at a time. What does not — cancelling, switching mode, answering a request,
-stopping subagents, `/model`, `/agents`, shutdown — is applied by the caller
-on `Shared`, so it never queues behind the turn it wants to affect.
+The runtime drains ordinary inputs between turns. A separate control queue
+stays active during provider calls, tools, approvals, shell commands and
+compaction. The runtime owns the selection, config, cancellation tokens and
+pending reply. The frontend receives snapshots and events.
 
 ## Entry chain
 
@@ -45,8 +42,10 @@ on `Shared`, so it never queues behind the turn it wants to affect.
 | `src/api/builder.rs` | service composition: config → tools, MCP servers, skills, memory, agent. |
 | `src/runtime/mod.rs` | the runtime actor — input loop, dispatch, persistence. |
 | `src/runtime/turn.rs` | what happens while a turn or a `!` command runs. |
-| `src/runtime/shared.rs` | what `App` and the runtime both reach: state, events, the running turn, its pending request, the router, config, shutdown. |
-| `src/runtime/shared/live.rs` | what applies while a turn holds the driver: `/model`, `/agents`, `/exit`. |
+| `src/runtime/control.rs` | runtime-owned selection, config, active turn, pending request and cancellation |
+| `src/runtime/model.rs` | model validation, context window and config persistence |
+| `src/runtime/shared.rs` | state, events, router, registry and shutdown signal |
+| `src/runtime/shared/live.rs` | commands such as `/agents` and `/exit` that can run on the caller |
 | `src/runtime/inbox.rs` | the queue of inputs for the driver, counting the prompts nobody took. |
 | `src/commands/mod.rs` | `SlashRegistry`, `CommandContext`, `CommandOutcome`; one module per built-in. |
 | `src/capabilities/tools/` | the built-in tools, their catalog, and the `ToolRegistry` a workspace mounts. |
@@ -85,9 +84,10 @@ used belongs to the caller: `oven --continue` reads `session::recent_session_id`
 before it opens. `AppBuilder::with_config` bypasses the filesystem entirely,
 which is how the tests build an app.
 
-Control that never needs the driver is a method on `App`, not an input:
-`cancel(turn_id)`, `set_mode`, `respond`, `stop_subagent`, `stop_subagents`,
-`rewind`. Reading the published state is either a snapshot (`state()`) or a
+Use `app.set_mode(mode).await?` to wait for the driver to publish a mode
+and `app.respond(id, response).await` to learn whether a reply was accepted.
+Cancellation and subagent stop methods enqueue commands synchronously.
+Reading the published state is either a snapshot (`state()`) or a
 `watch::Receiver` (`watch_state()`), plus the common projections — `model`,
 `provider_view`, `configured_providers`, `agent_id`, `subagents`, `todos`,
 `last_turn_usage`, `session_id`, `history_timed_shared`, `slash_commands`.
@@ -120,9 +120,8 @@ A frontend classifies with `App::classify` and submits the result, so a
 message is read once: `App::submit(input)` queues it for the driver and
 returns it, so a frontend can draw it the way the runtime will treat it.
 
-While a turn runs, `submit` first tries to apply the input on the spot
-(`Shared::apply_now`): `/model` and any command that never asks for the agent
-(`/agents`, `/exit`). Anything else goes to the inbox, with a
+During a turn, `/model` uses the control queue. `Shared::apply_now` handles
+`/agents` and `/exit` on the caller. Anything else goes to the inbox, with a
 `queued: will apply once the current reply finishes` notice for slash commands
 and rewinds, and waits for the driver.
 
@@ -154,9 +153,9 @@ A missed stream delta cannot be replayed.
 `Runtime` owns the agent plus everything the agent does not: the session store,
 the persistence bookkeeping (`persisted_messages`, `persisted_rev`) and the
 `RunPolicy` one turn may spend, derived from config so every run the runtime
-starts is bounded the same way. The state, event bus, config, router and
+starts is bounded the same way. The state, event bus, router and
 subagents it shares with `App` live in `Shared`. `run` selects, with `biased`
-priority, on shutdown, the inbox and the subagent wake signal; every input is
+priority, on shutdown, control commands, the inbox and the subagent wake signal; every input is
 logged by kind. It dispatches on the `Input`:
 
 | Input | Path |
@@ -172,22 +171,23 @@ never starved by a flood of stream deltas:
 | Branch | Purpose |
 | --- | --- |
 | `shutdown.cancelled()` | cancel the turn and take its result |
+| `control_rx.recv()` | handle a command from a frontend |
+| `request_rx.recv()` | publish an approval, question or loop-limit request |
+| `checkpoints.recv()` | return an owned selection snapshot to the turn |
 | `wake_rx.recv()` | the subagent registry changed → mirror it into `AppState` |
 | `turn` | the turn future itself |
 
-Everything else a user does mid-turn reaches the turn through `Shared`:
+The turn cooperates with the runtime at explicit boundaries.
 
-- `TurnContext` carries the agent's own `Selection` (mode and model), so
-  `App::set_mode` and `/model` change it and the turn picks the change up at
-  its next step.
-- `TurnContext` carries `Shared` as its `RequestSink`. A tool approval, the
-  loop-limit prompt or a question is stored as the turn's one pending request,
-  announced as an agent event, and the phase becomes `Awaiting`. `App::respond`
-  finds it by id and answers it directly; a reply of the wrong kind leaves it
-  open. Answering it, dropping it when the turn ends, or replacing it with a
-  later request publishes `RequestResolved` for that id.
-- `TurnContext` carries `Shared` as its `PendingPrompts`: the parked chats
-  `App::steer` left, which the turn takes when it uploads tool results.
+- The agent requests a `Selection` snapshot before each provider call, before
+  gating tool calls and once each tool gets its execution slot. An in-flight
+  provider call keeps its original model and effort. A queued tool that loses
+  permission cannot start. The selection of an already running tool stays fixed.
+- A per-turn channel carries `PendingRequest` to the runtime. The driver keeps
+  the responder and publishes a read-only prompt. A matching response travels
+  through a oneshot channel. An incorrect ID or response kind leaves the prompt
+  open. Answering, ending the turn or replacing the request emits `RequestResolved`.
+- `TurnInbox` holds parked chats until the turn uploads tool results.
 - `App::cancel(turn_id)` cancels only if `turn_id` is still the running turn.
   Compaction is not a turn, so `App::cancel_compaction` is what aborts it;
   the TUI's cancel key calls that while the phase is `Compacting`.

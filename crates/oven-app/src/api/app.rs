@@ -13,9 +13,10 @@ use tokio::task::JoinHandle;
 use crate::api::builder::AppBuilder;
 use crate::api::input;
 use crate::client::Headless;
-use crate::commands::SlashRegistry;
+use crate::commands::{Model, SlashRegistry};
 use crate::core::error::AppError;
 use crate::core::event::Subscribers;
+use crate::runtime::control::ControlCommand;
 use crate::runtime::inbox::InboxSender;
 use crate::runtime::shared::{Shared, queued_notice};
 
@@ -140,7 +141,12 @@ impl App {
     /// have to wait.
     async fn dispatch(&self, input: Input) -> Result<(), AppError> {
         if self.shared.is_busy() {
-            if self.shared.apply_now(&input, &self.slash).await {
+            if let Input::Slash { name, args } = &input
+                && name == Model::NAME
+            {
+                return self.inbox.model(args.clone()).await;
+            }
+            if self.shared.apply_now(&input, &self.slash) {
                 return Ok(());
             }
             if let Some(text) = queued_notice(&input) {
@@ -152,31 +158,51 @@ impl App {
 
     /// Cancels `turn_id` if it is still the running turn.
     pub fn cancel(&self, turn_id: TurnId) {
-        self.shared.cancel(turn_id);
+        let _ = self.inbox.control(ControlCommand::Cancel(turn_id));
     }
 
     /// Aborts a compaction in progress. A second call while it is already
     /// stopping, or a call when nothing is compacting, does nothing.
     pub fn cancel_compaction(&self) {
-        self.shared.cancel_compaction();
+        if matches!(
+            self.state.borrow().levels.phase,
+            oven_proto::AppPhase::Compacting
+        ) {
+            let _ = self.inbox.control(ControlCommand::CancelCompaction);
+        }
     }
 
-    pub fn set_mode(&self, mode: AgentMode) {
-        self.shared.set_mode(mode);
+    /// Returns once the driver has published the mode and will enforce it.
+    pub async fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
+        let (done, applied) = tokio::sync::oneshot::channel();
+        self.inbox.control(ControlCommand::Mode { mode, done })?;
+        applied.await.map_err(|_| AppError::ChannelClosed)
     }
 
     /// Answers the request the running turn is waiting on. `false` when the
     /// request was already closed, or the answer did not fit it.
-    pub fn respond(&self, request_id: UserRequestId, response: UserResponse) -> bool {
-        self.shared.respond(request_id, response)
+    pub async fn respond(&self, request_id: UserRequestId, response: UserResponse) -> bool {
+        let (done, applied) = tokio::sync::oneshot::channel();
+        if self
+            .inbox
+            .control(ControlCommand::Respond {
+                id: request_id,
+                response,
+                done,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        applied.await.unwrap_or(false)
     }
 
     pub fn stop_subagent(&self, id: AgentId) {
-        self.shared.stop_subagent(id);
+        let _ = self.inbox.control(ControlCommand::StopSubagent(id));
     }
 
     pub fn stop_subagents(&self) {
-        self.shared.stop_subagents();
+        let _ = self.inbox.control(ControlCommand::StopSubagents);
     }
 
     /// Subscribes to the events a frontend can see.
@@ -314,14 +340,14 @@ impl App {
                 CommandResult::Applied
             }
             Command::SetMode { mode } => {
-                self.set_mode(mode);
+                self.set_mode(mode).await?;
                 CommandResult::Applied
             }
             Command::Respond {
                 request_id,
                 response,
             } => {
-                if self.respond(request_id, response) {
+                if self.respond(request_id, response).await {
                     CommandResult::Applied
                 } else {
                     CommandResult::Refused

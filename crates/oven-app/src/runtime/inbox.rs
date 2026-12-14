@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tokio::sync::mpsc;
+use super::control::ControlCommand;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::core::error::AppError;
 use oven_proto::Input;
@@ -9,25 +10,46 @@ use oven_proto::Input;
 /// The queue of inputs waiting for the conversation driver, which handles
 /// them one at a time. It counts the prompts nobody has taken yet, so a
 /// frontend can say how many were dropped when the app shut down.
-pub(crate) fn channel() -> (InboxSender, InboxReceiver) {
+pub(crate) fn channel() -> (
+    InboxSender,
+    InboxReceiver,
+    mpsc::UnboundedReceiver<ControlCommand>,
+) {
+    let (controls, control_rx) = mpsc::unbounded_channel();
     let (tx, rx) = mpsc::unbounded_channel();
     let queued = Arc::new(AtomicUsize::new(0));
     (
         InboxSender {
             tx,
+            controls,
             queued: Arc::clone(&queued),
         },
         InboxReceiver { rx, queued },
+        control_rx,
     )
 }
 
 #[derive(Clone)]
 pub(crate) struct InboxSender {
     tx: mpsc::UnboundedSender<Input>,
+    controls: mpsc::UnboundedSender<ControlCommand>,
     queued: Arc<AtomicUsize>,
 }
 
 impl InboxSender {
+    pub(crate) fn control(&self, command: ControlCommand) -> Result<(), AppError> {
+        self.controls
+            .send(command)
+            .map_err(|_| AppError::ChannelClosed)
+    }
+
+    /// Wait for the runtime to publish the selection before returning to the caller.
+    pub(crate) async fn model(&self, args: String) -> Result<(), AppError> {
+        let (done, applied) = oneshot::channel();
+        self.control(ControlCommand::Model { args, done })?;
+        applied.await.map_err(|_| AppError::ChannelClosed)
+    }
+
     pub(crate) fn send(&self, input: Input) -> Result<(), AppError> {
         let counted = input.is_prompt();
         if counted {
@@ -75,7 +97,7 @@ mod tests {
 
     #[tokio::test]
     async fn inputs_arrive_in_the_order_they_were_sent() {
-        let (tx, mut rx) = channel();
+        let (tx, mut rx, _) = channel();
         tx.send(chat("one")).unwrap();
         tx.send(Input::Rewind).unwrap();
         tx.send(chat("two")).unwrap();
@@ -87,7 +109,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_prompts_nobody_took_count_as_unsent() {
-        let (tx, mut rx) = channel();
+        let (tx, mut rx, _) = channel();
         tx.send(chat("taken")).unwrap();
         tx.send(chat("dropped")).unwrap();
         tx.send(Input::Rewind).unwrap();
@@ -101,7 +123,7 @@ mod tests {
 
     #[test]
     fn sending_to_a_closed_inbox_is_not_counted() {
-        let (tx, rx) = channel();
+        let (tx, rx, _) = channel();
         drop(rx);
 
         assert!(matches!(

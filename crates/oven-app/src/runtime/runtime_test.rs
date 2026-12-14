@@ -2497,6 +2497,7 @@ async fn model_slash_switches_immediately_during_turn() {
     use tokio::sync::oneshot;
 
     struct AwaitProvider {
+        calls: mpsc::UnboundedSender<oven_agent::ModelSelection>,
         entered: Mutex<Option<oneshot::Sender<()>>>,
         release: Mutex<Option<oneshot::Receiver<()>>>,
     }
@@ -2506,14 +2507,22 @@ async fn model_slash_switches_immediately_during_turn() {
         async fn complete(
             &self,
             _req: &Request,
-            _options: &CallOptions,
+            options: &CallOptions,
         ) -> Result<Response, ProviderError> {
+            self.calls
+                .send((options.model.clone(), options.reasoning_effort))
+                .unwrap();
             if let Some(tx) = self.entered.lock().unwrap().take() {
                 let _ = tx.send(());
             }
             let rx = self.release.lock().unwrap().take();
             if let Some(rx) = rx {
                 let _ = rx.await;
+                return Ok(tool_response(
+                    "call_1",
+                    "unknown_tool",
+                    serde_json::json!({}),
+                ));
             }
             Ok(text_response("done"))
         }
@@ -2538,13 +2547,12 @@ async fn model_slash_switches_immediately_during_turn() {
         }
     }
 
-    // `/model` is validated against a `Router` snapshot and applied via
-    // `TurnContext`, neither of which needs `&mut Agent`, so it can switch
-    // for real while a turn is in flight instead of waiting for the turn
-    // to finish.
+    // Hold the first provider request open until the runtime acknowledges the switch.
+    let (calls, mut received) = mpsc::unbounded_channel();
     let (entered_tx, entered_rx) = oneshot::channel();
     let (release_tx, release_rx) = oneshot::channel();
     let provider = AwaitProvider {
+        calls,
         entered: Mutex::new(Some(entered_tx)),
         release: Mutex::new(Some(release_rx)),
     };
@@ -2563,10 +2571,14 @@ async fn model_slash_switches_immediately_during_turn() {
     handle.submit(handle.classify("block")).await.unwrap();
     entered_rx.await.expect("turn entered complete");
 
-    handle
-        .submit(handle.classify("/model gpt-4o-turbo low"))
-        .await
-        .unwrap();
+    assert_eq!(received.try_recv().unwrap(), (ModelId::new("gpt-4o"), None));
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        handle.submit(handle.classify("/model gpt-4o-turbo low")),
+    )
+    .await
+    .expect("model switch stalled while the provider was busy")
+    .unwrap();
 
     let mut saw_switch_notice = false;
     let mut completed_before_switch = false;
@@ -2599,6 +2611,16 @@ async fn model_slash_switches_immediately_during_turn() {
     assert_eq!(handle.state().levels.model, "mock/gpt-4o-turbo");
 
     drop(release_tx);
+    let next = tokio::time::timeout(Duration::from_secs(2), received.recv())
+        .await
+        .expect("a tool result should start another request in this turn");
+    assert_eq!(
+        next,
+        Some((
+            ModelId::new("mock/gpt-4o-turbo"),
+            Some(ReasoningEffort::Low)
+        ))
+    );
     handle.shutdown().await;
 }
 
@@ -2775,6 +2797,11 @@ async fn set_mode_applies_during_in_flight_turn() {
             let rx = self.release.lock().unwrap().take();
             if let Some(rx) = rx {
                 let _ = rx.await;
+                return Ok(tool_response(
+                    "write_1",
+                    "file_write",
+                    serde_json::json!({"path":"forbidden.txt","content":"unexpected"}),
+                ));
             }
             Ok(text_response("late"))
         }
@@ -2806,19 +2833,16 @@ async fn set_mode_applies_during_in_flight_turn() {
         release: Mutex::new(Some(release_rx)),
     };
 
-    let agents = agent_from(Box::new(provider));
-    assert_eq!(agents.main.mode(), AgentMode::Agent);
-    let handle = spawn_runtime(
-        AppId::next(),
-        agents,
-        None,
-        PathBuf::from("/tmp"),
-        AppConfig::default(),
-        None,
-    );
+    let tmp = tempdir::TempDir::new("mode-switch").unwrap();
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    assert_eq!(handle.state().levels.mode, AgentMode::Agent);
+    let mut events = handle.subscribe();
     handle.submit(handle.classify("block")).await.unwrap();
     entered_rx.await.expect("turn entered complete");
-    handle.set_mode(AgentMode::Plan);
+    tokio::time::timeout(settle_timeout(), handle.set_mode(AgentMode::Plan))
+        .await
+        .expect("mode change stalled behind provider")
+        .unwrap();
 
     let state = handle.state();
     assert!(
@@ -2826,7 +2850,23 @@ async fn set_mode_applies_during_in_flight_turn() {
         "set_mode did not wait for the turn"
     );
     assert_eq!(state.levels.mode, AgentMode::Plan);
+    handle.set_mode(AgentMode::Ask).await.unwrap();
     drop(release_tx);
+    wait_state(&handle, |state| state.levels.phase.is_idle()).await;
+    let mut rejection = None;
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &event.kind
+            && let AgentEvent::Tool(ToolEvent::Finished {
+                result: oven_proto::ToolResult::Rejected { reason },
+                ..
+            }) = &env.event
+        {
+            rejection = Some(reason.clone());
+        }
+    }
+    assert!(rejection.unwrap().contains("unavailable in Ask mode"));
+    assert!(!tmp.path().join("forbidden.txt").exists());
+    assert_eq!(handle.state().levels.mode, AgentMode::Ask);
     handle.shutdown().await;
 }
 
@@ -2874,7 +2914,7 @@ async fn repro_ask_mode_bash_requests_approval() {
     ]);
     let handle = spawn_app(&app, Box::new(mock)).await;
     let mut rx = handle.subscribe();
-    handle.set_mode(AgentMode::Ask);
+    handle.set_mode(AgentMode::Ask).await.unwrap();
     handle.submit(handle.classify("run it")).await.unwrap();
 
     let mut request_id = None;
@@ -2900,10 +2940,12 @@ async fn repro_ask_mode_bash_requests_approval() {
     assert!(
         matches!(handle.pending_request(), Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) if id == request_id)
     );
-    handle.respond(
-        request_id,
-        UserResponse::Approval(ApprovalDecision::Approved),
-    );
+    handle
+        .respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::Approved),
+        )
+        .await;
     assert!(handle.pending_request().is_none());
 
     while let Some(ev) = rx.recv().await {
@@ -2921,6 +2963,43 @@ async fn repro_ask_mode_bash_requests_approval() {
 }
 
 #[tokio::test]
+async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
+    let tmp = tempdir::TempDir::new("cancel-approval").unwrap();
+    let mock = MockProvider::new(vec![tool_response(
+        "c1",
+        "bash",
+        serde_json::json!({"command": write_approved_command()}),
+    )]);
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(mock)).await;
+    handle.set_mode(AgentMode::Ask).await.unwrap();
+    handle.submit(handle.classify("run")).await.unwrap();
+    wait_state(&handle, |state| {
+        matches!(state.levels.phase, AppPhase::Awaiting { .. })
+    })
+    .await;
+    let Some((turn, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id, .. }))) =
+        handle.pending_request()
+    else {
+        panic!("missing approval")
+    };
+    handle.cancel(turn);
+    let accepted = tokio::time::timeout(
+        settle_timeout(),
+        handle.respond(
+            request_id,
+            UserResponse::Approval(ApprovalDecision::Approved),
+        ),
+    )
+    .await
+    .expect("reply was queued behind the cancelled turn");
+    assert!(!accepted);
+    wait_state(&handle, |state| state.levels.phase.is_idle()).await;
+    assert!(handle.pending_request().is_none());
+    assert!(!tmp.path().join(APPROVED_FILE).exists());
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn answering_a_closed_request_is_refused() {
     let tmp = tempdir::TempDir::new("app-runtime-respond-refused").unwrap();
     let app = AppBuilder::new(tmp.path());
@@ -2934,7 +3013,7 @@ async fn answering_a_closed_request_is_refused() {
     ]);
     let handle = spawn_app(&app, Box::new(mock)).await;
     let mut rx = handle.subscribe();
-    handle.set_mode(AgentMode::Ask);
+    handle.set_mode(AgentMode::Ask).await.unwrap();
     handle.submit(handle.classify("run it")).await.unwrap();
 
     let mut request_id = None;
@@ -3017,12 +3096,14 @@ async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
     assert!(
         matches!(handle.pending_request(), Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id: id, .. }))) if id == request_id)
     );
-    handle.respond(
-        request_id,
-        UserResponse::Answer(AnswerResponse::Answered {
-            answer: ANSWER.into(),
-        }),
-    );
+    handle
+        .respond(
+            request_id,
+            UserResponse::Answer(AnswerResponse::Answered {
+                answer: ANSWER.into(),
+            }),
+        )
+        .await;
     assert!(handle.pending_request().is_none());
 
     while let Some(ev) = rx.recv().await {
@@ -3098,10 +3179,12 @@ async fn loop_limit_continue_completes_turn() {
     assert!(
         matches!(handle.pending_request(), Some((_, AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id: id, .. }))) if id == request_id)
     );
-    handle.respond(
-        request_id,
-        UserResponse::LoopLimit(LoopLimitDecision::Continue),
-    );
+    handle
+        .respond(
+            request_id,
+            UserResponse::LoopLimit(LoopLimitDecision::Continue),
+        )
+        .await;
     assert!(handle.pending_request().is_none());
 
     while let Some(ev) = rx.recv().await {
@@ -3689,7 +3772,7 @@ async fn ask_mode_bang_shell_runs_without_approval() {
     let tmp = tempdir::TempDir::new("app-runtime-shell-ask").unwrap();
     let app = AppBuilder::new(tmp.path());
     let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
-    handle.set_mode(AgentMode::Ask);
+    handle.set_mode(AgentMode::Ask).await.unwrap();
 
     let out = handle.prompt("!echo hi").await.unwrap();
     assert!(out.contains("hi"), "{out}");
@@ -6566,7 +6649,7 @@ async fn ask_compact_does_not_save_memory() {
 OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
     let mock = MockProvider::new(vec![text_response("one"), text_response(response)]);
     let handle = spawn_app(&app, Box::new(mock)).await;
-    handle.set_mode(AgentMode::Ask);
+    handle.set_mode(AgentMode::Ask).await.unwrap();
     handle.prompt("hello").await.unwrap();
     assert!(
         handle

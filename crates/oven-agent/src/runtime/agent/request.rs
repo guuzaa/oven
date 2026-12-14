@@ -127,7 +127,8 @@ impl Agent {
         sink: &mut impl EventSink,
     ) -> Result<(Response, Option<(u64, u64)>, u64), AgentError> {
         let started = Instant::now();
-        let result = self.complete_or_stream(sink).await;
+        let options = self.build_options();
+        let result = self.complete_or_stream(sink, &options).await;
         let provider_ms = as_ms(started.elapsed());
         let stop_reason = result
             .as_ref()
@@ -135,7 +136,7 @@ impl Agent {
             .and_then(|(response, _)| response.stop_reason);
         tracing::debug!(
             target: AGENT_TARGET,
-            model = %self.model(),
+            model = %options.model,
             duration_ms = provider_ms,
             ?stop_reason,
             "llm request complete"
@@ -162,7 +163,7 @@ impl Agent {
 
     /// Only the temporary request may contain inline data. History and events
     /// keep their original references, even after a retry or cancellation.
-    pub(crate) async fn prepare_request(&self) -> Result<Request, AgentError> {
+    pub(crate) async fn prepare_request(&self, model: &ModelId) -> Result<Request, AgentError> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use oven_llm::ImageSource;
         let mut req = self.build_request();
@@ -184,7 +185,7 @@ impl Agent {
         self.check_image_budget(0)?;
         if self
             .router()
-            .resolve_model(&self.model())
+            .resolve_model(model)
             .is_some_and(|m| !m.capabilities.supports_vision)
         {
             return Err("This model does not support images. Select a vision model.".into());
@@ -211,21 +212,21 @@ impl Agent {
     pub(super) async fn complete_or_stream(
         &mut self,
         sink: &mut impl EventSink,
+        options: &CallOptions,
     ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
-        let req = self.prepare_request().await?;
-        let options = self.build_options();
+        let req = self.prepare_request(&options.model).await?;
         let router = self.router();
         if router
             .resolve_model(&options.model)
             .is_some_and(|info| !info.capabilities.supports_streaming)
         {
-            return complete_unstreamed(&req, &options, router.as_ref(), sink).await;
+            return complete_unstreamed(&req, options, router.as_ref(), sink).await;
         }
 
         let mut thinking = ThinkingSpan::default();
         let mut calls = ToolCallGate::default();
         let call_started_ms = monotonic_ms();
-        let (outcome, report) = router.open_stream_with_report(&req, &options).await;
+        let (outcome, report) = router.open_stream_with_report(&req, options).await;
         report_retries(report, call_started_ms, sink);
         let stream = match outcome {
             Ok(stream) => stream,
@@ -416,10 +417,9 @@ mod tests {
     /// longer read apart from the model — a switch moves both.
     #[test]
     fn the_options_carry_the_selected_model_and_effort() {
-        let agent = Agent::new(Router::new(), Vec::new());
-        agent
-            .selection()
-            .switch_model(ModelId::new("kimi-k3"), Some(ReasoningEffort::High));
+        let agent = Agent::new(Router::new(), Vec::new())
+            .with_model("kimi-k3")
+            .with_reasoning_effort(ReasoningEffort::High);
 
         let options = agent.build_options();
 

@@ -49,6 +49,8 @@ pub(crate) struct AppAgents {
 }
 
 pub(crate) struct Runtime {
+    control: control::Control,
+    control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
     pub(crate) agent: Agent,
     pub(crate) shared: Arc<Shared>,
     /// "The subagent registry changed"; the snapshot is read on demand.
@@ -74,13 +76,15 @@ impl Runtime {
         session: Option<SessionStore>,
         shared: Arc<Shared>,
         slash: Arc<SlashRegistry>,
+        config: AppConfig,
+        control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
     ) -> Self {
         let persisted_messages = match &session {
             Some(store) if store.current().path().exists() => agents.main.history().len(),
             _ => 0,
         };
         let persisted_rev = agents.main.history_revision();
-        let policy = RunPolicy::default().with_max_iters(shared.config().max_iters);
+        let policy = RunPolicy::default().with_max_iters(config.max_iters);
         let AppAgents {
             main: agent,
             wake_rx,
@@ -88,6 +92,8 @@ impl Runtime {
             ..
         } = agents;
         Self {
+            control: control::Control::new(Arc::clone(&shared), config, agent.selection()),
+            control_rx,
             agent,
             shared,
             wake_rx,
@@ -114,13 +120,19 @@ impl Runtime {
             let input = tokio::select! {
                 biased;
                 () = self.shared.shutdown.cancelled() => break,
+                // A live command can race the end of a turn.
+                Some(command) = self.control_rx.recv() => {
+                    self.control.handle(command).await;
+                    self.agent.set_selection(self.control.selection.clone());
+                    continue;
+                }
                 input = inbox.recv() => match input {
                     Some(input) => Some(input),
                     None => break,
                 },
                 () = std::future::ready(()), if self.should_wake() => None,
                 Some(()) = self.wake_rx.recv() => {
-                    self.shared.sync_subagents();
+                    self.control.sync_subagents();
                     continue;
                 }
             };
@@ -153,7 +165,7 @@ impl Runtime {
 
     /// Whether a finished subagent is waiting for the idle agent to answer it.
     fn should_wake(&self) -> bool {
-        self.shared.config().subagents.wake_on_finish && self.shared.inbox().wants_wake()
+        self.control.config.subagents.wake_on_finish && self.shared.inbox().wants_wake()
     }
 
     pub(crate) async fn persist_turn(&mut self) {
@@ -195,8 +207,7 @@ impl Runtime {
     async fn bootstrap(&mut self) {
         let model = self.agent.model().to_string();
         let router = self.agent.router();
-        let config = self.shared.config().clone();
-        let dynamic = discover_models(router.as_ref(), &config)
+        let dynamic = discover_models(router.as_ref(), &self.control.config)
             .await
             .unwrap_or_default();
         let vendor = ModelId::from(model.as_str())
@@ -235,7 +246,7 @@ impl Runtime {
     }
 
     fn should_auto_compact(&self) -> bool {
-        let threshold = self.shared.config().compact_threshold;
+        let threshold = self.control.config.compact_threshold;
         if threshold <= 0.0 {
             return false;
         }
@@ -256,7 +267,7 @@ impl Runtime {
             });
             return;
         }
-        let cancel = self.shared.begin_compaction();
+        let cancel = self.control.begin_compaction();
         self.emit(AppEventKind::Compaction(CompactionEvent::Started));
         self.drive_compaction(cancel).await;
     }
@@ -267,7 +278,7 @@ impl Runtime {
         if self.agent.history().len() == 0 || !self.should_auto_compact() {
             return None;
         }
-        let cancel = self.shared.begin_compaction();
+        let cancel = self.control.begin_compaction();
         self.emit(AppEventKind::Compaction(CompactionEvent::Started));
         Some(cancel)
     }
@@ -296,16 +307,20 @@ impl Runtime {
                 );
             let compact = self.agent.compact_with_memory(&cancel, extract);
             tokio::pin!(compact);
-            tokio::select! {
-                biased;
-                () = self.shared.shutdown.cancelled() => {
-                    self.shared.set_phase(AppPhase::ShuttingDown);
-                    cancel.cancel();
-                    compact.await
+            loop {
+                tokio::select! {
+                    biased;
+                    () = self.shared.shutdown.cancelled() => {
+                        self.shared.set_phase(AppPhase::ShuttingDown);
+                        cancel.cancel();
+                        break compact.await;
+                    }
+                    Some(command) = self.control_rx.recv() => self.control.handle(command).await,
+                    result = &mut compact => break result,
                 }
-                result = &mut compact => result,
             }
         };
+        self.agent.set_selection(self.control.selection.clone());
         let mut saved = Vec::new();
         let outcome = match outcome {
             Ok((stats, candidates)) => {
@@ -371,7 +386,7 @@ impl Runtime {
                 self.emit_error(format!("compact failed: {}", error.message));
             }
         }
-        self.shared.end_compaction();
+        self.control.end_compaction();
         if self.shared.shutdown.is_cancelled() {
             self.shared.set_phase(AppPhase::ShuttingDown);
         } else {
@@ -441,10 +456,14 @@ impl Runtime {
             CommandOutcome::ModelChanged {
                 model,
                 reasoning_effort,
-            } => self.shared.switch_model(model, reasoning_effort).await,
+            } => {
+                self.control.switch_model(model, reasoning_effort).await;
+                self.agent.set_selection(self.control.selection.clone());
+            }
             CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
             CommandOutcome::ModeChanged { mode } => {
-                self.shared.set_mode(mode);
+                self.control.set_mode(mode);
+                self.agent.set_mode(mode);
                 self.emit(AppEventKind::Notification {
                     text: format!("mode switched to {}", mode.label()),
                 });
@@ -473,7 +492,7 @@ impl Runtime {
         self.agent.clear_history();
         self.agent.set_todos(TodoList::default());
         self.shared.subagents.clear();
-        self.shared.sync_subagents();
+        self.control.sync_subagents();
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());
         }
@@ -489,7 +508,7 @@ impl Runtime {
     async fn set_provider(&mut self, mut overlay: ProviderConfig) {
         overlay.normalize();
         if let Some(name) = overlay.name.clone() {
-            if let Some(saved) = self.shared.config().providers.get(&name).cloned() {
+            if let Some(saved) = self.control.config.providers.get(&name).cloned() {
                 overlay.fill_missing(&saved);
             }
             // Explicit setup values take priority, even on first use of a vendor.
@@ -499,7 +518,7 @@ impl Runtime {
             };
             presets.apply_name_presets();
             overlay.fill_missing(&presets);
-        } else if let Some(current) = self.shared.config().active_provider_config().cloned() {
+        } else if let Some(current) = self.control.config.active_provider_config().cloned() {
             overlay.fill_missing(&current);
             overlay.name = current.name;
         } else {
@@ -513,7 +532,7 @@ impl Runtime {
             self.emit_error("api_key required; run /setup name=<provider> api_key=<key>");
             return;
         }
-        let mut next = self.shared.config().clone();
+        let mut next = self.control.config.clone();
         let name = overlay
             .name
             .clone()
@@ -565,10 +584,12 @@ impl Runtime {
                 models.push(choice.clone());
             }
         }
-        *self.shared.config() = next.clone();
+        self.control.config = next.clone();
         self.agent.replace_router(router);
-        self.agent.set_model(model.clone());
-        self.agent.set_reasoning_effort(active.reasoning_effort);
+        self.control
+            .selection
+            .switch_model(ModelId::from(model.as_str()), active.reasoning_effort);
+        self.agent.set_selection(self.control.selection.clone());
         let saved = self.shared.save_provider_overlay(&overlay).await;
         let provider = active.view();
         let configured_providers = next.configured_providers();
@@ -654,7 +675,7 @@ pub(crate) fn spawn_runtime(
     config: AppConfig,
     user_config_path: Option<PathBuf>,
 ) -> App {
-    let (inbox_tx, inbox_rx) = inbox::channel();
+    let (inbox_tx, inbox_rx, control_rx) = inbox::channel();
     let subscribers = agents.events.subscribers();
     let slash = Arc::new(SlashRegistry::with_builtin());
     let provider = config
@@ -702,7 +723,6 @@ pub(crate) fn spawn_runtime(
         agents.events.clone(),
         Arc::clone(&agents.subagents),
         &agents.main,
-        config,
         user_config_path,
         Arc::clone(&agents.inbox),
     ));
@@ -712,6 +732,8 @@ pub(crate) fn spawn_runtime(
         session_store,
         Arc::clone(&shared),
         Arc::clone(&slash),
+        config,
+        control_rx,
     );
     let join = tokio::spawn(runtime.run(inbox_rx).instrument(span));
     App::new(app_id, inbox_tx, subscribers, join, slash, root, shared)
@@ -829,7 +851,9 @@ fn slug_without_variant(raw: &str) -> String {
     }
 }
 
+pub(crate) mod control;
 pub(crate) mod inbox;
+mod model;
 pub(crate) mod pending;
 pub(crate) mod shared;
 mod turn;

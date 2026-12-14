@@ -1,0 +1,109 @@
+//! The runtime serializes model changes, including during a provider call.
+//! Only the selected pair crosses into the running agent.
+use super::control::Control;
+use super::shared::effort_warning;
+use crate::commands::{Model, ModelDirective};
+use crate::core::config::{AppConfig, ProviderConfig};
+use crate::core::state::context_window_of;
+use oven_llm::{ModelId, ReasoningEffort, Router};
+use std::fmt::Write;
+
+impl Control {
+    pub(super) async fn model_command(&mut self, args: &str) {
+        let (model, current_effort) = self.selection.model();
+        match Model::resolve(&self.shared.router_snapshot(), current_effort, args) {
+            Ok(ModelDirective::Query) => {
+                self.shared
+                    .notify(Model::describe(model.as_str(), current_effort));
+            }
+            Ok(ModelDirective::Switch {
+                model,
+                reasoning_effort,
+            }) => self.switch_model(model, reasoning_effort).await,
+            Err(error) => self.shared.events.emit_error(error.to_string()),
+        }
+    }
+
+    pub(super) async fn switch_model(
+        &mut self,
+        model: String,
+        reasoning_effort: Option<ReasoningEffort>,
+    ) {
+        let router = self.shared.router_snapshot();
+        let outcome = resolve_model_switch(&router, &mut self.config, model, reasoning_effort);
+        self.selection.switch_model(
+            ModelId::from(outcome.model.as_str()),
+            outcome.reasoning_effort,
+        );
+        let window = context_window_of(&router, &outcome.model);
+        self.shared.state.send_modify(|state| {
+            state.levels.context_window = window;
+            state.levels.model.clone_from(&outcome.model);
+            state.levels.reasoning_effort = outcome.reasoning_effort;
+        });
+        let saved = self.shared.save_provider_overlay(&outcome.overlay).await;
+        let mut text = format_model_switched(&outcome.model, outcome.reasoning_effort);
+        if let Some(warning) = effort_warning(&router, &outcome.model, outcome.reasoning_effort) {
+            let _ = write!(text, "\n{warning}");
+        }
+        if let Some(path) = saved {
+            let _ = write!(text, "\nsaved to {}", path.display());
+        }
+        self.shared.notify(text);
+    }
+}
+
+struct ModelSwitchOutcome {
+    model: String,
+    reasoning_effort: Option<ReasoningEffort>,
+    overlay: ProviderConfig,
+}
+
+/// Resolves a `/model` switch against `router`/`config` without touching
+/// the agent, so it runs whether or not a turn holds it.
+fn resolve_model_switch(
+    router: &Router,
+    config: &mut AppConfig,
+    model: String,
+    reasoning_effort: Option<ReasoningEffort>,
+) -> ModelSwitchOutcome {
+    let id = ModelId::from(model.as_str());
+    let name = id
+        .vendor()
+        .map(oven_llm::canonical_vendor)
+        .or_else(|| {
+            router
+                .provider(&id)
+                .ok()
+                .map(|p| p.provider_name().slug().to_string())
+        })
+        .unwrap_or_else(|| config.active_provider.name.clone());
+    let provider = config.providers.entry(name.clone()).or_insert_with(|| {
+        let mut provider = ProviderConfig {
+            name: Some(name.clone()),
+            ..Default::default()
+        };
+        provider.apply_name_presets();
+        provider
+    });
+    provider.model = Some(model.clone());
+    if reasoning_effort.is_some() {
+        provider.reasoning_effort = reasoning_effort;
+    }
+    provider.normalize();
+    let reasoning_effort = provider.reasoning_effort;
+    let overlay = provider.clone();
+    config.active_provider.name = name;
+    ModelSwitchOutcome {
+        model,
+        reasoning_effort,
+        overlay,
+    }
+}
+
+fn format_model_switched(model: &str, reasoning_effort: Option<ReasoningEffort>) -> String {
+    match reasoning_effort {
+        Some(e) => format!("model switched to {model} (effort: {e})"),
+        None => format!("model switched to {model}"),
+    }
+}

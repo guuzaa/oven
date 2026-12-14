@@ -196,7 +196,7 @@ did not mean.
 ```text
 AppBuilder ──open──► App ──apply(Command)──► inbox ──► Runtime
                      │
-                     ├── cancel() · set_mode() · respond() · stop_subagent(s)()  → Shared
+                     ├── cancel() · set_mode() · respond() · stop_subagent(s)()  → Runtime control queue
                      ├── subscribe()    → Arc<AppEvent>
                      └── watch_state()  → AppState
 ```
@@ -218,7 +218,7 @@ AppId
 
 IDs start at 1. There is no `Default` sentinel of `0`.
 
-A turn is an app-level user request. The runtime allocates `TurnId` and passes it into `Agent::run` via `TurnContext`; a subagent's spawner does the same for its own turn. `TurnContext` also holds the run's `RunPolicy` (what one run may spend) and the agent's own `Selection` (mode and model), so `App::set_mode` / `/model` can take effect at the next agent step without waiting for `&mut Agent`.
+The runtime assigns each turn a `TurnId` and passes it to `Agent::run` through `TurnContext`. The context carries a run policy and channels for selection snapshots and user requests. Standalone agents use their local selection.
 
 `AgentId` is ordered, which is what lets a frontend keep one view per subagent in a `BTreeMap` with a stable order.
 
@@ -261,7 +261,7 @@ read twice — a message that was parked and taken back goes out as it was
 classified — and callers never sniff strings. A trimmed body starting with `/`
 and naming a registered command is `Slash`; an unknown `/x` stays `Chat`.
 
-There is no `SetModel` / `SetProvider` / `ClearSession` input. Those mutations are slash commands (`/model`, `/setup`, `/clear`). Control that needs no conversation driver is a command applied by the caller: `Cancel`, `SetMode`, `Respond`, `StopSubagent`, `StopSubagents`.
+There is no `SetModel` / `SetProvider` / `ClearSession` input. Those mutations are slash commands (`/model`, `/setup`, `/clear`). The runtime accepts `Cancel`, `SetMode`, `Respond`, `StopSubagent` and `StopSubagents` on a separate control queue while the agent runs.
 
 A `Shell` input is a **local shell request**, not a slash command and not an LLM turn. The app runtime invokes `oven-host::run_shell_command` in the workspace root (bash on Unix, falling back to sh; PowerShell on Windows). `oven-host` owns process management and output decoding; the app retains timeout/cancellation choices, shell events, exit-code mapping, and persistence. It commits one user message describing the command and its result.
 
@@ -272,10 +272,10 @@ A running turn holds `&mut Agent` exclusively. `App` splits what it is given on 
 | What | While a turn is running |
 | --- | --- |
 | `Cancel { turn_id }` | cancel immediately, only if `turn_id` is the running turn |
-| `SetMode` | apply immediately via the shared `Selection` + `AppState` |
+| `SetMode` | publish the new mode and acknowledge it |
 | `Respond { request_id, response }` | answers the turn's pending request; phase returns to `Running` |
 | `Steer { input }` | park a chat with the running turn; it is appended after the next tool results |
-| `Slash /model …` | apply immediately via `RouterHandle` + `Selection` |
+| `Slash /model …` | validate and publish the next model and effort |
 | `Slash /agents …`, `Slash /exit` | apply immediately: neither asks for the agent, which is what `CommandContext::agent()` reports |
 | `Rewind` | queue; emit `Notification` |
 | other `Input` (chat, other slash, bang-shell) | queue; slash commands get a `Notification` |
@@ -286,7 +286,7 @@ turn instead, and `Unpark` takes a parked chat back when the turn never took it.
 A parked chat that the turn did take is already in the conversation, so it is
 never run twice.
 
-The mode and model live in a `Selection` the agent and its `TurnContext` share, so they can change without `&mut Agent`. The agent re-reads them at each step. `TurnContext` also carries the `RequestSink` (`TurnContext::with_requests`), so a turn asks the user through it and consumes the reply directly. `RouterHandle` (`Arc<RwLock<Arc<Router>>>`) is the same idea for the router: a cheap snapshot is enough to qualify a `/model` id while the turn is in flight. Router mutation (`/setup`) still needs `&mut Agent` via `Agent::replace_router`, so it waits.
+The runtime owns mode, model and effort. Each provider request receives an owned snapshot. The agent requests another snapshot before gating tools and checks permissions again when each tool gets its execution slot. The runtime processes control messages before answering snapshot requests. Router replacement through `/setup` waits for the turn to finish.
 
 ## User requests
 
@@ -321,9 +321,9 @@ sink — a subagent, a headless run — a tool call is refused, a question is an
 error and the iteration cap stands, so nothing parks on a reply that will never
 come.
 
-The app's `Shared` is the sink. `submit` stores the one `PendingRequest` the
-turn is parked on, moves the phase to `Awaiting` and publishes the request as
-the event a frontend draws, all before the agent starts waiting. A request
+A per-turn channel implements `RequestSink`. The runtime keeps the pending
+responder, publishes the prompt snapshot, enters `Awaiting` and emits the
+corresponding agent event. A request
 already parked is resolved first, so the prompt for the id it replaced closes.
 `App::respond` answers it by id: a reply whose id does not match, or whose
 `UserResponse` kind does not match the request, is dropped and the request
@@ -430,8 +430,8 @@ fails after it, and the failure says what the step rejected.
 the reasoning phase ends, ahead of the answer text or the tool call that ended
 it, so the transcript never has to guess a duration. `LoopLimitReached`,
 `ApprovalRequested` and `QuestionAsked` park the turn until the matching
-`App::respond` arrives. All three are projected by `Shared` from the one
-`RequestSink`: the turn submits a `UserRequest` and waits, and `Shared`
+`App::respond` arrives. All three are projected by `Control` from the one
+`RequestSink`: the turn submits a `UserRequest` and waits, and `Control`
 republishes the request as the event a frontend draws and parks the phase on
 `Awaiting`. `QuestionAsked` is the one that originates inside a tool call,
 where no event sink is reachable — which is why the request sink, not the
@@ -584,7 +584,7 @@ so a step carrying a huge `file_read` stays cheap. `RunPolicy::max_iters` rides
 `TurnContext` because it bounds one run, not the conversation driver: a
 subagent gets its own.
 
-The agent owns its mode and model as a `Selection`, a cloneable handle over one shared value, so a caller can update them while the turn holds `&mut Agent`. The agent reads it at the start of every step, and the `TurnContext` a run is given shares the agent's own `Selection`, so tools read the same value. `TurnContext` also carries the `RequestSink`, which is how what a turn asks the user reaches the app and how the reply reaches the running turn without needing `&mut Agent`.
+`Agent::selection()` returns an owned copy. Use `Agent::set_selection` between turns or attach a runtime driver with `TurnContext::with_driver` for live updates. `App::set_mode(mode).await` waits for the change to be applied. `App::respond(id, response).await` returns whether the driver accepted the response.
 
 The Agent calls host capabilities through concrete tools, but `oven-host` never emits Agent events directly. Tool implementations translate host results into `AgentError`, `ToolEvent`, and `ToolResult`. A tool receives the `TurnContext` of the run it belongs to, which is where it finds cancellation and, when a frontend is attached, the sink it asks the user through.
 
@@ -819,9 +819,9 @@ sequenceDiagram
     participant Runtime
     participant Agent
 
-    TUI->>Shared: cancel(turn_id)
-    Shared->>Shared: phase = Cancelling(id)
-    Shared->>Agent: cancellation.cancel()
+    TUI->>Runtime: cancel(turn_id)
+    Runtime->>Runtime: phase = Cancelling(id)
+    Runtime->>Agent: cancellation.cancel()
     Agent-->>TUI: TurnCancelled
     Runtime->>Runtime: phase = Idle
 ```
@@ -836,7 +836,7 @@ submit("/model gpt-4o")
   → phase stays Idle
 ```
 
-The same `submit("/model …")` during `Running` does not wait: `RouterHandle` validates, the shared `Selection` updates, the state changes and a `Notification` fires, and the in-flight turn picks up the new model at its next step.
+During a turn the runtime validates `/model`, publishes the new selection and context window, saves the overlay and acknowledges the command. The next request uses the new model.
 
 `prompt()` waits for `TurnCompleted`/`Cancelled`/`Failed`, or `Shell` Finished/Failed, or for `Notification`/`Exited` when no turn started.
 
@@ -877,7 +877,9 @@ Runtime is a single app actor. It is not the `oven-host` crate:
 ```rust
 struct Runtime {
     agent: Agent,
-    shared: Arc<Shared>,      // state, events, config, router, turn control: also held by `App`
+    shared: Arc<Shared>,      // state, events and services shared with App
+    control: Control,         // config, selection, active turn and pending reply
+    control_rx: UnboundedReceiver<ControlCommand>,
     wake_rx: Receiver<()>,    // the registry changed
     root: PathBuf,
     session: Option<SessionStore>,
@@ -897,7 +899,6 @@ impl Runtime {
 
 `runtime/mod.rs` owns the actor: the input loop that also serves subagent
 events, dispatch, and persistence. `runtime/turn.rs` owns what happens while a
-turn runs — `start_turn`, `run_shell` and slash commands. `shared.rs` owns what
-`App` and the actor both reach, including what applies while a turn holds
-`&mut Agent`: cancelling, switching mode, answering a request, `/model`.
+turn runs — `start_turn`, `run_shell` and slash commands. `shared.rs` publishes snapshots and events.
+`control.rs` handles commands while the turn holds `&mut Agent`.
 `builder.rs` owns construction; `subagent.rs` owns delegated runs.

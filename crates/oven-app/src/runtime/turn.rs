@@ -91,11 +91,14 @@ impl Runtime {
             "turn started"
         );
         let cancel = CancellationToken::new();
-        self.shared.begin_turn(turn_id, cancel.clone());
+        self.control.begin_turn(turn_id, cancel.clone());
         let mut sink = BusSink::new(self.shared.events.clone(), self.agent.id(), turn_id);
+        let (requests, mut request_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (driver, mut checkpoints) = tokio::sync::mpsc::unbounded_channel();
         let mut ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
             .with_policy(self.policy)
-            .with_requests(self.shared.clone() as Arc<dyn oven_agent::RequestSink>)
+            .with_requests(Arc::new(requests))
+            .with_driver(driver)
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
         ctx.session_id = self.session.as_ref().map(|store| store.current_id());
@@ -130,7 +133,19 @@ impl Runtime {
                         cancel.cancel();
                         break turn.await;
                     }
-                    Some(()) = self.wake_rx.recv() => self.shared.sync_subagents(),
+                    Some(command) = self.control_rx.recv() => self.control.handle(command).await,
+                    Some(request) = request_rx.recv() => {
+                        self.control.submit(turn_id, request);
+                    }
+                    Some(reply) = checkpoints.recv() => {
+                        // Consume the snapshot before acknowledging a later mode change.
+                        // The turn runs on this task and yields again at its next boundary.
+                        let _ = reply.send(self.control.selection.clone());
+                        if let std::task::Poll::Ready(result) = futures::poll!(&mut turn) {
+                            break result;
+                        }
+                    }
+                    Some(()) = self.wake_rx.recv() => self.control.sync_subagents(),
                     res = &mut turn => break res,
                 }
             }
@@ -141,13 +156,14 @@ impl Runtime {
         if result.is_err() {
             self.shared.inbox().quiet();
         }
-        self.shared.end_turn();
+        self.control.end_turn();
+        self.agent.set_selection(self.control.selection.clone());
 
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());
         }
 
-        self.shared.sync_subagents();
+        self.control.sync_subagents();
 
         // A cancel keeps the prefix that finished (the prompt, completed
         // steps) and drops the step that was in flight. Persist that prefix
@@ -186,7 +202,7 @@ impl Runtime {
         let turn_id = TurnId::next();
         tracing::info!(target: AGENT_TARGET, turn_id = turn_id.0, "shell started");
         let cancel = CancellationToken::new();
-        self.shared.begin_turn(turn_id, cancel.clone());
+        self.control.begin_turn(turn_id, cancel.clone());
         self.emit(AppEventKind::Shell(ShellEvent::Started {
             command: command.clone(),
         }));
@@ -203,13 +219,15 @@ impl Runtime {
                     cancel.cancel();
                     break run.await;
                 }
+                Some(command) = self.control_rx.recv() => self.control.handle(command).await,
                 // A shell command holds the driver as much as a turn does,
                 // so a subagent finishing still updates the registry here.
-                Some(()) = self.wake_rx.recv() => self.shared.sync_subagents(),
+                Some(()) = self.wake_rx.recv() => self.control.sync_subagents(),
                 res = &mut run => break res,
             }
         };
-        self.shared.end_turn();
+        self.control.end_turn();
+        self.agent.set_selection(self.control.selection.clone());
 
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());

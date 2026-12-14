@@ -74,14 +74,14 @@ impl Agent {
         if cancel.is_cancelled() {
             return Err(AgentError::cancelled());
         }
-        let mut req = self.prepare_request().await?;
+        let mut options = self.build_options();
+        let mut req = self.prepare_request(&options.model).await?;
         let suffix = if extract { EXTRACT } else { SUMMARY_ONLY };
         let prompt = format!("{COMPACT_PROMPT}{suffix}");
         req.push_message(Message::user_text(prompt));
         req.tools = Vec::new();
         req.tool_choice = ToolChoice::None;
         // A summary does not need the thinking the turn had.
-        let mut options = self.build_options();
         options.reasoning_effort = Some(ReasoningEffort::Off);
 
         let response = request_summary(self.router(), req, options, cancel).await?;

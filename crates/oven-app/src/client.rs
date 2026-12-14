@@ -78,10 +78,12 @@ impl Headless {
                         return Err(AppError::Runtime(error.message.clone()));
                     }
                     AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id, .. }) => {
-                        self.app.respond(
-                            *request_id,
-                            UserResponse::LoopLimit(LoopLimitDecision::Exit),
-                        );
+                        self.app
+                            .respond(
+                                *request_id,
+                                UserResponse::LoopLimit(LoopLimitDecision::Exit),
+                            )
+                            .await;
                     }
                     _ => {}
                 },

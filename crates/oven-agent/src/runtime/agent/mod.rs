@@ -82,7 +82,7 @@ impl Agent {
         self.id
     }
 
-    pub fn with_model(self, model: impl Into<ModelId>) -> Self {
+    pub fn with_model(mut self, model: impl Into<ModelId>) -> Self {
         self.selection.set_model(model.into());
         self
     }
@@ -100,9 +100,11 @@ impl Agent {
         self.selection.model().1
     }
 
-    /// A handle onto the mode and model the next step runs with, independent
-    /// of `&Agent`/`&mut Agent`. Changing it while a turn runs takes effect
-    /// at the turn's next step.
+    pub fn set_selection(&mut self, selection: Selection) {
+        self.selection = selection;
+    }
+
+    /// An independent snapshot of the selection for the next step.
     pub fn selection(&self) -> Selection {
         self.selection.clone()
     }
@@ -171,7 +173,7 @@ impl Agent {
     }
 
     /// Set the reasoning effort for provider calls.
-    pub fn with_reasoning_effort(self, effort: ReasoningEffort) -> Self {
+    pub fn with_reasoning_effort(mut self, effort: ReasoningEffort) -> Self {
         self.selection.set_reasoning_effort(Some(effort));
         self
     }

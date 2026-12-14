@@ -74,6 +74,9 @@ impl Agent {
         ctx: &TurnContext,
         index: usize,
     ) -> Result<Step, AgentError> {
+        let mut step = ctx.for_step(self.selection());
+        step.refresh().await?;
+        self.selection = step.selection_snapshot();
         let (response, thinking, provider_ms) = self.complete_response(sink).await?;
         if let Some(error) = reply_problem(&response) {
             sink.emit(AgentEvent::Turn(TurnEvent::StepRejected {
@@ -113,6 +116,10 @@ impl Agent {
             });
         }
 
+        // A control message may have arrived while the provider was streaming.
+        step.refresh().await?;
+        self.selection = step.selection_snapshot();
+        let ctx = &step;
         let gates = gate_calls(&planned, ctx).await?;
         let records = run_calls(&planned, gates, ctx, sink).await;
         let (calls, wrote_todo) = self.commit_calls(&planned, records, sink);
@@ -416,7 +423,7 @@ struct PlannedCall {
 /// What a call may do: run with the tool it resolved to, or report without
 /// running anything.
 enum Gate {
-    Run(Arc<dyn Tool>),
+    Run { tool: Arc<dyn Tool>, approved: bool },
     Refused(ToolResult),
 }
 
@@ -425,8 +432,21 @@ enum Gate {
 async fn run_tool(
     tool: &Arc<dyn Tool>,
     input: &serde_json::Value,
-    cx: &TurnContext,
+    cx: &mut TurnContext,
+    approved: bool,
 ) -> (Result<ToolOutcome, AgentError>, Instant) {
+    // An earlier approval or an exclusive tool can delay this call. Recheck
+    // after acquiring its execution slot, before any side effects.
+    if let Err(error) = cx.refresh().await {
+        return (Err(error), Instant::now());
+    }
+    let access = cx.mode().tool_access(tool.caps().permission);
+    if access == ToolAccess::Hidden || (access == ToolAccess::RequiresApproval && !approved) {
+        return (
+            Err(AgentError::from("tool permission changed before execution")),
+            Instant::now(),
+        );
+    }
     let started = Instant::now();
     (tool.run(input, cx).await, started)
 }
@@ -489,7 +509,10 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
                     )
                     .await
                 {
-                    Some(ApprovalDecision::Approved) => Gate::Run(tool),
+                    Some(ApprovalDecision::Approved) => Gate::Run {
+                        tool,
+                        approved: true,
+                    },
                     Some(ApprovalDecision::Rejected) => Gate::Refused(ToolResult::Rejected {
                         reason: "tool execution was not performed: the user declined permission"
                             .into(),
@@ -497,7 +520,10 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
                     None => return Err(AgentError::cancelled()),
                 }
             }
-            ToolAccess::Allowed => Gate::Run(tool),
+            ToolAccess::Allowed => Gate::Run {
+                tool,
+                approved: false,
+            },
         };
         gates.push(gate);
     }
@@ -545,7 +571,7 @@ async fn run_calls(
                     duration_ms: 0,
                 }));
             }
-            Gate::Run(tool) => {
+            Gate::Run { tool, approved } => {
                 let input = &call.input;
                 let mut cx = ctx.clone();
                 cx.call_id = Some(call.call_id);
@@ -554,10 +580,10 @@ async fn run_calls(
                 running.push(async move {
                     let outcome = if exclusive {
                         let _guard = lock.write().await;
-                        run_tool(&tool, input, &cx).await
+                        run_tool(&tool, input, &mut cx, approved).await
                     } else {
                         let _guard = lock.read().await;
-                        run_tool(&tool, input, &cx).await
+                        run_tool(&tool, input, &mut cx, approved).await
                     };
                     (index, outcome)
                 });

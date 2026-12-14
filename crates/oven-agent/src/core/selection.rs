@@ -1,64 +1,48 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
 use oven_llm::{ModelId, ReasoningEffort};
-
 use oven_proto::AgentMode;
 
 pub type ModelSelection = (ModelId, Option<ReasoningEffort>);
 
-#[derive(Debug)]
-struct Selected {
+/// An owned snapshot. Changing the next request never changes one in progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
     mode: AgentMode,
     model: ModelId,
     reasoning_effort: Option<ReasoningEffort>,
 }
 
-/// The mode and model an agent's next step runs with.
-///
-/// Cloned handles share one value, so a caller can change it while a turn
-/// holds `&mut Agent`: the turn reads it again at each step and picks the
-/// change up there instead of after the whole turn.
-#[derive(Debug, Clone)]
-pub struct Selection(Arc<Mutex<Selected>>);
-
 impl Selection {
     pub fn new(mode: AgentMode, model: ModelId, reasoning_effort: Option<ReasoningEffort>) -> Self {
-        Self(Arc::new(Mutex::new(Selected {
+        Self {
             mode,
             model,
             reasoning_effort,
-        })))
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Selected> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        }
     }
 
     pub fn mode(&self) -> AgentMode {
-        self.lock().mode
+        self.mode
     }
 
-    pub fn set_mode(&self, mode: AgentMode) {
-        self.lock().mode = mode;
+    pub fn set_mode(&mut self, mode: AgentMode) {
+        self.mode = mode;
     }
 
     pub fn model(&self) -> ModelSelection {
-        let selected = self.lock();
-        (selected.model.clone(), selected.reasoning_effort)
+        (self.model.clone(), self.reasoning_effort)
     }
 
-    pub fn set_model(&self, model: ModelId) {
-        self.lock().model = model;
+    pub fn set_model(&mut self, model: ModelId) {
+        self.model = model;
     }
 
-    pub fn set_reasoning_effort(&self, reasoning_effort: Option<ReasoningEffort>) {
-        self.lock().reasoning_effort = reasoning_effort;
+    pub fn set_reasoning_effort(&mut self, effort: Option<ReasoningEffort>) {
+        self.reasoning_effort = effort;
     }
 
-    pub fn switch_model(&self, model: ModelId, reasoning_effort: Option<ReasoningEffort>) {
-        let mut selected = self.lock();
-        selected.model = model;
-        selected.reasoning_effort = reasoning_effort;
+    pub fn switch_model(&mut self, model: ModelId, effort: Option<ReasoningEffort>) {
+        self.model = model;
+        self.reasoning_effort = effort;
     }
 }
 
@@ -67,15 +51,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clones_share_one_selection() {
+    fn in_flight_snapshot_is_independent() {
         let selection = Selection::new(AgentMode::Agent, ModelId::new("a"), None);
-        let other = selection.clone();
-        other.set_mode(AgentMode::Plan);
-        other.switch_model(ModelId::new("b"), Some(ReasoningEffort::Low));
-        assert_eq!(selection.mode(), AgentMode::Plan);
-        assert_eq!(
-            selection.model(),
-            (ModelId::new("b"), Some(ReasoningEffort::Low))
-        );
+        let mut next = selection.clone();
+        next.set_mode(AgentMode::Plan);
+        next.switch_model(ModelId::new("b"), Some(ReasoningEffort::Low));
+        assert_eq!(selection.mode(), AgentMode::Agent);
+        assert_eq!(selection.model(), (ModelId::new("a"), None));
     }
 }

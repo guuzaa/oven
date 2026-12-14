@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oven_llm::{Message, Usage};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::interaction::{NO_USER_TO_ANSWER, PendingRequest, RequestSink, UserRequest};
@@ -69,9 +69,8 @@ impl RunPolicy {
     }
 }
 
-/// What a running turn shares with whoever started it. `selection` is the
-/// agent's own, so a mode or model change made while the turn holds
-/// `&mut Agent` is picked up at its next step.
+/// Tools receive read-only updates to permissions and the model to inherit
+/// when starting a subagent, even while the turn holds `&mut Agent`.
 #[derive(Debug, Clone)]
 pub struct TurnContext {
     /// Set on the private context passed to each running tool.
@@ -80,6 +79,7 @@ pub struct TurnContext {
     pub turn_id: TurnId,
     pub cancellation: CancellationToken,
     selection: Selection,
+    driver: Option<mpsc::UnboundedSender<oneshot::Sender<Selection>>>,
     policy: RunPolicy,
     /// Absent when nobody can answer: a subagent, or a headless run.
     requests: Option<Arc<dyn RequestSink>>,
@@ -95,9 +95,40 @@ impl TurnContext {
             session_id: None,
             cancellation,
             selection,
+            driver: None,
             policy: RunPolicy::default(),
             requests: None,
             inbox: None,
+        }
+    }
+
+    /// The driver answers at request and tool boundaries. Standalone turns
+    /// use the agent's own selection and never wait for a driver.
+    pub fn with_driver(
+        mut self,
+        driver: mpsc::UnboundedSender<oneshot::Sender<Selection>>,
+    ) -> Self {
+        self.driver = Some(driver);
+        self
+    }
+
+    pub(crate) async fn refresh(&mut self) -> Result<(), AgentError> {
+        if let Some(driver) = &self.driver {
+            let (send, receive) = oneshot::channel();
+            driver.send(send).map_err(|_| AgentError::cancelled())?;
+            self.selection = self.wait(receive).await.ok_or_else(AgentError::cancelled)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn selection_snapshot(&self) -> Selection {
+        self.selection.clone()
+    }
+
+    pub(crate) fn for_step(&self, selection: Selection) -> Self {
+        Self {
+            selection,
+            ..self.clone()
         }
     }
 

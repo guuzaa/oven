@@ -545,6 +545,54 @@ async fn ask_rejects_hidden_write_tool_without_writing() {
 }
 
 #[tokio::test]
+async fn permissions_are_rechecked_after_a_tool_gets_its_execution_slot() {
+    let tmp = tmp_dir();
+    let marker = tmp.path().join("created.txt");
+    let mock = MockProvider::new(vec![
+        tool_response("c1", "file_write", json!({})),
+        text_response("done"),
+    ]);
+    let mut agent = Agent::new(
+        router_with(Box::new(mock)),
+        vec![Arc::new(
+            StubTool::new("file_write", "written")
+                .with_permission(ToolPermission::Write)
+                .creating(marker.clone()),
+        )],
+    );
+    let (driver, mut queries) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = turn_ctx(&agent).with_driver(driver);
+    let mut selection = agent.selection();
+    let mut sink = NullSink;
+    let driver = async {
+        // Allow request construction and gating, then restrict execution.
+        for _ in 0..2 {
+            queries
+                .recv()
+                .await
+                .unwrap()
+                .send(selection.clone())
+                .unwrap();
+        }
+        selection.set_mode(AgentMode::Ask);
+        while let Some(reply) = queries.recv().await {
+            let _ = reply.send(selection.clone());
+        }
+    };
+    tokio::select! {
+        _ = driver => panic!("driver stopped"),
+        result = agent.run("write", &ctx, &mut sink) => assert_eq!(result.unwrap().text(), "done"),
+    }
+    assert!(!marker.exists());
+    assert!(
+        agent
+            .history
+            .iter()
+            .any(|m| content_has(m, "permission changed"))
+    );
+}
+
+#[tokio::test]
 async fn ask_requires_approval_before_running_bash() {
     let tmp = tmp_dir();
     let marker = tmp.path().join("approved.txt");
@@ -2472,18 +2520,29 @@ async fn in_flight_set_mode_applies_to_next_step() {
     assert_eq!(agent.mode(), AgentMode::Agent);
 
     let mut sink = NullSink;
-    let ctx = turn_ctx(&agent);
-    let selection = agent.selection();
+    let (driver, mut queries) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = turn_ctx(&agent).with_driver(driver);
+    let mut selection = agent.selection();
     let run = agent.run("read it", &ctx, &mut sink);
     tokio::pin!(run);
+    let drive = async {
+        while let Some(reply) = queries.recv().await {
+            let _ = reply.send(selection.clone());
+            selection.set_mode(AgentMode::Plan);
+        }
+    };
+    tokio::pin!(drive);
     tokio::select! {
         biased;
+        _ = &mut drive => panic!("driver stopped"),
         _ = entered_rx => {}
         _ = &mut run => panic!("turn finished before first complete awaited"),
     }
-    selection.set_mode(AgentMode::Plan);
     drop(release_tx);
-    assert_eq!(run.await.unwrap().text(), "done");
+    tokio::select! {
+        _ = &mut drive => panic!("driver stopped"),
+        result = &mut run => assert_eq!(result.unwrap().text(), "done"),
+    }
 
     let reqs = seen.lock().unwrap().clone();
     assert_eq!(reqs.len(), 2);
