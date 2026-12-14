@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oven_llm::{Message, Usage};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::core::interaction::{NO_USER_TO_ANSWER, PendingRequest, RequestSink, UserRequest};
@@ -79,7 +79,7 @@ pub struct TurnContext {
     pub turn_id: TurnId,
     pub cancellation: CancellationToken,
     selection: Selection,
-    driver: Option<mpsc::UnboundedSender<oneshot::Sender<Selection>>>,
+    updates: Option<watch::Receiver<Selection>>,
     policy: RunPolicy,
     /// Absent when nobody can answer: a subagent, or a headless run.
     requests: Option<Arc<dyn RequestSink>>,
@@ -95,28 +95,26 @@ impl TurnContext {
             session_id: None,
             cancellation,
             selection,
-            driver: None,
+            updates: None,
             policy: RunPolicy::default(),
             requests: None,
             inbox: None,
         }
     }
 
-    /// The driver answers at request and tool boundaries. Standalone turns
-    /// use the agent's own selection and never wait for a driver.
-    pub fn with_driver(
-        mut self,
-        driver: mpsc::UnboundedSender<oneshot::Sender<Selection>>,
-    ) -> Self {
-        self.driver = Some(driver);
+    /// Read the latest published selection at request and tool boundaries.
+    pub fn with_selection_updates(mut self, updates: watch::Receiver<Selection>) -> Self {
+        self.updates = Some(updates);
         self
     }
 
-    pub(crate) async fn refresh(&mut self) -> Result<(), AgentError> {
-        if let Some(driver) = &self.driver {
-            let (send, receive) = oneshot::channel();
-            driver.send(send).map_err(|_| AgentError::cancelled())?;
-            self.selection = self.wait(receive).await.ok_or_else(AgentError::cancelled)?;
+    pub(crate) fn refresh(&mut self) -> Result<(), AgentError> {
+        if self.cancellation.is_cancelled() {
+            return Err(AgentError::cancelled());
+        }
+        if let Some(updates) = &self.updates {
+            updates.has_changed().map_err(|_| AgentError::cancelled())?;
+            self.selection.clone_from(&updates.borrow());
         }
         Ok(())
     }

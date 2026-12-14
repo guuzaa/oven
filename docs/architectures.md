@@ -584,7 +584,7 @@ so a step carrying a huge `file_read` stays cheap. `RunPolicy::max_iters` rides
 `TurnContext` because it bounds one run, not the conversation driver: a
 subagent gets its own.
 
-`Agent::selection()` returns an owned copy. Use `Agent::set_selection` between turns or attach a runtime driver with `TurnContext::with_driver` for live updates. `App::set_mode(mode).await` waits for the change to be applied. `App::respond(id, response).await` returns whether the driver accepted the response.
+`Agent::selection()` returns an owned copy. Use `Agent::set_selection` between turns or pass a watch receiver to `TurnContext::with_selection_updates` for live updates. `App::set_mode(mode).await` waits for the change to be applied. `App::respond(id, response).await` returns whether the driver accepted the response.
 
 The Agent calls host capabilities through concrete tools, but `oven-host` never emits Agent events directly. Tool implementations translate host results into `AgentError`, `ToolEvent`, and `ToolResult`. A tool receives the `TurnContext` of the run it belongs to, which is where it finds cancellation and, when a frontend is attached, the sink it asks the user through.
 
@@ -836,7 +836,7 @@ submit("/model gpt-4o")
   → phase stays Idle
 ```
 
-During a turn the runtime validates `/model`, publishes the new selection and context window, saves the overlay and acknowledges the command. The next request uses the new model.
+During a turn the runtime validates `/model`, publishes the new selection and context window, queues the overlay for serial persistence and acknowledges the command. The next request uses the new model.
 
 `prompt()` waits for `TurnCompleted`/`Cancelled`/`Failed`, or `Shell` Finished/Failed, or for `Notification`/`Exited` when no turn started.
 
@@ -878,8 +878,7 @@ Runtime is a single app actor. It is not the `oven-host` crate:
 struct Runtime {
     agent: Agent,
     shared: Arc<Shared>,      // state, events and services shared with App
-    control: Control,         // config, selection, active turn and pending reply
-    control_rx: UnboundedReceiver<ControlCommand>,
+    control: Control,         // commands, config, selection, active turn and pending reply
     wake_rx: Receiver<()>,    // the registry changed
     root: PathBuf,
     session: Option<SessionStore>,

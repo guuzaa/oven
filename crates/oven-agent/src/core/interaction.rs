@@ -42,14 +42,15 @@ pub struct PendingRequest {
 
 /// Where a turn puts what it asks of the user.
 pub trait RequestSink: Debug + Send + Sync {
-    /// Takes `request` on behalf of `turn_id`. `false` means nobody took it,
-    /// so no reply will ever come.
+    /// Returns true if the sink accepted delivery for this turn. The receiver
+    /// may still drop the responder (for example if the turn ended in transit).
+    /// A closed reply channel cancels the wait.
     fn submit(&self, turn_id: TurnId, request: PendingRequest) -> bool;
 }
 
-impl RequestSink for mpsc::UnboundedSender<PendingRequest> {
-    fn submit(&self, _turn_id: TurnId, request: PendingRequest) -> bool {
-        self.send(request).is_ok()
+impl RequestSink for mpsc::UnboundedSender<(TurnId, PendingRequest)> {
+    fn submit(&self, turn_id: TurnId, request: PendingRequest) -> bool {
+        self.send((turn_id, request)).is_ok()
     }
 }
 

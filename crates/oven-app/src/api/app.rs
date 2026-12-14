@@ -164,11 +164,8 @@ impl App {
     /// Aborts a compaction in progress. A second call while it is already
     /// stopping, or a call when nothing is compacting, does nothing.
     pub fn cancel_compaction(&self) {
-        if matches!(
-            self.state.borrow().levels.phase,
-            oven_proto::AppPhase::Compacting
-        ) {
-            let _ = self.inbox.control(ControlCommand::CancelCompaction);
+        if let Some(id) = *self.shared.compaction.borrow() {
+            let _ = self.inbox.control(ControlCommand::CancelCompaction(id));
         }
     }
 

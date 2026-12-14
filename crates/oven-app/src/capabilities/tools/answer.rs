@@ -168,6 +168,7 @@ mod tests {
     use super::*;
     use crate::capabilities::tools::test_context;
     use oven_agent::{NO_USER_TO_ANSWER, PendingRequest, UserRequest};
+    use oven_proto::TurnId;
     use serde_json::json;
     use std::sync::Arc;
     use tokio::sync::{mpsc, oneshot};
@@ -180,7 +181,7 @@ mod tests {
     }
 
     async fn run_with(
-        tx: &mpsc::UnboundedSender<PendingRequest>,
+        tx: &mpsc::UnboundedSender<(TurnId, PendingRequest)>,
         args: Value,
         cx: TurnContext,
     ) -> Result<ToolOutcome, AgentError> {
@@ -202,9 +203,9 @@ mod tests {
     }
 
     async fn replied(response: AnswerResponse) -> ToolOutcome {
-        let (tx, mut rx) = mpsc::unbounded_channel::<PendingRequest>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(TurnId, PendingRequest)>();
         let asker = tokio::spawn(async move {
-            asked(rx.recv().await.unwrap())
+            asked(rx.recv().await.unwrap().1)
                 .responder
                 .send(response)
                 .unwrap();
@@ -368,11 +369,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_verbose_question_still_reaches_the_user() {
-        let (tx, mut rx) = mpsc::unbounded_channel::<PendingRequest>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(TurnId, PendingRequest)>();
         let verbose = format!("{}last word", "context ".repeat(1000));
         let expected = verbose.clone();
         let asker = tokio::spawn(async move {
-            let asked = asked(rx.recv().await.unwrap());
+            let asked = asked(rx.recv().await.unwrap().1);
             assert_eq!(asked.question.question, expected);
             asked
                 .responder
@@ -391,10 +392,10 @@ mod tests {
     #[tokio::test]
     async fn a_pasted_answer_is_capped_before_it_reaches_the_model() {
         const TAIL: &str = "hidden tail";
-        let (tx, mut rx) = mpsc::unbounded_channel::<PendingRequest>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(TurnId, PendingRequest)>();
         let answer = format!("{}{TAIL}", "x".repeat(MAX_ANSWER_CHARS * 2));
         let asker = tokio::spawn(async move {
-            asked(rx.recv().await.unwrap())
+            asked(rx.recv().await.unwrap().1)
                 .responder
                 .send(AnswerResponse::Answered { answer })
                 .unwrap();
@@ -436,7 +437,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_arguments_never_reach_the_user() {
-        let (tx, mut rx) = mpsc::unbounded_channel::<PendingRequest>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<(TurnId, PendingRequest)>();
         assert!(
             run_with(&tx, json!({ "question": "   " }), test_context())
                 .await

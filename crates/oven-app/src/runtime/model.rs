@@ -1,16 +1,75 @@
 //! The runtime serializes model changes, including during a provider call.
 //! Only the selected pair crosses into the running agent.
 use super::control::Control;
-use super::shared::effort_warning;
+use super::shared::{Shared, effort_warning};
 use crate::commands::{Model, ModelDirective};
 use crate::core::config::{AppConfig, ProviderConfig};
 use crate::core::state::context_window_of;
 use oven_llm::{ModelId, ReasoningEffort, Router};
 use std::fmt::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
+
+struct OverlayWrite {
+    overlay: ProviderConfig,
+    done: Option<oneshot::Sender<Option<PathBuf>>>,
+}
+
+/// All overlays update the same file by read-modify-write. Keep one FIFO
+/// per runtime, including changes from /setup and idle slash commands.
+pub(super) struct OverlayWriter {
+    tx: mpsc::UnboundedSender<OverlayWrite>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl OverlayWriter {
+    fn new(shared: Arc<Shared>) -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel::<OverlayWrite>();
+        let task = tokio::spawn(async move {
+            while let Some(write) = rx.recv().await {
+                let saved = shared.save_provider_overlay(&write.overlay).await;
+                if let Some(done) = write.done {
+                    let _ = done.send(saved);
+                }
+            }
+        });
+        Self { tx, task }
+    }
+
+    pub(super) async fn finish(self) {
+        drop(self.tx);
+        let _ = self.task.await;
+    }
+}
 
 impl Control {
-    pub(super) async fn model_command(&mut self, args: &str) {
-        let (model, current_effort) = self.selection.model();
+    fn enqueue_overlay(&mut self, write: OverlayWrite) {
+        if self.shared.user_config_path.is_none() {
+            return;
+        }
+        let writer = self
+            .writer
+            .get_or_insert_with(|| OverlayWriter::new(self.shared.clone()));
+        if writer.tx.send(write).is_err() {
+            self.shared
+                .events
+                .emit_error("provider config writer stopped");
+        }
+    }
+
+    /// Idle slash replies include the path only once the write succeeds.
+    pub(super) async fn save_overlay(&mut self, overlay: ProviderConfig) -> Option<PathBuf> {
+        let (done, receipt) = oneshot::channel();
+        self.enqueue_overlay(OverlayWrite {
+            overlay,
+            done: Some(done),
+        });
+        self.drive(receipt).await.ok().flatten()
+    }
+
+    pub(super) fn model_command(&mut self, args: &str) {
+        let (model, current_effort) = self.selection.borrow().model();
         match Model::resolve(&self.shared.router_snapshot(), current_effort, args) {
             Ok(ModelDirective::Query) => {
                 self.shared
@@ -19,37 +78,51 @@ impl Control {
             Ok(ModelDirective::Switch {
                 model,
                 reasoning_effort,
-            }) => self.switch_model(model, reasoning_effort).await,
+            }) => {
+                let (text, overlay) = self.switch_model(model, reasoning_effort);
+                self.shared.notify(text);
+                self.enqueue_overlay(OverlayWrite {
+                    overlay,
+                    done: None,
+                });
+            }
             Err(error) => self.shared.events.emit_error(error.to_string()),
         }
     }
 
-    pub(super) async fn switch_model(
+    pub(super) fn switch_model(
         &mut self,
         model: String,
         reasoning_effort: Option<ReasoningEffort>,
-    ) {
+    ) -> (String, ProviderConfig) {
         let router = self.shared.router_snapshot();
         let outcome = resolve_model_switch(&router, &mut self.config, model, reasoning_effort);
-        self.selection.switch_model(
-            ModelId::from(outcome.model.as_str()),
-            outcome.reasoning_effort,
-        );
+        let id = ModelId::from(outcome.model.as_str());
+        self.selection.send_if_modified(|s| {
+            if s.model() == (id.clone(), outcome.reasoning_effort) {
+                return false;
+            }
+            s.switch_model(id, outcome.reasoning_effort);
+            true
+        });
         let window = context_window_of(&router, &outcome.model);
-        self.shared.state.send_modify(|state| {
+        self.shared.state.send_if_modified(|state| {
+            if state.levels.context_window == window
+                && state.levels.model == outcome.model
+                && state.levels.reasoning_effort == outcome.reasoning_effort
+            {
+                return false;
+            }
             state.levels.context_window = window;
             state.levels.model.clone_from(&outcome.model);
             state.levels.reasoning_effort = outcome.reasoning_effort;
+            true
         });
-        let saved = self.shared.save_provider_overlay(&outcome.overlay).await;
         let mut text = format_model_switched(&outcome.model, outcome.reasoning_effort);
         if let Some(warning) = effort_warning(&router, &outcome.model, outcome.reasoning_effort) {
             let _ = write!(text, "\n{warning}");
         }
-        if let Some(path) = saved {
-            let _ = write!(text, "\nsaved to {}", path.display());
-        }
-        self.shared.notify(text);
+        (text, outcome.overlay)
     }
 }
 

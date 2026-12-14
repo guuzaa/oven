@@ -27,7 +27,8 @@ pub(crate) struct Shared {
     /// Independent of `&mut Agent`, so `/model` can be validated and
     /// applied while a turn holds the agent's exclusive borrow.
     router: RouterHandle,
-    user_config_path: Option<PathBuf>,
+    pub(crate) compaction: watch::Sender<Option<TurnId>>,
+    pub(super) user_config_path: Option<PathBuf>,
     /// What reached the running turn. The turn takes it when it uploads
     /// tool results; anything still here when the turn ends reaches the
     /// next one.
@@ -56,6 +57,7 @@ impl Shared {
             shutdown: CancellationToken::new(),
             pending: watch::channel(None).0,
             router: agent.router_handle(),
+            compaction: watch::channel(None).0,
             user_config_path,
             inbox,
         }

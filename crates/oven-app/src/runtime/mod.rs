@@ -50,7 +50,6 @@ pub(crate) struct AppAgents {
 
 pub(crate) struct Runtime {
     control: control::Control,
-    control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
     pub(crate) agent: Agent,
     pub(crate) shared: Arc<Shared>,
     /// "The subagent registry changed"; the snapshot is read on demand.
@@ -92,8 +91,12 @@ impl Runtime {
             ..
         } = agents;
         Self {
-            control: control::Control::new(Arc::clone(&shared), config, agent.selection()),
-            control_rx,
+            control: control::Control::new(
+                Arc::clone(&shared),
+                config,
+                agent.selection(),
+                control_rx,
+            ),
             agent,
             shared,
             wake_rx,
@@ -121,11 +124,7 @@ impl Runtime {
                 biased;
                 () = self.shared.shutdown.cancelled() => break,
                 // A live command can race the end of a turn.
-                Some(command) = self.control_rx.recv() => {
-                    self.control.handle(command).await;
-                    self.agent.set_selection(self.control.selection.clone());
-                    continue;
-                }
+                () = self.control.next() => continue,
                 input = inbox.recv() => match input {
                     Some(input) => Some(input),
                     None => break,
@@ -142,6 +141,10 @@ impl Runtime {
             }
         }
         self.shutdown(&inbox);
+        if let Some(writer) = self.control.writer.take() {
+            drop(self.control);
+            writer.finish().await;
+        }
     }
 
     async fn handle(&mut self, input: Input) {
@@ -169,9 +172,10 @@ impl Runtime {
     }
 
     pub(crate) async fn persist_turn(&mut self) {
-        let errors = match self.session.as_ref() {
-            None => return,
-            Some(store) => {
+        let Some(store) = &self.session else { return };
+        let errors = self
+            .control
+            .drive(async {
                 let mut errors = Vec::new();
                 let rev = self.agent.history_revision();
                 if rev == self.persisted_rev {
@@ -197,8 +201,8 @@ impl Runtime {
                     errors.push(error.to_string());
                 }
                 errors
-            }
-        };
+            })
+            .await;
         for error in errors {
             self.emit_error(error);
         }
@@ -207,7 +211,10 @@ impl Runtime {
     async fn bootstrap(&mut self) {
         let model = self.agent.model().to_string();
         let router = self.agent.router();
-        let dynamic = discover_models(router.as_ref(), &self.control.config)
+        let timeout = self.control.config.request_timeout();
+        let dynamic = self
+            .control
+            .drive(discover_models(router.as_ref(), timeout))
             .await
             .unwrap_or_default();
         let vendor = ModelId::from(model.as_str())
@@ -289,7 +296,11 @@ impl Runtime {
     /// before that returns the summary request without touching the session.
     async fn drive_compaction(&mut self, cancel: CancellationToken) {
         // A failed lock must leave the old history and writer intact.
-        let next = match self.prepare_session().await {
+        let next = match self
+            .control
+            .drive(Self::prepare_session(self.session.as_ref()))
+            .await
+        {
             Ok(next) => next,
             Err(error) => {
                 self.finish_compaction(Err(AgentError::from(error.to_string())), Vec::new())
@@ -297,6 +308,7 @@ impl Runtime {
                 return;
             }
         };
+        self.sync_selection();
         let outcome = {
             let extract = self.memory.is_some()
                 && matches!(
@@ -315,25 +327,26 @@ impl Runtime {
                         cancel.cancel();
                         break compact.await;
                     }
-                    Some(command) = self.control_rx.recv() => self.control.handle(command).await,
+                    () = self.control.next() => {},
                     result = &mut compact => break result,
                 }
             }
         };
-        self.agent.set_selection(self.control.selection.clone());
         let mut saved = Vec::new();
         let outcome = match outcome {
             Ok((stats, candidates)) => {
                 if let Some(store) = &self.memory {
                     let source = self.session.as_ref().map(SessionStore::current_id);
                     for candidate in candidates {
-                        if let Some(id) = crate::memory::save_candidate(
-                            &self.root,
-                            store,
-                            candidate,
-                            source.clone(),
-                        )
-                        .await
+                        if let Some(id) = self
+                            .control
+                            .drive(crate::memory::save_candidate(
+                                &self.root,
+                                store,
+                                candidate,
+                                source.clone(),
+                            ))
+                            .await
                         {
                             saved.push(format!("workspace/{id}"));
                         }
@@ -399,25 +412,31 @@ impl Runtime {
     async fn persist_compacted(&mut self) {
         self.persisted_rev = self.agent.history_revision();
         self.persisted_messages = 0;
-        let mut errors = Vec::new();
-        if let Some(store) = &self.session {
-            let recs = self.agent.history_records();
-            match store.overwrite(recs).await {
-                Ok(()) => {
-                    store.mark_content(true);
-                    self.persisted_messages = self.agent.history().len();
-                    if let Err(e) = record_recent_path(store).await {
+        let errors = self
+            .control
+            .drive(async {
+                let mut errors = Vec::new();
+                if let Some(store) = &self.session {
+                    let recs = self.agent.history_records();
+                    match store.overwrite(recs).await {
+                        Ok(()) => {
+                            store.mark_content(true);
+                            self.persisted_messages = self.agent.history().len();
+                            if let Err(e) = record_recent_path(store).await {
+                                errors.push(e.to_string());
+                            }
+                        }
+                        Err(e) => errors.push(e.to_string()),
+                    }
+                    if !self.agent.todos().is_empty()
+                        && let Err(e) = persist_todo_snapshot(store, self.agent.todos()).await
+                    {
                         errors.push(e.to_string());
                     }
                 }
-                Err(e) => errors.push(e.to_string()),
-            }
-            if !self.agent.todos().is_empty()
-                && let Err(e) = persist_todo_snapshot(store, self.agent.todos()).await
-            {
-                errors.push(e.to_string());
-            }
-        }
+                errors
+            })
+            .await;
         for error in errors {
             self.emit_error(error);
         }
@@ -427,7 +446,13 @@ impl Runtime {
         self.session.as_ref().and_then(SessionStore::session_id)
     }
 
-    pub(crate) fn sync_state(&self) {
+    fn sync_selection(&mut self) {
+        self.agent
+            .set_selection(self.control.selection.borrow().clone());
+    }
+
+    pub(crate) fn sync_state(&mut self) {
+        self.sync_selection();
         let agent = &self.agent;
         let session_id = self.session_id();
         let (history_timestamps, history_thinking_ms): (Vec<u64>, Vec<Option<u64>>) = agent
@@ -457,8 +482,11 @@ impl Runtime {
                 model,
                 reasoning_effort,
             } => {
-                self.control.switch_model(model, reasoning_effort).await;
-                self.agent.set_selection(self.control.selection.clone());
+                let (mut text, overlay) = self.control.switch_model(model, reasoning_effort);
+                if let Some(path) = self.control.save_overlay(overlay).await {
+                    let _ = write!(text, "\nsaved to {}", path.display());
+                }
+                self.shared.notify(text);
             }
             CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
             CommandOutcome::ModeChanged { mode } => {
@@ -470,7 +498,11 @@ impl Runtime {
             }
             CommandOutcome::Memory(action) => {
                 let text = match &self.memory {
-                    Some(store) => crate::memory::apply(store, action).await,
+                    Some(store) => {
+                        self.control
+                            .drive(crate::memory::apply(store, action))
+                            .await
+                    }
                     None => crate::memory::MEMORY_DISABLED.to_owned(),
                 };
                 self.emit(AppEventKind::Notification { text });
@@ -482,7 +514,11 @@ impl Runtime {
     }
 
     async fn clear_session(&mut self) {
-        match self.prepare_session().await {
+        match self
+            .control
+            .drive(Self::prepare_session(self.session.as_ref()))
+            .await
+        {
             Ok(next) => self.switch_session(next),
             Err(error) => {
                 self.emit_error(error.to_string());
@@ -532,24 +568,38 @@ impl Runtime {
             self.emit_error("api_key required; run /setup name=<provider> api_key=<key>");
             return;
         }
-        let mut next = self.control.config.clone();
-        let name = overlay
-            .name
-            .clone()
-            .expect("provider name assigned before update");
-        next.merge_provider(&name, &overlay);
-        next.active_provider.name = name;
-        let active = next
-            .active_provider_config()
-            .expect("active provider inserted before build");
-        let model = active.effective_model();
-        let candidate = match crate::core::provider::build_client(active) {
+        let candidate = match crate::core::provider::build_client(&overlay) {
             Ok(client) => client,
             Err(e) => {
                 self.emit_error(e.to_string());
                 return;
             }
         };
+        // Probe only the provider being edited. A different saved provider may
+        // reject discovery and must not decide whether this change is accepted.
+        let timeout = self.control.config.request_timeout();
+        let mut dynamic = match self
+            .control
+            .drive(discover_models(candidate.as_ref(), timeout))
+            .await
+        {
+            Ok(models) => models,
+            Err(body) => {
+                self.emit_error(format!("API key rejected: {body}"));
+                return;
+            }
+        };
+        // A live switch during discovery may have edited another vendor.
+        let name = overlay
+            .name
+            .clone()
+            .expect("provider name assigned before update");
+        let mut next = self.control.config.clone();
+        next.merge_provider(&name, &overlay);
+        next.active_provider.name = name;
+        let active = next
+            .active_provider_config()
+            .expect("provider just inserted");
         // Rebuild the whole router rather than upserting one entry: the swap
         // is a single snapshot replacement, so a subagent holding the old
         // router finishes its request on it instead of racing the mutation.
@@ -560,18 +610,10 @@ impl Runtime {
                 return;
             }
         };
-        // Probe only the provider being edited. A different saved provider may
-        // reject discovery and must not decide whether this change is accepted.
-        let mut dynamic = match discover_models(candidate.as_ref(), &next).await {
-            Ok(models) => models,
-            Err(body) => {
-                self.emit_error(format!("API key rejected: {body}"));
-                return;
-            }
-        };
         for info in &mut dynamic {
             info.id = info.slug();
         }
+        let model = active.effective_model();
         let vendor = active.effective_provider_name();
         let mut models = merge_model_choices(router.known_models(), dynamic, &model, &vendor);
         let mut seen: HashSet<_> = models.iter().map(|m| m.id.clone()).collect();
@@ -584,21 +626,20 @@ impl Runtime {
                 models.push(choice.clone());
             }
         }
-        self.control.config = next.clone();
         self.agent.replace_router(router);
-        self.control
-            .selection
-            .switch_model(ModelId::from(model.as_str()), active.reasoning_effort);
-        self.agent.set_selection(self.control.selection.clone());
-        let saved = self.shared.save_provider_overlay(&overlay).await;
+        self.control.selection.send_modify(|s| {
+            s.switch_model(ModelId::from(model.as_str()), active.reasoning_effort)
+        });
         let provider = active.view();
         let configured_providers = next.configured_providers();
+        self.control.config = next;
         self.shared.state.send_modify(|state| {
             state.levels.provider = provider;
             state.levels.configured_providers = configured_providers;
             state.levels.models = models;
         });
         self.sync_state();
+        let saved = self.control.save_overlay(overlay.clone()).await;
         self.emit(AppEventKind::Notification {
             text: summarize_setup(&overlay, saved.as_deref()),
         });
@@ -618,7 +659,7 @@ impl Runtime {
                         items: restored.items.clone(),
                     });
                 }
-                match store.overwrite(recs).await {
+                match self.control.drive(store.overwrite(recs)).await {
                     Ok(()) => {
                         store.mark_content(self.agent.history().len() != 0);
                         true
@@ -639,8 +680,10 @@ impl Runtime {
         self.emit_history_changed(HistoryChangeReason::Rewound);
     }
 
-    async fn prepare_session(&self) -> Result<Option<Session>, SessionError> {
-        let Some(store) = &self.session else {
+    async fn prepare_session(
+        store: Option<&SessionStore>,
+    ) -> Result<Option<Session>, SessionError> {
+        let Some(store) = store else {
             return Ok(None);
         };
         Ok(Some(
@@ -795,9 +838,9 @@ fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
 // only discovery result that should prevent saving a new configuration.
 async fn discover_models(
     provider: &dyn Provider,
-    config: &AppConfig,
+    timeout: Duration,
 ) -> Result<Vec<ModelInfo>, String> {
-    let timeout = config.request_timeout().min(Duration::from_secs(5));
+    let timeout = timeout.min(Duration::from_secs(5));
     match tokio::time::timeout(timeout, provider.list_models()).await {
         Ok(Ok(list)) => Ok(list),
         Ok(Err(ProviderError::Auth(body))) => Err(body),

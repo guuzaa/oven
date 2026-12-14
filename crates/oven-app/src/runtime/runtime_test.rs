@@ -902,6 +902,50 @@ async fn model_slash_model_only_keeps_effort() {
 }
 
 #[tokio::test]
+async fn controls_are_served_during_setup_discovery() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tmp = tempdir::TempDir::new("app-setup-controls").unwrap();
+    let handle = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().to_owned(),
+        AppConfig::default(),
+        None,
+    );
+    let setup = format!(
+        "/setup name=fixture api_key=dummy base_url=http://{} model=local protocol=completions",
+        listener.local_addr().unwrap()
+    );
+    let mut events = handle.subscribe();
+    handle.submit(handle.classify(&setup)).await.unwrap();
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        handle.set_mode(AgentMode::Plan).await.unwrap();
+        assert!(
+            !handle
+                .respond(
+                    oven_proto::UserRequestId::next(),
+                    UserResponse::LoopLimit(LoopLimitDecision::Exit)
+                )
+                .await
+        );
+    })
+    .await
+    .expect("controls waited for discovery");
+    assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+    drop(socket);
+    drop(listener);
+    wait_settled(&mut events).await;
+    assert_eq!(handle.model(), "fixture/local");
+    assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn setup_retries_rejected_provider_and_keeps_other_discovered_models() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
 
@@ -2703,6 +2747,82 @@ impl Provider for GatedWindowProvider {
     fn provider_name(&self) -> ProviderName {
         ProviderName::Custom(WINDOW_PROVIDER.into())
     }
+}
+
+#[test]
+fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
+    // Hold Tokio's only blocking thread so neither the config nor the
+    // session can finish writing until the test explicitly releases it.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let tmp = tempdir::TempDir::new("app-blocked-writes").unwrap();
+            let path = tmp.path().join("config.toml");
+            let session = Session::open(&tmp.path().join("sessions"), "test")
+                .await
+                .unwrap();
+            let (entered, ready) = oneshot::channel();
+            let (finish, gate) = oneshot::channel();
+            let mut agents = agent_from(Box::new(GatedWindowProvider::new(
+                vec![
+                    windowed_model(MODEL_WITH_SMALL_WINDOW, SMALL_WINDOW),
+                    windowed_model(MODEL_WITH_LARGE_WINDOW, LARGE_WINDOW),
+                ],
+                entered,
+                gate,
+            )));
+            agents.main.set_model(MODEL_WITH_SMALL_WINDOW);
+            let handle = spawn_runtime(
+                AppId::next(),
+                agents,
+                Some(session),
+                tmp.path().to_owned(),
+                AppConfig::default(),
+                Some(path.clone()),
+            );
+            let mut events = handle.subscribe();
+            handle.submit(handle.classify("work")).await.unwrap();
+            ready.await.unwrap();
+            let (release, wait) = oneshot::channel::<()>();
+            let (started, blocked) = oneshot::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                let _ = wait.blocking_recv();
+            });
+            blocked.await.unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                let switch = handle.classify("/model gpt-4o-mini low");
+                handle.submit(switch.clone()).await.unwrap();
+                let mut state = handle.watch_state();
+                state.borrow_and_update();
+                handle.submit(switch).await.unwrap();
+                assert!(!state.has_changed().unwrap());
+                finish.send(()).unwrap();
+                while !is_turn_completed(&events.recv().await.unwrap()) {}
+                assert!(handle.state().levels.phase.is_active());
+                handle
+                    .submit(handle.classify("/model gpt-4o high"))
+                    .await
+                    .unwrap();
+                handle.set_mode(AgentMode::Plan).await.unwrap();
+                assert_eq!(handle.state().levels.context_window, Some(SMALL_WINDOW));
+                assert!(!path.exists());
+            })
+            .await
+            .expect("the driver waited for disk I/O");
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            handle.wait_until_idle().await;
+            assert_eq!(handle.state().levels.mode, AgentMode::Plan);
+            assert_eq!(handle.state().levels.context_window, Some(SMALL_WINDOW));
+            handle.shutdown().await;
+            let saved = std::fs::read_to_string(path).unwrap();
+            assert!(saved.contains("model = \"gpt-4o\""));
+            assert!(saved.contains("reasoning_effort = \"high\""));
+        });
 }
 
 #[tokio::test]

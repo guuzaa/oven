@@ -32,21 +32,26 @@ impl Runtime {
         };
         // An older writer must never encounter a new source variant in its file.
         let next = if store.format_version() < oven_proto::SESSION_FORMAT_VERSION {
-            self.prepare_session().await.map_err(|e| e.to_string())?
+            self.control
+                .drive(Self::prepare_session(Some(store)))
+                .await
+                .map_err(|e| e.to_string())?
         } else {
             None
         };
         let session = next.clone().unwrap_or_else(|| store.current());
-        let images = tokio::task::spawn_blocking(move || {
-            crate::images::save(session.path(), &mut images)?;
-            Ok::<_, String>(images)
-        })
-        .await
-        .map_err(|e| e.to_string())??;
+        let images = self
+            .control
+            .drive(tokio::task::spawn_blocking(move || {
+                crate::images::save(session.path(), &mut images)?;
+                Ok::<_, String>(images)
+            }))
+            .await
+            .map_err(|e| e.to_string())??;
         if let Some(session) = next {
-            let mut records = store
-                .current()
-                .load_records()
+            let mut records = self
+                .control
+                .drive(store.current().load_records())
                 .await
                 .map_err(|e| e.to_string())?;
             if !matches!(records.first(), Some(oven_proto::Record::SessionMeta(_))) {
@@ -65,8 +70,8 @@ impl Runtime {
                     meta.format_version = oven_proto::SESSION_FORMAT_VERSION;
                 }
             }
-            session
-                .overwrite(&records)
+            self.control
+                .drive(session.overwrite(&records))
                 .await
                 .map_err(|e| e.to_string())?;
             self.switch_session(Some(session));
@@ -81,6 +86,7 @@ impl Runtime {
     /// Runs one turn: for `prompt`, or, when there is none, for the notices
     /// waiting in the inbox.
     pub(crate) async fn start_turn(&mut self, prompt: Option<(String, Vec<oven_llm::ImageRef>)>) {
+        self.sync_selection();
         let turn_id = TurnId::next();
         tracing::info!(
             target: AGENT_TARGET,
@@ -94,11 +100,10 @@ impl Runtime {
         self.control.begin_turn(turn_id, cancel.clone());
         let mut sink = BusSink::new(self.shared.events.clone(), self.agent.id(), turn_id);
         let (requests, mut request_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (driver, mut checkpoints) = tokio::sync::mpsc::unbounded_channel();
         let mut ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
             .with_policy(self.policy)
             .with_requests(Arc::new(requests))
-            .with_driver(driver)
+            .with_selection_updates(self.control.selection.subscribe())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
         ctx.session_id = self.session.as_ref().map(|store| store.current_id());
@@ -133,17 +138,9 @@ impl Runtime {
                         cancel.cancel();
                         break turn.await;
                     }
-                    Some(command) = self.control_rx.recv() => self.control.handle(command).await,
-                    Some(request) = request_rx.recv() => {
-                        self.control.submit(turn_id, request);
-                    }
-                    Some(reply) = checkpoints.recv() => {
-                        // Consume the snapshot before acknowledging a later mode change.
-                        // The turn runs on this task and yields again at its next boundary.
-                        let _ = reply.send(self.control.selection.clone());
-                        if let std::task::Poll::Ready(result) = futures::poll!(&mut turn) {
-                            break result;
-                        }
+                    () = self.control.next() => {}
+                    Some((id, request)) = request_rx.recv() => {
+                        self.control.submit(id, request);
                     }
                     Some(()) = self.wake_rx.recv() => self.control.sync_subagents(),
                     res = &mut turn => break res,
@@ -157,7 +154,6 @@ impl Runtime {
             self.shared.inbox().quiet();
         }
         self.control.end_turn();
-        self.agent.set_selection(self.control.selection.clone());
 
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());
@@ -174,6 +170,7 @@ impl Runtime {
         // the turn that just finished stays persisted, the same way a
         // cancelled turn keeps the steps that already completed.
         let cancelled = result.as_ref().is_err_and(|error| error.is_cancelled());
+        self.sync_selection();
         let auto_compact = result.is_ok().then(|| self.arm_auto_compact()).flatten();
         if result.is_ok() || (cancelled && self.agent.history().len() != 0) {
             self.persist_turn().await;
@@ -188,6 +185,7 @@ impl Runtime {
     }
 
     pub(crate) async fn run_slash(&mut self, name: &str, args: &str) {
+        self.sync_selection();
         let cx = &mut CommandContext::with_agent(&mut self.agent, &self.shared.subagents);
         match self.slash.run(cx, name, args) {
             Ok(outcome) => {
@@ -219,7 +217,7 @@ impl Runtime {
                     cancel.cancel();
                     break run.await;
                 }
-                Some(command) = self.control_rx.recv() => self.control.handle(command).await,
+                () = self.control.next() => {},
                 // A shell command holds the driver as much as a turn does,
                 // so a subagent finishing still updates the registry here.
                 Some(()) = self.wake_rx.recv() => self.control.sync_subagents(),
@@ -227,7 +225,6 @@ impl Runtime {
             }
         };
         self.control.end_turn();
-        self.agent.set_selection(self.control.selection.clone());
 
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());

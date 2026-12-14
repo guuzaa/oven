@@ -560,29 +560,33 @@ async fn permissions_are_rechecked_after_a_tool_gets_its_execution_slot() {
                 .creating(marker.clone()),
         )],
     );
-    let (driver, mut queries) = tokio::sync::mpsc::unbounded_channel();
-    let ctx = turn_ctx(&agent).with_driver(driver);
-    let mut selection = agent.selection();
-    let mut sink = NullSink;
-    let driver = async {
-        // Allow request construction and gating, then restrict execution.
-        for _ in 0..2 {
-            queries
-                .recv()
-                .await
-                .unwrap()
-                .send(selection.clone())
-                .unwrap();
+    struct RevokeOnStart(tokio::sync::watch::Sender<Selection>, VecEventSink);
+    impl EventSink for RevokeOnStart {
+        fn emit_at(&mut self, _: u64, event: AgentEvent) {
+            self.emit(event)
         }
-        selection.set_mode(AgentMode::Ask);
-        while let Some(reply) = queries.recv().await {
-            let _ = reply.send(selection.clone());
+
+        fn emit(&mut self, event: AgentEvent) {
+            if matches!(event, AgentEvent::Tool(ToolEvent::Started { .. })) {
+                self.0.send_modify(|s| s.set_mode(AgentMode::Ask));
+            }
+            self.1.emit(event);
         }
-    };
-    tokio::select! {
-        _ = driver => panic!("driver stopped"),
-        result = agent.run("write", &ctx, &mut sink) => assert_eq!(result.unwrap().text(), "done"),
     }
+    let (tx, updates) = tokio::sync::watch::channel(agent.selection());
+    let ctx = turn_ctx(&agent).with_selection_updates(updates);
+    let mut sink = RevokeOnStart(tx, VecEventSink::default());
+    assert_eq!(
+        agent.run("write", &ctx, &mut sink).await.unwrap().text(),
+        "done"
+    );
+    assert!(sink.1.events.iter().any(|e| matches!(
+        e,
+        AgentEvent::Tool(ToolEvent::Finished {
+            result: ToolResult::Rejected { .. },
+            ..
+        })
+    )));
     assert!(!marker.exists());
     assert!(
         agent
@@ -615,10 +619,11 @@ async fn ask_requires_approval_before_running_bash() {
     let turn = agent.run("run it", &ctx, &mut sink);
     tokio::pin!(turn);
 
-    let request = tokio::select! {
+    let (id, request) = tokio::select! {
         request = asked.recv() => request.unwrap(),
         _ = &mut turn => panic!("turn completed before requesting approval"),
     };
+    assert_eq!(id, ctx.turn_id);
     let (name, responder) = tool_approval(request);
     assert_eq!(name, "bash");
     assert!(!marker.exists());
@@ -649,10 +654,11 @@ async fn an_approval_carries_the_call_as_it_is_asked_for() {
     let turn = agent.run("run it", &ctx, &mut sink);
     tokio::pin!(turn);
 
-    let request = tokio::select! {
+    let (id, request) = tokio::select! {
         request = asked.recv() => request.unwrap(),
         _ = &mut turn => panic!("turn completed before requesting approval"),
     };
+    assert_eq!(id, ctx.turn_id);
     let UserRequest::ApproveTool {
         view, responder, ..
     } = request.request
@@ -702,10 +708,11 @@ async fn the_answer_tool_blocks_the_turn_until_the_user_replies() {
         let turn = agent.run("pick one", &ctx, &mut sink);
         tokio::pin!(turn);
 
-        let request = tokio::select! {
+        let (id, request) = tokio::select! {
             request = asked.recv() => request.unwrap(),
             _ = &mut turn => panic!("turn completed before asking the user"),
         };
+        assert_eq!(id, ctx.turn_id);
         let (question, responder) = asked_question(request);
         assert_eq!(question.question, QUESTION);
         assert_eq!(question.options.len(), 2);
@@ -1743,10 +1750,11 @@ async fn loop_limit_continue_runs_another_round() {
         let turn = agent.run("read it", &ctx, &mut sink);
         tokio::pin!(turn);
 
-        let request = tokio::select! {
+        let (id, request) = tokio::select! {
             request = rx.recv() => request.unwrap(),
             _ = &mut turn => panic!("turn completed before loop limit prompt"),
         };
+        assert_eq!(id, ctx.turn_id);
         let (max_iters, responder) = loop_limit_prompt(request);
         assert_eq!(max_iters, 2);
         responder.send(LoopLimitDecision::Continue).unwrap();
@@ -1775,10 +1783,11 @@ async fn loop_limit_exit_fails() {
         let turn = agent.run("read it", &ctx, &mut sink);
         tokio::pin!(turn);
 
-        let request = tokio::select! {
+        let (id, request) = tokio::select! {
             request = rx.recv() => request.unwrap(),
             _ = &mut turn => panic!("turn completed before loop limit prompt"),
         };
+        assert_eq!(id, ctx.turn_id);
         let (_, responder) = loop_limit_prompt(request);
         responder.send(LoopLimitDecision::Exit).unwrap();
         turn.await.unwrap_err()
@@ -2520,29 +2529,17 @@ async fn in_flight_set_mode_applies_to_next_step() {
     assert_eq!(agent.mode(), AgentMode::Agent);
 
     let mut sink = NullSink;
-    let (driver, mut queries) = tokio::sync::mpsc::unbounded_channel();
-    let ctx = turn_ctx(&agent).with_driver(driver);
-    let mut selection = agent.selection();
+    let (tx, updates) = tokio::sync::watch::channel(agent.selection());
+    let ctx = turn_ctx(&agent).with_selection_updates(updates);
     let run = agent.run("read it", &ctx, &mut sink);
     tokio::pin!(run);
-    let drive = async {
-        while let Some(reply) = queries.recv().await {
-            let _ = reply.send(selection.clone());
-            selection.set_mode(AgentMode::Plan);
-        }
-    };
-    tokio::pin!(drive);
     tokio::select! {
-        biased;
-        _ = &mut drive => panic!("driver stopped"),
         _ = entered_rx => {}
         _ = &mut run => panic!("turn finished before first complete awaited"),
     }
+    tx.send_modify(|selection| selection.set_mode(AgentMode::Plan));
     drop(release_tx);
-    tokio::select! {
-        _ = &mut drive => panic!("driver stopped"),
-        result = &mut run => assert_eq!(result.unwrap().text(), "done"),
-    }
+    assert_eq!(run.await.unwrap().text(), "done");
 
     let reqs = seen.lock().unwrap().clone();
     assert_eq!(reqs.len(), 2);

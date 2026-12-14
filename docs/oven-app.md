@@ -171,26 +171,29 @@ never starved by a flood of stream deltas:
 | Branch | Purpose |
 | --- | --- |
 | `shutdown.cancelled()` | cancel the turn and take its result |
-| `control_rx.recv()` | handle a command from a frontend |
+| `control.next()` | handle a command from a frontend |
 | `request_rx.recv()` | publish an approval, question or loop-limit request |
-| `checkpoints.recv()` | return an owned selection snapshot to the turn |
 | `wake_rx.recv()` | the subagent registry changed → mirror it into `AppState` |
 | `turn` | the turn future itself |
 
-The turn cooperates with the runtime at explicit boundaries.
+During session writes, model discovery and other I/O, `Control::drive` polls
+the operation alongside control commands. Live model switches publish the
+selection immediately and enqueue a config write. One worker serializes those
+writes with idle model and provider changes. Shutdown drains the queue.
 
-- The agent requests a `Selection` snapshot before each provider call, before
+- The agent reads the latest `Selection` from a watch channel before each provider call, before
   gating tool calls and once each tool gets its execution slot. An in-flight
   provider call keeps its original model and effort. A queued tool that loses
   permission cannot start. The selection of an already running tool stays fixed.
-- A per-turn channel carries `PendingRequest` to the runtime. The driver keeps
+- A per-turn channel carries `(TurnId, PendingRequest)` to the runtime. The driver keeps
   the responder and publishes a read-only prompt. A matching response travels
   through a oneshot channel. An incorrect ID or response kind leaves the prompt
   open. Answering, ending the turn or replacing the request emits `RequestResolved`.
 - `TurnInbox` holds parked chats until the turn uploads tool results.
 - `App::cancel(turn_id)` cancels only if `turn_id` is still the running turn.
   Compaction is not a turn, so `App::cancel_compaction` is what aborts it;
-  the TUI's cancel key calls that while the phase is `Compacting`.
+  the TUI's cancel key calls that while the phase is `Compacting`. The driver
+  ignores a delayed cancellation if its compaction ID has expired.
 
 After the turn: session meta is stamped, trailing agent events are drained,
 and state is synced. If context usage reached `compact_threshold`,

@@ -1,12 +1,13 @@
 //! Runtime-owned state. Frontends send commands and observe snapshots.
 //! Only the driver holds the response senders and cancellation tokens.
+use super::model::OverlayWriter;
 use oven_agent::{CancellationToken, PendingRequest, Selection, UserRequest};
 use oven_proto::{
     AgentEvent, AgentId, AgentMode, AppEventKind, AppPhase, ToolEvent, TurnEvent, TurnId,
     UserRequestId, UserResponse,
 };
 use std::sync::Arc;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::shared::Shared;
 use crate::core::config::AppConfig;
@@ -30,7 +31,7 @@ pub(crate) enum ControlCommand {
         done: oneshot::Sender<()>,
     },
     Cancel(TurnId),
-    CancelCompaction,
+    CancelCompaction(TurnId),
     StopSubagent(AgentId),
     StopSubagents,
     Respond {
@@ -44,7 +45,9 @@ pub(crate) enum ControlCommand {
 pub(super) struct Control {
     pub shared: Arc<Shared>,
     pub config: AppConfig,
-    pub selection: Selection,
+    pub selection: watch::Sender<Selection>,
+    commands: mpsc::UnboundedReceiver<ControlCommand>,
+    pub(super) writer: Option<OverlayWriter>,
     turn: Option<ActiveTurn>,
     compact_cancel: Option<CancellationToken>,
     subagent_revision: u64,
@@ -85,21 +88,50 @@ impl Control {
             .send_modify(|state| state.levels.subagents = snapshot);
     }
 
-    pub(super) fn new(shared: Arc<Shared>, config: AppConfig, selection: Selection) -> Self {
+    pub(super) fn new(
+        shared: Arc<Shared>,
+        config: AppConfig,
+        selection: Selection,
+        commands: mpsc::UnboundedReceiver<ControlCommand>,
+    ) -> Self {
         Self {
             shared,
             config,
-            selection,
+            selection: watch::channel(selection).0,
+            commands,
+            writer: None,
             turn: None,
             compact_cancel: None,
             subagent_revision: 0,
         }
     }
 
-    pub(super) async fn handle(&mut self, command: ControlCommand) {
+    /// Consumes exactly one command. Dropping this future in select is safe:
+    /// no await separates receiving the command from acknowledging it.
+    pub(super) async fn next(&mut self) {
+        let Some(command) = self.commands.recv().await else {
+            return std::future::pending().await;
+        };
+        self.handle(command);
+    }
+
+    /// Keep polling the same operation across commands, including writes
+    /// that must finish even if the turn was cancelled.
+    pub(super) async fn drive<F: Future>(&mut self, work: F) -> F::Output {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                () = self.next() => {}
+                result = &mut work => return result,
+            }
+        }
+    }
+
+    fn handle(&mut self, command: ControlCommand) {
         match command {
             ControlCommand::Model { args, done } => {
-                self.model_command(&args).await;
+                self.model_command(&args);
                 let _ = done.send(());
             }
             ControlCommand::Mode { mode, done } => {
@@ -109,7 +141,7 @@ impl Control {
             ControlCommand::Cancel(id) => self.cancel(id),
             ControlCommand::StopSubagent(id) => self.stop_subagent(id),
             ControlCommand::StopSubagents => self.stop_subagents(),
-            ControlCommand::CancelCompaction => self.cancel_compaction(),
+            ControlCommand::CancelCompaction(id) => self.cancel_compaction(id),
             ControlCommand::Respond { id, response, done } => {
                 let _ = done.send(self.respond(id, response));
             }
@@ -150,18 +182,22 @@ impl Control {
     pub(crate) fn begin_compaction(&mut self) -> CancellationToken {
         let cancel = CancellationToken::new();
         self.compact_cancel = Some(cancel.clone());
+        self.shared.compaction.send_replace(Some(TurnId::next()));
         self.shared.set_phase(AppPhase::Compacting);
         cancel
     }
 
     pub(crate) fn end_compaction(&mut self) {
+        self.shared.compaction.send_replace(None);
         self.compact_cancel = None;
     }
 
     /// Aborts the summary request when one is in flight. A second call, or a
     /// call with nothing compacting, does nothing.
-    fn cancel_compaction(&mut self) {
-        if let Some(cancel) = self.compact_cancel.as_ref() {
+    fn cancel_compaction(&mut self, id: TurnId) {
+        if *self.shared.compaction.borrow() == Some(id)
+            && let Some(cancel) = self.compact_cancel.as_ref()
+        {
             cancel.cancel();
         }
     }
@@ -204,7 +240,7 @@ impl Control {
     }
 
     pub(crate) fn set_mode(&mut self, mode: AgentMode) {
-        self.selection.set_mode(mode);
+        self.selection.send_modify(|s| s.set_mode(mode));
         self.shared
             .state
             .send_modify(|state| state.levels.mode = mode);
@@ -293,7 +329,12 @@ mod tests {
             None,
             Arc::new(TurnInbox::default()),
         );
-        Control::new(Arc::new(shared), AppConfig::default(), agent.selection())
+        Control::new(
+            Arc::new(shared),
+            AppConfig::default(),
+            agent.selection(),
+            mpsc::unbounded_channel().1,
+        )
     }
 
     fn phase(shared: &Shared) -> AppPhase {
@@ -498,14 +539,17 @@ mod tests {
     fn cancelling_compaction_is_idempotent() {
         let mut control = control();
         let cancel = control.begin_compaction();
+        let id = control.shared.compaction.borrow().unwrap();
         assert!(matches!(phase(&control.shared), AppPhase::Compacting));
 
-        control.cancel_compaction();
-        control.cancel_compaction();
+        control.cancel_compaction(id);
+        control.cancel_compaction(id);
 
         assert!(cancel.is_cancelled());
         control.end_compaction();
-        control.cancel_compaction();
+        let next = control.begin_compaction();
+        control.handle(ControlCommand::CancelCompaction(id));
+        assert!(!next.is_cancelled());
         assert!(cancel.is_cancelled());
     }
 }

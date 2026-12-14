@@ -75,7 +75,7 @@ impl Agent {
         index: usize,
     ) -> Result<Step, AgentError> {
         let mut step = ctx.for_step(self.selection());
-        step.refresh().await?;
+        step.refresh()?;
         self.selection = step.selection_snapshot();
         let (response, thinking, provider_ms) = self.complete_response(sink).await?;
         if let Some(error) = reply_problem(&response) {
@@ -117,7 +117,7 @@ impl Agent {
         }
 
         // A control message may have arrived while the provider was streaming.
-        step.refresh().await?;
+        step.refresh()?;
         self.selection = step.selection_snapshot();
         let ctx = &step;
         let gates = gate_calls(&planned, ctx).await?;
@@ -434,21 +434,45 @@ async fn run_tool(
     input: &serde_json::Value,
     cx: &mut TurnContext,
     approved: bool,
-) -> (Result<ToolOutcome, AgentError>, Instant) {
+) -> (ToolResult, Option<String>, u64) {
     // An earlier approval or an exclusive tool can delay this call. Recheck
     // after acquiring its execution slot, before any side effects.
-    if let Err(error) = cx.refresh().await {
-        return (Err(error), Instant::now());
+    if cx.refresh().is_err() {
+        return (
+            ToolResult::Rejected {
+                reason: "turn cancelled before execution".into(),
+            },
+            None,
+            0,
+        );
     }
     let access = cx.mode().tool_access(tool.caps().permission);
     if access == ToolAccess::Hidden || (access == ToolAccess::RequiresApproval && !approved) {
         return (
-            Err(AgentError::from("tool permission changed before execution")),
-            Instant::now(),
+            ToolResult::Rejected {
+                reason: "tool permission changed before execution".into(),
+            },
+            None,
+            0,
         );
     }
     let started = Instant::now();
-    (tool.run(input, cx).await, started)
+    let (result, detail) = match tool.run(input, cx).await {
+        Ok(ToolOutcome { output, detail }) => (
+            ToolResult::Success {
+                output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
+            },
+            detail,
+        ),
+        Err(error) => (
+            ToolResult::Failed {
+                error: error.to_string(),
+                output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
+            },
+            None,
+        ),
+    };
+    (result, detail, call_duration(started))
 }
 
 /// What a finished call leaves for the commit phase. The output is kept as
@@ -591,30 +615,15 @@ async fn run_calls(
         }
     }
 
-    while let Some((index, (outcome, started))) = running.next().await {
+    while let Some((index, (result, detail, duration_ms))) = running.next().await {
         let call = &planned[index];
-        let (result, detail) = match outcome {
-            Ok(ToolOutcome { output, detail }) => (
-                ToolResult::Success {
-                    output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
-                },
-                detail,
-            ),
-            Err(error) => (
-                ToolResult::Failed {
-                    error: error.to_string(),
-                    output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
-                },
-                None,
-            ),
-        };
         pending[index] = Some(CallRecord::of(&result));
         sink.emit(AgentEvent::Tool(ToolEvent::Finished {
             call_id: call.call_id,
             name: call.name.clone(),
             result,
             detail,
-            duration_ms: call_duration(started),
+            duration_ms,
         }));
     }
     pending
