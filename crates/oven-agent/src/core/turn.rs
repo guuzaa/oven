@@ -14,7 +14,46 @@ use oven_proto::ToolCallId;
 use oven_proto::ToolView;
 use oven_proto::TurnId;
 use oven_proto::{AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, UserRequestId};
-use oven_proto::{CallOutcome, InputId, StepStop};
+use oven_proto::{CallOutcome, DecisionSource, InputId, StepStop};
+
+#[derive(Debug, Default)]
+pub enum FinishDecision {
+    #[default]
+    Accept,
+    Continue(String, Vec<DecisionSource>),
+    Abort(DecisionSource),
+}
+
+#[derive(Default, Debug)]
+pub struct StepOptions {
+    pub instruction: String,
+    pub tools: Option<Vec<String>>,
+}
+
+impl StepOptions {
+    pub fn allows(&self, name: &str) -> bool {
+        self.tools
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|n| n == name))
+    }
+}
+
+#[async_trait]
+pub trait TurnHooks: Debug + Send + Sync {
+    fn needs_read_tools(&self) -> bool {
+        false
+    }
+    async fn before_turn(&self, ctx: &TurnContext) -> String;
+    async fn context(&self, ctx: &TurnContext, index: usize) -> StepOptions;
+    async fn before_tool(
+        &self,
+        ctx: &TurnContext,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<(), String>;
+    async fn after_step(&self, ctx: &TurnContext, index: usize, step: &Step);
+    async fn finish(&self, ctx: &TurnContext, index: usize, step: &Step) -> FinishDecision;
+}
 
 pub const DEFAULT_MAX_ITERS: usize = 200;
 
@@ -69,6 +108,17 @@ impl RunPolicy {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ReadTools(pub Vec<Arc<dyn crate::Tool>>);
+
+impl Debug for ReadTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|t| t.name()))
+            .finish()
+    }
+}
+
 /// Tools receive read-only updates to permissions and the model to inherit
 /// when starting a subagent, even while the turn holds `&mut Agent`.
 #[derive(Debug, Clone)]
@@ -77,6 +127,10 @@ pub struct TurnContext {
     pub call_id: Option<ToolCallId>,
     pub session_id: Option<String>,
     pub turn_id: TurnId,
+    pub hooks: Option<Arc<dyn TurnHooks>>,
+    pub instructions: Option<Arc<str>>,
+    pub(crate) reads: Option<Arc<ReadTools>>,
+    pub(crate) continuation: Option<Arc<str>>,
     pub cancellation: CancellationToken,
     selection: Selection,
     updates: Option<watch::Receiver<Selection>>,
@@ -91,6 +145,10 @@ impl TurnContext {
     pub fn new(turn_id: TurnId, cancellation: CancellationToken, selection: Selection) -> Self {
         Self {
             turn_id,
+            hooks: None,
+            instructions: Default::default(),
+            reads: None,
+            continuation: None,
             call_id: None,
             session_id: None,
             cancellation,
@@ -126,6 +184,7 @@ impl TurnContext {
     pub(crate) fn for_step(&self, selection: Selection) -> Self {
         Self {
             selection,
+            reads: None,
             ..self.clone()
         }
     }

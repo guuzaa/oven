@@ -69,6 +69,10 @@ pub async fn connect(
             _=tx.closed()=>break,
             command=commands.recv()=>{
                 let Some(command)=command else{break};
+                let command=match command{
+                    Command::Submit {input:Input::Chat(text)} if text.trim_start().starts_with('/')=>Command::Submit{input:app.classify(&text)},
+                    other=>other,
+                };
                 projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
             }
             result=state.changed()=>if result.is_err(){break},

@@ -373,6 +373,7 @@ impl Builder {
                 index,
                 stop,
                 provider_ms,
+                ..
             } => {
                 let open = self
                     .turns
@@ -749,6 +750,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 1,
                         stop: StepStop::ToolUse,
+                        sources: Vec::new(),
                         provider_ms: 300,
                     }),
                 ),
@@ -803,6 +805,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 1,
                         stop: StepStop::FinalAnswer,
+                        sources: Vec::new(),
                         provider_ms: 100,
                     }),
                 ),
@@ -813,6 +816,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 2,
                         stop: StepStop::ToolUse,
+                        sources: Vec::new(),
                         provider_ms: 200,
                     }),
                 ),
@@ -856,6 +860,7 @@ mod tests {
                 AgentEvent::Turn(TurnEvent::StepFinished {
                     index: 2,
                     stop: StepStop::ToolUse,
+                    sources: Vec::new(),
                     provider_ms: 100,
                 }),
             )]),

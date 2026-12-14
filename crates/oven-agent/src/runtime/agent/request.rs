@@ -93,7 +93,6 @@ impl Agent {
             }
         }
         let todo_notice = self.todo_notice && !self.todos.is_empty();
-        let plan_reminder = self.wants_plan_reminder(mode);
         if todo_notice {
             messages.push(Arc::new(Message::user_text(self.todos.render_todo_block())));
             tracing::debug!(
@@ -101,16 +100,6 @@ impl Agent {
                 mode = mode.label(),
                 todo_items = self.todos.items.len(),
                 "todo notice appended"
-            );
-        }
-        if plan_reminder {
-            messages.push(Arc::new(Message::user_text(prompt_template::PLAN_REMINDER)));
-            tracing::debug!(
-                target: AGENT_TARGET,
-                mode = mode.label(),
-                todo_misses = self.todo_misses,
-                todo_items = self.todos.items.len(),
-                "plan reminder appended"
             );
         }
         let mut builder = Request::builder()
@@ -124,11 +113,15 @@ impl Agent {
 
     pub(super) async fn complete_response(
         &mut self,
+        instructions: &str,
+        context: &crate::StepOptions,
         sink: &mut impl EventSink,
     ) -> Result<(Response, Option<(u64, u64)>, u64), AgentError> {
         let started = Instant::now();
         let options = self.build_options();
-        let result = self.complete_or_stream(sink, &options).await;
+        let result = self
+            .complete_or_stream(sink, &options, instructions, context)
+            .await;
         let provider_ms = as_ms(started.elapsed());
         let stop_reason = result
             .as_ref()
@@ -213,8 +206,37 @@ impl Agent {
         &mut self,
         sink: &mut impl EventSink,
         options: &CallOptions,
+        instructions: &str,
+        context: &crate::StepOptions,
     ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
-        let req = self.prepare_request(&options.model).await?;
+        let mut req = self.prepare_request(&options.model).await?;
+        let mode = self.selection.mode();
+        if self.wants_plan_reminder(mode) {
+            req.messages
+                .push(Arc::new(Message::user_text(prompt_template::PLAN_REMINDER)));
+            tracing::debug!(
+                target: AGENT_TARGET,
+                mode = mode.label(),
+                todo_misses = self.todo_misses,
+                todo_items = self.todos.items.len(),
+                "plan reminder appended"
+            );
+        }
+        if !instructions.is_empty() {
+            let system = req.system.get_or_insert_default();
+            prompt_template::append_section(
+                system,
+                "turn.instructions",
+                format_args!("{instructions}"),
+            );
+        }
+        if context.tools.is_some() {
+            req.tools.retain(|t| context.allows(&t.name));
+        }
+        if !context.instruction.is_empty() {
+            req.messages
+                .push(Arc::new(Message::user_text(context.instruction.as_str())));
+        }
         let router = self.router();
         if router
             .resolve_model(&options.model)

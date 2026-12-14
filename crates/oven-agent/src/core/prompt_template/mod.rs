@@ -10,3 +10,5 @@ pub use system::{MEMORY_PROMPT, system_prompt};
 pub use top_level::TOP_LEVEL_PROMPT;
 
 pub(crate) use mode::{PLAN_REMINDER, PLAN_REMINDER_AFTER_MISSES, compose_system};
+
+pub(crate) use system::append_section;

@@ -1275,3 +1275,35 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
     assert_eq!(pop_input(&mut ui), Input::Chat("only text".into()));
     ui.app.shutdown().await;
 }
+
+#[tokio::test]
+async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
+    let root = tempdir::TempDir::new("oven-ui-plugin").unwrap();
+    let mut ui = test_ui(&root).await;
+    ui.review = Some(Arc::new(oven_app::PluginReview {
+        text: "review.lua".into(),
+        action: Some("enable review 123456abcdef".into()),
+    }));
+    ui.handle_key(key(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    assert!(ui.outbox.is_empty());
+    assert!(!ui.input.is_blank());
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        matches!(ui.outbox.as_slice(),[Outbox::Quiet(Input::Slash{name,args,..}) | Outbox::Command(Command::Submit{input:Input::Slash{name,args,..}})] if name=="plugins" && args=="enable review 123456abcdef")
+    );
+}
+
+#[tokio::test]
+async fn live_workflow_label_tracks_the_app_snapshot() {
+    let root = tempdir::TempDir::new("oven-ui-stage").unwrap();
+    let mut ui = test_ui(&root).await;
+    let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+    let (tx, rx) = tokio::sync::watch::channel(ui.app.state());
+    ui.state_rx = rx;
+    tx.send_modify(|s| s.plugin_status = Arc::new([("loop".into(), "Review 1/3".into())].into()));
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(row_containing(terminal.backend().buffer(), "loop · Review 1/3").is_some());
+    tx.send_modify(|s| s.plugin_status = Default::default());
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(row_containing(terminal.backend().buffer(), "Review 1/3").is_none());
+}

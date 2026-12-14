@@ -13,14 +13,14 @@ Update the list now if any item's status changed. At most one item may be in_pro
 </reminder>";
 
 pub fn compose_system(base: Option<&str>, mode: AgentMode) -> Option<String> {
-    match (base, mode) {
-        (None, AgentMode::Agent) => None,
-        (None, AgentMode::Plan) => Some(PLAN_MODE_PROMPT.to_string()),
-        (None, AgentMode::Ask) => Some(ASK_MODE_PROMPT.to_string()),
-        (Some(base), AgentMode::Agent) => Some(base.to_string()),
-        (Some(base), AgentMode::Plan) => Some(format!("{base}\n\n{PLAN_MODE_PROMPT}")),
-        (Some(base), AgentMode::Ask) => Some(format!("{base}\n\n{ASK_MODE_PROMPT}")),
-    }
+    let (id, overlay) = match mode {
+        AgentMode::Agent => return base.map(str::to_owned),
+        AgentMode::Plan => ("mode.plan", PLAN_MODE_PROMPT),
+        AgentMode::Ask => ("mode.ask", ASK_MODE_PROMPT),
+    };
+    let mut out = base.unwrap_or_default().to_owned();
+    super::append_section(&mut out, id, format_args!("{overlay}"));
+    Some(out)
 }
 
 #[cfg(test)]

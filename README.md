@@ -4,7 +4,9 @@
 
 # Oven
 
-A toy coding agent for joy only.
+A lightweight coding agent harness built for fun.
+
+Oven aims to start quickly, keep memory and binaries small, and stay simple to use.
 
 Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions.
 
@@ -16,13 +18,29 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 </p>
 
 [Desktop preview](docs/desktop.md) · [Install](#install) · [Usage](#usage) · [Configuration](#configuration) ·
-[Interactive mode](#interactive-mode) · [Build from source](#build-from-source) ·
+[Lua plugins](#lua-plugins) · [Interactive mode](#interactive-mode) · [Build from source](#build-from-source) ·
 [License](#license)
 
 </div>
 
 > [!WARNING]
 > **Status: not production-ready.**
+
+## Lua plugins
+
+Lua plugins are the main feature planned for v0.3.0. On this branch you can
+add slash commands, prompt templates, tools and lifecycle hooks in both the
+terminal and desktop app. Oven embeds Lua 5.4. No extra runtime is required.
+
+1. Copy [review.lua](examples/plugins/review.lua) into `~/.oven/plugins/`.
+2. Start Oven, run `/plugins inspect review` and approve the reviewed source.
+3. Try `/review focus on error handling`. Run `/plugins disable review` to turn it off.
+
+The v0.2.0 downloads predate plugins. [Build from source](#build-from-source)
+to try the [plugin guide](docs/plugins.md), [example package](examples/plugins/review/)
+[two-stage workflow](examples/plugins/plan-execute.lua) and
+[/loop change review](docs/plugins.md#loop-over-a-change-goal). See the
+[plugin work report](docs/plugin-work-report.md) for implementation and test results.
 
 ## Install
 

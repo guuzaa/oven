@@ -41,6 +41,12 @@ pub enum AppEventKind {
     },
     Shell(ShellEvent),
     Compaction(CompactionEvent),
+    Plugin {
+        plugin_id: String,
+        turn_id: Option<crate::TurnId>,
+        name: String,
+        data: serde_json::Value,
+    },
     Notification {
         text: String,
     },

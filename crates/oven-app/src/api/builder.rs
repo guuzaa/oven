@@ -106,6 +106,7 @@ pub struct AppBuilder {
     mcps: McpRegistry,
     instructions: Vec<InstructionDoc>,
     memory: Option<Arc<MemoryStore>>,
+    plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     mcp_connector: Arc<dyn McpConnector>,
     /// What the trace beside the workspace keeps: the agent's events, one
     /// per line, in a file of their own.
@@ -124,8 +125,15 @@ impl AppBuilder {
             instructions: Vec::new(),
             memory: None,
             mcp_connector: Arc::new(DefaultMcpConnector),
+            plugin_runtime: Arc::new(oven_lua::LuaRuntime),
             trace_mode: TraceMode::Skeleton,
         }
+    }
+
+    /// Replace the embedded plugin backend for apps built by this builder.
+    pub fn with_plugin_runtime(mut self, backend: Arc<dyn oven_plugin::Runtime>) -> Self {
+        self.plugin_runtime = backend;
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -368,6 +376,7 @@ impl AppBuilder {
             main.set_reasoning_effort(Some(effort));
         }
         Ok(AppAgents {
+            plugin_runtime: self.plugin_runtime.clone(),
             main,
             subagents,
             events,
@@ -414,14 +423,16 @@ impl AppBuilder {
     pub async fn open(&self) -> Result<App, AppError> {
         let agents = self.build_agent().await?;
         self.log_open(&agents.main);
-        Ok(spawn_runtime(
+        spawn_runtime(
             AppId::next(),
             agents,
             None,
             self.root.clone(),
             self.config.clone(),
             AppConfig::default_user_config_path(),
-        ))
+        )
+        .ready()
+        .await
     }
 
     /// Open without a session, run one prompt and shut down.
@@ -437,14 +448,16 @@ impl AppBuilder {
     pub async fn open_interactive(&self) -> Result<App, AppError> {
         let agents = self.build_interactive_agent(None).await?;
         self.log_open(&agents.main);
-        Ok(spawn_runtime(
+        spawn_runtime(
             AppId::next(),
             agents,
             None,
             self.root.clone(),
             self.config.clone(),
             AppConfig::default_user_config_path(),
-        ))
+        )
+        .ready()
+        .await
     }
 
     /// Start with a persisted session under the platform data dir. `Some(id)`
@@ -503,7 +516,7 @@ impl AppBuilder {
                 AppConfig::default_user_config_path(),
             );
             app.set_startup_notice(notice);
-            Ok(app)
+            app.ready().await
         }
         .instrument(span)
         .await

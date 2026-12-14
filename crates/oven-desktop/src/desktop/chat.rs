@@ -493,11 +493,13 @@ impl Chat {
         if !self.can_submit_message(cx) {
             return;
         }
-        if self.frame.levels.provider.needs_setup() {
+        let text = self.composer.draft.read(cx).text.clone();
+        let managing_plugins =
+            self.composer.images.is_empty() && text.split_whitespace().next() == Some("/plugins");
+        if self.frame.levels.provider.needs_setup() && !managing_plugins {
             self.switch_panel(Panel::Providers);
             return;
         }
-        let text = self.composer.draft.read(cx).text.clone();
         self.mode_cursor = None;
         self.composer.last = text.clone();
         let input = if self.composer.images.is_empty() {

@@ -32,8 +32,8 @@ pub use core::subagent::{
 };
 pub use core::tool::Tool;
 pub use core::turn::{
-    DEFAULT_MAX_ITERS, PendingInbox, PendingInput, RunPolicy, Step, StepCall, TurnContext,
-    TurnOutput,
+    DEFAULT_MAX_ITERS, FinishDecision, PendingInbox, PendingInput, RunPolicy, Step, StepCall,
+    StepOptions, TurnContext, TurnHooks, TurnOutput,
 };
 pub use core::view::{ToolCaps, ToolEffect, ToolOutcome};
 pub use oven_llm::RouterHandle;

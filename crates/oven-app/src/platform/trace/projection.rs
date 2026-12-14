@@ -47,6 +47,7 @@ fn project_turn(envelope: &AgentEventEnvelope, event: &TurnEvent) {
             index,
             stop,
             provider_ms,
+            ..
         } => event!(
             info,
             envelope,

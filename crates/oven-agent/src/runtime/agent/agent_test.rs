@@ -3064,3 +3064,101 @@ async fn a_retry_is_stamped_where_the_wait_happened() {
         "the retry is stamped where the wait was, not where the call ended: {moment} vs {last}"
     );
 }
+
+#[derive(Debug)]
+struct ReviewHook {
+    cancel_at: Option<usize>,
+}
+
+#[async_trait]
+impl crate::TurnHooks for ReviewHook {
+    async fn before_turn(&self, _: &TurnContext) -> String {
+        String::new()
+    }
+    async fn context(&self, _: &TurnContext, _: usize) -> crate::StepOptions {
+        Default::default()
+    }
+    async fn before_tool(
+        &self,
+        _: &TurnContext,
+        _: &str,
+        _: &serde_json::Value,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    async fn after_step(&self, _: &TurnContext, _: usize, _: &crate::Step) {}
+    async fn finish(
+        &self,
+        ctx: &TurnContext,
+        index: usize,
+        _: &crate::Step,
+    ) -> crate::FinishDecision {
+        if self.cancel_at == Some(index) {
+            ctx.cancellation.cancel();
+            return std::future::pending().await;
+        }
+        if index == 1 {
+            crate::FinishDecision::Continue("review".into(), Vec::new())
+        } else {
+            crate::FinishDecision::Accept
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_hook_cancellation_discards_only_the_pending_candidate() {
+    for index in [1, 2] {
+        let mut agent = looping_read_agent(vec![text_response("first"), text_response("second")]);
+        let mut ctx = turn_ctx(&agent);
+        ctx.hooks = Some(Arc::new(ReviewHook {
+            cancel_at: Some(index),
+        }));
+        let mut sink = VecEventSink::default();
+        let result =
+            tokio::time::timeout(Duration::from_secs(2), agent.run("review", &ctx, &mut sink))
+                .await
+                .unwrap();
+        assert!(result.unwrap_err().is_cancelled());
+        assert_valid_event_sequence(&sink.events);
+        assert!(
+            matches!(&sink.events[sink.events.len()-2],AgentEvent::Turn(TurnEvent::StepFinished{stop: StepStop::CandidateDiscarded,index: i,..}) if *i==index)
+        );
+        let answers: Vec<_> = agent
+            .history()
+            .filter(|m| m.role == Role::Assistant)
+            .map(|m| m.text())
+            .collect();
+        assert_eq!(answers.len(), index - 1);
+        if index == 2 {
+            assert_eq!(answers[0], "first");
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_hook_continuation_respects_the_loop_limit() {
+    for decision in [LoopLimitDecision::Continue, LoopLimitDecision::Exit] {
+        let mut agent = looping_read_agent(vec![text_response("first"), text_response("second")]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut ctx = turn_ctx_with(&agent, 1).with_requests(Arc::new(tx));
+        ctx.hooks = Some(Arc::new(ReviewHook { cancel_at: None }));
+        let mut sink = VecEventSink::default();
+        let result = {
+            let turn = agent.run("review", &ctx, &mut sink);
+            tokio::pin!(turn);
+            let (_, request) = tokio::select! {
+                request=rx.recv()=>request.unwrap(),
+                _=&mut turn=>panic!("review bypassed user budget")
+            };
+            let (limit, respond) = loop_limit_prompt(request);
+            assert_eq!(limit, 1);
+            respond.send(decision).unwrap();
+            turn.await
+        };
+        match decision {
+            LoopLimitDecision::Continue => assert_eq!(result.unwrap().text(), "second"),
+            LoopLimitDecision::Exit => assert_eq!(result.unwrap_err().message, MAX_ITERS_EXCEEDED),
+        }
+        assert_valid_event_sequence(&sink.events);
+    }
+}

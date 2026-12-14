@@ -141,6 +141,12 @@ impl Scheduler {
             .entries
             .iter()
             .position(|entry| matches!(entry,Entry::Input{queued,..} if queued.id==id))?;
+        // A disable already cancelled callbacks at dispatch. Keep its cleanup queued.
+        if let Entry::Input { queued, .. } = &items.entries[index]
+            && super::plugins::disable_id(&queued.input).is_some()
+        {
+            return None;
+        }
         let Entry::Input { queued, parked, .. } = items.entries.remove(index)? else {
             unreachable!()
         };
@@ -196,6 +202,7 @@ impl PendingInbox for Scheduler {
                         QueuedInput {
                             id,
                             input: Input::Chat(text),
+                            ..
                         },
                     parked: true,
                     ..

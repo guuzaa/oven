@@ -36,6 +36,8 @@ fn step(index: usize, at_ms: Option<u64>, end: Option<&StepEnd>) -> String {
 
 fn stop_name(stop: &StepStop) -> &'static str {
     match stop {
+        StepStop::CandidateDiscarded => "candidate discarded",
+        StepStop::ContinuationRequested => "continuation requested",
         StepStop::FinalAnswer => "final answer",
         StepStop::ToolUse => "tool use",
     }

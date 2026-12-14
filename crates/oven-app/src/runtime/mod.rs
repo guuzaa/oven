@@ -39,6 +39,7 @@ const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 /// separate signal that the subagent registry changed — cheap to send, and
 /// never carrying a payload the runtime could get stale.
 pub(crate) struct AppAgents {
+    pub(crate) plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     pub(crate) main: Agent,
     pub(crate) subagents: Arc<Subagents>,
     pub(crate) events: EventBus,
@@ -50,6 +51,7 @@ pub(crate) struct AppAgents {
 }
 
 pub(crate) struct Runtime {
+    plugins: plugins::Plugins,
     control: control::Control,
     pub(crate) agent: Agent,
     pub(crate) shared: Arc<Shared>,
@@ -90,6 +92,11 @@ impl Runtime {
             ..
         } = agents;
         Self {
+            plugins: plugins::Plugins::new(
+                &root,
+                shared.user_config_path.as_deref(),
+                agents.plugin_runtime,
+            ),
             control: control::Control::new(
                 Arc::clone(&shared),
                 config,
@@ -108,7 +115,11 @@ impl Runtime {
         }
     }
 
-    async fn run(mut self) {
+    async fn run(mut self, ready: tokio::sync::watch::Sender<bool>) {
+        self.load_plugins().await;
+        self.check_session_plugins().await;
+        ready.send_replace(true);
+        drop(ready);
         self.bootstrap().await;
         loop {
             // Subagent events go straight to the bus. A wake still has to be
@@ -140,7 +151,7 @@ impl Runtime {
                     {
                         self.emit(AppEventKind::InputStarted(input.clone()));
                     }
-                    self.handle(input.input).await
+                    self.handle(input.input, input.plugin_generation).await
                 }
                 None => self.start_turn(None).await,
             }
@@ -152,12 +163,16 @@ impl Runtime {
         }
     }
 
-    async fn handle(&mut self, input: Input) {
+    async fn handle(&mut self, input: Input, generation: Option<u64>) {
         tracing::debug!(kind = input.kind(), "runtime input");
         match input {
             Input::Rewind => self.rewind().await,
             Input::Shell(command) if command.is_empty() => self.reject_empty_shell(),
             Input::Shell(command) => self.run_shell(command).await,
+            Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
+            Input::Slash { name, args } if generation.is_some() => {
+                self.run_plugin_command(&name, &args, generation).await
+            }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,
             Input::Images { text, images } => match self.prepare_images(images.clone()).await {
@@ -208,6 +223,7 @@ impl Runtime {
                 errors
             })
             .await;
+        self.save_session_plugins().await;
         for error in errors {
             self.emit_error(error);
         }
@@ -432,6 +448,7 @@ impl Runtime {
                 errors
             })
             .await;
+        self.save_session_plugins().await;
         for error in errors {
             self.emit_error(error);
         }
@@ -511,6 +528,7 @@ impl Runtime {
             }
         }
         self.agent.clear_history();
+        self.load_plugins().await;
         self.agent.set_todos(TodoList::default());
         self.shared.subagents.clear();
         self.control.sync_subagents();
@@ -745,6 +763,7 @@ pub(crate) fn spawn_runtime(
     let state = app_state(&agents.main, provider, configured_providers, session_state);
     let state_tx = snapshot::Publisher::new(state);
     agents.inbox.attach(state_tx.clone());
+    let (ready, rx) = tokio::sync::watch::channel(false);
     let shared = Arc::new(Shared::new(
         state_tx,
         agents.events.clone(),
@@ -752,6 +771,7 @@ pub(crate) fn spawn_runtime(
         &agents.main,
         user_config_path,
         Arc::clone(&agents.inbox),
+        rx,
     ));
     let runtime = Runtime::new(
         agents,
@@ -761,7 +781,7 @@ pub(crate) fn spawn_runtime(
         config,
         control_rx,
     );
-    let join = tokio::spawn(runtime.run().instrument(span));
+    let join = tokio::spawn(runtime.run(ready).instrument(span));
     App::new(app_id, mailbox, subscribers, join, root, shared)
 }
 
@@ -881,6 +901,7 @@ pub(crate) mod control;
 mod lifecycle;
 pub(crate) mod mailbox;
 mod model;
+mod plugins;
 pub(crate) mod scheduler;
 pub(crate) mod shared;
 mod snapshot;

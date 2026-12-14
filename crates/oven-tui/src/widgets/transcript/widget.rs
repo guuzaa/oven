@@ -10,8 +10,8 @@ use super::collapsible::{Collapsible, Section};
 use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use oven_app::{
     AgentEvent, AnswerTool, AppEvent, AppEventKind, COMPACTION_CANCELLED, CompactionEvent,
-    LocalShell, NOTICE_MARK, ShellEvent, StreamEvent, ToolEvent, ToolResult, ToolView, TurnEvent,
-    present_tool,
+    LocalShell, NOTICE_MARK, ShellEvent, StepStop, StreamEvent, ToolEvent, ToolResult, ToolView,
+    TurnEvent, present_tool,
 };
 use oven_llm::{ContentBlock, Message, Role};
 use ratatui::Frame;
@@ -158,6 +158,12 @@ impl Transcript {
 
     fn start_turn(&mut self, kind: LineKind, text: &str) {
         self.push_prompt(kind, text);
+        self.top = None;
+    }
+
+    pub(crate) fn show_plugins(&mut self, text: &str) {
+        self.seal_activity();
+        self.push_row(LineKind::System, text);
         self.top = None;
     }
 
@@ -1718,6 +1724,16 @@ impl Transcript {
                     };
                     self.note_tool_end(&call_id.0.to_string(), ok, output, detail.as_deref());
                 }
+                AgentEvent::Turn(TurnEvent::StepFinished {
+                    stop: StepStop::ContinuationRequested,
+                    ..
+                }) => self.flush_streaming(),
+                AgentEvent::Turn(TurnEvent::StepFinished {
+                    stop: StepStop::CandidateDiscarded,
+                    ..
+                }) => {
+                    self.take_stream();
+                }
                 AgentEvent::Tool(ToolEvent::OutputDelta { .. })
                 | AgentEvent::Tool(ToolEvent::QuestionAsked { .. })
                 | AgentEvent::Turn(TurnEvent::Context { .. } | TurnEvent::Started)
@@ -1800,6 +1816,7 @@ impl Transcript {
             AppEventKind::HistoryChanged { .. }
             | AppEventKind::Exited
             | AppEventKind::Subagent(_)
+            | AppEventKind::Plugin { .. }
             | AppEventKind::Notification { .. }
             | AppEventKind::InputStarted(_)
             | AppEventKind::RequestResolved { .. } => {}

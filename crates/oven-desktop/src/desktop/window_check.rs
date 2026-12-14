@@ -124,7 +124,7 @@ impl WindowCheck {
                     (&chat.setup.endpoint, url.as_str()),
                     (&chat.setup.model, "first"),
                     (&chat.setup.key, "rejected"),
-                    (&chat.composer.draft, "首次对话测试"),
+                    (&chat.composer.draft, "/review 首次对话测试"),
                 ] {
                     field.update(cx, |f, cx| f.set(value.to_owned(), cx));
                 }
@@ -174,7 +174,7 @@ impl WindowCheck {
                 let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
                 if chat.frame.levels.provider.base_url.as_deref()
                     != Some(&format!("http://127.0.0.1:{port}/v1"))
-                    || chat.composer.draft.read(cx).text != "首次对话测试"
+                    || chat.composer.draft.read(cx).text != "/review 首次对话测试"
                 {
                     return Some(false);
                 }

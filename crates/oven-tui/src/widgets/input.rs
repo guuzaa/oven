@@ -67,6 +67,11 @@ impl InputView {
         }
     }
 
+    pub(crate) fn update_commands(&mut self, commands: Vec<(String, String)>) {
+        self.slash_command = SlashCommandPopup::new(commands);
+        self.refresh_popups();
+    }
+
     pub fn with_root(mut self, root: impl AsRef<Path>) -> Self {
         self.root = root.as_ref().to_path_buf();
         self

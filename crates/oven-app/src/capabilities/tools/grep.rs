@@ -61,6 +61,9 @@ impl GrepTool {
 
 #[async_trait]
 impl Tool for GrepTool {
+    fn allow_plugin_read(&self) -> bool {
+        true
+    }
     fn name(&self) -> &str {
         Self::NAME
     }

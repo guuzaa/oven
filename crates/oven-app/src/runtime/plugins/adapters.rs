@@ -1,0 +1,340 @@
+use super::Active;
+use super::Plugins;
+use async_trait::async_trait;
+use oven_agent::{FinishDecision, Step, Tool, ToolOutcome, TurnContext, TurnHooks};
+use oven_proto::{AgentError, DecisionSource};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+struct ExtensionTool {
+    handle: Arc<Active>,
+    name: String,
+    description: String,
+    schema: Arc<Value>,
+}
+
+fn snapshot(ctx: &TurnContext) -> Value {
+    json!({"turn":{"id":ctx.turn_id.0},"mode":ctx.mode().label()})
+}
+
+// The host checks the common shape. Plugins own domain-specific constraints.
+fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
+    let object = args.as_object().ok_or("expected an object")?;
+    if let Some(required) = schema.get("required") {
+        for key in required.as_array().ok_or("invalid required list")? {
+            let key = key.as_str().ok_or("invalid required key")?;
+            if !object.contains_key(key) {
+                return Err(format!("missing argument {key}"));
+            }
+        }
+    }
+    for (key, value) in object {
+        let Some(property) = schema["properties"].get(key) else {
+            if schema["additionalProperties"] == false {
+                return Err(format!("unknown argument {key}"));
+            }
+            continue;
+        };
+        let valid = match property["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("integer") => value.is_i64() || value.is_u64(),
+            Some("number") => value.is_number(),
+            Some("boolean") => value.is_boolean(),
+            Some("object") => value.is_object(),
+            Some("array") => value.is_array(),
+            Some("null") => value.is_null(),
+            _ => true,
+        };
+        if !valid {
+            return Err(format!("invalid type for {key}"));
+        }
+    }
+    Ok(())
+}
+
+#[async_trait]
+impl Tool for ExtensionTool {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn description(&self) -> &str {
+        &self.description
+    }
+    fn schema(&self) -> Arc<Value> {
+        self.schema.clone()
+    }
+    async fn run(&self, args: &Value, ctx: &TurnContext) -> Result<ToolOutcome, AgentError> {
+        validate_args(&self.schema, args)
+            .map_err(|e| format!("{}: {}: {e}", self.handle.manifest().id, self.name))?;
+        let result = self
+            .handle
+            .call(
+                &format!("tool:{}", self.name),
+                snapshot(ctx),
+                args.clone(),
+                Some(ctx),
+            )
+            .await?;
+        let text = match result {
+            Value::String(text) => text,
+            other => serde_json::to_string(&other)?,
+        };
+        Ok(text.into())
+    }
+}
+
+#[derive(Debug)]
+pub(in crate::runtime) struct Hooks {
+    active: Vec<Arc<Active>>,
+    aborted: std::sync::atomic::AtomicBool,
+}
+
+impl Plugins {
+    pub(in crate::runtime) fn release_turn(&self) {
+        for handle in self.entries.values().filter_map(|p| p.handle.as_ref()) {
+            handle.release_turn();
+        }
+    }
+    pub(super) fn tools(&self) -> Vec<Arc<dyn Tool>> {
+        let mut tools: Vec<Arc<dyn Tool>> = vec![];
+        for h in self.entries.values().filter_map(|p| p.handle.as_ref()) {
+            for r in h.registrations().iter().filter(|r| r.kind == "tool") {
+                tools.push(Arc::new(ExtensionTool {
+                    handle: h.clone(),
+                    name: r.name.clone(),
+                    description: r.description.clone(),
+                    schema: Arc::new(r.parameters.clone()),
+                }));
+            }
+        }
+        tools
+    }
+    pub(in crate::runtime) fn hooks(&self) -> Option<Arc<Hooks>> {
+        let active: Vec<_> = self
+            .entries
+            .values()
+            .filter_map(|p| p.handle.as_ref())
+            .filter(|p| {
+                p.manifest().capabilities.contains("call_tool")
+                    || p.registrations()
+                        .iter()
+                        .any(|r| r.kind == "hook" && r.name != "session_start")
+            })
+            .cloned()
+            .collect();
+        (!active.is_empty()).then(|| {
+            Arc::new(Hooks {
+                active,
+                aborted: Default::default(),
+            })
+        })
+    }
+}
+
+impl Hooks {
+    pub(in crate::runtime) fn aborted(&self) -> bool {
+        self.aborted.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    async fn invoke(
+        &self,
+        name: &str,
+        ctx: &TurnContext,
+        data: impl FnOnce() -> Value,
+    ) -> Result<Vec<(&str, Value)>, String> {
+        let subscribers = self
+            .active
+            .iter()
+            .filter(|p: &&Arc<Active>| {
+                p.active()
+                    && p.registrations()
+                        .iter()
+                        .any(|r| r.kind == "hook" && r.name == name)
+            })
+            .collect::<Vec<_>>();
+        if subscribers.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut context = snapshot(ctx);
+        if let (Some(dst), Value::Object(extra)) = (context.as_object_mut(), data()) {
+            dst.extend(extra)
+        }
+        let mut results = vec![];
+        for plugin in subscribers {
+            let result = plugin
+                .call(name, context.clone(), Value::Null, Some(ctx))
+                .await;
+            if !plugin.active() {
+                continue;
+            }
+            match result {
+                Ok(Value::Null) => {}
+                Ok(value) => results.push((plugin, value)),
+                Err(e) if name == "before_tool_call" => return Err(e),
+                Err(e) => {
+                    tracing::warn!(plugin=%plugin.manifest().id,hook=name,error=%e,"plugin hook failed")
+                }
+            }
+        }
+        Ok(results.into_iter()
+            .filter(|(p,_)| p.active())
+            .map(|(p,value)| {
+                if value.get("instruction").is_some() {
+                    tracing::debug!(section=%format_args!("{}.{}",p.manifest().id,name),"plugin instruction");
+                }
+                (p.manifest().id.as_str(), value)
+            }).collect())
+    }
+}
+
+fn append_instruction(output: &mut String, result: &Value) -> bool {
+    let Some(s) = result.get("instruction").and_then(Value::as_str) else {
+        return false;
+    };
+    if s.trim().is_empty() || output.len() + s.len() + usize::from(!output.is_empty()) > 16384 {
+        return false;
+    }
+    if !output.is_empty() {
+        output.push('\n');
+    }
+    output.push_str(s);
+    true
+}
+
+fn instructions(results: &[(&str, Value)]) -> String {
+    let mut output = String::new();
+    for (_, result) in results {
+        append_instruction(&mut output, result);
+    }
+    output
+}
+
+#[async_trait]
+impl TurnHooks for Hooks {
+    fn needs_read_tools(&self) -> bool {
+        self.active
+            .iter()
+            .any(|h| h.active() && h.manifest().capabilities.contains("call_tool"))
+    }
+    async fn before_turn(&self, ctx: &TurnContext) -> String {
+        instructions(
+            &self
+                .invoke("before_turn", ctx, || Value::Null)
+                .await
+                .unwrap_or_default(),
+        )
+    }
+    async fn context(&self, ctx: &TurnContext, index: usize) -> oven_agent::StepOptions {
+        let mut results = Vec::new();
+        for name in ["before_step", "build_context"] {
+            results.extend(
+                self.invoke(name, ctx, || json!({"index":index}))
+                    .await
+                    .unwrap_or_default(),
+            );
+        }
+        let mut tools: Option<Vec<String>> = None;
+        for list in results.iter().filter_map(|(_, v)| v.get("tools")) {
+            let names = serde_json::from_value::<Vec<String>>(list.clone()).unwrap_or_default();
+            if let Some(existing) = &mut tools {
+                existing.retain(|name| names.contains(name));
+            } else {
+                tools = Some(names)
+            }
+        }
+        oven_agent::StepOptions {
+            instruction: instructions(&results),
+            tools,
+        }
+    }
+    async fn before_tool(&self, ctx: &TurnContext, name: &str, args: &Value) -> Result<(), String> {
+        for (_, decision) in self
+            .invoke("before_tool_call", ctx, || json!({"name":name,"args":args}))
+            .await?
+        {
+            match decision["block"].as_bool() {
+                Some(true) => {
+                    return Err(decision["reason"]
+                        .as_str()
+                        .unwrap_or("blocked by plugin")
+                        .to_owned());
+                }
+                Some(false) => {}
+                None => return Err("invalid before_tool_call decision".into()),
+            }
+        }
+        Ok(())
+    }
+    async fn after_step(&self, ctx: &TurnContext, index: usize, step: &Step) {
+        for call in &step.calls {
+            let _ = self
+                .invoke(
+                    "after_tool_call",
+                    ctx,
+                    || json!({"index":index,"name":call.name,"outcome":call.outcome}),
+                )
+                .await;
+        }
+        let _ = self
+            .invoke(
+                "after_step",
+                ctx,
+                || json!({"index":index,"text":step.text,"final":step.is_final()}),
+            )
+            .await;
+    }
+    async fn finish(&self, ctx: &TurnContext, index: usize, step: &Step) -> FinishDecision {
+        let decisions = self
+            .invoke(
+                "before_finish",
+                ctx,
+                || json!({"index":index,"text":step.text}),
+            )
+            .await
+            .unwrap_or_default();
+        let mut instruction = String::new();
+        let mut sources = Vec::new();
+        for (id, d) in decisions {
+            let source = || DecisionSource {
+                plugin_id: id.to_owned(),
+                reason: d["reason"]
+                    .as_str()
+                    .map(|s| s[..s.floor_char_boundary(1024)].to_owned()),
+            };
+            match d["action"].as_str() {
+                Some("abort") => {
+                    self.aborted
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    return FinishDecision::Abort(source());
+                }
+                Some("continue") if append_instruction(&mut instruction, &d) => {
+                    sources.push(source())
+                }
+                _ => {}
+            }
+        }
+        if sources.is_empty() {
+            FinishDecision::Accept
+        } else {
+            FinishDecision::Continue(instruction, sources)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_tool_arguments_before_lua_runs() {
+        let schema = json!({"required":["n"],"properties":{"n":{"type":"integer"}},"additionalProperties":false});
+        for args in [
+            json!(false),
+            json!({}),
+            json!({"n":1.5}),
+            json!({"n":1,"x":true}),
+        ] {
+            assert!(validate_args(&schema, &args).is_err());
+        }
+        assert!(validate_args(&schema, &json!({"n":1})).is_ok());
+    }
+}

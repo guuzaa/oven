@@ -85,7 +85,7 @@ may join the current turn at the next tool result. The scheduler retains
 unconsumed inputs in arrival order for subsequent turns. Deferred prompts
 appear through `UserAppended` or `InputStarted`. Each ID can be claimed once.
 `Withdraw { id }` returns `Withdrawn(Input)` while that input is still waiting
-and `Refused` once claimed.
+and `Refused` once claimed. Plugin commands carry their registration generation in the runtime queue. A disable action claims its cancellation immediately. Cleanup remains scheduled and cannot be withdrawn.
 
 ### Events
 
@@ -100,6 +100,7 @@ Subagent(SubagentEvent)        something to do about a subagent
 HistoryChanged { reason }      the history was replaced wholesale
 Shell(ShellEvent)              a `!` command ran
 Compaction(CompactionEvent)    the history was summarized
+Plugin { plugin_id, turn_id, name, data }    transient structured payload from a plugin
 Notification { text }          something to tell the user
 Error { message }              something went wrong
 Exited                         the app is done
@@ -108,12 +109,18 @@ Exited                         the app is done
 `AgentEvent` is the agent's half of the same vocabulary: `Turn`, `Stream`,
 `Tool`, `TodosChanged` and `Usage`.
 
+A `TurnEvent::StepFinished` can report `ContinuationRequested` for an intermediate answer or `CandidateDiscarded` to retract provisional text. Its optional `sources` list carries the contributing plugin IDs and reasons. Clients settle from the shared history and usage when the turn ends.
+
 ### State
 
 Each published revision includes the following fields.
 
 ```rust
 pub struct AppState {
+    pub plugins: Arc<Vec<PluginInfo>>,
+    pub plugin_review: Option<Arc<PluginReview>>,
+    pub plugin_status: Arc<BTreeMap<String, String>>,
+    pub plugin_notice: Option<Arc<String>>,
     pub revision: u64,
     pub pending_request: Option<(TurnId, AgentEvent)>,
     pub queued_inputs: Arc<Vec<QueuedInputView>>,
@@ -126,6 +133,8 @@ pub struct AppState {
 provider, the checklist, the usage and the context gauge. A frontend keeps it
 current from a stream of updates, and it is cheap enough to send on every
 change.
+
+The `plugin_status` map holds active workflow labels by plugin ID. Render this map from the latest snapshot, including after a subscription gap. The plugin list contains metadata and active commands. A review contains the requested source snapshot or diff and its version-specific action. Both clients submit the action through the existing slash input.
 
 Read one snapshot on connection and after lag. Each `HistoryEntry` pairs
 a shared message with its timestamp and thinking duration. Level changes

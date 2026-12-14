@@ -1,5 +1,13 @@
 # Oven protocol
 
+Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform.
+
+The [Lua plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. Lua runs on a worker created only when an approved plugin loads. See the [measurements](plugin-work-report.md).
+
+The [oven-plugin contract](../crates/oven-plugin/src/lib.rs) separates source discovery and loading (`Runtime`), callback execution and lifecycle (`Instance`), and services scoped to one invocation (`Host`). The app selects one backend per builder with `AppBuilder::with_plugin_runtime`. The default is `oven_lua::LuaRuntime`. Embedders can implement `oven_app::plugin::Runtime` with a distinct stable ID. Its snapshot must include every executable resource. Discovery runs before consent and must only read metadata and source. The app validates registrations and dispatches requests using the same grant and turn lifecycle across backends.
+
+The Lua worker sends owned requests through a bounded channel. The waiting app future handles I/O and reads on the app runtime. The agent supplies explicitly opted-in read tools after step filters have been applied. The callback can only use that step's tools while the app is awaiting it.
+
 Oven splits four concepts:
 
 ```text
@@ -379,7 +387,7 @@ it as a tree of agents, turns and steps, and every step says when it started.
 TurnEvent     Context { session_id, model, parent } (trace only)
               Started | Completed { usage, duration_ms }
               Prompt { text }
-              StepStarted { index } | StepFinished { index, stop, provider_ms }
+              StepStarted { index } | StepFinished { index, stop, provider_ms, sources }
               StepRejected { index, error, stop_reason, blocks, usage, provider_ms }
               ProviderRetried { retry, waited_ms, status }
               Cancelled { duration_ms } | Failed { error, duration_ms }
@@ -411,6 +419,8 @@ own — they wait for the calls that share the step, and those wait for them —
 and the tool results enter the history in the order the model asked for
 them, which is the order a provider expects them back in. They are what lets a driver — or a strip on screen — report loop
 progress and a stop reason without reading the agent.
+
+A plugin may ask the Rust driver to keep a candidate as an intermediate reply. A `ContinuationRequested` step closes its own stream. The next step still counts against the normal budget. A `CandidateDiscarded` step tells clients to remove that provisional answer before the terminal failure or cancellation. `sources` lists the contributing plugin IDs and optional reasons. The default trace omits reasons. The model's usage event remains in the trace even when the committed history rolls back.
 
 `ProviderRetried` says what one wait cost: which retry it was, how long
 the call waited, and the status the attempt that failed reported. There is

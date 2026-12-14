@@ -109,6 +109,7 @@ impl Ui {
             AppEventKind::HistoryChanged { .. } => self.reload_history(),
             AppEventKind::Shell(_)
             | AppEventKind::Compaction(_)
+            | AppEventKind::Plugin { .. }
             | AppEventKind::Notification { .. }
             | AppEventKind::Error { .. } => {}
         }

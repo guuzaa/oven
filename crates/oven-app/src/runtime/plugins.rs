@@ -1,0 +1,706 @@
+//! The runtime owns the registry. Changes are published only at turn boundaries.
+mod adapters;
+mod host;
+mod storage;
+use super::Runtime;
+pub(super) use host::Active;
+use oven_plugin::Runtime as PluginRuntime;
+use oven_proto::{Input, PluginInfo, TurnId};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub(super) fn disable_id(input: &Input) -> Option<&str> {
+    let Input::Slash { name, args } = input else {
+        return None;
+    };
+    let mut words = args.split_whitespace();
+    if name == "plugins" && words.next() == Some("disable") {
+        return words.next();
+    }
+    None
+}
+
+#[derive(Default)]
+struct Candidate {
+    info: PluginInfo,
+    source: String,
+    handle: Option<Arc<Active>>,
+}
+
+pub(super) struct Plugins {
+    backend: Arc<dyn PluginRuntime>,
+    home: Option<PathBuf>,
+    root: PathBuf,
+    entries: BTreeMap<String, Candidate>,
+    generation: u64,
+    saved: Option<(PathBuf, BTreeMap<String, String>)>,
+    pending: BTreeMap<String, Candidate>,
+    diagnostics: Option<String>,
+}
+
+impl Plugins {
+    pub(super) fn new(root: &Path, config: Option<&Path>, backend: Arc<dyn PluginRuntime>) -> Self {
+        let home = config
+            .and_then(Path::parent)
+            .filter(|_| std::env::var_os("OVEN_NO_PLUGINS").is_none())
+            .map(Path::to_owned);
+        Self {
+            home,
+            root: root.to_owned(),
+            backend,
+            entries: Default::default(),
+            generation: 0,
+            saved: None,
+            pending: Default::default(),
+            diagnostics: None,
+        }
+    }
+
+    fn discover(
+        backend: &dyn PluginRuntime,
+        home: &Path,
+        root: &Path,
+    ) -> (BTreeMap<String, Candidate>, Vec<String>) {
+        let mut entries = BTreeMap::<String, Candidate>::new();
+        let mut errors = Vec::new();
+        for dir in [home.join("plugins"), root.join(".oven/plugins")] {
+            let files = match dir.read_dir() {
+                Ok(files) => files,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    errors.push(e.to_string());
+                    continue;
+                }
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.is_symlink() || !backend.supports(&path) {
+                    continue;
+                }
+                match Candidate::read(backend, &path) {
+                    Ok(candidate) => {
+                        let id = candidate.info.id.clone();
+                        if let Some(first) = entries.get_mut(&id) {
+                            if first.info.origin != candidate.info.origin {
+                                first.info.error = Some(format!("duplicate plugin ID: {id}"));
+                            }
+                        } else {
+                            entries.insert(id, candidate);
+                        }
+                    }
+                    Err(e) => errors.push(format!("{}: {e}", path.display())),
+                }
+            }
+        }
+        (entries, errors)
+    }
+}
+
+impl Candidate {
+    fn read(backend: &dyn PluginRuntime, path: &Path) -> Result<Self, String> {
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let (manifest, source) = backend.snapshot(&path)?;
+        let origin = path.to_str().ok_or("invalid plugin path")?.to_owned();
+        if !oven_plugin::valid_name(backend.id()) || !oven_plugin::valid_name(&manifest.id) {
+            return Err("invalid runtime or plugin name".into());
+        }
+        // Keep the pre-existing Lua digest. Other runtimes have separate grants
+        // even for a byte-identical snapshot at the same origin.
+        let mut hasher = Sha256::new();
+        if backend.id() != "lua" {
+            hasher.update([0]);
+            hasher.update(backend.id());
+            hasher.update([0]);
+        }
+        let digest = format!(
+            "{:x}",
+            hasher
+                .chain_update(origin.as_bytes())
+                .chain_update([0])
+                .chain_update(source.as_bytes())
+                .finalize()
+        );
+        Ok(Self {
+            info: PluginInfo {
+                origin,
+                digest,
+                id: manifest.id,
+                capabilities: manifest.capabilities.into_iter().collect(),
+                ..PluginInfo::default()
+            },
+            source,
+            handle: None,
+        })
+    }
+    fn grant(&self, home: &Path) -> PathBuf {
+        home.join("plugin-grants").join(&self.info.digest)
+    }
+    fn summary(&self) -> String {
+        let status = self
+            .info
+            .error
+            .as_deref()
+            .unwrap_or(if self.handle.is_some() {
+                "enabled"
+            } else {
+                "disabled"
+            });
+        format!(
+            "{} [{}] {}\n{}\nTools: {}  Hooks: {}",
+            self.info.id,
+            status,
+            self.info.capabilities.join(", "),
+            self.info.origin,
+            self.info.tools.join(", "),
+            self.info.hooks.join(", ")
+        )
+    }
+}
+
+impl Runtime {
+    fn publish_plugins(&mut self) {
+        self.agent.set_extension_tools(self.plugins.tools());
+        *self
+            .shared
+            .plugin_switches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = self
+            .plugins
+            .entries
+            .values()
+            .filter_map(|p| p.handle.as_ref().map(Arc::downgrade))
+            .collect();
+        let plugins = Arc::new(
+            self.plugins
+                .entries
+                .values()
+                .map(|c| c.info.clone())
+                .collect(),
+        );
+        self.shared.state.send_modify(|s| s.plugins = plugins);
+    }
+
+    pub(super) async fn load_plugins(&mut self) {
+        self.plugins.saved = None;
+        let Some(home) = self.plugins.home.clone() else {
+            return;
+        };
+        let root = self.plugins.root.clone();
+        if self.plugins.entries.is_empty()
+            && self.plugins.diagnostics.is_none()
+            && !home.join("plugins").exists()
+            && !root.join(".oven/plugins").exists()
+        {
+            return;
+        }
+        let config = home.clone();
+        let backend = self.plugins.backend.clone();
+        let result = self
+            .control
+            .drive(tokio::task::spawn_blocking(move || {
+                Plugins::discover(backend.as_ref(), &config, &root)
+            }))
+            .await;
+        let (entries, errors) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                self.emit_error(e.to_string());
+                return;
+            }
+        };
+        self.plugins.diagnostics = (!errors.is_empty()).then(|| errors.join("\n"));
+        self.shared.state.send_modify(|s| {
+            s.plugin_review = None;
+            s.plugin_notice = None;
+        });
+        self.plugins.pending.clear();
+        self.plugins.entries = entries;
+        let ids: Vec<_> = self
+            .plugins
+            .entries
+            .iter()
+            .filter(|(_, p)| p.info.error.is_none() && p.grant(&home).is_file())
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            if let Err(error) = self.activate(&id, false).await {
+                self.plugins.entries.get_mut(&id).unwrap().info.error = Some(error.clone());
+                self.emit_error(error);
+            }
+        }
+        self.publish_plugins();
+        if self.plugins.diagnostics.is_some()
+            || self
+                .plugins
+                .entries
+                .values()
+                .any(|p| p.info.error.is_some())
+        {
+            self.shared.state.send_modify(|s| {
+                s.plugin_notice = Some(Arc::new(
+                    "Some plugins could not load. See /plugins for details.".into(),
+                ))
+            });
+        }
+    }
+
+    async fn activate(&mut self, id: &str, save: bool) -> Result<(), String> {
+        let p = self.plugins.entries.get(id).ok_or("unknown plugin")?;
+        if p.info
+            .error
+            .as_ref()
+            .is_some_and(|e| e.starts_with("duplicate plugin ID"))
+        {
+            return Err("duplicate plugin ID".into());
+        }
+        if p.handle.is_some() {
+            return Ok(());
+        }
+        let state = self.shared.state.clone();
+        let handle = self
+            .control
+            .drive(self.plugins.backend.load(
+                p.source.clone(),
+                Box::new(move |text| state.send_modify(|s| s.plugin_notice = Some(Arc::new(text)))),
+            ))
+            .await?;
+        if handle.manifest().id != p.info.id
+            || !handle
+                .manifest()
+                .capabilities
+                .iter()
+                .eq(&p.info.capabilities)
+        {
+            return Err("plugin manifest changed during activation".into());
+        }
+        let handle = Active::new(
+            handle,
+            &self.shared,
+            self.plugins.home.as_deref().ok_or("plugins disabled")?,
+            &self.plugins.root,
+            &p.info.origin,
+            self.plugins.backend.id(),
+        );
+        let mut names = self
+            .shared
+            .slash
+            .commands()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<std::collections::HashSet<_>>();
+        names.extend(["plugins", "preview", "attach", "detach", "paste-image"].map(String::from));
+        names.extend(
+            self.plugins
+                .entries
+                .values()
+                .flat_map(|p| p.info.commands.iter().map(|(n, _)| n.clone())),
+        );
+        let mut commands = vec![];
+        let mut tools = vec![];
+        let mut seen = std::collections::HashSet::new();
+        for r in handle.registrations() {
+            let cap = match r.kind.as_str() {
+                "command" | "prompt" | "tool" => r.kind.as_str(),
+                "hook" if oven_plugin::HOOKS.contains(&r.name.as_str()) => r.name.as_str(),
+                _ => return Err(format!("unknown registration {}", r.kind)),
+            };
+            if !handle.manifest().capabilities.contains(cap)
+                || !oven_plugin::valid_name(&r.name)
+                || !seen.insert((&r.kind, &r.name))
+            {
+                return Err(format!("invalid registration {} {}", r.kind, r.name));
+            }
+            match r.kind.as_str() {
+                "command" | "prompt" => {
+                    if !names.insert(r.name.clone()) {
+                        return Err(format!("command already registered: /{}", r.name));
+                    }
+                    commands.push((r.name.clone(), r.description.clone()));
+                }
+                "tool" => {
+                    if r.parameters["type"] != "object" {
+                        return Err(format!("{} requires an object schema", r.name));
+                    }
+                    if self.agent.builtin_names().any(|n| n == r.name)
+                        || self
+                            .plugins
+                            .entries
+                            .values()
+                            .any(|entry| entry.info.tools.contains(&r.name))
+                    {
+                        return Err(format!("duplicate tool {}", r.name));
+                    }
+                    tools.push(r.name.clone())
+                }
+                _ => {}
+            }
+        }
+        if handle
+            .registrations()
+            .iter()
+            .any(|r| r.name == "session_start" && r.kind == "hook")
+        {
+            self.control
+                .drive(handle.call("session_start", json!({}), Value::Null, None))
+                .await?;
+        }
+        if save {
+            let grant = p.grant(self.plugins.home.as_ref().ok_or("plugins disabled")?);
+            tokio::fs::create_dir_all(grant.parent().unwrap())
+                .await
+                .map_err(|e| e.to_string())?;
+            tokio::fs::write(grant, b"approved\n")
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        self.plugins.generation += 1;
+        let p = self.plugins.entries.get_mut(id).unwrap();
+        p.info.generation = Some(self.plugins.generation);
+        p.info.commands = commands;
+        p.info.tools = tools;
+        p.info.hooks = handle
+            .registrations()
+            .iter()
+            .filter(|r| r.kind == "hook")
+            .map(|r| r.name.clone())
+            .collect();
+        p.info.error = None;
+        p.handle = Some(handle);
+        Ok(())
+    }
+
+    pub(super) async fn manage_plugins(&mut self, args: &str) {
+        if args.trim() == "reload" {
+            self.reload_plugins().await;
+            return;
+        }
+        if args.trim() == "close" {
+            self.shared.state.send_modify(|s| s.plugin_review = None);
+            self.shared.notify("Closed plugins".into());
+            return;
+        }
+        match self.plugin_action(args).await {
+            Ok(message) => {
+                let mut words = args.split_whitespace();
+                let action = words.next().unwrap_or("list");
+                let button = if action == "inspect" {
+                    words
+                        .next()
+                        .and_then(|id| {
+                            self.plugins
+                                .pending
+                                .get(id)
+                                .or_else(|| self.plugins.entries.get(id))
+                        })
+                        .map(|p| {
+                            if p.handle.is_some() {
+                                format!("disable {}", p.info.id)
+                            } else {
+                                format!("enable {} {}", p.info.id, &p.info.digest[..12])
+                            }
+                        })
+                } else {
+                    None
+                };
+                let show = matches!(action, "list" | "inspect");
+                self.shared.state.send_modify(|s| {
+                    s.plugin_review = show.then(|| {
+                        Arc::new(oven_proto::PluginReview {
+                            text: message.clone(),
+                            action: button,
+                        })
+                    })
+                });
+                self.shared.notify(message)
+            }
+            Err(e) => self.emit_error(e),
+        }
+    }
+
+    async fn reload_plugins(&mut self) {
+        let Some(home) = self.plugins.home.clone() else {
+            self.emit_error("plugins disabled");
+            return;
+        };
+        let root = self.plugins.root.clone();
+        let backend = self.plugins.backend.clone();
+        let result = self
+            .control
+            .drive(tokio::task::spawn_blocking(move || {
+                Plugins::discover(backend.as_ref(), &home, &root)
+            }))
+            .await;
+        let (mut next, errors) = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.emit_error(e.to_string());
+                return;
+            }
+        };
+        self.plugins.diagnostics = (!errors.is_empty()).then(|| errors.join("\n"));
+        if let Some(errors) = &self.plugins.diagnostics {
+            self.emit_error(errors.clone());
+            return;
+        }
+        self.plugins.pending.clear();
+        for (id, old) in &mut self.plugins.entries {
+            if let Some(candidate) = next.get_mut(id)
+                && old.handle.is_some()
+            {
+                std::mem::swap(old, candidate);
+                if old.info.digest != candidate.info.digest || old.info.error.is_some() {
+                    self.plugins.pending.insert(id.clone(), std::mem::take(old));
+                }
+            }
+        }
+        self.plugins.entries = next;
+        self.publish_plugins();
+        self.shared.state.send_modify(|s| s.plugin_review = None);
+        let pending = self
+            .plugins
+            .pending
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.shared.notify(if pending.is_empty() {
+            "Plugins refreshed".into()
+        } else {
+            format!("Review updates with /plugins inspect <id>: {pending}")
+        });
+    }
+
+    async fn plugin_action(&mut self, args: &str) -> Result<String, String> {
+        let home = self.plugins.home.clone().ok_or("plugins disabled")?;
+        let mut words = args.split_whitespace();
+        let action = words.next().unwrap_or("list");
+        if action == "list" {
+            let list = self
+                .plugins
+                .entries
+                .values()
+                .map(Candidate::summary)
+                .chain(self.plugins.diagnostics.iter().cloned())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Ok(format!(
+                "{list}\n/plugins inspect <id> · /plugins disable <id>"
+            ));
+        }
+        let id = words.next().ok_or("expected plugin ID")?;
+        if action == "enable"
+            && let Some(candidate) = self.plugins.pending.remove(id)
+        {
+            if words.next() != Some(&candidate.info.digest[..12]) {
+                self.plugins.pending.insert(id.into(), candidate);
+                return Err(format!("Review the source first: /plugins inspect {id}"));
+            }
+            let old = self
+                .plugins
+                .entries
+                .insert(id.into(), candidate)
+                .ok_or("missing active version")?;
+            if let Err(e) = self.activate(id, true).await {
+                let mut failed = self.plugins.entries.insert(id.into(), old).unwrap();
+                failed.info.error = Some(e.clone());
+                self.plugins.pending.insert(id.into(), failed);
+                return Err(e);
+            }
+            if let Some(h) = &old.handle {
+                h.disable();
+            }
+            self.publish_plugins();
+            return Ok(self.plugins.entries[id].summary());
+        }
+        let p = self.plugins.entries.get_mut(id).ok_or("unknown plugin")?;
+        match action {
+            "inspect" => {
+                if let Some(update) = self.plugins.pending.get(id) {
+                    let diff =
+                        similar::TextDiff::from_lines(p.source.as_str(), update.source.as_str())
+                            .unified_diff()
+                            .to_string();
+                    return Ok(format!(
+                        "{}\nChanges\n{diff}\n{}\n/plugins enable {id} {}",
+                        update.summary(),
+                        update.source,
+                        &update.info.digest[..12]
+                    ));
+                }
+                let action = if p.handle.is_some() {
+                    format!("disable {id}")
+                } else {
+                    format!("enable {id} {}", &p.info.digest[..12])
+                };
+                return Ok(format!("{}\n{}\n/plugins {action}", p.summary(), p.source));
+            }
+            "enable" => {
+                if words.next() != Some(&p.info.digest[..12]) {
+                    return Err(format!("Review the source first: /plugins inspect {id}"));
+                }
+                if let Err(error) = self.activate(id, true).await {
+                    self.plugins.entries.get_mut(id).unwrap().info.error = Some(error.clone());
+                    self.publish_plugins();
+                    return Err(error);
+                }
+            }
+            "disable" => {
+                let grant = p.grant(&home);
+                if let Some(h) = p.handle.take() {
+                    h.disable()
+                }
+                p.info.commands.clear();
+                p.info.tools.clear();
+                p.info.hooks.clear();
+                p.info.generation = None;
+                self.publish_plugins();
+                if let Err(e) = tokio::fs::remove_file(grant).await
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(e.to_string());
+                }
+            }
+            _ => return Err("Expected list, inspect, enable or disable".into()),
+        }
+        self.publish_plugins();
+        Ok(self.plugins.entries[id].summary())
+    }
+
+    pub(super) async fn run_plugin_command(
+        &mut self,
+        name: &str,
+        args: &str,
+        generation: Option<u64>,
+    ) {
+        let Some(plugin) = self
+            .plugins
+            .entries
+            .values()
+            .find(|p| p.info.generation == generation)
+            .and_then(|p| p.handle.clone())
+        else {
+            self.emit_error(format!("Expired plugin command /{name}"));
+            return;
+        };
+        let Some(reg) = plugin
+            .registrations()
+            .iter()
+            .find(|r| r.name == name && matches!(r.kind.as_str(), "command" | "prompt"))
+        else {
+            self.emit_error("Unknown plugin command");
+            return;
+        };
+        // Bind command state to this turn even if validation fails before it starts.
+        let turn_id = TurnId::next();
+        let key = format!("{}:{name}", reg.kind);
+        let result = self
+            .control
+            .drive(plugin.call(&key, json!({"turn":{"id":turn_id.0}}), json!(args), None))
+            .await;
+        let output = match result {
+            Ok(v) => v,
+            Err(e) => {
+                self.emit_error(e);
+                return;
+            }
+        };
+        let input = output.as_str().or_else(|| output["user_input"].as_str());
+        let Some(input) = input.filter(|s| !s.trim().is_empty() && s.len() <= 65536) else {
+            self.emit_error("Expected a nonempty plugin prompt up to 64 KiB");
+            return;
+        };
+        let instructions = if let Some(value) = output.get("instructions") {
+            let Ok(lines) = serde_json::from_value::<Vec<String>>(value.clone()) else {
+                self.emit_error("Expected instructions array");
+                return;
+            };
+            let text = lines.join("\n");
+            if !plugin.manifest().capabilities.contains("prompt") || text.len() > 16384 {
+                self.emit_error("Invalid prompt capability or size");
+                return;
+            }
+            text
+        } else {
+            String::new()
+        };
+        self.start_with_instructions(turn_id, Some((input.to_owned(), vec![])), instructions)
+            .await;
+    }
+}
+
+// An advisory snapshot only. Never restore grants or run code from session data.
+impl Runtime {
+    fn plugin_versions(&self) -> BTreeMap<String, String> {
+        self.plugins
+            .entries
+            .iter()
+            .filter(|(_, p)| p.handle.as_ref().is_some_and(|h| h.active()))
+            .map(|(id, p)| (id.clone(), p.info.digest.clone()))
+            .collect()
+    }
+
+    pub(super) async fn check_session_plugins(&mut self) {
+        let Some(store) = &self.session else { return };
+        if store.session_id().is_none() || self.plugins.home.is_none() {
+            return;
+        }
+        let path = store.current().path().with_extension("plugins.json");
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            return;
+        };
+        let Ok(saved) = serde_json::from_slice::<BTreeMap<String, String>>(&bytes) else {
+            return;
+        };
+        let active = self.plugin_versions();
+        let missing = saved
+            .iter()
+            .filter(|(id, digest)| active.get(*id) != Some(*digest))
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !missing.is_empty() {
+            self.shared.state.send_modify(|s| {
+                s.plugin_notice = Some(Arc::new(format!(
+                    "Session plugins missing or changed: {missing}. Check /plugins."
+                )))
+            });
+        }
+        self.plugins.saved = Some((path, saved));
+    }
+
+    pub(super) async fn save_session_plugins(&mut self) {
+        if self.plugins.home.is_none()
+            || (self.plugins.entries.is_empty() && self.plugins.saved.is_none())
+        {
+            return;
+        }
+        let Some(store) = &self.session else {
+            return;
+        };
+        let active = self.plugin_versions();
+        if active.is_empty() && self.plugins.saved.is_none() {
+            return;
+        }
+        let path = store.current().path().with_extension("plugins.json");
+        if self
+            .plugins
+            .saved
+            .as_ref()
+            .is_some_and(|(p, v)| p == &path && v == &active)
+        {
+            return;
+        }
+        if let Err(error) =
+            tokio::fs::write(&path, serde_json::to_vec(&active).expect("string map")).await
+        {
+            tracing::warn!(%error, "could not save session plugin list");
+        } else {
+            self.plugins.saved = Some((path, active));
+        }
+    }
+}

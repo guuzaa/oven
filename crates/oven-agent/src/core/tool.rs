@@ -43,6 +43,10 @@ pub trait Tool: Send + Sync {
     fn request_view(&self, input: &Value) -> ToolView {
         self.view(input)
     }
+    /// Explicit opt-in for bounded, read-only calls from an extension.
+    fn allow_plugin_read(&self) -> bool {
+        false
+    }
     fn caps(&self) -> ToolCaps {
         ToolCaps::default()
     }

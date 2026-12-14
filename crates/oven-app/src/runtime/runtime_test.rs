@@ -64,6 +64,7 @@ fn agents_from(agent: Agent) -> AppAgents {
         inbox: Arc::clone(&inbox),
     });
     AppAgents {
+        plugin_runtime: Arc::new(oven_lua::LuaRuntime),
         main: agent,
         subagents,
         events,
@@ -458,7 +459,8 @@ async fn handle_exposes_slash_commands() {
     assert_eq!(
         names,
         [
-            "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace"
+            "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace",
+            "plugins"
         ]
     );
     assert!(commands.iter().all(|(_, d)| !d.is_empty()));
@@ -6648,4 +6650,1079 @@ OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
     );
     assert!(store.entries().is_empty());
     handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_review_requires_authorization_and_scopes_instructions_to_one_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("review.lua");
+    let source = r#"-- @plugin review
+-- @api 1
+-- @capabilities command, prompt
+oven.register_command({name="review", description="Review", run=function(ctx,args)
+  return {user_input=args, instructions={"REVIEW_ONCE"}}
+end})
+"#;
+    std::fs::write(&script, source).unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let open = || {
+        let mut provider =
+            WindowedProvider::new(100000, vec![text_response("ok"), text_response("done")]);
+        provider.image_requests = Some(captured.clone());
+        spawn_runtime(
+            AppId::next(),
+            agent_from(Box::new(provider)),
+            None,
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+    };
+    let handle = open();
+    wait_state(&handle, |s| s.plugins.len() == 1).await;
+    assert!(handle.state().plugins[0].generation.is_none());
+    let digest = handle.state().plugins[0].digest.clone();
+    assert!(handle.prompt("/plugins enable review wrong").await.is_err());
+    handle
+        .prompt(&format!("/plugins enable review {}", &digest[..12]))
+        .await
+        .unwrap();
+    assert!(handle.state().plugins[0].generation.is_some());
+    assert_eq!(handle.prompt("/review specific").await.unwrap(), "ok");
+    assert_eq!(handle.prompt("next").await.unwrap(), "done");
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(
+            reqs[0]
+                .system
+                .as_deref()
+                .unwrap()
+                .matches("REVIEW_ONCE")
+                .count(),
+            1
+        );
+        assert_eq!(reqs[0].messages.last().unwrap().text(), "specific");
+        assert!(!format!("{:?}", reqs[1]).contains("REVIEW_ONCE"));
+    }
+    handle.shutdown().await;
+    let handle = open();
+    wait_state(&handle, |s| {
+        s.plugins.first().is_some_and(|p| p.generation.is_some())
+    })
+    .await;
+    handle.shutdown().await;
+    std::fs::write(script, format!("{source}\n-- changed")).unwrap();
+    let handle = open();
+    wait_state(&handle, |s| !s.plugins.is_empty()).await;
+    assert!(handle.state().plugins[0].generation.is_none());
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_tool_and_continuation_share_turn_and_do_not_leak_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("count.lua"),
+        r#"-- @plugin count
+-- @api 1
+-- @capabilities tool, before_finish, build_context, before_tool_call
+oven.register_tool({ name="count", description="Count UTF-8 characters",
+    parameters={type="object", properties={text={type="string"}}},
+    execute=function(args,ctx) return "characters=" .. utf8.len(args.text) end })
+oven.on("before_tool_call",function(ctx)
+    if ctx.args.text=="deny" then return {block=true,reason="denied_by_plugin"} end
+end)
+oven.on("build_context",function(ctx) return {instruction="temporary_"..ctx.index} end)
+oven.on("before_finish",function(ctx)
+    if ctx.turn.state.checked then return end
+    ctx.turn.state.checked=true
+    return {action="continue",instruction="review_candidate"}
+end)"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("second.lua"),
+        r#"-- @plugin second
+-- @api 1
+-- @capabilities before_finish, after_step
+oven.on("after_step",function() error("non-fatal observation failure") end)
+oven.on("before_finish",function(ctx)
+    if ctx.text=="candidate" then return {action="continue",instruction="second_check",reason="verify"} end
+end)"#,
+    )
+    .unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            parallel_tool_response(&[
+                ("a", "count", serde_json::json!({"text":"中文"})),
+                ("b", "count", serde_json::json!({"text":"deny"})),
+            ]),
+            text_response("candidate"),
+            text_response("accepted"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(provider)),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    );
+    wait_state(&app, |s| s.plugins.len() == 2).await;
+    for plugin in app.state().plugins.iter().rev() {
+        app.prompt(&format!(
+            "/plugins enable {} {}",
+            plugin.id,
+            &plugin.digest[..12]
+        ))
+        .await
+        .unwrap();
+    }
+    let mut events = app.subscribe();
+    assert_eq!(app.prompt("count").await.unwrap(), "accepted");
+    let mut stops = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &event.kind
+            && let AgentEvent::Turn(TurnEvent::StepFinished { stop, sources, .. }) = &env.event
+        {
+            if *stop == StepStop::ContinuationRequested {
+                assert_eq!(
+                    sources
+                        .iter()
+                        .map(|s| s.plugin_id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["count", "second"]
+                );
+                assert_eq!(sources[1].reason.as_deref(), Some("verify"));
+            } else {
+                assert!(sources.is_empty());
+            }
+            stops.push(*stop)
+        }
+    }
+    use oven_proto::StepStop;
+    assert_eq!(
+        stops,
+        [
+            StepStop::ToolUse,
+            StepStop::ContinuationRequested,
+            StepStop::FinalAnswer
+        ]
+    );
+    {
+        let requests = captured.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].tools.iter().any(|t| t.name == "count"));
+        let second = format!("{:?}", requests[1].messages);
+        assert!(second.contains("characters=2"), "{second}");
+        assert!(second.contains("denied_by_plugin"));
+        assert!(!second.contains("temporary_1"));
+        let third = format!("{:?}", requests[2].messages);
+        assert!(third.find("review_candidate").unwrap() < third.find("second_check").unwrap());
+        assert!(third.contains("temporary_3"));
+        assert!(!third.contains("temporary_2"));
+    }
+    let history = format!("{:?}", app.state().history);
+    assert!(!history.contains("temporary_") && !history.contains("review_candidate"));
+    app.prompt("/plugins disable count").await.unwrap();
+    assert!(app.state().plugins[0].generation.is_none());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_reload_keeps_last_approved_instance_on_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("help.md");
+    std::fs::write(&script, "Check $ARGUMENTS").unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![text_response("ok")]))),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    app.prompt(&format!("/plugins enable help {}", &digest[..12]))
+        .await
+        .unwrap();
+    let generation = app.state().plugins[0].generation;
+    std::fs::remove_file(script).unwrap();
+    let path = dir.join("help.lua");
+    std::fs::write(
+        &path,
+        "-- @plugin help\n-- @api 1\n-- @capabilities command\nerror('broken')",
+    )
+    .unwrap();
+    app.prompt("/plugins reload").await.unwrap();
+    app.prompt("/plugins inspect help").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    assert!(review.text.contains("broken"));
+    assert!(
+        app.prompt(&format!("/plugins {}", review.action.as_ref().unwrap()))
+            .await
+            .is_err()
+    );
+    assert_eq!(app.state().plugins[0].generation, generation);
+    assert_eq!(app.prompt("/help hello").await.unwrap(), "ok");
+    std::fs::write(path,"-- @plugin help\n-- @api 1\n-- @capabilities prompt\noven.register_prompt({name='verify',template='Verify'})").unwrap();
+    app.prompt("/plugins reload").await.unwrap();
+    app.prompt("/plugins inspect help").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    app.prompt(&format!("/plugins {}", review.action.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_ne!(app.state().plugins[0].generation, generation);
+    assert!(matches!(app.classify("/verify"), Input::Slash { .. }));
+    assert!(matches!(app.classify("/help"), Input::Chat(_)));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_plan_execute_example_restricts_planning_and_restores_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("plan.lua"),
+        include_str!("../../../../examples/plugins/plan-execute.lua"),
+    )
+    .unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/review");
+    for file in [
+        "plugin.toml",
+        "init.lua",
+        "lua/count.lua",
+        "skills/review/SKILL.md",
+        "prompts/explain.md",
+    ] {
+        let dest = dir.join("review").join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(example.join(file), dest).unwrap();
+    }
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("a", "count_characters", serde_json::json!({"text":"test"})),
+            text_response("plan"),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(provider)),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let plugins = app.state().plugins;
+    assert_eq!(plugins.len(), 2);
+    for p in plugins.iter() {
+        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    assert_eq!(app.prompt("/review check").await.unwrap(), "done");
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[0].tools.is_empty());
+        assert!(format!("{:?}", reqs[1].messages).contains("unknown tool"));
+        assert!(reqs[2].tools.iter().any(|t| t.name == "count_characters"));
+        assert!(
+            reqs.iter()
+                .all(|r| r.system.as_deref().unwrap().contains("severity order"))
+        );
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_abort_discards_candidate_and_preserves_committed_prefix_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("plugins");
+    std::fs::create_dir(&path).unwrap();
+    for (id, action) in [("first", "continue"), ("second", "abort")] {
+        std::fs::write(path.join(format!("{id}.lua")),format!(r#"-- @plugin {id}
+-- @api 1
+-- @capabilities before_finish
+oven.on("before_finish", function() return {{action="{action}", reason="stop here", instruction="retry"}} end)"#)).unwrap();
+    }
+    let session = Session::open(&tmp.path().join("sessions"), "abort")
+        .await
+        .unwrap();
+    let open = |agents| {
+        spawn_runtime(
+            AppId::next(),
+            agents,
+            Some(session.clone()),
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+    };
+    let app = open(agent_from(Box::new(WindowedProvider::new(
+        100000,
+        vec![response_with_usage("rejected_candidate", 123, 45)],
+    ))));
+    wait_state(&app, |s| s.plugins.len() == 2).await;
+    for p in app.state().plugins.iter() {
+        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    let mut events = app.subscribe();
+    assert!(
+        app.prompt("keep_prompt")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("stop here")
+    );
+    app.shutdown().await;
+    let mut stats = crate::trace::TraceStats::default();
+    while let Ok(e) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &e.kind {
+            stats.count(&env.event);
+        }
+    }
+    assert_eq!(
+        (stats.input, stats.output, stats.failed_turns),
+        (123, 45, 1)
+    );
+    assert_eq!(app.last_turn_usage(), Usage::default());
+    let saved = session.load_records().await.unwrap();
+    let text = format!("{saved:?}");
+    assert!(
+        text.contains("keep_prompt") && !text.contains("rejected_candidate"),
+        "{text}"
+    );
+    std::fs::remove_file(path.join("first.lua")).unwrap();
+    let mut agents = agent_from(Box::new(WindowedProvider::new(100000, vec![])));
+    agents.main.restore_history(saved);
+    let reopened = open(agents).ready().await.unwrap();
+    assert_eq!(reopened.last_turn_usage(), Usage::default());
+    assert!(
+        reopened
+            .state()
+            .plugin_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("first"))
+    );
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_queued_commands_run_once_unless_disabled_while_waiting() {
+    for disable in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("plugins");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("queued.lua"),
+            r#"-- @plugin queued
+-- @api 1
+-- @capabilities command, notify
+local calls = 0
+oven.register_command({name="queued",run=function()
+    calls = calls + 1
+    oven.notify(tostring(calls))
+    return "from_plugin"
+end})"#,
+        )
+        .unwrap();
+        let (release, provider) = block_once("blocked", "done");
+        let app = spawn_runtime(
+            AppId::next(),
+            agent_from(Box::new(provider)),
+            None,
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+        .ready()
+        .await
+        .unwrap();
+        let digest = app.state().plugins[0].digest.clone();
+        app.prompt(&format!("/plugins enable queued {}", &digest[..12]))
+            .await
+            .unwrap();
+        app.submit(app.classify("busy")).await.unwrap();
+        wait_state(&app, |s| !s.levels.phase.is_idle()).await;
+        let input = app.classify("/queued");
+        let CommandResult::Submitted(queued) = app
+            .apply(Command::Submit {
+                input: input.clone(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            app.apply(Command::Withdraw { id: queued.id })
+                .await
+                .unwrap(),
+            CommandResult::Withdrawn(input.clone())
+        );
+        app.submit(input).await.unwrap();
+        if disable {
+            let CommandResult::Submitted(action) = app
+                .apply(Command::Submit {
+                    input: app.classify("/plugins disable queued"),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                app.apply(Command::Withdraw { id: action.id })
+                    .await
+                    .unwrap(),
+                CommandResult::Refused
+            );
+        }
+        assert!(app.state().plugin_notice.is_none());
+        drop(release);
+        wait_state(&app, |s| {
+            s.levels.phase.is_idle()
+                && if disable {
+                    s.plugins[0].generation.is_none()
+                } else {
+                    format!("{:?}", s.history).contains("from_plugin")
+                }
+        })
+        .await;
+        let state = app.state();
+        assert_eq!(
+            state.plugin_notice.as_deref().map(String::as_str),
+            (!disable).then_some("1")
+        );
+        assert!(!format!("{:?}", state.history).contains("/queued"));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn lua_diagnostics_and_registration_failure_are_visible_after_startup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("bad.lua"), "-- @api 42\nerror('unreachable')").unwrap();
+    std::fs::write(
+        dir.join("duplicate.lua"),
+        r#"-- @plugin duplicate
+-- @api 1
+-- @capabilities command, prompt
+oven.register_command({name="partial", run=function() return "partial" end})
+oven.register_prompt({name="clear", template="cannot replace a builtin"})"#,
+    )
+    .unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    assert!(app.state().plugin_notice.is_some());
+    assert!(app.prompt("/plugins").await.unwrap().contains("bad.lua"));
+    let digest = app.state().plugins[0].digest.clone();
+    assert!(
+        app.prompt(&format!("/plugins enable duplicate {}", &digest[..12]))
+            .await
+            .is_err()
+    );
+    assert!(
+        app.state().plugins[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("/clear")
+    );
+    assert!(
+        !app.slash_commands()
+            .iter()
+            .any(|(name, _)| name == "partial")
+    );
+    assert!(!tmp.path().join("plugin-grants").join(digest).exists());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_state_survives_compaction_and_resets_on_clear_and_new_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("state.lua"),
+        r#"-- @plugin state
+-- @api 1
+-- @capabilities command, notify
+oven.register_command({name="counter",run=function(ctx)
+    local state=ctx.session.state
+    state.n=(state.n or 0)+1
+    oven.notify(tostring(state.n))
+    return "counted"
+end})"#,
+    )
+    .unwrap();
+    let open = |id| {
+        spawn_runtime(
+            AppId::next(),
+            agent_from(Box::new(MockProvider::new(vec![
+                text_response("one"),
+                text_response("summary"),
+                text_response("two"),
+                text_response("fresh"),
+            ]))),
+            Some(id),
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+    };
+    let sessions = tmp.path().join("sessions");
+    let app = open(Session::open(&sessions, "first").await.unwrap())
+        .ready()
+        .await
+        .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    app.prompt(&format!("/plugins enable state {}", &digest[..12]))
+        .await
+        .unwrap();
+    let generation = app.state().plugins[0].generation;
+    app.prompt("/counter").await.unwrap();
+    assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "1");
+    app.prompt("/compact").await.unwrap();
+    assert_ne!(app.session_id().as_deref(), Some("first"));
+    assert_eq!(app.state().plugins[0].generation, generation);
+    app.prompt("/counter").await.unwrap();
+    assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "2");
+    let other = open(Session::open(&sessions, "other").await.unwrap())
+        .ready()
+        .await
+        .unwrap();
+    other.prompt("/counter").await.unwrap();
+    assert_eq!(other.state().plugin_notice.as_deref().unwrap(), "1");
+    other.shutdown().await;
+    app.prompt("/clear").await.unwrap();
+    assert_ne!(app.state().plugins[0].generation, generation);
+    app.prompt("/counter").await.unwrap();
+    assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "1");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_headless_budget_keeps_intermediate_reply_without_starting_next_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("review.lua"),
+        r#"-- @plugin review
+-- @api 1
+-- @capabilities before_finish
+oven.on("before_finish",function() return {action="continue",instruction="again"} end)"#,
+    )
+    .unwrap();
+    let session = Session::open(&tmp.path().join("sessions"), "budget")
+        .await
+        .unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![text_response(
+            "committed_review",
+        )]))),
+        Some(session.clone()),
+        tmp.path().into(),
+        AppConfig {
+            max_iters: 1,
+            ..Default::default()
+        },
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    app.prompt(&format!("/plugins enable review {}", &digest[..12]))
+        .await
+        .unwrap();
+    let error = app.prompt("start").await.unwrap_err();
+    assert!(error.to_string().contains(oven_proto::MAX_ITERS_EXCEEDED));
+    app.shutdown().await;
+    let saved = std::fs::read_to_string(session.path()).unwrap();
+    assert_eq!(saved.matches("committed_review").count(), 1);
+    assert!(!saved.contains("again"));
+}
+
+#[tokio::test]
+async fn lua_loop_wraps_tool_steps_and_bounds_review_retries_to_one_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("loop.lua"),
+        include_str!("../../../../examples/plugins/loop.lua"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("probe.lua"),
+        r#"-- @plugin probe
+-- @api 1
+-- @capabilities tool
+oven.register_tool({name="probe",description="probe",parameters={type="object"},
+    execute=function() return "probe evidence" end})"#,
+    )
+    .unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("probe-1", "probe", serde_json::json!({})),
+            text_response("implementation"),
+            text_response("missing regression test\nLOOP_RETRY\n"),
+            text_response("fixed"),
+            text_response("verified\nLOOP_DONE"),
+            text_response("ordinary"),
+            text_response("one"),
+            text_response("LOOP_RETRY"),
+            text_response("two"),
+            text_response("LOOP_RETRY"),
+            text_response("three"),
+            text_response("still failing\nLOOP_RETRY"),
+            text_response("needs input"),
+            text_response("LOOP_BLOCKED"),
+            text_response("no verdict"),
+            text_response("quoted LOOP_RETRY"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(provider)),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    for p in app.state().plugins.iter() {
+        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    assert!(
+        app.prompt("/loop")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Usage: /loop")
+    );
+    assert_eq!(
+        app.prompt("/loop 修复中文输入").await.unwrap(),
+        "verified\nLOOP_DONE"
+    );
+    assert_eq!(app.prompt("normal").await.unwrap(), "ordinary");
+    assert_eq!(
+        app.prompt("/loop bounded").await.unwrap(),
+        "still failing\nLOOP_RETRY"
+    );
+    assert_eq!(app.prompt("/loop blocked").await.unwrap(), "LOOP_BLOCKED");
+    assert_eq!(
+        app.prompt("/loop unknown").await.unwrap(),
+        "quoted LOOP_RETRY"
+    );
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 16);
+        for (i, phase) in ["1/3", "1/3", "1/3", "2/3", "2/3"].iter().enumerate() {
+            let req = &reqs[i];
+            let messages = format!("{:?}", req.messages);
+            assert!(messages.contains(&format!("Change cycle {phase}")));
+            assert_eq!(messages.matches("修复中文输入").count(), 1);
+            assert!(
+                !req.system
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("修复中文输入")
+            );
+            assert_eq!(
+                req.tools.iter().any(|t| t.name == "probe"),
+                !matches!(i, 2 | 4)
+            );
+        }
+        assert!(format!("{:?}", reqs[1].messages).contains("probe evidence"));
+        assert!(format!("{:?}", reqs[3].messages).contains("missing regression test"));
+        assert!(!format!("{:?}", reqs[5].messages).contains("Change cycle"));
+    }
+    app.shutdown().await;
+}
+
+async fn plugin_app(home: &Path, root: &Path, agents: AppAgents) -> App {
+    let app = spawn_runtime(
+        AppId::next(),
+        agents,
+        None,
+        root.into(),
+        AppConfig::default(),
+        Some(home.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    assert!(!app.state().plugins.is_empty());
+    for p in app
+        .state()
+        .plugins
+        .iter()
+        .filter(|p| p.generation.is_none())
+    {
+        app.prompt(format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    app
+}
+
+#[tokio::test]
+async fn lua_host_delegates_only_step_reads_and_respects_tool_gates() {
+    use crate::capabilities::tools::{FileReadTool, GlobTool, GrepTool};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(root.join("note.txt"), "evidence").unwrap();
+    std::fs::write(
+        dir.join("gate.lua"),
+        r#"-- @plugin gate
+-- @api 1
+-- @capabilities before_tool_call
+oven.on("before_tool_call",function(ctx)
+    if ctx.name=="file_read" and ctx.args.path=="blocked.txt" then
+        return {block=true,reason="gated"}
+    end
+end)"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("reader.lua"),r#"-- @plugin reader
+-- @api 1
+-- @capabilities call_tool, tool, before_step, after_step, emit
+oven.on("before_step", function(ctx)
+    if ctx.index == 2 then return {tools={"reader"}} end
+end)
+oven.register_tool({name="reader",parameters={type="object"},execute=function()
+    local read = oven.call_tool("file_read",{path="note.txt"})
+    local blocked = oven.call_tool("file_read",{path="blocked.txt"})
+    local recursive = oven.call_tool("reader",{})
+    local write = oven.call_tool("file_write",{})
+    local found = oven.call_tool("glob",{pattern="*.txt"})
+    local grep = oven.call_tool("grep",{pattern="evidence",include="*.txt"})
+    oven.emit("read",{read=read,blocked=blocked,recursive=recursive.ok,write=write.ok,found=found.ok,grep=grep.ok})
+    return read
+end})
+oven.on("after_step",function(ctx)
+    oven.emit("step",{index=ctx.index,ok=oven.call_tool("file_read",{path="note.txt"}).ok})
+end)"#).unwrap();
+    let mut router = Router::new();
+    router.register(Box::new(WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("r1", "reader", serde_json::json!({})),
+            tool_response("r2", "reader", serde_json::json!({})),
+            text_response("done"),
+        ],
+    )));
+    let agent = Agent::new(
+        router,
+        vec![
+            Arc::new(FileReadTool::new(root)),
+            Arc::new(GlobTool::new(root)),
+            Arc::new(GrepTool::new(root)),
+        ],
+    );
+    let app = plugin_app(root, root, agents_from(agent)).await;
+    let mut events = app.subscribe();
+    assert_eq!(app.prompt("read").await.unwrap(), "done");
+    let mut reads = vec![];
+    let mut steps = vec![];
+    let mut turn = None;
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Plugin {
+            plugin_id,
+            turn_id,
+            name,
+            data,
+        } = &event.kind
+        {
+            assert_eq!(plugin_id, "reader");
+            assert_eq!(*turn.get_or_insert(turn_id.unwrap()), turn_id.unwrap());
+            match name.as_str() {
+                "read" => reads.push(data.clone()),
+                "step" => steps.push(data["ok"].as_bool().unwrap()),
+                _ => panic!(),
+            }
+        }
+    }
+    assert_eq!(steps, vec![true, false, true]);
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    assert!(
+        reads[0]["read"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("evidence")
+    );
+    assert_eq!(reads[0]["blocked"]["error"], "gated");
+    for key in ["found", "grep"] {
+        assert_eq!(reads[0][key], true);
+    }
+    for key in ["recursive", "write"] {
+        assert_eq!(reads[0][key], false);
+    }
+    assert_eq!(reads[1]["read"]["ok"], false);
+    assert_eq!(reads[1]["found"], false);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    for id in ["one", "two"] {
+        let src = r#"-- @plugin ID
+-- @api 1
+-- @capabilities kv, command, notify
+assert(not oven.call_tool and not oven.status and not oven.emit)
+oven.register_command({name="ID",run=function(ctx,args)
+    local saved=oven.kv.get("visits")
+    if saved then assert(saved.empty==oven.null) end
+    local count=(saved and saved.count or 0)+1
+    oven.kv.set("visits",{count=count,empty=oven.null})
+    if args=="delete" then
+        oven.kv.delete("visits")
+        assert(oven.kv.get("visits")==nil)
+    end
+    oven.notify(tostring(count))
+    return "test"
+end})"#;
+        std::fs::write(dir.join(format!("{id}.lua")), src.replace("ID", id)).unwrap();
+    }
+    for (project, command, count) in [
+        ("a", "/one", "1"),
+        ("a", "/one", "2"),
+        ("a", "/two", "1"),
+        ("b", "/one", "1"),
+        ("a", "/one delete", "3"),
+        ("a", "/one", "1"),
+    ] {
+        let root = home.join(project);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = plugin_app(
+            home,
+            &root,
+            agent_from(Box::new(WindowedProvider::new(
+                100000,
+                vec![text_response("ok")],
+            ))),
+        )
+        .await;
+        app.prompt(command).await.unwrap();
+        assert_eq!(app.state().plugin_notice.as_deref().unwrap(), count);
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn lua_workflow_status_clears_on_finish_cancel_and_disable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("stage.lua"),
+        r#"-- @plugin stage
+-- @api 1
+-- @capabilities status, before_step
+oven.on("before_step",function() oven.status("Review 1/3") end)"#,
+    )
+    .unwrap();
+    for action in ["finish", "cancel", "disable"] {
+        let (release, provider) = block_once("stage", "done");
+        let app = plugin_app(home, home, agent_from(Box::new(provider))).await;
+        app.submit(app.classify("work")).await.unwrap();
+        wait_state(&app, |s| !s.plugin_status.is_empty()).await;
+        assert_eq!(
+            oven_proto::workflow_label(&app.state().plugin_status),
+            "stage · Review 1/3"
+        );
+        match action {
+            "cancel" => app.cancel(app.state().levels.phase.turn_id().unwrap()),
+            "disable" => {
+                app.submit(app.classify("/plugins disable stage"))
+                    .await
+                    .unwrap();
+            }
+            _ => {}
+        }
+        if action != "finish" {
+            wait_state(&app, |s| s.plugin_status.is_empty()).await;
+        }
+        drop(release);
+        wait_state(&app, |s| {
+            s.levels.phase.is_idle() && s.plugin_status.is_empty()
+        })
+        .await;
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
+    use oven_plugin::{Host, Instance, Manifest, Registration, Runtime as Backend};
+    use serde_json::{Value, json};
+    #[derive(Debug)]
+    struct Fixture {
+        manifest: Manifest,
+        commands: Vec<Registration>,
+        disabled: AtomicBool,
+    }
+
+    #[async_trait]
+    impl Instance for Fixture {
+        fn manifest(&self) -> &Manifest {
+            &self.manifest
+        }
+        fn registrations(&self) -> &[Registration] {
+            &self.commands
+        }
+        fn active(&self) -> bool {
+            !self.disabled.load(Ordering::Relaxed)
+        }
+        fn disable(&self) {
+            self.disabled.store(true, Ordering::Relaxed);
+        }
+        fn release_turn(&self) {}
+        async fn invoke(
+            &self,
+            key: &str,
+            _: Value,
+            args: Value,
+            host: &dyn Host,
+        ) -> oven_plugin::Result<Value> {
+            assert_eq!(key, "command:fixture");
+            assert!(
+                host.request(oven_plugin::Request::Get("undeclared".into()))
+                    .await
+                    .is_err()
+            );
+            host.request(oven_plugin::Request::Emit("invoked".into(), args.clone()))
+                .await?;
+            Ok(json!({"user_input":args}))
+        }
+    }
+    struct TestRuntime(&'static str);
+    #[async_trait]
+    impl Backend for TestRuntime {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn supports(&self, path: &Path) -> bool {
+            path.extension().is_some_and(|e| e == "fixture")
+        }
+        fn snapshot(&self, path: &Path) -> oven_plugin::Result<(Manifest, String)> {
+            Ok((fixture_manifest(), std::fs::read_to_string(path).unwrap()))
+        }
+        async fn load(
+            &self,
+            source: String,
+            _: Box<dyn Fn(String) + Send>,
+        ) -> oven_plugin::Result<Arc<dyn Instance>> {
+            assert_eq!(source, "fixture source");
+            Ok(Arc::new(Fixture {
+                manifest: fixture_manifest(),
+                commands: vec![Registration {
+                    kind: "command".into(),
+                    name: "fixture".into(),
+                    description: String::new(),
+                    parameters: Value::Null,
+                }],
+                disabled: AtomicBool::new(false),
+            }))
+        }
+    }
+    fn fixture_manifest() -> Manifest {
+        Manifest {
+            id: "fixture".into(),
+            capabilities: ["command".into(), "emit".into()].into(),
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    std::fs::create_dir(home.join("plugins")).unwrap();
+    std::fs::write(home.join("plugins/demo.fixture"), "fixture source").unwrap();
+    for (id, approved) in [("first", false), ("second", false), ("first", true)] {
+        let agents = AppBuilder::new(home)
+            .with_plugin_runtime(Arc::new(TestRuntime(id)))
+            .build_agent_with_provider(Box::new(WindowedProvider::new(
+                100000,
+                vec![text_response("answer")],
+            )))
+            .await
+            .unwrap();
+        let app = spawn_runtime(
+            AppId::next(),
+            agents,
+            None,
+            home.into(),
+            AppConfig::default(),
+            Some(home.join("config.toml")),
+        )
+        .ready()
+        .await
+        .unwrap();
+        let plugins = app.state().plugins;
+        assert_eq!(plugins[0].generation.is_some(), approved);
+        if !approved {
+            app.prompt(format!(
+                "/plugins enable fixture {}",
+                &plugins[0].digest[..12]
+            ))
+            .await
+            .unwrap();
+        }
+        let mut events = app.subscribe();
+        assert_eq!(app.prompt("/fixture hello").await.unwrap(), "answer");
+        assert!(std::iter::from_fn(||events.try_recv().ok()).any(|e|matches!(&e.kind,AppEventKind::Plugin{plugin_id,name,data,turn_id:Some(_)} if plugin_id=="fixture" && name=="invoked" && data=="hello")));
+        app.shutdown().await;
+    }
 }

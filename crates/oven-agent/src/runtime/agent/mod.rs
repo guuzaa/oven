@@ -42,6 +42,7 @@ pub struct Agent {
     pub(crate) history: History,
     selection: Selection,
     system: Option<String>,
+    builtin_count: usize,
     todos: TodoList,
     todo_written_this_turn: bool,
     /// Plan-mode tool rounds since the last checklist write or reminder.
@@ -62,6 +63,7 @@ impl Agent {
         Self {
             id: AgentId::next(),
             router,
+            builtin_count: tools.len(),
             tools,
             history: History::new(),
             selection: Selection::new(AgentMode::Agent, ModelId::new("default"), None),
@@ -71,6 +73,16 @@ impl Agent {
             todo_misses: 0,
             todo_notice: false,
         }
+    }
+
+    /// Install the current extension snapshot between turns.
+    pub fn set_extension_tools(&mut self, tools: Vec<Arc<dyn Tool>>) {
+        self.tools.truncate(self.builtin_count);
+        self.tools.extend(tools);
+    }
+
+    pub fn builtin_names(&self) -> impl Iterator<Item = &str> {
+        self.tools[..self.builtin_count].iter().map(|t| t.name())
     }
 
     pub fn with_id(mut self, id: AgentId) -> Self {

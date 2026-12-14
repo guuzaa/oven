@@ -156,6 +156,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 1,
                         stop: StepStop::ToolUse,
+                        sources: Vec::new(),
                         provider_ms: 60,
                     }),
                 ),

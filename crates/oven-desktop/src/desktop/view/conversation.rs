@@ -426,6 +426,109 @@ impl Desktop {
         let phase = &levels.phase;
         let pending = c.pending();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
+        if !c.frame.plugin_status.is_empty() {
+            footer = footer.child(
+                div()
+                    .text_sm()
+                    .truncate()
+                    .child(oven_app::workflow_label(&c.frame.plugin_status)),
+            );
+        }
+        if pending.is_none() && c.composer.images.is_empty() {
+            if let Some(review) = &c.frame.plugin_review {
+                let mut buttons = bar().gap_2().child(self.action(
+                    "plugins-close",
+                    "Close",
+                    false,
+                    cx,
+                    |chat, _| {
+                        chat.command(oven_app::Command::Submit {
+                            input: oven_app::Input::Slash {
+                                name: "plugins".into(),
+                                args: "close".into(),
+                            },
+                        });
+                    },
+                ));
+                if let Some(action) = review.action.clone() {
+                    let label = if action.starts_with("enable ") {
+                        "Approve and enable"
+                    } else {
+                        "Disable"
+                    };
+                    buttons = buttons.child(self.action(
+                        "plugins-confirm",
+                        label,
+                        true,
+                        cx,
+                        move |chat, _| {
+                            chat.command(oven_app::Command::Submit {
+                                input: oven_app::Input::Slash {
+                                    name: "plugins".into(),
+                                    args: action.clone(),
+                                },
+                            });
+                        },
+                    ));
+                }
+                let mut panel = column()
+                    .id("plugin-inspector")
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .gap_1()
+                    .p_2()
+                    .bg(rgb(t.page));
+                if review.action.is_none() {
+                    for (i, plugin) in c.frame.plugins.iter().enumerate() {
+                        let id = plugin.id.clone();
+                        panel = panel.child(self.action(
+                            ("plugin-inspect", i),
+                            format!("Inspect {id}"),
+                            false,
+                            cx,
+                            move |chat, _| {
+                                chat.command(oven_app::Command::Submit {
+                                    input: oven_app::Input::Slash {
+                                        name: "plugins".into(),
+                                        args: format!("inspect {id}"),
+                                    },
+                                });
+                            },
+                        ));
+                    }
+                }
+                footer = footer
+                    .child(panel.child(div().text_sm().child(review.text.clone())))
+                    .child(buttons);
+            } else if let Some(prefix) = c.composer.draft.read(cx).text.strip_prefix('/')
+                && !prefix.contains(char::is_whitespace)
+            {
+                let entries = std::iter::once("plugins").chain(
+                    c.frame
+                        .plugins
+                        .iter()
+                        .flat_map(|p| p.commands.iter().map(|(name, _)| name.as_str())),
+                );
+                for (i, name) in entries
+                    .filter(|n| n.starts_with(prefix))
+                    .take(5)
+                    .enumerate()
+                {
+                    let command = format!("/{name}");
+                    footer = footer.child(self.action(
+                        ("plugin-command", i),
+                        command.clone(),
+                        false,
+                        cx,
+                        move |chat, cx| {
+                            chat.composer
+                                .draft
+                                .update(cx, |field, cx| field.set(format!("{command} "), cx));
+                        },
+                    ));
+                }
+            }
+        }
         if !c.list.is_following_tail()
             && c.list.item_count() > 0
             && !pending.is_some_and(|p| p.free)

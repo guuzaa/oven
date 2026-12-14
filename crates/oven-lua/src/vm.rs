@@ -1,0 +1,246 @@
+use crate::{
+    Manifest, Registration,
+    host::HostBridge,
+    worker::{Call, TIMEOUT},
+};
+use mlua::{
+    Error, Function, HookTriggers, Lua, LuaOptions, LuaSerdeExt, Result, StdLib, Table, VmState,
+    chunk::ChunkMode,
+};
+use oven_plugin::{HOOKS, valid_name};
+use serde_json::Value;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
+
+pub(crate) struct Vm {
+    host: HostBridge,
+    lua: Lua,
+    functions: Table,
+    states: Table,
+    notices: Rc<Cell<u8>>,
+    stop: CancellationToken,
+}
+
+fn limit(lua: &Lua, cancel: CancellationToken) -> Result<()> {
+    let remaining = Cell::new(1000u32);
+    let deadline = Instant::now() + TIMEOUT;
+    lua.set_global_hook(
+        HookTriggers::new().every_nth_instruction(10000),
+        move |_, _| {
+            if cancel.is_cancelled() || Instant::now() >= deadline || remaining.get() == 0 {
+                return Err(Error::runtime(
+                    "plugin cancelled or instruction limit exceeded",
+                ));
+            }
+            remaining.set(remaining.get() - 1);
+            Ok(VmState::Continue)
+        },
+    )
+}
+
+impl Vm {
+    pub fn load(
+        source: String,
+        manifest: Manifest,
+        notify: impl Fn(String) + 'static,
+        stop: CancellationToken,
+    ) -> Result<(Self, Vec<Registration>)> {
+        let lua = Lua::new_with(
+            StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
+            LuaOptions::default(),
+        )?;
+        lua.set_memory_limit(8 * 1024 * 1024)?;
+        limit(&lua, stop.clone())?;
+        let env = lua.create_table()?;
+        for key in [
+            "assert", "error", "ipairs", "next", "pairs", "select", "tonumber", "tostring", "type",
+            "math", "string", "table", "utf8", "_VERSION",
+        ] {
+            env.set(key, lua.globals().get::<mlua::Value>(key)?)?;
+        }
+        let oven = lua.create_table()?;
+        oven.set("null", lua.null())?;
+        oven.set(
+            "array",
+            lua.create_function(|lua, ()| {
+                let table = lua.create_table()?;
+                table.set_metatable(Some(lua.array_metatable()))?;
+                Ok(table)
+            })?,
+        )?;
+        oven.set("skills", lua.create_table()?)?;
+        env.set("oven", oven.clone())?;
+        let functions = lua.create_table()?;
+        let items = Rc::new(RefCell::new(Some(Vec::new())));
+        let notices = Rc::new(Cell::new(0));
+        if manifest.capabilities.contains("notify") {
+            let count = notices.clone();
+            oven.set(
+                "notify",
+                lua.create_function(move |_, text: String| {
+                    if text.len() > 4096 {
+                        return Err(Error::runtime("notification too long"));
+                    }
+                    if count.get() >= 8 {
+                        return Err(Error::runtime("too many notifications"));
+                    }
+                    count.set(count.get() + 1);
+                    notify(text);
+                    Ok(())
+                })?,
+            )?;
+        }
+        #[cfg(test)]
+        oven.set(
+            "wait",
+            lua.create_async_function(|_, ()| async {
+                std::future::pending::<Result<()>>().await
+            })?,
+        )?;
+        for kind in ["command", "tool", "prompt"] {
+            if !manifest.capabilities.contains(kind) {
+                continue;
+            }
+            let items = items.clone();
+            let functions = functions.clone();
+            let prompt = manifest.capabilities.contains("prompt");
+            oven.set(
+                format!("register_{kind}"),
+                lua.create_function(move |lua, t: Table| {
+                    let name: String = t.get("name")?;
+                    let description = t.get::<Option<String>>("description")?.unwrap_or_default();
+                    let key = format!("{kind}:{name}");
+                    if !valid_name(&name) || functions.contains_key(key.as_str())? {
+                        return Err(Error::runtime(format!("invalid or duplicate {key}")));
+                    }
+                    let parameters = if kind == "tool" {
+                        lua.from_value(t.get("parameters")?)?
+                    } else {
+                        Value::Null
+                    };
+                    let f = match kind {
+                        "tool" => t.get::<Function>("execute")?,
+                        "prompt" if prompt => {
+                            let template = t.get::<String>("template")?;
+                            let count = template.matches("$ARGUMENTS").count();
+                            let fixed = template.len() - count * "$ARGUMENTS".len();
+                            lua.create_function(move |_, (_, args): (Table, String)| {
+                                if fixed.saturating_add(count.saturating_mul(args.len())) > 65536 {
+                                    return Err(Error::runtime("expanded prompt exceeds 64 KiB"));
+                                }
+                                Ok(template.replace("$ARGUMENTS", &args))
+                            })?
+                        }
+                        _ => t.get::<Function>("run")?,
+                    };
+                    items
+                        .borrow_mut()
+                        .as_mut()
+                        .ok_or_else(|| Error::runtime("registration closed"))?
+                        .push(Registration {
+                            kind: kind.into(),
+                            name,
+                            description,
+                            parameters,
+                        });
+                    functions.set(key, f)
+                })?,
+            )?;
+        }
+        let hooks = functions.clone();
+        let entries = items.clone();
+        let host = HostBridge::install(&lua, &oven, &manifest)?;
+        let caps = manifest.capabilities;
+        oven.set(
+            "on",
+            lua.create_function(move |_, (name, f): (String, Function)| {
+                if !HOOKS.contains(&name.as_str())
+                    || !caps.contains(&name)
+                    || hooks.contains_key(name.as_str())?
+                {
+                    return Err(Error::runtime(format!(
+                        "undeclared or duplicate hook {name}"
+                    )));
+                }
+                entries
+                    .borrow_mut()
+                    .as_mut()
+                    .ok_or_else(|| Error::runtime("registration closed"))?
+                    .push(Registration {
+                        kind: "hook".into(),
+                        name: name.clone(),
+                        description: String::new(),
+                        parameters: Value::Null,
+                    });
+                hooks.set(name, f)
+            })?,
+        )?;
+        lua.load(&source)
+            .set_name(&manifest.id)
+            .set_mode(ChunkMode::Text)
+            .set_environment(env)
+            .exec()?;
+        let registrations = items.take().unwrap_or_default();
+        let states = lua.create_table()?;
+        Ok((
+            Self {
+                host,
+                lua,
+                functions,
+                states,
+                notices,
+                stop,
+            },
+            registrations,
+        ))
+    }
+    pub fn bytes(&self) -> usize {
+        self.lua.used_memory()
+    }
+    pub async fn run(&self, job: &Call) -> Result<Value> {
+        if job.key.is_empty() {
+            self.states.raw_remove("turn")?;
+            return Ok(Value::Null);
+        }
+        self.host.bind(job.bridge.clone());
+        self.notices.set(0);
+        limit(&self.lua, job.cancel.clone())?;
+        let f: Function = self.functions.get(job.key.as_str())?;
+        let ctx = match self.lua.to_value(&job.ctx)? {
+            mlua::Value::Table(t) => t,
+            _ => self.lua.create_table()?,
+        };
+        for scope in ["session", "agent", "turn"] {
+            let t = ctx
+                .get::<Option<Table>>(scope)?
+                .map_or_else(|| self.lua.create_table(), Ok)?;
+            let id = t.get::<mlua::Value>("id")?;
+            let state = match self.states.get::<Option<Table>>(scope)? {
+                Some(old) if old.get::<mlua::Value>("id")? == id => old,
+                _ => {
+                    let s = self.lua.create_table()?;
+                    s.set("id", id)?;
+                    s.set("data", self.lua.create_table()?)?;
+                    self.states.set(scope, s.clone())?;
+                    s
+                }
+            };
+            t.set("state", state.get::<Table>("data")?)?;
+            ctx.set(scope, t)?;
+        }
+        let args = self.lua.to_value(&job.args)?;
+        let output = if job.key.starts_with("tool:") {
+            f.call_async((args, ctx)).await?
+        } else {
+            f.call_async((ctx, args)).await?
+        };
+        if self.stop.is_cancelled() {
+            return Err(Error::runtime("plugin disabled"));
+        }
+        self.lua.from_value(output)
+    }
+}

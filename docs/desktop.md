@@ -3,7 +3,9 @@
 [oven-desktop](../crates/oven-desktop/) is a GPUI client for
 Apple Silicon macOS and Windows x64. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
-`Cargo.lock`. Use `cargo test --workspace --locked` for all eight crates.
+`Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
+
+The v0.3.0 development branch shares [Lua plugins](plugins.md) with the CLI. Type `/plugins` in the composer to inspect and enable plugins.
 The default members keep GPUI out of CLI builds on other targets.
 
 ## Install the desktop preview

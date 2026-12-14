@@ -131,6 +131,18 @@ impl Ui {
                 self.handle_viewer_key(key, esc_armed)
             }
             PromptFlow::Free => match key.code {
+                KeyCode::Char('y')
+                    if key.modifiers == KeyModifiers::CONTROL
+                        && self.input.is_blank()
+                        && !self.input.has_attachments()
+                        && self.input.overlay() == Overlay::None
+                        && self.review.as_ref().is_some_and(|r| r.action.is_some()) =>
+                {
+                    if let Some(command) = self.review.as_ref().and_then(|r| r.action.as_deref()) {
+                        self.input.set_text(&format!("/plugins {command}"));
+                    }
+                    KeyResult::Handled
+                }
                 KeyCode::Char('v')
                     if key.modifiers == KeyModifiers::CONTROL
                         && self.input.overlay() == Overlay::None =>

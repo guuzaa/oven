@@ -62,6 +62,12 @@ impl Headless {
             };
             match &event.kind {
                 AppEventKind::Agent(env) if env.agent_id == main => match &env.event {
+                    AgentEvent::Turn(TurnEvent::StepFinished {
+                        stop:
+                            oven_proto::StepStop::ContinuationRequested
+                            | oven_proto::StepStop::CandidateDiscarded,
+                        ..
+                    }) => text.clear(),
                     AgentEvent::Turn(TurnEvent::Started) => {
                         in_turn = true;
                         text.clear();

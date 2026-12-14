@@ -6,26 +6,45 @@ use super::instructions::InstructionDoc;
 const BASE_PROMPT: &str = include_str!("system_prompt.md");
 pub const MEMORY_PROMPT: &str = include_str!("memory.md");
 
+/// Section identifiers stay in the host. Preserve the original prompt bytes.
+pub(crate) fn append_section(out: &mut String, id: &str, body: std::fmt::Arguments<'_>) {
+    tracing::trace!(section = id, "system prompt section");
+    if !out.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.write_fmt(body).expect("writing to a string");
+}
+
 pub fn system_prompt(
     root: &Path,
     instructions: &[InstructionDoc],
     skills: Option<String>,
 ) -> String {
-    let mut out = BASE_PROMPT.trim().to_string();
-    out.push_str("\n\n");
-    out.push_str(&env_block(root));
+    let mut out = String::new();
+    append_section(&mut out, "base", format_args!("{}", BASE_PROMPT.trim()));
+    append_section(&mut out, "environment", format_args!("{}", env_block(root)));
     for doc in instructions {
-        let _ = write!(
-            out,
-            "\n\n## {} Instructions (from {})\n\n{}\n\n",
-            doc.scope,
-            doc.path.display(),
-            doc.content
+        let id = match doc.scope {
+            super::InstructionScope::Global => "instructions.global",
+            super::InstructionScope::Project => "instructions.project",
+        };
+        append_section(
+            &mut out,
+            id,
+            format_args!(
+                "## {} Instructions (from {})\n\n{}\n\n",
+                doc.scope,
+                doc.path.display(),
+                doc.content
+            ),
         );
     }
     if let Some(extra) = skills {
-        out.push_str("\n\n## Available Skills\n\n");
-        out.push_str(&extra);
+        append_section(
+            &mut out,
+            "skills",
+            format_args!("## Available Skills\n\n{extra}"),
+        );
     }
     out
 }

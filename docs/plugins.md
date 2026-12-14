@@ -1,0 +1,119 @@
+# Lua plugins in Oven
+
+This guide covers the v0.3.0 development branch. The v0.2.0 release predates plugins. Lua 5.4 is embedded in the CLI and desktop executable. You can use either client without installing Lua or configuring plugins.
+
+## Try a review command
+
+1. Copy [review.lua](../examples/plugins/review.lua) into `~/.oven/plugins/`. For a project, use `.oven/plugins/` at the workspace root. If Oven is running, enter `/plugins reload`.
+2. Run `/plugins inspect review`. Check the file path, requested capabilities and source. On desktop select **Approve and enable**. In the terminal, leave the composer empty and press **Ctrl+Y** to fill in the displayed `/plugins enable review <digest>` command. Press **Enter** to confirm.
+3. Run `/review focus on error handling`. The command adds review guidance for this turn. The user input stays in history. Future turns omit the extra guidance.
+4. Run `/plugins disable review` to stop the plugin and revoke local approval for this version.
+
+Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip all plugins. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Reload other open clients after changes.
+
+Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Resource limits and separate Lua states do not provide OS-level isolation. The host exposes no general file, shell or network library to Lua. Agent tools still use Oven’s normal permissions.
+
+## Loop over a change goal
+
+Copy [loop.lua](../examples/plugins/loop.lua) into `~/.oven/plugins/` or the project's `.oven/plugins/`. Run `/plugins reload` if needed, then `/plugins inspect loop` and approve the source. Give the command a concrete goal and a way to verify it.
+
+```text
+/loop Fix duplicate submissions on Enter and add a regression test for repeated key events.
+```
+
+The composer shows the current phase and cycle, for example `loop · Review 1/3`. Subscribers receive a `phase` event on each transition. Each cycle runs the normal agent with its available tools until it produces an answer. The same model then reviews the work against your goal in the same conversation. Review can use only `glob`, `grep` and `file_read`, subject to existing restrictions. Implementation should run tests and report their results before review.
+
+Only a final line of `LOOP_RETRY` during review starts another cycle. `LOOP_DONE`, `LOOP_BLOCKED` and unrecognized verdicts stop the plugin. The final review is visible, including the verdict. At the three-cycle cap even a retry request stops. Check unresolved findings before treating the change as complete. Each review adds at least one model request. All phases share the normal turn budget, history, cancellation and approval rules. Other enabled hooks can further restrict tools or request continuations.
+
+Cancel the current turn to interrupt execution. Use `/plugins disable loop` to revoke approval. Ordinary prompts never start this workflow.
+
+## API 1
+
+A single Lua file begins with three comment lines. Names use letters, digits, hyphens and underscores.
+
+```lua
+-- @plugin greeting
+-- @api 1
+-- @capabilities session_start, notify
+
+oven.on("session_start", function()
+    oven.notify("Greeting plugin ready")
+end)
+```
+
+Each declared capability enables the matching API. Register callbacks at load time. A duplicate name or invalid declaration fails the registration batch. Commands and templates share one namespace. Tool names must also be distinct from built-in and mounted MCP tools.
+
+| Capability | Callback or registration |
+| --- | --- |
+| `command` | `oven.register_command` receives a name, description and `run(ctx, args)`. Return `{user_input = "..."}`. Adding `instructions = {"..."}` also requires `prompt`. |
+| `prompt` | `oven.register_prompt` takes a name and a template containing `$ARGUMENTS`. A standalone `name.md` in the plugins folder provides the same command. |
+| `tool` | `oven.register_tool` takes a name, description, object schema in `parameters` and `execute(args, ctx)`. Oven checks required keys, simple property types and `additionalProperties = false`. Check other constraints in the callback. Return text or a JSON-compatible value. |
+| `notify` | `oven.notify(text)` displays a brief notice. |
+| `call_tool` | `oven.call_tool(name, args)` requests a mounted read tool for this step. |
+| `kv` | `oven.kv.get(key)`, `oven.kv.set(key, value)` and `oven.kv.delete(key)` store JSON values across sessions. |
+| `emit` | `oven.emit(name, data)` sends structured JSON to app event subscribers. |
+| `status` | `oven.status(text)` sets a live workflow label above the composer. Pass `nil` to clear it. |
+| Hook name | Declare each hook separately and use `oven.on(name, callback)` once per hook. |
+
+Lua strings, numbers and booleans map to their JSON equivalents. Use string keys for objects and contiguous integer keys starting at 1 for arrays. Use `{}` for an empty object, `oven.array()` for an empty array and `oven.null` for JSON null. Omit optional properties with `nil`. Avoid cyclic tables, mixed keys and non-serializable values. Tool output follows the standard host truncation policy.
+
+### Host services
+
+These four APIs are available inside registered callbacks. They share a budget of 32 host requests per callback and the callback's two-second deadline. The app verifies each requested capability. Add capabilities to the header and approve the changed source before using them.
+
+This example registers a tool that checks for a README. The count survives restarts. Save it as `readme-check.lua`, inspect and enable it, then ask the agent to use `readme_check`.
+
+```lua
+-- @plugin readme-check
+-- @api 1
+-- @capabilities tool, call_tool, kv, emit, status
+oven.register_tool({
+    name = "readme_check",
+    description = "Check whether the project README is readable.",
+    parameters = {type = "object"},
+    execute = function()
+        oven.status("Checking README")
+        local result = oven.call_tool("file_read", {path = "README.md", limit = 1})
+        local count = (oven.kv.get("checks") or 0) + 1
+        oven.kv.set("checks", count)
+        oven.emit("checked", {count = count, readable = result.ok})
+        oven.status(nil)
+        if not result.ok then return result.error end
+        return result.output
+    end,
+})
+```
+
+- **Reads** are available in tool execution, `after_tool_call`, `after_step` and `before_finish`. The host allows `file_read`, `glob` and `grep` when mounted and allowed by this step, the mode and tool gates. A successful call returns `{ok=true, output=...}`. A refused or failed read returns `{ok=false, error=...}`. Output uses the normal 64 KiB limit. Reads run inside the callback and do not add model tool messages to history. Put a `before_tool_call` gate in a separate plugin from the caller to avoid a plugin waiting on itself. Calling from an unsupported context raises a callback error.
+- **Storage** lives under `~/.oven/plugin-data/`, scoped by runtime, canonical workspace, source path and plugin ID. Values survive clear, disable, reapproval and restart. Each namespace holds up to 64 KiB of JSON. Missing keys return `nil`, stored JSON null returns `oven.null`. Keys and event names use 1–64 ASCII letters, digits, underscores or hyphens. Updates replace the file atomically. Concurrent access can report a busy error. A sequence of get and set calls is not a transaction. Writes already started may finish after cancellation. Keep secrets out of these plaintext files.
+- **Events** carry up to 4 KiB of JSON. `App::subscribe()` delivers `AppEventKind::Plugin` with the host-assigned plugin ID, optional turn ID, event name and payload. Events are transient and stay out of the model input, headless answer and session history.
+- **Status** accepts a single line up to 160 UTF-8 bytes during turn hooks and tool execution. The terminal and desktop show each active plugin's label in plugin ID order. The host clears labels on turn completion, failure, cancellation or disable.
+
+### Hooks
+
+| Hook | Input and result |
+| --- | --- |
+| `session_start` | Runs when a fresh instance activates. Clearing a conversation recreates the instance. Compaction preserves it. |
+| `before_turn` | Return `{instruction = "..."}` to append one system instruction for the turn. |
+| `before_step`, `build_context` | Read `ctx.index`. Return `instruction` for this model request or `tools` to narrow the allowed tool names. Multiple lists intersect. |
+| `before_tool_call` | Read `ctx.name` and `ctx.args`. Return `{block = true, reason = "..."}` to refuse the call. An error refuses the call too. |
+| `after_tool_call` | Observe `ctx.name` and `ctx.outcome` after results have been collected. |
+| `after_step` | Observe `ctx.text`, `ctx.index` and `ctx.final`. |
+| `before_finish` | Inspect `ctx.text`. Return nothing to accept, `{action = "continue", instruction = "..."}` to request another step or `{action = "abort", reason = "..."}` to stop. You can include a short `reason` on a continuation too. |
+
+Hooks run in plugin ID order. Continuation requests combine into one extra step and count toward the regular iteration limit. Abort takes precedence. Full traces retain up to 1,024 bytes of the reason for each selected decision. The default trace keeps the plugin IDs and drops the reasons. A cancelled candidate is discarded. The headless client returns the accepted answer. The [plan and execute example](../examples/plugins/plan-execute.lua) uses two hooks to limit tools until planning finishes.
+
+Command callbacks and hooks for the resulting turn share the same `ctx.turn.id` and `ctx.turn.state`. Use `ctx.turn.state` for per-turn flags and `ctx.session.state` or `ctx.agent.state` for longer-lived values. Context fields are copies. Each plugin instance owns its own state. Closing and reopening a conversation starts fresh. The current adapters register on the main agent only. A session with plugins saves a companion `<session-id>.plugins.json` containing IDs and digests. It enables warnings about missing versions on resume. It never grants approval or restores plugin state.
+
+## Packages and changes
+
+Copy the entire [review directory](../examples/plugins/review/) instead of the single-file review example. Both declare the same ID. The package combines a command, tool, template, local Lua module and skill text.
+
+- `plugin.toml` contains a `[plugin]` table with `id`, `version`, integer `api = 1` and a `capabilities` array.
+- `init.lua` registers contributions. `require("count")` reads the captured `lua/count.lua` module. Modules stay inside this package.
+- `prompts/explain.md` provides `/explain` when the package declares `prompt`. Access `skills/review/SKILL.md` through `oven.skills.review`.
+- The review snapshot includes packaged resources. Keep source snapshots within 256 KiB. Each VM has an 8 MiB Lua heap. Callbacks have a two-second timeout, a ten-million-instruction budget and up to eight notifications. Each VM handles calls in FIFO order and rejects submissions when its 16 waiting slots fill. Keep callbacks short.
+
+Use `/plugins reload` after editing files. Inspect the changed plugin to see the diff and approve the new snapshot. A failed replacement keeps the last active version for this session. On a fresh launch, changed code stays inactive until approved. Approvals are local to the user and bound to the source path and snapshot.
+
+For completion, add [the LuaLS declarations](lua/oven.lua) to your editor's Lua workspace library. API versions are independent of Oven releases. Keep `@api 1` until migrating every callback to a newer supported version. Unsupported API versions fail discovery. For the design and measurements, see the [decision record](plugin-decisions.md) and [work report](plugin-work-report.md).

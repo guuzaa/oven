@@ -1,0 +1,5 @@
+[plugin]
+id = "review"
+api = 1
+version = "1.0.0"
+capabilities = ["command", "prompt", "tool", "session_start", "notify"]

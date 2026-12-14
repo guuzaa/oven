@@ -919,6 +919,15 @@ async fn ambiguous_trace_session_prefix_is_rejected() {
 fn skeleton_omits_user_and_tool_text() {
     let secret = "private words";
     for event in [
+        AgentEvent::Turn(TurnEvent::StepFinished {
+            index: 1,
+            stop: oven_proto::StepStop::ContinuationRequested,
+            provider_ms: 2,
+            sources: vec![oven_proto::DecisionSource {
+                plugin_id: "review".into(),
+                reason: Some(secret.into()),
+            }],
+        }),
         AgentEvent::Turn(TurnEvent::Prompt {
             text: secret.into(),
         }),

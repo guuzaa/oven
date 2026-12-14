@@ -74,6 +74,8 @@ pub enum TurnEvent {
     StepFinished {
         index: usize,
         stop: StepStop,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sources: Vec<DecisionSource>,
         /// How long the provider took to answer this step, retries
         /// included. The step's own wall time is the gap between this
         /// event's timestamp and the one that started it.
@@ -143,12 +145,24 @@ pub enum TurnEvent {
     },
 }
 
+/// Origin of a decision. Only full traces retain the optional explanation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionSource {
+    pub plugin_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// Why a step ended, which is also what the loop does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StepStop {
     /// The assistant asked for tools; the loop runs them and continues.
     ToolUse,
+    /// Commit this answer as an intermediate step.
+    ContinuationRequested,
+    /// The pending answer was rolled back before the turn failed or was cancelled.
+    CandidateDiscarded,
     /// The assistant answered; the loop stops.
     FinalAnswer,
 }
@@ -298,6 +312,7 @@ mod tests {
         let event = AgentEvent::Turn(TurnEvent::StepFinished {
             index: 2,
             stop: StepStop::ToolUse,
+            sources: Vec::new(),
             provider_ms: 120,
         });
         let json = serde_json::to_string(&event).unwrap();

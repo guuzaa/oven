@@ -33,8 +33,8 @@ pub use app_event::{
 pub use command::{Command, CommandResult};
 pub use error::{AgentError, MAX_ITERS_EXCEEDED};
 pub use event::{
-    AGENT_TARGET, AgentEvent, AgentEventEnvelope, CallOutcome, StepStop, StreamEvent, ToolEvent,
-    ToolOutputStream, ToolResult, TurnEvent,
+    AGENT_TARGET, AgentEvent, AgentEventEnvelope, CallOutcome, DecisionSource, StepStop,
+    StreamEvent, ToolEvent, ToolOutputStream, ToolResult, TurnEvent,
 };
 pub use id::{AgentId, InputId, ToolCallId, TurnId, UserRequestId};
 pub use input::{Delivery, Input, QueuedInput, QueuedInputView};
@@ -46,8 +46,8 @@ pub use permission::ToolPermission;
 pub use record::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
 pub use sink::{EventSink, NullSink, VecEventSink};
 pub use state::{
-    AppLevels, AppPhase, AppState, HistoryChangeReason, HistoryEntry, ModelChoice, ProviderView,
-    SessionState,
+    AppLevels, AppPhase, AppState, HistoryChangeReason, HistoryEntry, ModelChoice, PluginInfo,
+    PluginReview, ProviderView, SessionState, workflow_label,
 };
 pub use subagent::{NodeInfo, NodeStatus, progress};
 pub use todo::{TodoItem, TodoList, TodoStatus};
