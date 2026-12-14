@@ -9,17 +9,27 @@ pub(crate) enum Section {
     Environment,
     Mcp,
     Skills,
+    Memory,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Language,
         Self::Models,
         Self::Config,
         Self::Environment,
         Self::Mcp,
         Self::Skills,
+        Self::Memory,
     ];
+
+    pub fn available(has_project: bool) -> &'static [Self] {
+        if has_project {
+            &Self::ALL
+        } else {
+            &Self::ALL[..Self::ALL.len() - 1]
+        }
+    }
 
     pub fn title(self) -> Key {
         match self {
@@ -28,6 +38,7 @@ impl Section {
             Self::Config => Key::UserConfig,
             Self::Mcp => Key::Mcp,
             Self::Skills => Key::Skills,
+            Self::Memory => Key::Memory,
             Self::Environment => Key::Environment,
         }
     }
@@ -80,6 +91,11 @@ impl Desktop {
     }
 
     pub(super) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        if section == Section::Memory {
+            self.open_panel(Panel::Memory, cx);
+            self.reload_notes(cx);
+            return;
+        }
         self.preferences.section = Some(section);
         if matches!(section, Section::Mcp | Section::Skills) {
             self.load_extensions(section, cx);

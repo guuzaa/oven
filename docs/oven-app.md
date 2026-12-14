@@ -62,6 +62,8 @@ pending reply. The frontend receives snapshots and events.
 | `src/core/state.rs` | the rule that reads the published state off the agent and the router. |
 | `src/core/provider.rs` | routers, clients and the credential-free listings. |
 | `src/core/complete.rs` | the one prefix rule every completion list shares. |
+| `src/core/memory/evidence.rs` | validates and stores code references for compacted facts. |
+| `src/platform/git.rs` | queries tracked files and compares them with a recorded commit. |
 | `src/memory.rs` | the memory operations `/memory` and `oven mem` share. |
 | `src/platform/` | paths, the tracing subscriber, the trace of a run, the local shell envelope. |
 

@@ -1,6 +1,7 @@
 //! Code references for a fact collected during compaction.
-use super::*;
-use std::{path::Component, time::Duration};
+use crate::platform::git;
+use oven_mem::Memory;
+use std::path::{Component, Path};
 
 const KEY: &str = "x-oven-evidence";
 const MAX_FILES: usize = 8;
@@ -20,23 +21,6 @@ fn valid_file(path: &str) -> bool {
             .all(|p| matches!(p, Component::Normal(_)))
 }
 
-async fn git(root: &Path, args: &[&str], paths: &[String]) -> Option<std::process::Output> {
-    let mut cmd = tokio::process::Command::new("git");
-    #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
-    cmd.current_dir(root)
-        .kill_on_drop(true)
-        .arg("--literal-pathspecs")
-        .args(args);
-    if !paths.is_empty() {
-        cmd.arg("--").args(paths);
-    }
-    tokio::time::timeout(Duration::from_secs(2), cmd.output())
-        .await
-        .ok()?
-        .ok()
-}
-
 impl Evidence {
     pub(super) async fn attach(root: &Path, memory: &mut Memory, files: Vec<String>) {
         let mut paths: Vec<_> = files
@@ -46,34 +30,10 @@ impl Evidence {
             .collect();
         paths.sort();
         paths.dedup();
-        if paths.is_empty() {
-            return;
-        }
-        let Some(output) = git(root, &["rev-parse", "--verify", "HEAD"], &[])
-            .await
-            .filter(|o| o.status.success())
-        else {
+        let Some((commit, files)) = git::tracked_files(root, paths).await else {
             return;
         };
-        let commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let Some(tracked) = git(root, &["ls-tree", "-z", &commit], &paths)
-            .await
-            .filter(|o| o.status.success())
-        else {
-            return;
-        };
-        paths.retain(|p| {
-            tracked.stdout.split(|b| *b == 0).any(|s| {
-                s.starts_with(b"100") && s.splitn(2, |b| *b == b'\t').nth(1) == Some(p.as_bytes())
-            })
-        });
-        if paths.is_empty() {
-            return;
-        }
-        if let Ok(value) = serde_yaml::to_value(Self {
-            commit,
-            files: paths,
-        }) {
+        if let Ok(value) = serde_yaml::to_value(Self { commit, files }) {
             memory.metadata.extra.insert(KEY.into(), value);
         }
     }
@@ -90,36 +50,23 @@ impl Evidence {
 
     /// None means Git could not compare the reference, not that the code is unchanged.
     pub async fn changed(&self, root: &Path) -> Option<bool> {
-        let result = git(
-            root,
-            &[
-                "diff",
-                "--quiet",
-                "--no-ext-diff",
-                "--no-textconv",
-                &self.commit,
-            ],
-            &self.files,
-        )
-        .await?;
-        match result.status.code()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
+        git::changed(root, &self.commit, &self.files).await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::Evidence;
+    use oven_mem::{MemoryId, MemoryScope};
+    use std::{fs, process::Command};
+
     #[tokio::test]
     async fn tracks_only_project_files_and_detects_code_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let run = |args: &[&str]| {
             assert!(
-                std::process::Command::new("git")
+                Command::new("git")
                     .current_dir(root)
                     .args([
                         "-c",
@@ -138,7 +85,7 @@ mod tests {
             )
         };
         run(&["init", "-q"]);
-        std::fs::write(root.join("示例 文件"), "v1").unwrap();
+        fs::write(root.join("示例 文件"), "v1").unwrap();
         run(&["add", "."]);
         run(&["commit", "-qm", "base"]);
         let mut note = oven_mem::parse(
@@ -163,7 +110,7 @@ mod tests {
         let e = Evidence::from_note(&saved).unwrap();
         assert_eq!(e.files, ["示例 文件"]);
         assert_eq!(e.changed(root).await, Some(false));
-        std::fs::write(root.join("示例 文件"), "v2").unwrap();
+        fs::write(root.join("示例 文件"), "v2").unwrap();
         assert_eq!(e.changed(root).await, Some(true));
         run(&["commit", "-qam", "new"]);
         assert_eq!(e.changed(root).await, Some(true));

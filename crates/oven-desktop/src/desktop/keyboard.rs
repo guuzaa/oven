@@ -133,8 +133,9 @@ impl Desktop {
                 return;
             }
             let p = &self.preferences;
+            let sections = Section::available(self.active.is_some());
             let choices = match p.section {
-                None => Section::ALL.len(),
+                None => sections.len(),
                 Some(Section::Language) => Locale::ALL.len(),
                 _ => 0,
             };
@@ -156,7 +157,9 @@ impl Desktop {
                 "enter" if choices > 0 => {
                     if let Some(i) = p.cursor {
                         if p.section.is_none() {
-                            self.show_section(Section::ALL[i], cx);
+                            if let Some(&section) = sections.get(i) {
+                                self.show_section(section, cx);
+                            }
                         } else {
                             self.switch_language(Locale::ALL[i], cx);
                         }
@@ -180,6 +183,32 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if let Some(id) = self.active
+            && let Some(chat) = self.chats.get_mut(&id)
+            && chat.panel == Panel::Memory
+        {
+            let notes = &mut chat.notes;
+            match k.key.as_str() {
+                "escape" => self.navigate_back(cx),
+                "enter" if notes.selected.is_some() && !notes.editing => {
+                    notes.editing = true;
+                    self.refocus = true;
+                    cx.notify();
+                }
+                "c" if cmd && notes.selected.is_some() && !notes.editing => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        notes.body.read(cx).text.clone(),
+                    ));
+                }
+                "s" if cmd && notes.editing => self.save_note(false, cx),
+                "tab" if notes.editing => {
+                    cycle_focus(&[&notes.description, &notes.body], k.modifiers.shift, w, cx);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         if self.in_settings() && (cmd || !matches!(k.key.as_str(), "escape" | "tab" | "enter")) {
             return;
         }
@@ -195,37 +224,6 @@ impl Desktop {
         }
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
-        if c.panel == Panel::Memory && c.notes.selected.is_some() && !c.notes.editing {
-            match k.key.as_str() {
-                "escape" => c.notes.select(None, cx),
-                "enter" => c.notes.editing = true,
-                "c" if cmd => cx.write_to_clipboard(ClipboardItem::new_string(
-                    c.notes.body.read(cx).text.clone(),
-                )),
-                _ => return,
-            }
-            self.refocus = true;
-            cx.notify();
-            cx.stop_propagation();
-            return;
-        }
-        if c.panel == Panel::Memory && c.notes.editing {
-            if cmd && k.key == "s" {
-                self.save_note(false, cx);
-                cx.stop_propagation();
-                return;
-            }
-            if k.key == "tab" {
-                cycle_focus(
-                    &[&c.notes.description, &c.notes.body],
-                    k.modifiers.shift,
-                    w,
-                    cx,
-                );
-                cx.stop_propagation();
-                return;
-            }
-        }
         if cmd {
             match k.key.as_str() {
                 "n" => {

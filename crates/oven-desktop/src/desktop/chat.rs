@@ -75,6 +75,7 @@ pub(super) struct Chat {
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
+    pub(super) expanded_provider: Option<String>,
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
@@ -128,6 +129,7 @@ impl Chat {
             panel,
             settings_path: Vec::new(),
             model,
+            expanded_provider: None,
             todos_open: false,
             mode_cursor: None,
             feedback: Default::default(),
@@ -351,13 +353,20 @@ impl Chat {
         }
     }
     pub(super) fn back(&mut self, cx: &mut App) -> bool {
+        if self.panel == Panel::Memory && self.notes.back(cx) {
+            return false;
+        }
         if self.panel == Panel::Setup {
             self.setup
                 .key
                 .update(cx, |field, cx| field.set(String::new(), cx));
             self.feedback.local = None;
-            self.switch_panel(Panel::Providers);
-        } else if let Some(previous) = self.settings_path.pop() {
+            if !self.in_settings() {
+                self.switch_panel(Panel::Providers);
+                return false;
+            }
+        }
+        if let Some(previous) = self.settings_path.pop() {
             self.panel = previous;
             return self.settings_path.is_empty();
         } else {
@@ -373,7 +382,7 @@ impl Chat {
     pub(super) fn background_panel(&self) -> Panel {
         match self.settings_path.first() {
             // A form's input entities can only be mounted in one place.
-            Some(Panel::Models | Panel::Providers | Panel::Setup) => Panel::Chat,
+            Some(Panel::Models | Panel::Providers | Panel::Setup | Panel::Memory) => Panel::Chat,
             Some(origin) => *origin,
             None => self.panel,
         }

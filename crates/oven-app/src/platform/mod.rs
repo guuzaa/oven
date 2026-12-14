@@ -2,6 +2,7 @@
 //! another app module.
 
 pub mod dirs;
+pub(crate) mod git;
 pub mod id;
 pub mod log;
 pub mod shell;

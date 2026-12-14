@@ -241,7 +241,7 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.theme;
         let id = self.active.unwrap();
-        let model = m.id.clone();
+        let model = m.clone();
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
         t.button(m.id.clone(), label, false)
@@ -259,25 +259,46 @@ impl Desktop {
                 if s.active != Some(id) {
                     return;
                 }
-                let chat = s.chats.get_mut(&id).unwrap();
-                chat.select_model(model.clone());
-                if s.preferences.open {
-                    s.close_settings(cx);
-                }
-                s.refocus = true;
-                cx.notify();
+                s.activate_model(&model, cx);
             }))
     }
 
-    pub(super) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop) fn activate_model(
+        &mut self,
+        choice: &ModelChoice,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active else { return };
+        let settings = self.in_settings();
+        let chat = self.chats.get_mut(&id).unwrap();
+        if settings {
+            if chat.setup.configuring {
+                return;
+            }
+            let model = ModelId::from(choice.id.as_str());
+            let provider = ProviderName::from(model.vendor().unwrap_or(&choice.provider));
+            chat.prepare_setup(provider, Some(model.wire_id()), cx);
+            self.open_panel(Panel::Setup, cx);
+        } else {
+            chat.select_model(choice.id.clone());
+            self.refocus = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn model_groups(
+        &self,
+        models: &[ModelChoice],
+        active: &str,
+        query: &str,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
-        let levels = &c.frame.levels;
-        let active = levels.model.split(':').next().unwrap_or_default();
-        let groups = groups(&levels.models, active, &c.model.read(cx).text);
-        let mut rows = column().id("choices").flex_1().overflow_y_scroll().gap_1();
+        let groups = groups(models, active, query);
+        let mut rows = column().gap_1();
         if groups.is_empty() {
-            rows = rows.child(
-                t.muted(self.t(if levels.models.is_empty() {
+            return rows.child(
+                t.muted(self.t(if models.is_empty() {
                     Key::NoModels
                 } else {
                     Key::NoModelMatch
@@ -286,27 +307,78 @@ impl Desktop {
                 .text_center(),
             );
         }
-        for (provider, models) in groups {
-            rows = rows.child(
-                bar()
-                    .px_2()
-                    .mt_2()
-                    .h(px(30.))
-                    .border_b_1()
-                    .border_color(rgb(t.line))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(provider.to_owned()),
-                    )
-                    .child(t.muted(models.len().to_string())),
-            );
-            for m in models {
-                rows = rows.child(self.model_row(m, active, cx));
+        let searching = !query.trim().is_empty();
+        let id = self.active.unwrap();
+        let expanded_provider = if self.preferences.open {
+            self.preferences.expanded_provider.as_deref()
+        } else {
+            self.chats[&id].expanded_provider.as_deref()
+        };
+        for (index, (name, choices)) in groups.into_iter().enumerate() {
+            let current = choices.iter().find(|m| m.id == active);
+            let expanded = searching || expanded_provider == Some(name);
+            let provider = name.to_owned();
+            if searching {
+                rows = rows.child(
+                    bar()
+                        .px_2()
+                        .h(px(30.))
+                        .child(provider)
+                        .child(t.muted(choices.len().to_string())),
+                );
+            } else {
+                rows = rows.child(
+                    t.button(("model-group", index), provider.clone(), false)
+                        .aria_expanded(expanded)
+                        .justify_start()
+                        .h(px(38.))
+                        .bg(rgb(t.faint))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(div().flex_1())
+                        .when_some(current, |b, m| {
+                            b.child(
+                                t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())
+                                    .truncate(),
+                            )
+                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                        })
+                        .child(t.muted(choices.len().to_string()))
+                        .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active != Some(id) {
+                                return;
+                            }
+                            let next = (!expanded).then(|| provider.clone());
+                            if s.preferences.open {
+                                s.preferences.expanded_provider = next;
+                            } else {
+                                s.chats.get_mut(&id).unwrap().expanded_provider = next;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            if expanded {
+                rows = rows.child(
+                    column()
+                        .pl_3()
+                        .flex_shrink_0()
+                        .children(choices.into_iter().map(|m| self.model_row(m, active, cx))),
+                );
             }
         }
+        rows
+    }
+
+    pub(super) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let levels = &c.frame.levels;
+        let active = levels.model.split(':').next().unwrap_or_default();
+        let rows = self
+            .model_groups(&levels.models, active, &c.model.read(cx).text, cx)
+            .id("choices")
+            .flex_1()
+            .overflow_y_scroll();
         column()
             .flex_1()
             .gap_3()

@@ -175,20 +175,6 @@ impl Desktop {
                 .pt_2()
                 .border_t_1()
                 .border_color(rgb(t.line))
-                .when_some(self.active, |footer, id| {
-                    let selected = !self.preferences.open && self.chats[&id].panel == Panel::Memory;
-                    footer.child(
-                        t.nav("project-memory", Icon::Book, self.t(Key::Memory))
-                            .when(selected, |b| {
-                                b.bg(rgb(t.selected)).text_color(rgb(t.accent))
-                            })
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                if s.active == Some(id) {
-                                    s.open_notes(cx);
-                                }
-                            })),
-                    )
-                })
                 .child(
                     t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
                         .when(self.in_settings(), |b| {

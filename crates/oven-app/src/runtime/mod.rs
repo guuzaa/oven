@@ -20,6 +20,7 @@ use crate::capabilities::subagent::Subagents;
 use crate::commands::CommandOutcome;
 use crate::core::config::{AppConfig, ProviderConfig};
 use crate::core::event::EventBus;
+use crate::core::memory::save_candidate;
 use crate::core::session::{
     Session, SessionError, SessionStore, current_or_session_span, record_recent,
     record_session_span,
@@ -344,12 +345,7 @@ impl Runtime {
                     for candidate in candidates {
                         if let Some(id) = self
                             .control
-                            .drive(crate::memory::save_candidate(
-                                &self.root,
-                                store,
-                                candidate,
-                                source.clone(),
-                            ))
+                            .drive(save_candidate(&self.root, store, candidate, source.clone()))
                             .await
                         {
                             saved.push(format!("workspace/{id}"));

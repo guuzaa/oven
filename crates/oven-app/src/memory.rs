@@ -1,7 +1,6 @@
 //! Human-facing memory operations shared by `/memory` and `oven mem`.
 
-mod evidence;
-pub use evidence::Evidence;
+pub use crate::core::memory::Evidence;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,47 +53,6 @@ pub(crate) fn parse_ref(raw: &str) -> Result<MemoryRef, AppError> {
             id: parse_id(id).map_err(AppError::Runtime)?,
         }),
         _ => Ok(MemoryRef::Bare(parse_id(raw).map_err(AppError::Runtime)?)),
-    }
-}
-
-pub(crate) async fn save_candidate(
-    root: &Path,
-    store: &MemoryStore,
-    value: serde_json::Value,
-    source: Option<String>,
-) -> Option<MemoryId> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Candidate {
-        id: String,
-        description: String,
-        body: String,
-        #[serde(default)]
-        files: Vec<String>,
-    }
-    let candidate: Candidate = serde_json::from_value(value).ok()?;
-    if candidate.body.trim().is_empty() {
-        return None;
-    }
-    let id = MemoryId::new(&candidate.id).ok()?;
-    let mut memory = Memory {
-        id: id.clone(),
-        scope: MemoryScope::Workspace,
-        kind: oven_mem::MemoryKind::Fact,
-        description: candidate.description,
-        body: candidate.body,
-        source,
-        metadata: Default::default(),
-    };
-    Evidence::attach(root, &mut memory, candidate.files).await;
-    match store.insert_candidate(memory).await {
-        Ok(oven_mem::PutOutcome::Created) => Some(id),
-        Ok(_) => None,
-        Err(MemoryError::Conflict) => None,
-        Err(err) => {
-            tracing::warn!(%err,"skipped compact memory");
-            None
-        }
     }
 }
 

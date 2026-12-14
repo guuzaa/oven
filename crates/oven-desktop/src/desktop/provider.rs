@@ -153,6 +153,16 @@ impl Chat {
         if self.setup.configuring {
             return;
         }
+        self.prepare_setup(provider, None, cx);
+        self.open_panel(Panel::Setup, false);
+    }
+
+    pub(super) fn prepare_setup(
+        &mut self,
+        provider: ProviderName,
+        selected: Option<&str>,
+        cx: &mut App,
+    ) {
         let levels = &self.frame.levels;
         let name = provider.slug();
         let active = (levels.provider.name.as_deref() == Some(name)).then_some(&levels.provider);
@@ -161,8 +171,8 @@ impl Chat {
         let endpoint = active
             .and_then(|p| p.base_url.as_deref())
             .or_else(|| provider.base_url().filter(|_| !saved));
-        let model = active
-            .and_then(|p| p.model.as_deref())
+        let model = selected
+            .or_else(|| active.and_then(|p| p.model.as_deref()))
             .or_else(|| provider.default_model().filter(|_| !saved));
         let form = &mut self.setup;
         form.scroll = ScrollHandle::new();
@@ -182,7 +192,6 @@ impl Chat {
             .unwrap_or(ProviderKind::Completions);
         form.preset = (!matches!(provider, ProviderName::Custom(_))).then_some(provider);
         self.dismiss_error();
-        self.switch_panel(Panel::Setup);
     }
 }
 

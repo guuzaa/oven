@@ -46,6 +46,22 @@ impl Notes {
         }
     }
 
+    pub(in crate::desktop) fn back(&mut self, cx: &mut App) -> bool {
+        let Some(index) = self.selected else {
+            return false;
+        };
+        if !self.busy {
+            let revision = self.revision;
+            if self.editing && !self.importing {
+                self.select(Some(index), cx);
+                self.revision = revision;
+            } else {
+                self.select(None, cx);
+            }
+        }
+        true
+    }
+
     pub(in crate::desktop) fn select(&mut self, index: Option<usize>, cx: &mut App) {
         if self.importing && index.is_none() {
             self.rows.pop();
@@ -344,17 +360,9 @@ impl Desktop {
         .detach();
     }
 
-    pub(in crate::desktop) fn open_notes(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn reload_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        self.navigation.cancel();
-        self.clear_search(cx);
-        if self.preferences.open {
-            self.close_settings(cx);
-        }
         let chat = self.chats.get_mut(&id).unwrap();
-        chat.switch_panel(Panel::Memory);
-        self.refocus = true;
-        cx.notify();
         if chat.notes.busy || chat.notes.selected.is_some() {
             return;
         }
@@ -449,7 +457,7 @@ impl Desktop {
         let t = self.theme;
         let n = &chat.notes;
         let mut panel = column().flex_1().p_5().gap_2().child(
-            bar().gap_3().child(heading(self.t(Key::Memory))).child(
+            bar().child(
                 t.muted(chat.root.display().to_string())
                     .flex_1()
                     .min_w_0()
@@ -466,19 +474,7 @@ impl Desktop {
         }
         if let Some(i) = n.selected {
             let row = &n.rows[i];
-            let mut actions = bar()
-                .child(self.action(
-                    "cancel-note",
-                    self.t(if n.editing {
-                        Key::CancelDelete
-                    } else {
-                        Key::GoBack
-                    }),
-                    false,
-                    cx,
-                    |c, cx| c.notes.select(None, cx),
-                ))
-                .child(div().flex_1());
+            let mut actions = bar().child(div().flex_1());
             if !n.editing {
                 let body = row.body.clone();
                 actions = actions
@@ -637,7 +633,7 @@ impl Desktop {
                     .child(div().flex_1().min_w_0().child(t.field(&n.search, w, cx)))
                     .child(
                         t.button("reload-notes", self.t(Key::Reload), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.open_notes(cx))),
+                            .on_click(cx.listener(|s, _, _, cx| s.reload_notes(cx))),
                     ),
             )
             .child(

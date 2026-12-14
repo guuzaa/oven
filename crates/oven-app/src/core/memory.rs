@@ -1,9 +1,12 @@
-//! The vocabulary every memory path shares: how a reference is parsed and
-//! how a memory is shown.
+//! Shared memory rules and persistence of facts collected during compaction.
 
+mod evidence;
+
+pub use evidence::Evidence;
+use oven_mem::{Memory, MemoryError, MemoryId, MemoryKind, MemoryScope, MemoryStore, PutOutcome};
+use serde_json::Value;
 use std::fmt::Write;
-
-use oven_mem::{Memory, MemoryId, MemoryScope};
+use std::path::Path;
 
 pub(crate) const UNKNOWN_SCOPE: &str = "unknown memory scope";
 pub(crate) const KIND_LABEL: &str = "kind";
@@ -63,4 +66,45 @@ pub(crate) fn header(memory: &Memory) -> String {
         let _ = writeln!(out, "related: {}", refs.join(", "));
     }
     out
+}
+
+pub(crate) async fn save_candidate(
+    root: &Path,
+    store: &MemoryStore,
+    value: Value,
+    source: Option<String>,
+) -> Option<MemoryId> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Candidate {
+        id: String,
+        description: String,
+        body: String,
+        #[serde(default)]
+        files: Vec<String>,
+    }
+    let candidate: Candidate = serde_json::from_value(value).ok()?;
+    if candidate.body.trim().is_empty() {
+        return None;
+    }
+    let id = MemoryId::new(&candidate.id).ok()?;
+    let mut memory = Memory {
+        id: id.clone(),
+        scope: MemoryScope::Workspace,
+        kind: MemoryKind::Fact,
+        description: candidate.description,
+        body: candidate.body,
+        source,
+        metadata: Default::default(),
+    };
+    Evidence::attach(root, &mut memory, candidate.files).await;
+    match store.insert_candidate(memory).await {
+        Ok(PutOutcome::Created) => Some(id),
+        Ok(_) => None,
+        Err(MemoryError::Conflict) => None,
+        Err(err) => {
+            tracing::warn!(%err, "skipped compact memory");
+            None
+        }
+    }
 }

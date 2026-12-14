@@ -39,6 +39,7 @@ pub(crate) enum WindowCheck {
     Extension(Section),
     ExtensionEditor(Section),
     ModelPreferences,
+    ModelParameters,
     SettingsHome,
     SettingsProviders,
     SettingsModels,
@@ -816,6 +817,7 @@ impl WindowCheck {
                     Self::Extension(Section::Skills)
                 } else {
                     desktop.key(&key("down"), w, cx);
+                    desktop.key(&key("down"), w, cx);
                     desktop.key(&key("enter"), w, cx);
                     desktop.preferences.expanded_provider = Some("OpenAI".into());
                     Self::ModelPreferences
@@ -823,6 +825,24 @@ impl WindowCheck {
             }
             Self::ModelPreferences => {
                 if desktop.preferences.section != Some(Section::Models) {
+                    return Some(false);
+                }
+                let choice = chat.frame.levels.models[1].clone();
+                desktop.activate_model(&choice, cx);
+                Self::ModelParameters
+            }
+            Self::ModelParameters => {
+                if !chat.in_settings()
+                    || chat.panel != Panel::Setup
+                    || chat.setup.preset != Some(oven_llm::ProviderName::DeepSeek)
+                    || chat.setup.model.read(cx).text != "example"
+                    || chat.frame.levels.model != "openai/example"
+                {
+                    return Some(false);
+                }
+                desktop.navigate_back(cx);
+                if !desktop.preferences.open || desktop.preferences.section != Some(Section::Models)
+                {
                     return Some(false);
                 }
                 desktop.open_panel(Panel::Providers, cx);
@@ -837,6 +857,14 @@ impl WindowCheck {
             }
             Self::SettingsModels => {
                 if chat.panel != Panel::Models || !chat.in_settings() {
+                    return Some(false);
+                }
+                let choice = chat.frame.levels.models[0].clone();
+                desktop.activate_model(&choice, cx);
+                desktop.key(&key("escape"), w, cx);
+                if desktop.chats[&active].panel != Panel::Models
+                    || !desktop.chats[&active].in_settings()
+                {
                     return Some(false);
                 }
                 desktop.key(&key("escape"), w, cx);
@@ -910,8 +938,8 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
-                desktop.preferences.open = true;
-                desktop.open_notes(cx);
+                desktop.show_settings(cx);
+                desktop.show_section(Section::Memory, cx);
                 Self::Notes
             }
             Self::Notes => {
@@ -944,6 +972,24 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
+                desktop.navigate_back(cx);
+                let notes = &desktop.chats[&active].notes;
+                if notes.editing || notes.selected != Some(0) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                let chat = &desktop.chats[&active];
+                if chat.notes.selected.is_some()
+                    || chat.panel != Panel::Memory
+                    || !chat.in_settings()
+                {
+                    return Some(false);
+                }
+                desktop.navigate_back(cx);
+                if !desktop.preferences.open || desktop.preferences.section.is_some() {
+                    return Some(false);
+                }
+                desktop.close_settings(cx);
                 desktop.handoff(active, cx);
                 Self::Handoff
             }

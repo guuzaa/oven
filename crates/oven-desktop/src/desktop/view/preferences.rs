@@ -15,6 +15,7 @@ impl Desktop {
                 self.preferences_view(w, cx),
             ),
             Some(c) => match c.panel {
+                Panel::Memory => (Key::Memory, self.notes_panel(w, c, cx)),
                 Panel::Providers => (Key::Providers, self.providers(c, cx)),
                 Panel::Models => (Key::Models, self.models(w, c, cx)),
                 Panel::Setup => (Key::Configure, self.setup(w, c, cx)),
@@ -79,7 +80,7 @@ impl Desktop {
                             && matches!(self.preferences.section, None | Some(Section::Language))
                         {
                             if self.preferences.section.is_none() {
-                                440.
+                                if self.active.is_some() { 496. } else { 440. }
                             } else {
                                 320.
                             }
@@ -105,13 +106,17 @@ impl Desktop {
         let content = match p.section {
             None => {
                 let mut menu = column().gap_1();
-                for (i, section) in Section::ALL.into_iter().enumerate() {
+                for (i, section) in Section::available(self.active.is_some())
+                    .iter()
+                    .copied()
+                    .enumerate()
+                {
                     let icon = match section {
                         Section::Language => Icon::Language,
                         Section::Models => Icon::Agent,
                         Section::Config => Icon::Settings,
                         Section::Mcp => Icon::Fork,
-                        Section::Skills => Icon::Book,
+                        Section::Skills | Section::Memory => Icon::Book,
                         Section::Environment => Icon::Trace,
                     };
                     let detail = match section {
@@ -163,6 +168,7 @@ impl Desktop {
                 }
                 languages
             }
+            Some(Section::Memory) => unreachable!("memory opens as a project panel"),
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
             Some(section @ (Section::Mcp | Section::Skills)) => {
@@ -184,7 +190,6 @@ impl Desktop {
 
     fn model_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let p = &self.preferences;
         let mut model = column().gap_2();
         if let Some(i) = self.active {
             let mut buttons = bar();
@@ -200,50 +205,7 @@ impl Desktop {
             let levels = &self.chats[&i].frame.levels;
             let active = levels.model.split(':').next().unwrap_or_default();
             if !levels.provider.needs_setup() {
-                for (index, (name, choices)) in settings::groups(&levels.models, active, "")
-                    .into_iter()
-                    .enumerate()
-                {
-                    let expanded = p.expanded_provider.as_deref() == Some(name);
-                    let current = choices.iter().find(|m| m.id == active);
-                    let provider = name.to_owned();
-                    model = model.child(
-                        t.button(("settings-group", index), provider.clone(), false)
-                            .aria_expanded(expanded)
-                            .justify_start()
-                            .h(px(38.))
-                            .bg(rgb(t.faint))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(div().flex_1())
-                            .when_some(current, |b, m| {
-                                b.child(
-                                    t.muted(
-                                        oven_llm::ModelId::from(m.id.as_str()).wire_id().to_owned(),
-                                    )
-                                    .truncate(),
-                                )
-                                .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
-                            })
-                            .child(t.muted(choices.len().to_string()))
-                            .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.preferences.expanded_provider =
-                                    (!expanded).then(|| provider.clone());
-                                cx.notify();
-                            })),
-                    );
-                    if expanded {
-                        model = model.child(
-                            column()
-                                .id(("provider-models", index))
-                                .max_h(px(200.))
-                                .overflow_y_scroll()
-                                .children(
-                                    choices.into_iter().map(|m| self.model_row(m, active, cx)),
-                                ),
-                        );
-                    }
-                }
+                model = model.child(self.model_groups(&levels.models, active, "", cx));
             }
             model = model.child(buttons);
         } else {
