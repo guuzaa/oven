@@ -177,7 +177,7 @@ impl Desktop {
         let field = c.composer.draft.read(cx);
         let k = &e.keystroke;
         if self.preferences.open
-            || self.session_menu.is_some()
+            || self.menu.is_some()
             || c.panel != Panel::Chat
             || c.pending().is_some()
             || c.mode_cursor.is_some()

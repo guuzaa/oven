@@ -1,4 +1,16 @@
 use super::*;
+
+pub(super) fn next_index(len: usize, current: Option<usize>, reverse: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(if reverse {
+        (current.unwrap_or(0) + len - 1) % len
+    } else {
+        current.map_or(0, |i| (i + 1) % len)
+    })
+}
+
 fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) -> usize {
     let current = fields.iter().position(|f| f.read(cx).focus.is_focused(w));
     let next = if reverse {
@@ -45,13 +57,6 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.message_menu.take().is_some() || self.session_menu.take().is_some() {
-            cx.notify();
-            if k.key == "escape" {
-                cx.stop_propagation();
-                return;
-            }
-        }
         let cmd = if cfg!(target_os = "macos") {
             k.modifiers.platform
         } else {
@@ -68,12 +73,39 @@ impl Desktop {
             return;
         }
         if self.search.read(cx).focus.is_focused(w) && !cmd {
-            if k.key == "enter" {
-                let first = self.groups(cx).iter().find_map(|g| g.chats.first());
-                if let Some(item) = first {
-                    self.select_session(item.target.clone(), cx)
+            if matches!(k.key.as_str(), "up" | "down" | "enter")
+                || (k.key == "f10" && k.modifiers.shift)
+            {
+                let results = self
+                    .groups(cx)
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(group, g)| g.chats.iter().map(move |item| (group, item)))
+                    .collect::<Vec<_>>();
+                let current = results
+                    .iter()
+                    .position(|(_, item)| Some(&item.target) == self.search_target.as_ref());
+                if k.key == "enter" || k.key == "f10" {
+                    if let Some((_, item)) = results.get(current.unwrap_or(0)) {
+                        if k.key == "enter" {
+                            self.select_session(item.target.clone(), cx);
+                        } else if !self.search.read(cx).text.trim().is_empty() {
+                            self.show_menu(
+                                self.search.read(cx).bounds().bottom_left(),
+                                menu::Subject::Session((*item).clone()),
+                            );
+                            cx.notify();
+                        }
+                    }
+                } else if !self.search.read(cx).text.trim().is_empty()
+                    && let Some(i) = next_index(results.len(), current, k.key == "up")
+                {
+                    let (group, item) = results[i];
+                    self.tree_scroll.scroll_to_item(group + 1 + i);
+                    self.search_target = Some(item.target.clone());
+                    cx.notify();
                 }
-                cx.stop_propagation()
+                cx.stop_propagation();
             }
             return;
         }
@@ -279,5 +311,19 @@ impl Desktop {
         }
         cx.stop_propagation();
         cx.notify()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_index;
+
+    #[test]
+    fn keyboard_selection_starts_at_either_end_and_wraps() {
+        assert_eq!(next_index(0, None, true), None);
+        assert_eq!(next_index(3, None, false), Some(0));
+        assert_eq!(next_index(3, None, true), Some(2));
+        assert_eq!(next_index(3, Some(2), false), Some(0));
+        assert_eq!(next_index(3, Some(0), true), Some(2));
     }
 }

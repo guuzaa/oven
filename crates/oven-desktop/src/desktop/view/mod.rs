@@ -408,6 +408,7 @@ impl Render for Desktop {
             .text_size(px(14.))
             .line_height(px(21.))
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::menu_key))
             .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
@@ -415,8 +416,7 @@ impl Render for Desktop {
                 root.child(self.sidebar(w, cx))
             })
             .child(main)
-            .children(self.session_popup(cx))
-            .children(self.message_popup(cx))
+            .children(self.popup(cx))
             .children(self.message_editor(w, cx))
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))

@@ -7,6 +7,7 @@ mod handoff;
 mod images;
 mod keyboard;
 mod mentions;
+mod menu;
 mod preferences;
 mod provider;
 mod sessions;
@@ -41,8 +42,9 @@ pub struct Desktop {
     deleting: Option<PathBuf>,
     branching: bool,
     editor: Option<branch::Editor>,
-    message_menu: Option<(Point<Pixels>, usize)>,
-    session_menu: Option<sessions::SessionMenu>,
+    menu: Option<menu::Menu>,
+    search_target: Option<sessions::Target>,
+    tree_scroll: ScrollHandle,
     error: Option<Caption>,
     recent: Vec<PathBuf>,
     expanded: std::collections::HashSet<PathBuf>,
@@ -69,6 +71,8 @@ impl Desktop {
         let search = Field::new(Key::Search, false, cx);
         cx.observe(&search, |s: &mut Self, _, cx| {
             s.groups.take();
+            s.search_target = None;
+            s.tree_scroll.set_offset(Point::default());
             cx.notify()
         })
         .detach();
@@ -94,8 +98,9 @@ impl Desktop {
             deleting: None,
             branching: false,
             editor: None,
-            message_menu: None,
-            session_menu: None,
+            menu: None,
+            search_target: None,
+            tree_scroll: ScrollHandle::new(),
             error: None,
             preview: None,
             refocus: false,
@@ -202,7 +207,7 @@ impl Desktop {
         }
         self.clear_search(cx);
         self.editor = None;
-        self.message_menu = None;
+        self.menu = None;
         self.active = Some(i);
         self.trim_chats(cx);
         self.refocus = true;
@@ -340,7 +345,8 @@ impl Desktop {
                 )
                 .detach();
                 cx.observe(&s.chats[&i].composer.draft, move |s, _, cx| {
-                    s.refresh_mentions(i, cx)
+                    s.refresh_mentions(i, cx);
+                    cx.notify();
                 })
                 .detach();
                 if let Some(branch::Draft { text, images }) = draft {

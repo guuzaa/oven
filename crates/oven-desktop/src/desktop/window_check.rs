@@ -58,6 +58,7 @@ pub(crate) enum WindowCheck {
     Selected,
     Partial,
     Complete,
+    SearchResult,
     Ready,
     AnswerMenu,
     AnswerFooter,
@@ -176,7 +177,13 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
+                if !chat.can_submit_message(cx) {
+                    return Some(false);
+                }
                 chat.send(cx);
+                if chat.can_submit_message(cx) {
+                    return Some(false);
+                }
                 Self::Partial
             }
             Self::Partial => {
@@ -194,11 +201,34 @@ impl WindowCheck {
                 if !chat.idle() {
                     return None;
                 }
+                if chat.can_submit_message(cx) {
+                    return Some(false);
+                }
                 chat.list.scroll_to(gpui::ListOffset {
                     item_ix: 0,
                     offset_in_item: px(0.),
                 });
                 cx.notify();
+                desktop.show_search(w, cx);
+                desktop
+                    .search
+                    .update(cx, |f, cx| f.set("首次对话".into(), cx));
+                Self::SearchResult
+            }
+            Self::SearchResult => {
+                desktop.key(&key("down"), w, cx);
+                if desktop.search_target != Some(super::sessions::Target::Live(active)) {
+                    return Some(false);
+                }
+                desktop.key(&key("shift-f10"), w, cx);
+                if desktop.menu.is_none() {
+                    return Some(false);
+                }
+                desktop.menu_key(&key("escape"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                if desktop.filtering {
+                    return Some(false);
+                }
                 Self::Ready
             }
             Self::Ready => {
@@ -210,11 +240,20 @@ impl WindowCheck {
                 Self::AnswerMenu
             }
             Self::AnswerMenu => {
-                let (_, index) = desktop.message_menu?;
+                let super::menu::Subject::Message(index) = desktop.menu.as_ref()?.subject else {
+                    return Some(false);
+                };
                 if chat.frame.history.rows.get(index)?.body != "流式回复" {
                     return Some(false);
                 }
-                desktop.key(&key("escape"), w, cx);
+                desktop.menu_key(&key("down"), w, cx);
+                if desktop.menu.as_ref()?.selected != Some(Key::Copy) {
+                    return Some(false);
+                }
+                desktop.menu_key(&key("escape"), w, cx);
+                if desktop.menu.is_some() {
+                    return Some(false);
+                }
                 Self::AnswerFooter
             }
             Self::AnswerFooter => {
@@ -360,7 +399,7 @@ impl WindowCheck {
             Self::Streaming => {
                 let bounds = chat.list.bounds_for_item(1)?;
                 if bounds.size.height != px(40.)
-                    || chat.list.bounds_for_item(0)?.size.height != px(32.)
+                    || chat.list.bounds_for_item(0)?.size.height <= px(32.)
                 {
                     return Some(false);
                 }

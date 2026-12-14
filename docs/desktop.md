@@ -158,7 +158,7 @@ and requests confirmation for command execution.
 | New chat in the current project | ⌘N | Ctrl+N |
 | Show or hide the sidebar | ⌘B | Ctrl+B |
 | Find a project or chat | ⌘F | Ctrl+F |
-| Send or open the first search result | Enter | Enter |
+| Send or open the selected search result | Enter | Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
 | Select all, copy, cut, paste | ⌘A, ⌘C, ⌘X, ⌘V | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V |
 | Undo a text edit | ⌘Z | Ctrl+Z |
@@ -187,7 +187,12 @@ chat icon. Running chats and pending questions show their status beside
 the title. Other chats show the time since their last activity.
 
 Use the filter icon to search projects and conversation titles, including
-collapsed folders. Esc clears the filter and restores the expanded folders.
+collapsed folders. Type a query, use ↑/↓ to select a chat and press Enter
+to open it. Enter defaults to the first match. Shift+F10 opens the selected
+chat’s menu. In chat, project and message menus, use ↑/↓ or Tab to choose
+an action, Enter to activate it and Esc to dismiss the menu. Esc in the
+search field clears the filter and restores the expanded folders.
+
 Use **+ Image**, drop PNG or JPEG files on the composer, or paste a
 screenshot to attach up to four images. Click a thumbnail to enlarge it.
 Follow-up prompts send the images still in context to the selected model.
@@ -197,7 +202,7 @@ The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent projects in `~/.oven/desktop-projects.json` and also looks up
 saved CLI projects. Switching between live chats retains their drafts.
 
-Click the trash icon beside a project to remove all its chats, branches,
+Choose **⋯ → Delete project** beside a project to remove all its chats, branches,
 drafts and chat attachments after confirmation. This includes saved chats
 hidden by the filter. Project files and project memory stay in place.
 Wait for active turns to finish and close other clients using these chats.
@@ -206,7 +211,7 @@ Right-click a message to copy it or a selected passage. In an input field,
 right-click to paste, or select text to also see Cut and Copy. Once a turn
 finishes, choose **Branch from here** below an assistant answer to start
 a new chat ending with that answer. To revise your own input, choose
-**Edit** beside it, then **Continue** to review the revised draft and
+**Edit in a new branch** beside it, then **Create branch** to review the revised draft and
 attachments before sending. The original chat stays in the sidebar. Branches share the project working directory,
 so branching does not undo file changes.
 

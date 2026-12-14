@@ -266,7 +266,11 @@ impl Reading {
             actions = actions.child(
                 t.control((id, index))
                     .w(px(28.))
-                    .aria_label(lang.get(key))
+                    .aria_label(lang.get(if key == Key::Edit {
+                        Key::EditBranch
+                    } else {
+                        key
+                    }))
                     .text_color(rgb(t.muted))
                     .child(icon.draw(15.))
                     .on_click(move |_, w, cx| {
@@ -690,7 +694,10 @@ impl Reading {
                             if !chat.reading.contains(index, pos) {
                                 chat.reading.clear_selection();
                             }
-                            app.message_menu = Some((e.position, index.0));
+                            app.show_menu(
+                                e.position,
+                                super::super::menu::Subject::Message(index.0),
+                            );
                             cx.stop_propagation();
                             cx.notify();
                         });

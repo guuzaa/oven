@@ -188,25 +188,11 @@ impl Activity {
         }
     }
 
-    pub fn answering(f: &Frame) -> Option<usize> {
-        let rows = &f.history.rows;
-        (f.levels.phase.is_active() && f.pending.is_none() && rows.last()?.kind == RowKind::User)
-            .then(|| rows.len() - 1)
-    }
-
     pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) {
-        let answering = Self::answering(f);
-        let old_answering = Self::answering(previous);
-        let prefix = if Arc::ptr_eq(&previous.history, &f.history) && answering == old_answering {
+        let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             self.items.len() + shared_prefix(&previous.live, &f.live)
         } else {
-            let mut shared = shared_prefix(&previous.history.rows, &f.history.rows);
-            // A shared question row changes height when the animation starts or ends.
-            if answering != old_answering
-                && let Some(index) = answering.or(old_answering)
-            {
-                shared = shared.min(index);
-            }
+            let shared = shared_prefix(&previous.history.rows, &f.history.rows);
             self.open.retain(|&i| i < shared);
             self.rebuild(&f.history.rows);
             self.items

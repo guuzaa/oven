@@ -1,11 +1,6 @@
 use super::*;
 use std::{collections::BTreeSet, rc::Rc};
 
-pub(in crate::desktop) struct SessionMenu {
-    pub position: Point<Pixels>,
-    pub item: Rc<Item>,
-}
-
 #[derive(Default)]
 pub(in crate::desktop) struct Pins {
     pub saved: BTreeSet<String>,
@@ -50,7 +45,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn toggle_pin(&mut self, item: &Item, cx: &mut Context<Self>) {
-        self.session_menu = None;
+        self.menu = None;
         self.groups.take();
         let id = match &item.target {
             Target::Saved(_, key) => Some(key.clone()),
@@ -80,7 +75,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.session_menu = None;
+        self.menu = None;
         cx.notify();
         let answer = w.prompt(
             PromptLevel::Warning,
@@ -234,7 +229,7 @@ impl Desktop {
         self.deleting = Some(root.clone());
         self.groups.take();
         self.failed_open = None;
-        self.session_menu = None;
+        self.menu = None;
         let mut shutdown = Vec::new();
         for id in chats {
             let chat = self.chats.remove(&id).unwrap();
@@ -243,7 +238,6 @@ impl Desktop {
             drop(chat.tx);
             shutdown.push(chat.done);
             if self.active == Some(id) {
-                self.message_menu = None;
                 self.preview = None;
                 self.editor = None;
                 self.active = None;

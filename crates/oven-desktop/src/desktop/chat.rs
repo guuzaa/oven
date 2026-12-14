@@ -464,11 +464,21 @@ impl Chat {
         }
     }
 
-    fn submit_message(&mut self, cx: &mut App) {
+    pub(super) fn can_submit_message(&self, cx: &App) -> bool {
         if !self.frame.levels.phase.is_idle()
             || self.composer.submission.is_some()
             || self.composer.draft.read(cx).composing()
         {
+            return false;
+        }
+        self.frame.levels.provider.needs_setup()
+            || (!self.composer.importing
+                && (!self.composer.images.is_empty()
+                    || !self.composer.draft.read(cx).text.trim().is_empty()))
+    }
+
+    fn submit_message(&mut self, cx: &mut App) {
+        if !self.can_submit_message(cx) {
             return;
         }
         if self.frame.levels.provider.needs_setup() {
@@ -476,9 +486,6 @@ impl Chat {
             return;
         }
         let text = self.composer.draft.read(cx).text.clone();
-        if self.composer.importing || (text.trim().is_empty() && self.composer.images.is_empty()) {
-            return;
-        }
         self.mode_cursor = None;
         self.composer.last = text.clone();
         let input = if self.composer.images.is_empty() {

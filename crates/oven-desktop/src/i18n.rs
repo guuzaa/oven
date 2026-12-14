@@ -109,6 +109,10 @@ catalog! {
     ChatBusy:"请等对话空闲后再删除。","Wait for the chat to become idle before deleting it.","チャットの処理が終わってから削除してください。","채팅 작업이 끝난 후 삭제하세요.";
     ShowSidebar:"展开侧栏","Show sidebar","サイドバーを表示","사이드바 표시";
     HideSidebar:"收起侧栏","Hide sidebar","サイドバーを隠す","사이드바 숨기기";
+    ProjectActions:"项目操作","Project actions","プロジェクト操作","프로젝트 메뉴";
+    EditBranch:"在新分支中修改","Edit in a new branch","新しい分岐で編集","새 분기에서 수정";
+    BranchHint:"原对话会保留。修改后的消息将作为草稿打开，不会自动发送。","The original chat stays intact. Your edit opens as an unsent draft.","元のチャットは残ります。編集内容は下書きとして開き、自動送信されません。","원래 채팅은 유지됩니다. 수정한 메시지는 자동으로 전송되지 않고 초안으로 열립니다.";
+    CreateBranch:"创建分支","Create branch","分岐を作成","분기 만들기";
     ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
     RemoveImage:"移除图片","Remove image","画像を削除","이미지 제거";
     NoModels:"暂无可用模型。请配置服务商，或直接输入模型 ID。","Configure a provider or enter a model ID to get started.","プロバイダーを設定するか、モデル ID を入力してください。","제공업체를 설정하거나 모델 ID를 입력하세요.";

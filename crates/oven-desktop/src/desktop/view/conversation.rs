@@ -155,15 +155,6 @@ impl Desktop {
                     let Some(row) = Activity::row(&c.frame, raw) else {
                         return div().into_any_element();
                     };
-                    if Activity::answering(&c.frame) == Some(raw) {
-                        return bar()
-                            .w_full()
-                            .justify_end()
-                            .h(px(32.))
-                            .px_2()
-                            .child(answer_dots(style.theme, style.lang))
-                            .into_any_element();
-                    }
                     if row.running && matches!(row.kind, RowKind::Thinking(_)) {
                         return transcript::thinking_preview(&row.body, style);
                     }
@@ -174,7 +165,7 @@ impl Desktop {
                             let _ = target.update(cx, |s, cx| {
                                 if let Some(chat) = style.current(s) {
                                     chat.reading.clear_selection();
-                                    s.message_menu = Some((ev.position, raw));
+                                    s.show_menu(ev.position, menu::Subject::Message(raw));
                                     cx.notify();
                                 }
                             });
@@ -537,11 +528,31 @@ impl Desktop {
         }
         // Keep one fixed slot at the trailing edge, including while a request is pending.
         if phase.is_idle() {
-            controls = controls.child(
-                self.action("send", self.t(Key::Send), true, cx, Chat::send)
-                    .w(px(88.))
-                    .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
-            );
+            let setup = levels.provider.needs_setup();
+            let label = self.t(if setup { Key::Providers } else { Key::Send });
+            let send = if c.can_submit_message(cx) {
+                self.action("send", label, true, cx, Chat::send)
+                    .when(!setup, |b| {
+                        b.w(px(88.))
+                            .child(Icon::Send.draw(16.).text_color(rgb(t.page)))
+                    })
+            } else {
+                bar()
+                    .id("send")
+                    .h(px(34.))
+                    .when(!setup, |b| b.w(px(88.)))
+                    .when(setup, |b| b.px_3())
+                    .justify_center()
+                    .rounded(px(8.))
+                    .bg(rgb(t.selected))
+                    .text_color(rgb(t.muted))
+                    .text_size(px(13.))
+                    .child(label)
+                    .when(!setup, |b| {
+                        b.child(Icon::Send.draw(16.).text_color(rgb(t.muted)))
+                    })
+            };
+            controls = controls.child(send);
         } else if phase.is_active() {
             controls = controls.child(
                 self.action("cancel", self.t(Key::Stop), false, cx, |c, _| c.cancel())
@@ -617,7 +628,9 @@ impl Desktop {
                     )))
                     .child(
                         t.muted(self.t(Key::Keys))
-                            .when(!phase.is_idle(), |b| b.invisible()),
+                            .when(!phase.is_idle() || levels.provider.needs_setup(), |b| {
+                                b.invisible()
+                            }),
                     ),
             )
     }

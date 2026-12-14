@@ -1,35 +1,6 @@
 use super::*;
 
 impl Desktop {
-    pub(super) fn message_popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (position, index) = self.message_menu?;
-        let c = self.chats.get(&self.active?)?;
-        let row = Activity::row(&c.frame, index);
-        if row.is_none() && c.pending().is_none() {
-            return None;
-        }
-        let mut menu = column().on_mouse_down_out(cx.listener(|s, _, _, cx| {
-            s.message_menu = None;
-            cx.notify();
-        }));
-        for (id, icon, action) in [
-            ("copy-message", Icon::Copy, Key::Copy),
-            ("edit-message", Icon::New, Key::Edit),
-            ("branch-message", Icon::Fork, Key::Fork),
-        ] {
-            if action != Key::Copy
-                && (row.and_then(Row::branch_action) != Some(action) || !c.idle() || self.branching)
-            {
-                continue;
-            }
-            menu =
-                menu.child(self.theme.nav(id, icon, self.t(action)).on_click(
-                    cx.listener(move |s, _, w, cx| s.message_action(index, action, w, cx)),
-                ));
-        }
-        Some(crate::ui::popup(position, menu, self.theme))
-    }
-
     pub(super) fn message_editor(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
         let editor = self.editor.as_ref()?;
         let t = self.theme;
@@ -57,8 +28,9 @@ impl Desktop {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.t(Key::Edit)),
+                                .child(self.t(Key::EditBranch)),
                         )
+                        .child(t.muted(self.t(Key::BranchHint)))
                         .child(t.field(&field, w, cx))
                         .child(
                             bar()
@@ -72,14 +44,13 @@ impl Desktop {
                                         })),
                                 )
                                 .child(
-                                    t.button("save-edit", self.t(Key::Continue), true).on_click(
-                                        cx.listener(move |s, _, _, cx| {
+                                    t.button("save-edit", self.t(Key::CreateBranch), true)
+                                        .on_click(cx.listener(move |s, _, _, cx| {
                                             let text = field.read(cx).text.clone();
                                             if !text.trim().is_empty() {
                                                 s.branch(index, Some(text), cx);
                                             }
-                                        }),
-                                    ),
+                                        })),
                                 ),
                         ),
                 ),

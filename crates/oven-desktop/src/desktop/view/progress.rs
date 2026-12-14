@@ -60,7 +60,7 @@ impl Desktop {
             _ => status,
         };
         if running {
-            summary = summary.child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)));
+            summary = summary.child(answer_dots(t, self.lang));
         }
         summary = summary.child(t.muted(text).flex_1().min_w_0().truncate());
         let mut progress = column().gap_1().child(summary);

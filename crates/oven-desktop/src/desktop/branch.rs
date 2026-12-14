@@ -150,7 +150,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.message_menu = None;
+        self.menu = None;
         cx.notify();
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];

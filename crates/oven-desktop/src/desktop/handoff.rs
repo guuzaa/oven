@@ -83,7 +83,7 @@ fn draft(
 
 impl Desktop {
     pub(super) fn handoff(&mut self, id: ChatId, cx: &mut Context<Self>) {
-        self.session_menu = None;
+        self.menu = None;
         let Some(c) = self.chats.get(&id).filter(|c| c.idle()) else {
             return;
         };

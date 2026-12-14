@@ -109,7 +109,7 @@ impl Desktop {
     }
 
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
-        self.session_menu = None;
+        self.menu = None;
         self.navigation.cancel();
         self.clear_search(cx);
         if self.preferences.open {

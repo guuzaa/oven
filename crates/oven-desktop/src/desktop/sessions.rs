@@ -1,6 +1,6 @@
 mod actions;
 use super::*;
-pub(super) use actions::{Pins, SessionMenu};
+pub(super) use actions::Pins;
 use std::{cmp::Reverse, collections::HashMap, path::Path, time::SystemTime};
 use tokio::sync::oneshot;
 
@@ -85,7 +85,7 @@ impl Navigation {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
     Live(ChatId),
     Saved(PathBuf, String),
@@ -189,6 +189,7 @@ impl Desktop {
     }
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
         self.filtering = false;
+        self.search_target = None;
         if !self.search.read(cx).text.is_empty() {
             self.search.update(cx, |f, cx| f.set(String::new(), cx));
         }

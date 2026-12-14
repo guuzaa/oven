@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::sessions::{Item, SessionMenu, Target};
+use super::super::sessions::{Item, Target};
 
 const SESSION_PAGE: usize = 6;
 
@@ -208,6 +208,7 @@ impl Desktop {
         let t = self.theme;
         let mut tree = column()
             .id("project-tree")
+            .track_scroll(&self.tree_scroll)
             .flex_1()
             .overflow_y_scroll()
             .gap(px(2.));
@@ -215,6 +216,8 @@ impl Desktop {
         if groups.is_empty() && self.filtering {
             tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
         }
+        let searching = !self.search.read(cx).text.trim().is_empty();
+        let mut result = 0;
         for (i, group) in groups.iter().enumerate() {
             let path = group.root.clone();
             let toggle = path.clone();
@@ -267,14 +270,18 @@ impl Desktop {
                             })),
                     )
                     .child(
-                        t.control("delete-project")
-                            .aria_label(self.t(Key::DeleteProject))
-                            .w(px(26.))
+                        t.control("project-actions")
+                            .aria_label(self.t(Key::ProjectActions))
+                            .w(px(28.))
                             .h(px(28.))
                             .text_color(rgb(t.muted))
-                            .child(Icon::Trash.draw(15.))
+                            .child("⋯")
                             .on_click(cx.listener(move |s, _, w, cx| {
-                                s.confirm_project(delete.clone(), w, cx)
+                                s.show_menu(
+                                    w.mouse_position(),
+                                    menu::Subject::Project(delete.clone()),
+                                );
+                                cx.notify();
                             })),
                     )
                     .child(
@@ -303,14 +310,20 @@ impl Desktop {
                             ),
                     );
                 }
-                let limit = if self.search.read(cx).text.trim().is_empty() {
-                    self.session_limits
-                        .get(&group.root)
-                        .copied()
-                        .unwrap_or(SESSION_PAGE)
-                } else {
-                    group.chats.len()
-                };
+                // Search results are direct children so the scroll handle can reveal the cursor.
+                if searching {
+                    tree = tree.child(folder);
+                    for item in &group.chats {
+                        tree = tree.child(self.session_row(result, item.clone(), cx));
+                        result += 1;
+                    }
+                    continue;
+                }
+                let limit = self
+                    .session_limits
+                    .get(&group.root)
+                    .copied()
+                    .unwrap_or(SESSION_PAGE);
                 let mut shown = 0;
                 for (j, item) in visible_sessions(&group.chats, limit, |item| {
                     matches!(item.target, Target::Live(id) if self.active == Some(id)
@@ -341,70 +354,6 @@ impl Desktop {
             tree = tree.child(folder);
         }
         tree
-    }
-
-    pub(super) fn session_popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let menu = self.session_menu.as_ref()?;
-        let t = self.theme;
-        let pin = menu.item.clone();
-        let delete = menu.item.clone();
-        let label = if pin.pinned {
-            Key::UnpinChat
-        } else {
-            Key::PinChat
-        };
-        let handoff = match menu.item.target {
-            Target::Live(id)
-                if self
-                    .chats
-                    .get(&id)
-                    .is_some_and(|c| c.idle() && c.frame.levels.session.id.is_some()) =>
-            {
-                Some(id)
-            }
-            _ => None,
-        };
-        let content = column()
-            .w(px(210.))
-            .p_1()
-            .rounded_lg()
-            .bg(rgb(t.page))
-            .border_1()
-            .border_color(rgb(t.line))
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down_out(cx.listener(|s, _, _, cx| {
-                s.session_menu = None;
-                cx.notify();
-            }))
-            .child(
-                t.nav("pin-session", Icon::Pin, self.t(label))
-                    .on_click(cx.listener(move |s, _, _, cx| s.toggle_pin(&pin, cx))),
-            )
-            .when_some(handoff, |b, id| {
-                b.child(
-                    t.nav("handoff", Icon::Forward, self.t(Key::Handoff))
-                        .on_click(cx.listener(move |s, _, _, cx| s.handoff(id, cx))),
-                )
-            })
-            .child(
-                t.nav("delete-session", Icon::Trash, self.t(Key::DeleteChat))
-                    .text_color(rgb(t.bad))
-                    .on_click(
-                        cx.listener(move |s, _, w, cx| s.confirm_delete(delete.clone(), w, cx)),
-                    ),
-            );
-        Some(
-            deferred(
-                anchored()
-                    .position_mode(AnchoredPositionMode::Window)
-                    .position(menu.position)
-                    .snap_to_window_with_margin(px(8.))
-                    .child(content),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
     }
 
     fn session_row(
@@ -439,19 +388,20 @@ impl Desktop {
         } else {
             t.muted
         };
+        let highlighted = self.search_target.as_ref() == Some(&item.target);
         let right = item.clone();
         let more = item.clone();
         t.control(("session", index))
             .group("session-row")
             .aria_label(item.title.clone())
-            .aria_selected(selected)
+            .aria_selected(selected || highlighted)
+            .when(highlighted, |b| {
+                b.border_1().border_color(rgb(t.accent)).bg(rgb(t.selected))
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                    s.session_menu = Some(SessionMenu {
-                        item: right.clone(),
-                        position: e.position,
-                    });
+                    s.show_menu(e.position, menu::Subject::Session(right.clone()));
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -507,15 +457,12 @@ impl Desktop {
                     .aria_label(self.t(Key::ChatActions))
                     .w(px(24.))
                     .h(px(24.))
-                    .when(!selected, |b| {
+                    .when(!selected && !highlighted, |b| {
                         b.invisible().group_hover("session-row", |b| b.visible())
                     })
                     .child("⋯")
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.session_menu = Some(SessionMenu {
-                            item: more.clone(),
-                            position: w.mouse_position(),
-                        });
+                        s.show_menu(w.mouse_position(), menu::Subject::Session(more.clone()));
                         cx.stop_propagation();
                         cx.notify();
                     })),
