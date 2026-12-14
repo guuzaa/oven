@@ -154,9 +154,12 @@ impl Agent {
         let appended = !pending.is_empty();
         for input in pending {
             match input {
-                PendingInput::User(text) => {
+                PendingInput::User { id, text } => {
                     self.history.push(Message::user_text(text.clone()));
-                    sink.emit(AgentEvent::Turn(TurnEvent::UserAppended { text }));
+                    sink.emit(AgentEvent::Turn(TurnEvent::UserAppended {
+                        id: Some(id),
+                        text,
+                    }));
                 }
                 PendingInput::Notice { text } => {
                     self.history.push(notice_message(&text));

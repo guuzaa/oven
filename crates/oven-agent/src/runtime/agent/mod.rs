@@ -188,6 +188,10 @@ impl Agent {
         self.history.shared_messages().cloned().collect()
     }
 
+    pub fn history_snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
+        self.history.snapshot()
+    }
+
     pub fn history_timed(
         &self,
     ) -> impl ExactSizeIterator<Item = (&Message, u64, Option<u64>)> + '_ {

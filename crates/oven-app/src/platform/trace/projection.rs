@@ -74,7 +74,7 @@ fn project_turn(envelope: &AgentEventEnvelope, event: &TurnEvent) {
             provider_ms,
             "the reply cannot end the turn"
         ),
-        TurnEvent::UserAppended { text } => {
+        TurnEvent::UserAppended { text, .. } => {
             event!(trace, envelope, text = %text, "user message appended")
         }
         TurnEvent::NoticeAppended { text } => {

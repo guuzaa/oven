@@ -11,20 +11,27 @@ use std::sync::Arc;
 use oven_llm::{EffortSupport, Message, ProviderKind, ReasoningEffort, Usage};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, AgentMode, NodeInfo, TodoList};
+use crate::{AgentId, AgentMode, NodeInfo, QueuedInputView, TodoList};
+
+/// Metadata travels with the message even across rewinds and compaction.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub message: Arc<Message>,
+    pub timestamp: u64,
+    pub thinking_ms: Option<u64>,
+}
 
 /// The whole published state: the levels, plus the conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
+    #[serde(default)]
+    pub revision: u64,
+    #[serde(default)]
+    pub pending_request: Option<(crate::TurnId, crate::AgentEvent)>,
+    #[serde(default)]
+    pub queued_inputs: Arc<Vec<QueuedInputView>>,
     pub levels: AppLevels,
-    /// Shared handles to the agent's messages: publishing state (and every
-    /// `watch` clone it triggers) then costs refcounts, not the conversation.
-    pub history: Vec<Arc<Message>>,
-    /// Unix-ms timestamps parallel to `history`, taken from `Record`.
-    pub history_timestamps: Vec<u64>,
-    /// Thinking duration in ms parallel to `history`; `None` if that message
-    /// had no timed thinking.
-    pub history_thinking_ms: Vec<Option<u64>>,
+    pub history: Arc<[HistoryEntry]>,
 }
 
 /// Everything about the system that is not the conversation.
@@ -99,10 +106,7 @@ impl AppState {
     pub fn history_timed_shared(&self) -> Vec<(Arc<Message>, u64, Option<u64>)> {
         self.history
             .iter()
-            .cloned()
-            .zip(self.history_timestamps.iter().copied())
-            .zip(self.history_thinking_ms.iter().copied())
-            .map(|((message, timestamp), thinking_ms)| (message, timestamp, thinking_ms))
+            .map(|entry| (entry.message.clone(), entry.timestamp, entry.thinking_ms))
             .collect()
     }
 }
@@ -125,7 +129,11 @@ pub enum AppPhase {
     },
     /// The history is being summarized. Cancel aborts the summary request
     /// and leaves the session as it was.
-    Compacting,
+    Compacting {
+        id: crate::TurnId,
+    },
+    /// The agent has finished. Its history is being committed.
+    Finishing,
     ShuttingDown,
 }
 
@@ -135,7 +143,7 @@ impl AppPhase {
             Self::Running { turn_id }
             | Self::Awaiting { turn_id }
             | Self::Cancelling { turn_id } => Some(*turn_id),
-            Self::Idle | Self::Compacting | Self::ShuttingDown => None,
+            Self::Idle | Self::Finishing | Self::Compacting { .. } | Self::ShuttingDown => None,
         }
     }
 
@@ -150,7 +158,8 @@ impl AppPhase {
             Self::Running { .. }
                 | Self::Awaiting { .. }
                 | Self::Cancelling { .. }
-                | Self::Compacting
+                | Self::Compacting { .. }
+                | Self::Finishing
         )
     }
 }
@@ -213,6 +222,9 @@ mod tests {
     #[test]
     fn the_state_survives_the_wire() {
         let state = AppState {
+            revision: 7,
+            pending_request: None,
+            queued_inputs: Default::default(),
             levels: AppLevels {
                 phase: AppPhase::Idle,
                 agent_id: AgentId(1),
@@ -233,9 +245,11 @@ mod tests {
                     effort_support: EffortSupport::Unknown,
                 }],
             },
-            history: vec![Arc::new(Message::user_text("hi"))],
-            history_timestamps: vec![1],
-            history_thinking_ms: vec![None],
+            history: Arc::from([HistoryEntry {
+                message: Arc::new(Message::user_text("hi")),
+                timestamp: 1,
+                thinking_ms: None,
+            }]),
         };
         let json = serde_json::to_string(&state).unwrap();
         let decoded: AppState = serde_json::from_str(&json).unwrap();
@@ -243,6 +257,8 @@ mod tests {
         assert_eq!(decoded.levels.phase, AppPhase::Idle);
         assert_eq!(decoded.levels.configured_providers, vec!["deepseek"]);
         assert_eq!(decoded.history.len(), 1);
-        assert_eq!(decoded.history_timestamps, vec![1]);
+        assert_eq!(decoded.history[0].timestamp, 1);
+        assert_eq!(decoded.revision, 7);
+        assert!(Arc::ptr_eq(&state.history, &state.clone().history));
     }
 }

@@ -42,7 +42,7 @@ platform    the OS the screens draw on
 | `commands` | `commands/prompt.rs` | the line prompts a subcommand asks, and the terminal's no-echo input |
 | | `commands/model/` | `oven model`: `ls`, `add`, `rm` |
 | | `commands/trace/` | `oven trace`: `ls`, `show`, `rm`, `prune` |
-| `runtime` | `runtime/ui/mod.rs` | the `Ui` handle: the event loop, the queue flush, quitting |
+| `runtime` | `runtime/ui/mod.rs` | the `Ui` handle: the event loop, the command outbox, quitting |
 | | `runtime/ui/event.rs` | app events onto the screen: routing, overlay prompts, a submitted prompt |
 | | `runtime/ui/keys.rs` | terminal input: paste bursts, mouse, the key router, the `Esc` decision |
 | | `runtime/ui/prompt.rs` | the overlay prompts: tool approval, loop limit, a question, and the answer the composer types |
@@ -183,7 +183,7 @@ The levels come from the app's `watch` instead: on every change `sync_state`
 reads `busy` from `phase.is_active()` and takes `mode`, the subagent strip, the
 status bar's model and window, the input's providers and models, and — only
 between turns — the checklist and the usage readout, since a running turn
-reports those itself. It then sends whatever was queued once the app is idle.
+reports those itself.
 
 `apply_event` maps each event onto four things:
 
@@ -197,15 +197,13 @@ reports those itself. It then sends whatever was queued once the app is idle.
   `RequestResolved` names the request it was opened for. A local answer closes
   it immediately; the event covers a reply or a drop that happened elsewhere,
   including the turn ending while the request was still open
-- `pending`, the messages queued while the backend is busy
 
 ### Queueing
 
-Typing while busy is still allowed; pressing Enter on a normal message enqueues
-it (`Action::Queue`) and a one-line `queued · …` row appears. When the backend
-reports idle, `maybe_flush` sends each queued message in order (`send_each`
-stops at the first failure and keeps the remainder). `/model` and `/setup` are
-never queued — they submit immediately, because the runtime applies them live.
+The key handler stages commands until the end of the key event.
+`flush_outbox` submits them once. The queue band reads deferred rows from
+`AppState.queued_inputs`. Confirming Esc withdraws the selected input by ID.
+Only a successful withdrawal restores the draft. State refreshes never resend it.
 
 ### Esc behaviour
 
@@ -508,7 +506,7 @@ row shows `Thinking...` with a per-character shimmer, and the line the thought
 is on replaces the one before it. It is retitled to `Thought for 1.2s` when the
 agent reports its duration, or to the bare `Thought` label if the turn ends
 without one. Resuming a session replays the same rows from
-`App::history_timed_shared()`, including reordering reasoning ahead of the answer
+`App::state().history`, including reordering reasoning ahead of the answer
 for providers that persist it after the text. Every question is a `User` row
 there, because nothing is running yet to pin one. A restored turn ends with its
 own `Separator` computed from the user prompt's timestamp to the answer's, so the
@@ -603,10 +601,7 @@ because they are not persisted and the process is going away either way.
 
 Anything the user queued and never sent is dropped, and said out loud on the
 way out: the count is printed where the session hint goes, so it is readable in
-the scrollback rather than in a frame that is already gone. It covers both
-queues — the messages the composer still holds, and the ones already handed to
-the runtime that are waiting behind the running turn (`App::shutdown` returns
-that second count, since only the runtime knows it).
+the scrollback rather than in a frame that is already gone. `App::shutdown` returns the number of unclaimed prompts.
 
 ```text
 dropped 2 queued messages (never sent)

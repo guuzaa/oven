@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::EventStream;
 use futures::StreamExt;
 use oven_app::{
-    AnswerResponse, App, AppEvent, AppPhase, AppState, Command, CommandResult, Input,
+    AnswerResponse, App, AppEvent, AppPhase, AppState, Command, CommandResult, Delivery, Input,
     UserRequestId, UserResponse,
 };
 use ratatui::Terminal;
@@ -45,14 +45,9 @@ pub struct Ui {
     /// Esc is ignored until `Rewound` arrives so a second rewind cannot
     /// desync the transcript from the backend.
     rewinding: bool,
-    /// The messages waiting to go to the app: the ones the user typed while
-    /// the driver was busy.
-    queue: Vec<Queued>,
     /// The requests waiting to go to the app. The key handler is
     /// synchronous, so a request waits here until the event loop sends it.
     outbox: Vec<Outbox>,
-    /// Esc confirmed a rewind. `handle_key` stays sync and the flush sends it.
-    pending_rewind: bool,
     /// Deadline for the Esc press that confirms a previous one.
     esc_confirm_until: Option<Instant>,
 
@@ -117,7 +112,7 @@ impl Ui {
         if let Some(notice) = app.startup_notice() {
             status.set_reply(notice.to_string());
         }
-        Self {
+        let mut ui = Self {
             app,
             events,
             state_rx,
@@ -127,9 +122,9 @@ impl Ui {
             preview: None,
             preview_task: None,
             importing: None,
-            queue: Vec::new(),
+
             outbox: Vec::new(),
-            pending_rewind: false,
+
             esc_confirm_until: None,
 
             transcript: Transcript::new(),
@@ -139,7 +134,11 @@ impl Ui {
             input,
             todos: TodosWidget::new(snapshot.levels.todos.clone()),
             prompt: None,
+        };
+        if let Some((_, event)) = &snapshot.pending_request {
+            ui.show_request(event);
         }
+        ui
     }
 
     /// Rebuilds the single scrollable transcript from backend history.
@@ -158,9 +157,9 @@ impl Ui {
         // Whatever the user queued and never sent dies with the app, so say
         // so where they can still read it: the alternate screen is gone by
         // now, and a notice drawn a moment before quitting would not be.
-        let queued = std::mem::take(&mut self.queue);
+
         let session_id = self.app.session_id();
-        let unsent = self.app.shutdown().await + queued.len();
+        let unsent = self.app.shutdown().await;
         if unsent > 0 {
             println!("{}", unsent_notice(unsent));
         }
@@ -217,7 +216,7 @@ impl Ui {
                     let quit = self.handle_term_event(ev?)?;
                     // The requests the last key made go out before the app
                     // is shut down: a cancel or a stop must not be lost.
-                    self.maybe_flush().await;
+                    self.flush_outbox().await;
                     if quit {
                         break;
                     }
@@ -239,7 +238,7 @@ impl Ui {
                 }
                 result = self.state_rx.changed(), if state_open => {
                     if result.is_ok() {
-                        self.sync_state().await;
+                        self.sync_state();
                         dirty = true;
                     } else {
                         state_open = false;
@@ -265,7 +264,7 @@ impl Ui {
 
     /// Follows the levels the app reports. What the driver is doing is read
     /// from its phase, so the composer is busy exactly while the app is.
-    async fn sync_state(&mut self) {
+    fn sync_state(&mut self) {
         let subagents = {
             let state = self.state_rx.borrow_and_update();
             self.state.busy = state.levels.phase.is_active();
@@ -276,151 +275,44 @@ impl Ui {
             Arc::clone(&state.levels.subagents)
         };
         self.state.agents = self.views.mirror(&subagents);
-        self.maybe_flush().await;
     }
 
-    /// Sends what is waiting to go to the app.
-    ///
-    /// The requests go first: a chat parked with the running turn has to be
-    /// parked before the queue is looked at, so the turn knows it may take
-    /// it.
-    async fn maybe_flush(&mut self) {
-        if self.pending_rewind {
-            self.pending_rewind = false;
-            if self.app.apply(Command::Rewind).await.is_err() {
-                self.rewinding = false;
-            }
-        }
-        if !self.outbox.is_empty() {
-            let requests = std::mem::take(&mut self.outbox);
-            for request in requests {
-                self.send(request).await;
-            }
-        }
-        self.flush_queue().await;
-    }
-
-    /// Sends one request to the app.
-    async fn send(&mut self, request: Outbox) {
-        match request {
-            Outbox::Command(command) => {
-                let _ = self.app.apply(command).await;
-            }
-            Outbox::Steer { input } => {
-                let parked = matches!(
-                    self.app
-                        .apply(Command::Steer {
-                            input: input.clone()
-                        })
-                        .await,
-                    Ok(CommandResult::Parked(_))
-                );
-                if parked && let Some(text) = chat_text(&input) {
-                    self.mark_parked(text);
-                }
-            }
-            Outbox::Unpark { text } => {
-                if matches!(
-                    self.app.apply(Command::Unpark { text: text.clone() }).await,
-                    Ok(CommandResult::Unparked(_))
-                ) {
-                    self.input.set_text(&text);
-                }
-            }
-        }
-    }
-
-    /// Sends the messages that are waiting for the driver.
-    async fn flush_queue(&mut self) {
-        if self.queue.is_empty() {
-            return;
-        }
-        if self.state.busy && self.queue.iter().all(|queued| !queued.is_immediate()) {
-            return;
-        }
-        let queued = std::mem::take(&mut self.queue);
-        let mut rest = Vec::new();
-        let mut iter = queued.into_iter();
-        while let Some(queued) = iter.next() {
-            if self.state.busy && !queued.is_immediate() {
-                rest.push(queued);
-                continue;
-            }
-            let input = match self.take_back(&queued).await {
-                Some(input) => input,
-                None => continue,
+    /// Send each key's requests once. State updates never trigger resubmission.
+    async fn flush_outbox(&mut self) {
+        for request in std::mem::take(&mut self.outbox) {
+            let (command, echo) = match request {
+                Outbox::Command(command) => (command, true),
+                Outbox::Quiet(input) => (Command::Submit { input }, false),
             };
-            match self.app.apply(Command::Submit { input }).await {
-                Ok(CommandResult::Submitted(input)) => {
-                    if queued.is_echoed() {
-                        self.push_submitted(&input);
-                    }
-                }
+            match self.app.apply(command.clone()).await {
+                Ok(CommandResult::Submitted(queued)) if echo => self.push_submitted(&queued.input),
+                Ok(CommandResult::Withdrawn(input)) => self.restore_input(input),
                 Ok(_) => {}
-                Err(error) if matches!(queued.input, Input::Images { .. }) => {
+                Err(error) => {
                     self.status.set_reply(error.to_string());
-                    if self.input.is_blank()
-                        && let Input::Images { text, images } = &queued.input
-                    {
-                        self.input.set_image_draft(text, images.clone());
-                    } else {
-                        rest.push(queued);
+                    match command {
+                        Command::Rewind => self.rewinding = false,
+                        Command::Submit { input } | Command::Schedule { input, .. }
+                            if self.input.is_blank() =>
+                        {
+                            self.restore_input(input)
+                        }
+                        _ => {}
                     }
-                    rest.extend(iter);
-                    break;
-                }
-                Err(_) => {
-                    rest.push(queued);
-                    rest.extend(iter);
-                    break;
                 }
             }
         }
-        if !rest.is_empty() {
-            rest.append(&mut self.queue);
-            self.queue = rest;
-        }
     }
 
-    /// Takes a parked chat back out of the turn it was parked with, so it
-    /// can go out as a message of its own.
-    ///
-    /// `None` when the turn already took it: the chat is in the
-    /// conversation, and running it again would say it twice.
-    async fn take_back(&self, queued: &Queued) -> Option<Input> {
-        if !queued.is_parked() {
-            return Some(queued.input.clone());
-        }
-        match self
-            .app
-            .apply(Command::Unpark {
-                text: queued.text.clone(),
-            })
-            .await
-        {
-            Ok(CommandResult::Unparked(input)) => Some(input),
-            _ => None,
-        }
-    }
-
-    /// Marks the queued chat as parked with the running turn.
-    fn mark_parked(&mut self, text: &str) {
-        if let Some(queued) = self
-            .queue
-            .iter_mut()
-            .find(|queued| chat_text(&queued.input) == Some(text) && !queued.is_parked())
-        {
-            queued.dispatch = Dispatch::Parked;
-        }
-    }
-
-    fn drop_appended(&mut self, text: &str) {
-        if let Some(index) = self
-            .queue
-            .iter()
-            .position(|queued| queued.is_parked() && queued.text == text)
-        {
-            self.queue.remove(index);
+    fn restore_input(&mut self, input: Input) {
+        match input {
+            Input::Chat(text) => self.input.set_text(&text),
+            Input::Images { text, images } => self.input.set_image_draft(&text, images),
+            Input::Shell(command) => self.input.set_text(&oven_app::display_shell_line(&command)),
+            Input::Slash { name, args } => {
+                self.input.set_text(format!("/{name} {args}").trim_end())
+            }
+            Input::Rewind => {}
         }
     }
 
@@ -444,8 +336,9 @@ impl Ui {
                 .push(Outbox::Command(Command::Cancel { turn_id }));
             return;
         }
-        if matches!(phase, AppPhase::Compacting) {
-            self.outbox.push(Outbox::Command(Command::CancelCompaction));
+        if let AppPhase::Compacting { id } = phase {
+            self.outbox
+                .push(Outbox::Command(Command::CancelCompaction { id }));
         }
     }
 
@@ -467,88 +360,18 @@ impl Ui {
     }
 }
 
-/// A message waiting for its turn.
-struct Queued {
-    /// The text the user typed, drawn in the queue band.
-    text: String,
-    /// The classification of `text`. A message is classified once, when the
-    /// user sends it, and goes out as it was classified.
-    input: Input,
-    /// When it goes out, and what happens to it.
-    dispatch: Dispatch,
-}
-
-/// When a queued message goes out.
-#[derive(Clone, Copy)]
-enum Dispatch {
-    /// Parked with the running turn, which appends it after the next tool
-    /// results. A slash command or shell line stays local until the driver
-    /// is free.
-    Parked,
-    /// Waiting for the driver: it goes out once the driver is free.
-    Held,
-    /// Sent on the next flush even while a turn is running (`/model`, `/setup`).
-    Immediate {
-        /// Drawn into the transcript when it goes out. A quiet submit is not.
-        echo: bool,
-    },
-}
-
-impl Queued {
-    fn held(text: String, input: Input) -> Self {
-        Self {
-            text,
-            input,
-            dispatch: Dispatch::Held,
-        }
-    }
-
-    fn now(text: String, input: Input, echo: bool) -> Self {
-        Self {
-            text,
-            input,
-            dispatch: Dispatch::Immediate { echo },
-        }
-    }
-
-    /// Whether it goes out even while a turn is running.
-    fn is_immediate(&self) -> bool {
-        matches!(self.dispatch, Dispatch::Immediate { .. })
-    }
-
-    /// Whether the running turn may steer into it.
-    fn is_parked(&self) -> bool {
-        matches!(self.dispatch, Dispatch::Parked)
-    }
-
-    /// Whether it is drawn into the transcript when it goes out.
-    fn is_echoed(&self) -> bool {
-        match self.dispatch {
-            Dispatch::Parked | Dispatch::Held => true,
-            Dispatch::Immediate { echo } => echo,
-        }
-    }
-}
-
-/// A request waiting to go to the app.
-///
-/// The key handler is synchronous, so a request waits here until the event
-/// loop sends it.
+/// The synchronous key handler stages requests only until the end of this key event.
 enum Outbox {
-    /// A protocol command.
     Command(Command),
-    /// A chat to park with the running turn.
-    Steer { input: Input },
-    /// A parked chat to take back out of the turn it was parked with, so it
-    /// goes back into the composer.
-    Unpark { text: String },
+    Quiet(Input),
 }
 
-/// The text of an input, when it is a chat.
-fn chat_text(input: &Input) -> Option<&str> {
-    match input {
-        Input::Chat(text) => Some(text),
-        _ => None,
+impl Outbox {
+    fn deferred(input: Input) -> Self {
+        Self::Command(Command::Schedule {
+            input,
+            delivery: Delivery::CurrentTurn,
+        })
     }
 }
 

@@ -1,55 +1,33 @@
 //! Runtime-owned state. Frontends send commands and observe snapshots.
 //! Only the driver holds the response senders and cancellation tokens.
 use super::model::OverlayWriter;
-use oven_agent::{CancellationToken, PendingRequest, Selection, UserRequest};
+use crate::core::state::context_window_of;
+use oven_agent::Selection;
 use oven_proto::{
-    AgentEvent, AgentId, AgentMode, AppEventKind, AppPhase, ToolEvent, TurnEvent, TurnId,
-    UserRequestId, UserResponse,
+    AgentId, AgentMode, AppEventKind, AppLevels, Command, CommandResult, Delivery, Input,
+    QueuedInput,
 };
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 
 use super::shared::Shared;
 use crate::core::config::AppConfig;
 
-/// The turn that is running now: how to stop it, and the one request it is
-/// waiting on the user for.
-struct ActiveTurn {
-    turn_id: TurnId,
-    cancel: CancellationToken,
-    awaiting: Option<PendingRequest>,
-}
+use super::lifecycle::Lifecycle;
 
-/// Only the runtime consumes these messages, including while a turn is suspended.
-pub(crate) enum ControlCommand {
-    Model {
-        args: String,
-        done: oneshot::Sender<()>,
-    },
-    Mode {
-        mode: AgentMode,
-        done: oneshot::Sender<()>,
-    },
-    Cancel(TurnId),
-    CancelCompaction(TurnId),
-    StopSubagent(AgentId),
-    StopSubagents,
-    Respond {
-        id: UserRequestId,
-        response: UserResponse,
-        done: oneshot::Sender<bool>,
-    },
-}
+use super::mailbox::Envelope;
+use super::shared::queued_notice;
+use crate::commands::Model;
+use crate::core::error::AppError;
 
 /// Mutable state owned exclusively by the conversation driver.
 pub(super) struct Control {
     pub shared: Arc<Shared>,
     pub config: AppConfig,
-    pub selection: watch::Sender<Selection>,
-    commands: mpsc::UnboundedReceiver<ControlCommand>,
+    selection: watch::Sender<Selection>,
+    commands: mpsc::UnboundedReceiver<Envelope>,
     pub(super) writer: Option<OverlayWriter>,
-    turn: Option<ActiveTurn>,
-    compact_cancel: Option<CancellationToken>,
+    pub(super) lifecycle: Lifecycle,
     subagent_revision: u64,
 }
 
@@ -92,7 +70,7 @@ impl Control {
         shared: Arc<Shared>,
         config: AppConfig,
         selection: Selection,
-        commands: mpsc::UnboundedReceiver<ControlCommand>,
+        commands: mpsc::UnboundedReceiver<Envelope>,
     ) -> Self {
         Self {
             shared,
@@ -100,8 +78,7 @@ impl Control {
             selection: watch::channel(selection).0,
             commands,
             writer: None,
-            turn: None,
-            compact_cancel: None,
+            lifecycle: Lifecycle::Idle,
             subagent_revision: 0,
         }
     }
@@ -110,9 +87,13 @@ impl Control {
     /// no await separates receiving the command from acknowledging it.
     pub(super) async fn next(&mut self) {
         let Some(command) = self.commands.recv().await else {
+            self.shared.shutdown.cancel();
             return std::future::pending().await;
         };
-        self.handle(command);
+        let result = self.handle(command.command);
+        if let Some(receipt) = command.receipt {
+            let _ = receipt.send(result);
+        }
     }
 
     /// Keep polling the same operation across commands, including writes
@@ -121,182 +102,126 @@ impl Control {
         tokio::pin!(work);
         loop {
             tokio::select! {
-                biased;
                 () = self.next() => {}
                 result = &mut work => return result,
             }
         }
     }
 
-    fn handle(&mut self, command: ControlCommand) {
+    fn handle(&mut self, command: Command) -> Result<CommandResult, AppError> {
         match command {
-            ControlCommand::Model { args, done } => {
-                self.model_command(&args);
-                let _ = done.send(());
+            Command::Submit { input } => {
+                let queued = QueuedInput::new(input);
+                self.dispatch(queued.clone(), Delivery::NextTurn, false)?;
+                return Ok(CommandResult::Submitted(queued));
             }
-            ControlCommand::Mode { mode, done } => {
-                self.set_mode(mode);
-                let _ = done.send(());
+            Command::Schedule { input, delivery } => {
+                let queued = QueuedInput::new(input);
+                let id = queued.id;
+                self.dispatch(queued, delivery, true)?;
+                return Ok(CommandResult::Accepted(id));
             }
-            ControlCommand::Cancel(id) => self.cancel(id),
-            ControlCommand::StopSubagent(id) => self.stop_subagent(id),
-            ControlCommand::StopSubagents => self.stop_subagents(),
-            ControlCommand::CancelCompaction(id) => self.cancel_compaction(id),
-            ControlCommand::Respond { id, response, done } => {
-                let _ = done.send(self.respond(id, response));
+            Command::Withdraw { id } => {
+                return Ok(self
+                    .shared
+                    .inbox()
+                    .withdraw(id)
+                    .map(CommandResult::Withdrawn)
+                    .unwrap_or(CommandResult::Refused));
+            }
+            Command::Rewind => {
+                self.dispatch(QueuedInput::new(Input::Rewind), Delivery::NextTurn, false)?
+            }
+            Command::SetMode { mode } => self.set_mode(mode),
+            Command::Cancel { turn_id } => self.cancel(turn_id),
+            Command::StopSubagent { id } => self.stop_subagent(id),
+            Command::StopSubagents => self.stop_subagents(),
+            Command::CancelCompaction { id } => self.cancel_compaction(id),
+            Command::Respond {
+                request_id,
+                response,
+            } => {
+                if !self.respond(request_id, response) {
+                    return Ok(CommandResult::Refused);
+                }
             }
         }
+        Ok(CommandResult::Applied)
     }
 
-    pub(crate) fn begin_turn(&mut self, turn_id: TurnId, cancel: CancellationToken) {
-        self.turn = Some(ActiveTurn {
-            turn_id,
-            cancel,
-            awaiting: None,
+    fn dispatch(
+        &mut self,
+        queued: QueuedInput,
+        delivery: Delivery,
+        deferred: bool,
+    ) -> Result<(), AppError> {
+        let input = &queued.input;
+        if let Input::Images { images, .. } = input {
+            crate::images::validate(images).map_err(AppError::Runtime)?;
+            self.shared.check_vision().map_err(AppError::Runtime)?;
+        }
+        if self.lifecycle.phase().is_active() {
+            if let Input::Slash { name, args } = input
+                && name == Model::NAME
+            {
+                self.model_command(args);
+                return Ok(());
+            }
+            if self.shared.apply_now(input) {
+                return Ok(());
+            }
+            if let Some(text) = queued_notice(input) {
+                self.shared.notify(text);
+            }
+        }
+        let current = delivery == Delivery::CurrentTurn
+            && matches!(self.lifecycle, Lifecycle::Running { .. });
+        self.shared.inbox().schedule(queued, current, deferred);
+        Ok(())
+    }
+
+    pub(super) fn selection(&self) -> Selection {
+        self.selection.borrow().clone()
+    }
+
+    pub(super) fn selection_updates(&self) -> watch::Receiver<Selection> {
+        self.selection.subscribe()
+    }
+
+    /// This is the only write path for the next step's selection and its public projection.
+    pub(super) fn update_selection(
+        &self,
+        next: Selection,
+        update_provider: impl FnOnce(&mut AppLevels) -> bool,
+    ) {
+        let (model, effort) = next.model();
+        let window = context_window_of(&self.shared.router_snapshot(), model.as_str());
+        let mode = next.mode();
+        let changed = self.selection.send_if_modified(|current| {
+            if *current == next {
+                return false;
+            }
+            *current = next;
+            true
         });
-        self.shared.set_phase(AppPhase::Running { turn_id });
-    }
-
-    pub(crate) fn end_turn(&mut self) {
-        self.shared.pending.send_replace(None);
-        let pending = self.turn.take().and_then(|turn| turn.awaiting);
-        if let Some(request) = pending {
-            self.emit_resolved(request.request_id);
-        }
-    }
-
-    fn cancel(&mut self, turn_id: TurnId) {
-        let turn = &self.turn;
-        let Some(active) = turn
-            .as_ref()
-            .filter(|active| active.turn_id == turn_id && !active.cancel.is_cancelled())
-        else {
-            return;
-        };
-        self.shared.set_phase(AppPhase::Cancelling { turn_id });
-        self.shared.pending.send_replace(None);
-        active.cancel.cancel();
-    }
-
-    /// Marks the driver busy summarizing and returns the token cancel uses.
-    pub(crate) fn begin_compaction(&mut self) -> CancellationToken {
-        let cancel = CancellationToken::new();
-        self.compact_cancel = Some(cancel.clone());
-        self.shared.compaction.send_replace(Some(TurnId::next()));
-        self.shared.set_phase(AppPhase::Compacting);
-        cancel
-    }
-
-    pub(crate) fn end_compaction(&mut self) {
-        self.shared.compaction.send_replace(None);
-        self.compact_cancel = None;
-    }
-
-    /// Aborts the summary request when one is in flight. A second call, or a
-    /// call with nothing compacting, does nothing.
-    fn cancel_compaction(&mut self, id: TurnId) {
-        if *self.shared.compaction.borrow() == Some(id)
-            && let Some(cancel) = self.compact_cancel.as_ref()
-        {
-            cancel.cancel();
-        }
-    }
-
-    /// Delivers the answer to the request the turn is waiting on. `false` when
-    /// no such request is open, or when the answer does not fit it.
-    fn respond(&mut self, request_id: UserRequestId, response: UserResponse) -> bool {
-        let turn = &mut self.turn;
-        let Some(active) = turn.as_mut().filter(|active| !active.cancel.is_cancelled()) else {
-            return false;
-        };
-        let Some(request) = active
-            .awaiting
-            .take_if(|request| request.request_id == request_id)
-        else {
-            return false;
-        };
-        let turn_id = active.turn_id;
-        match request.respond(response) {
-            Ok(()) => {
-                self.shared.pending.send_replace(None);
-                self.shared.move_phase(
-                    AppPhase::Awaiting { turn_id },
-                    AppPhase::Running { turn_id },
-                );
-                self.emit_resolved(request_id);
-                true
+        self.shared.state.send_if_modified(|state| {
+            let levels = &mut state.levels;
+            let provider_changed = update_provider(levels);
+            if !changed && !provider_changed && levels.context_window == window {
+                return false;
             }
-            Err(request) => {
-                active.awaiting = Some(request);
-                false
-            }
-        }
+            levels.mode = mode;
+            levels.model = model.to_string();
+            levels.reasoning_effort = effort;
+            levels.context_window = window;
+            true
+        });
     }
 
-    fn emit_resolved(&self, request_id: UserRequestId) {
-        self.shared
-            .events
-            .emit(AppEventKind::RequestResolved { request_id });
-    }
-
-    pub(crate) fn set_mode(&mut self, mode: AgentMode) {
-        self.selection.send_modify(|s| s.set_mode(mode));
-        self.shared
-            .state
-            .send_modify(|state| state.levels.mode = mode);
-    }
-
-    pub(super) fn submit(&mut self, turn_id: TurnId, request: PendingRequest) -> bool {
-        let event = requested_event(&request);
-        let turn = &mut self.turn;
-        let Some(active) = turn
-            .as_mut()
-            .filter(|active| active.turn_id == turn_id && !active.cancel.is_cancelled())
-        else {
-            return false;
-        };
-        self.shared
-            .pending
-            .send_replace(Some((turn_id, event.clone())));
-        let replaced = active
-            .awaiting
-            .replace(request)
-            .map(|pending| pending.request_id);
-        self.shared.move_phase(
-            AppPhase::Running { turn_id },
-            AppPhase::Awaiting { turn_id },
-        );
-        if let Some(request_id) = replaced {
-            self.emit_resolved(request_id);
-        }
-        let agent_id = self.shared.state.borrow().levels.agent_id;
-        self.shared.events.emit_agent(agent_id, turn_id, event);
-        true
-    }
-}
-
-fn requested_event(request: &PendingRequest) -> AgentEvent {
-    let request_id = request.request_id;
-    match &request.request {
-        UserRequest::ApproveTool {
-            call_id,
-            name,
-            view,
-            ..
-        } => AgentEvent::Tool(ToolEvent::ApprovalRequested {
-            request_id,
-            call_id: *call_id,
-            name: name.clone(),
-            view: view.clone(),
-        }),
-        UserRequest::LoopLimit { max_iters, .. } => AgentEvent::Turn(TurnEvent::LoopLimitReached {
-            request_id,
-            max_iters: *max_iters,
-        }),
-        UserRequest::Question { question, .. } => AgentEvent::Tool(ToolEvent::QuestionAsked {
-            request_id,
-            question: question.clone(),
-        }),
+    pub(super) fn set_mode(&self, mode: AgentMode) {
+        let mut next = self.selection();
+        next.set_mode(mode);
+        self.update_selection(next, |_| false);
     }
 }
 
@@ -306,11 +231,13 @@ mod tests {
     use crate::capabilities::subagent::Subagents;
     use crate::core::event::EventBus;
     use crate::core::state::app_state;
-    use crate::runtime::pending::TurnInbox;
-    use oven_agent::Agent;
+    use crate::runtime::scheduler::Scheduler;
+    use oven_agent::{Agent, CancellationToken, PendingRequest, UserRequest};
     use oven_llm::Router;
+    use oven_proto::AppPhase;
     use oven_proto::{AnswerResponse, AppEvent, ApprovalDecision, LoopLimitDecision, SessionState};
-    use tokio::sync::{mpsc, watch};
+    use oven_proto::{TurnId, UserRequestId, UserResponse};
+    use tokio::sync::{mpsc, oneshot};
 
     fn control() -> Control {
         let agent = Agent::new(Router::new(), Vec::new());
@@ -320,14 +247,14 @@ mod tests {
             Vec::new(),
             SessionState::default(),
         );
-        let (state, _) = watch::channel(state);
+        let state = crate::runtime::snapshot::Publisher::new(state);
         let shared = Shared::new(
             state,
             EventBus::new(),
             Subagents::bare(agent.id(), agent.router_handle()),
             &agent,
             None,
-            Arc::new(TurnInbox::default()),
+            Arc::new(Scheduler::default()),
         );
         Control::new(
             Arc::new(shared),
@@ -405,15 +332,56 @@ mod tests {
     }
 
     #[test]
+    fn reconnect_observes_phase_request_and_revision_together() {
+        let mut control = control();
+        let id = TurnId::next();
+        control.begin_turn(id, CancellationToken::new());
+        let before = control.shared.state.borrow().clone();
+        let (request, _reply) = loop_limit();
+        let request_id = request.request_id;
+        assert!(control.submit(id, request));
+        let watch = control.shared.state.subscribe();
+        let awaiting = watch.borrow().clone();
+        assert!(awaiting.revision > before.revision);
+        assert_eq!(awaiting.levels.phase, AppPhase::Awaiting { turn_id: id });
+        assert!(
+            matches!(awaiting.pending_request,Some((turn,oven_proto::AgentEvent::Turn(oven_proto::TurnEvent::LoopLimitReached{request_id:pending,..}))) if turn==id && pending==request_id)
+        );
+        assert!(Arc::ptr_eq(&before.history, &awaiting.history));
+        let mut events = subscribe(&control.shared);
+        control.cancel(id);
+        let cancelled = watch.borrow().clone();
+        assert_eq!(cancelled.levels.phase, AppPhase::Cancelling { turn_id: id });
+        assert!(cancelled.pending_request.is_none());
+        assert!(cancelled.revision > awaiting.revision);
+        assert!(!control.respond(
+            request_id,
+            UserResponse::LoopLimit(LoopLimitDecision::Continue)
+        ));
+        control.end_turn();
+        assert_eq!(resolved_ids(&mut events), [request_id]);
+    }
+
+    #[test]
     fn cancellation_hides_the_request_before_the_turn_ends() {
         let mut control = control();
         let turn_id = TurnId::next();
         control.begin_turn(turn_id, CancellationToken::new());
         let (request, _reply) = loop_limit();
         assert!(control.submit(turn_id, request));
-        assert_eq!(control.shared.pending_request().unwrap().0, turn_id);
+        assert_eq!(
+            control
+                .shared
+                .state
+                .borrow()
+                .pending_request
+                .as_ref()
+                .unwrap()
+                .0,
+            turn_id
+        );
         control.cancel(turn_id);
-        assert!(control.shared.pending_request().is_none());
+        assert!(control.shared.state.borrow().pending_request.is_none());
     }
 
     #[test]
@@ -539,8 +507,13 @@ mod tests {
     fn cancelling_compaction_is_idempotent() {
         let mut control = control();
         let cancel = control.begin_compaction();
-        let id = control.shared.compaction.borrow().unwrap();
-        assert!(matches!(phase(&control.shared), AppPhase::Compacting));
+        let AppPhase::Compacting { id } = phase(&control.shared) else {
+            panic!()
+        };
+        assert!(matches!(
+            phase(&control.shared),
+            AppPhase::Compacting { .. }
+        ));
 
         control.cancel_compaction(id);
         control.cancel_compaction(id);
@@ -548,7 +521,7 @@ mod tests {
         assert!(cancel.is_cancelled());
         control.end_compaction();
         let next = control.begin_compaction();
-        control.handle(ControlCommand::CancelCompaction(id));
+        control.handle(Command::CancelCompaction { id }).unwrap();
         assert!(!next.is_cancelled());
         assert!(cancel.is_cancelled());
     }

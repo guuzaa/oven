@@ -14,7 +14,7 @@ use oven_proto::ToolCallId;
 use oven_proto::ToolView;
 use oven_proto::TurnId;
 use oven_proto::{AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, UserRequestId};
-use oven_proto::{CallOutcome, StepStop};
+use oven_proto::{CallOutcome, InputId, StepStop};
 
 pub const DEFAULT_MAX_ITERS: usize = 200;
 
@@ -23,7 +23,7 @@ pub const DEFAULT_MAX_ITERS: usize = 200;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingInput {
     /// A chat typed while tools were running.
-    User(String),
+    User { id: InputId, text: String },
     /// Something the turn should know about, e.g. a subagent finishing. A
     /// subagent that outlives the turn it was spawned by still reports: a
     /// late notice is worth more to the next turn than a dropped one.

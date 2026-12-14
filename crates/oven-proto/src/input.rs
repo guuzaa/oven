@@ -1,7 +1,38 @@
 //! What the user submitted, classified once at the frontend boundary so the
 //! runtime never sniffs the same text for the same syntax.
 
+use crate::InputId;
 use serde::{Deserialize, Serialize};
+
+/// A queue row never contains image bytes or slash command arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedInputView {
+    pub id: InputId,
+    pub label: String,
+    pub deferred: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    NextTurn,
+    CurrentTurn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedInput {
+    pub id: InputId,
+    pub input: Input,
+}
+
+impl QueuedInput {
+    pub fn new(input: Input) -> Self {
+        Self {
+            id: InputId::next(),
+            input,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "text", rename_all = "snake_case")]

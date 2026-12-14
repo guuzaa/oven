@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentEventEnvelope, AgentId, HistoryChangeReason, UserRequestId};
+use crate::{AgentEventEnvelope, AgentId, HistoryChangeReason, QueuedInput, UserRequestId};
 
 /// The app a frontend is talking to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -26,6 +26,8 @@ pub struct AppEvent {
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum AppEventKind {
     Agent(AgentEventEnvelope),
+    /// A deferred input is starting its own turn.
+    InputStarted(QueuedInput),
     /// The user request announced earlier is closed: it was answered, or the
     /// turn dropped it. A frontend closes the prompt it opened for this id.
     RequestResolved {

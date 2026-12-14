@@ -1,4 +1,4 @@
-use super::{Queued, Ui};
+use super::{Command, Outbox, Ui};
 use crate::widgets::input::image_prompt;
 use oven_app::{Input, images};
 use oven_llm::{ImageRef, Role};
@@ -83,16 +83,15 @@ impl Ui {
                 self.views.release();
                 self.status.clear_reply();
                 self.input.clear();
-                let label = image_prompt(text, &images);
+
                 let input = Input::Images {
                     text: text.to_owned(),
                     images,
                 };
-                // Waiting for a new turn keeps attachments out of the text-only steering inbox.
-                self.queue.push(if held {
-                    Queued::held(label, input)
+                self.outbox.push(if held {
+                    Outbox::deferred(input)
                 } else {
-                    Queued::now(label, input, true)
+                    Outbox::Command(Command::Submit { input })
                 });
                 return true;
             }
@@ -106,6 +105,7 @@ impl Ui {
         if let Some(m) = state
             .history
             .iter()
+            .map(|entry| &entry.message)
             .rev()
             .find(|m| m.role == Role::User && !m.text().starts_with(oven_app::NOTICE_MARK))
         {
@@ -167,6 +167,7 @@ impl Ui {
                 .borrow()
                 .history
                 .iter()
+                .map(|entry| &entry.message)
                 .rev()
                 .find(|m| m.image_refs().next().is_some())
                 .and_then(|m| m.image_refs().nth(index).cloned())

@@ -17,11 +17,10 @@ pub(crate) fn app_state(
     configured_providers: Vec<String>,
     session: SessionState,
 ) -> AppState {
-    let (history_timestamps, history_thinking_ms): (Vec<u64>, Vec<Option<u64>>) = agent
-        .history_timed()
-        .map(|(_, timestamp, thinking_ms)| (timestamp, thinking_ms))
-        .unzip();
     AppState {
+        revision: 0,
+        pending_request: None,
+        queued_inputs: Default::default(),
         levels: AppLevels {
             phase: AppPhase::Idle,
             agent_id: agent.id(),
@@ -38,9 +37,7 @@ pub(crate) fn app_state(
             session,
             models: Vec::new(),
         },
-        history: agent.shared_history(),
-        history_timestamps,
-        history_thinking_ms,
+        history: agent.history_snapshot(),
     }
 }
 

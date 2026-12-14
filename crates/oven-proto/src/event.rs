@@ -8,7 +8,9 @@
 use oven_llm::{StopReason, Usage};
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentError, AgentId, Question, TodoList, ToolCallId, ToolView, TurnId, UserRequestId};
+use crate::{
+    AgentError, AgentId, InputId, Question, TodoList, ToolCallId, ToolView, TurnId, UserRequestId,
+};
 
 /// The target every fact about a run is logged under.
 ///
@@ -114,6 +116,8 @@ pub enum TurnEvent {
     /// A chat typed while the turn was running, appended after the tool
     /// results that are about to be sent.
     UserAppended {
+        #[serde(default)]
+        id: Option<InputId>,
         text: String,
     },
     /// Something that happened on its own — a subagent finishing, say —

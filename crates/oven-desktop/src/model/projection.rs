@@ -1,6 +1,6 @@
 use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::Key;
-use oven_app::{AgentEvent, AppEventKind, AppState, CommandResult, Input, TurnEvent};
+use oven_app::{AgentEvent, AppEventKind, AppState, CommandResult, Input, QueuedInput, TurnEvent};
 use std::{sync::Arc, time::Instant};
 
 pub struct Projection {
@@ -13,15 +13,12 @@ pub struct Projection {
     submitted: Option<Row>,
 }
 impl Projection {
-    pub fn new(initial: AppState, pending: Option<Prompt>, startup: Option<&str>) -> Self {
+    pub fn new(initial: AppState, startup: Option<&str>) -> Self {
+        let pending = pending_prompt(&initial);
         let mut history = HistoryCache::default();
 
         let frame = Frame {
-            history: history.project(
-                &initial.history,
-                &initial.history_thinking_ms,
-                &initial.history_timestamps,
-            ),
+            history: history.project(&initial.history),
             levels: initial.levels,
             pending,
             step: None,
@@ -104,18 +101,24 @@ impl Projection {
         self.frame.error = match result {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
-            Ok(CommandResult::Submitted(Input::Chat(text))) => {
+            Ok(CommandResult::Submitted(QueuedInput {
+                input: Input::Chat(text),
+                ..
+            })) => {
                 self.submitted = Some(Row::new(RowKind::User, text));
                 None
             }
-            Ok(CommandResult::Submitted(Input::Images { text, images })) => {
+            Ok(CommandResult::Submitted(QueuedInput {
+                input: Input::Images { text, images },
+                ..
+            })) => {
                 self.submitted = Some(Row::with_images(text, images));
                 None
             }
             _ => None,
         };
     }
-    pub fn reconcile(&mut self, current: &AppState, pending: Option<Prompt>) {
+    pub fn reconcile(&mut self, current: &AppState) {
         let frame = &mut self.frame;
         if current.levels.phase.is_active()
             && let Some(text) = self.submitted.take()
@@ -151,11 +154,7 @@ impl Projection {
                 self.interrupted.clear()
             }
             let old = self.history.snapshot();
-            let base = self.history.project(
-                &current.history,
-                &current.history_thinking_ms,
-                &current.history_timestamps,
-            );
+            let base = self.history.project(&current.history);
             if !Arc::ptr_eq(&base, &old) {
                 self.submitted = None;
             }
@@ -192,6 +191,13 @@ impl Projection {
             levels.todos = std::mem::take(&mut frame.levels.todos);
         }
         frame.levels = levels;
-        frame.pending = pending;
+        frame.pending = pending_prompt(current);
     }
+}
+
+fn pending_prompt(state: &AppState) -> Option<Prompt> {
+    state
+        .pending_request
+        .as_ref()
+        .and_then(|(_, event)| Prompt::from_event(event.clone()))
 }

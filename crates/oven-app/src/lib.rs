@@ -45,11 +45,11 @@ pub use oven_agent::{CancellationToken, NOTICE_MARK, RoleSpec};
 pub use oven_proto::{
     AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse, AppEvent,
     AppEventKind, AppId, AppLevels, AppPhase, AppState, ApprovalDecision, COMPACTION_CANCELLED,
-    CallOutcome, Command, CommandResult, CompactionEvent, HistoryChangeReason, Input,
-    LoopLimitDecision, ModelChoice, NodeInfo, NodeStatus, ProviderView, Question, QuestionOption,
-    SessionState, ShellEvent, StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus,
-    ToolCallId, ToolEvent, ToolOutputStream, ToolResult, ToolView, TurnEvent, TurnId,
-    UserRequestId, UserResponse,
+    CallOutcome, Command, CommandResult, CompactionEvent, Delivery, HistoryChangeReason,
+    HistoryEntry, Input, InputId, LoopLimitDecision, ModelChoice, NodeInfo, NodeStatus,
+    ProviderView, Question, QuestionOption, QueuedInput, QueuedInputView, SessionState, ShellEvent,
+    StepStop, StreamEvent, SubagentEvent, TodoItem, TodoList, TodoStatus, ToolCallId, ToolEvent,
+    ToolOutputStream, ToolResult, ToolView, TurnEvent, TurnId, UserRequestId, UserResponse,
 };
 pub use platform::shell::{LocalShell, ShellInput, display_shell_line};
 pub use platform::{dirs, log, trace};

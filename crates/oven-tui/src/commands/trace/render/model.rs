@@ -424,7 +424,7 @@ impl Builder {
                     status: status.map(|code| code.to_string()),
                 },
             ),
-            TurnEvent::UserAppended { text } => {
+            TurnEvent::UserAppended { text, .. } => {
                 self.note_inside(key, Note::UserAppended { text: text.clone() });
             }
             TurnEvent::StepRejected {

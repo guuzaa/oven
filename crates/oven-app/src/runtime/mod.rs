@@ -9,15 +9,15 @@ use oven_agent::{Agent, CancellationToken, CompactStats, RunPolicy};
 use oven_llm::{ModelId, ModelInfo, Provider, ProviderError, ProviderName, ReasoningEffort};
 use oven_mem::MemoryStore;
 use oven_proto::{
-    AgentError, AppPhase, HistoryChangeReason, Input, ModelChoice, Record, SESSION_FORMAT_VERSION,
+    AgentError, HistoryChangeReason, Input, ModelChoice, Record, SESSION_FORMAT_VERSION,
     SessionState, TodoList,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use tracing::Instrument;
 
 use crate::App;
 use crate::capabilities::subagent::Subagents;
-use crate::commands::{CommandOutcome, SlashRegistry};
+use crate::commands::CommandOutcome;
 use crate::core::config::{AppConfig, ProviderConfig};
 use crate::core::event::EventBus;
 use crate::core::session::{
@@ -25,8 +25,8 @@ use crate::core::session::{
     record_session_span,
 };
 use crate::core::state::{app_state, context_tokens, context_window};
-use crate::runtime::inbox::InboxReceiver;
-use crate::runtime::pending::TurnInbox;
+
+use crate::runtime::scheduler::Scheduler;
 use crate::runtime::shared::{Shared, apply_without_driver};
 use oven_proto::{AppEventKind, AppId, COMPACTION_CANCELLED, CompactionEvent};
 
@@ -42,7 +42,7 @@ pub(crate) struct AppAgents {
     pub(crate) subagents: Arc<Subagents>,
     pub(crate) events: EventBus,
     pub(crate) wake_rx: mpsc::Receiver<()>,
-    pub(crate) inbox: Arc<TurnInbox>,
+    pub(crate) inbox: Arc<Scheduler>,
     pub(crate) memory: Option<Arc<MemoryStore>>,
     /// The same store the memory write tool reads, when a session exists.
     pub(crate) session: Option<SessionStore>,
@@ -56,7 +56,6 @@ pub(crate) struct Runtime {
     pub(crate) wake_rx: mpsc::Receiver<()>,
     pub(crate) root: PathBuf,
     pub(crate) session: Option<SessionStore>,
-    pub(crate) slash: Arc<SlashRegistry>,
     /// The store `AppBuilder` loaded, when memory is enabled.
     pub(crate) memory: Option<Arc<MemoryStore>>,
     /// What one user turn may spend. Derived from config at startup so the
@@ -74,9 +73,8 @@ impl Runtime {
         root: PathBuf,
         session: Option<SessionStore>,
         shared: Arc<Shared>,
-        slash: Arc<SlashRegistry>,
         config: AppConfig,
-        control_rx: mpsc::UnboundedReceiver<control::ControlCommand>,
+        control_rx: mpsc::UnboundedReceiver<mailbox::Envelope>,
     ) -> Self {
         let persisted_messages = match &session {
             Some(store) if store.current().path().exists() => agents.main.history().len(),
@@ -102,7 +100,6 @@ impl Runtime {
             wake_rx,
             root,
             session,
-            slash,
             memory,
             policy,
             persisted_messages,
@@ -110,7 +107,7 @@ impl Runtime {
         }
     }
 
-    async fn run(mut self, mut inbox: InboxReceiver) {
+    async fn run(mut self) {
         self.bootstrap().await;
         loop {
             // Subagent events go straight to the bus. A wake still has to be
@@ -125,10 +122,7 @@ impl Runtime {
                 () = self.shared.shutdown.cancelled() => break,
                 // A live command can race the end of a turn.
                 () = self.control.next() => continue,
-                input = inbox.recv() => match input {
-                    Some(input) => Some(input),
-                    None => break,
-                },
+                () = std::future::ready(()), if self.shared.inbox().has_input() => self.shared.inbox().pop(),
                 () = std::future::ready(()), if self.should_wake() => None,
                 Some(()) = self.wake_rx.recv() => {
                     self.control.sync_subagents();
@@ -136,11 +130,21 @@ impl Runtime {
                 }
             };
             match input {
-                Some(input) => self.handle(input).await,
+                Some((input, deferred)) => {
+                    if deferred
+                        && matches!(
+                            input.input,
+                            Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
+                        )
+                    {
+                        self.emit(AppEventKind::InputStarted(input.clone()));
+                    }
+                    self.handle(input.input).await
+                }
                 None => self.start_turn(None).await,
             }
         }
-        self.shutdown(&inbox);
+        self.shutdown();
         if let Some(writer) = self.control.writer.take() {
             drop(self.control);
             writer.finish().await;
@@ -231,10 +235,10 @@ impl Runtime {
         }
     }
 
-    fn shutdown(&self, inbox: &InboxReceiver) {
-        self.shared.set_phase(AppPhase::ShuttingDown);
+    fn shutdown(&mut self) {
+        self.control.shutting_down();
         self.shared.subagents.shutdown();
-        let unsent = inbox.unsent();
+        let unsent = self.shared.inbox().unsent();
         if unsent > 0 {
             tracing::info!(unsent, "queued prompts dropped at shutdown");
         }
@@ -323,7 +327,7 @@ impl Runtime {
                 tokio::select! {
                     biased;
                     () = self.shared.shutdown.cancelled() => {
-                        self.shared.set_phase(AppPhase::ShuttingDown);
+                        self.control.shutting_down();
                         cancel.cancel();
                         break compact.await;
                     }
@@ -400,11 +404,6 @@ impl Runtime {
             }
         }
         self.control.end_compaction();
-        if self.shared.shutdown.is_cancelled() {
-            self.shared.set_phase(AppPhase::ShuttingDown);
-        } else {
-            self.shared.set_phase(AppPhase::Idle);
-        }
     }
 
     /// Write the compacted history (summary message) into the freshly
@@ -447,29 +446,19 @@ impl Runtime {
     }
 
     fn sync_selection(&mut self) {
-        self.agent
-            .set_selection(self.control.selection.borrow().clone());
+        self.agent.set_selection(self.control.selection());
     }
 
-    pub(crate) fn sync_state(&mut self) {
-        self.sync_selection();
+    pub(crate) fn sync_state(&self) {
         let agent = &self.agent;
         let session_id = self.session_id();
-        let (history_timestamps, history_thinking_ms): (Vec<u64>, Vec<Option<u64>>) = agent
-            .history_timed()
-            .map(|(_, timestamp, thinking_ms)| (timestamp, thinking_ms))
-            .unzip();
+        let history = agent.history_snapshot();
         self.shared.state.send_modify(|state| {
-            state.levels.mode = agent.mode();
-            state.levels.model = agent.model().to_string();
-            state.levels.reasoning_effort = agent.reasoning_effort();
-            state.history = agent.shared_history();
-            state.history_timestamps = history_timestamps;
-            state.history_thinking_ms = history_thinking_ms;
+            state.history = history;
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();
             state.levels.context_tokens = context_tokens(agent);
-            state.levels.context_window = context_window(agent);
+
             state.levels.session.id = session_id;
         });
     }
@@ -491,7 +480,7 @@ impl Runtime {
             CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
             CommandOutcome::ModeChanged { mode } => {
                 self.control.set_mode(mode);
-                self.agent.set_mode(mode);
+
                 self.emit(AppEventKind::Notification {
                     text: format!("mode switched to {}", mode.label()),
                 });
@@ -627,18 +616,17 @@ impl Runtime {
             }
         }
         self.agent.replace_router(router);
-        self.control.selection.send_modify(|s| {
-            s.switch_model(ModelId::from(model.as_str()), active.reasoning_effort)
-        });
+        let mut selection = self.control.selection();
+        selection.switch_model(ModelId::from(model.as_str()), active.reasoning_effort);
         let provider = active.view();
         let configured_providers = next.configured_providers();
         self.control.config = next;
-        self.shared.state.send_modify(|state| {
-            state.levels.provider = provider;
-            state.levels.configured_providers = configured_providers;
-            state.levels.models = models;
+        self.control.update_selection(selection, |levels| {
+            levels.provider = provider;
+            levels.configured_providers = configured_providers;
+            levels.models = models;
+            true
         });
-        self.sync_state();
         let saved = self.control.save_overlay(overlay.clone()).await;
         self.emit(AppEventKind::Notification {
             text: summarize_setup(&overlay, saved.as_deref()),
@@ -718,9 +706,8 @@ pub(crate) fn spawn_runtime(
     config: AppConfig,
     user_config_path: Option<PathBuf>,
 ) -> App {
-    let (inbox_tx, inbox_rx, control_rx) = inbox::channel();
+    let (mailbox, control_rx) = mailbox::channel();
     let subscribers = agents.events.subscribers();
-    let slash = Arc::new(SlashRegistry::with_builtin());
     let provider = config
         .active_provider_config()
         .map(ProviderConfig::view)
@@ -760,7 +747,8 @@ pub(crate) fn spawn_runtime(
         }
     };
     let state = app_state(&agents.main, provider, configured_providers, session_state);
-    let (state_tx, _) = watch::channel(state);
+    let state_tx = snapshot::Publisher::new(state);
+    agents.inbox.attach(state_tx.clone());
     let shared = Arc::new(Shared::new(
         state_tx,
         agents.events.clone(),
@@ -774,12 +762,11 @@ pub(crate) fn spawn_runtime(
         root.clone(),
         session_store,
         Arc::clone(&shared),
-        Arc::clone(&slash),
         config,
         control_rx,
     );
-    let join = tokio::spawn(runtime.run(inbox_rx).instrument(span));
-    App::new(app_id, inbox_tx, subscribers, join, slash, root, shared)
+    let join = tokio::spawn(runtime.run().instrument(span));
+    App::new(app_id, mailbox, subscribers, join, root, shared)
 }
 
 pub(crate) async fn persist_todo_snapshot(
@@ -895,10 +882,12 @@ fn slug_without_variant(raw: &str) -> String {
 }
 
 pub(crate) mod control;
-pub(crate) mod inbox;
+mod lifecycle;
+pub(crate) mod mailbox;
 mod model;
-pub(crate) mod pending;
+pub(crate) mod scheduler;
 pub(crate) mod shared;
+mod snapshot;
 mod turn;
 
 #[cfg(test)]

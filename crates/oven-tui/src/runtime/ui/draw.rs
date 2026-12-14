@@ -25,10 +25,14 @@ impl Ui {
         };
         let loading_image =
             self.importing.is_some() && self.views.focused_id().is_none() && self.prompt.is_none();
+        let inputs = self.state_rx.borrow().queued_inputs.clone();
+        let mut queued = inputs.iter().filter(|q| q.deferred);
+        let first = queued.next();
+        let remaining = queued.count();
         let regions = layout::split(
             area,
             input_h.saturating_add(u16::from(loading_image)),
-            queue::height(self.queue.len()),
+            queue::height(remaining + usize::from(first.is_some())),
             self.views.height(),
             self.todos.height(),
             overlay_height,
@@ -40,8 +44,8 @@ impl Ui {
             Some(view) => view.draw(f, regions.transcript, &self.state),
             None => self.transcript.draw(f, regions.transcript, &self.state),
         }
-        if let Some(queue) = regions.queue {
-            queue::draw(f, queue, &self.queue[0].text, self.queue.len() - 1);
+        if let (Some(queue), Some(first)) = (regions.queue, first) {
+            queue::draw(f, queue, &first.label, remaining);
         }
         if let Some(agents) = regions.agents {
             self.views.draw_strip(f, agents, self.state.busy);

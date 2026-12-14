@@ -57,11 +57,11 @@ never grows past what the app already answers.
 ```rust
 pub enum Command {
     Submit { input: Input },
-    Steer { input: Input },
-    Unpark { text: String },
+    Schedule { input: Input, delivery: Delivery },
+    Withdraw { id: InputId },
     Rewind,
     Cancel { turn_id: TurnId },
-    CancelCompaction,
+    CancelCompaction { id: TurnId },
     SetMode { mode: AgentMode },
     Respond { request_id: UserRequestId, response: UserResponse },
     StopSubagent { id: AgentId },
@@ -77,17 +77,15 @@ let outcome = app.apply(Command::Submit { input: app.classify("fix foo") }).awai
 
 A command carries an `Input`, not raw text: the app owns the slash registry,
 so it is the one that classifies. A frontend asks `App::classify` for the
-classification and sends the result, and a message that was parked and taken
-back goes out as it was classified — no text is ever read twice.
+classification and sends the result.
 
-`Submit` queues the input for the driver and reports it as
-`CommandResult::Submitted(Input)`, so a frontend draws it the way the runtime
-will treat it. `Steer` parks a chat typed while a turn is running and reports
-`CommandResult::Parked(Input)`; the app refuses it when the driver is idle, or
-when the input is not a chat, and says so with `CommandResult::Refused`.
-`Unpark` takes a parked chat back and hands it over as
-`CommandResult::Unparked(Input)`. `Respond` is refused the same way when the
-request it answers was already closed.
+`Submit` returns `Submitted(QueuedInput)` for immediate display.
+`Schedule` returns `Accepted(InputId)`. With `Delivery::CurrentTurn` a chat
+may join the current turn at the next tool result. The scheduler retains
+unconsumed inputs in arrival order for subsequent turns. Deferred prompts
+appear through `UserAppended` or `InputStarted`. Each ID can be claimed once.
+`Withdraw { id }` returns `Withdrawn(Input)` while that input is still waiting
+and `Refused` once claimed.
 
 ### Events
 
@@ -112,15 +110,15 @@ Exited                         the app is done
 
 ### State
 
-The state a frontend reads is split in two, because it changes at two very
-different rates.
+Each published revision includes the following fields.
 
 ```rust
 pub struct AppState {
-    pub levels: AppLevels,          // small, changes constantly
-    pub history: Vec<Arc<Message>>,  // large, changes when the talk does
-    pub history_timestamps: Vec<u64>,
-    pub history_thinking_ms: Vec<Option<u64>>,
+    pub revision: u64,
+    pub pending_request: Option<(TurnId, AgentEvent)>,
+    pub queued_inputs: Arc<Vec<QueuedInputView>>,
+    pub levels: AppLevels,
+    pub history: Arc<[HistoryEntry]>,
 }
 ```
 
@@ -129,12 +127,9 @@ provider, the checklist, the usage and the context gauge. A frontend keeps it
 current from a stream of updates, and it is cheap enough to send on every
 change.
 
-`AppState` is the whole picture, the conversation included. A frontend reads
-it **once**, when it connects, and rebuilds its transcript from it — the same
-way the terminal seeds its transcript from the shared history.
-
-The conversation is held as `Arc<Message>`, so publishing the state costs a
-refcount per message rather than a copy of the conversation.
+Read one snapshot on connection and after lag. Each `HistoryEntry` pairs
+a shared message with its timestamp and thinking duration. Level changes
+share the history slice. Phase and pending request change together.
 
 The state has a serde form like the rest of the vocabulary, so a transport
 forwards it as bytes instead of mirroring it by hand.

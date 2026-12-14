@@ -1,5 +1,5 @@
-use oven_app::{AnswerTool, Question, QuestionOption, ToolView, present_tool};
-use oven_llm::{ContentBlock, Message, Role};
+use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
+use oven_llm::{ContentBlock, Role};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,7 +135,7 @@ pub struct History {
 }
 #[derive(Default)]
 pub(super) struct HistoryCache {
-    messages: Vec<Arc<Message>>,
+    messages: Vec<HistoryEntry>,
     history: Arc<History>,
     unmatched_calls: bool,
 }
@@ -145,19 +145,14 @@ impl HistoryCache {
         self.history.clone()
     }
 
-    pub fn project(
-        &mut self,
-        messages: &[Arc<Message>],
-        times: &[Option<u64>],
-        timestamps: &[u64],
-    ) -> Arc<History> {
+    pub fn project(&mut self, messages: &[HistoryEntry]) -> Arc<History> {
         let prefix = self.messages.len();
         let extends = messages.len() >= prefix
-            && self
-                .messages
-                .iter()
-                .zip(messages)
-                .all(|(a, b)| Arc::ptr_eq(a, b));
+            && self.messages.iter().zip(messages).all(|(a, b)| {
+                Arc::ptr_eq(&a.message, &b.message)
+                    && a.timestamp == b.timestamp
+                    && a.thinking_ms == b.thinking_ms
+            });
         if extends && messages.len() == prefix {
             return self.snapshot();
         }
@@ -171,21 +166,15 @@ impl HistoryCache {
             0
         };
         self.messages.extend_from_slice(&messages[start..]);
-        self.unmatched_calls =
-            Arc::make_mut(&mut self.history).append(messages, times, timestamps, start);
+        self.unmatched_calls = Arc::make_mut(&mut self.history).append(messages, start);
         self.snapshot()
     }
 }
 impl History {
-    fn append(
-        &mut self,
-        messages: &[Arc<Message>],
-        times: &[Option<u64>],
-        timestamps: &[u64],
-        start: usize,
-    ) -> bool {
+    fn append(&mut self, messages: &[HistoryEntry], start: usize) -> bool {
         let mut calls = std::collections::HashMap::new();
-        for (i, msg) in messages.iter().enumerate().skip(start) {
+        for (i, entry) in messages.iter().enumerate().skip(start) {
+            let msg = &entry.message;
             let first = self.rows.len();
             if msg.role == Role::System {
                 continue;
@@ -195,7 +184,7 @@ impl History {
                 if !images.is_empty() {
                     let mut row = Row::with_images(msg.text(), images);
                     row.message_index = Some(i);
-                    row.timestamp_ms = timestamps.get(i).copied();
+                    row.timestamp_ms = Some(entry.timestamp);
                     self.rows.push(Arc::new(row));
                     continue;
                 }
@@ -206,7 +195,7 @@ impl History {
                         if msg.role == Role::Assistant && !thinking.trim().is_empty() =>
                     {
                         self.rows.push(Arc::new(Row::new(
-                            RowKind::Thinking(times.get(i).copied().flatten()),
+                            RowKind::Thinking(entry.thinking_ms),
                             thinking,
                         )));
                     }
@@ -259,7 +248,7 @@ impl History {
                                 continue;
                             }
                             let row = Arc::make_mut(&mut self.rows[index]);
-                            row.timestamp_ms = timestamps.get(i).copied();
+                            row.timestamp_ms = Some(entry.timestamp);
                             row.body = output;
                             row.failed = *is_error;
                             if matches!(call.name(), "file_edit" | "file_write")
@@ -295,7 +284,7 @@ impl History {
             for row in &mut self.rows[first..] {
                 let row = Arc::make_mut(row);
                 row.message_index = Some(i);
-                row.timestamp_ms = timestamps.get(i).copied();
+                row.timestamp_ms = Some(entry.timestamp);
             }
         }
         !calls.is_empty()
@@ -303,14 +292,35 @@ impl History {
 }
 
 #[cfg(test)]
+impl HistoryCache {
+    fn project_test(
+        &mut self,
+        messages: &[Arc<oven_llm::Message>],
+        timestamps: &[u64],
+    ) -> Arc<History> {
+        let entries = messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| HistoryEntry {
+                message: message.clone(),
+                timestamp: timestamps.get(index).copied().unwrap_or_default(),
+                thinking_ms: None,
+            })
+            .collect::<Vec<_>>();
+        self.project(&entries)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use oven_llm::Message;
 
     #[test]
     fn incremental_projection_keeps_message_indices_and_timestamps() {
         let mut cache = HistoryCache::default();
         let mut messages = vec![Arc::new(Message::user_text("start"))];
-        cache.project(&messages, &[], &[500]);
+        cache.project_test(&messages, &[500]);
         messages.push(Arc::new(Message::assistant(vec![
             ContentBlock::Text {
                 text: "part one".into(),
@@ -319,7 +329,7 @@ mod tests {
                 text: "part two".into(),
             },
         ])));
-        let history = cache.project(&messages, &[], &[500, 181_500]);
+        let history = cache.project_test(&messages, &[500, 181_500]);
         assert_eq!(history.rows.len(), 3);
         assert_eq!(history.rows[0].timestamp_ms, Some(500));
         for row in &history.rows[1..] {
@@ -335,30 +345,30 @@ mod tests {
             source: oven_llm::ImageSource::Asset(image.clone()),
         }]);
         let mut cache = HistoryCache::default();
-        let history = cache.project(&[Arc::new(message)], &[], &[]);
+        let history = cache.project_test(&[Arc::new(message)], &[]);
         assert_eq!(history.rows.len(), 1);
         let row = &history.rows[0];
         assert_eq!(row.kind, RowKind::User);
         assert_eq!(row.images[0].read().unwrap(), image.read().unwrap());
-        assert!(cache.project(&[], &[], &[]).rows.is_empty());
+        assert!(cache.project_test(&[], &[]).rows.is_empty());
     }
 
     #[test]
     fn append_reuses_rows_and_replacement_or_rewind_rebuilds() {
         let mut cache = HistoryCache::default();
         let mut messages = vec![Arc::new(Message::user_text("first"))];
-        let first = cache.project(&messages, &[], &[]);
-        assert!(Arc::ptr_eq(&first, &cache.project(&messages, &[], &[])));
+        let first = cache.project_test(&messages, &[]);
+        assert!(Arc::ptr_eq(&first, &cache.project_test(&messages, &[])));
         messages.push(Arc::new(Message::assistant_text("second")));
-        let next = cache.project(&messages, &[], &[]);
+        let next = cache.project_test(&messages, &[]);
         assert!(Arc::ptr_eq(&first.rows[0], &next.rows[0]));
         assert!(Arc::ptr_eq(&first.files, &next.files));
         assert_eq!(first.rows.len(), 1);
         assert_eq!(next.rows.len(), 2);
         messages[0] = Arc::new(Message::user_text("changed"));
-        assert_eq!(cache.project(&messages, &[], &[]).rows[0].body, "changed");
-        assert_eq!(cache.project(&messages[..1], &[], &[]).rows.len(), 1);
-        assert!(cache.project(&[], &[], &[]).rows.is_empty());
+        assert_eq!(cache.project_test(&messages, &[]).rows[0].body, "changed");
+        assert_eq!(cache.project_test(&messages[..1], &[]).rows.len(), 1);
+        assert!(cache.project_test(&[], &[]).rows.is_empty());
     }
 
     #[test]
@@ -372,9 +382,9 @@ mod tests {
             }),
         );
         let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
-        let before = cache.project(&messages, &[], &[]);
+        let before = cache.project_test(&messages, &[]);
         messages.push(Arc::new(Message::tool_result("edit", "ok", false)));
-        let after = cache.project(&messages, &[], &[]);
+        let after = cache.project_test(&messages, &[]);
         assert!(matches!(&after.rows[0].kind, RowKind::Tool(label) if !label.is_empty()));
         assert!(before.files.is_empty());
         assert_eq!(after.files[0].path, "a.rs");
@@ -396,7 +406,7 @@ mod tests {
                 failed,
             )));
         }
-        let history = cache.project(&messages, &[], &[]);
+        let history = cache.project_test(&messages, &[]);
         let file = &history.files[0];
         assert_eq!(
             (file.edits, file.failures, file.added, file.removed),
@@ -429,10 +439,10 @@ mod tests {
             );
             let mut cache = HistoryCache::default();
             let mut messages = vec![Arc::new(Message::assistant(vec![call]))];
-            let pending = cache.project(&messages, &[], &[]);
+            let pending = cache.project_test(&messages, &[]);
             assert_eq!(pending.rows[0].body, prompt);
             messages.push(Arc::new(Message::tool_result("q", output, false)));
-            let history = cache.project(&messages, &[], &[]);
+            let history = cache.project_test(&messages, &[]);
             assert_eq!(history.rows.len(), 2);
             assert!(matches!(&history.rows[0].kind, RowKind::Question(opts)
                 if opts[0].description.as_deref() == Some("整数")));

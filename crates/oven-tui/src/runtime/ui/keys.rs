@@ -16,7 +16,7 @@ use crate::core::paste::{self, Burst};
 use crate::widgets::input::Overlay;
 
 use super::prompt::PromptFlow;
-use super::{Outbox, Queued, Ui};
+use super::{Outbox, Ui};
 
 /// Lines a modified arrow scrolls a subagent's transcript by. A plain arrow
 /// switches agents instead.
@@ -183,12 +183,7 @@ impl Ui {
                     return false;
                 }
                 let input = self.app.classify(&text);
-                // The running turn may take the chat; it says so by
-                // appending it, and the queue keeps it until it does.
-                self.outbox.push(Outbox::Steer {
-                    input: input.clone(),
-                });
-                self.queue.push(Queued::held(text, input));
+                self.outbox.push(Outbox::deferred(input));
                 false
             }
             KeyResult::Action(Action::Submit(text)) => {
@@ -202,7 +197,7 @@ impl Ui {
                 }
                 self.input.clear();
                 let input = self.app.classify(&text);
-                self.queue.push(Queued::now(text, input, true));
+                self.outbox.push(Outbox::Command(Command::Submit { input }));
                 false
             }
             KeyResult::Action(Action::QuietSubmit(text)) => {
@@ -210,7 +205,7 @@ impl Ui {
                     return false;
                 }
                 let input = self.app.classify(&text);
-                self.queue.push(Queued::now(text, input, false));
+                self.outbox.push(Outbox::Quiet(input));
                 false
             }
             KeyResult::Action(Action::Notify(text)) => {
@@ -343,16 +338,15 @@ impl Ui {
                 KeyResult::Handled
             }
             EscAction::PopQueue => {
-                if let Some(queued) = self.queue.pop() {
-                    if queued.is_parked() {
-                        // The turn may have taken it already; take it back
-                        // before it goes into the composer.
-                        self.outbox.push(Outbox::Unpark { text: queued.text });
-                    } else if let oven_app::Input::Images { text, images } = queued.input {
-                        self.input.set_image_draft(&text, images);
-                    } else {
-                        self.input.set_text(&queued.text);
-                    }
+                if let Some(last) = self
+                    .state_rx
+                    .borrow()
+                    .queued_inputs
+                    .iter()
+                    .rfind(|q| q.deferred)
+                {
+                    self.outbox
+                        .push(Outbox::Command(Command::Withdraw { id: last.id }));
                 }
                 KeyResult::Handled
             }
@@ -363,7 +357,7 @@ impl Ui {
                 };
                 self.restore_images(&text);
                 self.rewinding = true;
-                self.pending_rewind = true;
+                self.outbox.push(Outbox::Command(Command::Rewind));
                 KeyResult::Handled
             }
             EscAction::Ignore => KeyResult::Handled,
@@ -377,8 +371,13 @@ impl Ui {
         {
             return EscAction::Ignore;
         }
+        let state = self.state_rx.borrow();
         EscAction::new(
-            self.queue.last().map(|queued| queued.text.as_str()),
+            state
+                .queued_inputs
+                .iter()
+                .rfind(|q| q.deferred)
+                .map(|q| q.label.as_str()),
             self.views.focused_id().is_some(),
             self.state.busy,
             self.rewinding,

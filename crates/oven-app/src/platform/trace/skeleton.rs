@@ -14,7 +14,8 @@ pub(super) fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelo
             TurnEvent::Prompt { .. } => TurnEvent::Prompt {
                 text: OMITTED.into(),
             },
-            TurnEvent::UserAppended { .. } => TurnEvent::UserAppended {
+            TurnEvent::UserAppended { id, .. } => TurnEvent::UserAppended {
+                id: *id,
                 text: OMITTED.into(),
             },
             TurnEvent::NoticeAppended { .. } => TurnEvent::NoticeAppended {

@@ -423,7 +423,7 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/oven-deskto
    on a sibling .lock file before reading history. The file remains after
    shutdown. The OS releases the lock when the writer closes. Both clients
    need the locking implementation for mutual exclusion.
-2. Call `subscribe_bounded()` before reading `state()` and `pending_request()`.
+2. Call `subscribe_bounded()` before reading `state()`, which includes `pending_request`.
    Drop any watch borrow before querying the runtime or awaiting work.
    Reconcile questions, approvals and loop limits by turn and request ID.
    Subscription and reads are separate operations. Refresh the pending

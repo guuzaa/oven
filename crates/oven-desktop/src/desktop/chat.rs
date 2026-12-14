@@ -336,8 +336,8 @@ impl Chat {
                     self.feedback.cancel_sent = Some(turn_id);
                 }
             }
-            AppPhase::Compacting => {
-                self.command(Command::CancelCompaction);
+            AppPhase::Compacting { id } => {
+                self.command(Command::CancelCompaction { id });
             }
             _ => {}
         }

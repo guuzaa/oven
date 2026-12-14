@@ -4,7 +4,7 @@ use super::control::Control;
 use super::shared::{Shared, effort_warning};
 use crate::commands::{Model, ModelDirective};
 use crate::core::config::{AppConfig, ProviderConfig};
-use crate::core::state::context_window_of;
+
 use oven_llm::{ModelId, ReasoningEffort, Router};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -69,7 +69,7 @@ impl Control {
     }
 
     pub(super) fn model_command(&mut self, args: &str) {
-        let (model, current_effort) = self.selection.borrow().model();
+        let (model, current_effort) = self.selection().model();
         match Model::resolve(&self.shared.router_snapshot(), current_effort, args) {
             Ok(ModelDirective::Query) => {
                 self.shared
@@ -98,24 +98,14 @@ impl Control {
         let router = self.shared.router_snapshot();
         let outcome = resolve_model_switch(&router, &mut self.config, model, reasoning_effort);
         let id = ModelId::from(outcome.model.as_str());
-        self.selection.send_if_modified(|s| {
-            if s.model() == (id.clone(), outcome.reasoning_effort) {
+        let mut next = self.selection();
+        next.switch_model(id, outcome.reasoning_effort);
+        self.update_selection(next, |levels| {
+            let provider = outcome.overlay.view();
+            if levels.provider == provider {
                 return false;
             }
-            s.switch_model(id, outcome.reasoning_effort);
-            true
-        });
-        let window = context_window_of(&router, &outcome.model);
-        self.shared.state.send_if_modified(|state| {
-            if state.levels.context_window == window
-                && state.levels.model == outcome.model
-                && state.levels.reasoning_effort == outcome.reasoning_effort
-            {
-                return false;
-            }
-            state.levels.context_window = window;
-            state.levels.model.clone_from(&outcome.model);
-            state.levels.reasoning_effort = outcome.reasoning_effort;
+            levels.provider = provider;
             true
         });
         let mut text = format_model_switched(&outcome.model, outcome.reasoning_effort);

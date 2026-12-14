@@ -340,7 +340,7 @@ mod tests {
     use super::*;
     use crate::capabilities::report::TRUNCATION_MARK;
     use crate::capabilities::tools::{test_context, test_context_in};
-    use crate::runtime::pending::TurnInbox;
+    use crate::runtime::scheduler::Scheduler;
     use oven_agent::NodeHandle;
     use oven_llm::Usage;
     use oven_proto::{AgentId, NodeInfo, NodeStatus, TurnId};
@@ -539,7 +539,7 @@ mod tests {
 
     /// A turn the user has already written to.
     fn written_to() -> TurnContext {
-        let inbox = Arc::new(TurnInbox::default());
+        let inbox = Arc::new(Scheduler::default());
         inbox.push_chat("use the other file".into());
         test_context().with_inbox(inbox)
     }

@@ -1,5 +1,5 @@
 //! View commands that can run without borrowing the conversation driver.
-use crate::commands::{CommandOutcome, SlashRegistry};
+use crate::commands::CommandOutcome;
 use crate::core::config::{AppConfig, ProviderConfig};
 use oven_llm::Client;
 use oven_proto::Input;
@@ -14,10 +14,6 @@ const QUEUED_NOTICE_SUFFIX: &str = "queued: will apply once the current reply fi
 const REWIND_QUEUED_NOTICE: &str = "rewind queued: will apply once the current reply finishes";
 
 impl Shared {
-    pub(crate) fn is_busy(&self) -> bool {
-        self.state.borrow().levels.phase.is_active()
-    }
-
     pub(crate) fn router_snapshot(&self) -> Arc<Client> {
         self.router.load()
     }
@@ -28,11 +24,11 @@ impl Shared {
     /// the driver, so a turn in flight keeps the conversation to itself
     /// while a view command like `/agents` still works when the user needs
     /// it most.
-    pub(crate) fn apply_now(&self, input: &Input, slash: &SlashRegistry) -> bool {
+    pub(crate) fn apply_now(&self, input: &Input) -> bool {
         let Input::Slash { name, args } = input else {
             return false;
         };
-        match slash.run_shared(&self.subagents, name, args) {
+        match self.slash.run_shared(&self.subagents, name, args) {
             Ok(Some(outcome)) => {
                 self.apply_shared_outcome(name, outcome);
                 true

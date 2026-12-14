@@ -54,14 +54,8 @@ pub async fn connect(
     };
     let mut events = app.subscribe_bounded();
     let mut state = app.watch_state();
-    let pending = |state: &AppState| {
-        app.pending_request()
-            .filter(|(turn, _)| Some(*turn) == state.levels.phase.turn_id())
-            .and_then(|(_, event)| Prompt::from_event(event))
-    };
-    let initial = app.state();
-    let prompt = pending(&initial);
-    let mut projection = Projection::new(initial, prompt, app.startup_notice());
+    let initial = state.borrow_and_update().clone();
+    let mut projection = Projection::new(initial, app.startup_notice());
     let (send, mut commands) = mpsc::unbounded_channel();
     let (tx, frames) = watch::channel(projection.snapshot());
     let _ = ready.send(Ok(Connection {
@@ -87,7 +81,7 @@ pub async fn connect(
         tokio::time::sleep(Duration::from_millis(16)).await;
         drain_events(&mut events, &mut projection);
         let current = state.borrow_and_update().clone();
-        projection.reconcile(&current, pending(&current));
+        projection.reconcile(&current);
         tx.send_replace(projection.snapshot());
     }
     app.shutdown().await;

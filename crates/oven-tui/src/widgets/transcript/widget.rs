@@ -1726,7 +1726,7 @@ impl Transcript {
                 | AgentEvent::Turn(TurnEvent::StepRejected { .. })
                 | AgentEvent::Usage { .. }
                 | AgentEvent::TodosChanged { .. } => {}
-                AgentEvent::Turn(TurnEvent::UserAppended { text }) => {
+                AgentEvent::Turn(TurnEvent::UserAppended { text, .. }) => {
                     self.flush_streaming();
                     self.push_prompt(LineKind::User, text);
                 }
@@ -1801,6 +1801,7 @@ impl Transcript {
             | AppEventKind::Exited
             | AppEventKind::Subagent(_)
             | AppEventKind::Notification { .. }
+            | AppEventKind::InputStarted(_)
             | AppEventKind::RequestResolved { .. } => {}
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
                 self.settle_pending();

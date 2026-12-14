@@ -28,7 +28,11 @@ counter_id!(
     AgentId
 );
 counter_id!(
-    /// One provider round trip and the tools it asked for.
+    /// A submitted input, stable across scheduling and withdrawal.
+    InputId
+);
+counter_id!(
+    /// One turn, including all its provider round trips.
     TurnId
 );
 counter_id!(

@@ -7,11 +7,11 @@ use crate::widgets::input::{InputView, Overlay};
 use crate::widgets::question_prompt::{QuestionPrompt, QuestionPromptAction};
 use crate::widgets::slash_command_popup::SlashCommandPopup;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use oven_app::ProviderView;
 use oven_app::{
     AgentEvent, AgentEventEnvelope, AppEventKind, NodeStatus, ToolCallId, ToolEvent, ToolResult,
     TurnEvent, TurnId,
 };
+use oven_app::{InputId, ProviderView, QueuedInputView};
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
@@ -195,7 +195,13 @@ async fn a_typed_answer_is_not_submitted_as_a_prompt() {
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
     assert!(ui.prompt.is_none(), "the answer closes the question");
-    assert!(ui.queue.is_empty(), "the answer must not be queued");
+    assert!(
+        matches!(
+            ui.outbox.as_slice(),
+            [Outbox::Command(Command::Respond { .. })]
+        ),
+        "the answer must not be queued"
+    );
     assert!(
         ui.transcript.rewind_text().is_none(),
         "the answer must not start a transcript turn"
@@ -213,7 +219,10 @@ async fn a_typed_answer_is_not_queued_while_the_turn_runs() {
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
     assert!(
-        ui.queue.is_empty(),
+        matches!(
+            ui.outbox.as_slice(),
+            [Outbox::Command(Command::Respond { .. })]
+        ),
         "an answer is never a queued prompt, even mid-turn"
     );
     assert!(ui.prompt.is_none());
@@ -619,7 +628,7 @@ async fn a_draft_keeps_arrows_and_enter_for_the_composer() {
     );
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
     assert!(ui.views.focused_id().is_none());
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
@@ -665,22 +674,24 @@ async fn an_open_popup_keeps_arrows_and_enter() {
     );
 }
 
-/// A message waiting for the driver.
-fn queued(text: &str) -> Queued {
-    Queued::held(text.to_string(), Input::Chat(text.to_string()))
+fn queued(text: &str) -> Outbox {
+    Outbox::deferred(Input::Chat(text.into()))
 }
 
-/// A message parked with the running turn.
-fn parked(text: &str) -> Queued {
-    Queued {
-        dispatch: Dispatch::Parked,
-        ..queued(text)
+fn immediate(text: &str, echo: bool) -> Outbox {
+    let input = Input::Chat(text.into());
+    if echo {
+        Outbox::Command(Command::Submit { input })
+    } else {
+        Outbox::Quiet(input)
     }
 }
 
-/// A message that goes out even while a turn is running.
-fn immediate(text: &str, echo: bool) -> Queued {
-    Queued::now(text.to_string(), Input::Chat(text.to_string()), echo)
+fn pop_input(ui: &mut Ui) -> Input {
+    let Some(Outbox::Command(Command::Submit { input })) = ui.outbox.pop() else {
+        panic!("expected submission")
+    };
+    input
 }
 
 #[tokio::test]
@@ -691,16 +702,14 @@ async fn a_typed_message_is_classified_once_and_goes_out_as_it_was_classified() 
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
-    assert_eq!(ui.queue.len(), 1);
-    assert_eq!(
-        ui.queue[0].input,
-        Input::Chat(TEST_ANSWER.into()),
-        "the text is classified once, when the user sends it"
+    assert_eq!(ui.outbox.len(), 1);
+    assert!(
+        matches!(&ui.outbox[0],Outbox::Command(Command::Submit { input:Input::Chat(text) }) if text==TEST_ANSWER)
     );
 
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
-    assert!(ui.queue.is_empty(), "the message goes out");
+    assert!(ui.outbox.is_empty(), "the message goes out");
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 
@@ -712,13 +721,12 @@ async fn a_chat_typed_while_the_turn_runs_waits_for_the_driver() {
     ui.input.set_text(TEST_ANSWER);
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    ui.maybe_flush().await;
-
-    assert_eq!(ui.queue.len(), 1, "the chat waits for the driver");
     assert!(
-        !ui.queue[0].is_parked(),
-        "nothing was parked: the driver was not running"
+        matches!(&ui.outbox[0],Outbox::Command(Command::Schedule { input:Input::Chat(text), delivery:Delivery::CurrentTurn }) if text==TEST_ANSWER)
     );
+    ui.flush_outbox().await;
+    assert!(ui.outbox.is_empty());
+    assert!(ui.transcript.rewind_text().is_none());
 }
 
 #[tokio::test]
@@ -728,45 +736,31 @@ async fn ordinary_text_still_starts_a_turn() {
     ui.input.set_text(TEST_ANSWER);
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 
 #[tokio::test]
-async fn busy_follows_the_apps_phase_and_flushes_the_queue_when_it_ends() {
-    let root = tempdir::TempDir::new("oven-ui-sync").unwrap();
+async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
+    let root = tempdir::TempDir::new("oven-ui-deferred").unwrap();
     let mut ui = test_ui(&root).await;
-    ui.state.busy = true;
-    ui.queue.push(queued(TEST_ANSWER));
-
-    ui.sync_state().await;
-
-    assert!(!ui.state.busy, "an idle app is not busy");
-    assert!(
-        ui.queue.is_empty(),
-        "the queue is sent once the app is idle"
-    );
+    ui.outbox.push(queued(TEST_ANSWER));
+    ui.flush_outbox().await;
+    assert!(ui.outbox.is_empty());
+    assert!(ui.transcript.rewind_text().is_none());
+    let event = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let event = ui.events.recv().await.unwrap();
+            if matches!(event.kind, AppEventKind::InputStarted(_)) {
+                break event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    ui.apply_event(&event);
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
-}
-
-#[tokio::test]
-async fn a_prompt_already_appended_is_not_sent_again_when_idle() {
-    let root = tempdir::TempDir::new("oven-ui-steer-flush").unwrap();
-    let mut ui = test_ui(&root).await;
-    ui.state.busy = true;
-    ui.queue.push(parked(TEST_ANSWER));
-
-    ui.sync_state().await;
-
-    assert!(
-        ui.queue.is_empty(),
-        "a prompt the turn already took is dropped"
-    );
-    assert!(
-        ui.transcript.rewind_text().is_none(),
-        "flush must not start a second turn for it"
-    );
 }
 
 #[tokio::test]
@@ -774,7 +768,6 @@ async fn an_appended_prompt_leaves_the_queue_and_joins_the_transcript() {
     let root = tempdir::TempDir::new("oven-ui-steer-event").unwrap();
     let mut ui = test_ui(&root).await;
     ui.state.busy = true;
-    ui.queue.push(parked(TEST_ANSWER));
 
     ui.apply_event(&AppEvent::agent(AgentEventEnvelope {
         agent_id: ui.views.main_id(),
@@ -782,37 +775,34 @@ async fn an_appended_prompt_leaves_the_queue_and_joins_the_transcript() {
         at: 0,
         elapsed_ms: 0,
         event: AgentEvent::Turn(TurnEvent::UserAppended {
+            id: Some(InputId(1)),
             text: TEST_ANSWER.to_string(),
         }),
     }));
 
-    assert!(ui.queue.is_empty(), "the queue row goes away");
+    ui.sync_state();
+    assert!(
+        ui.app.state().queued_inputs.is_empty(),
+        "no resubmission on idle"
+    );
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 
-fn pending_texts(ui: &Ui) -> Vec<&str> {
-    ui.queue.iter().map(|queued| queued.text.as_str()).collect()
-}
-
 #[tokio::test]
-async fn an_immediate_item_skips_the_held_ones_while_busy() {
+async fn only_immediate_submissions_echo_before_start_events() {
     let root = tempdir::TempDir::new("oven-ui-immediate").unwrap();
     let mut ui = test_ui(&root).await;
     ui.state.busy = true;
-    ui.queue.extend([
+    ui.outbox.extend([
         queued(HELD_FIRST),
         immediate(SENT_FIRST, true),
         queued(HELD_SECOND),
         immediate(SENT_LAST, true),
     ]);
 
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
-    assert_eq!(
-        pending_texts(&ui),
-        [HELD_FIRST, HELD_SECOND],
-        "held items wait for the turn, in the order they were typed"
-    );
+    assert!(ui.outbox.is_empty());
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(SENT_LAST));
 }
 
@@ -820,18 +810,18 @@ async fn an_immediate_item_skips_the_held_ones_while_busy() {
 async fn a_quiet_submit_is_sent_without_a_transcript_row() {
     let root = tempdir::TempDir::new("oven-ui-quiet").unwrap();
     let mut ui = test_ui(&root).await;
-    ui.queue.push(immediate(TEST_ANSWER, false));
+    ui.outbox.push(immediate(TEST_ANSWER, false));
 
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
-    assert!(ui.queue.is_empty(), "a quiet submit is still sent");
+    assert!(ui.outbox.is_empty(), "a quiet submit is still sent");
     assert!(
         ui.transcript.rewind_text().is_none(),
         "a quiet submit is not drawn"
     );
 
-    ui.queue.push(immediate(TEST_ANSWER, true));
-    ui.maybe_flush().await;
+    ui.outbox.push(immediate(TEST_ANSWER, true));
+    ui.flush_outbox().await;
 
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
@@ -841,17 +831,18 @@ async fn a_model_switch_typed_mid_turn_jumps_the_queue() {
     let root = tempdir::TempDir::new("oven-ui-model-busy").unwrap();
     let mut ui = test_ui(&root).await;
     ui.state.busy = true;
-    ui.queue.push(queued(TEST_ANSWER));
+    ui.outbox.push(queued(TEST_ANSWER));
     ui.input.set_text(MODEL_SWITCH);
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
-    assert_eq!(pending_texts(&ui), [TEST_ANSWER, MODEL_SWITCH]);
-    assert!(ui.queue[1].is_immediate() && !ui.queue[1].is_echoed());
+    assert!(
+        matches!(ui.outbox.as_slice(), [Outbox::Command(Command::Schedule { .. }), Outbox::Quiet(Input::Slash {name,..})] if name=="model")
+    );
 
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
-    assert_eq!(pending_texts(&ui), [TEST_ANSWER]);
+    assert!(ui.outbox.is_empty());
 }
 
 fn esc() -> KeyEvent {
@@ -863,7 +854,7 @@ async fn finished_turn_ui(root: &tempdir::TempDir) -> Ui {
     let mut ui = test_ui(root).await;
     ui.input.set_text(TEST_ANSWER);
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
     ui.state.busy = false;
     ui
 }
@@ -1053,16 +1044,21 @@ async fn queued_text_waits_for_the_esc_confirm() {
     let root = tempdir::TempDir::new("oven-ui-esc-queue").unwrap();
     let mut ui = test_ui(&root).await;
     ui.state.busy = true;
-    ui.queue.push(queued(TEST_ANSWER));
-
+    let id = InputId::next();
+    let mut state = ui.app.state();
+    state.queued_inputs = Arc::new(vec![QueuedInputView {
+        id,
+        label: TEST_ANSWER.into(),
+        deferred: true,
+    }]);
+    ui.state_rx = watch::channel(state).1;
     ui.handle_key(esc());
-
-    assert_eq!(ui.queue.len(), 1, "one press must not touch the queue");
+    assert!(ui.outbox.is_empty());
     assert!(ui.esc_armed());
-
     ui.handle_key(esc());
-
-    assert!(ui.queue.is_empty(), "the confirm pops the queue");
+    assert!(
+        matches!(ui.outbox.as_slice(), [Outbox::Command(Command::Withdraw {id:target})] if *target==id)
+    );
 }
 
 #[tokio::test]
@@ -1071,11 +1067,14 @@ async fn a_confirmed_rewind_is_sent_on_the_next_flush() {
     let mut ui = finished_turn_ui(&root).await;
     ui.handle_key(esc());
     ui.handle_key(esc());
-    assert!(ui.pending_rewind);
+    assert!(matches!(
+        ui.outbox.as_slice(),
+        [Outbox::Command(Command::Rewind)]
+    ));
 
-    ui.maybe_flush().await;
+    ui.flush_outbox().await;
 
-    assert!(!ui.pending_rewind, "the rewind is sent once");
+    assert!(ui.outbox.is_empty(), "the rewind is sent once");
     assert!(ui.rewinding, "Esc stays blocked until `Rewound` arrives");
 }
 
@@ -1087,11 +1086,11 @@ fn a_rewind_the_runtime_never_receives_unblocks_esc() {
     current_thread_runtime().block_on(async {
         let mut ui = Ui::new(app);
         ui.rewinding = true;
-        ui.pending_rewind = true;
+        ui.outbox.push(Outbox::Command(Command::Rewind));
 
-        ui.maybe_flush().await;
+        ui.flush_outbox().await;
 
-        assert!(!ui.pending_rewind);
+        assert!(ui.outbox.is_empty());
         assert!(
             !ui.rewinding,
             "no `Rewound` will arrive, so Esc must not stay blocked"
@@ -1209,10 +1208,8 @@ async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
     ui.finish_image(Ok(image.clone()));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!ui.input.has_attachments());
-    let queued = ui.queue.pop().unwrap();
-    assert!(queued.is_immediate());
     assert_eq!(
-        queued.input,
+        pop_input(&mut ui),
         Input::Images {
             text: String::new(),
             images: vec![image.clone()]
@@ -1222,10 +1219,11 @@ async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
     ui.finish_image(Ok(image.clone()));
     ui.input.paste("look");
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(!ui.queue[0].is_immediate());
-    assert!(ui.outbox.is_empty());
+    let Some(Outbox::Command(Command::Schedule { input, .. })) = ui.outbox.pop() else {
+        panic!()
+    };
     assert_eq!(
-        ui.queue[0].input,
+        input,
         Input::Images {
             text: "look".into(),
             images: vec![image]
@@ -1247,7 +1245,7 @@ async fn image_attach_accepts_spaces_and_detach_is_local() {
     assert_eq!(ui.input.images().cloned().collect::<Vec<_>>(), vec![image]);
     ui.input.paste("/detach 1");
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    assert!(!ui.input.has_attachments() && ui.queue.is_empty());
+    assert!(!ui.input.has_attachments() && ui.outbox.is_empty());
     ui.app.shutdown().await;
 }
 
@@ -1264,7 +1262,7 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
     ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(
-        ui.queue.pop().unwrap().input,
+        pop_input(&mut ui),
         Input::Images {
             text: "literal [image] [clipboard]".into(),
             images: vec![second.clone()]
@@ -1274,9 +1272,6 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
     ui.finish_image(Ok(second));
     ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
-    assert_eq!(
-        ui.queue.pop().unwrap().input,
-        Input::Chat("only text".into())
-    );
+    assert_eq!(pop_input(&mut ui), Input::Chat("only text".into()));
     ui.app.shutdown().await;
 }

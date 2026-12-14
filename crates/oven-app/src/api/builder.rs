@@ -35,7 +35,7 @@ use crate::core::session::{
 };
 use crate::platform::dirs;
 use crate::platform::trace::{TraceMode, TraceSettings};
-use crate::runtime::pending::TurnInbox;
+use crate::runtime::scheduler::Scheduler;
 use crate::runtime::{AppAgents, hydrate_session, spawn_runtime};
 use oven_proto::AppId;
 
@@ -333,7 +333,7 @@ impl AppBuilder {
         let main_id = AgentId::next();
         // The supervisor and the running turn share it: a finished
         // subagent reaches the turn that is waiting on it through here.
-        let inbox = Arc::new(TurnInbox::default());
+        let inbox = Arc::new(Scheduler::default());
         let subagents = Subagents::new(SubagentParts {
             parent: main_id,
             router: router.clone(),

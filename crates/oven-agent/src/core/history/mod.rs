@@ -229,6 +229,20 @@ impl History {
         self.messages.iter().map(|(m, _)| m)
     }
 
+    pub(crate) fn snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
+        self.messages
+            .iter()
+            .zip(&self.thinking)
+            .map(
+                |((message, timestamp), thinking)| oven_proto::HistoryEntry {
+                    message: Arc::clone(message),
+                    timestamp: *timestamp,
+                    thinking_ms: thinking.map(|(ms, _)| ms),
+                },
+            )
+            .collect()
+    }
+
     /// Messages paired with the `Record` timestamps they were stored with
     /// and any thinking duration recorded for that message.
     pub fn iter_timed(&self) -> impl ExactSizeIterator<Item = (&Message, u64, Option<u64>)> + '_ {

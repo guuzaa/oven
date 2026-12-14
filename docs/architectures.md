@@ -194,9 +194,9 @@ did not mean.
 `App` is the only public app-runtime handle. `AppHandle` is gone. `AppBuilder` loads config, skills, tools, and MCP, then `open()` / `open_session()` spawns the actor. This app runtime is distinct from the `oven-host` infrastructure crate: the former coordinates commands and state, while the latter performs isolated filesystem and process operations.
 
 ```text
-AppBuilder ──open──► App ──apply(Command)──► inbox ──► Runtime
+AppBuilder ──open──► App ──apply(Command)──► mailbox ──► Runtime
                      │
-                     ├── cancel() · set_mode() · respond() · stop_subagent(s)()  → Runtime control queue
+                     ├── cancel() · set_mode() · respond() · stop_subagent(s)()  → same mailbox
                      ├── subscribe()    → Arc<AppEvent>
                      └── watch_state()  → AppState
 ```
@@ -232,11 +232,11 @@ one, and `App::apply` is the single entry that applies it:
 ```rust
 pub enum Command {
     Submit { input: Input },
-    Steer { input: Input },
-    Unpark { text: String },
+    Schedule { input: Input, delivery: Delivery },
+    Withdraw { id: InputId },
     Rewind,
     Cancel { turn_id: TurnId },
-    CancelCompaction,
+    CancelCompaction { id: TurnId },
     SetMode { mode: AgentMode },
     Respond { request_id: UserRequestId, response: UserResponse },
     StopSubagent { id: AgentId },
@@ -261,7 +261,7 @@ read twice — a message that was parked and taken back goes out as it was
 classified — and callers never sniff strings. A trimmed body starting with `/`
 and naming a registered command is `Slash`; an unknown `/x` stays `Chat`.
 
-There is no `SetModel` / `SetProvider` / `ClearSession` input. Those mutations are slash commands (`/model`, `/setup`, `/clear`). The runtime accepts `Cancel`, `SetMode`, `Respond`, `StopSubagent` and `StopSubagents` on a separate control queue while the agent runs.
+There is no `SetModel` / `SetProvider` / `ClearSession` input. Those mutations are slash commands (`/model`, `/setup`, `/clear`). The runtime accepts `Cancel`, `SetMode`, `Respond`, `StopSubagent` and `StopSubagents` through the same mailbox while the agent runs.
 
 A `Shell` input is a **local shell request**, not a slash command and not an LLM turn. The app runtime invokes `oven-host::run_shell_command` in the workspace root (bash on Unix, falling back to sh; PowerShell on Windows). `oven-host` owns process management and output decoding; the app retains timeout/cancellation choices, shell events, exit-code mapping, and persistence. It commits one user message describing the command and its result.
 
@@ -274,19 +274,22 @@ A running turn holds `&mut Agent` exclusively. `App` splits what it is given on 
 | `Cancel { turn_id }` | cancel immediately, only if `turn_id` is the running turn |
 | `SetMode` | publish the new mode and acknowledge it |
 | `Respond { request_id, response }` | answers the turn's pending request; phase returns to `Running` |
-| `Steer { input }` | park a chat with the running turn; it is appended after the next tool results |
+| `Schedule { input, delivery }` | accept a deferred input and return its ID |
 | `Slash /model …` | validate and publish the next model and effort |
 | `Slash /agents …`, `Slash /exit` | apply immediately: neither asks for the agent, which is what `CommandContext::agent()` reports |
 | `Rewind` | queue; emit `Notification` |
 | other `Input` (chat, other slash, bang-shell) | queue; slash commands get a `Notification` |
 | `shutdown` | cancel the turn and exit |
 
-`Submit` queues the input for the driver; `Steer` parks a chat with the running
-turn instead, and `Unpark` takes a parked chat back when the turn never took it.
-A parked chat that the turn did take is already in the conversation, so it is
-never run twice.
+`Submit` returns `Submitted(QueuedInput)` for immediate display.
+`Schedule` returns `Accepted(InputId)`. With `Delivery::CurrentTurn` a chat
+may join the current turn at the next tool result. The scheduler retains
+unconsumed inputs in arrival order for subsequent turns. Deferred prompts
+appear through `UserAppended` or `InputStarted`. Each ID can be claimed once.
+`Withdraw { id }` returns `Withdrawn(Input)` while that input is still waiting
+and `Refused` once claimed.
 
-The runtime owns mode, model and effort. Each provider request receives an owned snapshot. The agent requests another snapshot before gating tools and checks permissions again when each tool gets its execution slot. The runtime processes control messages before answering snapshot requests. Router replacement through `/setup` waits for the turn to finish.
+The runtime owns mode, model and effort. Each provider request receives an owned snapshot. The agent requests another snapshot before gating tools and checks permissions again when each tool gets its execution slot. The runtime publishes selection changes through a watch channel. Router replacement through `/setup` waits for the turn to finish.
 
 ## User requests
 
@@ -549,9 +552,9 @@ pub enum ShellEvent {
 }
 ```
 
-There is no `Idle` event. Turn completion is `TurnEvent::Completed | Cancelled | Failed`. App idleness is `AppState.phase`.
+There is no `Idle` event. Turn completion is `TurnEvent::Completed | Cancelled | Failed`. App idleness is `AppState.levels.phase`.
 
-`SubagentEvent` is what a frontend should *do*; `AppState.subagents` is what is
+`SubagentEvent` is what a frontend should *do*; `AppState.levels.subagents` is what is
 *true*. Subagent turns report as ordinary `AgentEventEnvelope`s carrying the
 subagent's `agent_id`, so a view can render one with the same code as the
 driver's transcript.
@@ -603,28 +606,11 @@ TurnOutput  = function return value
 
 ```rust
 pub struct AppState {
-    pub phase: AppPhase,
-    /// The conversation driver; every other agent is a subagent.
-    pub agent_id: AgentId,
-    /// Subagents in spawn order, mirrored from the registry.
-    pub subagents: Vec<NodeInfo>,
-    pub mode: AgentMode,
-    pub model: String,
-    pub reasoning_effort: Option<ReasoningEffort>,
-    pub provider: ProviderConfig,
-    pub configured_providers: Vec<String>,
-    /// Shared handles, so publishing a snapshot costs refcounts, not a copy.
-    pub history: Vec<Arc<Message>>,
-    /// Unix-ms timestamps parallel to `history`, from the session records.
-    pub history_timestamps: Vec<u64>,
-    /// Thinking duration in ms parallel to `history`; `None` when untimed.
-    pub history_thinking_ms: Vec<Option<u64>>,
-    pub todos: TodoList,
-    pub last_turn_usage: Usage,
-    pub context_tokens: u32,
-    pub context_window: Option<u32>,
-    pub session: SessionState,
-    pub models: Vec<(String, String)>,
+    pub revision: u64,
+    pub pending_request: Option<(TurnId, AgentEvent)>,
+    pub queued_inputs: Arc<Vec<QueuedInputView>>,
+    pub levels: AppLevels,
+    pub history: Arc<[HistoryEntry]>,
 }
 
 pub enum AppPhase {
@@ -635,6 +621,8 @@ pub enum AppPhase {
     /// that announced it.
     Awaiting { turn_id: TurnId },
     Cancelling { turn_id: TurnId },
+    Finishing,
+    Compacting { id: TurnId },
     ShuttingDown,
 }
 ```
@@ -651,8 +639,8 @@ UI rule: consume state as truth, events as “something happened”.
 | --- | --- |
 | `AgentEvent::Done { text, usage }` | `TurnCompleted` + `TextDelta*` |
 | `AgentEvent::HistoryCleared` | `AppEventKind::HistoryChanged` |
-| `AgentEvent::ModelChanged` | `AppState.model` |
-| `AgentEvent::TodoUpdated` | `AgentEvent::TodosChanged`, then `AppState.todos` |
+| `AgentEvent::ModelChanged` | `AppState.levels.model` |
+| `AgentEvent::TodoUpdated` | `AgentEvent::TodosChanged`, then `AppState.levels.todos` |
 | `AppEvent::Idle` | `AppPhase::Idle` |
 | `AppEvent::Rewound { messages, … }` | `HistoryChanged` + the new `AppState` |
 | `AppEvent::Notify` | `Notification` |
@@ -779,7 +767,7 @@ task / task_output ──► Arc<dyn SubagentSpawner> ──► Subagents
 | Concurrency | A `Semaphore`; a spawn without a permit waits in `Pending` rather than being refused. |
 | Cancellation | One token per subagent, cancelled by name, by the turn that spawned it, or by app shutdown. |
 | Prompts | A subagent's `TurnContext` carries no request sink, so it can never park waiting on a user. It runs in `AgentMode::Agent`; what it may do comes from its role. |
-| Status | The registry is the single source of truth; `AppState.subagents` mirrors it, `/agents` reads it, and `task_output` reads it, so the three cannot disagree. |
+| Status | The registry is the single source of truth; `AppState.levels.subagents` mirrors it, `/agents` reads it, and `task_output` reads it, so the three cannot disagree. |
 | Results | A foreground `task` returns the report as its tool result; a background one returns a name and, when it ends, pushes a notice into the driver's turn — the same inbox a chat typed mid-turn uses. A foreground `task` the user interrupted moves to the background and reports that way too, and a notice left with an idle driver starts a turn of its own (`Agent::resume`). |
 | Persistence | None. Subagents live for the app run; only the tool call and its result are in the driver's history, so `/agents` after a resume shows nothing. |
 
@@ -831,7 +819,7 @@ sequenceDiagram
 ```text
 submit("/model gpt-4o")
   → Slash /model
-  → AppState.model updated
+  → AppState.levels.model updated
   → Notification("model switched…")
   → phase stays Idle
 ```
@@ -864,7 +852,7 @@ The TUI shows the typed `!` line as a user row and the last 100 output lines as 
 
 # Invariants
 
-1. `Running(turn_id)` means exactly one active request **of the driver's**: its own agent turn, or a bang-shell command. A subagent's turn runs alongside and never enters `AppPhase`; its progress is `AppState.subagents`.
+1. `Running(turn_id)` means exactly one active request **of the driver's**: its own agent turn, or a bang-shell command. A subagent's turn runs alongside and never enters `AppPhase`; its progress is `AppState.levels.subagents`.
 2. Every driver `AgentEventEnvelope.turn_id` matches `phase.turn_id()` while the phase is `Running`, `Awaiting`, or `Cancelling`. Agent envelopes are not emitted for bang-shell, and a subagent's envelope carries its own `agent_id` and `turn_id` instead.
 3. Each agent turn — the driver's or a subagent's — emits exactly one `Started` and exactly one of `Completed | Cancelled | Failed`. Each bang-shell request emits exactly one `Shell::Started` and exactly one of `Finished | Failed`.
 4. `ToolFinished` always follows the `ToolStarted` of the same `ToolCallId`. A call that never ran — a tool hidden in Ask mode, an approval the user declined — reports `ToolFinished` alone, because nothing started.

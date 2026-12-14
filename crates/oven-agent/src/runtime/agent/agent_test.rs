@@ -11,7 +11,7 @@ use oven_llm::{
     RetryPolicy, StopReason, StreamEvent as LlmStreamEvent,
 };
 use oven_proto::ToolCallId;
-use oven_proto::TurnId;
+use oven_proto::{InputId, TurnId};
 use oven_proto::{NullSink, VecEventSink};
 use std::time::Duration;
 
@@ -2176,8 +2176,14 @@ async fn queued_prompts_are_appended_after_tool_results() {
         vec![Arc::new(StubTool::new("file_read", "hello"))],
     );
     let ctx = turn_ctx(&agent).with_inbox(parked(vec![
-        PendingInput::User(FIRST.into()),
-        PendingInput::User(SECOND.into()),
+        PendingInput::User {
+            id: InputId(1),
+            text: FIRST.into(),
+        },
+        PendingInput::User {
+            id: InputId(2),
+            text: SECOND.into(),
+        },
     ]));
     let mut sink = VecEventSink::default();
     run_with(&mut agent, "read it", &ctx, &mut sink)
@@ -2199,7 +2205,7 @@ async fn queued_prompts_are_appended_after_tool_results() {
         .events
         .iter()
         .filter_map(|event| match event {
-            AgentEvent::Turn(TurnEvent::UserAppended { text }) => Some(text.as_str()),
+            AgentEvent::Turn(TurnEvent::UserAppended { text, .. }) => Some(text.as_str()),
             _ => None,
         })
         .collect();
@@ -2208,7 +2214,10 @@ async fn queued_prompts_are_appended_after_tool_results() {
 
 #[tokio::test]
 async fn queued_prompt_stays_parked_when_the_turn_calls_no_tools() {
-    let prompts = parked(vec![PendingInput::User("later".into())]);
+    let prompts = parked(vec![PendingInput::User {
+        id: InputId(3),
+        text: "later".into(),
+    }]);
     let mock = MockProvider::new(vec![text_response("done")]);
     let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
     let ctx = turn_ctx(&agent).with_inbox(Arc::clone(&prompts) as Arc<dyn PendingInbox>);
@@ -2218,7 +2227,10 @@ async fn queued_prompt_stays_parked_when_the_turn_calls_no_tools() {
 
     assert_eq!(
         prompts.texts.lock().unwrap().as_slice(),
-        [PendingInput::User("later".into())]
+        [PendingInput::User {
+            id: InputId(3),
+            text: "later".into()
+        }]
     );
     assert_eq!(
         agent

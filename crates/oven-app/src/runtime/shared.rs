@@ -6,33 +6,31 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use super::snapshot::Publisher;
+use crate::commands::SlashRegistry;
 use oven_agent::{Agent, CancellationToken, RouterHandle};
 use oven_llm::{EffortSupport, ModelId, ReasoningEffort, Router, clamp_level};
-use oven_proto::{AgentEvent, TurnId};
-use tokio::sync::watch;
 
 use crate::capabilities::subagent::Subagents;
 use crate::core::event::EventBus;
-use crate::runtime::pending::TurnInbox;
-use oven_proto::{AppPhase, AppState};
+use crate::runtime::scheduler::Scheduler;
 
 /// Published snapshots and the services shared with frontend handles.
 pub(crate) struct Shared {
-    pub(crate) state: watch::Sender<AppState>,
+    pub(crate) state: Publisher,
+    pub(crate) slash: SlashRegistry,
     pub(crate) events: EventBus,
     pub(crate) subagents: Arc<Subagents>,
     /// Asked to stop: the runtime ends the turn it is driving, then exits.
     pub(crate) shutdown: CancellationToken,
-    pub(super) pending: watch::Sender<Option<(TurnId, AgentEvent)>>,
     /// Independent of `&mut Agent`, so `/model` can be validated and
     /// applied while a turn holds the agent's exclusive borrow.
     router: RouterHandle,
-    pub(crate) compaction: watch::Sender<Option<TurnId>>,
     pub(super) user_config_path: Option<PathBuf>,
     /// What reached the running turn. The turn takes it when it uploads
     /// tool results; anything still here when the turn ends reaches the
     /// next one.
-    inbox: Arc<TurnInbox>,
+    inbox: Arc<Scheduler>,
 }
 
 impl fmt::Debug for Shared {
@@ -43,21 +41,20 @@ impl fmt::Debug for Shared {
 
 impl Shared {
     pub(crate) fn new(
-        state: watch::Sender<AppState>,
+        state: Publisher,
         events: EventBus,
         subagents: Arc<Subagents>,
         agent: &Agent,
         user_config_path: Option<PathBuf>,
-        inbox: Arc<TurnInbox>,
+        inbox: Arc<Scheduler>,
     ) -> Self {
         Self {
             state,
+            slash: SlashRegistry::with_builtin(),
             events,
             subagents,
             shutdown: CancellationToken::new(),
-            pending: watch::channel(None).0,
             router: agent.router_handle(),
-            compaction: watch::channel(None).0,
             user_config_path,
             inbox,
         }
@@ -75,37 +72,9 @@ impl Shared {
         Ok(())
     }
 
-    pub(crate) fn push_prompt(&self, text: String) {
-        self.inbox.push_chat(text);
-    }
-
-    /// Drops one parked chat equal to `text`, preferring the latest.
-    /// `false` when the running turn already took it.
-    pub(crate) fn claim_prompt(&self, text: &str) -> bool {
-        self.inbox.claim_chat(text)
-    }
-
     /// What the running turn reads while it works.
-    pub(crate) fn inbox(&self) -> Arc<TurnInbox> {
+    pub(crate) fn inbox(&self) -> Arc<Scheduler> {
         Arc::clone(&self.inbox)
-    }
-
-    pub(crate) fn pending_request(&self) -> Option<(TurnId, AgentEvent)> {
-        self.pending.borrow().clone()
-    }
-
-    pub(crate) fn set_phase(&self, phase: AppPhase) {
-        self.state.send_modify(|state| state.levels.phase = phase);
-    }
-
-    pub(super) fn move_phase(&self, from: AppPhase, to: AppPhase) {
-        self.state.send_if_modified(|state| {
-            let moves = state.levels.phase == from;
-            if moves {
-                state.levels.phase = to;
-            }
-            moves
-        });
     }
 }
 

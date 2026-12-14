@@ -25,7 +25,7 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::capabilities::report::render_notice;
 use crate::core::event::{BusSink, EventBus};
-use crate::runtime::pending::TurnInbox;
+use crate::runtime::scheduler::Scheduler;
 use tokio::task::JoinHandle;
 
 /// Finished subagents kept for `/agents` and `task_output` before the oldest
@@ -62,7 +62,7 @@ pub(crate) struct SubagentParts {
     pub(crate) events: EventBus,
     pub(crate) wake: mpsc::Sender<()>,
     /// Where a finished subagent tells the turn that is waiting on it.
-    pub(crate) inbox: Arc<TurnInbox>,
+    pub(crate) inbox: Arc<Scheduler>,
 }
 
 pub(crate) struct Subagents {
@@ -79,7 +79,7 @@ pub(crate) struct Subagents {
     max_iters: usize,
     events: EventBus,
     wake: mpsc::Sender<()>,
-    inbox: Arc<TurnInbox>,
+    inbox: Arc<Scheduler>,
     /// Cancelled when the app shuts down, which stops every subagent.
     root: CancellationToken,
 }
@@ -201,7 +201,7 @@ impl Subagents {
             max_iters: 1,
             events: EventBus::new(),
             wake,
-            inbox: Arc::new(TurnInbox::default()),
+            inbox: Arc::new(Scheduler::default()),
         })
     }
 
@@ -665,9 +665,9 @@ mod tests {
     }
 
     /// A supervisor the test can read the notices of.
-    fn noticed() -> (Arc<Subagents>, Arc<TurnInbox>) {
+    fn noticed() -> (Arc<Subagents>, Arc<Scheduler>) {
         let agent = Agent::new(Router::new(), Vec::new());
-        let inbox = Arc::new(TurnInbox::default());
+        let inbox = Arc::new(Scheduler::default());
         let (wake, _) = mpsc::channel(1);
         let subagents = Subagents::new(SubagentParts {
             parent: agent.id(),
@@ -703,6 +703,35 @@ mod tests {
             report: None,
         });
         id
+    }
+
+    #[test]
+    fn simultaneous_background_completions_leave_one_notice_each() {
+        let (subagents, inbox) = noticed();
+        let barrier = std::sync::Barrier::new(3);
+        std::thread::scope(|scope| {
+            for report in ["first report", "second report", "third report"] {
+                let id = registered(&subagents, true);
+                let barrier = &barrier;
+                let registry = &subagents;
+                scope.spawn(move || {
+                    barrier.wait();
+                    registry.finish(id, NodeStatus::Completed, report.into(), Usage::default());
+                });
+            }
+        });
+        assert!(inbox.wants_wake());
+        let notices = inbox.take();
+        assert_eq!(notices.len(), 3);
+        for report in ["first report", "second report", "third report"] {
+            assert!(
+                notices.iter().any(
+                    |item| matches!(item,PendingInput::Notice {text} if text.contains(report))
+                )
+            );
+        }
+        assert!(!inbox.wants_wake());
+        assert!(inbox.take().is_empty());
     }
 
     #[test]

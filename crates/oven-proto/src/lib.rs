@@ -36,8 +36,8 @@ pub use event::{
     AGENT_TARGET, AgentEvent, AgentEventEnvelope, CallOutcome, StepStop, StreamEvent, ToolEvent,
     ToolOutputStream, ToolResult, TurnEvent,
 };
-pub use id::{AgentId, ToolCallId, TurnId, UserRequestId};
-pub use input::Input;
+pub use id::{AgentId, InputId, ToolCallId, TurnId, UserRequestId};
+pub use input::{Delivery, Input, QueuedInput, QueuedInputView};
 pub use interaction::{
     AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, QuestionOption, UserResponse,
 };
@@ -46,7 +46,8 @@ pub use permission::ToolPermission;
 pub use record::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
 pub use sink::{EventSink, NullSink, VecEventSink};
 pub use state::{
-    AppLevels, AppPhase, AppState, HistoryChangeReason, ModelChoice, ProviderView, SessionState,
+    AppLevels, AppPhase, AppState, HistoryChangeReason, HistoryEntry, ModelChoice, ProviderView,
+    SessionState,
 };
 pub use subagent::{NodeInfo, NodeStatus, progress};
 pub use todo::{TodoItem, TodoList, TodoStatus};

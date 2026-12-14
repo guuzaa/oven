@@ -53,7 +53,7 @@ fn startup() {
         assert_eq!(state.borrow_and_update().levels.mode, mode);
         assert_eq!(app.shutdown().await, 0);
         assert!(app.session_id().is_none());
-        assert!(app.pending_request().is_none());
+        assert!(app.state().pending_request.is_none());
     });
 }
 
@@ -570,7 +570,7 @@ fn lag_recovery() {
             .unwrap();
         let (sender, mut events) = broadcast::channel(1);
         let mut state = app.state();
-        let mut projection = Projection::new(state.clone(), None, None);
+        let mut projection = Projection::new(state.clone(), None);
         let turn_id = TurnId::next();
         let agent_id = state.levels.agent_id;
         let delta = |text: &str| {
@@ -583,7 +583,7 @@ fn lag_recovery() {
             })
         };
         state.levels.phase = AppPhase::Running { turn_id };
-        projection.reconcile(&state, None);
+        projection.reconcile(&state);
         projection.event(&delta("prefix"));
         assert_eq!(projection.snapshot().live.len(), 1);
         // Overwrite the delta and leave a stale notice for resubscription to skip.
@@ -604,22 +604,28 @@ fn lag_recovery() {
         drain_events(&mut events, &mut projection);
         assert_eq!(projection.snapshot().notice.unwrap().0, "fresh");
         let request_id = UserRequestId::next();
-        let prompt = Prompt::from_event(AgentEvent::Turn(TurnEvent::LoopLimitReached {
-            request_id,
-            max_iters: 10,
-        }));
+        state.pending_request = Some((
+            turn_id,
+            AgentEvent::Turn(TurnEvent::LoopLimitReached {
+                request_id,
+                max_iters: 10,
+            }),
+        ));
         state.levels.phase = AppPhase::Awaiting { turn_id };
-        projection.reconcile(&state, prompt);
+        projection.reconcile(&state);
         assert_eq!(projection.snapshot().pending.unwrap().id, request_id);
         projection.event(&delta("suffix"));
         assert!(projection.snapshot().live.is_empty());
         state.levels.phase = AppPhase::Idle;
-        state
-            .history
-            .push(Arc::new(oven_llm::Message::assistant_text(
+        state.pending_request = None;
+        state.history = Arc::from([HistoryEntry {
+            message: Arc::new(oven_llm::Message::assistant_text(
                 "prefix + missing + suffix",
-            )));
-        projection.reconcile(&state, None);
+            )),
+            timestamp: 42,
+            thinking_ms: None,
+        }]);
+        projection.reconcile(&state);
         let frame = projection.snapshot();
         assert!(!frame.recovering && frame.pending.is_none() && frame.live.is_empty());
         assert_eq!(frame.history.rows.len(), 1);
@@ -639,7 +645,7 @@ fn live_checklist_follows_only_the_driver_until_idle() {
                 .await
                 .unwrap();
             let mut state = app.state();
-            let mut projection = Projection::new(state.clone(), None, None);
+            let mut projection = Projection::new(state.clone(), None);
             let turn_id = TurnId::next();
             state.levels.phase = AppPhase::Running { turn_id };
             let changed = |agent_id, content: &str| {
@@ -660,15 +666,15 @@ fn live_checklist_follows_only_the_driver_until_idle() {
                 })
             };
             projection.event(&changed(state.levels.agent_id, "driver"));
-            projection.reconcile(&state, None);
+            projection.reconcile(&state);
             projection.event(&changed(AgentId::next(), "child"));
-            projection.reconcile(&state, None);
+            projection.reconcile(&state);
             assert_eq!(
                 projection.snapshot().levels.todos.items[0].content,
                 "driver"
             );
             state.levels.phase = AppPhase::Idle;
-            projection.reconcile(&state, None);
+            projection.reconcile(&state);
             assert!(projection.snapshot().levels.todos.is_empty());
             app.shutdown().await;
         },

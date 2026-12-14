@@ -43,8 +43,44 @@ impl Ui {
         }
     }
 
+    pub(super) fn show_request(&mut self, event: &AgentEvent) {
+        match event {
+            AgentEvent::Turn(TurnEvent::LoopLimitReached {
+                request_id,
+                max_iters,
+            }) => {
+                self.prompt = Some(OverlayPrompt::LoopLimit {
+                    request_id: *request_id,
+                    popup: ChoicePopup::loop_limit(*max_iters),
+                });
+            }
+            AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                request_id,
+                name,
+                view,
+                ..
+            }) => {
+                self.prompt = Some(OverlayPrompt::Approval {
+                    request_id: *request_id,
+                    popup: ChoicePopup::approval(name, &view.summary),
+                });
+            }
+            AgentEvent::Tool(ToolEvent::QuestionAsked {
+                request_id,
+                question,
+            }) => {
+                self.prompt = Some(OverlayPrompt::Question {
+                    request_id: *request_id,
+                    popup: QuestionPrompt::new(question.question.clone(), question.options.clone()),
+                });
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn apply_event(&mut self, ev: &AppEvent) {
         match &ev.kind {
+            AppEventKind::InputStarted(queued) => self.push_submitted(&queued.input),
             AppEventKind::Exited => self.quit = true,
             AppEventKind::Subagent(SubagentEvent::Focus { id }) => self.views.focus(*id),
             // A subagent's turn is not the driver's: its events feed its own
@@ -54,42 +90,7 @@ impl Ui {
                 self.views.transcript(env.agent_id).on_event(ev);
                 return;
             }
-            AppEventKind::Agent(env) => match &env.event {
-                AgentEvent::Turn(TurnEvent::LoopLimitReached {
-                    request_id,
-                    max_iters,
-                }) => {
-                    self.prompt = Some(OverlayPrompt::LoopLimit {
-                        request_id: *request_id,
-                        popup: ChoicePopup::loop_limit(*max_iters),
-                    });
-                }
-                AgentEvent::Tool(ToolEvent::ApprovalRequested {
-                    request_id,
-                    name,
-                    view,
-                    ..
-                }) => {
-                    self.prompt = Some(OverlayPrompt::Approval {
-                        request_id: *request_id,
-                        popup: ChoicePopup::approval(name, &view.summary),
-                    });
-                }
-                AgentEvent::Tool(ToolEvent::QuestionAsked {
-                    request_id,
-                    question,
-                }) => {
-                    self.prompt = Some(OverlayPrompt::Question {
-                        request_id: *request_id,
-                        popup: QuestionPrompt::new(
-                            question.question.clone(),
-                            question.options.clone(),
-                        ),
-                    });
-                }
-                AgentEvent::Turn(TurnEvent::UserAppended { text }) => self.drop_appended(text),
-                _ => {}
-            },
+            AppEventKind::Agent(env) => self.show_request(&env.event),
             AppEventKind::RequestResolved { request_id } => {
                 if self
                     .prompt

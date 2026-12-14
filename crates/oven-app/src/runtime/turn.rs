@@ -9,7 +9,7 @@ use oven_proto::TurnId;
 use crate::commands::CommandContext;
 use crate::core::event::BusSink;
 use crate::platform::shell;
-use oven_proto::AppPhase;
+
 use oven_proto::{AppEventKind, ShellEvent};
 
 use super::Runtime;
@@ -103,7 +103,7 @@ impl Runtime {
         let mut ctx = TurnContext::new(turn_id, cancel.clone(), self.agent.selection())
             .with_policy(self.policy)
             .with_requests(Arc::new(requests))
-            .with_selection_updates(self.control.selection.subscribe())
+            .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
         ctx.session_id = self.session.as_ref().map(|store| store.current_id());
@@ -133,7 +133,7 @@ impl Runtime {
                 tokio::select! {
                     biased;
                     () = self.shared.shutdown.cancelled() => {
-                        self.shared.set_phase(AppPhase::ShuttingDown);
+                        self.control.shutting_down();
                         self.shared.subagents.shutdown();
                         cancel.cancel();
                         break turn.await;
@@ -150,9 +150,7 @@ impl Runtime {
         // Only what waited through the failed turn is quieted: this runs as
         // the turn resolves, with no await in between, so a subagent that
         // finishes afterwards finds an idle agent and wakes it.
-        if result.is_err() {
-            self.shared.inbox().quiet();
-        }
+        self.shared.inbox().finish(result.is_err());
         self.control.end_turn();
 
         if let Some(store) = &self.session {
@@ -180,14 +178,14 @@ impl Runtime {
         if let Some(cancel) = auto_compact {
             self.drive_compaction(cancel).await;
         } else if !self.shared.shutdown.is_cancelled() {
-            self.shared.set_phase(AppPhase::Idle);
+            self.control.settle();
         }
     }
 
     pub(crate) async fn run_slash(&mut self, name: &str, args: &str) {
         self.sync_selection();
         let cx = &mut CommandContext::with_agent(&mut self.agent, &self.shared.subagents);
-        match self.slash.run(cx, name, args) {
+        match self.shared.slash.run(cx, name, args) {
             Ok(outcome) => {
                 tracing::info!(target: AGENT_TARGET, name, "slash command");
                 self.apply_slash(outcome).await;
@@ -213,7 +211,7 @@ impl Runtime {
             tokio::select! {
                 biased;
                 () = self.shared.shutdown.cancelled() => {
-                    self.shared.set_phase(AppPhase::ShuttingDown);
+                    self.control.shutting_down();
                     cancel.cancel();
                     break run.await;
                 }
@@ -224,6 +222,7 @@ impl Runtime {
                 res = &mut run => break res,
             }
         };
+        self.shared.inbox().finish(false);
         self.control.end_turn();
 
         if let Some(store) = &self.session {
@@ -255,7 +254,7 @@ impl Runtime {
             .push_history(Message::user_text(shell.to_string()));
         self.persist_turn().await;
         self.sync_state();
-        self.shared.set_phase(AppPhase::Idle);
+        self.control.settle();
     }
 
     pub(crate) fn reject_empty_shell(&self) {

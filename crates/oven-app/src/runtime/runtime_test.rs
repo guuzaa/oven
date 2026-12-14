@@ -52,7 +52,7 @@ fn agents_from(agent: Agent) -> AppAgents {
     // One queue, the way the builder wires it: a finished subagent reaches
     // the turn that is running through here, so the two must not each have
     // their own.
-    let inbox = Arc::new(TurnInbox::default());
+    let inbox = Arc::new(Scheduler::default());
     let subagents = Subagents::new(SubagentParts {
         parent: agent.id(),
         router: agent.router_handle(),
@@ -147,17 +147,19 @@ fn text_response(text: &str) -> Response {
 
 fn history(handle: &App) -> Vec<Arc<Message>> {
     handle
-        .history_timed_shared()
-        .into_iter()
-        .map(|(message, _, _)| message)
+        .state()
+        .history
+        .iter()
+        .map(|entry| entry.message.clone())
         .collect()
 }
 
 fn timed_thinking_ms(handle: &App) -> Vec<Option<u64>> {
     handle
-        .history_timed_shared()
-        .into_iter()
-        .map(|(_, _, thinking_ms)| thinking_ms)
+        .state()
+        .history
+        .iter()
+        .map(|entry| entry.thinking_ms)
         .collect()
 }
 
@@ -1474,10 +1476,10 @@ async fn resumed_session_restores_usage_and_rewind_rolls_it_back() {
     let mock2 = MockProvider::new(vec![text_response("three")]);
     let session = Session::open(&dir, "s1").await.unwrap();
     let handle = spawn_app_session(&app, Box::new(mock2), session).await;
-    let timed = handle.history_timed_shared();
+    let timed = handle.state().history;
     assert_eq!(timed.len(), history(&handle).len());
     assert!(
-        timed.iter().any(|(_, ts, _)| *ts > 0),
+        timed.iter().any(|entry| entry.timestamp > 0),
         "resumed history keeps Record timestamps"
     );
     assert_eq!(
@@ -1914,6 +1916,68 @@ async fn user_input_during_turn_is_buffered_and_runs_after() {
     handle.shutdown().await;
 }
 
+#[tokio::test]
+async fn unconsumed_steering_runs_once_in_submission_order_after_disconnect() {
+    let (release, provider) = block_once("delivery", "done");
+    let tmp = tempdir::TempDir::new("app-delivery").unwrap();
+    let handle = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    let mut sub = handle.subscribe();
+    handle.submit(handle.classify("first")).await.unwrap();
+    wait_turn_id(&mut sub).await;
+    let send = || {
+        handle.apply(Command::Schedule {
+            input: Input::Chat("repeat".into()),
+            delivery: oven_proto::Delivery::CurrentTurn,
+        })
+    };
+    let CommandResult::Accepted(first) = send().await.unwrap() else {
+        panic!()
+    };
+    handle.submit(handle.classify("next")).await.unwrap();
+    let CommandResult::Accepted(second) = send().await.unwrap() else {
+        panic!()
+    };
+    assert_ne!(first, second);
+    assert_eq!(
+        handle
+            .state()
+            .queued_inputs
+            .iter()
+            .map(|q| (q.label.as_str(), q.deferred))
+            .collect::<Vec<_>>(),
+        [("repeat", true), ("next", false), ("repeat", true)]
+    );
+    assert_eq!(
+        handle
+            .apply(Command::Withdraw { id: second })
+            .await
+            .unwrap(),
+        CommandResult::Withdrawn(Input::Chat("repeat".into()))
+    );
+    assert_eq!(
+        handle
+            .apply(Command::Withdraw { id: second })
+            .await
+            .unwrap(),
+        CommandResult::Refused
+    );
+    drop(sub);
+    drop(release);
+    wait_state(&handle, |s| {
+        s.levels.phase.is_idle() && s.history.len() == 6
+    })
+    .await;
+    assert!(handle.state().queued_inputs.is_empty());
+    assert_eq!(
+        handle.apply(Command::Withdraw { id: first }).await.unwrap(),
+        CommandResult::Refused
+    );
+    let messages = history(&handle);
+    assert!(matches!(&messages[2].content[0],ContentBlock::Text{text} if text=="repeat"));
+    assert!(matches!(&messages[4].content[0],ContentBlock::Text{text} if text=="next"));
+    assert_eq!(handle.shutdown().await, 0);
+}
+
 /// A provider that records the requests it is given and waits for a release
 /// before it answers, so a turn can be held open while the app is asked
 /// something else.
@@ -2005,12 +2069,17 @@ async fn a_steered_chat_is_appended_when_tool_results_are_uploaded() {
     .expect("the first request never started");
 
     assert!(
-        handle.steer(&handle.classify(FOLLOW_UP)),
+        matches!(
+            handle
+                .apply(Command::Schedule {
+                    input: handle.classify(FOLLOW_UP),
+                    delivery: oven_proto::Delivery::CurrentTurn
+                })
+                .await
+                .unwrap(),
+            CommandResult::Accepted(_)
+        ),
         "a chat parks while the turn runs"
-    );
-    assert!(
-        !handle.steer(&handle.classify("/clear")),
-        "a slash command is not a user message"
     );
     drop(release_tx);
 
@@ -2061,26 +2130,33 @@ async fn a_submit_command_queues_the_input_it_was_given() {
         .await
         .unwrap();
 
-    assert_eq!(result, CommandResult::Submitted(input));
-    assert_eq!(handle.prompt("hi").await.unwrap(), "one");
+    assert!(matches!(result,CommandResult::Submitted(queued) if queued.input==input));
+    wait_state(&handle, |state| {
+        state.history.len() == 2 && state.levels.phase.is_idle()
+    })
+    .await;
+    assert_eq!(history(&handle)[0].text(), "hi");
+    assert_eq!(history(&handle)[1].text(), "one");
     handle.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_steer_command_is_refused_when_the_driver_is_idle() {
+async fn current_turn_delivery_starts_a_turn_when_idle() {
     let tmp = tempdir::TempDir::new("app-steer-idle").unwrap();
     let app = AppBuilder::new(tmp.path());
     let mock = MockProvider::new(vec![text_response("one")]);
     let handle = spawn_app(&app, Box::new(mock)).await;
 
     let result = handle
-        .apply(Command::Steer {
+        .apply(Command::Schedule {
+            delivery: oven_proto::Delivery::CurrentTurn,
             input: handle.classify("hi"),
         })
         .await
         .unwrap();
 
-    assert_eq!(result, CommandResult::Refused);
+    assert!(matches!(result, CommandResult::Accepted(_)));
+    wait_state(&handle, |state| state.history.len() == 2).await;
     handle.shutdown().await;
 }
 
@@ -2125,30 +2201,23 @@ async fn an_unpark_command_takes_a_parked_chat_back() {
     .expect("the first request never started");
 
     let parked = handle
-        .apply(Command::Steer {
+        .apply(Command::Schedule {
+            delivery: oven_proto::Delivery::CurrentTurn,
             input: handle.classify(FOLLOW_UP),
         })
         .await
         .unwrap();
-    assert_eq!(parked, CommandResult::Parked(Input::Chat(FOLLOW_UP.into())));
+    let CommandResult::Accepted(id) = parked else {
+        panic!("not parked")
+    };
 
-    let taken = handle
-        .apply(Command::Unpark {
-            text: FOLLOW_UP.into(),
-        })
-        .await
-        .unwrap();
+    let taken = handle.apply(Command::Withdraw { id }).await.unwrap();
     assert_eq!(
         taken,
-        CommandResult::Unparked(Input::Chat(FOLLOW_UP.into()))
+        CommandResult::Withdrawn(Input::Chat(FOLLOW_UP.into()))
     );
 
-    let again = handle
-        .apply(Command::Unpark {
-            text: FOLLOW_UP.into(),
-        })
-        .await
-        .unwrap();
+    let again = handle.apply(Command::Withdraw { id }).await.unwrap();
     assert_eq!(again, CommandResult::Refused, "it is taken back only once");
 
     drop(release_tx);
@@ -2661,6 +2730,7 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
             let mut events = handle.subscribe();
             handle.submit(handle.classify("work")).await.unwrap();
             ready.await.unwrap();
+            let turn_id = handle.state().levels.phase.turn_id().unwrap();
             let (release, wait) = oneshot::channel::<()>();
             let (started, blocked) = oneshot::channel();
             let blocker = tokio::task::spawn_blocking(move || {
@@ -2677,7 +2747,8 @@ fn live_model_and_turn_progress_while_disk_writes_are_blocked() {
                 assert!(!state.has_changed().unwrap());
                 finish.send(()).unwrap();
                 while !is_turn_completed(&events.recv().await.unwrap()) {}
-                assert!(handle.state().levels.phase.is_active());
+                handle.apply(Command::Cancel { turn_id }).await.unwrap();
+                assert_eq!(handle.state().levels.phase, AppPhase::Finishing);
                 handle
                     .submit(handle.classify("/model gpt-4o high"))
                     .await
@@ -2933,7 +3004,7 @@ async fn repro_ask_mode_bash_requests_approval() {
         handle.state().levels.phase
     );
     assert!(
-        matches!(handle.pending_request(), Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) if id == request_id)
+        matches!(handle.state().pending_request, Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) if id == request_id)
     );
     handle
         .respond(
@@ -2941,7 +3012,7 @@ async fn repro_ask_mode_bash_requests_approval() {
             UserResponse::Approval(ApprovalDecision::Approved),
         )
         .await;
-    assert!(handle.pending_request().is_none());
+    assert!(handle.state().pending_request.is_none());
 
     while let Some(ev) = rx.recv().await {
         if let AppEventKind::Agent(env) = &ev.kind
@@ -2973,7 +3044,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
     })
     .await;
     let Some((turn, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id, .. }))) =
-        handle.pending_request()
+        handle.state().pending_request
     else {
         panic!("missing approval")
     };
@@ -2989,7 +3060,7 @@ async fn cancel_while_awaiting_approval_refuses_a_late_reply() {
     .expect("reply was queued behind the cancelled turn");
     assert!(!accepted);
     wait_state(&handle, |state| state.levels.phase.is_idle()).await;
-    assert!(handle.pending_request().is_none());
+    assert!(handle.state().pending_request.is_none());
     assert!(!tmp.path().join(APPROVED_FILE).exists());
     handle.shutdown().await;
 }
@@ -3089,7 +3160,7 @@ async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
     );
 
     assert!(
-        matches!(handle.pending_request(), Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id: id, .. }))) if id == request_id)
+        matches!(handle.state().pending_request, Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id: id, .. }))) if id == request_id)
     );
     handle
         .respond(
@@ -3099,7 +3170,7 @@ async fn answer_tool_asks_the_user_and_hands_back_their_reply() {
             }),
         )
         .await;
-    assert!(handle.pending_request().is_none());
+    assert!(handle.state().pending_request.is_none());
 
     while let Some(ev) = rx.recv().await {
         if let AppEventKind::Agent(env) = &ev.kind
@@ -3172,7 +3243,7 @@ async fn loop_limit_continue_completes_turn() {
         handle.state().levels.phase
     );
     assert!(
-        matches!(handle.pending_request(), Some((_, AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id: id, .. }))) if id == request_id)
+        matches!(handle.state().pending_request, Some((_, AgentEvent::Turn(TurnEvent::LoopLimitReached { request_id: id, .. }))) if id == request_id)
     );
     handle
         .respond(
@@ -3180,7 +3251,7 @@ async fn loop_limit_continue_completes_turn() {
             UserResponse::LoopLimit(LoopLimitDecision::Continue),
         )
         .await;
-    assert!(handle.pending_request().is_none());
+    assert!(handle.state().pending_request.is_none());
 
     while let Some(ev) = rx.recv().await {
         if let AppEventKind::Agent(env) = &ev.kind
@@ -4352,7 +4423,7 @@ const GATED_NOTICE: &str = "explore#1: done · 1 steps, 2 tool calls · 40 token
 async fn gated_with_notice(
     tmp: &Path,
     responses: Vec<Response>,
-) -> (App, Arc<TurnInbox>, Arc<Notify>) {
+) -> (App, Arc<Scheduler>, Arc<Notify>) {
     let gate = Arc::new(Notify::new());
     let mock = GatedProvider::new(Arc::clone(&gate), responses);
     let agents = AppBuilder::new(tmp)
@@ -4371,7 +4442,7 @@ async fn gated_with_notice(
     (app, inbox, gate)
 }
 
-async fn park_notice_while_running(app: &App, inbox: &TurnInbox, gate: &Notify) {
+async fn park_notice_while_running(app: &App, inbox: &Scheduler, gate: &Notify) {
     wait_state(app, |state| {
         matches!(state.levels.phase, AppPhase::Running { .. })
     })
@@ -4650,7 +4721,16 @@ async fn the_user_writing_frees_a_driver_waiting_on_a_subagent() {
     };
 
     wait_for_active_subagent(&handle).await;
-    assert!(handle.steer(&handle.classify(FOLLOW_UP)));
+    assert!(matches!(
+        handle
+            .apply(Command::Schedule {
+                input: handle.classify(FOLLOW_UP),
+                delivery: oven_proto::Delivery::CurrentTurn
+            })
+            .await
+            .unwrap(),
+        CommandResult::Accepted(_)
+    ));
     assert_eq!(replying.await.unwrap().unwrap(), "on it");
     assert!(
         handle
