@@ -1,6 +1,8 @@
-use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
+use super::{Frame, Prompt, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::Key;
-use oven_app::{AgentEvent, AppEventKind, AppState, CommandResult, Input, QueuedInput, TurnEvent};
+use oven_app::{
+    AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput, TurnEvent,
+};
 use std::{sync::Arc, time::Instant};
 
 pub struct Projection {
@@ -10,7 +12,7 @@ pub struct Projection {
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
-    submitted: Option<Row>,
+    submitted: Option<(InputId, Arc<Row>)>,
 }
 impl Projection {
     pub fn new(initial: AppState, startup: Option<&str>) -> Self {
@@ -26,6 +28,7 @@ impl Projection {
             response: None,
             live: Default::default(),
             commands_processed: 0,
+            awaiting_turn: false,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
             notice: None,
         };
@@ -40,7 +43,13 @@ impl Projection {
         }
     }
     pub fn snapshot(&self) -> Frame {
-        self.frame.clone()
+        let mut frame = self.frame.clone();
+        if frame.awaiting_turn
+            && let Some((_, row)) = &self.submitted
+        {
+            Arc::make_mut(&mut frame.history).rows.push(row.clone());
+        }
+        frame
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
@@ -102,17 +111,17 @@ impl Projection {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
             Ok(CommandResult::Submitted(QueuedInput {
+                id,
                 input: Input::Chat(text),
-                ..
             })) => {
-                self.submitted = Some(Row::new(RowKind::User, text));
+                self.submitted = Some((id, Arc::new(Row::new(RowKind::User, text))));
                 None
             }
             Ok(CommandResult::Submitted(QueuedInput {
+                id,
                 input: Input::Images { text, images },
-                ..
             })) => {
-                self.submitted = Some(Row::with_images(text, images));
+                self.submitted = Some((id, Arc::new(Row::with_images(text, images))));
                 None
             }
             _ => None,
@@ -120,15 +129,15 @@ impl Projection {
     }
     pub fn reconcile(&mut self, current: &AppState) {
         let frame = &mut self.frame;
+        let queued = self
+            .submitted
+            .as_ref()
+            .is_some_and(|(id, _)| current.queued_inputs.iter().any(|input| input.id == *id));
         if current.levels.phase.is_active()
-            && let Some(text) = self.submitted.take()
+            && !queued
+            && let Some((_, row)) = self.submitted.take()
         {
-            let mut rows = frame.history.rows.clone();
-            rows.push(Arc::new(text));
-            frame.history = Arc::new(History {
-                rows,
-                files: frame.history.files.clone(),
-            });
+            Arc::make_mut(&mut frame.history).rows.push(row);
         }
         if current.levels.phase.is_idle() {
             frame.recovering = false;
@@ -142,12 +151,6 @@ impl Projection {
             {
                 frame.response = None;
             }
-            // Importing attachments can outlast a frame. Keep the pending
-            // row until a turn starts or the persisted projection catches up.
-            if self.submitted.as_ref().is_some_and(|r| r.images.is_empty()) || frame.error.is_some()
-            {
-                self.submitted = None;
-            }
             if current.levels.session.id != frame.levels.session.id
                 && frame.levels.session.id.is_some()
             {
@@ -155,7 +158,9 @@ impl Projection {
             }
             let old = self.history.snapshot();
             let base = self.history.project(&current.history);
-            if !Arc::ptr_eq(&base, &old) {
+            // The scheduler can dequeue before the turn starts (e.g. image import).
+            // A fast turn may also settle between two frames.
+            if !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
                 self.submitted = None;
             }
             let cancelled = self.turn.cancelled;
@@ -190,6 +195,7 @@ impl Projection {
         if levels.phase.is_active() && !frame.recovering {
             levels.todos = std::mem::take(&mut frame.levels.todos);
         }
+        frame.awaiting_turn = self.submitted.is_some();
         frame.levels = levels;
         frame.pending = pending_prompt(current);
     }

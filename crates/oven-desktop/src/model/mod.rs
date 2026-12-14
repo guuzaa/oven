@@ -25,6 +25,7 @@ pub struct Frame {
     // A new allocation identifies a new occurrence, even for identical messages.
     pub error: Option<Arc<Caption>>,
     pub commands_processed: u64,
+    pub awaiting_turn: bool,
     pub notice: Option<(String, Instant)>,
 }
 #[derive(Clone, Copy)]

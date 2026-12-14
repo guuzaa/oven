@@ -41,6 +41,8 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 pub enum SessionError {
     #[error("The selected message is no longer available for branching.")]
     InvalidBranch,
+    #[error("Cannot determine the project for session {0}. No sessions were deleted.")]
+    UnknownProject(PathBuf),
     #[error("session images must use external attachment references")]
     InlineImage,
     #[error(
@@ -441,7 +443,7 @@ pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSumma
 async fn scan(
     dir: &Path,
     roots: &[PathBuf],
-    include_empty: bool,
+    for_deletion: bool,
 ) -> Result<Vec<SessionSummary>, SessionError> {
     let mut summaries = Vec::new();
     if roots.is_empty() {
@@ -458,17 +460,24 @@ async fn scan(
         .map_err(|e| SessionError::Io(dir.to_owned(), e))?
     {
         let path = entry.path();
-        if path.extension().is_none_or(|ext| ext != "jsonl")
-            || !entry.file_type().await.is_ok_and(|t| t.is_file())
-        {
+        if path.extension().is_none_or(|ext| ext != "jsonl") {
             continue;
         }
-        let Some(id) = path.file_stem().and_then(|name| name.to_str()) else {
+        match entry.file_type().await {
+            Ok(kind) if kind.is_file() => {}
+            Err(e) if for_deletion => return Err(SessionError::Io(path, e)),
+            _ => continue,
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|id| validate_id(id).is_ok())
+        else {
+            if for_deletion {
+                return Err(SessionError::UnknownProject(path));
+            }
             continue;
         };
-        if validate_id(id).is_err() {
-            continue;
-        }
         let session = Session {
             id: id.to_owned(),
             path,
@@ -482,10 +491,10 @@ async fn scan(
                     // Legacy metadata can carry only the original project root.
                     root = meta
                         .working_dir
-                        .or_else(|| include_empty.then_some(meta.root))
-                        .map(PathBuf::from)
-                        .filter(|path| roots.contains(path));
-                    include_empty || root.is_none()
+                        .or_else(|| for_deletion.then_some(meta.root))
+                        .filter(|path| !path.is_empty())
+                        .map(PathBuf::from);
+                    for_deletion || root.as_ref().is_none_or(|path| !roots.contains(path))
                 }
                 Record::Message { message, .. } if message.role == oven_llm::Role::User => {
                     let caption = message.text();
@@ -506,15 +515,30 @@ async fn scan(
                 _ => root.is_none(),
             })
             .await;
-        if include_empty {
+        if let Err(error) = result {
+            if for_deletion {
+                return Err(error);
+            }
+            continue;
+        }
+        if for_deletion {
+            if root.is_none() {
+                return Err(SessionError::UnknownProject(session.path));
+            }
             text = Some(String::new());
         }
-        if let (Ok(()), Some(root), Some(first_user_text)) = (result, root, text) {
-            let modified = entry
-                .metadata()
-                .await
-                .and_then(|m| m.modified())
-                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if let (Some(root), Some(first_user_text)) =
+            (root.filter(|path| roots.contains(path)), text)
+        {
+            let modified = if for_deletion {
+                std::time::SystemTime::UNIX_EPOCH
+            } else {
+                entry
+                    .metadata()
+                    .await
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+            };
             summaries.push(SessionSummary {
                 root,
                 id: session.id,
@@ -575,11 +599,20 @@ pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
     delete_locked(dir, writer?).await
 }
 
+/// Check session ownership while the desktop still holds its open chats and drafts.
+/// Deletion scans again after the writers have closed.
+pub async fn check_project_deletion(dir: &Path, root: &Path) -> Result<(), SessionError> {
+    project_sessions(dir, root).await.map(drop)
+}
+
+async fn project_sessions(dir: &Path, root: &Path) -> Result<Vec<SessionSummary>, SessionError> {
+    scan(dir, &[PathBuf::from(canonical_root(root))], true).await
+}
+
 /// Acquire all project writers before removing anything. A session in use by
 /// another client must leave the rest of the project intact.
 pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, SessionError> {
-    let root = PathBuf::from(canonical_root(root));
-    let entries = scan(dir, std::slice::from_ref(&root), true).await?;
+    let entries = project_sessions(dir, root).await?;
     let mut locked = Vec::new();
     for entry in entries {
         locked.push(Session::open(dir, &entry.id).await?.lock_writer().await?);
@@ -1080,6 +1113,66 @@ mod tests {
         assert!(Session::open(tmp.path(), "../escape").await.is_err());
         assert!(Session::open(tmp.path(), "a/b").await.is_err());
         assert!(Session::open(tmp.path(), "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn project_deletion_checks_all_headers_before_removing_anything() {
+        let tmp = tmp();
+        let dir = tmp.path();
+        let root = canonical_root(dir);
+        let session = Session::open(dir, "valid").await.unwrap();
+        session
+            .overwrite(&[
+                Record::SessionMeta(SessionMeta {
+                    root: root.clone(),
+                    working_dir: Some(root.clone()),
+                    created_at: 1,
+                    format_version: SESSION_FORMAT_VERSION,
+                }),
+                Record::Message {
+                    timestamp: 1,
+                    message: Message::user_text("hello"),
+                },
+            ])
+            .await
+            .unwrap();
+        let assets = session.path().with_extension("assets");
+        fs::create_dir(&assets).await.unwrap();
+        record_recent(dir, dir, "valid").await.unwrap();
+        let other = dir.join("other.jsonl");
+        for data in [
+            "invalid json",
+            r#"{"type":"session_meta","format_version":9999}"#,
+            r#"{"type":"session_meta","root":42}"#,
+            "",
+        ] {
+            fs::write(&other, data).await.unwrap();
+            assert!(check_project_deletion(dir, dir).await.is_err());
+            let error = delete_project(dir, dir).await.unwrap_err();
+            assert!(error.to_string().contains("other.jsonl"), "{error}");
+            assert!(session.path().exists() && assets.exists());
+            assert_eq!(
+                recent_session_id(dir, dir).await.unwrap().as_deref(),
+                Some("valid")
+            );
+            assert_eq!(
+                summaries(dir, &[PathBuf::from(&root)]).await.unwrap().len(),
+                1
+            );
+        }
+        let legacy = Record::SessionMeta(SessionMeta {
+            root,
+            working_dir: None,
+            created_at: 1,
+            format_version: SESSION_FORMAT_WITHOUT_VERSION,
+        });
+        fs::write(&other, serde_json::to_vec(&legacy).unwrap())
+            .await
+            .unwrap();
+        let mut removed = delete_project(dir, dir).await.unwrap();
+        removed.sort();
+        assert_eq!(removed, ["other", "valid"]);
+        assert!(!session.path().exists() && !assets.exists());
     }
 
     #[tokio::test]

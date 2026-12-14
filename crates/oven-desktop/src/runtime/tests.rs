@@ -680,3 +680,58 @@ fn live_checklist_follows_only_the_driver_until_idle() {
         },
     );
 }
+
+#[test]
+fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
+    isolated(
+        "runtime::tests::submitted_prompt_survives_idle_discovery_until_history_catches_up",
+        async {
+            let app = AppBuilder::new(std::env::current_dir().unwrap())
+                .with_trace_mode(trace::TraceMode::Quiet)
+                .open_interactive()
+                .await
+                .unwrap();
+            let initial = app.state();
+            for fast in [false, true] {
+                let mut state = initial.clone();
+                let mut projection = Projection::new(state.clone(), None);
+                let input = QueuedInput::new(Input::Chat("first".into()));
+                state.queued_inputs = Arc::new(vec![QueuedInputView {
+                    id: input.id,
+                    label: "first".into(),
+                    deferred: false,
+                }]);
+                projection.applied(Ok(CommandResult::Submitted(input)));
+                let check = |frame: Frame, waiting| {
+                    assert_eq!(frame.awaiting_turn, waiting);
+                    assert_eq!(frame.history.rows.len(), 1);
+                    assert_eq!(frame.history.rows[0].body, "first");
+                };
+                for _ in 0..2 {
+                    projection.reconcile(&state);
+                    check(projection.snapshot(), true);
+                }
+                state.queued_inputs = Default::default();
+                projection.reconcile(&state);
+                check(projection.snapshot(), true);
+                if !fast {
+                    state.levels.phase = AppPhase::Running {
+                        turn_id: TurnId::next(),
+                    };
+                    projection.reconcile(&state);
+                    check(projection.snapshot(), false);
+                }
+                state.levels.phase = AppPhase::Idle;
+                state.history = Arc::from([HistoryEntry {
+                    message: Arc::new(oven_llm::Message::user_text("first")),
+                    timestamp: 1,
+                    thinking_ms: None,
+                }]);
+                projection.reconcile(&state);
+                check(projection.snapshot(), false);
+                assert_eq!(projection.snapshot().history.rows[0].message_index, Some(0));
+            }
+            app.shutdown().await;
+        },
+    );
+}

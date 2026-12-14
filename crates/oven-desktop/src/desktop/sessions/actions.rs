@@ -197,7 +197,25 @@ impl Desktop {
         );
         cx.spawn(async move |view, cx| {
             if matches!(answer.await, Ok(1)) {
-                let _ = view.update(cx, |s, cx| s.delete_project(root, cx));
+                let path = root.clone();
+                let Ok(check) = view.update(cx, |s, _| {
+                    s.workers.background(async move {
+                        let dir = oven_app::dirs::sessions_dir()
+                            .ok_or(runtime::OpenError(Key::NoStore))?;
+                        oven_app::session::check_project_deletion(&dir, &path).await?;
+                        Ok::<_, anyhow::Error>(())
+                    })
+                }) else {
+                    return;
+                };
+                let result = check.await.map_err(anyhow::Error::from).and_then(|r| r);
+                let _ = view.update(cx, |s, cx| match result {
+                    Ok(()) => s.delete_project(root, cx),
+                    Err(error) => {
+                        s.error = Some(error.to_string().into());
+                        cx.notify();
+                    }
+                });
             }
         })
         .detach();

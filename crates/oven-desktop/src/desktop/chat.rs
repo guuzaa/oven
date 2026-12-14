@@ -212,6 +212,7 @@ impl Chat {
     pub(super) fn idle(&self) -> bool {
         self.tx.is_closed()
             || (self.frame.levels.phase.is_idle()
+                && !self.frame.awaiting_turn
                 && self.frame.pending.is_none()
                 && !self.setup.configuring
                 && self.commands_sent == self.frame.commands_processed)
@@ -283,6 +284,7 @@ impl Chat {
             self.mode_cursor = None;
         }
         if frame.levels.phase.is_idle()
+            && !frame.awaiting_turn
             && (self.frame.levels.phase.is_active()
                 || !Arc::ptr_eq(&frame.history, &self.frame.history))
         {
@@ -466,6 +468,7 @@ impl Chat {
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
         if !self.frame.levels.phase.is_idle()
+            || self.frame.awaiting_turn
             || self.composer.submission.is_some()
             || self.composer.draft.read(cx).composing()
         {
