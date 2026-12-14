@@ -5,7 +5,11 @@ use gpui::{prelude::*, *};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+pub struct PasteImage(pub Vec<u8>);
+impl EventEmitter<PasteImage> for Field {}
+
 pub struct Field {
+    menu: Option<Point<Pixels>>,
     pub focus: FocusHandle,
     pub text: String,
     hint: Key,
@@ -72,6 +76,7 @@ impl Field {
 
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
+            menu: None,
             focus: cx.focus_handle(),
             text: String::new(),
             hint,
@@ -90,6 +95,7 @@ impl Field {
         self.marked.is_some()
     }
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
+        self.menu = None;
         self.history = Default::default();
         self.text = text;
         self.cursor = self.text.len();
@@ -200,9 +206,88 @@ impl Field {
         self.replace(range, "", false, w, cx)
     }
 
+    pub(crate) fn copy_selection(
+        &mut self,
+        cut: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<ClipboardItem> {
+        let sel = self.selection();
+        if self.secret || sel.is_empty() {
+            return None;
+        }
+        let item = ClipboardItem::new_string(self.text[sel].to_owned());
+        if cut {
+            self.replace_text_in_range(None, "", w, cx);
+        }
+        Some(item)
+    }
+
+    fn clipboard(&mut self, action: Key, w: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+        match action {
+            Key::Cut | Key::Copy => {
+                if let Some(item) = self.copy_selection(action == Key::Cut, w, cx) {
+                    cx.write_to_clipboard(item);
+                }
+            }
+            Key::Paste => {
+                let Some(item) = cx.read_from_clipboard() else {
+                    return;
+                };
+                if self.hint == Key::Draft
+                    && let Some(bytes) = item.entries().iter().find_map(|entry| match entry {
+                        ClipboardEntry::Image(image) => Some(image.bytes.clone()),
+                        _ => None,
+                    })
+                {
+                    cx.emit(PasteImage(bytes));
+                } else if let Some(text) = item.text() {
+                    self.paste(&text, w, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn menu_actions(&self) -> &'static [Key] {
+        if self.menu.is_none() {
+            &[]
+        } else if self.secret || self.selection().is_empty() {
+            &[Key::Paste]
+        } else {
+            &[Key::Cut, Key::Copy, Key::Paste]
+        }
+    }
+
+    fn menu(&self, t: Theme, cx: &Context<Self>) -> Option<AnyElement> {
+        let pos = self.menu?;
+        let mut menu = super::column().on_mouse_down_out(cx.listener(|s, _, _, cx| {
+            s.menu = None;
+            cx.notify();
+        }));
+        for (i, &key) in self.menu_actions().iter().enumerate() {
+            let id = ("clipboard", i);
+            menu = menu.child(
+                t.button(id, cx.global::<Locale>().get(key), false)
+                    .justify_start()
+                    .on_click(cx.listener(move |s, _, w, cx| s.clipboard(key, w, cx))),
+            );
+        }
+        Some(super::popup(pos, menu, t))
+    }
+
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.composing() {
             return;
+        }
+        if self.menu.take().is_some() {
+            cx.notify();
+            if e.keystroke.key == "escape" {
+                cx.stop_propagation();
+                return;
+            }
         }
         let k = &e.keystroke;
         let shift = k.modifiers.shift;
@@ -245,16 +330,9 @@ impl Field {
                 self.anchor = 0;
                 self.select(self.text.len(), true, w, cx)
             }
-            (true, "v") => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                    self.paste(&text, w, cx)
-                }
-            }
+            (true, "v") => self.clipboard(Key::Paste, w, cx),
             (true, "c" | "x") if !sel.is_empty() && !self.secret => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.text[sel].to_owned()));
-                if k.key == "x" {
-                    self.replace_text_in_range(None, "", w, cx)
-                }
+                self.clipboard(if k.key == "x" { Key::Cut } else { Key::Copy }, w, cx)
             }
             (_, "left" | "right") if word => self.select(
                 word_boundary(&self.text, self.cursor, k.key == "right"),
@@ -487,6 +565,24 @@ impl Render for Field {
             .track_focus(&focus)
             .when(empty, |d| d.text_color(rgb(theme.muted)))
             .on_key_down(cx.listener(Self::key))
+            .children(self.menu(theme, cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    if s.composing() {
+                        return;
+                    }
+                    s.focus.focus(w, cx);
+                    let index = s.index(e.position);
+                    let range = s.selection();
+                    if range.is_empty() || index < range.start || index > range.end {
+                        s.select(index, false, w, cx);
+                    }
+                    s.menu = Some(e.position);
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {

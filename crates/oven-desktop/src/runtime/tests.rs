@@ -331,15 +331,15 @@ async fn run() {
     // Opening a folder before the first prompt must also make it switchable.
     let other = root.parent().unwrap().join("项目 B");
     std::fs::create_dir(&other).unwrap();
-    projects::remember(other.clone()).await.unwrap();
+    projects::update_recent(other.clone(), true).await.unwrap();
     assert_eq!(
         recent().await,
         vec![other.clone(), root.canonicalize().unwrap()]
     );
-    projects::remember(root.canonicalize().unwrap())
+    projects::update_recent(root.canonicalize().unwrap(), true)
         .await
         .unwrap();
-    projects::remember(root.canonicalize().unwrap())
+    projects::update_recent(root.canonicalize().unwrap(), true)
         .await
         .unwrap();
     assert_eq!(recent().await, vec![root.canonicalize().unwrap(), other]);
@@ -474,15 +474,44 @@ async fn run() {
     );
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
-    let task = tokio::spawn(connect(root, Some(id), rx, tx));
+    let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
     let reopened = ready.await.unwrap().unwrap();
     let rows = reopened.frames.borrow().history.rows.clone();
     assert_eq!(rows.last().unwrap().body, "关闭窗口");
     assert_eq!(rows.last().unwrap().kind, RowKind::User);
     assert!(rows.iter().any(|r| r.body == "继续对话"));
     assert!(reopened.frames.borrow().pending.is_none());
+    let dir = dirs::sessions_dir().unwrap();
+    let source = session::Session::open(&dir, &id).await.unwrap();
+    let answer = rows
+        .iter()
+        .find(|r| r.kind == RowKind::Assistant && r.body == "已收到")
+        .unwrap();
+    let fork = source
+        .branch(
+            &root,
+            answer.message_index.unwrap(),
+            Some("分支回答".into()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (tx, ready) = tokio::sync::oneshot::channel();
+    let branch_task = tokio::spawn(connect(root.clone(), Some(fork), quit.subscribe(), tx));
+    let branch = ready.await.unwrap().unwrap();
+    let history = branch.frames.borrow().history.clone();
+    assert_eq!(history.rows.last().unwrap().body, "分支回答");
+    assert!(!history.rows.iter().any(|r| r.body == "继续对话"));
+    assert!(history.rows.iter().any(|r| r.body == "中文"));
     quit.send(true).unwrap();
     task.await.unwrap();
+    branch_task.await.unwrap();
+    assert_eq!(session::delete_project(&dir, &root).await.unwrap().len(), 2);
+    projects::update_recent(root.canonicalize().unwrap(), false)
+        .await
+        .unwrap();
+    assert_eq!(recent().await, vec![root.parent().unwrap().join("项目 B")]);
+    assert!(saved(std::slice::from_ref(&root)).await.unwrap()[&root].is_empty());
 }
 
 #[test]

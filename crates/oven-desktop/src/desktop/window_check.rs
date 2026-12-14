@@ -1,6 +1,9 @@
 //! Native smoke check. Only the isolated first-chat fixture submits a prompt.
 use super::{ChatId, Desktop, Item, Panel, Section};
-use crate::model::{Row, RowKind};
+use crate::{
+    i18n::Key,
+    model::{Row, RowKind},
+};
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, Window, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
 use std::sync::Arc;
@@ -52,6 +55,12 @@ pub(crate) enum WindowCheck {
     Selected,
     Partial,
     Complete,
+    Ready,
+    AnswerMenu,
+    EditAnswer,
+    FieldMenu,
+    Branched,
+    DraftBranch,
 }
 
 impl WindowCheck {
@@ -61,7 +70,7 @@ impl WindowCheck {
         w: &mut Window,
         cx: &mut Context<Desktop>,
     ) -> Option<bool> {
-        if desktop.navigation.loading() {
+        if desktop.navigation.loading() || desktop.branching {
             return None;
         }
         if desktop.error.is_some() || desktop.chats.is_empty() {
@@ -181,13 +190,102 @@ impl WindowCheck {
                 if !chat.idle() {
                     return None;
                 }
+                chat.list.scroll_to(gpui::ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
+                cx.notify();
+                Self::Ready
+            }
+            Self::Ready => {
+                let position = chat
+                    .list
+                    .bounds_for_item(chat.list.item_count().checked_sub(1)?)?
+                    .center();
+                right_click(position, w, cx);
+                Self::AnswerMenu
+            }
+            Self::AnswerMenu => {
+                let (_, index) = desktop.message_menu?;
+                if chat.frame.history.rows.get(index)?.body != "流式回复" {
+                    return Some(false);
+                }
+                desktop.message_action(index, Key::Edit, w, cx);
+                Self::EditAnswer
+            }
+            Self::EditAnswer => {
+                let editor = desktop.editor.as_ref()?;
+                if editor.field.read(cx).text != "流式回复" {
+                    return Some(false);
+                }
+                editor.field.update(cx, |f, cx| {
+                    f.key(
+                        &key(if cfg!(target_os = "macos") {
+                            "cmd-a"
+                        } else {
+                            "ctrl-a"
+                        }),
+                        w,
+                        cx,
+                    )
+                });
+                right_click(
+                    editor.field.read(cx).bounds().origin + gpui::point(px(5.), px(6.)),
+                    w,
+                    cx,
+                );
+                Self::FieldMenu
+            }
+            Self::FieldMenu => {
+                let editor = desktop.editor.as_ref()?;
+                if editor.field.read(cx).menu_actions() != [Key::Cut, Key::Copy, Key::Paste] {
+                    return Some(false);
+                }
+                // Exercise the exact clipboard payloads without modifying the system clipboard.
+                let valid = editor.field.update(cx, |f, cx| {
+                    let copy = f.copy_selection(false, w, cx).and_then(|item| item.text());
+                    if copy.as_deref() != Some("流式回复") || f.text != "流式回复" {
+                        return false;
+                    }
+                    let cut = f.copy_selection(true, w, cx).and_then(|item| item.text());
+                    if copy != cut || !f.text.is_empty() || f.menu_actions() != [Key::Paste] {
+                        return false;
+                    }
+                    f.paste("修改后的回复", w, cx);
+                    true
+                });
+                if !valid {
+                    return Some(false);
+                }
+                desktop.branch(editor.index, Some(editor.field.read(cx).text.clone()), cx);
+                Self::Branched
+            }
+            Self::Branched => {
+                if chat.frame.history.rows.last()?.body != "修改后的回复"
+                    || chat.frame.levels.session.id.is_none()
+                {
+                    return Some(false);
+                }
+                let index = chat
+                    .frame
+                    .history
+                    .rows
+                    .iter()
+                    .position(|r| r.kind == RowKind::User)?;
+                desktop.message_action(index, Key::Fork, w, cx);
+                Self::DraftBranch
+            }
+            Self::DraftBranch => {
                 return Some(
-                    chat.frame
-                        .history
-                        .rows
-                        .iter()
-                        .any(|r| r.kind == RowKind::Assistant && r.body == "流式回复")
-                        && chat.frame.levels.session.id.is_some(),
+                    chat.frame.history.rows.is_empty()
+                        && chat.composer.draft.read(cx).text == "首次对话测试"
+                        && desktop.chats.values().any(|c| {
+                            c.frame
+                                .history
+                                .rows
+                                .last()
+                                .is_some_and(|r| r.body == "流式回复")
+                        }),
                 );
             }
             Self::Open => {
@@ -747,6 +845,20 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn right_click(position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut Context<Desktop>) {
+    w.defer(cx, move |w, cx| {
+        w.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Right,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
 }
 
 fn key(name: &'static str) -> KeyDownEvent {

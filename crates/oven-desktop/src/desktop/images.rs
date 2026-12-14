@@ -47,7 +47,7 @@ pub(super) fn picture(image: ImageRef, full: bool, lang: Locale) -> Img {
 }
 
 impl Desktop {
-    pub(super) fn image_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn image_key(&mut self, e: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         if self.preview.is_some() {
             if k.key == "escape" {
@@ -55,34 +55,15 @@ impl Desktop {
                 cx.notify();
             }
             cx.stop_propagation();
-            return;
         }
-        let cmd = if cfg!(target_os = "macos") {
-            k.modifiers.platform
-        } else {
-            k.modifiers.control
-        };
-        if !cmd || k.key != "v" || self.preferences.open {
-            return;
-        }
-        let Some(id) = self.active else { return };
-        let chat = &self.chats[&id];
-        if chat.panel != Panel::Chat
-            || chat.pending().is_some()
-            || chat.composer.draft.read(cx).composing()
-            || !chat.composer.draft.read(cx).focus.is_focused(w)
+    }
+
+    pub(super) fn paste_image(&mut self, id: ChatId, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if self.active == Some(id)
+            && !self.preferences.open
+            && self.chats[&id].panel == Panel::Chat
+            && self.chats[&id].pending().is_none()
         {
-            return;
-        }
-        let Some(item) = cx.read_from_clipboard() else {
-            return;
-        };
-        if let Some(image) = item.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::Image(image) => Some(image),
-            _ => None,
-        }) {
-            cx.stop_propagation();
-            let bytes = image.bytes.clone();
             self.import_images(
                 id,
                 move || oven_app::images::from_bytes(&bytes).map(|i| vec![i]),

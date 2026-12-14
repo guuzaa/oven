@@ -197,6 +197,19 @@ The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent projects in `~/.oven/desktop-projects.json` and also looks up
 saved CLI projects. Switching between live chats retains their drafts.
 
+Click the trash icon beside a project to remove all its chats, branches,
+drafts and chat attachments after confirmation. This includes saved chats
+hidden by the filter. Project files and project memory stay in place.
+Wait for active turns to finish and close other clients using these chats.
+
+Right-click a message to copy it or a selected passage. In an input field,
+right-click to paste, or select text to also see Cut and Copy. Once a turn
+finishes, choose **Branch from here** or **Edit in new branch** on a message.
+A user message opens as a draft with its attachments, ready to send.
+An assistant message becomes the last reply in the new chat. The original
+chat stays in the sidebar. Branches share the project working directory,
+so branching does not undo file changes.
+
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Click a tool summary for details. The copy button
 copies the original message. Code blocks show the language when supplied

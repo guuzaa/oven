@@ -10,6 +10,7 @@ use tokio::{
 pub enum Preference {
     Language(Locale),
     Project(PathBuf),
+    Forget(PathBuf),
     Pins(std::collections::BTreeSet<String>),
 }
 type Save = (Preference, oneshot::Sender<std::io::Result<()>>);
@@ -29,7 +30,8 @@ impl Workers {
                 let saved = match change {
                     Preference::Language(lang) => preferences::save(lang).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
-                    Preference::Project(root) => super::projects::remember(root).await,
+                    Preference::Project(root) => super::projects::update_recent(root, true).await,
+                    Preference::Forget(root) => super::projects::update_recent(root, false).await,
                 };
                 let _ = result.send(saved);
             }
@@ -78,21 +80,42 @@ impl Workers {
         id: String,
         prior: Option<oneshot::Receiver<()>>,
     ) -> oneshot::Receiver<anyhow::Result<()>> {
+        self.background(async move {
+            if let Some(done) = prior {
+                let _ = done.await;
+            }
+            let dir = oven_app::dirs::sessions_dir()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+            oven_app::session::delete(&dir, &id).await?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_project(
+        &self,
+        root: PathBuf,
+        shutdown: Vec<oneshot::Receiver<()>>,
+    ) -> oneshot::Receiver<anyhow::Result<Vec<String>>> {
+        self.background(async move {
+            for done in shutdown {
+                let _ = done.await;
+            }
+            let dir = oven_app::dirs::sessions_dir()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+            Ok(oven_app::session::delete_project(&dir, &root).await?)
+        })
+    }
+
+    // Drain file mutations on exit even if the originating window is closed.
+    pub fn background<T: Send + 'static>(
+        &self,
+        job: impl Future<Output = T> + Send + 'static,
+    ) -> oneshot::Receiver<T> {
         let (tx, rx) = oneshot::channel();
         let mut tasks = self.tasks.lock().unwrap();
         tasks.retain(|task| !task.is_finished());
         tasks.push(self.rt.spawn(async move {
-            if let Some(done) = prior {
-                let _ = done.await;
-            }
-            let result = async {
-                let dir = oven_app::dirs::sessions_dir()
-                    .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-                oven_app::session::delete(&dir, &id).await?;
-                Ok(())
-            }
-            .await;
-            let _ = tx.send(result);
+            let _ = tx.send(job.await);
         }));
         rx
     }

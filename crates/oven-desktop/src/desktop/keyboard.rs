@@ -36,7 +36,16 @@ impl Desktop {
         {
             return;
         }
-        if self.session_menu.take().is_some() {
+        if let Some(editor) = &self.editor {
+            if k.key == "escape" && !editor.field.read(cx).composing() {
+                self.editor = None;
+                self.refocus = true;
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.message_menu.take().is_some() || self.session_menu.take().is_some() {
             cx.notify();
             if k.key == "escape" {
                 cx.stop_propagation();

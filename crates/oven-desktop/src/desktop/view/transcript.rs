@@ -224,6 +224,18 @@ impl Reading {
         self.expanded.retain(|&i| i < start);
     }
 
+    fn contains(&self, index: (usize, usize), pos: Option<usize>) -> bool {
+        self.selection.as_ref().is_some_and(|(part, a, b, _)| {
+            *part == index && pos.is_some_and(|p| (*a.min(b)..=*a.max(b)).contains(&p))
+        })
+    }
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+    pub fn selected(&self, index: usize) -> Option<&str> {
+        let ((row, _), a, b, s) = self.selection.as_ref()?;
+        (*row == index && a != b).then(|| &s[*a.min(b)..*a.max(b)])
+    }
     pub fn copy(&self, cx: &mut App) {
         if let Some((_, a, b, s)) = &self.selection
             && a != b
@@ -240,9 +252,33 @@ impl Reading {
         position: usize,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
+        idle: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
-        let original = row.body.clone();
+        let mut actions = bar().gap_0();
+        if idle && super::message_actions::editable(row) {
+            for (id, icon, label, key) in [
+                ("edit", Icon::New, Key::EditBranch, Key::Edit),
+                ("branch", Icon::Fork, Key::Fork, Key::Fork),
+            ] {
+                let target = view.clone();
+                actions = actions.child(
+                    t.control((id, index))
+                        .w(px(28.))
+                        .aria_label(lang.get(label))
+                        .text_color(rgb(t.muted))
+                        .child(icon.draw(15.))
+                        .on_click(move |_, w, cx| {
+                            let _ = target.update(cx, |s, cx| {
+                                if style.current(s).is_some() {
+                                    s.message_action(index, key, w, cx);
+                                }
+                            });
+                        }),
+                );
+            }
+        }
+        let copy_view = view.clone();
         let copy = t
             .control(("copy", index))
             .aria_label(lang.get(Key::Copy))
@@ -250,7 +286,11 @@ impl Reading {
             .text_color(rgb(t.muted))
             .child(Icon::Copy.draw(15.))
             .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(original.clone()))
+                let _ = copy_view.update(cx, |s, cx| {
+                    if style.current(s).is_some() {
+                        s.copy_message(index, false, cx);
+                    }
+                });
             });
         match &row.kind {
             RowKind::Skipped => bar()
@@ -277,9 +317,11 @@ impl Reading {
                     .px_6()
                     .py_3()
                     .gap_1()
-                    .child(copy)
+                    .child(actions.child(copy))
                     .child(
                         column()
+                            .flex_shrink(1.)
+                            .min_w_0()
                             .max_w(relative(0.82))
                             .items_end()
                             .gap_2()
@@ -326,7 +368,7 @@ impl Reading {
                         b.child(t.muted(lang.get(Key::Stopped)))
                     })
                     .child(div().flex_1())
-                    .child(copy);
+                    .child(actions.child(copy));
                 let mut message = column()
                     .id(("message", index))
                     .w_full()
@@ -621,6 +663,8 @@ impl Reading {
         }
         let styled = StyledText::new(body.clone()).with_highlights(styles);
         let layout = styled.layout().clone();
+        let context_layout = layout.clone();
+        let context_view = view.clone();
         let drag = layout.clone();
         let weak = view.clone();
         block
@@ -635,6 +679,23 @@ impl Reading {
                             .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
                             .text_size(px(13.))
                             .line_height(px(21.))
+                    })
+                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                        if style.panel != super::Panel::Chat {
+                            return;
+                        }
+                        let _ = context_view.update(cx, |app, cx| {
+                            let Some(chat) = style.current(app) else {
+                                return;
+                            };
+                            let pos = context_layout.index_for_position(e.position).ok();
+                            if !chat.reading.contains(index, pos) {
+                                chat.reading.clear_selection();
+                            }
+                            app.message_menu = Some((e.position, index.0));
+                            cx.stop_propagation();
+                            cx.notify();
+                        });
                     })
                     .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                         let pos = body.floor_char_boundary(
@@ -674,6 +735,19 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::{Block, FileChange, FileList, diff, markdown};
+
+    #[test]
+    fn right_click_selection_stays_in_its_message_and_block() {
+        let reading = super::Reading {
+            selection: Some(((4, 1), 7, 1, "a中文b".into())),
+            ..Default::default()
+        };
+        assert_eq!(reading.selected(4), Some("中文"));
+        assert_eq!(reading.selected(3), None);
+        assert!(reading.contains((4, 1), Some(4)));
+        assert!(!reading.contains((4, 2), Some(4)));
+        assert!(!reading.contains((4, 1), Some(0)));
+    }
 
     #[test]
     fn thinking_preview_follows_stream_until_a_line_break() {

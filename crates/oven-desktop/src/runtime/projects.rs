@@ -80,11 +80,13 @@ async fn desktop_roots() -> Vec<PathBuf> {
     };
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
-pub async fn remember(root: PathBuf) -> std::io::Result<()> {
+pub async fn update_recent(root: PathBuf, remember: bool) -> std::io::Result<()> {
     let path = index_path()?;
     let mut roots = desktop_roots().await;
     roots.retain(|p| p != &root);
-    roots.insert(0, root);
+    if remember {
+        roots.insert(0, root);
+    }
     roots.truncate(12);
     tokio::fs::create_dir_all(path.parent().unwrap()).await?;
     tokio::fs::write(path, serde_json::to_vec(&roots)?).await

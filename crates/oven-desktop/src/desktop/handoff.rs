@@ -97,7 +97,15 @@ impl Desktop {
             &c.frame.levels.model,
             self.lang,
         );
-        self.open_with_draft(c.root.clone(), None, Some(text), cx);
+        self.open_with_draft(
+            c.root.clone(),
+            None,
+            Some(super::branch::Draft {
+                text,
+                images: vec![],
+            }),
+            cx,
+        );
     }
 }
 

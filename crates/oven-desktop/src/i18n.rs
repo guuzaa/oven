@@ -33,6 +33,12 @@ catalog! {
     Image:"图片","Image","画像","이미지";
     ImageMissing:"图片不可用","Image unavailable","画像を表示できません","이미지를 표시할 수 없습니다";
     Importing:"正在读取图片…","Loading image…","画像を読み込み中…","이미지 불러오는 중…";
+    Cut:"剪切","Cut","切り取り","잘라내기";
+    Paste:"粘贴","Paste","貼り付け","붙여넣기";
+    Fork:"从此处分叉","Branch from here","ここから分岐","여기서 분기";
+    EditBranch:"编辑并分叉","Edit in new branch","編集して分岐","편집 후 분기";
+    DeleteProject:"删除项目","Delete project","プロジェクトを削除","프로젝트 삭제";
+    ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿？此操作无法撤销，项目文件将保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Project files will be kept.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。プロジェクトファイルは保持されます。","프로젝트의 모든 대화, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 프로젝트 파일은 유지됩니다.";
     WorkedFor:"用时","Worked for","所要時間","소요 시간";
     Activity:"处理过程","Activity","処理履歴","작업 내역";
     Preferences:"设置","Settings","設定","설정";

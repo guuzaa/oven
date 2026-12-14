@@ -91,6 +91,14 @@ fn snapshot(pixels: DynamicImage, format: ImageFormat) -> Result<ImageRef, Strin
     })
 }
 
+/// Keep a draft attachment readable even after its original session is deleted.
+pub fn detach(image: &ImageRef) -> Result<ImageRef, String> {
+    Ok(ImageRef {
+        reader: Some(Arc::new(Draft(image.read()?))),
+        ..image.clone()
+    })
+}
+
 struct Draft(Arc<[u8]>);
 impl ImageReader for Draft {
     fn read(&self, _: &ImageRef) -> Result<Arc<[u8]>, String> {

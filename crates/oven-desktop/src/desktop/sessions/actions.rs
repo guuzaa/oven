@@ -121,7 +121,8 @@ impl Desktop {
             }
         };
         self.failed_open = None;
-        if live.is_some_and(|i| !self.chats[&i].idle())
+        if self.branching
+            || live.is_some_and(|i| !self.chats[&i].idle())
             || saved
                 .as_ref()
                 .is_some_and(|id| self.navigation.opening.contains_key(id))
@@ -171,6 +172,112 @@ impl Desktop {
                     }
                     Err(e) => {
                         s.navigation.removed.remove(&id);
+                        s.error = Some(e.to_string().into());
+                        s.load_history(vec![root], cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn confirm_project(
+        &mut self,
+        root: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            self.lang.get(Key::ConfirmProject),
+            Some(&root.display().to_string()),
+            &[
+                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
+                PromptButton::new(self.lang.get(Key::DeleteProject)),
+            ],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = view.update(cx, |s, cx| s.delete_project(root, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn delete_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if !self.recent.contains(&root) {
+            return;
+        }
+        let chats: Vec<_> = self
+            .chats
+            .iter()
+            .filter_map(|(&id, c)| (c.root == root).then_some(id))
+            .collect();
+        if self.deleting.is_some()
+            || self.branching
+            || self.navigation.loading()
+            || !self.navigation.opening.is_empty()
+            || chats.iter().any(|id| {
+                let c = &self.chats[id];
+                !c.idle() || c.notes.busy || c.composer.importing
+            })
+        {
+            self.error = Some(Key::ChatBusy.into());
+            cx.notify();
+            return;
+        }
+        self.error = None;
+        self.deleting = Some(root.clone());
+        self.groups.take();
+        self.failed_open = None;
+        self.session_menu = None;
+        let mut shutdown = Vec::new();
+        for id in chats {
+            let chat = self.chats.remove(&id).unwrap();
+            self.navigation.usage.retain(|i| *i != id);
+            self.pins.drafts.remove(&id);
+            drop(chat.tx);
+            shutdown.push(chat.done);
+            if self.active == Some(id) {
+                self.message_menu = None;
+                self.preview = None;
+                self.editor = None;
+                self.active = None;
+            }
+        }
+        if self.active.is_none() {
+            self.active = self.navigation.most_recent(|_| true);
+            self.refocus = true;
+        }
+        for item in self.saved.get(&root).into_iter().flatten() {
+            if let Some(done) = self.navigation.take_shutdown(Some(&item.id)) {
+                shutdown.push(done);
+            }
+        }
+        cx.notify();
+        let task = self.workers.delete_project(root.clone(), shutdown);
+        cx.spawn(async move |view, cx| {
+            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
+            let _ = view.update(cx, |s, cx| {
+                s.deleting = None;
+                s.groups.take();
+                match result {
+                    Ok(ids) => {
+                        s.saved.remove(&root);
+                        s.expanded.remove(&root);
+                        s.recent.retain(|r| r != &root);
+                        for id in ids {
+                            s.pins.saved.remove(&id);
+                            s.navigation.removed.insert(id);
+                        }
+                        s.save_pins(cx);
+                        s.persist(runtime::Preference::Forget(root), Key::RecentFailed, cx);
+                    }
+                    Err(e) => {
                         s.error = Some(e.to_string().into());
                         s.load_history(vec![root], cx);
                     }

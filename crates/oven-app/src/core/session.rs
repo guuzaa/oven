@@ -22,6 +22,7 @@
 //! resumed somewhere else can say so. A file written before that was recorded
 //! names none, and there is nothing to compare it against.
 
+mod branch;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -38,6 +39,8 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 
 #[derive(Debug, Error)]
 pub enum SessionError {
+    #[error("The selected message is no longer available for branching.")]
+    InvalidBranch,
     #[error("session images must use external attachment references")]
     InlineImage,
     #[error(
@@ -432,6 +435,14 @@ pub struct SessionSummary {
 /// Scan once for the requested projects without acquiring writer locks.
 /// Files without project metadata or a user message have no preview.
 pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSummary>, SessionError> {
+    scan(dir, roots, false).await
+}
+
+async fn scan(
+    dir: &Path,
+    roots: &[PathBuf],
+    include_empty: bool,
+) -> Result<Vec<SessionSummary>, SessionError> {
     let mut summaries = Vec::new();
     if roots.is_empty() {
         return Ok(summaries);
@@ -468,11 +479,13 @@ pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSumma
         let result = session
             .read_until(|record| match record {
                 Record::SessionMeta(meta) => {
+                    // Legacy metadata can carry only the original project root.
                     root = meta
                         .working_dir
+                        .or_else(|| include_empty.then_some(meta.root))
                         .map(PathBuf::from)
                         .filter(|path| roots.contains(path));
-                    root.is_none()
+                    include_empty || root.is_none()
                 }
                 Record::Message { message, .. } if message.role == oven_llm::Role::User => {
                     let caption = message.text();
@@ -493,6 +506,9 @@ pub async fn summaries(dir: &Path, roots: &[PathBuf]) -> Result<Vec<SessionSumma
                 _ => root.is_none(),
             })
             .await;
+        if include_empty {
+            text = Some(String::new());
+        }
         if let (Ok(()), Some(root), Some(first_user_text)) = (result, root, text) {
             let modified = entry
                 .metadata()
@@ -556,7 +572,28 @@ pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         writer = candidate.clone().lock_writer().await;
     }
-    let session = writer?;
+    delete_locked(dir, writer?).await
+}
+
+/// Acquire all project writers before removing anything. A session in use by
+/// another client must leave the rest of the project intact.
+pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, SessionError> {
+    let root = PathBuf::from(canonical_root(root));
+    let entries = scan(dir, std::slice::from_ref(&root), true).await?;
+    let mut locked = Vec::new();
+    for entry in entries {
+        locked.push(Session::open(dir, &entry.id).await?.lock_writer().await?);
+    }
+    let mut removed = Vec::new();
+    for session in locked {
+        removed.push(session.id.clone());
+        delete_locked(dir, session).await?;
+    }
+    Ok(removed)
+}
+
+async fn delete_locked(dir: &Path, session: Session) -> Result<(), SessionError> {
+    let id = session.id.as_str();
     let _guard = RECENT_WRITE.lock().await;
     let mut recent = load_recent(dir).await?;
     let removed: BTreeMap<_, _> = recent.extract_if(.., |_, value| value == id).collect();

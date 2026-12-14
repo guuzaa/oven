@@ -1,6 +1,7 @@
 mod conversation;
 mod markdown;
 pub(in crate::desktop) mod memory;
+mod message_actions;
 pub(in crate::desktop) mod patch;
 mod preferences;
 mod progress;
@@ -291,7 +292,7 @@ impl Render for Desktop {
         self.theme = Theme::new(w.appearance());
         let t = self.theme;
         let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
-        if self.navigation.loading() {
+        if self.navigation.loading() || self.branching {
             main = main.child(t.muted(self.t(Key::Opening)).p_3());
         }
         if let Some(error) = &self.error {
@@ -386,6 +387,8 @@ impl Render for Desktop {
             })
             .child(main)
             .children(self.session_popup(cx))
+            .children(self.message_popup(cx))
+            .children(self.message_editor(w, cx))
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))
             })

@@ -158,7 +158,27 @@ impl Desktop {
                     if row.running && matches!(row.kind, RowKind::Thinking(_)) {
                         return transcript::thinking_preview(&row.body, style);
                     }
-                    c.reading.row(raw, row, index, view.clone(), style)
+                    let target = view.clone();
+                    div()
+                        .w_full()
+                        .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                            let _ = target.update(cx, |s, cx| {
+                                if let Some(chat) = style.current(s) {
+                                    chat.reading.clear_selection();
+                                    s.message_menu = Some((ev.position, raw));
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .child(c.reading.row(
+                            raw,
+                            row,
+                            index,
+                            view.clone(),
+                            style,
+                            c.idle() && !entity.read(cx).branching,
+                        ))
+                        .into_any_element()
                 }
                 Item::Summary {
                     first,
@@ -177,7 +197,8 @@ impl Desktop {
                         .py_1()
                         .child(
                             t.control(("process", first))
-                                .px_2()
+                                .justify_start()
+                                .w_full()
                                 .gap_1()
                                 .text_size(px(14.))
                                 .text_color(rgb(t.muted))
@@ -198,6 +219,7 @@ impl Desktop {
                                     });
                                 }),
                         )
+                        .child(div().w_full().h(px(1.)).bg(rgb(t.line)))
                         .into_any_element()
                 }
             }
@@ -296,6 +318,7 @@ impl Desktop {
                             c.list.item_count(),
                             cx.weak_entity(),
                             style,
+                            false,
                         )),
                 )
             })

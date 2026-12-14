@@ -197,6 +197,7 @@ impl Desktop {
         for (i, group) in groups.iter().enumerate() {
             let path = group.root.clone();
             let toggle = path.clone();
+            let delete = path.clone();
             let icon = if group.expanded {
                 Icon::FolderOpen
             } else {
@@ -240,6 +241,17 @@ impl Desktop {
                                 }
                                 s.refocus = true;
                                 cx.notify()
+                            })),
+                    )
+                    .child(
+                        t.control("delete-project")
+                            .aria_label(self.t(Key::DeleteProject))
+                            .w(px(26.))
+                            .h(px(28.))
+                            .text_color(rgb(t.muted))
+                            .child(Icon::Trash.draw(15.))
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.confirm_project(delete.clone(), w, cx)
                             })),
                     )
                     .child(
