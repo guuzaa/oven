@@ -4362,7 +4362,7 @@ dependencies = [
 
 [[package]]
 name = "oven-agent"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4383,7 +4383,7 @@ dependencies = [
 
 [[package]]
 name = "oven-app"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "aho-corasick",
  "async-trait",
@@ -4422,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "oven-desktop"
-version = "0.2.0-dev"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -4446,7 +4446,7 @@ dependencies = [
 
 [[package]]
 name = "oven-host"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "ignore",
  "libc",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "oven-mem"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "oven-host",
@@ -4495,7 +4495,7 @@ dependencies = [
 
 [[package]]
 name = "oven-proto"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "oven-llm",
  "serde",
@@ -4504,7 +4504,7 @@ dependencies = [
 
 [[package]]
 name = "oven-tui"
-version = "0.1.8"
+version = "0.2.0"
 dependencies = [
  "ansi-to-tui",
  "arboard",

@@ -4,7 +4,7 @@
 [Setup]
 AppId=io.github.guuzaa.oven
 AppName=Oven
-AppVersion=0.2.0-dev
+AppVersion=0.2.0
 DefaultDirName={localappdata}\Programs\Oven
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

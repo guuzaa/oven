@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-14
 
 ### Desktop
+- Edit a previous prompt or answer to start a new branch. Fork from an assistant reply to continue from that point. The original chat stays intact, and the branch keeps its own copies of earlier attachments.
+- Browse long project histories a page at a time. Delete a chat or clear a project's chats, branches, drafts and attachments while keeping project files.
+- Choose Japanese or Korean alongside English and Simplified Chinese. Manage providers, MCP servers and skills in Settings.
 - Hand off a saved chat to a new editable draft and choose another model before sending.
 - Import instructions and reference material with source attribution. Compare code references in extracted notes against the recorded Git revision.
 - Group estimated task costs, token usage, retry counts and wait times by model in Trace.
@@ -23,6 +26,21 @@
 - Read long questions above the composer and page through the options independently without moving the conversation.
 - Open **Changes → Git diff** to review and copy tracked changes under the project relative to HEAD.
 - Match timeline events to task numbers and see token totals and estimated costs, including calls made by nested agents. Missing prices or incomplete usage show an unknown cost.
+
+### Runtime and TUI
+- Change models, answer questions and cancel work while the runtime is waiting on provider or storage operations.
+- Withdraw queued messages by ID, even when two messages have identical text. A follow-up that misses the current turn keeps its place in the queue.
+
+### Downloads and documentation
+- Find desktop packages for Apple Silicon macOS and Windows x64 alongside CLI archives on the [downloads page](https://oven.paulden.site/downloads). The redesigned site also includes interactive documentation and release notes.
+
+### Fixed
+- Keep the first message visible while startup model discovery finishes. The composer waits for the queued message to start before accepting another submission.
+- Check session headers before closing chats for project deletion. If a file is unreadable or its project cannot be determined, Oven reports the file and stops before deleting saved conversations.
+
+### Breaking changes for frontend developers
+- Replace `App::steer` and `App::unpark` with `Command::Schedule` and `Command::Withdraw` through `App::apply`. `CommandResult::Submitted` now carries a `QueuedInput`.
+- Await `App::set_mode` and `App::respond`. Read `pending_request`, `history` and `queued_inputs` from the same [application state snapshot](docs/oven-app.md).
 
 ## [0.1.8] - 2026-12-13
 
