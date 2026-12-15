@@ -20,6 +20,7 @@ pub(crate) fn app_state(
     AppState {
         modes: Arc::new(agent.selection().modes()),
         plugins: Default::default(),
+        bundled_commands: Default::default(),
         plugin_review: None,
         plugin_notice: None,
         plugin_status: Default::default(),

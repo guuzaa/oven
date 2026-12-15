@@ -13,6 +13,8 @@ use tokio_util::sync::CancellationToken;
 #[derive(Deserialize, Debug, Default, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
+    #[serde(deserialize_with = "crate::commands::deserialize")]
+    pub commands: Vec<(String, String)>,
     pub tools: Vec<String>,
     pub modes: Vec<Mode>,
     pub agents: Vec<Role>,
@@ -313,6 +315,21 @@ mod tests {
             }
         }
         panic!("budget was reset on resume");
+    }
+
+    #[test]
+    fn bundled_commands_follow_profile_selection() {
+        assert!(load(false, "").unwrap().commands.is_empty());
+        assert!(
+            load(true, "oven.set_commands({})")
+                .unwrap()
+                .commands
+                .is_empty()
+        );
+        let selected = load(false, "oven.set_commands({'loop'})").unwrap();
+        assert_eq!(selected.commands[0].0, "loop");
+        assert!(load(true, "oven.set_commands({'unknown'})").is_err());
+        assert!(load(true, "oven.set_commands({'loop', 'loop'})").is_err());
     }
 
     #[test]

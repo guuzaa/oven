@@ -192,7 +192,14 @@ impl Control {
                 self.model_command(args);
                 return Ok(());
             }
-            if queued.plugin_generation.is_none() && self.shared.apply_now(input) {
+            let bundled_command = matches!(
+                input,
+                Input::Slash { name, .. } if self.shared.state.borrow().has_bundled_command(name)
+            );
+            if !bundled_command
+                && queued.plugin_generation.is_none()
+                && self.shared.apply_now(input)
+            {
                 return Ok(());
             }
             if let Some(text) = queued_notice(input) {

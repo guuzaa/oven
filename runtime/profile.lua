@@ -9,6 +9,7 @@ local renders, executors = {}, {}
 local aliases = direct_bindings
 direct_bindings = nil
 local declarations = {
+    set_commands = function(names) result.commands = names end,
     set_tools = function(names) result.tools = names end,
     register_mode = function(spec) register(result.modes, spec) end,
     register_agent = function(spec) register(result.agents, spec) end,

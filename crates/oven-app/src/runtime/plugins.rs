@@ -185,6 +185,17 @@ impl Runtime {
         self.shared.state.send_modify(|s| s.plugins = plugins);
     }
 
+    // Older builds shipped this exact source as an installable example.
+    // Keep edited copies visible for inspection. Never alter the user's files.
+    fn skip_bundled_copies(&self, entries: &mut BTreeMap<String, Candidate>) {
+        let state = self.shared.state.borrow();
+        entries.retain(|id, candidate| {
+            !state.has_bundled_command(id)
+                || candidate.info.error.is_some()
+                || oven_lua::commands::source(id) != Some(candidate.source.as_str())
+        });
+    }
+
     pub(super) async fn load_plugins(&mut self) {
         self.plugins.saved = None;
         let Some(home) = self.plugins.home.clone() else {
@@ -206,7 +217,7 @@ impl Runtime {
                 Plugins::discover(backend.as_ref(), &config, &root)
             }))
             .await;
-        let (entries, errors) = match result {
+        let (mut entries, errors) = match result {
             Ok(r) => r,
             Err(e) => {
                 self.emit_error(e.to_string());
@@ -219,6 +230,7 @@ impl Runtime {
             s.plugin_notice = None;
         });
         self.plugins.pending.clear();
+        self.skip_bundled_copies(&mut entries);
         self.plugins.entries = entries;
         let ids: Vec<_> = self
             .plugins
@@ -250,6 +262,11 @@ impl Runtime {
     }
 
     async fn activate(&mut self, id: &str, save: bool) -> Result<(), String> {
+        if self.shared.state.borrow().has_bundled_command(id) {
+            return Err(format!(
+                "Plugin ID {id} is reserved by the bundled /{id} command"
+            ));
+        }
         let p = self.plugins.entries.get(id).ok_or("unknown plugin")?;
         if p.info
             .error
@@ -309,6 +326,14 @@ impl Runtime {
                 .entries
                 .values()
                 .flat_map(|p| p.info.commands.iter().map(|(n, _)| n.clone())),
+        );
+        names.extend(
+            self.shared
+                .state
+                .borrow()
+                .bundled_commands
+                .iter()
+                .map(|(name, _)| name.clone()),
         );
         let mut commands = vec![];
         let mut tools = vec![];
@@ -458,6 +483,7 @@ impl Runtime {
             return;
         }
         self.plugins.pending.clear();
+        self.skip_bundled_copies(&mut next);
         for (id, old) in &mut self.plugins.entries {
             if let Some(candidate) = next.get_mut(id)
                 && old.handle.is_some()
@@ -581,21 +607,42 @@ impl Runtime {
         Ok(self.plugins.entries[id].summary())
     }
 
-    pub(super) async fn run_plugin_command(
+    pub(super) async fn run_lua_command(
         &mut self,
         name: &str,
         args: &str,
         generation: Option<u64>,
     ) {
-        let Some(plugin) = self
-            .plugins
-            .entries
-            .values()
-            .find(|p| p.info.generation == generation)
-            .and_then(|p| p.handle.clone())
-        else {
-            self.emit_error(format!("Expired plugin command /{name}"));
-            return;
+        // A bundled command is instantiated only on dequeue. It never joins the
+        // installed plugin registry or receives callbacks on other turns.
+        let plugin = if let Some(generation) = generation {
+            let Some(handle) = self
+                .plugins
+                .entries
+                .values()
+                .find(|p| p.info.generation == Some(generation))
+                .and_then(|p| p.handle.clone())
+            else {
+                self.emit_error(format!("Expired plugin command /{name}"));
+                return;
+            };
+            handle
+        } else {
+            let Some(source) = oven_lua::commands::source(name) else {
+                self.emit_error(format!("Unknown bundled command /{name}"));
+                return;
+            };
+            match self
+                .control
+                .drive(oven_lua::PluginHandle::load(source.into(), |_| {}))
+                .await
+            {
+                Ok(handle) => Active::bundled_command(handle, &self.shared, &self.root),
+                Err(error) => {
+                    self.emit_error(error);
+                    return;
+                }
+            }
         };
         let Some(reg) = plugin
             .registrations()
@@ -638,8 +685,13 @@ impl Runtime {
         } else {
             String::new()
         };
-        self.start_with_instructions(turn_id, Some((input.to_owned(), vec![])), instructions)
-            .await;
+        self.start_with_instructions(
+            turn_id,
+            Some((input.to_owned(), vec![])),
+            instructions,
+            generation.is_none().then_some(plugin),
+        )
+        .await;
     }
 }
 

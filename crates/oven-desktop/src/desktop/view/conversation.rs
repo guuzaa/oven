@@ -504,12 +504,19 @@ impl Desktop {
             } else if let Some(prefix) = c.composer.draft.read(cx).text.strip_prefix('/')
                 && !prefix.contains(char::is_whitespace)
             {
-                let entries = std::iter::once("plugins").chain(
-                    c.frame
-                        .plugins
-                        .iter()
-                        .flat_map(|p| p.commands.iter().map(|(name, _)| name.as_str())),
-                );
+                let entries = std::iter::once("plugins")
+                    .chain(
+                        c.frame
+                            .bundled_commands
+                            .iter()
+                            .map(|(name, _)| name.as_str()),
+                    )
+                    .chain(
+                        c.frame
+                            .plugins
+                            .iter()
+                            .flat_map(|p| p.commands.iter().map(|(name, _)| name.as_str())),
+                    );
                 for (i, name) in entries
                     .filter(|n| n.starts_with(prefix))
                     .take(5)

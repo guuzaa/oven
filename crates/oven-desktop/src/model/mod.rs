@@ -17,6 +17,7 @@ pub struct Frame {
     pub modes: Arc<Vec<oven_app::AgentMode>>,
     pub plugin_status: Arc<std::collections::BTreeMap<String, String>>,
     pub plugins: Arc<Vec<oven_app::PluginInfo>>,
+    pub bundled_commands: Arc<Vec<(String, String)>>,
     pub plugin_review: Option<Arc<oven_app::PluginReview>>,
     pub levels: AppLevels,
     pub history: Arc<History>,

@@ -19,7 +19,7 @@ use std::{
 pub(in crate::runtime) struct Active {
     instance: Arc<dyn Instance>,
     shared: Weak<Shared>,
-    storage: PathBuf,
+    storage: Option<PathBuf>,
     workspace: oven_host::Workspace,
 }
 
@@ -53,7 +53,20 @@ impl Active {
             instance,
             shared: Arc::downgrade(shared),
             workspace: oven_host::Workspace::new(root),
-            storage: home.join("plugin-data").join(format!("{digest:x}.json")),
+            storage: Some(home.join("plugin-data").join(format!("{digest:x}.json"))),
+        })
+    }
+
+    pub(super) fn bundled_command(
+        instance: Arc<dyn Instance>,
+        shared: &Arc<Shared>,
+        root: &Path,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            instance,
+            shared: Arc::downgrade(shared),
+            workspace: oven_host::Workspace::new(root),
+            storage: None,
         })
     }
 
@@ -189,7 +202,11 @@ impl Host for Invocation<'_> {
                 });
             }
             request => {
-                let path = self.owner.storage.clone();
+                let path = self
+                    .owner
+                    .storage
+                    .clone()
+                    .ok_or("bundled command has no plugin storage")?;
                 return tokio::task::spawn_blocking(move || super::storage::store(&path, request))
                     .await
                     .map_err(|e| e.to_string())?;

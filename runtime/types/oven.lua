@@ -172,6 +172,7 @@
 ---@field emit fun(name:string,data:any)
 ---@field status fun(text?:string)
 ---@field notify fun(text:string)
+---@field set_commands fun(names:string[])
 ---@field set_tools fun(names:string[])
 ---@field register_mode fun(mode:{name:string,instructions?:string,tools?:string[]})
 ---@field register_agent fun(role:OvenRole)

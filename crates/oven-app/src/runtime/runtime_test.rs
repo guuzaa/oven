@@ -66,6 +66,7 @@ fn agents_from(agent: Agent) -> AppAgents {
         inbox: Arc::clone(&inbox),
     });
     AppAgents {
+        bundled_commands: oven_lua::profile::load(true, "").unwrap().commands.clone(),
         plugin_runtime: Arc::new(oven_lua::LuaRuntime),
         main: agent,
         subagents,
@@ -462,7 +463,7 @@ async fn handle_exposes_slash_commands() {
         names,
         [
             "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace",
-            "mode", "plugins"
+            "mode", "plugins", "loop"
         ]
     );
     assert!(commands.iter().all(|(_, d)| !d.is_empty()));
@@ -7285,15 +7286,27 @@ oven.on("before_finish",function() return {action="continue",instruction="again"
 }
 
 #[tokio::test]
+async fn bundled_loop_without_plugins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let provider = MockProvider::new(vec![
+        text_response("implemented"),
+        text_response("LOOP_DONE"),
+        text_response("ordinary"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    assert!(app.state().plugins.is_empty());
+    assert_eq!(app.prompt("/loop verify").await.unwrap(), "LOOP_DONE");
+    assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn lua_loop_wraps_tool_steps_and_bounds_review_retries_to_one_turn() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("loop.lua"),
-        include_str!("../../../../examples/plugins/loop.lua"),
-    )
-    .unwrap();
+    let legacy = oven_lua::commands::source("loop").unwrap();
+    std::fs::write(dir.join("loop.lua"), legacy).unwrap();
     std::fs::write(
         dir.join("probe.lua"),
         r#"-- @plugin probe
@@ -7337,6 +7350,13 @@ oven.register_tool({name="probe",description="probe",parameters={type="object"},
     .ready()
     .await
     .unwrap();
+    assert_eq!(app.state().plugins.len(), 1);
+    app.prompt("/plugins reload").await.unwrap();
+    assert_eq!(app.state().plugins.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("loop.lua")).unwrap(),
+        legacy
+    );
     for p in app.state().plugins.iter() {
         app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
             .await

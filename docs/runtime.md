@@ -1,6 +1,6 @@
 # Configure the Oven runtime
 
-[The default profile](../runtime/init.lua) ships inside the CLI and desktop executables. It selects tools, mode order, agent roles, checklist rules and prompt sections. [Tool definitions](../runtime/tools/) supply a schema, description, view and executable Lua function. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
+[The default profile](../runtime/init.lua) ships inside the CLI and desktop executables. It selects tools, commands, mode order, agent roles, checklist rules and prompt sections. [Tool definitions](../runtime/tools/) supply a schema, description, view and executable Lua function. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
 
 ## Keep the defaults and remove individual entries
 
@@ -21,7 +21,22 @@ A disabled operation is also unavailable through profile aliases. These filters 
 defaults = false
 ```
 
-This removes the default prompt, workspace context, built-in tool set, roles, mode overlays and checklist workflow. With no declared modes, the session uses `agent` unless explicitly disabled. Disabling every declared mode causes a configuration error, including when the project disables the last user-defined mode. Existing conversation history, explicit MCP connections and approved plugins remain independent. To skip external plugins and the user Lua script at startup, set `OVEN_NO_PLUGINS=1`. The TOML switches still apply.
+This removes the default prompt, workspace context, built-in tools and commands, roles, mode overlays and checklist workflow. With no declared modes, the session uses `agent` unless explicitly disabled. Disabling every declared mode causes a configuration error, including when the project disables the last user-defined mode. Existing conversation history, explicit MCP connections and approved plugins remain independent. To skip external plugins and the user Lua script at startup, set `OVEN_NO_PLUGINS=1`. The TOML switches still apply.
+
+## Bundled commands
+
+The default profile enables [`/loop <goal>`](plugins.md#loop-over-a-change-goal) in both clients. Its hooks run only for the turn that invokes it. The command remains available with `OVEN_NO_PLUGINS=1` when defaults are enabled.
+
+To remove all bundled commands while keeping the other defaults, add this to `~/.oven/config.toml` and start a new session.
+
+```toml
+[runtime]
+lua = 'oven.set_commands({})'
+```
+
+Use `oven.set_commands({"loop"})` to select the command explicitly, including with `defaults = false`. This selects only the command. It grants no additional tools. Oven embeds [command scripts](../runtime/commands/) at build time. `/plugins reload` only refreshes installed plugins.
+
+If you installed the old example, Oven skips an identical copy while the bundled command is enabled. Edited copies remain available for inspection. To use a custom version with the same ID or command name, disable the bundled command first, then inspect and approve your plugin.
 
 ## Build a review workflow
 

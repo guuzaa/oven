@@ -9,6 +9,7 @@ mod vm;
 mod worker;
 
 pub use worker::{CallPath, LuaRuntime, PluginHandle};
+pub mod commands;
 pub mod profile;
 
 #[cfg(test)]

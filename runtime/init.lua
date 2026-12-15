@@ -1,4 +1,5 @@
 -- This file ships inside Oven. The user profile can replace any declaration.
+oven.set_commands({"loop"})
 oven.set_tools({
     "file_read", "file_write", "file_edit", "glob", "grep", "bash",
     "web_fetch", "answer", "todo_write", "skill_read",

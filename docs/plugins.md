@@ -11,13 +11,13 @@ See [Lua types and offline tests](runtime.md#test-lua-tools) for editor completi
 3. Run `/review focus on error handling`. The command adds review guidance for this turn. The user input stays in history. Future turns omit the extra guidance.
 4. Run `/plugins disable review` to stop the plugin and revoke local approval for this version.
 
-Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip all plugins. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Reload other open clients after changes.
+Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Reload other open clients after changes.
 
 Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Resource limits and separate Lua states do not provide OS-level isolation. The host exposes no general file, shell or network library to Lua. Agent tools still use Oven’s normal permissions.
 
 ## Loop over a change goal
 
-Copy [loop.lua](../examples/plugins/loop.lua) into `~/.oven/plugins/` or the project's `.oven/plugins/`. Run `/plugins reload` if needed, then `/plugins inspect loop` and approve the source. Give the command a concrete goal and a way to verify it.
+The default profile includes [loop.lua](../runtime/commands/loop.lua). Run it directly with a concrete goal and a way to verify it.
 
 ```text
 /loop Fix duplicate submissions on Enter and add a regression test for repeated key events.
@@ -25,9 +25,9 @@ Copy [loop.lua](../examples/plugins/loop.lua) into `~/.oven/plugins/` or the pro
 
 The composer shows the current phase and cycle, for example `loop · Review 1/3`. Subscribers receive a `phase` event on each transition. Each cycle runs the normal agent with its available tools until it produces an answer. The same model then reviews the work against your goal in the same conversation. Review can use only `glob`, `grep` and `file_read`, subject to existing restrictions. Implementation should run tests and report their results before review.
 
-Only a final line of `LOOP_RETRY` during review starts another cycle. `LOOP_DONE`, `LOOP_BLOCKED` and unrecognized verdicts stop the plugin. The final review is visible, including the verdict. At the three-cycle cap even a retry request stops. Check unresolved findings before treating the change as complete. Each review adds at least one model request. All phases share the normal turn budget, history, cancellation and approval rules. Other enabled hooks can further restrict tools or request continuations.
+Only a final line of `LOOP_RETRY` during review starts another cycle. `LOOP_DONE`, `LOOP_BLOCKED` and unrecognized verdicts stop the loop. The final review is visible, including the verdict. At the three-cycle cap even a retry request stops. Check unresolved findings before treating the change as complete. Each review adds at least one model request. All phases share the normal turn budget, history, cancellation and approval rules. Other enabled hooks can further restrict tools or request continuations.
 
-Cancel the current turn to interrupt execution. Use `/plugins disable loop` to revoke approval. Ordinary prompts never start this workflow.
+Cancel the current turn to interrupt execution. Ordinary prompts never start this workflow. Use the [runtime profile](runtime.md#bundled-commands) to disable the command or manage an older copy.
 
 ## API 1
 

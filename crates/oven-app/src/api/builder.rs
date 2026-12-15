@@ -487,6 +487,7 @@ impl AppBuilder {
             main.set_reasoning_effort(Some(effort));
         }
         Ok(AppAgents {
+            bundled_commands: profile.commands.clone(),
             plugin_runtime: self.plugin_runtime.clone(),
             main,
             subagents,

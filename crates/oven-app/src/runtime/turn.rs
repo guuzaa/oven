@@ -86,7 +86,7 @@ impl Runtime {
     /// Runs one turn: for `prompt`, or, when there is none, for the notices
     /// waiting in the inbox.
     pub(crate) async fn start_turn(&mut self, prompt: Option<(String, Vec<oven_llm::ImageRef>)>) {
-        self.start_with_instructions(TurnId::next(), prompt, String::new())
+        self.start_with_instructions(TurnId::next(), prompt, String::new(), None)
             .await;
     }
 
@@ -95,6 +95,7 @@ impl Runtime {
         turn_id: TurnId,
         prompt: Option<(String, Vec<oven_llm::ImageRef>)>,
         instructions: String,
+        bundled_command: Option<Arc<super::plugins::Active>>,
     ) {
         self.sync_selection();
         tracing::info!(
@@ -115,7 +116,7 @@ impl Runtime {
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
-        let hooks = self.plugins.hooks();
+        let hooks = self.plugins.hooks(bundled_command);
         if let Some(h) = &hooks {
             ctx.hooks = Some(h.clone());
         }

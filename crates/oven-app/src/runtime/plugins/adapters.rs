@@ -115,8 +115,11 @@ impl Plugins {
         }
         tools
     }
-    pub(in crate::runtime) fn hooks(&self) -> Option<Arc<Hooks>> {
-        let active: Vec<_> = self
+    pub(in crate::runtime) fn hooks(
+        &self,
+        bundled_command: Option<Arc<Active>>,
+    ) -> Option<Arc<Hooks>> {
+        let extensions = self
             .entries
             .values()
             .filter_map(|p| p.handle.as_ref())
@@ -126,8 +129,8 @@ impl Plugins {
                         .iter()
                         .any(|r| r.kind == "hook" && r.name != "session_start")
             })
-            .cloned()
-            .collect();
+            .cloned();
+        let active: Vec<_> = bundled_command.into_iter().chain(extensions).collect();
         (!active.is_empty()).then(|| {
             Arc::new(Hooks {
                 active,

@@ -59,6 +59,8 @@ pub struct AppState {
     #[serde(default)]
     pub plugins: Arc<Vec<PluginInfo>>,
     #[serde(default)]
+    pub bundled_commands: Arc<Vec<(String, String)>>,
+    #[serde(default)]
     pub plugin_status: Arc<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_review: Option<Arc<PluginReview>>,
@@ -140,6 +142,10 @@ impl ProviderView {
 }
 
 impl AppState {
+    pub fn has_bundled_command(&self, name: &str) -> bool {
+        self.bundled_commands.iter().any(|(cmd, _)| cmd == name)
+    }
+
     /// The conversation with its record timestamps and thinking durations,
     /// sharing the agent's messages so a transcript re-seed does not copy
     /// every message.
@@ -264,6 +270,7 @@ mod tests {
         let state = AppState {
             modes: Default::default(),
             plugins: Default::default(),
+            bundled_commands: Default::default(),
             plugin_review: None,
             plugin_notice: None,
             plugin_status: Default::default(),

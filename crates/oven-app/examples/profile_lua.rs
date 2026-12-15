@@ -152,12 +152,9 @@ async fn main() {
         12
     );
 
-    let plugin = PluginHandle::load(
-        include_str!("../../../examples/plugins/loop.lua").into(),
-        |_| {},
-    )
-    .await
-    .unwrap();
+    let plugin = PluginHandle::load(oven_lua::commands::source("loop").unwrap().into(), |_| {})
+        .await
+        .unwrap();
     let mut samples = vec![];
     for i in 0..22 {
         let start = Instant::now();

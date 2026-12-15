@@ -39,6 +39,7 @@ const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 /// separate signal that the subagent registry changed — cheap to send, and
 /// never carrying a payload the runtime could get stale.
 pub(crate) struct AppAgents {
+    pub(crate) bundled_commands: Vec<(String, String)>,
     pub(crate) plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     pub(crate) main: Agent,
     pub(crate) subagents: Arc<Subagents>,
@@ -193,8 +194,11 @@ impl Runtime {
                 }
             }
             Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
-            Input::Slash { name, args } if generation.is_some() => {
-                self.run_plugin_command(&name, &args, generation).await
+            Input::Slash { name, args }
+                if generation.is_some()
+                    || self.shared.state.borrow().has_bundled_command(&name) =>
+            {
+                self.run_lua_command(&name, &args, generation).await
             }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,
@@ -786,7 +790,8 @@ pub(crate) fn spawn_runtime(
             None => (None, SessionState { id: None }),
         }
     };
-    let state = app_state(&agents.main, provider, configured_providers, session_state);
+    let mut state = app_state(&agents.main, provider, configured_providers, session_state);
+    state.bundled_commands = Arc::new(agents.bundled_commands.clone());
     let state_tx = snapshot::Publisher::new(state);
     agents.inbox.attach(state_tx.clone());
     let (ready, rx) = tokio::sync::watch::channel(false);

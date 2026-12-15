@@ -24,6 +24,7 @@ impl Projection {
             modes: initial.modes,
             plugin_status: initial.plugin_status,
             plugins: initial.plugins,
+            bundled_commands: initial.bundled_commands,
             plugin_review: initial.plugin_review,
             history: history.project(&initial.history),
             levels: initial.levels,
@@ -160,6 +161,7 @@ impl Projection {
         frame.plugin_status = current.plugin_status.clone();
         frame.modes = current.modes.clone();
         frame.plugins = current.plugins.clone();
+        frame.bundled_commands = current.bundled_commands.clone();
         frame.plugin_review = current.plugin_review.clone();
         let queued = self
             .submitted

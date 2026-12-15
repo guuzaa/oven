@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn append_scripts(dir: &Path, source: &mut String) {
+fn scripts(dir: &Path) -> Vec<PathBuf> {
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut files: Vec<_> = fs::read_dir(dir)
         .unwrap()
@@ -14,7 +14,11 @@ fn append_scripts(dir: &Path, source: &mut String) {
         })
         .collect();
     files.sort();
-    for file in files {
+    files
+}
+
+fn append_scripts(dir: &Path, source: &mut String) {
+    for file in scripts(dir) {
         source.push_str("\ndo\n");
         source.push_str(&fs::read_to_string(file).unwrap());
         source.push_str("\nend\n");
@@ -27,9 +31,12 @@ fn main() {
     append_scripts(&runtime.join("lib"), &mut source);
     append_scripts(&runtime.join("tools"), &mut source);
     source.push_str("return tools");
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("tools.lua"),
-        source,
-    )
-    .unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("tools.lua"), source).unwrap();
+    let commands = scripts(&runtime.join("commands"))
+        .into_iter()
+        .map(|path| format!("include_str!({path:?})"))
+        .collect::<Vec<_>>()
+        .join(",");
+    fs::write(out.join("commands.rs"), format!("&[{commands}]")).unwrap();
 }

@@ -100,10 +100,10 @@ impl App {
     pub fn classify(&self, text: &str) -> Input {
         if let Some(body) = text.trim_start().strip_prefix('/') {
             let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+            let state = self.state.borrow();
             if matches!(name, "plugins" | "mode")
-                || self
-                    .state
-                    .borrow()
+                || state.has_bundled_command(name)
+                || state
                     .plugins
                     .iter()
                     .any(|p| p.commands.iter().any(|(cmd, _)| cmd == name))
@@ -197,9 +197,10 @@ impl App {
             "plugins".into(),
             "List, inspect, enable or disable plugins".into(),
         ));
+        let state = self.state.borrow();
+        commands.extend(state.bundled_commands.iter().cloned());
         commands.extend(
-            self.state
-                .borrow()
+            state
                 .plugins
                 .iter()
                 .flat_map(|p| p.commands.iter().cloned()),
