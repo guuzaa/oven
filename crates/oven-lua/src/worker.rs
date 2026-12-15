@@ -21,14 +21,15 @@ impl Executor {
         }
         let (tx, mut rx) = mpsc::channel::<Start>(64);
         let runtime = tokio::runtime::Builder::new_current_thread()
+            // Poll incoming calls between slices of a CPU-bound callback.
+            .global_queue_interval(2)
             .enable_time()
             .build()
             .map_err(|e| e.to_string())?;
         std::thread::Builder::new()
             .name("oven-lua".into())
             .spawn(move || {
-                let tasks = tokio::task::LocalSet::new();
-                tasks.block_on(&runtime, async move {
+                runtime.block_on(async move {
                     while let Some(start) = rx.recv().await {
                         start();
                     }
@@ -112,7 +113,7 @@ impl PluginHandle {
                 if ready.send(Ok((items, vm.bytes()))).is_err() {
                     return;
                 }
-                tokio::task::spawn_local(async move {
+                tokio::spawn(async move {
                     loop {
                         let job = tokio::select! {
                             biased;
@@ -328,6 +329,73 @@ end})
             );
         }
         assert!(h.call("tool:echo", Value::Null, json!(1)).await.is_ok());
+    }
+
+    #[tokio::test]
+    #[ignore = "host timing"]
+    async fn bench_shared_vm_latency() {
+        use std::time::Instant;
+        let (tx, mut started) = mpsc::unbounded_channel();
+        let busy = PluginHandle::load(
+            SCRIPT.replace(
+                "while true do end",
+                "local n=0 for i=1,3000000 do n=n+i end return n",
+            ),
+            move |_| {
+                let _ = tx.send(());
+            },
+        )
+        .await
+        .unwrap();
+        let mut others = Vec::new();
+        for _ in 0..31 {
+            others.push(PluginHandle::load(SCRIPT.into(), |_| {}).await.unwrap());
+        }
+        let mut times = vec![];
+        for _ in 0..12 {
+            let vm = busy.clone();
+            let pending = tokio::spawn(async move {
+                vm.call("command:wait", Value::Null, json!("compute"))
+                    .await
+                    .unwrap()
+            });
+            started.recv().await.unwrap();
+            let start = Instant::now();
+            let mut calls = tokio::task::JoinSet::new();
+            for vm in &others {
+                let vm = vm.clone();
+                calls.spawn(async move {
+                    vm.call("tool:echo", Value::Null, json!("ok"))
+                        .await
+                        .unwrap();
+                    start.elapsed()
+                });
+            }
+            while let Some(res) = calls.join_next().await {
+                times.push(res.unwrap());
+            }
+            assert_eq!(pending.await.unwrap(), json!(4500001500000u64));
+        }
+        times.sort();
+        eprintln!(
+            "31 peers: p50={:?} p99={:?}",
+            times[times.len() / 2],
+            times[times.len() * 99 / 100]
+        );
+    }
+
+    #[tokio::test]
+    async fn cooperative_yields_preserve_the_instruction_budget() {
+        let h = PluginHandle::load(SCRIPT.into(), |_| {}).await.unwrap();
+        let error = h
+            .call("command:wait", Value::Null, json!("spin"))
+            .await
+            .unwrap_err();
+        assert!(error.contains("instruction limit exceeded"), "{error}");
+        assert_eq!(
+            h.call("tool:echo", Value::Null, json!(42)).await.unwrap()["args"],
+            42
+        );
     }
 
     #[tokio::test]

@@ -6,6 +6,7 @@ mod filesystem;
 mod frontmatter;
 mod http;
 mod matching;
+mod read_range;
 mod rotate;
 mod search;
 mod time;

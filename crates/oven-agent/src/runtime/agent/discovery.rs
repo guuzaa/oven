@@ -43,7 +43,7 @@ struct Entry {
     group: String,
     keywords: Vec<String>,
     live: Arc<dyn Tool>,
-    cost: usize,
+    bytes: usize,
 }
 impl Entry {
     fn version(&self) -> Version {
@@ -73,7 +73,7 @@ impl Entry {
 struct Stamp {
     version: Version,
     metadata: u64,
-    cost: usize,
+    bytes: usize,
 }
 type Registry = BTreeMap<String, Stamp>;
 
@@ -107,6 +107,7 @@ pub(super) struct Discovery {
     stats: [[usize; 2]; 3],
     window: Option<Window>,
     last: Registry,
+    index: std::sync::OnceLock<search::Index>,
     notices: Vec<(usize, String)>,
     pending: Vec<String>,
     last_len: usize,
@@ -181,12 +182,12 @@ fn measure(entries: &[Entry]) -> (Registry, [[usize; 2]; 3]) {
             0
         }];
         row[0] += 1;
-        row[1] += e.cost;
+        row[1] += tokens(e.bytes);
         registry.insert(
             e.tool.name.clone(),
             Stamp {
                 version: e.version(),
-                cost: e.cost,
+                bytes: e.bytes,
                 metadata: hash((
                     &e.tool.description,
                     &e.keywords,
@@ -211,6 +212,9 @@ fn directory(entries: &[Entry], tools: &[Declaration], limit: usize) -> String {
             .push(e.tool.name.as_str());
     }
     let mut out = "Deferred tools (tool_search by group or query, page from 1):".to_string();
+    if tokens(out.len() + 32) > limit {
+        return "Use tool_search".into();
+    }
     for (group, mut names) in groups {
         names.sort_unstable();
         let full = format!("\n{group}: {}", names.join(", "));
@@ -229,6 +233,11 @@ fn directory(entries: &[Entry], tools: &[Declaration], limit: usize) -> String {
     out
 }
 
+// Include the JSON array delimiters and separators in the same estimate as the trace.
+fn declaration_tokens(entries: &[Entry]) -> usize {
+    tokens(1 + entries.iter().map(|e| e.bytes + 1).sum::<usize>())
+}
+
 fn plan(
     entries: &[Entry],
     preferred: &[String],
@@ -237,7 +246,7 @@ fn plan(
     changed: &[String],
     policy: DiscoveryMode,
 ) -> (Vec<Declaration>, String) {
-    let total = entries.iter().map(|e| e.cost).sum::<usize>();
+    let total = declaration_tokens(entries);
     if cap < 2 || policy == DiscoveryMode::Off {
         // Without both gateways a new schema requires a fresh native declaration.
         let mut candidates: Vec<_> = entries.iter().collect();
@@ -269,7 +278,9 @@ fn plan(
         .collect();
     candidates.sort_by_key(|e| e.priority(preferred));
     let mut tools = gateways().to_vec();
-    let mut left = budget.saturating_sub(tokens(encoded(&tools).len()));
+    let mut used = encoded(&tools).len();
+    // Reserve a short directory even when inline declarations fill the window.
+    let reserve = 32;
     for e in candidates {
         if (policy == DiscoveryMode::Always || total > budget || entries.len() > cap)
             && e.priority(preferred) == 4
@@ -279,12 +290,17 @@ fn plan(
         if tools.len() >= cap {
             break;
         }
-        if e.cost <= left {
+        if tokens(used + e.bytes + 1) + reserve <= budget {
             tools.push(e.tool.clone());
-            left -= e.cost;
+            used += e.bytes + 1;
         }
     }
-    let catalog = directory(entries, &tools, (budget / 4).clamp(128, 2000));
+    let remaining = budget.saturating_sub(tokens(used));
+    let catalog = directory(
+        entries,
+        &tools,
+        remaining.min((budget / 4).clamp(128, 2000)),
+    );
     (tools, catalog)
 }
 
@@ -313,15 +329,15 @@ impl Agent {
                     description: Some(t.description().into()),
                     input_schema: t.schema(),
                 };
-                let cost = self
+                let bytes = self
                     .discovery
                     .last
                     .get(&tool.name)
                     .filter(|_| self.discovery.active.is_some())
-                    .map_or_else(|| tokens(encoded(&tool).len()), |s| s.cost);
+                    .map_or_else(|| encoded(&tool).len(), |s| s.bytes);
                 Entry {
                     tool,
-                    cost,
+                    bytes,
                     group: t.group(),
                     keywords: t.keywords().to_vec(),
                     live: t.clone(),
@@ -467,6 +483,9 @@ impl Agent {
                 .unwrap()
                 .retain(|name, version| registry.get(name).is_some_and(|s| s.version == *version));
         }
+        if state.last != registry {
+            state.index.take();
+        }
         state.last = registry;
         reason
     }
@@ -546,6 +565,19 @@ impl Agent {
                 }
                 return Ok(Some(Arc::new(Search {
                     entries: self.entries(options),
+                    index: self
+                        .discovery
+                        .index
+                        .get_or_init(|| {
+                            Arc::new(
+                                self.discovery
+                                    .last
+                                    .keys()
+                                    .map(|n| (n.clone(), Default::default()))
+                                    .collect(),
+                            )
+                        })
+                        .clone(),
                     preferred: options.prefer_tools.clone(),
                     seen: w.seen.clone(),
                     mode: w.mode,
@@ -620,12 +652,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn directory_and_declarations_share_one_budget() {
+        let tools = (0..40)
+            .map(|_| Arc::new(StubTool::new("test_tool", "ok")) as Arc<dyn Tool>)
+            .collect();
+        let agent = Agent::new(oven_llm::Router::new(), tools);
+        let mut entries = agent.entries(&Default::default());
+        for (i, entry) in entries.iter_mut().enumerate() {
+            entry.tool.name = format!("test_tool_{i}");
+            entry.bytes = encoded(&entry.tool).len();
+        }
+        for budget in [512, 513, 640, 800, 1024, 1500] {
+            let (tools, catalog) = plan(&entries, &[], budget, 128, &[], DiscoveryMode::Always);
+            let used = tokens(encoded(&tools).len()) + tokens(catalog.len());
+            assert!(used <= budget, "{used} > {budget}");
+            assert!(catalog.contains("tool_search"));
+        }
+    }
+
+    #[test]
     fn exact_budget_and_count_boundaries() {
         let tools = ["file_read", "grep", "bash"]
             .map(|name| Arc::new(StubTool::new(name, "OK")) as Arc<dyn Tool>);
         let agent = Agent::new(oven_llm::Router::new(), tools.into());
         let entries = agent.entries(&Default::default());
-        let cost = entries.iter().map(|e| e.cost).sum::<usize>();
+        let cost = declaration_tokens(&entries);
         let names = |budget, cap, mode| {
             let (tools, directory) = plan(&entries, &[], budget, cap, &[], mode);
             assert!(tools.len() <= cap);

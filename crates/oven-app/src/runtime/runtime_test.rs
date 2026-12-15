@@ -6970,6 +6970,38 @@ async fn duplicate_plugin_ids_cannot_be_enabled_even_with_the_reviewed_digest() 
 }
 
 #[tokio::test]
+async fn reload_honors_revocation_from_another_client_even_with_discovery_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("review.md"), "Review $ARGUMENTS").unwrap();
+    let open = || plugin_app(root, root, agent_from(Box::new(MockProvider::new(vec![]))));
+    let first = open().await;
+    let second = open().await;
+    for broken in [false, true] {
+        assert!(matches!(second.classify("/review"), Input::Slash { .. }));
+        first.prompt("/plugins disable review").await.unwrap();
+        if broken {
+            std::fs::write(dir.join("broken.lua"), "invalid").unwrap();
+        }
+        assert_eq!(second.prompt("/plugins reload").await.is_err(), broken);
+        assert!(second.state().plugins[0].generation.is_none());
+        assert!(matches!(second.classify("/review"), Input::Chat(_)));
+        if !broken {
+            for app in [&first, &second] {
+                let digest = app.state().plugins[0].digest.clone();
+                app.prompt(format!("/plugins enable review {}", &digest[..12]))
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    first.shutdown().await;
+    second.shutdown().await;
+}
+
+#[tokio::test]
 async fn lua_reload_keeps_last_approved_instance_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
@@ -7428,6 +7460,34 @@ oven.on("before_finish",function() return {action="continue",instruction="again"
     let saved = std::fs::read_to_string(session.path()).unwrap();
     assert_eq!(saved.matches("committed_review").count(), 1);
     assert!(!saved.contains("again"));
+}
+
+#[tokio::test]
+async fn failed_step_filters_stop_loop_before_the_next_model_request() {
+    for hook in ["before_step", "build_context"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("plugins")).unwrap();
+        std::fs::write(
+            root.join("plugins/check.lua"),
+            format!(
+                r#"-- @plugin check
+-- @api 1
+-- @capabilities {hook}
+oven.on("{hook}", function(ctx)
+    if ctx.index == 2 then error("filter failed") end
+end)"#
+            ),
+        )
+        .unwrap();
+        let provider =
+            MockProvider::new(vec![text_response("implemented"), text_response("unused")]);
+        let app = plugin_app(root, root, agent_from(Box::new(provider))).await;
+        let error = app.prompt("/loop verify").await.unwrap_err();
+        assert!(error.to_string().contains("filter failed"), "{error}");
+        assert_eq!(app.prompt("next").await.unwrap(), "unused");
+        app.shutdown().await;
+    }
 }
 
 #[tokio::test]

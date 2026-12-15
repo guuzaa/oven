@@ -196,7 +196,20 @@ impl Hooks {
         name: &str,
         ctx: &TurnContext,
         data: impl FnOnce() -> Value,
-    ) -> Result<Vec<(&str, Value)>, String> {
+    ) -> Result<Vec<(&str, Value)>, (&str, String)> {
+        let owner = self.command_defaults.as_ref().map(|(id, _)| id.as_str());
+        let controls_phase = matches!(name, "before_step" | "before_finish");
+        if controls_phase
+            && let Some(id) = owner
+            && !self
+                .active
+                .iter()
+                .any(|p| p.manifest().id == id && p.active())
+        {
+            self.aborted
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return Err((id, "command worker stopped".into()));
+        }
         let subscribers = self
             .active
             .iter()
@@ -219,13 +232,23 @@ impl Hooks {
             let result = plugin
                 .call(name, context.clone(), Value::Null, Some(ctx))
                 .await;
-            if !plugin.active() {
+            let id = plugin.manifest().id.as_str();
+            let command = owner == Some(id);
+            if !plugin.active() && !command {
                 continue;
             }
             match result {
                 Ok(Value::Null) => {}
                 Ok(value) => results.push((plugin, value)),
-                Err(e) if name == "before_tool_call" => return Err(e),
+                Err(e)
+                    if matches!(name, "before_step" | "build_context")
+                        || (command && controls_phase) =>
+                {
+                    self.aborted
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err((id, format!("{name}: {e}")));
+                }
+                Err(e) if name == "before_tool_call" => return Err((id, e)),
                 Err(e) => {
                     tracing::warn!(plugin=%plugin.manifest().id,hook=name,error=%e,"plugin hook failed")
                 }
@@ -277,13 +300,17 @@ impl TurnHooks for Hooks {
                 .unwrap_or_default(),
         )
     }
-    async fn context(&self, ctx: &TurnContext, index: usize) -> oven_agent::StepOptions {
+    async fn context(
+        &self,
+        ctx: &TurnContext,
+        index: usize,
+    ) -> Result<oven_agent::StepOptions, String> {
         let mut results = Vec::new();
         for name in ["before_step", "build_context"] {
             results.extend(
                 self.invoke(name, ctx, || json!({"index":index}))
                     .await
-                    .unwrap_or_default(),
+                    .map_err(|(id, e)| format!("{id} {e}"))?,
             );
         }
         let mut tools = self
@@ -303,7 +330,7 @@ impl TurnHooks for Hooks {
                 tools = Some(names)
             }
         }
-        oven_agent::StepOptions {
+        Ok(oven_agent::StepOptions {
             prefer_tools: results
                 .iter()
                 .filter_map(|(_, v)| v["prefer_tools"].as_array())
@@ -312,12 +339,13 @@ impl TurnHooks for Hooks {
                 .collect(),
             instruction: instructions(&results),
             tools,
-        }
+        })
     }
     async fn before_tool(&self, ctx: &TurnContext, name: &str, args: &Value) -> Result<(), String> {
         for (_, decision) in self
             .invoke("before_tool_call", ctx, || json!({"name":name,"args":args}))
-            .await?
+            .await
+            .map_err(|(_, e)| e)?
         {
             match decision["block"].as_bool() {
                 Some(true) => {
@@ -351,14 +379,22 @@ impl TurnHooks for Hooks {
             .await;
     }
     async fn finish(&self, ctx: &TurnContext, index: usize, step: &Step) -> FinishDecision {
-        let decisions = self
+        let decisions = match self
             .invoke(
                 "before_finish",
                 ctx,
                 || json!({"index":index,"text":step.text}),
             )
             .await
-            .unwrap_or_default();
+        {
+            Ok(decisions) => decisions,
+            Err((id, reason)) => {
+                return FinishDecision::Abort(DecisionSource {
+                    plugin_id: id.to_owned(),
+                    reason: Some(reason),
+                });
+            }
+        };
         let mut instruction = String::new();
         let mut sources = Vec::new();
         for (id, d) in decisions {

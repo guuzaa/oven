@@ -74,3 +74,23 @@ async fn offset_without_limit_reads_to_end() {
         .unwrap();
     assert_eq!(out, "file: r.txt\nlines: 2-4\n\n2:l2\n3:l3\n4:l4\n");
 }
+
+#[tokio::test]
+async fn large_read_reports_truncation_and_can_resume_after_a_long_line() {
+    let tmp = tmp_dir();
+    let text = format!("{}界\nlast", "a".repeat(65535));
+    std::fs::write(tmp.path().join("large"), text).unwrap();
+    let read = FileReadTool::new(tmp.path());
+    let ctx = test_context();
+    let result = read.run(&json!({"path":"large"}), &ctx).await.unwrap();
+    assert!(
+        result
+            .output
+            .ends_with("[truncated at 64 KiB; use offset and limit for a smaller range]")
+    );
+    let next = read
+        .run(&json!({"path":"large","offset":2}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(next.output, "file: large\nlines: 2-2\n\n2:last");
+}

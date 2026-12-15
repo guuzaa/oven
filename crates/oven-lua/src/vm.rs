@@ -61,6 +61,10 @@ impl ExecutionClock {
 }
 
 pub(crate) fn limit(lua: &Lua, cancel: CancellationToken) -> Result<()> {
+    install_limit(lua, cancel, false)
+}
+
+fn install_limit(lua: &Lua, cancel: CancellationToken, cooperative: bool) -> Result<()> {
     let remaining = Cell::new(1000u32);
     lua.set_app_data(ExecutionClock {
         started: Instant::now(),
@@ -81,6 +85,11 @@ pub(crate) fn limit(lua: &Lua, cancel: CancellationToken) -> Result<()> {
                 ));
             }
             remaining.set(remaining.get() - 1);
+            // Only call_async understands hook yields. Synchronous profile
+            // coroutines reserve every yield for an actual host request.
+            if cooperative {
+                return Ok(VmState::Yield);
+            }
             Ok(VmState::Continue)
         },
     )
@@ -248,7 +257,7 @@ impl Vm {
         }
         self.host.bind(job.bridge.clone());
         self.notices.store(0, Ordering::Relaxed);
-        limit(&self.lua, job.cancel.clone())?;
+        install_limit(&self.lua, job.cancel.clone(), true)?;
         let f: Function = self.functions.get(job.key.as_str())?;
         let ctx = match self.lua.to_value(&job.ctx)? {
             mlua::Value::Table(t) => t,

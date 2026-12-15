@@ -596,3 +596,67 @@ fn stable_requests_reuse_schema_and_recheck_visibility() {
     counted.2.store(false, Ordering::Relaxed);
     assert!(agent.build_request().tools.is_empty());
 }
+
+#[tokio::test]
+async fn cached_search_tracks_keyword_changes_and_live_group_filters() {
+    let mut agent = Agent::new(Router::new(), vec![]).with_discovery(crate::DiscoveryMode::Always);
+    for word in ["firsttag", "secondtag"] {
+        let mut tool = fixture(2);
+        tool.keywords = vec![word.into()];
+        agent.set_extension_tools(vec![Arc::new(tool), Arc::new(fixture(3))]);
+        agent.build_request();
+        let search = agent
+            .resolve_discovery(
+                &mut "tool_search".into(),
+                &mut json!({}),
+                &Default::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let ctx = turn_ctx(&agent);
+        for (query, group, hit) in [
+            (word, "", true),
+            (word, "mcp:tickets", false),
+            ("firsttag", "", word == "firsttag"),
+        ] {
+            let response = search
+                .run(&json!({"query":query,"group":group}), &ctx)
+                .await
+                .unwrap();
+            assert_eq!(response.output.contains("record_2"), hit);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "host timing"]
+async fn bench_tool_search_index() {
+    use std::{hint::black_box, time::Instant};
+    for count in [100, 500, 1000] {
+        let mut agent = Agent::new(Router::new(), fixtures(count));
+        agent.build_request();
+        let search = agent
+            .resolve_discovery(
+                &mut "tool_search".into(),
+                &mut json!({}),
+                &Default::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let ctx = turn_ctx(&agent);
+        let mut timings = vec![];
+        for _ in 0..32 {
+            let start = Instant::now();
+            black_box(
+                search
+                    .run(&json!({"query":"project record"}), &ctx)
+                    .await
+                    .unwrap(),
+            );
+            timings.push(start.elapsed());
+        }
+        let cold = timings.remove(0);
+        timings.sort();
+        eprintln!("{count} tools: cold={cold:?} warm median={:?}", timings[15]);
+    }
+}

@@ -61,7 +61,39 @@ fn terms(text: &str) -> Vec<String> {
     words
 }
 
-fn rank<'a>(mut entries: Vec<&'a Entry>, query: &str, preferred: &[String]) -> Vec<&'a Entry> {
+// The index never holds an executor or a permission decision. Only tokenize
+// declarations reached by a non-exact query, once per visible registry.
+pub(super) type Index = Arc<BTreeMap<String, std::sync::OnceLock<Document>>>;
+
+pub(super) struct Document {
+    length: usize,
+    counts: BTreeMap<String, usize>,
+}
+
+impl Document {
+    fn new(e: &Entry) -> Self {
+        let words = terms(&format!(
+            "{} {} {} {}",
+            e.tool.name,
+            e.keywords.join(" "),
+            e.tool.description.as_deref().unwrap_or_default(),
+            e.tool.input_schema
+        ));
+        let length = words.len();
+        let mut counts = BTreeMap::new();
+        for word in words {
+            *counts.entry(word).or_default() += 1;
+        }
+        Self { length, counts }
+    }
+}
+
+fn rank<'a>(
+    mut entries: Vec<&'a Entry>,
+    query: &str,
+    preferred: &[String],
+    index: &Index,
+) -> Vec<&'a Entry> {
     if let Some(exact) = entries.iter().find(|e| e.tool.name == query) {
         return vec![exact];
     }
@@ -70,27 +102,22 @@ fn rank<'a>(mut entries: Vec<&'a Entry>, query: &str, preferred: &[String]) -> V
         entries.sort_by_key(|e| !preferred.contains(&e.tool.name));
         return entries;
     }
+    // Corpus statistics depend on this call's live permissions and group.
     let docs: Vec<_> = entries
         .iter()
-        .map(|e| {
-            terms(&format!(
-                "{} {} {} {}",
-                e.tool.name,
-                e.keywords.join(" "),
-                e.tool.description.as_deref().unwrap_or_default(),
-                e.tool.input_schema
-            ))
-        })
+        .map(|e| index[&e.tool.name].get_or_init(|| Document::new(e)))
         .collect();
     let n = docs.len() as f64;
-    let avg = docs.iter().map(Vec::len).sum::<usize>() as f64 / n;
+    let avg = docs.iter().map(|d| d.length).sum::<usize>() as f64 / n;
     let mut scores = vec![0.; docs.len()];
     for word in words {
-        let df = docs.iter().filter(|d| d.contains(&word)).count() as f64;
+        let df = docs.iter().filter(|d| d.counts.contains_key(&word)).count() as f64;
         let idf = (1. + (n - df + 0.5) / (df + 0.5)).ln();
         for (doc, score) in docs.iter().zip(&mut scores) {
-            let tf = doc.iter().filter(|w| **w == word).count() as f64;
-            *score += idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * doc.len() as f64 / avg));
+            if let Some(&freq) = doc.counts.get(&word) {
+                let tf = freq as f64;
+                *score += idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * doc.length as f64 / avg));
+            }
         }
     }
     let mut hits: Vec<_> = entries
@@ -109,6 +136,7 @@ fn rank<'a>(mut entries: Vec<&'a Entry>, query: &str, preferred: &[String]) -> V
 
 pub(super) struct Search {
     pub entries: Vec<Entry>,
+    pub index: Index,
     pub preferred: Vec<String>,
     pub seen: Seen,
     pub mode: oven_proto::AgentMode,
@@ -148,12 +176,13 @@ impl Tool for Search {
             .entries
             .iter()
             .filter(|e| {
-                ctx.allows(&e.tool.name)
+                self.index.contains_key(&e.tool.name)
+                    && ctx.allows(&e.tool.name)
                     && e.live.available()
                     && (group.is_empty() || e.group == group)
             })
             .collect();
-        let hits = rank(entries, query, &self.preferred);
+        let hits = rank(entries, query, &self.preferred, &self.index);
         // Paginate on complete schemas, including for unusually large MCP declarations.
         let mut current = 1;
         let mut count = 0;

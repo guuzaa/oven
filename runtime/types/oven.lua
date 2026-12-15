@@ -69,6 +69,7 @@
 ---@field tools? string[]
 
 ---@class OvenRead
+---@field allow_partial? boolean For fs.read only. Return a prefix on overflow.
 ---@field path? string
 ---@field offset? integer
 ---@field limit? integer
@@ -101,7 +102,7 @@
 ---@field [string] any
 
 ---@class OvenFS
----@field read fun(path:string|OvenRead, options?:OvenRead):{path:string,offset:integer,lines:string[]}
+---@field read fun(path:string|OvenRead, options?:OvenRead):{path:string,offset:integer,lines:string[],truncated:boolean?}
 ---@field stat fun(path:string|table):{bytes:integer,is_file:boolean,is_dir:boolean}
 ---@field list fun(path:string|OvenRead, options?:OvenRead):string[]
 ---@field snapshot fun(path:string|table):{path:string,version:string,content:string}

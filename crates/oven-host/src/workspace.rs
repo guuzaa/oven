@@ -195,20 +195,15 @@ impl Workspace {
                 if !path.is_file() {
                     return Err(format!("not a file: {}", path.display()));
                 }
-                let text = fs::read_to_string(&path)
-                    .map_err(|e| format!("read {}: {e}", path.display()))?;
+                let error = |e| format!("read {}: {e}", path.display());
                 if op == Operation::Snapshot {
+                    let text = fs::read_to_string(&path).map_err(error)?;
                     return Ok(
                         json!({"path":path.to_string_lossy(),"version":version(text.as_bytes()),"content":text}),
                     );
                 }
-                let start = args["offset"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
-                let mut lines = text.split_inclusive('\n');
-                let skipped = lines.by_ref().take(start).count();
-                let lines: Vec<_> = lines
-                    .take(limit().filter(|n| *n > 0).unwrap_or(usize::MAX))
-                    .collect();
-                Ok(json!({"path":rel,"offset":skipped+1,"lines":lines}))
+                let reader = std::io::BufReader::new(fs::File::open(&path).map_err(error)?);
+                crate::read_range::read_range(reader, rel, args, cancel)
             }
             _ => Err("invalid file operation".into()),
         }

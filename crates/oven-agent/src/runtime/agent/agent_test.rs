@@ -3088,8 +3088,8 @@ impl crate::TurnHooks for ReviewHook {
     async fn before_turn(&self, _: &TurnContext) -> String {
         String::new()
     }
-    async fn context(&self, _: &TurnContext, _: usize) -> crate::StepOptions {
-        Default::default()
+    async fn context(&self, _: &TurnContext, _: usize) -> Result<crate::StepOptions, String> {
+        Ok(Default::default())
     }
     async fn before_tool(
         &self,

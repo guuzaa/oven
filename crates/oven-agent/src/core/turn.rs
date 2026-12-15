@@ -45,7 +45,7 @@ pub trait TurnHooks: Debug + Send + Sync {
         false
     }
     async fn before_turn(&self, ctx: &TurnContext) -> String;
-    async fn context(&self, ctx: &TurnContext, index: usize) -> StepOptions;
+    async fn context(&self, ctx: &TurnContext, index: usize) -> Result<StepOptions, String>;
     async fn before_tool(
         &self,
         ctx: &TurnContext,

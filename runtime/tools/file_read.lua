@@ -6,7 +6,7 @@ oven.register_tool({
     delegate = "fs",
     execute = function(a, ctx, self)
         local path = required(a, "path", "file_read")
-        return oven.fs.read({path=path, offset=math.max(1, limit(a.offset, 1)), limit=limit(a.limit, 0)})
+        return oven.fs.read({path=path, offset=math.max(1, limit(a.offset, 1)), limit=limit(a.limit, 0), allow_partial=true})
     end,
     description = "Read a UTF-8 text file. Returns selected source lines with their 1-based line numbers in the format `<line>:<content>`, along with the file path and returned line range. Optionally restrict the range with `offset` and `limit`.",
     parameters = {
@@ -24,6 +24,9 @@ oven.register_tool({
         out[4] = ("%d-%d\n\n"):format(file.offset, file.offset + #file.lines - 1)
         for i, text in ipairs(file.lines) do
             out[#out + 1] = (file.offset + i - 1) .. ":" .. text
+        end
+        if file.truncated then
+            out[#out + 1] = "\n[truncated at 64 KiB; use offset and limit for a smaller range]"
         end
         return table.concat(out)
     end,

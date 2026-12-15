@@ -90,7 +90,7 @@ impl Agent {
         self.refresh_groups();
         self.selection = step.selection_snapshot();
         let mut context = match &step.hooks {
-            Some(hooks) => hooks.context(step, index).await,
+            Some(hooks) => hooks.context(step, index).await?,
             None => Default::default(),
         };
         context

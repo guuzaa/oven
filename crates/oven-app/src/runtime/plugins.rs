@@ -104,6 +104,16 @@ impl Plugins {
 }
 
 impl Candidate {
+    fn deactivate(&mut self) {
+        if let Some(h) = self.handle.take() {
+            h.disable()
+        }
+        self.info.commands.clear();
+        self.info.tools.clear();
+        self.info.hooks.clear();
+        self.info.generation = None;
+    }
+
     fn read(backend: &dyn PluginRuntime, path: &Path) -> Result<Self, String> {
         let path = path.canonicalize().map_err(|e| e.to_string())?;
         let (manifest, source) = backend.snapshot(&path)?;
@@ -479,21 +489,44 @@ impl Runtime {
             self.emit_error("plugins disabled");
             return;
         };
+        let grants: Vec<_> = self
+            .plugins
+            .entries
+            .iter()
+            .filter(|(_, p)| p.handle.is_some())
+            .map(|(id, p)| (id.clone(), p.grant(&home)))
+            .collect();
         let root = self.plugins.root.clone();
         let backend = self.plugins.backend.clone();
         let result = self
             .control
             .drive(tokio::task::spawn_blocking(move || {
-                Plugins::discover(backend.as_ref(), &home, &root)
+                let (next, errors) = Plugins::discover(backend.as_ref(), &home, &root);
+                let revoked: Vec<_> = grants
+                    .into_iter()
+                    .filter_map(|(id, path)| (!path.is_file()).then_some(id))
+                    .collect();
+                (next, errors, revoked)
             }))
             .await;
-        let (mut next, errors) = match result {
+        let (mut next, errors, revoked) = match result {
             Ok(v) => v,
             Err(e) => {
                 self.emit_error(e.to_string());
                 return;
             }
         };
+        // A broken update may keep an approved snapshot alive, never a revoked one.
+        if !revoked.is_empty() {
+            for id in revoked {
+                self.plugins.entries.get_mut(&id).unwrap().deactivate();
+                self.plugins.pending.remove(&id);
+            }
+            self.shared.state.send_modify(|s| s.plugin_review = None);
+            if !errors.is_empty() {
+                self.publish_plugins();
+            }
+        }
         self.plugins.diagnostics = (!errors.is_empty()).then(|| errors.join("\n"));
         if let Some(errors) = &self.plugins.diagnostics {
             self.emit_error(errors.clone());
@@ -604,13 +637,7 @@ impl Runtime {
             }
             "disable" => {
                 let grant = p.grant(&home);
-                if let Some(h) = p.handle.take() {
-                    h.disable()
-                }
-                p.info.commands.clear();
-                p.info.tools.clear();
-                p.info.hooks.clear();
-                p.info.generation = None;
+                p.deactivate();
                 self.publish_plugins();
                 if let Err(e) = tokio::fs::remove_file(grant).await
                     && e.kind() != std::io::ErrorKind::NotFound

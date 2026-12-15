@@ -96,7 +96,7 @@ Register a name, an object schema in `parameters`, a description, the `operation
 
 | Declared operation | Call inside the executor | Result |
 | --- | --- | --- |
-| `fs.read` | `oven.fs.read(path, {offset=1, limit=10})` | Path, offset and lines with line endings |
+| `fs.read` | `oven.fs.read(path, {offset=1, limit=10})` | Path, offset and lines with line endings. The selected range is limited to 64 KiB of UTF-8 text. Set `allow_partial=true` to receive the prefix with `truncated=true` on overflow. The last line may be incomplete. |
 | `fs.stat`, `fs.list` | `oven.fs.stat(path)`, `oven.fs.list(path)` | File metadata or entry names |
 | `fs.snapshot` | `oven.fs.snapshot(path)` | Full UTF-8 content, path and version |
 | `fs.write` | `oven.fs.write(path, content)` or the versioned form above | Path and byte count |

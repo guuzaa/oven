@@ -11,7 +11,7 @@ See [Lua types and offline tests](runtime.md#test-lua-tools) for editor completi
 3. Run `/review focus on error handling`. The command adds review guidance for this turn. The user input stays in history. Future turns omit the extra guidance.
 4. Run `/plugins disable review` to stop the plugin and revoke local approval for this version.
 
-Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Reload other open clients after changes.
+Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Run `/plugins reload` in other open clients to apply revocations. A reload checks existing approvals even if another plugin fails discovery.
 
 Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Resource limits and separate Lua states do not provide OS-level isolation. The host exposes no general file, shell or network library to Lua. Agent tools still use Oven’s normal permissions.
 
@@ -23,7 +23,7 @@ The default profile includes [loop.lua](../runtime/commands/loop.lua). Run it di
 /loop Fix duplicate submissions on Enter and add a regression test for repeated key events.
 ```
 
-The composer shows the current phase and cycle, for example `loop · Review 4`. Subscribers receive a `phase` event with `phase` and `round` on each transition. Each cycle starts with implementation and checks. The same model then reviews the evidence in the same conversation. The reviewer can inspect the workspace with `glob`, `grep` and `file_read`, subject to mode and plugin restrictions.
+The composer shows the current phase and cycle, for example `loop · Review 4`. Subscribers receive a `phase` event with `phase` and `round` on each transition. Each cycle starts with implementation and checks. The same model then reviews the evidence in the same conversation. If a phase callback fails, the command stops. The reviewer can inspect the workspace with `glob`, `grep` and `file_read`, subject to mode and plugin restrictions.
 
 To request another implementation cycle, the reviewer calls `loop_retry` with a concrete next action. This tool is available only during review and respects the same tool filters. A plain review answer ends the loop. Text in a reply never triggers a retry.
 
@@ -115,7 +115,7 @@ oven.register_tool({
 | --- | --- |
 | `session_start` | Runs when a fresh instance activates. Clearing a conversation recreates the instance. Compaction preserves it. |
 | `before_turn` | Return `{instruction = "..."}` to append one system instruction for the turn. |
-| `before_step`, `build_context` | Read `ctx.index`. Return `instruction` for this model request or `tools` to narrow the allowed tool names. Multiple lists intersect. |
+| `before_step`, `build_context` | Read `ctx.index`. Return `instruction` for this model request or `tools` to narrow the allowed tool names. Multiple lists intersect. A callback error or timeout stops the turn before the next model request. |
 | `before_tool_call` | Read `ctx.name` and `ctx.args`. Return `{block = true, reason = "..."}` to refuse the call. An error refuses the call too. |
 | `after_tool_call` | Observe `ctx.name` and `ctx.outcome` after results have been collected. |
 | `after_step` | Observe `ctx.text`, `ctx.index` and `ctx.final`. |
@@ -134,6 +134,6 @@ Copy the entire [review directory](../examples/plugins/review/) instead of the s
 - `prompts/explain.md` provides `/explain` when the package declares `prompt`. Access `skills/review/SKILL.md` through `oven.skills.review`.
 - The review snapshot includes packaged resources. Keep source snapshots within 256 KiB. Each VM has an 8 MiB Lua heap. Callbacks have a two-second timeout, a ten-million-instruction budget and up to eight notifications. Each VM handles calls in FIFO order and rejects submissions when its 16 waiting slots fill. Keep callbacks short.
 
-Use `/plugins reload` after editing files. Inspect the changed plugin to see the diff and approve the new snapshot. A failed replacement keeps the last active version for this session. On a fresh launch, changed code stays inactive until approved. Approvals are local to the user and bound to the source path and snapshot.
+Use `/plugins reload` after editing files. Inspect the changed plugin to see the diff and approve the new snapshot. A failed replacement keeps the last active version for this session while its approval remains valid. On a fresh launch, changed code stays inactive until approved. Approvals are local to the user and bound to the source path and snapshot.
 
 For completion, add [the LuaLS declarations](lua/oven.lua) to your editor's Lua workspace library. API versions are independent of Oven releases. Keep `@api 1` until migrating every callback to a newer supported version. Unsupported API versions fail discovery. For the design and measurements, see the [decision record](plugin-decisions.md) and [work report](plugin-work-report.md).
