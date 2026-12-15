@@ -23,9 +23,11 @@ The default profile includes [loop.lua](../runtime/commands/loop.lua). Run it di
 /loop Fix duplicate submissions on Enter and add a regression test for repeated key events.
 ```
 
-The composer shows the current phase and cycle, for example `loop · Review 1/3`. Subscribers receive a `phase` event on each transition. Each cycle runs the normal agent with its available tools until it produces an answer. The same model then reviews the work against your goal in the same conversation. Review can use only `glob`, `grep` and `file_read`, subject to existing restrictions. Implementation should run tests and report their results before review.
+The composer shows the current phase and cycle, for example `loop · Review 4`. Subscribers receive a `phase` event with `phase` and `round` on each transition. Each cycle starts with implementation and checks. The same model then reviews the evidence in the same conversation. The reviewer can inspect the workspace with `glob`, `grep` and `file_read`, subject to mode and plugin restrictions.
 
-Only a final line of `LOOP_RETRY` during review starts another cycle. `LOOP_DONE`, `LOOP_BLOCKED` and unrecognized verdicts stop the loop. The final review is visible, including the verdict. At the three-cycle cap even a retry request stops. Check unresolved findings before treating the change as complete. Each review adds at least one model request. All phases share the normal turn budget, history, cancellation and approval rules. Other enabled hooks can further restrict tools or request continuations.
+To request another implementation cycle, the reviewer calls `loop_retry` with a concrete next action. This tool is available only during review and respects the same tool filters. A plain review answer ends the loop. Text in a reply never triggers a retry.
+
+There is no fixed cycle count. If a retry has no successful tool calls or two consecutive reviews request the same action, the model gets a final step with tools disabled to explain the blocker. Action matching ignores differences in ASCII case and whitespace. All phases share the turn's `max_iters` budget (default 200 steps), cancellation and approval rules. At the step limit interactive users can choose to continue. Headless runs stop.
 
 Cancel the current turn to interrupt execution. Ordinary prompts never start this workflow. Use the [runtime profile](runtime.md#bundled-commands) to disable the command or manage an older copy.
 

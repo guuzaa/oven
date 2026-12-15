@@ -89,7 +89,7 @@ python3 crates/oven-desktop/package/package_check.py target/release --binary-onl
 
 ## 2026-12-15 增补　按改动目标循环
 
-[loop.lua](../runtime/commands/loop.lua) 注册 [`/loop <目标>`](plugins.md#loop-over-a-change-goal)。每轮先实施再复核，最多三轮。复核使用同一个模型和上下文，结论仍需结合测试证据判断。复核输出缺少明确的返工标记时停止，达到上限时保留最后的结论。默认配置已内置该命令，仅在用户输入 `/loop` 时运行。
+[loop.lua](../runtime/commands/loop.lua) 注册 [`/loop <目标>`](plugins.md#loop-over-a-change-goal)。每轮先实施再复核，所有轮次共享当前 Turn 的步数预算。复核使用同一个模型和上下文，结论仍需结合测试证据判断。复核以自然语言收尾。复核阶段通过 `loop_retry` 提交具体的返工任务。连续两次请求同一项修正，或返工期间没有成功调用工具时，停止返工并说明阻碍。默认配置已内置该命令，仅在用户输入 `/loop` 时运行。
 
 - 命令出队后分配 Turn ID，命令回调与后续 Hook 共用该轮状态。未增加依赖。全量复测 1,967 项通过、13 项忽略，Clippy 通过。覆盖空目标、工具调用、要求返工、完成、阻塞、非标准输出、次数上限和后续普通请求。
 - macOS release CLI 连接本地模拟模型，四次流式请求完成两轮。两次复核只暴露 `glob`、`grep` 和 `file_read`。没有用真实模型评价改动质量，未单独在 Desktop 手工运行该示例。

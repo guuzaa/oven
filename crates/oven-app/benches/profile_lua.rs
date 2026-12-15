@@ -163,22 +163,54 @@ async fn main() {
             .invoke("command:loop", ctx.clone(), json!("test"), &Events)
             .await
             .unwrap();
-        for phase in 0..6 {
+        for action in [
+            Some("Add a regression test."),
+            Some("Fix the fixture."),
+            None,
+        ] {
             let step = plugin
                 .invoke("before_step", ctx.clone(), Value::Null, &Events)
                 .await
                 .unwrap();
-            assert_eq!(step["tools"].is_array(), phase % 2 == 1);
-            ctx["text"] = json!(if phase == 5 {
-                "LOOP_DONE"
-            } else {
-                "LOOP_RETRY"
-            });
+            assert!(step["tools"].is_null());
+            ctx["outcome"] = json!("success");
+            plugin
+                .invoke("after_tool_call", ctx.clone(), Value::Null, &Events)
+                .await
+                .unwrap();
             let next = plugin
                 .invoke("before_finish", ctx.clone(), Value::Null, &Events)
                 .await
                 .unwrap();
-            assert_eq!(next["action"] == "continue", phase < 5);
+            assert_eq!(next["action"], "continue");
+            let review = plugin
+                .invoke("before_step", ctx.clone(), Value::Null, &Events)
+                .await
+                .unwrap();
+            assert!(
+                review["tools"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("loop_retry"))
+            );
+            if let Some(action) = action {
+                let result = plugin
+                    .invoke(
+                        "tool:loop_retry",
+                        ctx.clone(),
+                        json!({"action":action}),
+                        &Events,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result, action);
+            } else {
+                let result = plugin
+                    .invoke("before_finish", ctx.clone(), Value::Null, &Events)
+                    .await
+                    .unwrap();
+                assert!(result.is_null());
+            }
         }
         if i > 0 {
             samples.push(start.elapsed().as_nanos())

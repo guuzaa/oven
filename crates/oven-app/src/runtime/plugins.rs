@@ -164,7 +164,7 @@ impl Candidate {
 
 impl Runtime {
     fn publish_plugins(&mut self) {
-        self.agent.set_extension_tools(self.plugins.tools());
+        self.agent.set_extension_tools(self.plugins.tools(None));
         *self
             .shared
             .plugin_switches
@@ -185,14 +185,23 @@ impl Runtime {
         self.shared.state.send_modify(|s| s.plugins = plugins);
     }
 
-    // Older builds shipped this exact source as an installable example.
+    // Recognize the original installable example even as the built-in evolves.
     // Keep edited copies visible for inspection. Never alter the user's files.
     fn skip_bundled_copies(&self, entries: &mut BTreeMap<String, Candidate>) {
+        if self.plugins.backend.id() != "lua" {
+            return;
+        }
+        const LEGACY_LOOP_SHA256: &str =
+            "4c882907f20fd148695eb2c5dcfa7357f1f10d5a644f5d5b769e3cfac5332da5";
         let state = self.shared.state.borrow();
         entries.retain(|id, candidate| {
-            !state.has_bundled_command(id)
-                || candidate.info.error.is_some()
-                || oven_lua::commands::source(id) != Some(candidate.source.as_str())
+            if !state.has_bundled_command(id) || candidate.info.error.is_some() {
+                return true;
+            }
+            let source = candidate.source.as_str();
+            let legacy =
+                id == "loop" && format!("{:x}", Sha256::digest(source)) == LEGACY_LOOP_SHA256;
+            !legacy && oven_lua::commands::source(id) != Some(source)
         });
     }
 
@@ -259,6 +268,19 @@ impl Runtime {
                 ))
             });
         }
+    }
+
+    fn check_tool_name(&self, name: &str) -> Result<(), String> {
+        if self.agent.builtin_names().any(|n| n == name)
+            || self
+                .plugins
+                .entries
+                .values()
+                .any(|entry| entry.info.tools.iter().any(|n| n == name))
+        {
+            return Err(format!("duplicate tool {name}"));
+        }
+        Ok(())
     }
 
     async fn activate(&mut self, id: &str, save: bool) -> Result<(), String> {
@@ -361,15 +383,7 @@ impl Runtime {
                     if r.parameters["type"] != "object" {
                         return Err(format!("{} requires an object schema", r.name));
                     }
-                    if self.agent.builtin_names().any(|n| n == r.name)
-                        || self
-                            .plugins
-                            .entries
-                            .values()
-                            .any(|entry| entry.info.tools.contains(&r.name))
-                    {
-                        return Err(format!("duplicate tool {}", r.name));
-                    }
+                    self.check_tool_name(&r.name)?;
                     tools.push(r.name.clone())
                 }
                 _ => {}
@@ -648,6 +662,14 @@ impl Runtime {
             self.emit_error("Unknown plugin command");
             return;
         };
+        if generation.is_none() {
+            for tool in plugin.registrations().iter().filter(|r| r.kind == "tool") {
+                if let Err(error) = self.check_tool_name(&tool.name) {
+                    self.emit_error(error);
+                    return;
+                }
+            }
+        }
         // Bind command state to this turn even if validation fails before it starts.
         let turn_id = TurnId::next();
         let key = format!("{}:{name}", reg.kind);

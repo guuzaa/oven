@@ -1327,10 +1327,10 @@ async fn live_workflow_label_tracks_the_app_snapshot() {
     let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
     let (tx, rx) = tokio::sync::watch::channel(ui.app.state());
     ui.state_rx = rx;
-    tx.send_modify(|s| s.plugin_status = Arc::new([("loop".into(), "Review 1/3".into())].into()));
+    tx.send_modify(|s| s.plugin_status = Arc::new([("loop".into(), "Review 4".into())].into()));
     terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(row_containing(terminal.backend().buffer(), "loop · Review 1/3").is_some());
+    assert!(row_containing(terminal.backend().buffer(), "loop · Review 4").is_some());
     tx.send_modify(|s| s.plugin_status = Default::default());
     terminal.draw(|f| ui.draw(f)).unwrap();
-    assert!(row_containing(terminal.backend().buffer(), "Review 1/3").is_none());
+    assert!(row_containing(terminal.backend().buffer(), "Review 4").is_none());
 }

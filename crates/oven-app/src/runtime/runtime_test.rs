@@ -7323,18 +7323,21 @@ async fn bundled_loop_without_plugins() {
     let tmp = tempfile::tempdir().unwrap();
     let provider = MockProvider::new(vec![
         text_response("implemented"),
-        text_response("LOOP_DONE"),
+        text_response("All checks passed."),
         text_response("ordinary"),
     ]);
     let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
     assert!(app.state().plugins.is_empty());
-    assert_eq!(app.prompt("/loop verify").await.unwrap(), "LOOP_DONE");
+    assert_eq!(
+        app.prompt("/loop verify").await.unwrap(),
+        "All checks passed."
+    );
     assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
     app.shutdown().await;
 }
 
 #[tokio::test]
-async fn lua_loop_wraps_tool_steps_and_bounds_review_retries_to_one_turn() {
+async fn lua_loop_can_reach_a_fourth_cycle_with_review_only_retry_tools() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
@@ -7349,26 +7352,26 @@ oven.register_tool({name="probe",description="probe",parameters={type="object"},
     execute=function() return "probe evidence" end})"#,
     )
     .unwrap();
+    let probe = |id| tool_response(id, "probe", serde_json::json!({}));
+    let retry =
+        |id, action: &str| tool_response(id, "loop_retry", serde_json::json!({"action": action}));
     let captured = Arc::new(Mutex::new(Vec::new()));
     let mut provider = WindowedProvider::new(
         100000,
         vec![
-            tool_response("probe-1", "probe", serde_json::json!({})),
+            probe("p1"),
             text_response("implementation"),
-            text_response("missing regression test\nLOOP_RETRY\n"),
+            retry("r1", "补充中文回归测试"),
+            probe("p2"),
+            text_response("tested"),
+            retry("r2", "Fix repeated input"),
+            probe("p3"),
             text_response("fixed"),
-            text_response("verified\nLOOP_DONE"),
+            retry("r3", "Check punctuation"),
+            probe("p4"),
+            text_response("checked"),
+            text_response("All checks passed."),
             text_response("ordinary"),
-            text_response("one"),
-            text_response("LOOP_RETRY"),
-            text_response("two"),
-            text_response("LOOP_RETRY"),
-            text_response("three"),
-            text_response("still failing\nLOOP_RETRY"),
-            text_response("needs input"),
-            text_response("LOOP_BLOCKED"),
-            text_response("no verdict"),
-            text_response("quoted LOOP_RETRY"),
         ],
     );
     provider.image_requests = Some(captured.clone());
@@ -7404,25 +7407,15 @@ oven.register_tool({name="probe",description="probe",parameters={type="object"},
     );
     assert_eq!(
         app.prompt("/loop 修复中文输入").await.unwrap(),
-        "verified\nLOOP_DONE"
+        "All checks passed."
     );
     assert_eq!(app.prompt("normal").await.unwrap(), "ordinary");
-    assert_eq!(
-        app.prompt("/loop bounded").await.unwrap(),
-        "still failing\nLOOP_RETRY"
-    );
-    assert_eq!(app.prompt("/loop blocked").await.unwrap(), "LOOP_BLOCKED");
-    assert_eq!(
-        app.prompt("/loop unknown").await.unwrap(),
-        "quoted LOOP_RETRY"
-    );
     {
         let reqs = captured.lock().unwrap();
-        assert_eq!(reqs.len(), 16);
-        for (i, phase) in ["1/3", "1/3", "1/3", "2/3", "2/3"].iter().enumerate() {
-            let req = &reqs[i];
+        assert_eq!(reqs.len(), 13);
+        for (i, req) in reqs[..12].iter().enumerate() {
             let messages = format!("{:?}", req.messages);
-            assert!(messages.contains(&format!("Change cycle {phase}")));
+            assert!(messages.contains(&format!("Change cycle {}.", i / 3 + 1)));
             assert_eq!(messages.matches("修复中文输入").count(), 1);
             assert!(
                 !req.system
@@ -7430,15 +7423,144 @@ oven.register_tool({name="probe",description="probe",parameters={type="object"},
                     .unwrap_or_default()
                     .contains("修复中文输入")
             );
-            assert_eq!(
-                req.tools.iter().any(|t| t.name == "probe"),
-                !matches!(i, 2 | 4)
-            );
+            let review = i % 3 == 2;
+            assert_eq!(req.tools.iter().any(|t| t.name == "probe"), !review);
+            assert_eq!(req.tools.iter().any(|t| t.name == "loop_retry"), review);
         }
         assert!(format!("{:?}", reqs[1].messages).contains("probe evidence"));
-        assert!(format!("{:?}", reqs[3].messages).contains("missing regression test"));
-        assert!(!format!("{:?}", reqs[5].messages).contains("Change cycle"));
+        assert!(format!("{:?}", reqs[3].messages).contains("补充中文回归测试"));
+        assert!(!format!("{:?}", reqs[12].messages).contains("Change cycle"));
+        assert!(!reqs[12].tools.iter().any(|t| t.name == "loop_retry"));
+        assert!(reqs[12].tools.iter().any(|t| t.name == "probe"));
     }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn bundled_loop_stops_on_stalled_retries_and_ignores_arrows_in_prose() {
+    let tmp = tempfile::tempdir().unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let retry =
+        |id, action: &str| tool_response(id, "loop_retry", serde_json::json!({"action": action}));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            text_response("one"),
+            retry("r1", "Check tests"),
+            text_response("nothing changed"),
+            text_response("No tools ran."),
+            text_response("two"),
+            retry("r2", "Check tests"),
+            tool_response("find", "glob", serde_json::json!({"pattern":"*.rs"})),
+            text_response("looked"),
+            retry("r3", "  check  TESTS  "),
+            text_response("Same gap remains."),
+            text_response("three"),
+            text_response("Example:\n↻ Add a test."),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    assert_eq!(app.prompt("/loop idle").await.unwrap(), "No tools ran.");
+    assert_eq!(
+        app.prompt("/loop repeat").await.unwrap(),
+        "Same gap remains."
+    );
+    assert_eq!(
+        app.prompt("/loop quoted").await.unwrap(),
+        "Example:\n↻ Add a test."
+    );
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 12);
+        for (index, reason) in [
+            (3, "no successful tool calls"),
+            (9, "same fix was requested twice"),
+        ] {
+            assert!(reqs[index].tools.is_empty());
+            assert!(format!("{:?}", reqs[index].messages).contains(reason));
+        }
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn bundled_loop_cannot_override_a_mode_tool_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::default();
+    config.runtime.defaults = Some(false);
+    config.runtime.lua = r#"
+        oven.set_commands({"loop"})
+        oven.set_tools({"file_read"})
+        oven.register_mode({name="restricted", tools={"file_read"}})
+    "#
+    .into();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            text_response("implemented"),
+            tool_response(
+                "forbidden",
+                "loop_retry",
+                serde_json::json!({"action":"try again"}),
+            ),
+            text_response("Retry unavailable."),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let builder = AppBuilder::new(tmp.path()).with_config(config).await;
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    assert_eq!(
+        app.prompt("/loop verify").await.unwrap(),
+        "Retry unavailable."
+    );
+    app.shutdown().await;
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 3);
+    for req in reqs.iter() {
+        assert_eq!(req.tools.len(), 1);
+        assert_eq!(req.tools[0].name, "file_read");
+    }
+    assert!(format!("{:?}", reqs[2].messages).contains("Change cycle 1."));
+}
+
+#[tokio::test]
+async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let builder = AppBuilder::new(tmp.path())
+        .with_config(AppConfig {
+            max_iters: 2,
+            ..Default::default()
+        })
+        .await;
+    let provider = MockProvider::new(vec![
+        text_response("implemented"),
+        tool_response(
+            "retry",
+            "loop_retry",
+            serde_json::json!({"action":"Verify tests"}),
+        ),
+        text_response("ordinary"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    let error = app.prompt("/loop verify").await.unwrap_err();
+    assert!(error.to_string().contains(oven_proto::MAX_ITERS_EXCEEDED));
+    assert!(app.state().plugin_status.is_empty());
+    assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
+    app.shutdown().await;
+
+    let (release, provider) = block_once("blocked", "late");
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    app.submit(app.classify("/loop cancel")).await.unwrap();
+    wait_state(&app, |s| s.plugin_status.contains_key("loop")).await;
+    assert_eq!(app.state().plugin_status["loop"], "Implement 1");
+    app.cancel(app.state().levels.phase.turn_id().unwrap());
+    wait_state(&app, |s| {
+        s.levels.phase.is_idle() && s.plugin_status.is_empty()
+    })
+    .await;
+    drop(release);
     app.shutdown().await;
 }
 

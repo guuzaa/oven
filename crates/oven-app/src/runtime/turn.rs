@@ -116,7 +116,8 @@ impl Runtime {
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
-        let hooks = self.plugins.hooks(bundled_command);
+        let has_command = bundled_command.is_some();
+        let hooks = self.plugins.prepare_turn(bundled_command, &mut self.agent);
         if let Some(h) = &hooks {
             ctx.hooks = Some(h.clone());
         }
@@ -167,6 +168,9 @@ impl Runtime {
         // finishes afterwards finds an idle agent and wakes it.
         self.shared.inbox().finish(result.is_err());
         self.control.end_turn();
+        if has_command {
+            self.agent.set_extension_tools(self.plugins.tools(None));
+        }
         self.plugins.release_turn();
         self.shared.state.send_if_modified(|s| {
             if s.plugin_status.is_empty() {

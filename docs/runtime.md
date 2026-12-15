@@ -25,7 +25,7 @@ This removes the default prompt, workspace context, built-in tools and commands,
 
 ## Bundled commands
 
-The default profile enables [`/loop <goal>`](plugins.md#loop-over-a-change-goal) in both clients. Its hooks run only for the turn that invokes it. The command remains available with `OVEN_NO_PLUGINS=1` when defaults are enabled.
+The default profile enables [`/loop <goal>`](plugins.md#loop-over-a-change-goal) in both clients. Its hooks and command-local tools live only for the turn that invokes it. A command must explicitly select its own tools in a step hook before the model can use them. The selection still intersects with mode and plugin filters. The command remains available with `OVEN_NO_PLUGINS=1` when defaults are enabled.
 
 To remove all bundled commands while keeping the other defaults, add this to `~/.oven/config.toml` and start a new session.
 
@@ -143,7 +143,7 @@ cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/tools.js
 
 Each JSON file holds a nonempty array of cases. Use `name`, `key`, `args`, optional `context`, ordered `calls` and an exact JSON `expect`. Paths are relative to the suite. Set `plugin` for an API 1 plugin or package, `profile` for a Lua profile or runtime TOML, or omit both for a bundled tool. Use `tool:<name>` for tools. Plugin commands use `command:<name>` and hooks use their hook name. Each case starts fresh. The runner verifies operation names and arguments before supplying each mock reply. Unexpected, missing or mismatched requests and wrong results fail the command.
 
-The runner reads the named fixtures and scripts locally. Requests made by callbacks never reach real services. Test app policy, approvals, storage and cancellation separately with the workspace integration tests. The [Lua benchmark](../crates/oven-app/benches/profile_lua.rs) exercises real temporary files and the three-cycle review command. Run it with `cargo bench -p oven-app --bench profile_lua`. See [D29](plugin-decisions.md#d29统一-lua-操作与会话读取) for the measurements and their scope.
+The runner reads the named fixtures and scripts locally. Requests made by callbacks never reach real services. Test app policy, approvals, storage and cancellation separately with the workspace integration tests. The [Lua benchmark](../crates/oven-app/benches/profile_lua.rs) exercises real temporary files and three cycles of the review command. Run it with `cargo bench -p oven-app --bench profile_lua`. See [D29](plugin-decisions.md#d29统一-lua-操作与会话读取) for the measurements and their scope.
 
 ## Add a bundled tool
 

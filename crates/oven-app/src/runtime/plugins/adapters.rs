@@ -92,6 +92,8 @@ impl Tool for ExtensionTool {
 #[derive(Debug)]
 pub(in crate::runtime) struct Hooks {
     active: Vec<Arc<Active>>,
+    // Command-local tools require an explicit selection from their owner.
+    command_defaults: Option<(String, Vec<String>)>,
     aborted: std::sync::atomic::AtomicBool,
 }
 
@@ -101,9 +103,14 @@ impl Plugins {
             handle.release_turn();
         }
     }
-    pub(super) fn tools(&self) -> Vec<Arc<dyn Tool>> {
+    pub(in crate::runtime) fn tools(&self, command: Option<&Arc<Active>>) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = vec![];
-        for h in self.entries.values().filter_map(|p| p.handle.as_ref()) {
+        for h in self
+            .entries
+            .values()
+            .filter_map(|p| p.handle.as_ref())
+            .chain(command)
+        {
             for r in h.registrations().iter().filter(|r| r.kind == "tool") {
                 tools.push(Arc::new(ExtensionTool {
                     handle: h.clone(),
@@ -115,10 +122,24 @@ impl Plugins {
         }
         tools
     }
-    pub(in crate::runtime) fn hooks(
+    pub(in crate::runtime) fn prepare_turn(
         &self,
         bundled_command: Option<Arc<Active>>,
+        agent: &mut oven_agent::Agent,
     ) -> Option<Arc<Hooks>> {
+        let command_defaults = bundled_command.as_ref().map(|command| {
+            let names = agent
+                .builtin_names()
+                .map(str::to_owned)
+                .chain(
+                    self.entries
+                        .values()
+                        .flat_map(|p| p.info.tools.iter().cloned()),
+                )
+                .collect();
+            agent.set_extension_tools(self.tools(Some(command)));
+            (command.manifest().id.clone(), names)
+        });
         let extensions = self
             .entries
             .values()
@@ -134,6 +155,7 @@ impl Plugins {
         (!active.is_empty()).then(|| {
             Arc::new(Hooks {
                 active,
+                command_defaults,
                 aborted: Default::default(),
             })
         })
@@ -239,7 +261,15 @@ impl TurnHooks for Hooks {
                     .unwrap_or_default(),
             );
         }
-        let mut tools: Option<Vec<String>> = None;
+        let mut tools = self
+            .command_defaults
+            .as_ref()
+            .and_then(|(owner, defaults)| {
+                let selected = results
+                    .iter()
+                    .any(|(id, value)| *id == owner && value.get("tools").is_some());
+                (!selected).then(|| defaults.clone())
+            });
         for list in results.iter().filter_map(|(_, v)| v.get("tools")) {
             let names = serde_json::from_value::<Vec<String>>(list.clone()).unwrap_or_default();
             if let Some(existing) = &mut tools {
