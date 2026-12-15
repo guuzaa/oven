@@ -97,3 +97,9 @@ Snapshot writes reject content changes observed before publication. Oven seriali
 ## Add a bundled tool
 
 Add a Lua file under `runtime/tools/` and include its name in `runtime/init.lua` to enable it by default. The build discovers files automatically. Define `operations` and `execute`, and use `call(operation, args)` to suspend until the host replies. See [file_edit.lua](../runtime/tools/file_edit.lua) for a multi-operation tool and [task.lua](../runtime/tools/task.lua) for a session-backed tool. The built-in scripts are trusted and embedded. A change to them requires a rebuild.
+
+### Shared Lua helpers
+
+The build loads files from [runtime/lib](../runtime/lib/) before the bundled tools. Each file has its own local scope and can export functions through `lib`. These helpers are private to the bundled runtime.
+
+[web_fetch](../runtime/tools/web_fetch.lua) requests only `http.get`. The [HTML helper](../runtime/lib/html.lua) recognizes HTML responses and scans tags and text into Markdown. It handles common entities, headings, links, lists, simple tables and code blocks. It skips comments, scripts, styles, templates and noscript content. Other response types keep their original text. This lightweight conversion can differ from browser rendering on malformed markup, complex tables and uncommon named entities.

@@ -1,5 +1,4 @@
 use futures::StreamExt;
-use htmd::HtmlToMarkdown;
 use reqwest::{Client, StatusCode, Url, header::CONTENT_TYPE};
 use std::{sync::LazyLock, time::Duration};
 const SCHEME_HTTP: &str = "http";
@@ -82,12 +81,4 @@ async fn read_body(url: &Url, response: reqwest::Response) -> Result<String, Str
     }
     String::from_utf8(buf)
         .map_err(|_| format!("web_fetch: {} response is not valid UTF-8", public_url(url)))
-}
-
-pub fn html_to_markdown(html: &str) -> Result<String, String> {
-    HtmlToMarkdown::builder()
-        .skip_tags(vec!["script", "style", "noscript"])
-        .build()
-        .convert(html)
-        .map_err(|err| format!("web_fetch: html to markdown: {err}"))
 }

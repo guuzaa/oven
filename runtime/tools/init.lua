@@ -1,5 +1,5 @@
 -- Each execution is an independent coroutine. Only a host request suspends it.
-local tools, oven = {}, {}
+local tools, oven, lib = {}, {}, {}
 function oven.register_tool(tool)
     assert(not tools[tool.name] and type(tool.execute) == "function", "invalid tool")
     tools[tool.name] = tool

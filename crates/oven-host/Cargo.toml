@@ -13,7 +13,6 @@ globset.workspace = true
 regex.workspace = true
 aho-corasick.workspace = true
 reqwest.workspace = true
-htmd.workspace = true
 futures.workspace = true
 sha2 = "0.10"
 tempfile = "3"

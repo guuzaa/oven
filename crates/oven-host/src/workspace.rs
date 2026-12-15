@@ -33,7 +33,7 @@ operations! {
     Read:"fs.read"=>Read, Stat:"fs.stat"=>Read, List:"fs.list"=>Read,
     Snapshot:"fs.snapshot"=>Read, Write:"fs.write"=>Write, Batch:"text.batch"=>Read,
     Glob:"search.glob"=>Read,Grep:"search.grep"=>Read,Run:"process.run"=>Execute,
-    Get:"http.get"=>Read, Markdown:"text.markdown"=>Read,
+    Get:"http.get"=>Read,
     Skill:"skills.read"=>Read, Ask:"ui.ask"=>Read, Todos:"todo.replace"=>Write,
     Spawn:"agent.spawn"=>External, Reports:"agent.reports"=>Read, Models:"models.list"=>Read,
     Browse:"memory.list"=>Read, Recall:"memory.read"=>Read, Find:"memory.search"=>Read,
@@ -149,7 +149,6 @@ impl Workspace {
                 ()=cancel.cancelled()=>Err("cancelled".into()),
                 result=crate::http::get(field(args,"url")?)=>result
             },
-            Markdown => crate::http::html_to_markdown(field(args, "text")?).map(Value::String),
             _ => services.session(op, args).await,
         }
     }
