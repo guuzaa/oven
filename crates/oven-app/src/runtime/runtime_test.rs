@@ -6664,6 +6664,7 @@ async fn lua_review_requires_authorization_and_scopes_instructions_to_one_turn()
     let source = r#"-- @plugin review
 -- @api 1
 -- @capabilities command, prompt
+oven.register_prompt({name="verify", template="Check $ARGUMENTS"})
 oven.register_command({name="review", description="Review", run=function(ctx,args)
   return {user_input=args, instructions={"REVIEW_ONCE"}}
 end})
@@ -6671,8 +6672,14 @@ end})
     std::fs::write(&script, source).unwrap();
     let captured = Arc::new(Mutex::new(Vec::new()));
     let open = || {
-        let mut provider =
-            WindowedProvider::new(100000, vec![text_response("ok"), text_response("done")]);
+        let mut provider = WindowedProvider::new(
+            100000,
+            vec![
+                text_response("ok"),
+                text_response("done"),
+                text_response("verified"),
+            ],
+        );
         provider.image_requests = Some(captured.clone());
         spawn_runtime(
             AppId::next(),
@@ -6687,17 +6694,34 @@ end})
     wait_state(&handle, |s| s.plugins.len() == 1).await;
     assert!(handle.state().plugins[0].generation.is_none());
     let digest = handle.state().plugins[0].digest.clone();
+    let mut events = handle.subscribe();
     assert!(handle.prompt("/plugins enable review wrong").await.is_err());
     handle
         .prompt(&format!("/plugins enable review {}", &digest[..12]))
         .await
         .unwrap();
     assert!(handle.state().plugins[0].generation.is_some());
+    assert!(handle.prompt("/review").await.is_err());
     assert_eq!(handle.prompt("/review specific").await.unwrap(), "ok");
     assert_eq!(handle.prompt("next").await.unwrap(), "done");
+    assert_eq!(handle.prompt("/verify tests").await.unwrap(), "verified");
+    let mut started = vec![];
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::InputStarted(queued) = &event.kind {
+            started.push(queued.input.clone());
+        }
+    }
+    assert_eq!(
+        started,
+        [
+            handle.classify("/review specific"),
+            handle.classify("/verify tests")
+        ]
+    );
     {
         let reqs = captured.lock().unwrap();
-        assert_eq!(reqs.len(), 2);
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[2].messages.last().unwrap().text(), "Check tests");
         assert_eq!(
             reqs[0]
                 .system
@@ -7072,6 +7096,7 @@ end})"#,
             .unwrap();
         app.submit(app.classify("busy")).await.unwrap();
         wait_state(&app, |s| !s.levels.phase.is_idle()).await;
+        let mut events = app.subscribe();
         let input = app.classify("/queued");
         let CommandResult::Submitted(queued) = app
             .apply(Command::Submit {
@@ -7117,6 +7142,14 @@ end})"#,
                 }
         })
         .await;
+        let mut starts = 0;
+        while let Ok(event) = events.try_recv() {
+            if let AppEventKind::InputStarted(queued) = &event.kind {
+                assert!(matches!(&queued.input, Input::Slash { name, .. } if name == "queued"));
+                starts += 1;
+            }
+        }
+        assert_eq!(starts, usize::from(!disable));
         let state = app.state();
         assert_eq!(
             state.plugin_notice.as_deref().map(String::as_str),

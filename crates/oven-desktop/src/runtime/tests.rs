@@ -698,6 +698,35 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 .await
                 .unwrap();
             let initial = app.state();
+            for command in ["loop", "review"] {
+                let mut state = initial.clone();
+                let mut projection = Projection::new(state.clone(), None);
+                let input = QueuedInput::new(Input::Slash {
+                    name: command.into(),
+                    args: "first".into(),
+                });
+                projection.applied(Ok(CommandResult::Submitted(input.clone())));
+                assert!(projection.snapshot().history.rows.is_empty());
+                projection.event(&AppEventKind::InputStarted(input));
+                state.levels.phase = AppPhase::Running {
+                    turn_id: TurnId::next(),
+                };
+                projection.reconcile(&state);
+                let frame = projection.snapshot();
+                assert_eq!(frame.history.rows.len(), 1);
+                assert_eq!(frame.history.rows[0].body, format!("/{command} first"));
+                state.levels.phase = AppPhase::Idle;
+                state.history = Arc::from([HistoryEntry {
+                    message: Arc::new(oven_llm::Message::user_text("first")),
+                    timestamp: 1,
+                    thinking_ms: None,
+                }]);
+                projection.reconcile(&state);
+                let frame = projection.snapshot();
+                assert_eq!(frame.history.rows.len(), 1);
+                assert_eq!(frame.history.rows[0].body, "first");
+                assert!(!frame.awaiting_turn);
+            }
             for fast in [false, true] {
                 let mut state = initial.clone();
                 let mut projection = Projection::new(state.clone(), None);

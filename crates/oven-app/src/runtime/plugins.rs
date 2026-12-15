@@ -5,7 +5,7 @@ mod storage;
 use super::Runtime;
 pub(super) use host::Active;
 use oven_plugin::Runtime as PluginRuntime;
-use oven_proto::{Input, PluginInfo, TurnId};
+use oven_proto::{AppEventKind, Input, PluginInfo, QueuedInput, TurnId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -607,12 +607,8 @@ impl Runtime {
         Ok(self.plugins.entries[id].summary())
     }
 
-    pub(super) async fn run_lua_command(
-        &mut self,
-        name: &str,
-        args: &str,
-        generation: Option<u64>,
-    ) {
+    pub(super) async fn run_lua_command(&mut self, name: &str, args: &str, queued: &QueuedInput) {
+        let generation = queued.plugin_generation;
         // A bundled command is instantiated only on dequeue. It never joins the
         // installed plugin registry or receives callbacks on other turns.
         let plugin = if let Some(generation) = generation {
@@ -685,6 +681,9 @@ impl Runtime {
         } else {
             String::new()
         };
+        // Echo the original command only once validation succeeds. Expanded
+        // templates and plugin instructions belong to the model request.
+        self.emit(AppEventKind::InputStarted(queued.clone()));
         self.start_with_instructions(
             turn_id,
             Some((input.to_owned(), vec![])),

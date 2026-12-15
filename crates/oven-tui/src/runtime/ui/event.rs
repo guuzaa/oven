@@ -80,7 +80,12 @@ impl Ui {
 
     pub(super) fn apply_event(&mut self, ev: &AppEvent) {
         match &ev.kind {
-            AppEventKind::InputStarted(queued) => self.push_submitted(&queued.input),
+            AppEventKind::InputStarted(queued) => match &queued.input {
+                Input::Slash { name, args } => self
+                    .transcript
+                    .start_user_turn(&display_user_input(format!("/{name} {args}").trim_end())),
+                input => self.push_submitted(input),
+            },
             AppEventKind::Exited => self.quit = true,
             AppEventKind::Subagent(SubagentEvent::Focus { id }) => self.views.focus(*id),
             // A subagent's turn is not the driver's: its events feed its own

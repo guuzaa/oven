@@ -741,14 +741,7 @@ async fn ordinary_text_still_starts_a_turn() {
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 
-#[tokio::test]
-async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
-    let root = tempdir::TempDir::new("oven-ui-deferred").unwrap();
-    let mut ui = test_ui(&root).await;
-    ui.outbox.push(queued(TEST_ANSWER));
-    ui.flush_outbox().await;
-    assert!(ui.outbox.is_empty());
-    assert!(ui.transcript.rewind_text().is_none());
+async fn apply_next_input_started(ui: &mut Ui) {
     let event = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let event = ui.events.recv().await.unwrap();
@@ -760,6 +753,40 @@ async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
     .await
     .unwrap();
     ui.apply_event(&event);
+}
+
+#[tokio::test]
+async fn loop_goal_is_echoed_when_the_command_starts_and_keeps_the_next_draft() {
+    for deferred in [false, true] {
+        let root = tempdir::TempDir::new("oven-ui-loop").unwrap();
+        let mut ui = test_ui(&root).await;
+        let command = "/loop 修复中文输入";
+        let input = ui.app.classify(command);
+        ui.outbox.push(if deferred {
+            Outbox::deferred(input)
+        } else {
+            Outbox::Command(Command::Submit { input })
+        });
+        ui.flush_outbox().await;
+        assert!(ui.transcript.rewind_text().is_none());
+        ui.input.set_text("next draft");
+        apply_next_input_started(&mut ui).await;
+        assert_eq!(ui.transcript.rewind_text().as_deref(), Some(command));
+        ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(pop_input(&mut ui), Input::Chat("next draft".into()));
+        ui.app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
+    let root = tempdir::TempDir::new("oven-ui-deferred").unwrap();
+    let mut ui = test_ui(&root).await;
+    ui.outbox.push(queued(TEST_ANSWER));
+    ui.flush_outbox().await;
+    assert!(ui.outbox.is_empty());
+    assert!(ui.transcript.rewind_text().is_none());
+    apply_next_input_started(&mut ui).await;
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 

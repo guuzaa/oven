@@ -9,8 +9,8 @@ use oven_agent::{Agent, CancellationToken, CompactStats, RunPolicy};
 use oven_llm::{ModelId, ModelInfo, Provider, ProviderError, ProviderName, ReasoningEffort};
 use oven_mem::MemoryStore;
 use oven_proto::{
-    AgentError, HistoryChangeReason, Input, ModelChoice, Record, SESSION_FORMAT_VERSION,
-    SessionState, TodoList,
+    AgentError, HistoryChangeReason, Input, ModelChoice, QueuedInput, Record,
+    SESSION_FORMAT_VERSION, SessionState, TodoList,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -152,7 +152,7 @@ impl Runtime {
                     {
                         self.emit(AppEventKind::InputStarted(input.clone()));
                     }
-                    self.handle(input.input, input.plugin_generation).await
+                    self.handle(input).await
                 }
                 None => self.start_turn(None).await,
             }
@@ -164,9 +164,9 @@ impl Runtime {
         }
     }
 
-    async fn handle(&mut self, input: Input, generation: Option<u64>) {
-        tracing::debug!(kind = input.kind(), "runtime input");
-        match input {
+    async fn handle(&mut self, queued: QueuedInput) {
+        tracing::debug!(kind = queued.input.kind(), "runtime input");
+        match queued.input {
             Input::Rewind => self.rewind().await,
             Input::Shell(command) if command.is_empty() => self.reject_empty_shell(),
             Input::Shell(command) => self.run_shell(command).await,
@@ -194,11 +194,11 @@ impl Runtime {
                 }
             }
             Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
-            Input::Slash { name, args }
-                if generation.is_some()
-                    || self.shared.state.borrow().has_bundled_command(&name) =>
+            Input::Slash { ref name, ref args }
+                if queued.plugin_generation.is_some()
+                    || self.shared.state.borrow().has_bundled_command(name) =>
             {
-                self.run_lua_command(&name, &args, generation).await
+                self.run_lua_command(name, args, &queued).await
             }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,

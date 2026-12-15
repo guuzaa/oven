@@ -63,6 +63,14 @@ impl Projection {
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
+            AppEventKind::InputStarted(QueuedInput {
+                id,
+                input: Input::Slash { name, args },
+                ..
+            }) => {
+                let text = format!("/{name} {args}");
+                self.submitted = Some((*id, Arc::new(Row::new(RowKind::User, text.trim_end()))));
+            }
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
                 self.frame.error = Some(Arc::new(message.clone().into()))
             }
