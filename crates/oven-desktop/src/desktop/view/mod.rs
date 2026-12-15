@@ -1,13 +1,15 @@
+mod composer;
 mod conversation;
 mod markdown;
-pub(in crate::desktop) mod memory;
+mod memory;
 mod message_actions;
-pub(in crate::desktop) mod patch;
+mod patch;
 mod preferences;
 mod progress;
+mod request;
 mod settings;
 mod sidebar;
-pub(in crate::desktop) mod trace;
+mod trace;
 pub(in crate::desktop) mod transcript;
 
 use super::*;
@@ -52,7 +54,7 @@ impl TranscriptContext {
         desktop
             .chats
             .get_mut(&self.chat)
-            .filter(|c| c.panel == self.panel)
+            .filter(|c| c.panel() == self.panel)
     }
 }
 impl Desktop {
@@ -75,9 +77,7 @@ impl Desktop {
                 if s.active != Some(i) {
                     return;
                 }
-                action(s.chats.get_mut(&i).unwrap(), cx);
-                s.groups.take();
-                s.refocus = true;
+                s.chat_action(i, cx, &action);
                 cx.notify();
             }))
     }
@@ -108,14 +108,14 @@ impl Desktop {
             .gap_1()
             .border_b_1()
             .border_color(rgb(t.line));
-        if !self.sidebar_open {
+        if !self.sidebar.open {
             head = head.child(
                 t.control("show-sidebar")
                     .aria_label(self.t(Key::ShowSidebar))
                     .w(px(32.))
                     .child(Icon::Sidebar.draw(18.))
                     .on_click(cx.listener(|s, _, _, cx| {
-                        s.sidebar_open = true;
+                        s.sidebar.open = true;
                         cx.notify()
                     })),
             );
@@ -173,7 +173,7 @@ impl Desktop {
                     )
                     .child(Icon::Files.draw(16.)),
             )
-            .when(!self.sidebar_open, |head| {
+            .when(!self.sidebar.open, |head| {
                 head.child(
                     t.button("config", self.t(Key::Preferences), false)
                         .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
@@ -246,7 +246,7 @@ impl Desktop {
             )
             .child(self.copy_error("copy-issue", message));
         if !c.composer.last.is_empty()
-            && c.panel == Panel::Chat
+            && c.panel() == Panel::Chat
             && c.idle()
             && c.composer.draft.read(cx).text.is_empty()
             && c.composer.images.is_empty()
@@ -289,7 +289,7 @@ impl Desktop {
             return;
         };
         let c = &self.chats[&i];
-        let input = match c.panel {
+        let input = match c.panel() {
             Panel::Setup => {
                 if let Some(field) = &c.setup.invalid {
                     c.setup.reveal(field, w);
@@ -343,8 +343,8 @@ impl Render for Desktop {
                         b.child(
                             t.button("retry", self.t(Key::Retry), false)
                                 .on_click(cx.listener(|s, _, _, cx| {
-                                    if let Some((root, id, draft)) = s.failed_open.take() {
-                                        s.open_with_draft(root, id, draft, cx)
+                                    if let Some(request) = s.failed_open.take() {
+                                        s.start_open(request, cx)
                                     }
                                 })),
                         )
@@ -412,7 +412,7 @@ impl Render for Desktop {
             .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
-            .when(self.sidebar_open || self.active.is_none(), |root| {
+            .when(self.sidebar.open || self.active.is_none(), |root| {
                 root.child(self.sidebar(w, cx))
             })
             .child(main)

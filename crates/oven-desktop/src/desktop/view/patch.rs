@@ -1,66 +1,11 @@
 use super::*;
-
-pub(in crate::desktop) struct Patch {
-    pub list: ListState,
-    pub reading: Reading,
-    request: std::rc::Rc<()>,
-    result: Option<anyhow::Result<Vec<String>>>,
-}
-impl Default for Patch {
-    fn default() -> Self {
-        Self {
-            list: ListState::new(0, ListAlignment::Top, px(200.)),
-            reading: Default::default(),
-            request: Default::default(),
-            result: None,
-        }
-    }
-}
-
-impl Patch {
-    pub(in crate::desktop) fn loaded(&mut self, result: anyhow::Result<Vec<String>>) {
-        if let Ok(chunks) = &result {
-            self.list.reset(chunks.len());
-        }
-        self.result = Some(result);
-    }
-}
-
 impl Desktop {
     pub(super) fn patch_button(&self, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
         let id = self.active.unwrap();
         self.theme
             .button("git-diff", label, false)
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.active != Some(id) {
-                    return;
-                }
-                let c = s.chats.get_mut(&id).unwrap();
-                c.switch_panel(Panel::Patch);
-                c.patch = Patch::default();
-                let request = c.patch.request.clone();
-                let root = c.root.clone();
-                s.refocus = true;
-                cx.notify();
-                let job = s
-                    .workers
-                    .rt
-                    .spawn(async move { runtime::patch::load(&root).await });
-                cx.spawn(async move |view, cx| {
-                    let result = job.await.map_err(anyhow::Error::from).and_then(|r| r);
-                    let _ = view.update(cx, |s, cx| {
-                        let Some(c) = s
-                            .chats
-                            .get_mut(&id)
-                            .filter(|c| std::rc::Rc::ptr_eq(&c.patch.request, &request))
-                        else {
-                            return;
-                        };
-                        c.patch.loaded(result);
-                        cx.notify()
-                    });
-                })
-                .detach();
+                s.load_patch(id, cx);
             }))
     }
 

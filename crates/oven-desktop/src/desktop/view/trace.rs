@@ -1,25 +1,5 @@
 use super::*;
-use crate::model::timeline::{self, Kind, Run, Span};
-
-#[derive(Default)]
-pub(in crate::desktop) struct TracePanel {
-    loading: bool,
-    error: Option<String>,
-    runs: Vec<Run>,
-    selected: usize,
-    by_model: bool,
-}
-
-impl TracePanel {
-    pub(in crate::desktop) fn from_runs(runs: Vec<Run>) -> Self {
-        Self {
-            selected: runs.len().saturating_sub(1),
-            runs,
-            ..Default::default()
-        }
-    }
-}
-
+use crate::model::timeline::{Kind, Span};
 impl Desktop {
     pub(super) fn trace_button(
         &self,
@@ -31,49 +11,7 @@ impl Desktop {
         self.theme
             .button(id, label, false)
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.active != Some(chat_id) {
-                    return;
-                }
-                let chat = s.chats.get_mut(&chat_id).unwrap();
-                chat.switch_panel(Panel::Trace);
-                s.refocus = true;
-                cx.notify();
-                let Some(session) = chat.frame.levels.session.id.clone() else {
-                    return;
-                };
-                if chat.trace.loading {
-                    return;
-                }
-                chat.trace.loading = true;
-                let root = chat.root.clone();
-                let expected = session.clone();
-                let job = s
-                    .workers
-                    .rt
-                    .spawn(async move { timeline::load(&root, &session).await });
-                cx.spawn(async move |view, cx| {
-                    let result = job
-                        .await
-                        .map_err(|e| e.to_string())
-                        .and_then(|r| r.map_err(|e| e.to_string()));
-                    let _ = view.update(cx, |s, cx| {
-                        let Some(chat) = s.chats.get_mut(&chat_id) else {
-                            return;
-                        };
-                        if chat.frame.levels.session.id.as_ref() != Some(&expected) {
-                            return;
-                        }
-                        chat.trace = match result {
-                            Ok(runs) => TracePanel::from_runs(runs),
-                            Err(error) => TracePanel {
-                                error: Some(error),
-                                ..Default::default()
-                            },
-                        };
-                        cx.notify();
-                    });
-                })
-                .detach();
+                s.load_trace(chat_id, cx);
             }))
     }
 

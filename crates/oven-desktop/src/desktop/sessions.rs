@@ -1,7 +1,7 @@
 mod actions;
 use super::*;
 pub(super) use actions::Pins;
-use std::{cmp::Reverse, collections::HashMap, path::Path, time::SystemTime};
+use std::{cmp::Reverse, collections::HashMap, time::SystemTime};
 use tokio::sync::oneshot;
 
 const MAX_LIVE_CHATS: usize = 5;
@@ -12,8 +12,6 @@ pub(super) struct ChatId(u64);
 #[derive(Default)]
 pub(super) struct Navigation {
     next: u64,
-    // Hide deletes even if a history scan started before deletion finishes later.
-    pub(super) removed: std::collections::HashSet<String>,
     // Oldest first. This order is independent of sidebar modification times.
     usage: Vec<ChatId>,
     closing: HashMap<String, oneshot::Receiver<()>>,
@@ -106,7 +104,10 @@ pub(super) struct Group {
 
 // Use the persistent ID to break timestamp ties so opening a saved item
 // cannot move it relative to another chat with the same modification time.
-fn sort_chats<'a>(items: &mut [std::rc::Rc<Item>], saved_id: impl Fn(ChatId) -> Option<&'a str>) {
+pub(super) fn sort_chats<'a>(
+    items: &mut [std::rc::Rc<Item>],
+    saved_id: impl Fn(ChatId) -> Option<&'a str>,
+) {
     fn key<'a, 'b: 'a>(
         item: &'a Item,
         saved_id: &impl Fn(ChatId) -> Option<&'b str>,
@@ -123,33 +124,27 @@ fn sort_chats<'a>(items: &mut [std::rc::Rc<Item>], saved_id: impl Fn(ChatId) -> 
     });
 }
 
-fn name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
-}
-
 impl Desktop {
     pub(super) fn trim_chats(&mut self, cx: &App) {
         while let Some(id) = self
             .navigation
-            .evict(|id| !self.pins.drafts.contains(&id) && self.chats[&id].can_evict(cx))
+            .evict(|id| !self.sidebar.draft_pinned(id) && self.chats[&id].can_evict(cx))
         {
             let chat = self.chats.remove(&id).unwrap();
-            self.groups.take();
+            self.sidebar.remove_chat(id);
             let saved = chat.frame.levels.session.id.clone();
             // Keep the sidebar entry available even during asynchronous shutdown.
             if let (Some(key), Some(modified)) = (&saved, chat.modified)
                 && !chat.frame.history.rows.is_empty()
             {
-                let entries = self.saved.entry(chat.root.clone()).or_default();
-                entries.retain(|item| item.id != *key);
-                entries.push(runtime::SavedChat {
-                    id: key.clone(),
-                    modified,
-                    title: chat.title(self.lang),
-                });
+                self.sidebar.remember(
+                    chat.root.clone(),
+                    runtime::SavedChat {
+                        id: key.clone(),
+                        modified,
+                        title: chat.title(self.lang),
+                    },
+                );
             }
             drop(chat.tx);
             self.navigation.track_shutdown(saved, chat.done);
@@ -161,112 +156,33 @@ impl Desktop {
             .workers
             .rt
             .spawn(async move { runtime::saved(&roots).await });
-        cx.spawn(async move |view, cx| {
-            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = view.update(cx, |s, cx| {
-                match result {
-                    Ok(entries) => {
-                        s.groups.take();
-                        s.saved.extend(entries)
-                    }
-                    Err(e) => s.error = Some(e.to_string().into()),
-                }
-                cx.notify()
-            });
-        })
-        .detach()
+        Self::on_result(task, cx, move |s, result, _| match result {
+            Ok(entries) => s.sidebar.update_history(entries),
+            Err(e) => s.error = Some(e.to_string().into()),
+        });
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().mode_cursor = None;
         }
         self.navigation.cancel();
-        self.filtering = true;
-        self.sidebar_open = true;
+        self.sidebar.filtering = true;
+        self.sidebar.open = true;
         self.refocus = false;
-        self.search.read(cx).focus.clone().focus(w, cx);
+        self.sidebar.search.read(cx).focus.clone().focus(w, cx);
         cx.notify()
     }
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
-        self.filtering = false;
-        self.search_target = None;
-        if !self.search.read(cx).text.is_empty() {
-            self.search.update(cx, |f, cx| f.set(String::new(), cx));
+        self.sidebar.filtering = false;
+        self.sidebar.search_target = None;
+        if !self.sidebar.search.read(cx).text.is_empty() {
+            self.sidebar
+                .search
+                .update(cx, |f, cx| f.set(String::new(), cx));
         }
     }
-    // Status, selection and relative timestamps are rendered from live state.
-    // Streaming text alone does not change project membership or titles.
     pub(super) fn groups(&self, cx: &App) -> &[Group] {
-        self.groups.get_or_init(|| self.build_groups(cx))
-    }
-    // Search reveals matches without modifying the user's expanded folders.
-    fn build_groups(&self, cx: &App) -> Vec<Group> {
-        let query = self.search.read(cx).text.trim().to_lowercase();
-        let live_ids: std::collections::HashSet<_> = self
-            .chats
-            .values()
-            .filter_map(|c| c.frame.levels.session.id.as_deref())
-            .collect();
-        self.recent
-            .iter()
-            .filter_map(|root| {
-                let mut label = name(root);
-                if self
-                    .recent
-                    .iter()
-                    .any(|p| p != root && p.file_name() == root.file_name())
-                {
-                    label = root.display().to_string();
-                }
-                let expanded = self.expanded.contains(root) || !query.is_empty();
-                let folder_match = query.is_empty() || label.to_lowercase().contains(&query);
-                let mut chats = vec![];
-                if expanded {
-                    for (&i, c) in self.chats.iter().rev().filter(|(_, c)| &c.root == root) {
-                        let title = c.title(self.lang);
-                        if folder_match || title.to_lowercase().contains(&query) {
-                            chats.push(std::rc::Rc::new(Item {
-                                target: Target::Live(i),
-                                pinned: self.pins.drafts.contains(&i)
-                                    || c.frame
-                                        .levels
-                                        .session
-                                        .id
-                                        .as_ref()
-                                        .is_some_and(|key| self.pins.saved.contains(key)),
-                                title: title.into(),
-                                modified: c.modified,
-                            }))
-                        }
-                    }
-                    for item in self.saved.get(root).into_iter().flatten() {
-                        if !live_ids.contains(item.id.as_str())
-                            && !self.navigation.removed.contains(&item.id)
-                            && (folder_match || item.title.to_lowercase().contains(&query))
-                        {
-                            chats.push(std::rc::Rc::new(Item {
-                                target: Target::Saved(root.clone(), item.id.clone()),
-                                pinned: self.pins.saved.contains(&item.id),
-                                title: item.title.clone().into(),
-                                modified: Some(item.modified),
-                            }))
-                        }
-                    }
-                }
-                sort_chats(&mut chats, |id| {
-                    self.chats[&id].frame.levels.session.id.as_deref()
-                });
-                if !folder_match && chats.is_empty() {
-                    return None;
-                }
-                Some(Group {
-                    root: root.clone(),
-                    name: label.into(),
-                    expanded,
-                    chats,
-                })
-            })
-            .collect()
+        self.sidebar.groups(&self.chats, self.lang, cx)
     }
 
     pub(super) fn select_session(&mut self, target: Target, cx: &mut Context<Self>) {

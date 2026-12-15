@@ -1,3 +1,4 @@
+use super::panels::{Panel, PanelNavigation};
 use super::provider::ProviderForm;
 use super::{Activity, Field, FileList, Reading};
 use crate::{
@@ -8,18 +9,6 @@ use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Input, UserResponse};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Panel {
-    Chat,
-    Providers,
-    Setup,
-    Models,
-    Files,
-    Patch,
-    Trace,
-    Memory,
-}
 
 #[derive(Default)]
 struct Feedback {
@@ -64,7 +53,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Chat {
-    pub(super) notes: super::view::memory::Notes,
+    pub(super) notes: super::memory::Notes,
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
     pub(super) composer: Composer,
@@ -79,14 +68,12 @@ pub(super) struct Chat {
     commands_sent: u64,
     pub(super) list: ListState,
     pub(super) activity: Activity,
-    pub(super) patch: super::view::patch::Patch,
+    pub(super) patch: super::patch::Patch,
     pub(super) files: FileList,
-    pub(super) trace: super::view::trace::TracePanel,
+    pub(super) trace: super::trace::TracePanel,
     pub(super) reading: Reading,
     pub(super) changes: Reading,
-    pub(super) panel: Panel,
-    // First entry is the panel beneath settings. Later entries are nested pages.
-    settings_path: Vec<Panel>,
+    panels: PanelNavigation,
     pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
 }
@@ -125,8 +112,7 @@ impl Chat {
             frame,
             list,
             activity,
-            panel,
-            settings_path: Vec::new(),
+            panels: PanelNavigation::new(panel),
             model,
             expanded_provider: None,
             todos_open: false,
@@ -135,7 +121,7 @@ impl Chat {
             commands_sent: 0,
             reading: Reading::default(),
             changes: Reading::default(),
-            notes: super::view::memory::Notes::new(memory, cx),
+            notes: super::memory::Notes::new(memory, cx),
             setup: ProviderForm::new(cx),
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
@@ -266,7 +252,7 @@ impl Chat {
         {
             self.setup.configuring = false;
             if frame.error.is_none() && !frame.levels.provider.needs_setup() {
-                if self.panel == Panel::Setup {
+                if self.panel() == Panel::Setup {
                     self.switch_panel(Panel::Chat);
                 }
                 self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
@@ -351,73 +337,59 @@ impl Chat {
             self.command(Command::SetMode { mode });
         }
     }
+    pub(super) fn panel(&self) -> Panel {
+        self.panels.current()
+    }
+
+    fn clear_setup(&mut self, cx: &mut App) {
+        self.setup
+            .key
+            .update(cx, |field, cx| field.set(String::new(), cx));
+        self.feedback.local = None;
+    }
+
     pub(super) fn back(&mut self, cx: &mut App) -> bool {
-        if self.panel == Panel::Memory && self.notes.back(cx) {
+        if self.panel() == Panel::Memory && self.notes.back(cx) {
             return false;
         }
-        if self.panel == Panel::Setup {
-            self.setup
-                .key
-                .update(cx, |field, cx| field.set(String::new(), cx));
-            self.feedback.local = None;
-            if !self.in_settings() {
-                self.switch_panel(Panel::Providers);
-                return false;
-            }
+        if self.panel() == Panel::Setup {
+            self.clear_setup(cx);
         }
-        if let Some(previous) = self.settings_path.pop() {
-            self.panel = previous;
-            return self.settings_path.is_empty();
+        if self.in_settings() {
+            return self.panels.back_in_settings();
+        }
+        self.switch_panel(if self.panel() == Panel::Setup {
+            Panel::Providers
         } else {
-            self.switch_panel(Panel::Chat);
-        }
+            Panel::Chat
+        });
         false
     }
-
     pub(super) fn in_settings(&self) -> bool {
-        !self.settings_path.is_empty()
+        self.panels.in_settings()
     }
-
     pub(super) fn background_panel(&self) -> Panel {
-        match self.settings_path.first() {
-            // A form's input entities can only be mounted in one place.
-            Some(Panel::Models | Panel::Providers | Panel::Setup | Panel::Memory) => Panel::Chat,
-            Some(origin) => *origin,
-            None => self.panel,
-        }
+        self.panels.background()
     }
-
     pub(super) fn open_panel(&mut self, panel: Panel, from_settings: bool) {
         if from_settings || self.in_settings() {
-            self.settings_path.push(self.panel);
-            self.panel = panel;
+            self.panels.push_settings(panel);
         } else {
             self.switch_panel(panel);
         }
     }
-
     pub(super) fn leave_settings(&mut self, cx: &mut App) {
-        if let Some(&origin) = self.settings_path.first() {
-            if self.panel == Panel::Setup {
-                self.back(cx);
-            }
-            self.panel = origin;
-            self.settings_path.clear();
+        if self.in_settings() && self.panel() == Panel::Setup {
+            self.clear_setup(cx);
         }
+        self.panels.leave_settings();
     }
-
     pub(super) fn switch_panel(&mut self, panel: Panel) {
-        if !matches!(panel, Panel::Providers | Panel::Models | Panel::Setup)
-            && let Some(&origin) = self.settings_path.first()
-        {
-            self.panel = origin;
-            self.settings_path.clear();
-        }
         self.mode_cursor = None;
-        if self.panel == Panel::Patch && panel != Panel::Patch {
+        let previous = self.panels.switch(panel);
+        if previous == Panel::Patch && panel != Panel::Patch {
             self.patch = Default::default();
         }
-        self.panel = panel;
     }
 
     pub(super) fn select_model(&mut self, model: String) {
@@ -426,8 +398,13 @@ impl Chat {
         }
     }
 
+    // Before history catches up, the submitted draft supplies the sidebar title.
+    pub(super) fn submission(&self) -> Option<u64> {
+        self.composer.submission
+    }
+
     pub(super) fn send(&mut self, cx: &mut App) {
-        match self.panel {
+        match self.panel() {
             Panel::Setup => self.submit_setup(cx),
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
             Panel::Chat if self.feedback.replying.is_some() => {}
@@ -500,7 +477,7 @@ impl Chat {
             return;
         }
         self.mode_cursor = None;
-        self.composer.last = text.clone();
+        let last = text.clone();
         let input = if self.composer.images.is_empty() {
             Input::Chat(text)
         } else {
@@ -512,6 +489,7 @@ impl Chat {
         if !self.command(Command::Submit { input }) {
             return;
         }
+        self.composer.last = last;
         self.composer.submission = Some(self.commands_sent);
         self.composer.sent_images = std::mem::take(&mut self.composer.images);
         self.composer

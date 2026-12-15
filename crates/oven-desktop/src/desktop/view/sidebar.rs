@@ -98,7 +98,7 @@ impl Desktop {
                                 .child(Icon::Sidebar.draw(17.))
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.clear_search(cx);
-                                    s.sidebar_open = false;
+                                    s.sidebar.open = false;
                                     s.refocus = true;
                                     cx.notify()
                                 })),
@@ -106,7 +106,7 @@ impl Desktop {
                     }),
             );
         side = side
-            .when(!self.filtering, |side| {
+            .when(!self.sidebar.filtering, |side| {
                 side.child(
                     t.nav("filter-projects", Icon::Search, self.t(Key::Search))
                         .bg(rgb(t.page))
@@ -121,7 +121,7 @@ impl Desktop {
                         .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
                 )
             })
-            .when(self.filtering, |b| {
+            .when(self.sidebar.filtering, |b| {
                 b.child(
                     bar()
                         .h(px(34.))
@@ -129,13 +129,13 @@ impl Desktop {
                         .rounded_lg()
                         .bg(rgb(t.page))
                         .border_1()
-                        .border_color(rgb(if self.search.read(cx).focus.is_focused(w) {
+                        .border_color(rgb(if self.sidebar.search.read(cx).focus.is_focused(w) {
                             t.accent
                         } else {
                             t.line
                         }))
                         .child(Icon::Search.draw(15.))
-                        .child(div().flex_1().min_w_0().child(self.search.clone()))
+                        .child(div().flex_1().min_w_0().child(self.sidebar.search.clone()))
                         .child(
                             t.control("close-filter")
                                 .aria_label(self.t(Key::Dismiss))
@@ -194,15 +194,15 @@ impl Desktop {
         let t = self.theme;
         let mut tree = column()
             .id("project-tree")
-            .track_scroll(&self.tree_scroll)
+            .track_scroll(&self.sidebar.tree_scroll)
             .flex_1()
             .overflow_y_scroll()
             .gap(px(2.));
         let groups = self.groups(cx);
-        if groups.is_empty() && self.filtering {
+        if groups.is_empty() && self.sidebar.filtering {
             tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
         }
-        let searching = !self.search.read(cx).text.trim().is_empty();
+        let searching = !self.sidebar.search.read(cx).text.trim().is_empty();
         let mut result = 0;
         for (i, group) in groups.iter().enumerate() {
             let path = group.root.clone();
@@ -242,14 +242,10 @@ impl Desktop {
                             })))
                             .child(div().flex_1().truncate().child(group.name.clone()))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                let searching = !s.search.read(cx).text.trim().is_empty();
-                                s.groups.take();
+                                let searching = !s.sidebar.search.read(cx).text.trim().is_empty();
                                 s.clear_search(cx);
-                                if searching || !s.expanded.remove(&toggle) {
-                                    s.expanded.insert(toggle.clone());
+                                if s.sidebar.toggle_folder(&toggle, searching) {
                                     s.load_history(vec![toggle.clone()], cx);
-                                } else {
-                                    s.session_limits.remove(&toggle);
                                 }
                                 s.refocus = true;
                                 cx.notify()
@@ -306,6 +302,7 @@ impl Desktop {
                     continue;
                 }
                 let limit = self
+                    .sidebar
                     .session_limits
                     .get(&group.root)
                     .copied()
@@ -330,7 +327,9 @@ impl Desktop {
                             .child(Icon::Down.draw(17.))
                             .child(self.t(Key::More))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                s.session_limits.insert(root.clone(), shown + SESSION_PAGE);
+                                s.sidebar
+                                    .session_limits
+                                    .insert(root.clone(), shown + SESSION_PAGE);
                                 cx.notify();
                             })),
                     );
@@ -374,7 +373,7 @@ impl Desktop {
         } else {
             t.muted
         };
-        let highlighted = self.search_target.as_ref() == Some(&item.target);
+        let highlighted = self.sidebar.search_target.as_ref() == Some(&item.target);
         let right = item.clone();
         let more = item.clone();
         t.control(("session", index))

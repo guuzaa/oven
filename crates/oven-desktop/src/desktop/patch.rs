@@ -1,0 +1,56 @@
+use super::*;
+
+pub(super) struct Patch {
+    pub list: ListState,
+    pub reading: Reading,
+    request: std::rc::Rc<()>,
+    pub result: Option<anyhow::Result<Vec<String>>>,
+}
+impl Default for Patch {
+    fn default() -> Self {
+        Self {
+            list: ListState::new(0, ListAlignment::Top, px(200.)),
+            reading: Default::default(),
+            request: Default::default(),
+            result: None,
+        }
+    }
+}
+
+impl Patch {
+    pub(super) fn loaded(&mut self, result: anyhow::Result<Vec<String>>) {
+        if let Ok(chunks) = &result {
+            self.list.reset(chunks.len());
+        }
+        self.result = Some(result);
+    }
+}
+
+impl Desktop {
+    pub(super) fn load_patch(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        if self.active != Some(id) {
+            return;
+        }
+        let c = self.chats.get_mut(&id).unwrap();
+        c.switch_panel(Panel::Patch);
+        c.patch = Patch::default();
+        let request = c.patch.request.clone();
+        let root = c.root.clone();
+        self.refocus = true;
+        cx.notify();
+        let job = self
+            .workers
+            .rt
+            .spawn(async move { runtime::patch::load(&root).await });
+        Self::on_result(job, cx, move |s, result, _| {
+            let Some(c) = s
+                .chats
+                .get_mut(&id)
+                .filter(|c| std::rc::Rc::ptr_eq(&c.patch.request, &request))
+            else {
+                return;
+            };
+            c.patch.loaded(result);
+        });
+    }
+}

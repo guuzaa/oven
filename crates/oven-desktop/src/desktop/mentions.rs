@@ -178,7 +178,7 @@ impl Desktop {
         let k = &e.keystroke;
         if self.preferences.open
             || self.menu.is_some()
-            || c.panel != Panel::Chat
+            || c.panel() != Panel::Chat
             || c.pending().is_some()
             || c.mode_cursor.is_some()
             || !field.focus.is_focused(w)

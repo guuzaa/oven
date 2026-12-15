@@ -1,0 +1,94 @@
+use super::*;
+impl WindowCheck {
+    pub(super) fn memory(
+        &mut self,
+        desktop: &mut Desktop,
+        w: &mut Window,
+        cx: &mut Context<Desktop>,
+    ) -> Option<bool> {
+        let active = desktop.active?;
+        let chat = desktop.chats.get_mut(&active)?;
+        *self = match *self {
+            Self::Restored => {
+                let rows = &chat.frame.history.rows;
+                if !(chat.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
+                    && rows.len() == 2
+                    && rows[0].kind == RowKind::User
+                    && rows[0].body == "升级前的问题"
+                    && rows[1].kind == RowKind::Assistant
+                    && rows[1].body == "保留的回答")
+                {
+                    return Some(false);
+                }
+                desktop.show_settings(cx);
+                desktop.show_section(Section::Memory, cx);
+                Self::Notes
+            }
+            Self::Notes => {
+                if chat.notes.busy {
+                    return None;
+                }
+                if desktop.preferences.open
+                    || chat.panel() != Panel::Memory
+                    || chat.notes.rows.len() != 1
+                    || chat.notes.rows[0].source.as_deref() != Some("fixture")
+                {
+                    return Some(false);
+                }
+                chat.notes.select(Some(0), cx);
+                desktop.refocus = true;
+                Self::NotePreview
+            }
+            Self::NotePreview => {
+                if chat.notes.editing || chat.notes.focus().is_some() {
+                    return Some(false);
+                }
+                desktop.key(&key("enter"), w, cx);
+                Self::NoteEditor
+            }
+            Self::NoteEditor => {
+                let body = chat.notes.body.read(cx);
+                if chat.panel() != Panel::Memory
+                    || !body.focus.is_focused(w)
+                    || body.text.trim() != "保留项目知识"
+                {
+                    return Some(false);
+                }
+                desktop.navigate_back(cx);
+                let notes = &desktop.chats[&active].notes;
+                if notes.editing || notes.selected != Some(0) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
+                let chat = &desktop.chats[&active];
+                if chat.notes.selected.is_some()
+                    || chat.panel() != Panel::Memory
+                    || !chat.in_settings()
+                {
+                    return Some(false);
+                }
+                desktop.navigate_back(cx);
+                if !desktop.preferences.open || desktop.preferences.section.is_some() {
+                    return Some(false);
+                }
+                desktop.close_settings(cx);
+                desktop.handoff(active, cx);
+                Self::Handoff
+            }
+            Self::Handoff => {
+                let draft = &chat.composer.draft.read(cx).text;
+                return Some(
+                    chat.frame.levels.session.id.is_none()
+                        && draft.contains("升级前的问题")
+                        && draft.contains("保留的回答")
+                        && draft.contains("upgrade-fixture")
+                        && chat.frame.history.rows.is_empty()
+                        && chat.frame.levels.phase.is_idle(),
+                );
+            }
+            _ => unreachable!("unexpected window check step {self:?}"),
+        };
+        cx.notify();
+        None
+    }
+}

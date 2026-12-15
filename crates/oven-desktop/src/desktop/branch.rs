@@ -154,7 +154,7 @@ impl Desktop {
         cx.notify();
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];
-        if c.panel != Panel::Chat {
+        if c.panel() != Panel::Chat {
             return;
         }
         if action == Key::Copy {
@@ -206,23 +206,18 @@ impl Desktop {
             let key = session.branch(&path, branch.index, branch.answer).await?;
             Ok::<_, anyhow::Error>((key, branch.draft))
         });
-        cx.spawn(async move |view, cx| {
-            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = view.update(cx, |s, cx| {
-                s.branching = false;
-                match result {
-                    Ok((key, draft)) => {
-                        s.load_history(vec![root.clone()], cx);
-                        if s.active == Some(id) && !s.navigation.loading() {
-                            s.open_with_draft(root, key, draft, cx);
-                        }
+        Self::on_result(task, cx, move |s, result, cx| {
+            s.branching = false;
+            match result {
+                Ok((key, draft)) => {
+                    s.load_history(vec![root.clone()], cx);
+                    if s.active == Some(id) && !s.navigation.loading() {
+                        s.open_with_draft(root, key, draft, cx);
                     }
-                    Err(e) => s.error = Some(e.to_string().into()),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(e) => s.error = Some(e.to_string().into()),
+            }
+        });
     }
 }
 

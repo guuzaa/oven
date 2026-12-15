@@ -14,7 +14,7 @@ impl Desktop {
                     .map_or(Key::Preferences, Section::title),
                 self.preferences_view(w, cx),
             ),
-            Some(c) => match c.panel {
+            Some(c) => match c.panel() {
                 Panel::Memory => (Key::Memory, self.notes_panel(w, c, cx)),
                 Panel::Providers => (Key::Providers, self.providers(c, cx)),
                 Panel::Models => (Key::Models, self.models(w, c, cx)),

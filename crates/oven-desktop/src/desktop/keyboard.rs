@@ -62,17 +62,19 @@ impl Desktop {
         } else {
             k.modifiers.control
         };
-        if self.search.read(cx).focus.is_focused(w) && self.search.read(cx).composing() {
+        if self.sidebar.search.read(cx).focus.is_focused(w)
+            && self.sidebar.search.read(cx).composing()
+        {
             return;
         }
-        if self.filtering && k.key == "escape" && !self.preferences.open {
+        if self.sidebar.filtering && k.key == "escape" && !self.preferences.open {
             self.clear_search(cx);
             self.refocus = true;
             cx.notify();
             cx.stop_propagation();
             return;
         }
-        if self.search.read(cx).focus.is_focused(w) && !cmd {
+        if self.sidebar.search.read(cx).focus.is_focused(w) && !cmd {
             if matches!(k.key.as_str(), "up" | "down" | "enter")
                 || (k.key == "f10" && k.modifiers.shift)
             {
@@ -82,27 +84,27 @@ impl Desktop {
                     .enumerate()
                     .flat_map(|(group, g)| g.chats.iter().map(move |item| (group, item)))
                     .collect::<Vec<_>>();
-                let current = results
-                    .iter()
-                    .position(|(_, item)| Some(&item.target) == self.search_target.as_ref());
+                let current = results.iter().position(|(_, item)| {
+                    Some(&item.target) == self.sidebar.search_target.as_ref()
+                });
                 if k.key == "enter" || k.key == "f10" {
                     if let Some((_, item)) = results.get(current.unwrap_or(0)) {
                         if k.key == "enter" {
                             self.select_session(item.target.clone(), cx);
-                        } else if !self.search.read(cx).text.trim().is_empty() {
+                        } else if !self.sidebar.search.read(cx).text.trim().is_empty() {
                             self.show_menu(
-                                self.search.read(cx).bounds().bottom_left(),
+                                self.sidebar.search.read(cx).bounds().bottom_left(),
                                 menu::Subject::Session((*item).clone()),
                             );
                             cx.notify();
                         }
                     }
-                } else if !self.search.read(cx).text.trim().is_empty()
+                } else if !self.sidebar.search.read(cx).text.trim().is_empty()
                     && let Some(i) = next_index(results.len(), current, k.key == "up")
                 {
                     let (group, item) = results[i];
-                    self.tree_scroll.scroll_to_item(group + 1 + i);
-                    self.search_target = Some(item.target.clone());
+                    self.sidebar.tree_scroll.scroll_to_item(group + 1 + i);
+                    self.sidebar.search_target = Some(item.target.clone());
                     cx.notify();
                 }
                 cx.stop_propagation();
@@ -185,7 +187,7 @@ impl Desktop {
         }
         if let Some(id) = self.active
             && let Some(chat) = self.chats.get_mut(&id)
-            && chat.panel == Panel::Memory
+            && chat.panel() == Panel::Memory
         {
             let notes = &mut chat.notes;
             match k.key.as_str() {
@@ -231,8 +233,9 @@ impl Desktop {
                     self.open(root, None, cx)
                 }
                 "b" => {
-                    self.sidebar_open = !self.sidebar_open;
-                    self.refocus = !self.sidebar_open && self.search.read(cx).focus.is_focused(w);
+                    self.sidebar.open = !self.sidebar.open;
+                    self.refocus =
+                        !self.sidebar.open && self.sidebar.search.read(cx).focus.is_focused(w);
                 }
                 "c" => self.reading_mut().copy(cx),
                 _ => return,
@@ -257,26 +260,24 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
-            "escape" if c.panel != Panel::Chat => {
+            "escape" if c.panel() != Panel::Chat => {
                 self.navigate_back(cx);
             }
             "escape" if c.todos_open => c.todos_open = false,
             "escape" => c.cancel(),
-            "tab" if c.panel == Panel::Setup => {
+            "tab" if c.panel() == Panel::Setup => {
                 let fields = c.setup.fields();
                 let next = cycle_focus(&fields, k.modifiers.shift, w, cx);
                 c.setup.reveal(fields[next], w);
             }
             "enter" if !k.modifiers.shift => {
-                c.send(cx);
-                self.groups.take();
-                self.refocus = true
+                self.chat_action(i, cx, Chat::send);
             }
             "pageup" | "pagedown"
-                if matches!(c.panel, Panel::Chat | Panel::Files | Panel::Patch) =>
+                if matches!(c.panel(), Panel::Chat | Panel::Files | Panel::Patch) =>
             {
                 let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
-                if c.panel == Panel::Chat && c.pending().is_some() {
+                if c.panel() == Panel::Chat && c.pending().is_some() {
                     let handle = if k.modifiers.shift {
                         &c.prompt.options
                     } else {
@@ -287,9 +288,9 @@ impl Desktop {
                         .clamp(-handle.max_offset().y, px(0.));
                     handle.set_offset(offset);
                 } else {
-                    let list = if c.panel == Panel::Patch {
+                    let list = if c.panel() == Panel::Patch {
                         &c.patch.list
-                    } else if c.panel == Panel::Files {
+                    } else if c.panel() == Panel::Files {
                         &c.files.state
                     } else {
                         &c.list
@@ -297,7 +298,7 @@ impl Desktop {
                     list.scroll_by(w.viewport_size().height * 0.55 * direction)
                 }
             }
-            "up" | "down" if c.panel == Panel::Chat && c.pending().is_some() => {
+            "up" | "down" if c.panel() == Panel::Chat && c.pending().is_some() => {
                 let n = c.pending().unwrap().options.len();
                 c.prompt.selected = Some(match (k.key.as_str(), c.prompt.selected) {
                     ("up", Some(j)) => (j + n - 1) % n,
