@@ -154,7 +154,15 @@ impl Ui {
                     KeyResult::Action(Action::Quit)
                 }
                 _ if is_mode_toggle(key) => {
-                    self.state.mode = self.state.mode.toggle();
+                    let state = self.state_rx.borrow();
+                    let modes = &state.modes;
+                    self.state.mode = modes
+                        .iter()
+                        .position(|m| *m == self.state.mode)
+                        .map_or_else(
+                            || self.state.mode.toggle(),
+                            |i| modes[(i + 1) % modes.len()],
+                        );
                     self.outbox.push(Outbox::Command(Command::SetMode {
                         mode: self.state.mode,
                     }));

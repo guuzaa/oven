@@ -23,6 +23,7 @@ pub enum Request {
     Emit(String, Value),
     Status(Option<String>),
     Tool(String, Value),
+    Read(String, Value),
 }
 
 /// Only valid during the invocation. Dropping the invocation cancels outstanding work.
@@ -55,3 +56,4 @@ pub trait Runtime: Send + Sync {
         notify: Box<dyn Fn(String) + Send>,
     ) -> Result<Arc<dyn Instance>>;
 }
+pub mod checklist;

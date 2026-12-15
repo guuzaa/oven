@@ -4450,6 +4450,8 @@ dependencies = [
  "mockall",
  "oven-host",
  "oven-llm",
+ "oven-lua",
+ "oven-plugin",
  "oven-proto",
  "serde",
  "serde_json",
@@ -4464,12 +4466,9 @@ dependencies = [
 name = "oven-app"
 version = "0.2.0"
 dependencies = [
- "aho-corasick",
  "async-trait",
  "axum",
  "futures",
- "globset",
- "htmd",
  "http",
  "image",
  "mockall",
@@ -4482,7 +4481,6 @@ dependencies = [
  "oven-mem",
  "oven-plugin",
  "oven-proto",
- "regex",
  "reqwest 0.12.28",
  "rmcp",
  "serde",
@@ -4530,10 +4528,21 @@ dependencies = [
 name = "oven-host"
 version = "0.2.0"
 dependencies = [
+ "aho-corasick",
+ "async-trait",
+ "futures",
+ "globset",
+ "htmd",
  "ignore",
  "libc",
+ "regex",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "similar",
  "tempdir",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

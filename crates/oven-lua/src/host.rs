@@ -2,20 +2,21 @@
 use crate::worker::Bridge;
 use mlua::{Error, Lua, LuaSerdeExt, Result, Table, Value};
 use oven_plugin::{Manifest, Request};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
-pub(crate) struct HostBridge(Rc<RefCell<Option<Bridge>>>);
+pub(crate) struct HostBridge(Arc<Mutex<Option<Bridge>>>);
 
 impl HostBridge {
     pub fn bind(&self, bridge: Option<Bridge>) {
-        self.0.replace(bridge);
+        *self.0.lock().unwrap() = bridge;
     }
 
     async fn send(&self, request: Request) -> Result<serde_json::Value> {
         let bridge = self
             .0
-            .borrow()
+            .lock()
+            .unwrap()
             .clone()
             .ok_or_else(|| Error::runtime("host API requires a callback"))?;
         let (reply, result) = tokio::sync::oneshot::channel();
@@ -101,6 +102,55 @@ impl HostBridge {
                     }
                 })?,
             )?;
+        }
+        for (namespace, operations) in [
+            ("fs", &["read", "stat", "list"][..]),
+            ("search", &["glob", "grep"][..]),
+        ] {
+            if !caps.contains(namespace) {
+                continue;
+            }
+            let api = lua.create_table()?;
+            for &op in operations {
+                let host = bridge.clone();
+                api.set(
+                    op,
+                    lua.create_async_function(
+                        move |lua, (arg, options): (Value, Option<Table>)| {
+                            let host = host.clone();
+                            async move {
+                                let args = match arg {
+                                    Value::Table(t) => t,
+                                    Value::String(s) => {
+                                        let t = match options {
+                                            Some(t) => t,
+                                            None => lua.create_table()?,
+                                        };
+                                        t.set(
+                                            if namespace == "fs" { "path" } else { "pattern" },
+                                            s,
+                                        )?;
+                                        t
+                                    }
+                                    _ => {
+                                        return Err(Error::runtime(
+                                            "expected a string or options table",
+                                        ));
+                                    }
+                                };
+                                let data = host
+                                    .send(Request::Read(
+                                        op.into(),
+                                        lua.from_value(Value::Table(args))?,
+                                    ))
+                                    .await?;
+                                lua.to_value(&data)
+                            }
+                        },
+                    )?,
+                )?;
+            }
+            oven.set(namespace, api)?;
         }
         if caps.contains("call_tool") {
             let host = bridge.clone();

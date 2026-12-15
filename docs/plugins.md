@@ -2,6 +2,8 @@
 
 This guide covers the v0.3.0 development branch. The v0.2.0 release predates plugins. Lua 5.4 is embedded in the CLI and desktop executable. You can use either client without installing Lua or configuring plugins.
 
+See [runtime profiles](runtime.md) to change the built-in tools, modes, roles and prompt.
+
 ## Try a review command
 
 1. Copy [review.lua](../examples/plugins/review.lua) into `~/.oven/plugins/`. For a project, use `.oven/plugins/` at the workspace root. If Oven is running, enter `/plugins reload`.
@@ -49,6 +51,8 @@ Each declared capability enables the matching API. Register callbacks at load ti
 | `prompt` | `oven.register_prompt` takes a name and a template containing `$ARGUMENTS`. A standalone `name.md` in the plugins folder provides the same command. |
 | `tool` | `oven.register_tool` takes a name, description, object schema in `parameters` and `execute(args, ctx)`. Oven checks required keys, simple property types and `additionalProperties = false`. Check other constraints in the callback. Return text or a JSON-compatible value. |
 | `notify` | `oven.notify(text)` displays a brief notice. |
+| `fs` | `oven.fs.read`, `oven.fs.stat` and `oven.fs.list` use the mounted file reader. |
+| `search` | `oven.search.glob` and `oven.search.grep` return structured matches. |
 | `call_tool` | `oven.call_tool(name, args)` requests a mounted read tool for this step. |
 | `kv` | `oven.kv.get(key)`, `oven.kv.set(key, value)` and `oven.kv.delete(key)` store JSON values across sessions. |
 | `emit` | `oven.emit(name, data)` sends structured JSON to app event subscribers. |
@@ -59,7 +63,9 @@ Lua strings, numbers and booleans map to their JSON equivalents. Use string keys
 
 ### Host services
 
-These four APIs are available inside registered callbacks. They share a budget of 32 host requests per callback and the callback's two-second deadline. The app verifies each requested capability. Add capabilities to the header and approve the changed source before using them.
+The [find_context example](../examples/plugins/find-context.lua) implements an entire read tool in Lua. Its callback checks the file, searches for the first match, computes a window and reads just those lines. It uses the `fs` and `search` capabilities and works even with `runtime.defaults = false`.
+
+These APIs are available inside registered callbacks. They share a budget of 32 host requests per callback and the callback's two-second deadline. The app verifies each requested capability. Add capabilities to the header and approve the changed source before using them.
 
 This example registers a tool that checks for a README. The count survives restarts. Save it as `readme-check.lua`, inspect and enable it, then ask the agent to use `readme_check`.
 
@@ -85,6 +91,7 @@ oven.register_tool({
 ```
 
 - **Reads** are available in tool execution, `after_tool_call`, `after_step` and `before_finish`. The host allows `file_read`, `glob` and `grep` when mounted and allowed by this step, the mode and tool gates. A successful call returns `{ok=true, output=...}`. A refused or failed read returns `{ok=false, error=...}`. Output uses the normal 64 KiB limit. Reads run inside the callback and do not add model tool messages to history. Put a `before_tool_call` gate in a separate plugin from the caller to avoid a plugin waiting on itself. Calling from an unsupported context raises a callback error.
+- **Structured reads** call the workspace host directly. They use the same callback scope and respect mode and step filters, disabled tools and `before_tool_call` gates under the corresponding read tool name. Only `oven.call_tool` requires the model tool to be mounted. `oven.fs.read(path, {offset=1, limit=20})` returns `{path, offset, lines}` with line endings preserved. `oven.fs.stat(path)` returns `{is_file, is_dir, bytes}`. `oven.fs.list(path, {limit=100})` returns entry names. `oven.search.glob(pattern, options)` and `oven.search.grep(pattern, options)` accept the corresponding tool options and return `{matches, limit}`. Glob matches are paths. Grep matches have `path`, `line` and `text`. A refused or failed read raises a Lua error, as does a result over 64 KiB of JSON. Reduce the range or limit. Plugin callbacks have no direct write or process API. [User profile executors](runtime.md#write-a-tool-in-lua) support these operations with explicit declarations.
 - **Storage** lives under `~/.oven/plugin-data/`, scoped by runtime, canonical workspace, source path and plugin ID. Values survive clear, disable, reapproval and restart. Each namespace holds up to 64 KiB of JSON. Missing keys return `nil`, stored JSON null returns `oven.null`. Keys and event names use 1–64 ASCII letters, digits, underscores or hyphens. Updates replace the file atomically. Concurrent access can report a busy error. A sequence of get and set calls is not a transaction. Writes already started may finish after cancellation. Keep secrets out of these plaintext files.
 - **Events** carry up to 4 KiB of JSON. `App::subscribe()` delivers `AppEventKind::Plugin` with the host-assigned plugin ID, optional turn ID, event name and payload. Events are transient and stay out of the model input, headless answer and session history.
 - **Status** accepts a single line up to 160 UTF-8 bytes during turn hooks and tool execution. The terminal and desktop show each active plugin's label in plugin ID order. The host clears labels on turn completion, failure, cancellation or disable.

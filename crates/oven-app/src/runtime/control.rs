@@ -132,7 +132,7 @@ impl Control {
             Command::Rewind => {
                 self.dispatch(QueuedInput::new(Input::Rewind), Delivery::NextTurn, false)?
             }
-            Command::SetMode { mode } => self.set_mode(mode),
+            Command::SetMode { mode } => self.set_mode(mode)?,
             Command::Cancel { turn_id } => self.cancel(turn_id),
             Command::StopSubagent { id } => self.stop_subagent(id),
             Command::StopSubagents => self.stop_subagents(),
@@ -243,10 +243,17 @@ impl Control {
         });
     }
 
-    pub(super) fn set_mode(&self, mode: AgentMode) {
+    pub(super) fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
+        if !self.shared.state.borrow().modes.contains(&mode) {
+            return Err(AppError::Runtime(format!(
+                "unavailable mode {}",
+                mode.label()
+            )));
+        }
         let mut next = self.selection();
         next.set_mode(mode);
         self.update_selection(next, |_| false);
+        Ok(())
     }
 }
 

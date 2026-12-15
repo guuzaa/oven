@@ -17,6 +17,7 @@ use crate::runtime::scheduler::Scheduler;
 
 /// Published snapshots and the services shared with frontend handles.
 pub(crate) struct Shared {
+    pub(super) disabled: Vec<String>,
     pub(crate) plugins_ready: tokio::sync::watch::Receiver<bool>,
     pub(super) plugin_switches: std::sync::Mutex<Vec<std::sync::Weak<super::plugins::Active>>>,
     pub(crate) state: Publisher,
@@ -52,6 +53,7 @@ impl Shared {
         plugins_ready: tokio::sync::watch::Receiver<bool>,
     ) -> Self {
         Self {
+            disabled: vec![],
             plugins_ready,
             plugin_switches: Default::default(),
             state,

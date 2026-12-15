@@ -37,7 +37,7 @@ terminal and desktop app. Oven embeds Lua 5.4. No extra runtime is required.
 3. Try `/review focus on error handling`. Run `/plugins disable review` to turn it off.
 
 The v0.2.0 downloads predate plugins. [Build from source](#build-from-source)
-to try the [plugin guide](docs/plugins.md), [example package](examples/plugins/review/)
+to try [runtime profiles](docs/runtime.md), the [plugin guide](docs/plugins.md), [example package](examples/plugins/review/)
 [two-stage workflow](examples/plugins/plan-execute.lua) and
 [/loop change review](docs/plugins.md#loop-over-a-change-goal). See the
 [plugin work report](docs/plugin-work-report.md) for implementation and test results.

@@ -13,6 +13,12 @@ struct ExtensionTool {
     schema: Arc<Value>,
 }
 
+fn wants_reads(h: &Active) -> bool {
+    ["call_tool", "fs", "search"]
+        .iter()
+        .any(|cap| h.manifest().capabilities.contains(*cap))
+}
+
 fn snapshot(ctx: &TurnContext) -> Value {
     json!({"turn":{"id":ctx.turn_id.0},"mode":ctx.mode().label()})
 }
@@ -115,7 +121,7 @@ impl Plugins {
             .values()
             .filter_map(|p| p.handle.as_ref())
             .filter(|p| {
-                p.manifest().capabilities.contains("call_tool")
+                wants_reads(p)
                     || p.registrations()
                         .iter()
                         .any(|r| r.kind == "hook" && r.name != "session_start")
@@ -211,9 +217,7 @@ fn instructions(results: &[(&str, Value)]) -> String {
 #[async_trait]
 impl TurnHooks for Hooks {
     fn needs_read_tools(&self) -> bool {
-        self.active
-            .iter()
-            .any(|h| h.active() && h.manifest().capabilities.contains("call_tool"))
+        self.active.iter().any(|h| h.active() && wants_reads(h))
     }
     async fn before_turn(&self, ctx: &TurnContext) -> String {
         instructions(

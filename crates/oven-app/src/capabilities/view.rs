@@ -4,35 +4,13 @@
 use oven_proto::ToolView;
 use serde_json::Value;
 
-use super::memory::present_memory_tool;
-use super::tools::{
-    AnswerTool, BashTool, FileEditTool, FileReadTool, FileWriteTool, GlobTool, GrepTool,
-    TaskOutputTool, TaskTool, TodoWriteTool, WebFetchTool,
-};
-
 pub fn present_tool(name: &str, input: &Value) -> ToolView {
-    present_memory_tool(name, input).unwrap_or_else(|| present_builtin_tool(name, input))
-}
-
-fn present_builtin_tool(name: &str, input: &Value) -> ToolView {
-    match name {
-        BashTool::NAME => BashTool::view_input(input),
-        FileReadTool::NAME => FileReadTool::view_input(input),
-        FileEditTool::NAME => FileEditTool::view_input(input),
-        FileWriteTool::NAME => FileWriteTool::view_input(input),
-        GlobTool::NAME => GlobTool::view_input(input),
-        GrepTool::NAME => GrepTool::view_input(input),
-        WebFetchTool::NAME => WebFetchTool::view_input(input),
-        TodoWriteTool::NAME => TodoWriteTool::view_input(input),
-        TaskTool::NAME => TaskTool::view_input(input),
-        TaskOutputTool::NAME => TaskOutputTool::view_input(input),
-        AnswerTool::NAME => AnswerTool::view_input(input),
-        _ => ToolView::named(name),
-    }
+    super::lua::present(name, input, false)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::compat::*;
     use super::*;
     use serde_json::json;
 

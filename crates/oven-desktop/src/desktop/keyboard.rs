@@ -244,9 +244,11 @@ impl Desktop {
         if let Some(index) = c.mode_cursor {
             match k.key.as_str() {
                 "escape" => c.mode_cursor = None,
-                "up" => c.mode_cursor = Some((index + MODES.len() - 1) % MODES.len()),
-                "down" => c.mode_cursor = Some((index + 1) % MODES.len()),
-                "enter" => c.select_mode(MODES[index]),
+                "up" => {
+                    c.mode_cursor = Some((index + c.frame.modes.len() - 1) % c.frame.modes.len())
+                }
+                "down" => c.mode_cursor = Some((index + 1) % c.frame.modes.len()),
+                "enter" => c.select_mode(c.frame.modes[index]),
                 _ => return,
             }
             self.refocus = true;

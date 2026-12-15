@@ -26,13 +26,14 @@ mod runtime;
 mod test_support;
 
 pub use api::{App, AppBuilder};
-pub use capabilities::mcp;
-pub use capabilities::skills::{SKILL_FILE, Skill, SkillRegistry};
-pub use capabilities::tools::{
+pub use capabilities::compat::{
     AnswerTool, BUILTIN_TOOLS, BashTool, BuiltinTool, FileEditTool, FileReadTool, FileWriteTool,
     GlobTool, GrepTool, ListModelsTool, SkillReadTool, TaskOutputTool, TaskTool, TodoWriteTool,
-    ToolRegistry, WebFetchTool,
+    WebFetchTool,
 };
+pub use capabilities::lua::ToolRegistry;
+pub use capabilities::mcp;
+pub use capabilities::skills::{SKILL_FILE, Skill, SkillRegistry};
 pub use capabilities::view::present_tool;
 pub use client::Headless;
 pub use core::config::McpServerConfig;

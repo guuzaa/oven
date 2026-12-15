@@ -3,8 +3,8 @@ use std::path::Path;
 
 use super::instructions::InstructionDoc;
 
-const BASE_PROMPT: &str = include_str!("system_prompt.md");
-pub const MEMORY_PROMPT: &str = include_str!("memory.md");
+const BASE_PROMPT: &str = include_str!("../../../../../runtime/prompts/system_prompt.md");
+pub const MEMORY_PROMPT: &str = include_str!("../../../../../runtime/prompts/memory.md");
 
 /// Section identifiers stay in the host. Preserve the original prompt bytes.
 pub(crate) fn append_section(out: &mut String, id: &str, body: std::fmt::Arguments<'_>) {
@@ -20,8 +20,20 @@ pub fn system_prompt(
     instructions: &[InstructionDoc],
     skills: Option<String>,
 ) -> String {
-    let mut out = String::new();
-    append_section(&mut out, "base", format_args!("{}", BASE_PROMPT.trim()));
+    compose_prompt(root, instructions, skills, BASE_PROMPT, true)
+}
+
+pub fn compose_prompt(
+    root: &Path,
+    instructions: &[InstructionDoc],
+    skills: Option<String>,
+    base: &str,
+    context: bool,
+) -> String {
+    if !context {
+        return base.trim().to_owned();
+    }
+    let mut out = base.trim().to_owned();
     append_section(&mut out, "environment", format_args!("{}", env_block(root)));
     for doc in instructions {
         let id = match doc.scope {

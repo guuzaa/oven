@@ -50,11 +50,13 @@ pending reply. The frontend receives snapshots and events.
 | `src/runtime/lifecycle.rs` | turn phases, cancellation and pending replies |
 | `src/runtime/snapshot.rs` | revisioned state publication |
 | `src/commands/mod.rs` | `SlashRegistry`, `CommandContext`, `CommandOutcome`; one module per built-in. |
-| `src/capabilities/tools/` | the built-in tools, their catalog, and the `ToolRegistry` a workspace mounts. |
+| `runtime/tools/*.lua` at the repository root | tool declarations, execution, display and output. |
+| `src/capabilities/lua.rs` | mounts a workspace selection and drives Lua tool coroutines. |
+| `src/capabilities/services.rs` | connects session services and approvals to `oven-host`. |
 | `src/capabilities/skills.rs` | skills: named guidance merged into the system prompt, and the registry that discovers them. |
 | `src/capabilities/subagent.rs` | delegated runs — the registry, the concurrency cap, one task per subagent. |
 | `src/capabilities/mcp/` | server registry plus the stdio/HTTP client that bridges remote tools. |
-| `src/capabilities/memory/` | `memory_read`, `memory_write`, `memory_forget` as agent tools. |
+| `src/capabilities/notes.rs` | connects durable memory to the host. |
 | `src/capabilities/view.rs` | how a tool call renders when only its name and input survive. |
 | `src/core/config.rs` | the merged `AppConfig` and its file format. |
 | `src/core/session.rs` | JSONL persistence and the recent-session index. |
@@ -462,15 +464,9 @@ subagents holding the old router finish their requests on it.
 
 ## Tools, MCP and skills
 
-`capabilities/tools/` mounts a named set of tools per workspace. The built-ins come from
-its own `BUILTIN_TOOLS` — `file_read`, `file_write`, `file_edit`, `bash`,
-`glob`, `grep`, `web_fetch`, `todo_write` and `answer` — and the builder adds
-`skill_read` on top. After `AppBuilder::load_memory` — which the CLI calls
-unless `--amnesia` is passed — the builder also mounts `memory_read`,
-`memory_write` and `memory_forget` and appends the memory catalog to the system
-prompt. When `subagents.enabled`, `task`, `task_output`
-and `list_models` join as well. An empty config list means the built-in
-defaults; unknown names are skipped silently.
+[Lua declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in `compat.rs` offer access to the same Lua tools. Application startup resolves the Lua catalog directly.
+
+The execution adapter resumes a Lua coroutine until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation in Ask mode carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
 
 `answer` is how the model asks the user something: it publishes a `Question`
 (optionally with the answers to choose from) on the turn's question channel and
@@ -561,7 +557,7 @@ blocks the UI thread. It never touches the agent.
 
 Unit tests live in-file (`core/session.rs`, `core/config.rs`,
 `core/provider.rs`, `runtime/shared.rs`, `runtime/mailbox.rs`, `commands/*`,
-`capabilities/tools/`, `capabilities/memory/*`, `platform/*`,
+`capabilities/lua.rs`, `capabilities/services.rs`, `capabilities/notes.rs`, `platform/*`,
 `capabilities/mcp/registry.rs`, `capabilities/mcp/client_test.rs`). The
 runtime's behaviour — input ordering, queued commands, mid-turn model switches,
 compaction, rewinds, session switching, approval and loop-limit handling,

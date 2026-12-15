@@ -169,6 +169,29 @@ impl Runtime {
             Input::Rewind => self.rewind().await,
             Input::Shell(command) if command.is_empty() => self.reject_empty_shell(),
             Input::Shell(command) => self.run_shell(command).await,
+            Input::Slash { name, args } if name == "mode" => {
+                let modes = self.shared.state.borrow().modes.clone();
+                if args.trim().is_empty() {
+                    self.shared.notify(format!(
+                        "Current mode: {} · {}",
+                        self.control.selection().mode().label(),
+                        modes
+                            .iter()
+                            .map(|m| m.label())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                } else if let Some(mode) = modes.iter().find(|m| m.label() == args.trim()) {
+                    match self.control.set_mode(*mode) {
+                        Ok(()) => self
+                            .shared
+                            .notify(format!("mode switched to {}", mode.label())),
+                        Err(e) => self.emit_error(e.to_string()),
+                    }
+                } else {
+                    self.emit_error(format!("unavailable mode {}", args.trim()));
+                }
+            }
             Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
             Input::Slash { name, args } if generation.is_some() => {
                 self.run_plugin_command(&name, &args, generation).await
@@ -492,7 +515,10 @@ impl Runtime {
             }
             CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
             CommandOutcome::ModeChanged { mode } => {
-                self.control.set_mode(mode);
+                if let Err(e) = self.control.set_mode(mode) {
+                    self.emit_error(e.to_string());
+                    return;
+                }
 
                 self.emit(AppEventKind::Notification {
                     text: format!("mode switched to {}", mode.label()),
@@ -764,7 +790,7 @@ pub(crate) fn spawn_runtime(
     let state_tx = snapshot::Publisher::new(state);
     agents.inbox.attach(state_tx.clone());
     let (ready, rx) = tokio::sync::watch::channel(false);
-    let shared = Arc::new(Shared::new(
+    let mut shared = Shared::new(
         state_tx,
         agents.events.clone(),
         Arc::clone(&agents.subagents),
@@ -772,7 +798,9 @@ pub(crate) fn spawn_runtime(
         user_config_path,
         Arc::clone(&agents.inbox),
         rx,
-    ));
+    );
+    shared.disabled = config.runtime.disable_tools.clone();
+    let shared = Arc::new(shared);
     let runtime = Runtime::new(
         agents,
         root.clone(),

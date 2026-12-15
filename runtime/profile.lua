@@ -1,0 +1,40 @@
+local result = { tools = {}, modes = {}, agents = {}, prompt = {}, bindings = {} }
+local function register(entries, spec)
+    for i, old in ipairs(entries) do
+        if old.name == spec.name then entries[i] = spec; return end
+    end
+    entries[#entries + 1] = spec
+end
+local renders, executors = {}, {}
+oven = {
+    set_tools = function(names) result.tools = names end,
+    register_mode = function(spec) register(result.modes, spec) end,
+    register_agent = function(spec) register(result.agents, spec) end,
+    set_prompt = function(spec) result.prompt = spec end,
+    checklist = function(spec) result.checklist = spec end,
+    fs = operations.fs,
+    search = operations.search,
+    process = operations.process,
+    register_tool = function(spec)
+        local binding = {}
+        for key, value in pairs(spec) do
+            if key ~= "render" then binding[key] = value end
+        end
+        if spec.render ~= nil then
+            assert(type(spec.render) == "function", "expected a render function")
+        end
+        local direct = aliases[spec.execute]
+        executors[spec.name] = nil
+        if direct then
+            binding.execute = direct
+        elseif type(spec.execute) == "function" then
+            assert(spec.render == nil, "a custom executor returns its own text")
+            binding.execute = "script"
+            executors[spec.name] = spec.execute
+        end
+        renders[spec.name] = spec.render
+        binding.custom_render = spec.render ~= nil
+        register(result.bindings, binding)
+    end,
+}
+return result, renders, executors

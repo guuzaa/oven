@@ -47,6 +47,10 @@ pub trait Tool: Send + Sync {
     fn allow_plugin_read(&self) -> bool {
         false
     }
+    /// A multi-operation tool requests approval for each concrete operation.
+    fn approval_at_host(&self) -> bool {
+        false
+    }
     fn caps(&self) -> ToolCaps {
         ToolCaps::default()
     }

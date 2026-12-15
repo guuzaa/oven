@@ -55,6 +55,8 @@ pub fn workflow_label(status: &std::collections::BTreeMap<String, String>) -> St
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
     #[serde(default)]
+    pub modes: Arc<Vec<AgentMode>>,
+    #[serde(default)]
     pub plugins: Arc<Vec<PluginInfo>>,
     #[serde(default)]
     pub plugin_status: Arc<std::collections::BTreeMap<String, String>>,
@@ -260,6 +262,7 @@ mod tests {
     #[test]
     fn the_state_survives_the_wire() {
         let state = AppState {
+            modes: Default::default(),
             plugins: Default::default(),
             plugin_review: None,
             plugin_notice: None,

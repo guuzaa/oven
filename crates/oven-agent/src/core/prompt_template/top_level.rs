@@ -1,4 +1,4 @@
-pub const TOP_LEVEL_PROMPT: &str = include_str!("top_level.md");
+pub const TOP_LEVEL_PROMPT: &str = include_str!("../../../../../runtime/prompts/top_level.md");
 
 #[cfg(test)]
 mod tests {

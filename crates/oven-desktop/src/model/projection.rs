@@ -21,6 +21,7 @@ impl Projection {
         let mut history = HistoryCache::default();
 
         let frame = Frame {
+            modes: initial.modes,
             plugin_status: initial.plugin_status,
             plugins: initial.plugins,
             plugin_review: initial.plugin_review,
@@ -157,6 +158,7 @@ impl Projection {
         }
         self.plugin_notice = current.plugin_notice.clone();
         frame.plugin_status = current.plugin_status.clone();
+        frame.modes = current.modes.clone();
         frame.plugins = current.plugins.clone();
         frame.plugin_review = current.plugin_review.clone();
         let queued = self

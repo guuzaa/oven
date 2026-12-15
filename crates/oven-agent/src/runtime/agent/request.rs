@@ -14,6 +14,7 @@ use oven_host::{as_ms, monotonic_ms};
 use super::Agent;
 use super::notify::{ThinkingSpan, thinking_span};
 use crate::core::prompt_template;
+use oven_plugin::checklist::Phase;
 use oven_proto::AGENT_TARGET;
 use oven_proto::AgentError;
 use oven_proto::EventSink;
@@ -30,7 +31,14 @@ impl Agent {
     fn llm_tools(&self, mode: AgentMode) -> Vec<oven_llm::Tool> {
         self.tools
             .iter()
-            .filter(|t| !t.caps().plan_only || mode == AgentMode::Plan)
+            .filter(|t| self.selection.allows(t.name()))
+            .filter(|t| {
+                !t.caps().plan_only
+                    || self
+                        .selection
+                        .mode_spec()
+                        .map_or(mode == AgentMode::Plan, |spec| spec.offer_plan_tools)
+            })
             .filter(|t| !matches!(mode.tool_access(t.caps().permission), ToolAccess::Hidden))
             .map(|t| oven_llm::Tool {
                 name: t.name().to_string(),
@@ -44,18 +52,24 @@ impl Agent {
     /// first system message in the history when there is none, with the mode
     /// overlay on top. The checklist stays off this prefix.
     fn system_prompt(&self, mode: AgentMode) -> Option<String> {
+        if let Some(spec) = self.selection.mode_spec() {
+            let mut base = self
+                .system
+                .clone()
+                .or_else(|| self.history.system_message().map(|s| s.to_string()));
+            if !spec.instructions.is_empty() {
+                prompt_template::append_section(
+                    base.get_or_insert_default(),
+                    "mode",
+                    format_args!("{}", spec.instructions),
+                );
+            }
+            return base;
+        }
         if let Some(system) = &self.system {
             return prompt_template::compose_system(Some(system), mode);
         }
         prompt_template::compose_system(self.history.system_message().as_deref(), mode)
-    }
-
-    /// Plan mode asks for a todo update after several tool rounds skipped the
-    /// checklist. The note is appended to that request only.
-    fn wants_plan_reminder(&self, mode: AgentMode) -> bool {
-        mode == AgentMode::Plan
-            && self.todo_misses >= prompt_template::PLAN_REMINDER_AFTER_MISSES
-            && !self.todos.is_empty()
     }
 
     /// The options this turn runs with: the model it goes to, the reasoning
@@ -86,13 +100,16 @@ impl Agent {
             .cloned()
             .collect();
         for tool in &self.tools {
-            if !matches!(mode.tool_access(tool.caps().permission), ToolAccess::Hidden)
+            if self.selection.allows(tool.name())
+                && !matches!(mode.tool_access(tool.caps().permission), ToolAccess::Hidden)
                 && let Some(note) = tool.request_note()
             {
                 messages.push(Arc::new(Message::user_text(note)));
             }
         }
-        let todo_notice = self.todo_notice && !self.todos.is_empty();
+        let todo_notice = self
+            .checklist_decision(Phase::Request, self.todo_notice)
+            .show;
         if todo_notice {
             messages.push(Arc::new(Message::user_text(self.todos.render_todo_block())));
             tracing::debug!(
@@ -211,9 +228,11 @@ impl Agent {
     ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
         let mut req = self.prepare_request(&options.model).await?;
         let mode = self.selection.mode();
-        if self.wants_plan_reminder(mode) {
-            req.messages
-                .push(Arc::new(Message::user_text(prompt_template::PLAN_REMINDER)));
+        if let Some(reminder) = self
+            .checklist_decision(Phase::Request, self.todo_notice)
+            .reminder
+        {
+            req.messages.push(Arc::new(Message::user_text(reminder)));
             tracing::debug!(
                 target: AGENT_TARGET,
                 mode = mode.label(),

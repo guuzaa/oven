@@ -1,0 +1,185 @@
+//! Adapt session-owned resources to the host. Only the driver owns approval
+//! channels, model routing, user questions and child lifetimes.
+use super::{
+    lua::{LuaTool, permission},
+    report::{MAX_REPORT_BYTES, clamp, one_line},
+};
+use crate::core::session::SessionStore;
+use async_trait::async_trait;
+use oven_agent::{ModelCatalog, RoleSpec, SpawnRequest, SubagentSpawner, TurnContext};
+use oven_host::{Operation, Services, Workspace};
+use oven_llm::ModelId;
+use oven_mem::MemoryStore;
+use oven_proto::{AgentMode, TodoList, ToolAccess, ToolView};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+
+#[derive(Clone)]
+pub(crate) struct Resources {
+    pub workspace: Workspace,
+    pub roles: Value,
+    pub spawner: Option<Arc<dyn SubagentSpawner>>,
+    pub catalog: Option<Arc<dyn ModelCatalog>>,
+    pub memory: Option<Arc<MemoryStore>>,
+    pub sessions: Option<SessionStore>,
+    pub skills: Option<Arc<BTreeMap<String, PathBuf>>>,
+    pub timeout: Option<Duration>,
+}
+impl Resources {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            workspace: Workspace::new(root),
+            roles: json!([]),
+            spawner: None,
+            catalog: None,
+            memory: None,
+            sessions: None,
+            skills: None,
+            timeout: None,
+        }
+    }
+    pub fn agents(spawner: Arc<dyn SubagentSpawner>, roles: Vec<RoleSpec>) -> Self {
+        let mut r = Self::new(".");
+        r.spawner = Some(spawner);
+        r.roles=Value::Array(roles.iter().map(|role|{
+            json!({"name":role.name,"description":role.description,"read_only":role.read_only})
+        }).collect());
+        r
+    }
+}
+
+pub(super) struct Invocation<'a> {
+    pub tool: &'a LuaTool,
+    pub cx: &'a TurnContext,
+}
+
+#[async_trait]
+impl Services for Invocation<'_> {
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String> {
+        if !self.tool.operations.contains(&op) {
+            return Err(format!("undeclared operation {}", op.name()));
+        }
+        let mut cx = self.cx.clone();
+        let name = &self.tool.name;
+        let permission = permission(op.access());
+        cx.check_operation(name, permission)?;
+        // Custom executors can transform arguments. Gate the actual arguments,
+        // even if the outer tool name or its arguments look benign.
+        if (self.tool.script.is_some() || self.tool.source != *name)
+            && let Some(hooks) = &cx.hooks
+        {
+            let gate = if self.tool.script.is_some() {
+                oven_lua::bundled::gate(op.name())
+            } else {
+                &self.tool.source
+            };
+            hooks.before_tool(&cx, gate, args).await?;
+        }
+        if cx.check_operation(name, permission)? == ToolAccess::RequiresApproval {
+            let command = args["command"].as_str().ok_or("missing command")?;
+            let view = ToolView::named(format!("run {command}"));
+            cx.approve_operation(name, view).await?;
+            cx.check_operation(name, permission)?;
+        }
+        Ok(())
+    }
+
+    async fn session(&self, op: Operation, args: &Value) -> Result<Value, String> {
+        use Operation::*;
+        let r = &self.tool.resources;
+        let mut cx = self.cx.clone();
+        cx.check_operation(&self.tool.name, permission(op.access()))?;
+        match op {
+            Ask => {
+                let question = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+                Ok(json!(cx.ask(question).await.map_err(|e| e.message)?))
+            }
+            Todos => Ok(json!(TodoList::parse(args)?.items)),
+            Skill => {
+                let id = args["id"].as_str().ok_or("missing skill id")?;
+                let path = r
+                    .skills
+                    .as_ref()
+                    .and_then(|s| s.get(id))
+                    .ok_or_else(|| format!("unknown skill: {id}"))?;
+                tokio::fs::read_to_string(path)
+                    .await
+                    .map(Value::String)
+                    .map_err(|e| format!("read {}: {e}", path.display()))
+            }
+            Models => {
+                let models = r.catalog.as_ref().ok_or("missing catalog")?.models();
+                Ok(Value::Array(models.iter().map(|m|{
+                    json!({"slug":m.slug(),"context":m.context_window,"output":m.max_output_tokens})
+                }).collect()))
+            }
+            Spawn => spawn(r, &cx, args).await,
+            Reports => {
+                let reports = r
+                    .spawner
+                    .as_ref()
+                    .ok_or("missing spawner")?
+                    .reports(args["name"].as_str())
+                    .map_err(|e| format!("{}: {}", self.tool.name, e.message))?;
+                Ok(Value::Array(reports.iter().map(|report|{
+                    let mut row=json!({"name":report.info.name,"progress":report.info.progress(oven_host::now_ms())});
+                    if let Some(body)=report.report.as_deref().map(str::trim).filter(|s|!s.is_empty()){
+                        row["report"]=json!(clamp(body,MAX_REPORT_BYTES));
+                    }
+                    row
+                }).collect()))
+            }
+            Browse | Recall | Put | Forget | Find => {
+                super::notes::invoke(r, &cx, op, args, &self.tool.name).await
+            }
+            _ => Err("unknown session request".into()),
+        }
+    }
+}
+
+async fn spawn(r: &Resources, cx: &TurnContext, args: &Value) -> Result<Value, String> {
+    let spawner = r.spawner.as_ref().ok_or("missing spawner")?;
+    let role = r
+        .roles
+        .as_array()
+        .and_then(|roles| roles.iter().find(|role| role["name"] == args["role"]))
+        .ok_or("unknown role")?;
+    if cx.mode() == AgentMode::Plan && role["read_only"] != true {
+        return Err("role not allowed in plan mode".into());
+    }
+    let (model, reasoning_effort) = cx.model();
+    let background = args["background"] == true;
+    let request = SpawnRequest {
+        call_id: cx.call_id,
+        session_id: cx.session_id.clone(),
+        cancellation: cx.cancellation.clone(),
+        model: args["model"].as_str().map(ModelId::from).unwrap_or(model),
+        reasoning_effort,
+        background,
+        role: args["role"].as_str().ok_or("missing role")?.into(),
+        label: args["label"].as_str().ok_or("missing label")?.into(),
+        prompt: args["prompt"].as_str().ok_or("missing prompt")?.into(),
+    };
+    let handle = spawner.spawn(request).await.map_err(|e| e.message)?;
+    let (id, name) = (handle.id, handle.name.clone());
+    if background {
+        return Ok(json!({"name":name,"background":true}));
+    }
+    let join = handle.join();
+    tokio::pin!(join);
+    let outcome = tokio::select! {
+        biased;
+        outcome=&mut join=>outcome,
+        ()=cx.user_waiting()=>{
+            if spawner.detach(id){return Ok(json!({"name":name,"background":true,"detached":true}))}
+            join.await
+        }
+    }
+    .map_err(|e| e.message)?;
+    let mut response = json!({"name":name, "progress":outcome.progress()});
+    match &outcome.status {
+        oven_proto::NodeStatus::Failed { error } => response["error"] = json!(one_line(error)),
+        _ => response["report"] = json!(clamp(outcome.report.trim(), MAX_REPORT_BYTES)),
+    }
+    Ok(response)
+}

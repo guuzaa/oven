@@ -1,0 +1,290 @@
+//! Host operations have no model schema, tool name, or prompt. Every request
+//! is authorized at the point of use, including the second half of an edit.
+use crate::{resolve_within, run_shell_command};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+    Execute,
+    External,
+}
+
+macro_rules! operations {
+    ($($id:ident: $name:literal => $access:ident),* $(,)?) => {
+        #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Deserialize)]
+        pub enum Operation { $(#[serde(rename=$name)] $id,)* }
+        impl Operation {
+            pub fn name(self)->&'static str {match self {$(Self::$id=>$name,)*}}
+            pub fn access(self)->Access {match self {$(Self::$id=>Access::$access,)*}}
+        }
+    }
+}
+operations! {
+    Read:"fs.read"=>Read, Stat:"fs.stat"=>Read, List:"fs.list"=>Read,
+    Snapshot:"fs.snapshot"=>Read, Write:"fs.write"=>Write, Batch:"text.batch"=>Read,
+    Glob:"search.glob"=>Read,Grep:"search.grep"=>Read,Run:"process.run"=>Execute,
+    Get:"http.get"=>Read, Markdown:"text.markdown"=>Read,
+    Skill:"skills.read"=>Read, Ask:"ui.ask"=>Read, Todos:"todo.replace"=>Write,
+    Spawn:"agent.spawn"=>External, Reports:"agent.reports"=>Read, Models:"models.list"=>Read,
+    Browse:"memory.list"=>Read, Recall:"memory.read"=>Read, Find:"memory.search"=>Read,
+    Put:"memory.put"=>Write, Forget:"memory.forget"=>Write,
+}
+
+/// The embedding application owns live session objects and approval channels.
+#[async_trait]
+pub trait Services: Sync {
+    async fn authorize(&self, op: Operation, args: &Value) -> Result<(), String>;
+    async fn session(&self, op: Operation, args: &Value) -> Result<Value, String>;
+}
+
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    pub(crate) root: PathBuf,
+}
+
+pub(crate) fn field<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args[key]
+        .as_str()
+        .ok_or_else(|| format!("missing '{key}' string argument"))
+}
+
+fn version(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+impl Workspace {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    // Reject dangling links and existing ancestors that lead outside the root,
+    // even when the final file does not exist yet.
+    fn checked_path(&self, rel: &str) -> Result<PathBuf, String> {
+        let path = resolve_within(&self.root, rel).map_err(|e| e.to_string())?;
+        let mut base = path.as_path();
+        while base != self.root
+            && base
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            base = base.parent().ok_or("missing parent")?;
+        }
+        let root = self.root.canonicalize().map_err(|e| e.to_string())?;
+        if !base
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .starts_with(root)
+        {
+            return Err(format!("path escapes root: {}", path.display()));
+        }
+        Ok(path)
+    }
+    pub(crate) async fn resolve(&self, rel: &str) -> Result<PathBuf, String> {
+        let workspace = self.clone();
+        let rel = rel.to_owned();
+        tokio::task::spawn_blocking(move || workspace.checked_path(&rel))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub async fn invoke(
+        &self,
+        services: &dyn Services,
+        op: Operation,
+        args: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value, String> {
+        use Operation::*;
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        services.authorize(op, args).await?;
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        match op {
+            Read | Stat | List | Snapshot | Write => {
+                let workspace = self.clone();
+                let args = args.clone();
+                let cancel = cancel.clone();
+                tokio::task::spawn_blocking(move || workspace.file(op, &args, &cancel))
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            Glob => self.glob(args, cancel).await,
+            Grep => self.grep(args, cancel).await,
+            Batch => crate::batch::batch(args),
+            Run => {
+                let timeout = args["timeout_ms"]
+                    .as_u64()
+                    .filter(|v| (1..=86_400_000).contains(v))
+                    .ok_or("invalid timeout_secs")?;
+                let result = run_shell_command(
+                    field(args, "command")?,
+                    &self.root,
+                    Duration::from_millis(timeout),
+                    Some(cancel),
+                )
+                .await
+                .map_err(|e| match e {
+                    crate::CommandError::Cancelled { .. } => "cancelled".to_string(),
+                    other => other.to_string(),
+                })?;
+                let code = result
+                    .status
+                    .filter(|s| !s.success())
+                    .map_or(0, |s| s.code().unwrap_or(-1));
+                Ok(json!({"stdout":result.stdout,"stderr":result.stderr,"code":code}))
+            }
+            Get => tokio::select! {
+                ()=cancel.cancelled()=>Err("cancelled".into()),
+                result=crate::http::get(field(args,"url")?)=>result
+            },
+            Markdown => crate::http::html_to_markdown(field(args, "text")?).map(Value::String),
+            _ => services.session(op, args).await,
+        }
+    }
+
+    fn file(
+        &self,
+        op: Operation,
+        args: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value, String> {
+        let rel = field(args, "path")?;
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        let path = self.checked_path(rel)?;
+        let limit = || args["limit"].as_u64().and_then(|n| n.try_into().ok());
+        match op {
+            Operation::Stat => {
+                let m = fs::metadata(path).map_err(|e| e.to_string())?;
+                Ok(json!({"bytes":m.len(),"is_file":m.is_file(),"is_dir":m.is_dir()}))
+            }
+            Operation::List => {
+                let mut entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+                let mut names = Vec::new();
+                while names.len() < limit().unwrap_or(100) {
+                    let Some(entry) = entries.next().transpose().map_err(|e| e.to_string())? else {
+                        break;
+                    };
+                    names.push(entry.file_name().to_string_lossy().into_owned());
+                }
+                names.sort();
+                Ok(json!(names))
+            }
+            Operation::Write => {
+                let content = field(args, "content")?;
+                let expected = args
+                    .get("expected_version")
+                    .map(|v| v.as_str().ok_or("invalid expected_version"))
+                    .transpose()?;
+                write_checked(&path, content, expected, cancel)?;
+                Ok(json!({"path":path.to_string_lossy(),"bytes":content.len()}))
+            }
+            Operation::Read | Operation::Snapshot => {
+                if !path.is_file() {
+                    return Err(format!("not a file: {}", path.display()));
+                }
+                let text = fs::read_to_string(&path)
+                    .map_err(|e| format!("read {}: {e}", path.display()))?;
+                if op == Operation::Snapshot {
+                    return Ok(
+                        json!({"path":path.to_string_lossy(),"version":version(text.as_bytes()),"content":text}),
+                    );
+                }
+                let start = args["offset"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
+                let mut lines = text.split_inclusive('\n');
+                let skipped = lines.by_ref().take(start).count();
+                let lines: Vec<_> = lines
+                    .take(limit().filter(|n| *n > 0).unwrap_or(usize::MAX))
+                    .collect();
+                Ok(json!({"path":rel,"offset":skipped+1,"lines":lines}))
+            }
+            _ => Err("invalid file operation".into()),
+        }
+    }
+}
+
+// Serialize the version check and publication across Oven sessions in this process.
+// A same-directory temporary file preserves the old contents on failed publication.
+fn write_checked(
+    path: &Path,
+    content: &str,
+    expected: Option<&str>,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let error = |e: std::io::Error| format!("write {}: {e}", path.display());
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
+    let path = if path.is_symlink() {
+        fs::canonicalize(path).map_err(error)?
+    } else {
+        path.to_owned()
+    };
+    let parent = path.parent().ok_or("missing parent")?;
+    fs::create_dir_all(parent).map_err(error)?;
+    let permissions = match fs::metadata(&path) {
+        Ok(metadata) if metadata.permissions().readonly() => {
+            return Err(format!("read-only file: {}", path.display()));
+        }
+        Ok(metadata) => Some(metadata.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(error(e)),
+    };
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    if permissions.is_none() {
+        // Let the kernel apply the process umask at creation, as fs::write does.
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut tmp = builder.tempfile_in(parent).map_err(error)?;
+    use std::io::Write;
+    tmp.write_all(content.as_bytes()).map_err(error)?;
+    if let Some(permissions) = permissions {
+        tmp.as_file().set_permissions(permissions).map_err(error)?;
+    }
+    if let Some(expected) = expected
+        && version(&fs::read(&path).map_err(error)?) != expected
+    {
+        return Err(format!("file changed since read: {}", path.display()));
+    }
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
+    tmp.persist(&path).map_err(|e| error(e.error))?;
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn atomic_write_respects_umask_and_preserves_existing_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let ordinary = dir.path().join("ordinary");
+    let target = dir.path().join("target");
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    fs::write(&ordinary, "reference").unwrap();
+    let cancel = CancellationToken::new();
+    write_checked(&target, "first", None, &cancel).unwrap();
+    assert_eq!(mode(&target), mode(&ordinary));
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o750)).unwrap();
+    write_checked(&target, "replacement", None, &cancel).unwrap();
+    assert_eq!(mode(&target), 0o750);
+}

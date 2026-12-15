@@ -270,7 +270,7 @@ fn segments_width(segments: &[Segment]) -> usize {
 
 fn mode_style(mode: AgentMode, gray: Style) -> Style {
     match mode {
-        AgentMode::Agent => gray,
+        AgentMode::Agent | AgentMode::Custom(_) => gray,
         AgentMode::Plan => theme::mode(),
         AgentMode::Ask => theme::ask_mode(),
     }

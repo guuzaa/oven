@@ -11,9 +11,9 @@ use std::sync::Arc;
 use oven_llm::{Client, Message, ModelId, ReasoningEffort, Router, RouterHandle};
 
 use crate::core::history::History;
-use crate::core::prompt_template::PLAN_REMINDER_AFTER_MISSES;
 use crate::core::selection::Selection;
 use crate::core::tool::Tool;
+use oven_plugin::checklist::{Checklist, Decision, Phase, Policy};
 use oven_proto::AgentEvent;
 use oven_proto::AgentId;
 use oven_proto::AgentMode;
@@ -47,6 +47,7 @@ pub struct Agent {
     todo_written_this_turn: bool,
     /// Plan-mode tool rounds since the last checklist write or reminder.
     todo_misses: u8,
+    checklist: Option<Arc<dyn Policy>>,
     /// The checklist changed and the next request should show it once.
     pub(crate) todo_notice: bool,
 }
@@ -71,6 +72,7 @@ impl Agent {
             todos: TodoList::default(),
             todo_written_this_turn: false,
             todo_misses: 0,
+            checklist: None,
             todo_notice: false,
         }
     }
@@ -159,6 +161,28 @@ impl Agent {
         self.selection.mode()
     }
 
+    pub fn with_checklist(mut self, policy: impl Policy + 'static) -> Self {
+        self.checklist = Some(Arc::new(policy));
+        self
+    }
+
+    fn checklist_decision(&self, phase: Phase, changed: bool) -> Decision<'_> {
+        let Some(policy) = &self.checklist else {
+            return Decision::default();
+        };
+        if self.todos.is_empty() && self.todo_misses == 0 {
+            return Decision::default();
+        }
+        policy.evaluate(Checklist {
+            phase,
+            mode: self.mode().label(),
+            misses: self.todo_misses,
+            nonempty: !self.todos.is_empty(),
+            finished: self.todos.is_finished(),
+            changed,
+        })
+    }
+
     pub fn set_todos(&mut self, todos: TodoList) {
         self.todos = todos;
         self.todo_notice = !self.todos.is_empty();
@@ -173,7 +197,7 @@ impl Agent {
     }
 
     fn dismiss_finished_todos(&mut self, sink: &mut impl EventSink) {
-        if !self.todos.is_finished() {
+        if !self.checklist_decision(Phase::Begin, false).dismiss {
             return;
         }
         self.todos = TodoList::default();
@@ -222,12 +246,7 @@ impl Agent {
 
     pub(crate) fn acknowledge_request_notes(&mut self) {
         self.todo_notice = false;
-        if self.mode() == AgentMode::Plan
-            && !self.todos.is_empty()
-            && self.todo_misses >= PLAN_REMINDER_AFTER_MISSES
-        {
-            self.todo_misses = 0;
-        }
+        self.todo_misses = self.checklist_decision(Phase::Accepted, false).misses;
     }
 
     /// Replace the entire history with records loaded from a persisted

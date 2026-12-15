@@ -100,7 +100,7 @@ impl App {
     pub fn classify(&self, text: &str) -> Input {
         if let Some(body) = text.trim_start().strip_prefix('/') {
             let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
-            if name == "plugins"
+            if matches!(name, "plugins" | "mode")
                 || self
                     .state
                     .borrow()
@@ -189,6 +189,10 @@ impl App {
 
     pub fn slash_commands(&self) -> Vec<(String, String)> {
         let mut commands = self.shared.slash.commands();
+        commands.push((
+            "mode".into(),
+            "List modes or switch with /mode <name>".into(),
+        ));
         commands.push((
             "plugins".into(),
             "List, inspect, enable or disable plugins".into(),

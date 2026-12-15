@@ -18,6 +18,7 @@ pub(crate) fn app_state(
     session: SessionState,
 ) -> AppState {
     AppState {
+        modes: Arc::new(agent.selection().modes()),
         plugins: Default::default(),
         plugin_review: None,
         plugin_notice: None,

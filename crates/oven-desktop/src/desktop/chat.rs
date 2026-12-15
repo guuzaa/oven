@@ -9,7 +9,6 @@ use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Input, UserResponse
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
 
-pub(super) const MODES: [AgentMode; 3] = [AgentMode::Agent, AgentMode::Plan, AgentMode::Ask];
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Panel {
     Chat,

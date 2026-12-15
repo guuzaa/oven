@@ -13,14 +13,45 @@ pub enum ToolAccess {
     RequiresApproval,
 }
 
+/// Inline labels keep mode snapshots Copy without interning user input forever.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModeName([u8; 32]);
+
 /// The mode the conversation driver runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(try_from = "String", into = "String")]
 pub enum AgentMode {
     #[default]
     Agent,
     Plan,
     Ask,
+    Custom(ModeName),
+}
+
+impl TryFrom<String> for AgentMode {
+    type Error = String;
+    fn try_from(label: String) -> Result<Self, String> {
+        match label.as_str() {
+            "agent" => Ok(Self::Agent),
+            "ask" => Ok(Self::Ask),
+            "plan" => Ok(Self::Plan),
+            name if (1..=32).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
+            {
+                let mut buf = [0; 32];
+                buf[..name.len()].copy_from_slice(name.as_bytes());
+                Ok(Self::Custom(ModeName(buf)))
+            }
+            _ => Err(format!("invalid mode name: {label}")),
+        }
+    }
+}
+impl From<AgentMode> for String {
+    fn from(mode: AgentMode) -> Self {
+        mode.label().to_owned()
+    }
 }
 
 impl AgentMode {
@@ -28,13 +59,13 @@ impl AgentMode {
         match self {
             Self::Agent => Self::Plan,
             Self::Plan => Self::Ask,
-            Self::Ask => Self::Agent,
+            Self::Ask | Self::Custom(_) => Self::Agent,
         }
     }
 
     pub fn tool_access(self, permission: ToolPermission) -> ToolAccess {
         match self {
-            Self::Agent | Self::Plan => ToolAccess::Allowed,
+            Self::Agent | Self::Plan | Self::Custom(_) => ToolAccess::Allowed,
             Self::Ask => match permission {
                 ToolPermission::Read => ToolAccess::Allowed,
                 ToolPermission::Execute => ToolAccess::RequiresApproval,
@@ -43,11 +74,14 @@ impl AgentMode {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &str {
         match self {
             Self::Agent => "agent",
             Self::Plan => "plan",
             Self::Ask => "ask",
+            Self::Custom(ModeName(bytes)) => std::str::from_utf8(bytes)
+                .expect("ASCII mode")
+                .trim_end_matches('\0'),
         }
     }
 }

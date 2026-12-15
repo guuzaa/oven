@@ -10,9 +10,12 @@ use mlua::{
 use oven_plugin::{HOOKS, valid_name};
 use serde_json::Value;
 use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    time::Instant,
+    cell::Cell,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -21,17 +24,47 @@ pub(crate) struct Vm {
     lua: Lua,
     functions: Table,
     states: Table,
-    notices: Rc<Cell<u8>>,
+    notices: Arc<AtomicU8>,
     stop: CancellationToken,
 }
 
-fn limit(lua: &Lua, cancel: CancellationToken) -> Result<()> {
+// The instruction hook stays installed across yields. Only charge the wall
+// clock while the profile runs, including its initial script evaluation.
+pub(crate) struct ExecutionClock {
+    started: Instant,
+    remaining: Duration,
+}
+
+impl ExecutionClock {
+    pub(crate) fn pause(lua: &Lua) {
+        if let Some(mut clock) = lua.app_data_mut::<Self>() {
+            clock.remaining = clock.remaining.saturating_sub(clock.started.elapsed());
+        }
+    }
+
+    pub(crate) fn resume(lua: &Lua) {
+        if let Some(mut clock) = lua.app_data_mut::<Self>() {
+            clock.started = Instant::now();
+        }
+    }
+}
+
+pub(crate) fn limit(lua: &Lua, cancel: CancellationToken) -> Result<()> {
     let remaining = Cell::new(1000u32);
-    let deadline = Instant::now() + TIMEOUT;
+    lua.set_app_data(ExecutionClock {
+        started: Instant::now(),
+        remaining: TIMEOUT,
+    });
     lua.set_global_hook(
         HookTriggers::new().every_nth_instruction(10000),
-        move |_, _| {
-            if cancel.is_cancelled() || Instant::now() >= deadline || remaining.get() == 0 {
+        move |lua, _| {
+            let clock = lua
+                .app_data_ref::<ExecutionClock>()
+                .expect("installed execution clock");
+            if cancel.is_cancelled()
+                || clock.started.elapsed() >= clock.remaining
+                || remaining.get() == 0
+            {
                 return Err(Error::runtime(
                     "plugin cancelled or instruction limit exceeded",
                 ));
@@ -46,7 +79,7 @@ impl Vm {
     pub fn load(
         source: String,
         manifest: Manifest,
-        notify: impl Fn(String) + 'static,
+        notify: impl Fn(String) + Send + 'static,
         stop: CancellationToken,
     ) -> Result<(Self, Vec<Registration>)> {
         let lua = Lua::new_with(
@@ -75,8 +108,8 @@ impl Vm {
         oven.set("skills", lua.create_table()?)?;
         env.set("oven", oven.clone())?;
         let functions = lua.create_table()?;
-        let items = Rc::new(RefCell::new(Some(Vec::new())));
-        let notices = Rc::new(Cell::new(0));
+        let items = Arc::new(Mutex::new(Some(Vec::new())));
+        let notices = Arc::new(AtomicU8::new(0));
         if manifest.capabilities.contains("notify") {
             let count = notices.clone();
             oven.set(
@@ -85,10 +118,10 @@ impl Vm {
                     if text.len() > 4096 {
                         return Err(Error::runtime("notification too long"));
                     }
-                    if count.get() >= 8 {
+                    if count.load(Ordering::Relaxed) >= 8 {
                         return Err(Error::runtime("too many notifications"));
                     }
-                    count.set(count.get() + 1);
+                    count.fetch_add(1, Ordering::Relaxed);
                     notify(text);
                     Ok(())
                 })?,
@@ -138,7 +171,8 @@ impl Vm {
                         _ => t.get::<Function>("run")?,
                     };
                     items
-                        .borrow_mut()
+                        .lock()
+                        .unwrap()
                         .as_mut()
                         .ok_or_else(|| Error::runtime("registration closed"))?
                         .push(Registration {
@@ -167,7 +201,8 @@ impl Vm {
                     )));
                 }
                 entries
-                    .borrow_mut()
+                    .lock()
+                    .unwrap()
                     .as_mut()
                     .ok_or_else(|| Error::runtime("registration closed"))?
                     .push(Registration {
@@ -184,7 +219,7 @@ impl Vm {
             .set_mode(ChunkMode::Text)
             .set_environment(env)
             .exec()?;
-        let registrations = items.take().unwrap_or_default();
+        let registrations = items.lock().unwrap().take().unwrap_or_default();
         let states = lua.create_table()?;
         Ok((
             Self {
@@ -207,7 +242,7 @@ impl Vm {
             return Ok(Value::Null);
         }
         self.host.bind(job.bridge.clone());
-        self.notices.set(0);
+        self.notices.store(0, Ordering::Relaxed);
         limit(&self.lua, job.cancel.clone())?;
         let f: Function = self.functions.get(job.key.as_str())?;
         let ctx = match self.lua.to_value(&job.ctx)? {

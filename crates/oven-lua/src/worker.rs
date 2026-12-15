@@ -139,10 +139,12 @@ impl PluginHandle {
             .map_err(|_| "plugin worker stopped")??;
         guard.disarm();
         Ok(Arc::new(Self {
-            needs_host: manifest
-                .capabilities
-                .iter()
-                .any(|cap| matches!(cap.as_str(), "kv" | "call_tool" | "emit" | "status")),
+            needs_host: manifest.capabilities.iter().any(|cap| {
+                matches!(
+                    cap.as_str(),
+                    "kv" | "call_tool" | "fs" | "search" | "emit" | "status"
+                )
+            }),
             manifest,
             registrations,
             _executor: executor,

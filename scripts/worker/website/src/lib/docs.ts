@@ -63,7 +63,7 @@ const TRACE = [
     events: ["Turn(StepStarted { index: 1 })"],
     where: [
       "crates/oven-agent/src/runtime/agent/request.rs",
-      "crates/oven-agent/src/core/prompt_template/plan.md",
+      "runtime/prompts/plan.md",
     ],
   },
   {
@@ -93,7 +93,7 @@ const TRACE = [
     ],
     where: [
       "crates/oven-agent/src/runtime/agent/step.rs",
-      "crates/oven-app/src/capabilities/tools/todo_write.rs",
+      "runtime/tools/todo_write.lua",
     ],
     log: [
       ["t", "todo_write · 3 todos (1 in_progress, 0 completed)"],
@@ -112,7 +112,7 @@ const TRACE = [
     text: "task hands a SpawnRequest to the subagent supervisor, which registers explore#1 as pending, takes a concurrency slot and runs a fresh Agent with read-only tools and its own history. Its events go straight to the bus under its own agent id, so the TUI routes them to the strip and its viewer, never to the main transcript.",
     lanes: ["app", "agent", "host"],
     events: ["explore#1 · Turn(Started)", "explore#1 · Tool(Started { grep })", "wake → AppState.subagents"],
-    where: ["crates/oven-app/src/capabilities/tools/task.rs", "crates/oven-app/src/capabilities/subagent.rs"],
+    where: ["runtime/tools/task.lua", "crates/oven-app/src/capabilities/subagent.rs"],
     strip: "◆ explore#1 · running 4.2s · 3 tools · find how ls prints",
   },
   {
@@ -136,7 +136,7 @@ const TRACE = [
       "Tool(Finished { file_edit })",
       "TodosChanged { … }",
     ],
-    where: ["crates/oven-app/src/capabilities/tools/file_edit.rs", "crates/oven-host/src/filesystem.rs"],
+    where: ["runtime/tools/file_edit.lua", "crates/oven-host/src/filesystem.rs"],
     log: [
       ["t", "Edit src/ls.rs"],
       ["+", "  + #[arg(long)] json: bool,"],
@@ -155,7 +155,7 @@ const TRACE = [
     text: "bash has execute permission: it runs unattended in agent and plan mode, while ask mode parks the turn on an approval prompt (phase Awaiting) until you answer. The command runs to completion and its output comes back as one result, capped at 64 KiB on the way into the history. This step used tools but did not touch the checklist.",
     lanes: ["agent", "host", "tui"],
     events: ["Tool(Started { bash })", "Tool(Finished { bash: Success })"],
-    where: ["crates/oven-app/src/capabilities/tools/bash.rs", "crates/oven-host/src/command.rs"],
+    where: ["runtime/tools/bash.lua", "crates/oven-host/src/command.rs"],
     log: [
       ["t", "Ran cargo test"],
       ["o", "  test ls::prints_json ... ok"],
@@ -176,7 +176,7 @@ const TRACE = [
       "Tool(Finished { memory_write: created })",
       "TodosChanged { all completed }",
     ],
-    where: ["crates/oven-agent/src/core/prompt_template/plan.md"],
+    where: ["runtime/prompts/plan.md"],
     log: [["t", "todo_write · 3 todos (0 in_progress, 3 completed)"]],
     todos: [
       ["x", "Find where ls renders output"],
@@ -191,7 +191,7 @@ const TRACE = [
     text: "The memory_write from that same reply. oven-mem checks the limits, writes .oven/memory/tests-need-proxy-flag.md atomically (temp file, then rename) and updates its index. The catalog in the system prompt is not re-rendered: that keeps the cached prompt prefix, and the model already has the write in its tool result.",
     lanes: ["agent", "mem", "host"],
     events: ["Tool(Finished { memory_write: created })"],
-    where: ["crates/oven-app/src/capabilities/memory/write.rs", "crates/oven-mem/src/store.rs"],
+    where: ["runtime/tools/memory_write.lua", "crates/oven-mem/src/store.rs"],
     log: [["t", "Memorized workspace/tests-need-proxy-flag"]],
   },
   {

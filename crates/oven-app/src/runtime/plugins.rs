@@ -293,7 +293,17 @@ impl Runtime {
             .into_iter()
             .map(|(name, _)| name)
             .collect::<std::collections::HashSet<_>>();
-        names.extend(["plugins", "preview", "attach", "detach", "paste-image"].map(String::from));
+        names.extend(
+            [
+                "plugins",
+                "mode",
+                "preview",
+                "attach",
+                "detach",
+                "paste-image",
+            ]
+            .map(String::from),
+        );
         names.extend(
             self.plugins
                 .entries

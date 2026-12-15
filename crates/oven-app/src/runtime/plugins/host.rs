@@ -20,6 +20,7 @@ pub(in crate::runtime) struct Active {
     instance: Arc<dyn Instance>,
     shared: Weak<Shared>,
     storage: PathBuf,
+    workspace: oven_host::Workspace,
 }
 
 impl std::ops::Deref for Active {
@@ -51,6 +52,7 @@ impl Active {
         Arc::new(Self {
             instance,
             shared: Arc::downgrade(shared),
+            workspace: oven_host::Workspace::new(root),
             storage: home.join("plugin-data").join(format!("{digest:x}.json")),
         })
     }
@@ -90,6 +92,11 @@ impl Host for Invocation<'_> {
             Request::Emit(..) => "emit",
             Request::Status(_) => "status",
             Request::Tool(..) => "call_tool",
+            Request::Read(op, _) => match op.as_str() {
+                "read" | "stat" | "list" => "fs",
+                "glob" | "grep" => "search",
+                _ => return Err("unknown read operation".into()),
+            },
         };
         let manifest = self.owner.manifest();
         if !self.owner.active() || !manifest.capabilities.contains(cap) {
@@ -100,6 +107,7 @@ impl Host for Invocation<'_> {
         }
         let shared = self.owner.shared.upgrade().ok_or("session closed")?;
         let id = &manifest.id;
+        let structured = matches!(request, Request::Read(..));
         match request {
             Request::Emit(name, data) => {
                 if !valid_name(&name)
@@ -133,7 +141,7 @@ impl Host for Invocation<'_> {
                     }
                 });
             }
-            Request::Tool(name, args) => {
+            Request::Tool(name, args) | Request::Read(name, args) => {
                 let step = self
                     .step
                     .filter(|_| self.can_read)
@@ -146,6 +154,40 @@ impl Host for Invocation<'_> {
                     .any(|r| r.kind == "hook" && r.name == "before_tool_call")
                 {
                     return Err("a tool gate cannot delegate reads from the same instance".into());
+                }
+                if structured {
+                    let mut input = args;
+                    use oven_host::Operation::*;
+                    let op = match name.as_str() {
+                        "read" => Read,
+                        "stat" => Stat,
+                        "list" => List,
+                        "glob" => Glob,
+                        "grep" => Grep,
+                        _ => return Err("unknown read operation".into()),
+                    };
+                    if !input.is_object() {
+                        return Err("expected a read request".into());
+                    }
+                    if matches!(op, Glob | Grep) {
+                        let spec =
+                            oven_lua::bundled::definition(oven_lua::bundled::gate(op.name()));
+                        let default = spec.limit.ok_or("missing search limit")? as u64;
+                        input["limit"] =
+                            json!(input["limit"].as_u64().unwrap_or(default).min(65536));
+                        if let Some(bytes) = spec.line_bytes {
+                            input["line_bytes"] = json!(bytes);
+                        }
+                    }
+                    let data = self
+                        .owner
+                        .workspace
+                        .invoke(self, op, &input, &step.cancellation)
+                        .await?;
+                    if serde_json::to_vec(&data).map_err(|e| e.to_string())?.len() > 65536 {
+                        return Err("structured result exceeds 64 KiB, reduce limit".into());
+                    }
+                    return Ok(data);
                 }
                 return Ok(match step.call_read_tool(&name, &args).await {
                     Ok(output) => json!({"ok":true,"output":output}),
@@ -160,5 +202,34 @@ impl Host for Invocation<'_> {
             }
         }
         Ok(Value::Null)
+    }
+}
+
+#[async_trait]
+impl oven_host::Services for Invocation<'_> {
+    async fn authorize(&self, op: oven_host::Operation, args: &Value) -> Result<()> {
+        use oven_host::Operation::*;
+        if !matches!(op, Read | Stat | List | Glob | Grep) {
+            return Err("operation unavailable to plugin".into());
+        }
+        let name = oven_lua::bundled::gate(op.name());
+        if self
+            .owner
+            .shared
+            .upgrade()
+            .ok_or("session closed")?
+            .disabled
+            .iter()
+            .any(|n| n == name)
+        {
+            return Err(format!("disabled operation: {name}"));
+        }
+        self.step
+            .ok_or("missing step")?
+            .authorize_read(name, args)
+            .await
+    }
+    async fn session(&self, _: oven_host::Operation, _: &Value) -> Result<Value> {
+        Err("session operation unavailable".into())
     }
 }

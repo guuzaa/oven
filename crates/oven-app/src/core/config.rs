@@ -58,6 +58,8 @@ fn pick<T: Clone>(slot: &mut Option<T>, incoming: &Option<T>, prefer: Prefer) {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("runtime.lua is only allowed in the user config, found in {0}")]
+    ProjectScript(PathBuf),
     #[error("read config {0}: {1}")]
     Read(PathBuf, #[source] io::Error),
     #[error("parse config {0}: {1}")]
@@ -553,6 +555,29 @@ fn is_custom_vendor_name(name: Option<&str>) -> bool {
     }
 }
 
+/// Only the user config can supply executable startup declarations.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RuntimeConfig {
+    pub defaults: Option<bool>,
+    pub lua: String,
+    pub disable_tools: Vec<String>,
+    pub disable_modes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ToolSelection {
+    Names(Vec<String>),
+    Filter(Filter),
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Filter {
+    disable: Vec<String>,
+}
+
 /// Per-process behavioural knobs that are provider-agnostic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
@@ -579,6 +604,7 @@ pub struct AppConfig {
     /// Tools to mount, by name (`file_read`, `file_write`, `bash`). Empty
     /// means the built-in default set.
     pub tools: Vec<String>,
+    pub runtime: RuntimeConfig,
     /// Delegation to subagents.
     pub subagents: SubagentConfig,
     /// MCP server declarations. Key is the local id used to refer to a server.
@@ -614,7 +640,11 @@ struct RawAppConfig {
     #[serde(default = "default_trace_max_mb")]
     trace_max_mb: u64,
     #[serde(default)]
-    tools: Vec<String>,
+    tools: Option<ToolSelection>,
+    #[serde(default)]
+    modes: Filter,
+    #[serde(default)]
+    runtime: RuntimeConfig,
     #[serde(default)]
     subagents: SubagentConfig,
     #[serde(default)]
@@ -656,6 +686,9 @@ impl Serialize for AppConfig {
         map.serialize_entry("max_iters", &self.max_iters)?;
         map.serialize_entry("trace_keep", &self.trace_keep)?;
         map.serialize_entry("trace_max_mb", &self.trace_max_mb)?;
+        if self.runtime != RuntimeConfig::default() {
+            map.serialize_entry("runtime", &self.runtime)?;
+        }
         if !self.tools.is_empty() {
             map.serialize_entry("tools", &self.tools)?;
         }
@@ -725,6 +758,16 @@ impl<'de> Deserialize<'de> for AppConfig {
         D: serde::Deserializer<'de>,
     {
         let raw = RawAppConfig::deserialize(deserializer)?;
+        let mut runtime = raw.runtime;
+        runtime.disable_modes.extend(raw.modes.disable);
+        let tools = match raw.tools {
+            Some(ToolSelection::Names(names)) => names,
+            Some(ToolSelection::Filter(filter)) => {
+                runtime.disable_tools.extend(filter.disable);
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
         let mut config = Self {
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
@@ -735,7 +778,8 @@ impl<'de> Deserialize<'de> for AppConfig {
             max_iters: raw.max_iters,
             trace_keep: raw.trace_keep,
             trace_max_mb: raw.trace_max_mb,
-            tools: raw.tools,
+            tools,
+            runtime,
             subagents: raw.subagents,
             mcps: raw.mcps,
         };
@@ -873,6 +917,18 @@ impl AppConfig {
             overlay.trace_max_mb,
             default_trace_max_mb(),
         );
+        if let Some(value) = overlay.runtime.defaults {
+            self.runtime.defaults = Some(value);
+        }
+        if !overlay.runtime.lua.is_empty() {
+            self.runtime.lua = overlay.runtime.lua;
+        }
+        self.runtime
+            .disable_modes
+            .extend(overlay.runtime.disable_modes);
+        self.runtime
+            .disable_tools
+            .extend(overlay.runtime.disable_tools);
         self.subagents.merge_fields(&overlay.subagents);
         // The tools already mounted, so the ones the overlay adds are looked
         // up once instead of once per name.
@@ -956,10 +1012,22 @@ impl AppConfig {
         project_config: Option<&Path>,
     ) -> Result<Self, ConfigError> {
         let mut cfg = AppConfig::default();
-        for path in [user_config, project_config].into_iter().flatten() {
-            if let Some(loaded) = Self::load_file(path).await? {
-                cfg.merge(loaded);
+        if let Some(path) = user_config
+            && let Some(user) = Self::load_file(path).await?
+        {
+            cfg.merge(user);
+        }
+        if let Some(path) = project_config
+            && let Some(mut project) = Self::load_file(path).await?
+        {
+            if !project.runtime.lua.is_empty() {
+                return Err(ConfigError::ProjectScript(path.into()));
             }
+            if cfg.runtime.defaults == Some(false) {
+                project.runtime.defaults = None;
+                project.tools.clear();
+            }
+            cfg.merge(project);
         }
         Ok(cfg)
     }
@@ -1072,6 +1140,7 @@ impl AppConfig {
             trace_keep: default_trace_keep(),
             trace_max_mb: default_trace_max_mb(),
             tools: Vec::new(),
+            runtime: RuntimeConfig::default(),
             subagents: SubagentConfig::default(),
             mcps: BTreeMap::new(),
         }
@@ -1141,6 +1210,38 @@ async fn write_atomic(path: &Path, text: &str) -> Result<(), io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn runtime_profile_is_user_only_and_filters_survive_saving() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("config.toml");
+        let project = tmp.path().join("project.toml");
+        std::fs::write(
+            &user,
+            r#"
+[runtime]
+defaults=false
+lua='oven.set_tools({"file_read"})'
+[tools]
+disable=["bash"]
+[modes]
+disable=["ask"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(&project, "tools=['file_write']\n[runtime]\ndefaults=true").unwrap();
+        let cfg = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+        assert_eq!(cfg.runtime.defaults, Some(false));
+        assert!(cfg.tools.is_empty());
+        assert_eq!(cfg.runtime.disable_tools, ["bash"]);
+        assert_eq!(cfg.runtime.disable_modes, ["ask"]);
+        let saved: AppConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(saved.runtime, cfg.runtime);
+        assert!(matches!(
+            AppConfig::load(None, Some(&user)).await,
+            Err(ConfigError::ProjectScript(_))
+        ));
+    }
 
     const SAVED_CONFIG_FILE: &str = "config.toml";
     const STALE_CONFIG_TAIL: &str = "stale-tail-must-not-remain";

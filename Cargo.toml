@@ -33,7 +33,7 @@ rust-version = "1.100.1"
 [workspace.dependencies]
 oven-plugin = { path = "./crates/oven-plugin" }
 oven-lua = { path = "./crates/oven-lua" }
-mlua = { version = "0.12", features = ["lua54", "vendored", "async", "serde"] }
+mlua = { version = "0.12", features = ["lua54", "vendored", "async", "serde", "send"] }
 oven-app = { path = "./crates/oven-app" }
 oven-agent = { path = "./crates/oven-agent" }
 oven-host = { path = "./crates/oven-host" }

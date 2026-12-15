@@ -19,7 +19,7 @@ use crate::{
     ui::input::Field,
 };
 use activity::{Activity, Item};
-use chat::{Chat, MODES, Panel};
+use chat::{Chat, Panel};
 use gpui::{prelude::*, *};
 use preferences::Section;
 use sessions::{ChatId, Navigation};

@@ -112,6 +112,25 @@ impl Index {
     }
 }
 
+/// Structured, current entries for UI and scripting clients.
+#[derive(Debug, serde::Serialize)]
+#[serde(untagged)]
+pub enum TopicEntry {
+    Folder {
+        path: String,
+        count: usize,
+    },
+    Note {
+        id: String,
+        kind: &'static str,
+        description: String,
+    },
+}
+#[derive(Debug, serde::Serialize)]
+pub struct TopicPage {
+    pub entries: Vec<TopicEntry>,
+    pub next: Option<usize>,
+}
 impl MemoryStore {
     pub(super) fn siblings(&self, memory: &crate::Memory) -> Vec<IndexEntry> {
         self.index
@@ -121,7 +140,7 @@ impl MemoryStore {
             .notes
     }
 
-    /// List one page of immediate children without reading memory files.
+    /// Legacy text API. The Lua tool consumes the structured page directly.
     pub fn list_topic(
         &self,
         scope: MemoryScope,
@@ -129,6 +148,43 @@ impl MemoryStore {
         offset: usize,
         limit: usize,
     ) -> Result<String, MemoryError> {
+        let Some(page) = self.topic_page(scope, path, offset, limit)? else {
+            return Ok("No current memories in this topic".into());
+        };
+        if page.entries.is_empty() {
+            return Ok("No current memories on this page".into());
+        }
+        let mut lines = page
+            .entries
+            .into_iter()
+            .map(|entry| match entry {
+                TopicEntry::Folder { path, count } => format!(
+                    "- {scope}/{path}/ ({count} {})",
+                    if count == 1 { "memory" } else { "memories" }
+                ),
+                TopicEntry::Note {
+                    id,
+                    kind,
+                    description,
+                } => format!("- {scope}/{id} ({kind}) {description}"),
+            })
+            .collect::<Vec<_>>();
+        if let Some(next) = page.next {
+            lines.push(format!(
+                "More entries: repeat memory_list with offset {next}"
+            ));
+        }
+        Ok(lines.join("\n"))
+    }
+
+    /// List immediate children without opening note files. None denotes a missing topic.
+    pub fn topic_page(
+        &self,
+        scope: MemoryScope,
+        path: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Option<TopicPage>, MemoryError> {
         self.scope_root(scope)?;
         let path = path.strip_suffix('/').unwrap_or(path);
         if !path.is_empty() {
@@ -141,7 +197,7 @@ impl MemoryStore {
         }
         let index = self.index.read().unwrap_or_else(|e| e.into_inner());
         let Some(folder) = index.folders.get(&(scope, path.to_owned())) else {
-            return Ok("No current memories in this topic".into());
+            return Ok(None);
         };
         let children = folder
             .children
@@ -150,29 +206,24 @@ impl MemoryStore {
                 let count = index.folders[&(scope, child.clone())].current;
                 (count > 0).then_some((child, count))
             })
-            .map(|(child, count)| {
-                format!(
-                    "- {scope}/{child}/ ({count} {})",
-                    if count == 1 { "memory" } else { "memories" }
-                )
+            .map(|(child, count)| TopicEntry::Folder {
+                path: child.clone(),
+                count,
             });
         let notes = folder
             .ids
             .iter()
             .map(|id| &index.notes[&(scope, id.clone())])
             .filter(|e| e.metadata.current())
-            .map(|e| format!("- {scope}/{} ({}) {}", e.id, e.kind.as_str(), e.description));
+            .map(|e| TopicEntry::Note {
+                id: e.id.to_string(),
+                kind: e.kind.as_str(),
+                description: e.description.clone(),
+            });
         let limit = limit.clamp(1, 30);
-        let mut lines: Vec<_> = children.chain(notes).skip(offset).take(limit + 1).collect();
-        if lines.is_empty() {
-            return Ok("No current memories on this page".into());
-        }
-        if lines.len() > limit {
-            lines[limit] = format!(
-                "More entries: repeat memory_list with offset {}",
-                offset + limit
-            );
-        }
-        Ok(lines.join("\n"))
+        let mut entries: Vec<_> = children.chain(notes).skip(offset).take(limit + 1).collect();
+        let next = (entries.len() > limit).then(|| offset + limit);
+        entries.truncate(limit);
+        Ok(Some(TopicPage { entries, next }))
     }
 }

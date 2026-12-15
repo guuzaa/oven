@@ -70,6 +70,8 @@ impl Manifest {
                         | "notify"
                         | "tool"
                         | "call_tool"
+                        | "fs"
+                        | "search"
                         | "kv"
                         | "emit"
                         | "status"
@@ -109,7 +111,8 @@ mod tests {
         ] {
             assert!(Manifest::parse(&format!("{header}\n{invalid}")).is_err());
         }
-        assert!(Manifest::parse(&header.replace("command", "fs")).is_err());
+        assert!(Manifest::parse(&header.replace("command", "fs, search")).is_ok());
+        assert!(Manifest::parse(&header.replace("command", "process")).is_err());
         assert!(Manifest::parse(&header.replace("api 1", "api 2")).is_err());
     }
 }

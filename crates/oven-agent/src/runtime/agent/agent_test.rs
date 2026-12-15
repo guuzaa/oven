@@ -1915,8 +1915,16 @@ impl Provider for CaptureTools {
     }
 }
 
+fn checklist_policy() -> oven_lua::profile::Todo {
+    oven_lua::profile::load(true, "")
+        .unwrap()
+        .checklist
+        .clone()
+        .unwrap()
+}
+
 fn agent_with_todo_write(provider: Box<dyn Provider>) -> Agent {
-    Agent::new(router_with(provider), vec![Arc::new(TodoTool)])
+    Agent::new(router_with(provider), vec![Arc::new(TodoTool)]).with_checklist(checklist_policy())
 }
 
 fn agent_with_file_and_todo(provider: Box<dyn Provider>) -> Agent {
@@ -1927,6 +1935,7 @@ fn agent_with_file_and_todo(provider: Box<dyn Provider>) -> Agent {
             Arc::new(TodoTool),
         ],
     )
+    .with_checklist(checklist_policy())
 }
 
 #[tokio::test]
@@ -2420,7 +2429,8 @@ fn set_todos_shows_checklist_without_todo_write() {
     let mut agent = Agent::new(
         router_with(Box::new(MockProvider::new(Vec::new()))),
         Vec::new(),
-    );
+    )
+    .with_checklist(checklist_policy());
     agent.set_todos(oven_proto::TodoList {
         items: vec![pending_item()],
     });
@@ -2454,7 +2464,8 @@ fn the_request_aliases_the_historys_messages() {
 #[tokio::test]
 async fn compact_reshows_todo_list_on_the_next_request_only() {
     let (mock, _) = CaptureRequests::new(vec![text_response("the summary"), text_response("ok")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let mut agent =
+        Agent::new(router_with(Box::new(mock)), Vec::new()).with_checklist(checklist_policy());
     agent.push_history(Message::user_text("do the thing"));
     agent.set_todos(oven_proto::TodoList {
         items: vec![pending_item()],
@@ -2750,7 +2761,7 @@ async fn todo_list_is_sent_only_after_it_changes() {
 
 #[tokio::test]
 async fn reminder_waits_for_the_miss_threshold() {
-    let misses = usize::from(PLAN_REMINDER_AFTER_MISSES);
+    let misses = usize::from(checklist_policy().after);
     let tmp = tmp_dir();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let mut responses = file_read_rounds(misses + 1);
@@ -2776,7 +2787,7 @@ async fn reminder_waits_for_the_miss_threshold() {
 
 #[tokio::test]
 async fn todo_write_resets_the_reminder_streak() {
-    let misses = usize::from(PLAN_REMINDER_AFTER_MISSES);
+    let misses = usize::from(checklist_policy().after);
     let tmp = tmp_dir();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let todos = json!({"todos":[{"id":"a","content":"one","status":"in_progress"}]});
@@ -2804,7 +2815,7 @@ async fn todo_write_resets_the_reminder_streak() {
 
 #[tokio::test]
 async fn rewind_clears_a_reminder_streak() {
-    let misses = usize::from(PLAN_REMINDER_AFTER_MISSES);
+    let misses = usize::from(checklist_policy().after);
     let tmp = tmp_dir();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let mut responses = file_read_rounds(misses - 1);

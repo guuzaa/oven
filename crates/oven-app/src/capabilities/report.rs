@@ -59,7 +59,7 @@ pub(crate) fn with_report(mut text: String, status: &NodeStatus, report: &str) -
 
 /// `text` as one line: its whitespace collapsed, and cut to
 /// [`MAX_ERROR_CHARS`] with a mark that says it was cut.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() <= MAX_ERROR_CHARS {
         return text;

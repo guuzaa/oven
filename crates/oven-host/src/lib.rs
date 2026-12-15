@@ -1,11 +1,16 @@
+mod batch;
 mod command;
 mod decode;
 mod diff;
 mod filesystem;
 mod frontmatter;
+mod http;
+mod matching;
 mod rotate;
+mod search;
 mod time;
 mod walk;
+mod workspace;
 
 pub use command::{CommandError, CommandOutput, run_shell_command};
 pub use decode::decode_command_output;
@@ -15,3 +20,5 @@ pub use frontmatter::split_frontmatter;
 pub use rotate::{LOG_DROPPED_LINES, LOG_FLUSH_FAILED, LOG_MAX_BYTES, LOG_MAX_FILES, RotatingFile};
 pub use time::{as_ms, monotonic_ms, now_ms};
 pub use walk::{WalkEntry, WalkError, walk_all, walk_all_stream, walk_dir, walk_dir_stream};
+
+pub use workspace::{Access, Operation, Services, Workspace};

@@ -12,7 +12,6 @@ similar.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sha2 = "0.10"
 tempfile = "3"
-aho-corasick = { workspace = true }
 oven-llm = { workspace = true }
 oven-agent = { workspace = true }
 oven-host = { workspace = true }
@@ -26,9 +25,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
 async-trait = { workspace = true }
 futures = { workspace = true }
-globset = { workspace = true }
-regex = { workspace = true }
-htmd = { workspace = true }
 reqwest = { workspace = true }
 uuid = { workspace = true }
 rmcp = { workspace = true }

@@ -1,10 +1,11 @@
 use super::*;
 
-fn mode_info(mode: AgentMode) -> (&'static str, Icon, Key) {
+fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
-        AgentMode::Agent => ("Agent", Icon::Agent, Key::AgentHelp),
-        AgentMode::Plan => ("Plan", Icon::Plan, Key::PlanHelp),
-        AgentMode::Ask => ("Ask", Icon::Ask, Key::AskHelp),
+        AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
+        AgentMode::Plan => ("Plan".into(), Icon::Plan, Key::PlanHelp),
+        AgentMode::Custom(_) => (mode.label().to_owned(), Icon::Agent, Key::AgentHelp),
+        AgentMode::Ask => ("Ask".into(), Icon::Ask, Key::AskHelp),
     }
 }
 
@@ -19,7 +20,7 @@ impl Desktop {
             .rounded(px(14.))
             .border_1()
             .border_color(rgb(t.line));
-        for (i, mode) in MODES.into_iter().enumerate() {
+        for (i, mode) in c.frame.modes.iter().copied().enumerate() {
             let (name, icon, help) = mode_info(mode);
             let current = c.frame.levels.mode == mode;
             let selected = c.mode_cursor == Some(i);
@@ -27,7 +28,7 @@ impl Desktop {
                 bar()
                     .id(("mode", i))
                     .role(Role::Button)
-                    .aria_label(name)
+                    .aria_label(name.clone())
                     .aria_description(self.t(help))
                     .aria_selected(current)
                     .rounded(px(9.))
@@ -568,7 +569,7 @@ impl Desktop {
             controls = controls
                 .child(
                     t.control("mode")
-                        .aria_label(mode)
+                        .aria_label(mode.clone())
                         .aria_expanded(c.mode_cursor.is_some())
                         .px_2()
                         .gap_1()
@@ -593,7 +594,7 @@ impl Desktop {
                             c.mode_cursor = if c.mode_cursor.is_some() {
                                 None
                             } else {
-                                MODES.iter().position(|m| m == &c.frame.levels.mode)
+                                c.frame.modes.iter().position(|m| m == &c.frame.levels.mode)
                             };
                             s.refocus = true;
                             cx.notify()

@@ -23,10 +23,10 @@ pub use core::history::History;
 pub use core::interaction::{NO_USER_TO_ANSWER, PendingRequest, RequestSink, UserRequest};
 pub use core::models::ModelCatalog;
 pub use core::prompt_template::{
-    InstructionDoc, InstructionScope, MEMORY_PROMPT, TOP_LEVEL_PROMPT, load_instructions,
-    subagent_preamble, system_prompt,
+    InstructionDoc, InstructionScope, MEMORY_PROMPT, TOP_LEVEL_PROMPT, compose_prompt,
+    load_instructions, subagent_preamble, system_prompt,
 };
-pub use core::selection::{ModelSelection, Selection};
+pub use core::selection::{ModeSpec, ModelSelection, Selection};
 pub use core::subagent::{
     NOTICE_MARK, NodeHandle, NodeOutcome, NodeReport, RoleSpec, SpawnRequest, SubagentSpawner,
 };

@@ -18,13 +18,14 @@ use crate::core::tool::{Tool, suggest};
 use crate::core::turn::FinishDecision;
 use crate::core::turn::{PendingInput, Step, StepCall, TurnContext, TurnOutput};
 use crate::core::view::{ToolEffect, ToolOutcome};
+use oven_plugin::checklist::Phase;
 use oven_proto::EventSink;
 use oven_proto::TodoList;
+use oven_proto::ToolAccess;
 use oven_proto::ToolCallId;
 use oven_proto::ToolView;
 use oven_proto::{AGENT_TARGET, AgentError, MAX_ITERS_EXCEEDED};
 use oven_proto::{AgentEvent, CallOutcome, ToolEvent, ToolResult, TurnEvent};
-use oven_proto::{AgentMode, ToolAccess};
 use oven_proto::{ApprovalDecision, LoopLimitDecision};
 
 /// Prefix of the tool error returned when a call's arguments are not JSON.
@@ -120,9 +121,12 @@ impl Agent {
         if step.hooks.as_ref().is_some_and(|h| h.needs_read_tools()) {
             let tools = self.tools[..self.builtin_count]
                 .iter()
-                .filter(|t| t.allow_plugin_read() && context.allows(t.name()))
+                .filter(|t| {
+                    t.allow_plugin_read() && step.allows(t.name()) && context.allows(t.name())
+                })
                 .cloned()
                 .collect();
+            step.host_scope = context.tools.clone().map(Arc::new);
             step.reads = Some(Arc::new(crate::core::turn::ReadTools(tools)));
         }
         let text = response.text();
@@ -158,25 +162,13 @@ impl Agent {
         let records = run_calls(&planned, gates, ctx, sink).await;
         let (calls, wrote_todo) = self.commit_calls(&planned, records, sink);
         self.append_pending(ctx, sink);
-        self.note_todo_round(wrote_todo);
+        self.todo_misses = self.checklist_decision(Phase::Round, wrote_todo).misses;
         Ok(Step {
             text,
             calls,
             usage,
             provider_ms,
         })
-    }
-
-    /// Counts plan-mode tool rounds that left the checklist alone. A write
-    /// clears it.
-    fn note_todo_round(&mut self, wrote_todo: bool) {
-        if wrote_todo {
-            self.todo_misses = 0;
-            return;
-        }
-        if self.mode() == AgentMode::Plan && !self.todos.is_empty() {
-            self.todo_misses = self.todo_misses.saturating_add(1);
-        }
     }
 
     /// What reached the turn while its tools ran rides along with the
@@ -217,7 +209,11 @@ impl Agent {
                 let tool = self
                     .tools
                     .iter()
-                    .find(|tool| options.allows(tool.name()) && tool.name() == call.name())
+                    .find(|tool| {
+                        self.selection.allows(tool.name())
+                            && options.allows(tool.name())
+                            && tool.name() == call.name()
+                    })
                     .cloned();
                 let suggestion = if tool.is_none() {
                     suggest(
@@ -225,7 +221,7 @@ impl Agent {
                         self.tools
                             .iter()
                             .map(|tool| tool.name())
-                            .filter(|n| options.allows(n)),
+                            .filter(|n| self.selection.allows(n) && options.allows(n)),
                     )
                 } else {
                     None
@@ -272,7 +268,9 @@ impl Agent {
                 name: call.name.clone(),
                 outcome: record.outcome,
             });
-            wrote_todo |= self.commit_todo(call, sink);
+            if !record.is_error {
+                wrote_todo |= self.commit_todo(call, sink);
+            }
             self.history.push(Message::tool_result(
                 call.id.clone(),
                 record.summary,
@@ -556,7 +554,10 @@ async fn run_tool(
         );
     }
     let access = cx.mode().tool_access(tool.caps().permission);
-    if access == ToolAccess::Hidden || (access == ToolAccess::RequiresApproval && !approved) {
+    if !cx.allows(tool.name())
+        || access == ToolAccess::Hidden
+        || (access == ToolAccess::RequiresApproval && !approved && !tool.approval_at_host())
+    {
         return (
             ToolResult::Rejected {
                 reason: "tool permission changed before execution".into(),
@@ -566,12 +567,19 @@ async fn run_tool(
         );
     }
     let started = Instant::now();
+    cx.rejection = tool.approval_at_host().then(Default::default);
     let (result, detail) = match tool.run(input, cx).await {
         Ok(ToolOutcome { output, detail }) => (
             ToolResult::Success {
                 output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
             },
             detail,
+        ),
+        Err(_) if let Some(reason) = cx.rejection.as_ref().and_then(|r| r.get()) => (
+            ToolResult::Rejected {
+                reason: reason.clone(),
+            },
+            None,
         ),
         Err(error) => (
             ToolResult::Failed {
@@ -639,6 +647,10 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
             ToolAccess::Hidden => Gate::Refused(ToolResult::Rejected {
                 reason: format!("tool '{}' is unavailable in Ask mode", call.name),
             }),
+            ToolAccess::RequiresApproval if tool.approval_at_host() => Gate::Run {
+                tool,
+                approved: false,
+            },
             ToolAccess::RequiresApproval => {
                 match ctx
                     .approve(
@@ -653,8 +665,7 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
                         approved: true,
                     },
                     Some(ApprovalDecision::Rejected) => Gate::Refused(ToolResult::Rejected {
-                        reason: "tool execution was not performed: the user declined permission"
-                            .into(),
+                        reason: TurnContext::DECLINED.into(),
                     }),
                     None => return Err(AgentError::cancelled()),
                 }
@@ -768,6 +779,45 @@ impl TurnContext {
         name: &str,
         input: &serde_json::Value,
     ) -> Result<String, String> {
+        let (tool, mut ctx) = self.gate_read(name, input).await?;
+        let (result, _, _) = run_tool(tool, input, &mut ctx, false).await;
+        match result {
+            ToolResult::Success { output } => Ok(output),
+            other => Err(other.output().to_owned()),
+        }
+    }
+
+    /// Check a structured read against this step, independently of the
+    /// model tool catalog. The legacy call_tool adapter still needs a tool.
+    pub async fn authorize_read(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+    ) -> Result<(), String> {
+        if self.reads.is_none()
+            || !input.is_object()
+            || self
+                .host_scope
+                .as_ref()
+                .is_some_and(|names| !names.iter().any(|n| n == name))
+        {
+            return Err(format!("unavailable plugin read: {name}"));
+        }
+        let mut ctx = self.clone();
+        ctx.call_id = Some(ToolCallId::next());
+        ctx.check_operation(name, oven_proto::ToolPermission::Read)?;
+        if let Some(hooks) = &ctx.hooks {
+            hooks.before_tool(&ctx, name, input).await?;
+        }
+        ctx.check_operation(name, oven_proto::ToolPermission::Read)?;
+        Ok(())
+    }
+
+    async fn gate_read(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+    ) -> Result<(&Arc<dyn Tool>, Self), String> {
         let tool = self
             .reads
             .iter()
@@ -788,10 +838,10 @@ impl TurnContext {
         if let Some(hooks) = &ctx.hooks {
             hooks.before_tool(&ctx, name, input).await?;
         }
-        let (result, _, _) = run_tool(tool, input, &mut ctx, false).await;
-        match result {
-            ToolResult::Success { output } => Ok(output),
-            other => Err(other.output().to_owned()),
+        ctx.refresh().map_err(|e| e.to_string())?;
+        if !ctx.allows(name) {
+            return Err("mode no longer permits this read".into());
         }
+        Ok((tool, ctx))
     }
 }

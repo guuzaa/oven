@@ -1,6 +1,7 @@
 mod bundle;
 mod index;
 use index::Index;
+pub use index::{TopicEntry, TopicPage};
 
 mod search;
 mod usage;
