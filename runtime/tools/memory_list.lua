@@ -34,8 +34,8 @@ oven.register_tool({
         a.offset = a.offset or 0
         a.limit = a.limit or 20
         check(math.type(a.limit)=="integer" and a.limit>=1 and a.limit<=30,"memory_list requires limit 1–30")
-        local page = call("memory.list", a)
-        if page == null then return "No current memories in this topic" end
+        local page = oven.memory.list(a)
+        if page == oven.null then return "No current memories in this topic" end
         if #page.entries == 0 then return "No current memories on this page" end
         local lines = {}
         for i, e in ipairs(page.entries) do

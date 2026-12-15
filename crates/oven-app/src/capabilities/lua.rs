@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use oven_agent::{Tool, ToolCaps, ToolEffect, ToolOutcome, TurnContext};
 use oven_host::{Access, Operation};
 use oven_lua::{
-    bundled::{self, Definition, Execution, Step},
-    profile::{Binding, Callback, Profile},
+    bundled::{self, Definition},
+    profile::{Binding, Profile},
 };
 use oven_proto::{AgentError, TodoList, ToolPermission, ToolView};
 use serde_json::{Value, json};
@@ -42,8 +42,7 @@ pub(crate) struct LuaTool {
     pub(super) resources: Resources,
     definition: Arc<Definition>,
     caps: ToolCaps,
-    pub(super) script: Option<Callback>,
-    renderer: Option<Callback>,
+    binding: Option<Arc<Binding>>,
 }
 
 impl LuaTool {
@@ -53,8 +52,7 @@ impl LuaTool {
 
     fn build(name: &str, resources: Resources, binding: Option<&Binding>) -> Result<Self, String> {
         let source = binding.map_or(name, |b| b.execute.as_str());
-        let script = binding.and_then(|b| b.script.clone());
-        let mut d = if let Some(b) = binding.filter(|_| script.is_some()) {
+        let mut d = if let Some(b) = binding.filter(|b| b.script.is_some()) {
             Definition {
                 description: String::new(),
                 parameters: b.parameters.clone().ok_or("missing parameters")?,
@@ -77,23 +75,6 @@ impl LuaTool {
         }
         let operations: Vec<Operation> =
             serde_json::from_value(json!(d.operations)).map_err(|e| format!("{name}: {e}"))?;
-        if script.is_some()
-            && operations.iter().any(|op| {
-                !matches!(
-                    op,
-                    Operation::Read
-                        | Operation::Snapshot
-                        | Operation::List
-                        | Operation::Stat
-                        | Operation::Write
-                        | Operation::Run
-                        | Operation::Glob
-                        | Operation::Grep
-                )
-            })
-        {
-            return Err(format!("{name}: unsupported profile operation"));
-        }
         let mut caps = ToolCaps {
             plan_only: d.plan_only,
             exclusive: d.exclusive,
@@ -117,8 +98,7 @@ impl LuaTool {
             definition: Arc::new(d),
             caps,
             resources,
-            script,
-            renderer: binding.and_then(|b| b.renderer.clone()),
+            binding: binding.cloned().map(Arc::new),
         })
     }
 
@@ -127,91 +107,129 @@ impl LuaTool {
         if let Some(timeout) = self.resources.timeout {
             context["timeout_ms"] = json!(timeout.as_millis());
         }
-        let raw = self.renderer.is_some();
-        let (execution, mut state) = match &self.script {
-            Some(script) => script.start(&self.name, args, &context, cx.cancellation.clone())?,
-            None => Execution::start(&self.source, args, &context, raw)?,
-        };
-        let host = Invocation { tool: self, cx };
-        let mut requests = 0;
-        loop {
-            match state {
-                Step::Request(name, input) => {
-                    requests += 1;
-                    if requests > 32 {
-                        return Err("host request limit exceeded".into());
-                    }
-                    let op = self
-                        .operations
-                        .iter()
-                        .find(|op| op.name() == name)
-                        .ok_or_else(|| format!("undeclared operation {name}"))?;
-                    let result = self
-                        .resources
-                        .workspace
-                        .invoke(&host, *op, &input, &cx.cancellation)
-                        .await?;
-                    state = execution.resume(&result, raw)?;
-                }
-                Step::Data(data) => {
-                    let renderer = self.renderer.as_ref().ok_or("missing formatter")?;
-                    return Ok(renderer
-                        .render(&self.name, &data, cx.cancellation.clone())?
-                        .into());
-                }
-                Step::Finished(output, detail) => return Ok(ToolOutcome { output, detail }),
-            }
-        }
+        let host = &Invocation { tool: self, cx };
+        let (output, detail) = oven_lua::execute(
+            &self.name,
+            self.binding.as_deref(),
+            args,
+            &context,
+            &cx.cancellation,
+            |name, input| async move {
+                let op = self
+                    .operations
+                    .iter()
+                    .find(|op| op.name() == name)
+                    .ok_or_else(|| format!("undeclared operation {name}"))?;
+                self.resources
+                    .workspace
+                    .invoke(host, *op, &input, &cx.cancellation)
+                    .await
+            },
+        )
+        .await?;
+        Ok(ToolOutcome { output, detail })
+    }
+
+    pub(super) fn scripted(&self) -> bool {
+        self.binding.as_ref().is_some_and(|b| b.script.is_some())
+    }
+
+    fn inner(&self) -> &Self {
+        self
     }
 }
 
-#[async_trait]
-impl Tool for LuaTool {
-    fn name(&self) -> &str {
-        &self.name
-    }
-    fn description(&self) -> &str {
-        &self.definition.description
-    }
-    fn schema(&self) -> Arc<Value> {
-        self.definition.parameters.clone()
-    }
-    fn caps(&self) -> ToolCaps {
-        self.caps
-    }
-    fn allow_plugin_read(&self) -> bool {
-        self.definition.delegate.is_some() && self.source == self.name
-    }
-    fn approval_at_host(&self) -> bool {
-        self.operations.contains(&Operation::Run)
-    }
-    fn view(&self, input: &Value) -> ToolView {
-        if self.script.is_some() {
-            ToolView::named(&self.name)
-        } else {
-            present(&self.source, input, false)
+// Reuse the exact same Tool methods for the historical public constructors.
+// Each wrapper only provides its constructor and an inner() accessor.
+macro_rules! impl_lua_tool {
+    ($t:ty) => {
+        #[async_trait]
+        impl Tool for $t {
+            fn name(&self) -> &str {
+                &self.inner().name
+            }
+            fn description(&self) -> &str {
+                &self.inner().definition.description
+            }
+            fn schema(&self) -> Arc<Value> {
+                self.inner().definition.parameters.clone()
+            }
+            fn caps(&self) -> ToolCaps {
+                self.inner().caps
+            }
+            fn allow_plugin_read(&self) -> bool {
+                self.inner().definition.delegate.is_some()
+                    && self.inner().source == self.inner().name
+            }
+            fn approval_at_host(&self) -> bool {
+                self.inner().operations.contains(&Operation::Run)
+            }
+            fn view(&self, input: &Value) -> ToolView {
+                if self.inner().scripted() {
+                    ToolView::named(&self.inner().name)
+                } else {
+                    present(&self.inner().source, input, false)
+                }
+            }
+            fn request_view(&self, input: &Value) -> ToolView {
+                present(&self.inner().source, input, true)
+            }
+            fn effect(&self, input: &Value) -> Option<ToolEffect> {
+                if self.inner().operations.contains(&Operation::Todos) {
+                    TodoList::parse(input).ok().map(ToolEffect::Todos)
+                } else {
+                    None
+                }
+            }
+            fn request_note(&self) -> Option<String> {
+                if self.inner().definition.note.as_deref() == Some("memory.delta") {
+                    self.inner().resources.memory.as_ref()?.delta()
+                } else {
+                    None
+                }
+            }
+            async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
+                self.inner()
+                    .execute(args, cx)
+                    .await
+                    .map_err(AgentError::from)
+            }
+        }
+    };
+}
+impl_lua_tool!(LuaTool);
+pub(crate) mod compat;
+
+/// Session reads are injected after child roles are built. The match is
+/// exhaustive so a new host operation cannot be granted implicitly.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Service {
+    Memory,
+    Skills,
+    Models,
+    Reports,
+}
+
+fn profile_services(tool: &LuaTool) -> Result<Vec<Service>, String> {
+    use Operation::*;
+    let mut required = Vec::new();
+    for op in &tool.operations {
+        match op {
+            Read | Write | List | Stat | Snapshot | Batch | Glob | Grep | Run | Get => (),
+            Browse | Recall | Find => required.push(Service::Memory),
+            Skill => required.push(Service::Skills),
+            Models => required.push(Service::Models),
+            Reports => required.push(Service::Reports),
+            Ask | Todos | Spawn | Put | Forget => {
+                return Err(format!(
+                    "{}: unsupported profile operation {}",
+                    tool.name,
+                    op.name()
+                ));
+            }
         }
     }
-    fn request_view(&self, input: &Value) -> ToolView {
-        present(&self.source, input, true)
-    }
-    fn effect(&self, input: &Value) -> Option<ToolEffect> {
-        if self.operations.contains(&Operation::Todos) {
-            TodoList::parse(input).ok().map(ToolEffect::Todos)
-        } else {
-            None
-        }
-    }
-    fn request_note(&self) -> Option<String> {
-        if self.definition.note.as_deref() == Some("memory.delta") {
-            self.resources.memory.as_ref()?.delta()
-        } else {
-            None
-        }
-    }
-    async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
-        self.execute(args, cx).await.map_err(AgentError::from)
-    }
+    Ok(required)
 }
 
 type ToolFactory = Box<dyn Fn() -> Box<dyn Tool> + Send + Sync>;
@@ -219,6 +237,9 @@ type ToolFactory = Box<dyn Fn() -> Box<dyn Tool> + Send + Sync>;
 #[derive(Default)]
 pub struct ToolRegistry {
     tools: BTreeMap<String, ToolFactory>,
+    // Resolve session services only after the router and child roles exist.
+    // These tools never enter a child role's tool list.
+    driver: Vec<(LuaTool, Vec<Service>)>,
 }
 impl ToolRegistry {
     pub fn new() -> Self {
@@ -272,18 +293,60 @@ impl ToolRegistry {
                 return Err(format!("cannot change the operation of {}", b.name));
             }
             let tool = LuaTool::build(&b.name, resources.clone(), Some(b))?;
-            if tool.script.is_some()
+            if tool.scripted()
                 && tool.operations.iter().any(|op| {
                     let name = bundled::gate(op.name());
                     disabled.iter().any(|n| n == name)
                 })
             {
+                tools.tools.remove(&b.name);
                 continue;
             }
-            tools.register(&b.name, move || Box::new(tool.clone()));
+            let services = if tool.scripted() {
+                profile_services(&tool)?
+            } else {
+                vec![]
+            };
+            if !services.is_empty() {
+                tools.tools.remove(&b.name);
+                tools.driver.push((tool, services));
+            } else {
+                tools.register(&b.name, move || Box::new(tool.clone()));
+            }
         }
         Ok(tools)
     }
+    pub(crate) fn needs_memory(&self) -> bool {
+        self.driver
+            .iter()
+            .any(|(_, needs)| needs.contains(&Service::Memory))
+    }
+
+    pub(crate) fn needs_skills(&self) -> bool {
+        self.driver
+            .iter()
+            .any(|(_, needs)| needs.contains(&Service::Skills))
+    }
+
+    pub(crate) fn driver_tools(&self, resources: &Resources) -> Vec<Arc<dyn Tool>> {
+        self.driver
+            .iter()
+            .filter(|(_, needs)| {
+                needs.iter().all(|service| match service {
+                    Service::Reports => resources.spawner.is_some(),
+                    Service::Memory => resources.memory.is_some(),
+                    Service::Skills => resources.skills.is_some(),
+                    Service::Models => resources.catalog.is_some(),
+                })
+            })
+            .map(|(t, _)| {
+                let mut tool = t.clone();
+                tool.resources = resources.clone();
+                Arc::new(tool) as Arc<dyn Tool>
+            })
+            .collect()
+    }
+
     pub(crate) fn mount(
         &mut self,
         profile: &Profile,

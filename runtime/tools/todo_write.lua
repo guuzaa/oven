@@ -6,7 +6,7 @@ oven.register_tool({
     end,
     exclusive = true, plan_only = true, driver_only = true,
     execute = function(a, ctx, self)
-        return call("todo.replace", a)
+        return oven.todo.replace(a)
     end,
     description = "Replace the session TODO list with the given JSON array. Always send the\ncomplete list (full replace, not a patch). Use short stable ids. At most\none item may be in_progress. Call this before starting multi-step work and\nagain after each step's status changes.",
     parameters = {

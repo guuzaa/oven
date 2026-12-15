@@ -191,17 +191,12 @@ fn evaluate(
         prompts.set(name, body)?;
     }
     env.set("prompts", prompts)?;
-    env.set(
-        "yield_request",
-        lua.globals()
-            .get::<Table>("coroutine")?
-            .get::<Function>("yield")?,
-    )?;
+    let (oven, aliases) = crate::host::executor_api(&lua, "profile")?;
+    env.set("oven", oven)?;
+    env.set("direct_bindings", aliases)?;
+    env.set("pairs", lua.globals().get::<Function>("pairs")?)?;
     let (profile, renders, executors): (Table, Table, Table) = lua
-        .load(concat!(
-            include_str!("../../../runtime/operations.lua"),
-            include_str!("../../../runtime/profile.lua")
-        ))
+        .load(include_str!("../../../runtime/profile.lua"))
         .set_environment(env.clone())
         .eval()?;
     if defaults {

@@ -87,14 +87,18 @@ struct Invocation<'a> {
 #[async_trait]
 impl Host for Invocation<'_> {
     async fn request(&self, request: Request) -> Result<Value> {
-        let cap = match &request {
-            Request::Get(_) | Request::Set(..) | Request::Delete(_) => "kv",
-            Request::Emit(..) => "emit",
-            Request::Status(_) => "status",
-            Request::Tool(..) => "call_tool",
-            Request::Read(op, _) => match op.as_str() {
-                "read" | "stat" | "list" => "fs",
-                "glob" | "grep" => "search",
+        use oven_host::Operation::*;
+        let (cap, read) = match &request {
+            Request::Get(_) | Request::Set(..) | Request::Delete(_) => ("kv", None),
+            Request::Emit(..) => ("emit", None),
+            Request::Status(_) => ("status", None),
+            Request::Tool(..) => ("call_tool", None),
+            Request::Read(name, _) => match name.as_str() {
+                "read" => ("fs", Some(Read)),
+                "stat" => ("fs", Some(Stat)),
+                "list" => ("fs", Some(List)),
+                "glob" => ("search", Some(Glob)),
+                "grep" => ("search", Some(Grep)),
                 _ => return Err("unknown read operation".into()),
             },
         };
@@ -102,12 +106,11 @@ impl Host for Invocation<'_> {
         if !self.owner.active() || !manifest.capabilities.contains(cap) {
             return Err(format!("unavailable capability {cap}"));
         }
-        if self.requests.fetch_add(1, Ordering::Relaxed) >= 32 {
+        if self.requests.fetch_add(1, Ordering::Relaxed) >= oven_plugin::MAX_HOST_REQUESTS {
             return Err("host request limit exceeded".into());
         }
         let shared = self.owner.shared.upgrade().ok_or("session closed")?;
         let id = &manifest.id;
-        let structured = matches!(request, Request::Read(..));
         match request {
             Request::Emit(name, data) => {
                 if !valid_name(&name)
@@ -155,17 +158,8 @@ impl Host for Invocation<'_> {
                 {
                     return Err("a tool gate cannot delegate reads from the same instance".into());
                 }
-                if structured {
+                if let Some(op) = read {
                     let mut input = args;
-                    use oven_host::Operation::*;
-                    let op = match name.as_str() {
-                        "read" => Read,
-                        "stat" => Stat,
-                        "list" => List,
-                        "glob" => Glob,
-                        "grep" => Grep,
-                        _ => return Err("unknown read operation".into()),
-                    };
                     if !input.is_object() {
                         return Err("expected a read request".into());
                     }

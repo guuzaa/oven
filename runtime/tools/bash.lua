@@ -1,6 +1,5 @@
 oven.register_tool({
     name = "bash",
-    gates = { "process.run" },
     operations = { "process.run" },
     view = function(a, preview) return label(preview and "run" or "Ran", a.command) end,
     execute = function(a, ctx, self)
@@ -11,7 +10,7 @@ oven.register_tool({
                 "bash: 'timeout_secs' must be between 1 and 86400")
             ms = a.timeout_secs * 1000
         end
-        return call("process.run", {command=command, timeout_ms=ms})
+        return oven.process.run({command=command, timeout_ms=ms})
     end,
     description = "Execute a command with the host shell in the workspace root and return stdout/stderr. Uses PowerShell on Windows and bash (falling back to sh) elsewhere. Use for builds, tests, git, etc. Set timeout_secs for commands that need longer than the default 300 seconds.",
     parameters = {

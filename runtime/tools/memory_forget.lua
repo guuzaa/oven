@@ -23,7 +23,7 @@ oven.register_tool({
     execute = function(a, ctx)
         required(a,"scope","memory_forget")
         required(a,"id","memory_forget")
-        call("memory.forget",a)
+        oven.memory.forget(a)
         return "forgot memory " .. a.scope .. "/" .. a.id
     end,
 })

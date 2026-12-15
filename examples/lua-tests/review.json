@@ -1,0 +1,15 @@
+[
+  {
+    "name": "combine workspace memory and source context",
+    "profile": "../review-context.lua",
+    "key": "tool:review_context",
+    "args": {"query":"testing","path":"README.md","pattern":"cargo"},
+    "calls": [
+      {"op":"memory.search","args":{"query":"testing","scope":"workspace","limit":1},"reply":[{"id":"tests"}]},
+      {"op":"memory.read","args":{"id":"tests","scope":"workspace"},"reply":{"body":"Use offline mode."}},
+      {"op":"search.grep","args":{"pattern":"cargo","path":"README.md","limit":1,"line_bytes":200},"reply":{"matches":[{"path":"README.md","line":2}]}},
+      {"op":"fs.read","args":{"path":"README.md","offset":1,"limit":3},"reply":{"lines":["Tests\n","cargo test --offline\n"]}}
+    ],
+    "expect": "Use offline mode.\nREADME.md:2\nTests\ncargo test --offline\n"
+  }
+]

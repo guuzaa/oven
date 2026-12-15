@@ -8107,3 +8107,62 @@ oven.register_tool({
     app.shutdown().await;
     assert!(format!("{:?}", captured.lock().unwrap()[1].messages).contains("restricted target"));
 }
+
+#[tokio::test]
+async fn profile_composes_session_reads_without_default_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let memory = root.join(".oven/memory");
+    let skill = root.join(".oven/skills/local");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        memory.join("cargo.md"),
+        "---\ntype: fact\ndescription: Cargo\n---\n\nprefer offline builds",
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: local\ndescription: tests\n---\n\nrun cargo test",
+    )
+    .unwrap();
+    std::fs::write(root.join("note"), "workspace note").unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.runtime.defaults = Some(false);
+    cfg.runtime.lua = r#"
+        oven.register_agent({name="review", read_only=true, description="review", instructions="review"})
+        oven.register_tool({name="summary", parameters={type="object"},
+            operations={"fs.read","memory.list","memory.search","memory.read","skills.read","models.list","agent.reports"},
+            execute=function()
+                local scope = {scope="workspace"}
+                local hits = oven.memory.search("Cargo",scope)
+                assert(scope.query==nil and scope.limit==nil)
+                local id = hits[1].id
+                local page = oven.memory.list("workspace")
+                assert(page.entries[1].id==id)
+                assert(type(oven.models.list())=="table" and #oven.agent.reports()==0)
+                return oven.memory.read(id,scope).body .. oven.skills.read("local") .. oven.fs.read("note").lines[1]
+            end})
+    "#.into();
+    let mut builder = AppBuilder::new(root).with_config(cfg).await;
+    builder.load_memory().await;
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("r", "summary", serde_json::json!({})),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    assert_eq!(app.prompt("summary").await.unwrap(), "done");
+    app.shutdown().await;
+    let calls = captured.lock().unwrap();
+    assert_eq!(calls[0].tools.len(), 1);
+    assert_eq!(calls[0].tools[0].name, "summary");
+    let history = format!("{:?}", calls[1].messages);
+    for text in ["prefer offline builds", "run cargo test", "workspace note"] {
+        assert!(history.contains(text), "{history}");
+    }
+}

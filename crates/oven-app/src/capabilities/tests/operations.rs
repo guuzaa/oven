@@ -168,3 +168,74 @@ async fn ordered_large_edit_uses_the_batch_result_and_landed_line_numbers() {
             .ends_with("- 20:key09\n+ 20:甲\n+ 21:乙")
     );
 }
+
+#[tokio::test]
+async fn profile_errors_and_request_budget_stop_before_later_side_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::AppConfig::default();
+    cfg.runtime.defaults = Some(false);
+    cfg.runtime.lua = r#"
+        oven.register_tool({name="probe",parameters={type="object"},operations={"fs.read","fs.write","fs.stat"},
+            execute=function(args)
+                if args.missing then oven.fs.read("missing")
+                else for i=1,32 do oven.fs.stat(".") end end
+                oven.fs.write("bad","bad")
+                return "unexpected"
+            end})
+    "#.into();
+    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let tool = app.tools().merged_tools().remove(0);
+    for (args, message) in [
+        (json!({"missing":true}), "not a file"),
+        (json!({}), "host request limit exceeded"),
+    ] {
+        let error = tool.run(&args, &test_context()).await.unwrap_err();
+        assert!(error.message.contains(message), "{error}");
+        assert!(!dir.path().join("bad").exists());
+    }
+}
+
+#[tokio::test]
+async fn cancelling_a_suspended_executor_does_not_resume_or_publish() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::AppConfig::default();
+    cfg.runtime.defaults = Some(false);
+    cfg.runtime.lua = r#"
+        oven.register_tool({name="slow",parameters={type="object"},operations={"process.run","fs.write"},
+            execute=function(args)
+                oven.process.run(args.command, {timeout_ms=args.ms})
+                oven.fs.write("late","bad")
+                return "unexpected"
+            end})
+    "#.into();
+    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    let tool = app.tools().merged_tools().remove(0);
+    let command = if cfg!(windows) {
+        "Start-Sleep -Seconds 10"
+    } else {
+        "sleep 10"
+    };
+    for cancel in [false, true] {
+        let cx = test_context();
+        let token = cx.cancellation.clone();
+        let args = json!({"command":command, "ms":if cancel {15000} else {100}});
+        let run = tool.run(&args, &cx);
+        tokio::pin!(run);
+        if cancel {
+            tokio::select! {
+                result=&mut run=>panic!("completed before cancellation: {result:?}"),
+                ()=tokio::time::sleep(Duration::from_millis(100))=>token.cancel(),
+            }
+        }
+        let err = tokio::time::timeout(Duration::from_secs(4), run)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.message
+                .contains(if cancel { "cancelled" } else { "timed out" }),
+            "{err}"
+        );
+        assert!(!dir.path().join("late").exists());
+    }
+}

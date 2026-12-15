@@ -1,13 +1,10 @@
 -- Each execution is an independent coroutine. Only a host request suspends it.
-local tools, oven, lib = {}, {}, {}
+local tools, oven, lib = {}, ..., {}
 function oven.register_tool(tool)
     assert(not tools[tool.name] and type(tool.execute) == "function", "invalid tool")
     tools[tool.name] = tool
 end
 
-local function call(op, args)
-    return coroutine.yield(op, args)
-end
 local function check(condition, message)
     if not condition then error(message, 0) end
     return condition

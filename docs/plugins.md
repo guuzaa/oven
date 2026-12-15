@@ -2,7 +2,7 @@
 
 This guide covers the v0.3.0 development branch. The v0.2.0 release predates plugins. Lua 5.4 is embedded in the CLI and desktop executable. You can use either client without installing Lua or configuring plugins.
 
-See [runtime profiles](runtime.md) to change the built-in tools, modes, roles and prompt.
+See [Lua types and offline tests](runtime.md#test-lua-tools) for editor completion and fixture-based testing. See [runtime profiles](runtime.md) to change the built-in tools, modes, roles and prompt.
 
 ## Try a review command
 
@@ -51,7 +51,7 @@ Each declared capability enables the matching API. Register callbacks at load ti
 | `prompt` | `oven.register_prompt` takes a name and a template containing `$ARGUMENTS`. A standalone `name.md` in the plugins folder provides the same command. |
 | `tool` | `oven.register_tool` takes a name, description, object schema in `parameters` and `execute(args, ctx)`. Oven checks required keys, simple property types and `additionalProperties = false`. Check other constraints in the callback. Return text or a JSON-compatible value. |
 | `notify` | `oven.notify(text)` displays a brief notice. |
-| `fs` | `oven.fs.read`, `oven.fs.stat` and `oven.fs.list` use the mounted file reader. |
+| `fs` | `oven.fs.read`, `oven.fs.stat` and `oven.fs.list` read through the workspace host without requiring a mounted tool. |
 | `search` | `oven.search.glob` and `oven.search.grep` return structured matches. |
 | `call_tool` | `oven.call_tool(name, args)` requests a mounted read tool for this step. |
 | `kv` | `oven.kv.get(key)`, `oven.kv.set(key, value)` and `oven.kv.delete(key)` store JSON values across sessions. |

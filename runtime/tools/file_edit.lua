@@ -49,6 +49,7 @@ end
 
 oven.register_tool({
     name = "file_edit",
+    gates = { "text.batch" },
     operations = { "fs.snapshot", "text.batch", "fs.write" },
     view = function(a)
         local v = label("Edited",a.path)
@@ -59,13 +60,13 @@ oven.register_tool({
     execute = function(a, ctx, self)
         local path = required(a, "path", "file_edit")
         check(valid(a.edit))
-        local file = call("fs.snapshot", {path=path})
+        local file = oven.fs.snapshot({path=path})
         local result
         if #a.edit >= 8 and #file.content >= 65536 then
-            result = call("text.batch", {text=file.content, edit=a.edit})
+            result = oven.text.batch({text=file.content, edit=a.edit})
         end
         if type(result) ~= "table" then result = sequential(file, a.edit) end
-        call("fs.write", {path=path, content=result.text, expected_version=file.version})
+        oven.fs.write({path=path, content=result.text, expected_version=file.version})
         return {path=file.path, edits=#a.edit, before=#file.content, after=#result.text}, diff(a.edit, result.lines)
     end,
     description = "Edit a file by replacing text. `edit` is an array of {old_string, new_string} objects applied in order; a single-element array is one edit. Each old_string must match exactly once, so include enough surrounding context to make it unique.",

@@ -1,8 +1,48 @@
 //! The VM keeps only the current call's reply channel, never app or turn handles.
 use crate::worker::Bridge;
-use mlua::{Error, Lua, LuaSerdeExt, Result, Table, Value};
+use mlua::{Error, Function, Lua, LuaSerdeExt, Result, Table, Value};
 use oven_plugin::{Manifest, Request};
 use std::sync::{Arc, Mutex};
+
+/// Install one set of argument adapters. The transport is coroutine.yield for
+/// local executors and the instance's async bridge for external plugins.
+pub(crate) fn install_operations(
+    lua: &Lua,
+    oven: &Table,
+    request: Function,
+    scope: impl mlua::IntoLua,
+) -> Result<Table> {
+    lua.load(include_str!("../../../runtime/operations.lua"))
+        .set_name("runtime/operations.lua")
+        .call((oven, request, scope))
+}
+
+pub(crate) fn api(lua: &Lua) -> Result<Table> {
+    let oven = lua.create_table()?;
+    oven.set("null", lua.null())?;
+    oven.set(
+        "array",
+        lua.create_function(|lua, ()| {
+            let table = lua.create_table()?;
+            table.set_metatable(Some(lua.array_metatable()))?;
+            Ok(table)
+        })?,
+    )?;
+    oven.set(
+        "is_array",
+        lua.create_function(|lua, table: Table| {
+            Ok(table.metatable() == Some(lua.array_metatable()))
+        })?,
+    )?;
+    Ok(oven)
+}
+
+pub(crate) fn executor_api(lua: &Lua, scope: &str) -> Result<(Table, Table)> {
+    let oven = api(lua)?;
+    let request = lua.globals().get::<Table>("coroutine")?.get("yield")?;
+    let aliases = install_operations(lua, &oven, request, scope)?;
+    Ok((oven, aliases))
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct HostBridge(Arc<Mutex<Option<Bridge>>>);
@@ -103,54 +143,28 @@ impl HostBridge {
                 })?,
             )?;
         }
-        for (namespace, operations) in [
-            ("fs", &["read", "stat", "list"][..]),
-            ("search", &["glob", "grep"][..]),
-        ] {
-            if !caps.contains(namespace) {
-                continue;
+        if caps.contains("fs") || caps.contains("search") {
+            let scope = lua.create_table()?;
+            for group in ["fs", "search"] {
+                scope.set(group, caps.contains(group))?;
             }
-            let api = lua.create_table()?;
-            for &op in operations {
-                let host = bridge.clone();
-                api.set(
-                    op,
-                    lua.create_async_function(
-                        move |lua, (arg, options): (Value, Option<Table>)| {
-                            let host = host.clone();
-                            async move {
-                                let args = match arg {
-                                    Value::Table(t) => t,
-                                    Value::String(s) => {
-                                        let t = match options {
-                                            Some(t) => t,
-                                            None => lua.create_table()?,
-                                        };
-                                        t.set(
-                                            if namespace == "fs" { "path" } else { "pattern" },
-                                            s,
-                                        )?;
-                                        t
-                                    }
-                                    _ => {
-                                        return Err(Error::runtime(
-                                            "expected a string or options table",
-                                        ));
-                                    }
-                                };
-                                let data = host
-                                    .send(Request::Read(
-                                        op.into(),
-                                        lua.from_value(Value::Table(args))?,
-                                    ))
-                                    .await?;
-                                lua.to_value(&data)
-                            }
-                        },
-                    )?,
-                )?;
-            }
-            oven.set(namespace, api)?;
+            let host = bridge.clone();
+            let request = lua.create_async_function(move |lua, (id, args): (String, Table)| {
+                let host = host.clone();
+                async move {
+                    let (_, op) = id
+                        .split_once('.')
+                        .ok_or_else(|| Error::runtime("invalid operation"))?;
+                    let data = host
+                        .send(Request::Read(
+                            op.into(),
+                            lua.from_value(Value::Table(args))?,
+                        ))
+                        .await?;
+                    lua.to_value(&data)
+                }
+            })?;
+            install_operations(lua, oven, request, scope)?;
         }
         if caps.contains("call_tool") {
             let host = bridge.clone();

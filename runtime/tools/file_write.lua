@@ -1,6 +1,5 @@
 oven.register_tool({
     name = "file_write",
-    gates = { "fs.write" },
     operations = { "fs.write" },
     view = function(a)
         local view = label("Wrote", a.path)
@@ -13,7 +12,7 @@ oven.register_tool({
     end,
     exclusive = true,
     execute = function(a, ctx, self)
-        return call("fs.write", {path=required(a,"path","file_write"), content=required(a,"content","file_write")})
+        return oven.fs.write({path=required(a,"path","file_write"), content=required(a,"content","file_write")})
     end,
     description = "Write text content to a file, creating parent directories as needed. Overwrites.",
     parameters = {

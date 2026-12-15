@@ -35,7 +35,7 @@ oven.register_tool({
     end,
     service = "agents", driver_only = true,
     configure = function(description, schema, roles)
-        local names = array()
+        local names = oven.array()
         for i, role in ipairs(roles) do
             names[i] = role.name
             description = description .. " `" .. role.name .. "` — " .. role.description .. ";"
@@ -65,7 +65,7 @@ oven.register_tool({
                 (#read_only > 0 and table.concat(read_only,", ") or "no roles; use your own tools"), 0)
         end
         request.role = name
-        local r = call("agent.spawn", request)
+        local r = oven.agent.spawn(request)
         if r.background then
             local why = r.detached and "is still running: the user wrote to you, so it moved to the background." or
                 "started in the background."

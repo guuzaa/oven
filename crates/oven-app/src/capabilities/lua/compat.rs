@@ -1,21 +1,9 @@
 //! Source compatibility for clients constructing a named tool directly.
 //! The application itself resolves declarations through Lua, never this module.
-use super::{
-    lua::{LuaTool, present},
-    services::Resources,
-};
-use async_trait::async_trait;
-use oven_agent::{
-    ModelCatalog, RoleSpec, SubagentSpawner, Tool, ToolCaps, ToolEffect, ToolOutcome, TurnContext,
-};
-use oven_proto::{AgentError, Question, ToolView};
-use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    path::PathBuf,
-    sync::{Arc, LazyLock},
-    time::Duration,
-};
+use super::*;
+use oven_agent::{ModelCatalog, RoleSpec, SubagentSpawner};
+use oven_proto::Question;
+use std::{sync::LazyLock, time::Duration};
 
 /// Compatibility projection of the default Lua profile for API clients.
 pub struct BuiltinTool {
@@ -37,7 +25,7 @@ pub static BUILTIN_TOOLS: LazyLock<Vec<BuiltinTool>> = LazyLock::new(|| {
         .collect()
 });
 
-macro_rules! forward {
+macro_rules! named {
     ($t:ident,$name:literal,$verb:literal) => {
         impl $t {
             pub const NAME: &'static str = $name;
@@ -46,42 +34,7 @@ macro_rules! forward {
                 present(Self::NAME, input, false)
             }
         }
-        #[async_trait]
-        impl Tool for $t {
-            fn name(&self) -> &str {
-                Self::NAME
-            }
-            fn description(&self) -> &str {
-                self.inner().description()
-            }
-            fn schema(&self) -> Arc<Value> {
-                self.inner().schema()
-            }
-            fn view(&self, args: &Value) -> ToolView {
-                self.inner().view(args)
-            }
-            fn request_view(&self, args: &Value) -> ToolView {
-                self.inner().request_view(args)
-            }
-            fn request_note(&self) -> Option<String> {
-                self.inner().request_note()
-            }
-            fn caps(&self) -> ToolCaps {
-                self.inner().caps()
-            }
-            fn allow_plugin_read(&self) -> bool {
-                self.inner().allow_plugin_read()
-            }
-            fn approval_at_host(&self) -> bool {
-                self.inner().approval_at_host()
-            }
-            fn effect(&self, args: &Value) -> Option<ToolEffect> {
-                self.inner().effect(args)
-            }
-            async fn run(&self, args: &Value, cx: &TurnContext) -> Result<ToolOutcome, AgentError> {
-                self.inner().run(args, cx).await
-            }
-        }
+        impl_lua_tool!($t);
     };
 }
 macro_rules! bound {
@@ -95,7 +48,7 @@ macro_rules! bound {
                 Self(LuaTool::bundled(Self::NAME, resources))
             }
         }
-        forward!($t, $name, $verb);
+        named!($t, $name, $verb);
     };
 }
 macro_rules! workspace {
@@ -131,7 +84,7 @@ macro_rules! unit {
                 &TOOL
             }
         }
-        forward!($t, $name, $verb);
+        named!($t, $name, $verb);
     };
 }
 unit!(AnswerTool, "answer", "Asked");

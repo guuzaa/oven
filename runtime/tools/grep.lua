@@ -1,6 +1,5 @@
 oven.register_tool({
     name = "grep",
-    gates = { "search.grep" },
     operations = { "search.grep" },
     view = search_view("Searched", true),
     delegate = "grep",
@@ -8,7 +7,7 @@ oven.register_tool({
         required(a, "pattern", "grep")
         a.limit = limit(a.limit, self.limit)
         a.line_bytes = self.line_bytes
-        return call("search.grep", a)
+        return oven.search.grep(a)
     end,
     description = "Search file contents with a regex. Returns matching lines as path:line:content (paths relative to the workspace root). Respects .gitignore; skips binary files.",
     parameters = {

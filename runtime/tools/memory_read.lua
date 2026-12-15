@@ -21,13 +21,13 @@ oven.register_tool({
     service = "memory",
     note = "memory.delta",
     execute = function(a, ctx)
-        local note = call("memory.read",{scope=required(a,"scope","memory_read"),id=required(a,"id","memory_read")})
+        local note = oven.memory.read({scope=required(a,"scope","memory_read"),id=required(a,"id","memory_read")})
         local lines = {}
         for _, key in ipairs({"kind", "description", "title", "timestamp", "status", "superseded_by", "stale_after"}) do
             if type(note[key]) == "string" then lines[#lines+1] = key .. ": " .. note[key] end
         end
         if note.due == true then lines[#lines+1] = "Review due. Verify before use." end
-        if note.due == null then lines[#lines+1] = "Invalid stale_after. Review required." end
+        if note.due == oven.null then lines[#lines+1] = "Invalid stale_after. Review required." end
         if type(note.tags) == "table" then lines[#lines+1] = "tags: " .. table.concat(note.tags, ", ") end
         if #note.related > 0 then
             for i, id in ipairs(note.related) do note.related[i] = a.scope .. "/" .. id end

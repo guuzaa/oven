@@ -14,6 +14,6 @@ oven.register_tool({
     },
     service = "skills",
     execute = function(a, ctx)
-        return call("skills.read", {id=required(a, "skill_id", "skill_read")})
+        return oven.skills.read({id=required(a, "skill_id", "skill_read")})
     end,
 })

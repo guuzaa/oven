@@ -224,6 +224,7 @@ impl AppBuilder {
         self.instructions.clear();
         if let Ok(profile) = &self.profile {
             if profile.prompt.context
+                || self.tools.needs_skills()
                 || profile.tools.iter().any(|n| {
                     DEFINITIONS
                         .get(n)
@@ -273,7 +274,8 @@ impl AppBuilder {
     /// builder mounts no memory tools and adds nothing to the system prompt.
     pub async fn load_memory(&mut self) {
         if !self.profile.as_ref().is_ok_and(|p| {
-            !p.prompt.memory.is_empty()
+            self.tools.needs_memory()
+                || !p.prompt.memory.is_empty()
                 || p.tools.iter().any(|n| {
                     DEFINITIONS
                         .get(n)
@@ -417,15 +419,23 @@ impl AppBuilder {
         });
 
         let mut tools = base;
+        let mut resources = Resources::new(&self.root);
         if self.config.subagents.enabled && !profile.agents.is_empty() {
+            resources.bind_agents(subagents.clone(), subagents.role_specs());
+        }
+        resources.catalog = Some(Arc::new(RouterCatalog::new(router.clone())));
+        if resources.spawner.is_some() {
             let mut registry = ToolRegistry::new();
-            let mut resources = Resources::agents(subagents.clone(), subagents.role_specs());
-            resources.catalog = Some(Arc::new(RouterCatalog::new(router.clone())));
             registry
-                .mount(profile, Some("agents"), resources)
+                .mount(profile, Some("agents"), resources.clone())
                 .map_err(AppError::Runtime)?;
             tools.extend(registry.merged_tools());
         }
+        resources.memory = self.memory.clone();
+        if self.tools.needs_skills() {
+            resources.skills = Some(Arc::new(self.skills.sources().into_iter().collect()));
+        }
+        tools.extend(self.tools.driver_tools(&resources));
         let mut names = std::collections::HashSet::new();
         for tool in &tools {
             if !names.insert(tool.name()) {

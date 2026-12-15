@@ -14,7 +14,7 @@ oven.register_tool({
     },
     view = function(a) return label("Fetched",a.url) end,
     execute = function(a)
-        local page = call("http.get", {url=required(a,"url","web_fetch")})
+        local page = oven.http.get({url=required(a,"url","web_fetch")})
         if lib.html.is_html(page) then
             return lib.html.to_markdown(page.body)
         end

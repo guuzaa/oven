@@ -45,6 +45,9 @@ pub(super) async fn invoke(
     match op {
         Operation::Browse => {
             let p: Page = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            if !(1..=30).contains(&p.limit) {
+                return Err("memory.list limit must be 1–30".into());
+            }
             store
                 .topic_page(p.scope, &p.path, p.offset, p.limit)
                 .map(|page| json!(page))
@@ -52,6 +55,9 @@ pub(super) async fn invoke(
         }
         Operation::Find => {
             let q: Query = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+            if !(1..=20).contains(&q.limit) {
+                return Err("memory.search limit must be 1–20".into());
+            }
             let hits = store
                 .search_filtered(
                     &q.query,

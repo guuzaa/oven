@@ -46,7 +46,7 @@ oven.register_tool({
         check(not a.status or a.status=="stable" or a.status=="draft" or a.status=="deprecated",err)
         check(trimmed(a.query) or a.status or (a.tags and #a.tags>0),err)
         for _,tag in ipairs(a.tags or {}) do check(trimmed(tag),err) end
-        local hits = call("memory.search",a)
+        local hits = oven.memory.search(a)
         if #hits == 0 then return "No matching memories" end
         local out = {}
         for i,e in ipairs(hits) do

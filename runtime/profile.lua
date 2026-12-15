@@ -6,15 +6,14 @@ local function register(entries, spec)
     entries[#entries + 1] = spec
 end
 local renders, executors = {}, {}
-oven = {
+local aliases = direct_bindings
+direct_bindings = nil
+local declarations = {
     set_tools = function(names) result.tools = names end,
     register_mode = function(spec) register(result.modes, spec) end,
     register_agent = function(spec) register(result.agents, spec) end,
     set_prompt = function(spec) result.prompt = spec end,
     checklist = function(spec) result.checklist = spec end,
-    fs = operations.fs,
-    search = operations.search,
-    process = operations.process,
     register_tool = function(spec)
         local binding = {}
         for key, value in pairs(spec) do
@@ -37,4 +36,5 @@ oven = {
         register(result.bindings, binding)
     end,
 }
+for k,v in pairs(declarations) do oven[k] = v end
 return result, renders, executors

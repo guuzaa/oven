@@ -5,6 +5,9 @@ pub use manifest::{HOOKS, Manifest, valid_name};
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Applies to each profile tool execution or plugin callback.
+pub const MAX_HOST_REQUESTS: usize = 32;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone)]

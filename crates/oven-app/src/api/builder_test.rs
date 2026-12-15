@@ -481,3 +481,31 @@ async fn write_does_not_change_the_driver_system_prompt() {
     .unwrap();
     assert!(raw.contains("brand new description"));
 }
+
+#[tokio::test]
+async fn session_profile_tools_are_driver_only_and_honor_disabled_operations() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.runtime.lua = r#"
+        oven.register_tool({name="summary",parameters={type="object"},
+            operations={"models.list","agent.reports"},execute=function() return "ok" end})
+    "#
+    .into();
+    let allowed = capture(root.path(), cfg.clone()).await;
+    assert!(has_tool(&allowed.driver_tools, "summary"));
+    assert!(!has_tool(&allowed.explore_tools, "summary"));
+    assert!(!has_tool(&allowed.general_tools, "summary"));
+    for op in ["task_output", "list_models"] {
+        cfg.runtime.disable_tools = vec![op.into()];
+        assert!(!has_tool(
+            &capture(root.path(), cfg.clone()).await.driver_tools,
+            "summary"
+        ));
+    }
+    cfg.runtime.disable_tools.clear();
+    cfg.subagents.enabled = false;
+    assert!(!has_tool(
+        &capture(root.path(), cfg).await.driver_tools,
+        "summary"
+    ));
+}

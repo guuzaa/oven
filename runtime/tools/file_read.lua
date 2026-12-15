@@ -6,7 +6,7 @@ oven.register_tool({
     delegate = "fs",
     execute = function(a, ctx, self)
         local path = required(a, "path", "file_read")
-        return call("fs.read", {path=path, offset=math.max(1, limit(a.offset, 1)), limit=limit(a.limit, 0)})
+        return oven.fs.read({path=path, offset=math.max(1, limit(a.offset, 1)), limit=limit(a.limit, 0)})
     end,
     description = "Read a UTF-8 text file. Returns selected source lines with their 1-based line numbers in the format `<line>:<content>`, along with the file path and returned line range. Optionally restrict the range with `offset` and `limit`.",
     parameters = {

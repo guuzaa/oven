@@ -464,7 +464,7 @@ subagents holding the old router finish their requests on it.
 
 ## Tools, MCP and skills
 
-[Lua declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in `compat.rs` offer access to the same Lua tools. Application startup resolves the Lua catalog directly.
+[Lua declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in [lua/compat.rs](../crates/oven-app/src/capabilities/lua/compat.rs) offer access to the same Lua tools. Application startup resolves the Lua catalog directly.
 
 The execution adapter resumes a Lua coroutine until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation in Ask mode carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
 

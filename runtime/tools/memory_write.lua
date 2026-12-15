@@ -51,7 +51,7 @@ oven.register_tool({
         for _,tag in ipairs(a.tags or {}) do
             check(trimmed(tag) and not tag:find("[\r\n]"), "tags must be nonempty single lines")
         end
-        local r = call("memory.put",a)
+        local r = oven.memory.put(a)
         local name = a.scope .. "/" .. a.id
         local text = "created memory " .. name
         if r.existing then text = "Already saved as " .. a.scope .. "/" .. r.existing end

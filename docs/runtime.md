@@ -87,16 +87,52 @@ Register a name, an object schema in `parameters`, a description, the `operation
 | `fs.write` | `oven.fs.write(path, content)` or the versioned form above | Path and byte count |
 | `search.glob`, `search.grep` | `oven.search.glob(pattern, options)`, `oven.search.grep(pattern, options)` | Matches and limit |
 | `process.run` | `oven.process.run(command, {timeout_secs=30})` | `stdout`, `stderr` and exit `code` |
+| `http.get` | `oven.http.get(url)` | UTF-8 body and content_type, up to 2 MiB |
+| `text.batch` | `oven.text.batch({text=text, edit=edits})` | Updated text and line numbers, or `oven.null` when sequential handling is required |
+| `memory.list` | `oven.memory.list("workspace", {limit=10})` | Topic entries and next offset, or `oven.null` for a missing topic |
+| `memory.search` | `oven.memory.search(query, {scope="workspace", limit=5})` | Matching summaries with id and scope |
+| `memory.read` | `oven.memory.read(id, {scope="workspace"})` | Note body and metadata |
+| `skills.read` | `oven.skills.read(id)` | Contents of a registered skill |
+| `models.list` | `oven.models.list()` | Available model slugs and token limits |
+| `agent.reports` | `oven.agent.reports()` or `oven.agent.reports(name)` | Child progress and available reports |
 
-These calls work without mounting a corresponding model tool. The host checks the operation declaration at every suspension. A profile tool can replace an ordinary bundled workspace tool under the same name. Session services and driver-only names are reserved. Use `oven.fs.edit` as a direct binding to the bundled edit tool. For custom edits, combine snapshot and write.
+These calls work without mounting a corresponding model tool. The host checks the operation declaration at every suspension. A profile tool can replace an ordinary bundled workspace tool under the same name. The names of bundled session tools and driver-only tools are reserved. Use `oven.fs.edit` as a direct binding to the bundled edit tool. For custom edits, combine snapshot and write.
 
 Tool access follows the declared operations. Ask hides writers and requires a separate approval for every command using its actual text. Agent and custom modes permit execution by default. Use mode tool lists and the disable filters to narrow access. A profile executor can only run in response to a tool call. External plugin callbacks retain their own capability boundary.
 
 Snapshot writes reject content changes observed before publication. Oven serializes its own version checks and writes in this process. Another process can still write between the final check and rename. Atomic replacement can change the inode. A failed later operation does not roll back earlier successful operations.
 
+## Shared operations and session access
+
+Bundled tools, user executors and plugin callbacks use the same [argument adapters](../runtime/operations.lua). For example, `oven.fs.read("note", {limit=3})` and `oven.fs.read({path="note",limit=3})` are equivalent. The adapters leave the caller’s options unchanged. `oven.array()` creates an empty JSON array, `oven.is_array(t)` checks for the JSON array marker and `oven.null` represents JSON null.
+
+| Environment | Available operations | Authorization |
+| --- | --- | --- |
+| External plugin | Structured file reads, stat, directory listing, glob and grep | Approved manifest capabilities `fs` and/or `search`, plus mode and step checks. Plugin-specific APIs are in the [plugin guide](plugins.md). |
+| User profile | All entries in the operation table above | Declare each operation in the tool. A disabled underlying tool also blocks custom executors that declare its operations. |
+| Bundled definitions | Profile operations plus `ui.ask`, `todo.replace`, `memory.put`, `memory.forget` and `agent.spawn` | Per-tool declarations and host checks |
+
+A user tool that declares any memory, skill, model or report operation runs only on the main agent. The builder resolves its services after creating the child roles. Call `AppBuilder::load_memory()` when embedding Oven to enable memory. Report readers require enabled subagents and a declared role. A missing service leaves the dependent tool unmounted. Memory scopes are `workspace` and `user`. List pages accept 1–30 entries and searches accept 1–20. Reading a note outside Ask mode updates its usage history. In external plugins, `oven.skills` contains packaged skill text only.
+
+Try [review-context.lua](../examples/review-context.lua) as a user executor. It combines a workspace memory search, a note read and a source excerpt in one tool call. Use [the offline fixture](../examples/lua-tests/review.json) to try the same logic without access to a real project or memory store.
+
+## Test Lua tools
+
+Add [runtime/types](../runtime/types/) to the Lua Language Server setting `Lua.workspace.library` and use Lua 5.4. [oven.lua](../runtime/types/oven.lua) describes the combined API for completion. Actual availability depends on the table above. The declarations are excluded from executable scripts.
+
+From the repository root run the standalone fixture runner. It uses the embedded VM and requires no provider, credentials, plugin installation or separate Lua executable.
+
+```sh
+cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/tools.json examples/lua-tests/review.json
+```
+
+Each JSON file holds a nonempty array of cases. Use `name`, `key`, `args`, optional `context`, ordered `calls` and an exact JSON `expect`. Paths are relative to the suite. Set `plugin` for an API 1 plugin or package, `profile` for a Lua profile or runtime TOML, or omit both for a bundled tool. Use `tool:<name>` for tools. Plugin commands use `command:<name>` and hooks use their hook name. Each case starts fresh. The runner verifies operation names and arguments before supplying each mock reply. Unexpected, missing or mismatched requests and wrong results fail the command.
+
+The runner reads the named fixtures and scripts locally. Requests made by callbacks never reach real services. Test app policy, approvals, storage and cancellation separately with the workspace integration tests. The [performance example](../crates/oven-app/examples/profile_lua.rs) exercises real temporary files and the three-cycle review plugin. See [D29](plugin-decisions.md#d29统一-lua-操作与会话读取) for the measurements and their scope.
+
 ## Add a bundled tool
 
-Add a Lua file under `runtime/tools/` and include its name in `runtime/init.lua` to enable it by default. The build discovers files automatically. Define `operations` and `execute`, and use `call(operation, args)` to suspend until the host replies. See [file_edit.lua](../runtime/tools/file_edit.lua) for a multi-operation tool and [task.lua](../runtime/tools/task.lua) for a session-backed tool. The built-in scripts are trusted and embedded. A change to them requires a rebuild.
+Add a Lua file under `runtime/tools/` and include its name in `runtime/init.lua` to enable it by default. The build discovers files automatically. Define `operations` and `execute`, and call methods such as `oven.fs.snapshot(path)` to suspend until the host replies. See [file_edit.lua](../runtime/tools/file_edit.lua) for a multi-operation tool and [task.lua](../runtime/tools/task.lua) for a session-backed tool. The built-in scripts are trusted and embedded. A change to them requires a rebuild.
 
 ### Shared Lua helpers
 

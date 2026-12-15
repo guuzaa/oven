@@ -39,12 +39,16 @@ impl Resources {
         }
     }
     pub fn agents(spawner: Arc<dyn SubagentSpawner>, roles: Vec<RoleSpec>) -> Self {
-        let mut r = Self::new(".");
-        r.spawner = Some(spawner);
-        r.roles=Value::Array(roles.iter().map(|role|{
-            json!({"name":role.name,"description":role.description,"read_only":role.read_only})
+        let mut resources = Self::new(".");
+        resources.bind_agents(spawner, roles);
+        resources
+    }
+
+    pub fn bind_agents(&mut self, spawner: Arc<dyn SubagentSpawner>, roles: Vec<RoleSpec>) {
+        self.spawner = Some(spawner);
+        self.roles = Value::Array(roles.into_iter().map(|role| {
+            json!({"name":role.name, "description":role.description, "read_only":role.read_only})
         }).collect());
-        r
     }
 }
 
@@ -65,10 +69,10 @@ impl Services for Invocation<'_> {
         cx.check_operation(name, permission)?;
         // Custom executors can transform arguments. Gate the actual arguments,
         // even if the outer tool name or its arguments look benign.
-        if (self.tool.script.is_some() || self.tool.source != *name)
+        if (self.tool.scripted() || self.tool.source != *name)
             && let Some(hooks) = &cx.hooks
         {
-            let gate = if self.tool.script.is_some() {
+            let gate = if self.tool.scripted() {
                 oven_lua::bundled::gate(op.name())
             } else {
                 &self.tool.source

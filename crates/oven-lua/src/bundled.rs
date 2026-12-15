@@ -44,23 +44,10 @@ impl Tools {
         for key in ["dofile", "loadfile", "load"] {
             lua.globals().raw_remove(key)?;
         }
-        lua.globals().set("null", lua.null())?;
-        lua.globals().set(
-            "array",
-            lua.create_function(|lua, ()| {
-                let t = lua.create_table()?;
-                t.set_metatable(Some(lua.array_metatable()))?;
-                Ok(t)
-            })?,
-        )?;
-        lua.globals().set(
-            "is_array",
-            lua.create_function(|lua, t: Table| Ok(t.metatable() == Some(lua.array_metatable())))?,
-        )?;
         let table = lua
             .load(include_str!(concat!(env!("OUT_DIR"), "/tools.lua")))
             .set_name("runtime/tools")
-            .eval()?;
+            .call(crate::host::executor_api(&lua, "bundled")?.0)?;
         Ok(Self { lua, table })
     }
 }
@@ -93,7 +80,10 @@ pub static DEFINITIONS: LazyLock<BTreeMap<String, Definition>> = LazyLock::new(|
 pub fn gate(operation: &str) -> &str {
     DEFINITIONS
         .iter()
-        .find(|(_, def)| def.gates.iter().any(|op| op == operation))
+        .find(|(_, def)| {
+            def.gates.iter().any(|op| op == operation)
+                || (def.operations.len() == 1 && def.operations[0] == operation)
+        })
         .map_or(operation, |(name, _)| name)
 }
 

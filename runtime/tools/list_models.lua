@@ -8,7 +8,7 @@ oven.register_tool({
     },
     service = "agents", driver_only = true,
     execute = function(a, ctx)
-        local models = call("models.list", {})
+        local models = oven.models.list({})
         if #models == 0 then return "no models are available; configure a provider with /setup" end
         local function tokens(n) return n == 0 and "unknown" or n end
         local out = {}

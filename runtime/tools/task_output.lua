@@ -16,7 +16,7 @@ oven.register_tool({
     end,
     service = "agents", driver_only = true,
     execute = function(a, ctx)
-        local reports = call("agent.reports", {name=trimmed(a.name)})
+        local reports = oven.agent.reports({name=trimmed(a.name)})
         if #reports == 0 then return "no subagents have run in this session" end
         local out = {}
         for i,r in ipairs(reports) do

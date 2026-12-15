@@ -95,16 +95,7 @@ impl Vm {
         ] {
             env.set(key, lua.globals().get::<mlua::Value>(key)?)?;
         }
-        let oven = lua.create_table()?;
-        oven.set("null", lua.null())?;
-        oven.set(
-            "array",
-            lua.create_function(|lua, ()| {
-                let table = lua.create_table()?;
-                table.set_metatable(Some(lua.array_metatable()))?;
-                Ok(table)
-            })?,
-        )?;
+        let oven = crate::host::api(&lua)?;
         oven.set("skills", lua.create_table()?)?;
         env.set("oven", oven.clone())?;
         let functions = lua.create_table()?;
