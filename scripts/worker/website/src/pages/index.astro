@@ -35,12 +35,19 @@ const features = [
     "How memory works",
     "memory",
   ],
+  [
+    "Your plugins.",
+    "Turn a review checklist into a command.",
+    "Add /review to the terminal and desktop with a single Lua file. Inspect the source and permissions before enabling it. Try the Lua preview in a source build of the plugin branch.",
+    "Use and write Lua plugins",
+    "plugins",
+  ],
 ];
 ---
 
 <Layout
   title="Your code. Your models. Your memory."
-  description="An open-source coding agent for desktop and terminal. Choose your models and keep project knowledge across sessions."
+  description="An open-source coding agent for desktop and terminal. Choose your models, keep project knowledge and extend Oven with Lua plugins."
 >
   <section class="relative isolate overflow-hidden pb-20 text-center">
     <div class="wrap pt-10 sm:pt-16">
@@ -119,7 +126,7 @@ const features = [
   <div id="features" class="wrap max-w-5xl!">
     {features.map(([title, headline, body, link, anchor], i) => (
       <section class="grid items-center gap-10 border-t border-rule py-16 md:grid-cols-2 md:gap-20 md:py-24">
-        <div class:list={[i === 1 && "md:order-last"]}>
+        <div class:list={[i % 2 === 1 && "md:order-last"]}>
           <p class="eyebrow">
             0{i + 1} / {title}
           </p>
@@ -173,6 +180,19 @@ const features = [
               </div>
               <p class="text-xl leading-snug font-medium tracking-tight">
                 Keep human-readable output by default. Use <code class="text-brand">--json</code> for scripts.
+              </p>
+            </div>
+          )}
+          {i === 3 && (
+            <div class="w-full rounded-xl bg-surface p-6 shadow-lg">
+              <div class="flex items-center gap-2 border-b border-rule pb-4 font-mono text-sm">
+                <FileCode size={16} /> review.lua
+              </div>
+              <p class="my-5 font-mono text-sm">
+                <span class="text-brand">/review</span> focus on error handling
+              </p>
+              <p class="text-sm leading-relaxed text-secondary">
+                Check correctness and test coverage. Cite file and line numbers.
               </p>
             </div>
           )}

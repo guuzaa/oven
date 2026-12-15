@@ -11,7 +11,13 @@ See [Lua types and offline tests](runtime.md#test-lua-tools) for editor completi
 3. Run `/review focus on error handling`. The command adds review guidance for this turn. The user input stays in history. Future turns omit the extra guidance.
 4. Run `/plugins disable review` to stop the plugin and revoke local approval for this version.
 
-Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Run `/plugins reload` in other open clients to apply revocations. A reload checks existing approvals even if another plugin fails discovery.
+To test the [review command](../examples/lua-tests/commands.json) with and without arguments before installing it, run this from the repository root. The runner uses the embedded Lua VM and needs no model or API key.
+
+```sh
+cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/commands.json
+```
+
+Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins and the user profile Lua script. The bundled `/loop` remains available with the default profile. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Run `/plugins reload` in other open clients to apply revocations. A reload checks existing approvals even if another plugin fails discovery.
 
 Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Resource limits and separate Lua states do not provide OS-level isolation. The host exposes no general file, shell or network library to Lua. Agent tools still use Oven’s normal permissions.
 
@@ -111,17 +117,20 @@ oven.register_tool({
 
 ### Hooks
 
-| Hook | Input and result |
-| --- | --- |
-| `session_start` | Runs when a fresh instance activates. Clearing a conversation recreates the instance. Compaction preserves it. |
-| `before_turn` | Return `{instruction = "..."}` to append one system instruction for the turn. |
-| `before_step`, `build_context` | Read `ctx.index`. Return `instruction` for this model request or `tools` to narrow the allowed tool names. Multiple lists intersect. A callback error or timeout stops the turn before the next model request. |
-| `before_tool_call` | Read `ctx.name` and `ctx.args`. Return `{block = true, reason = "..."}` to refuse the call. An error refuses the call too. |
-| `after_tool_call` | Observe `ctx.name` and `ctx.outcome` after results have been collected. |
-| `after_step` | Observe `ctx.text`, `ctx.index` and `ctx.final`. |
-| `before_finish` | Inspect `ctx.text`. Return nothing to accept, `{action = "continue", instruction = "..."}` to request another step or `{action = "abort", reason = "..."}` to stop. You can include a short `reason` on a continuation too. |
+See [Hook timing](hooks.md) for a three-step walkthrough, callback inputs and return values, failure handling and a complete plugin that checks a draft once.
 
-Hooks run in plugin ID order. Continuation requests combine into one extra step and count toward the regular iteration limit. Abort takes precedence. Full traces retain up to 1,024 bytes of the reason for each selected decision. The default trace keeps the plugin IDs and drops the reasons. A cancelled candidate is discarded. The headless client returns the accepted answer. The [plan and execute example](../examples/plugins/plan-execute.lua) uses two hooks to limit tools until planning finishes.
+| Hook | When it runs | What the callback can do |
+| --- | --- | --- |
+| [`session_start`](hooks.md#1-session_start) | Once per fresh instance, after registration checks and before activation | Initialize session state. An error prevents activation. |
+| [`before_turn`](hooks.md#2-before_turn) | After input enters history, before the first step | Return `{instruction = "..."}` for the entire turn. |
+| [`before_step`](hooks.md#3-before_step) | After each `StepStarted`, before request assembly | Read `ctx.index` and return `instruction`, `tools` or `prefer_tools` for this request. |
+| [`build_context`](hooks.md#4-build_context) | After all `before_step` callbacks, before the model call | Same fields. Tool lists intersect. An error in either request hook stops the turn. |
+| [`before_tool_call`](hooks.md#5-before_tool_call) | After resolving a call, before normal dispatch and approval | Check `ctx.name` and `ctx.args`. Return `{block = true, reason = "..."}` to refuse it. Errors also refuse it. |
+| [`after_tool_call`](hooks.md#6-after_tool_call) | Once per model call in request order, after the entire batch is recorded | Observe `ctx.index`, `ctx.name` and `ctx.outcome`, including rejections. |
+| [`after_step`](hooks.md#7-after_step) | After any tool observations, before the step closes | Read `ctx.index`, `ctx.text` and `ctx.final`. True means a candidate answer awaits review. |
+| [`before_finish`](hooks.md#8-before_finish) | After `after_step` on each candidate without tool calls | Read `ctx.index` and `ctx.text`. Return nothing to accept, `{action = "continue", instruction = "..."}` to request another step or `{action = "abort", reason = "..."}` to stop. |
+
+The active bundled command runs its turn hooks first, followed by external plugins in plugin ID order. Continuation requests combine into one extra step and count toward the regular iteration limit. Abort takes precedence. Full traces retain up to 1,024 bytes of the reason for each selected decision. The default trace keeps the plugin IDs and drops the reasons. A cancelled candidate is discarded. The headless client returns the accepted answer. The [plan and execute example](../examples/plugins/plan-execute.lua) uses two hooks to limit tools until planning finishes.
 
 Command callbacks and hooks for the resulting turn share the same `ctx.turn.id` and `ctx.turn.state`. Use `ctx.turn.state` for per-turn flags and `ctx.session.state` or `ctx.agent.state` for longer-lived values. Context fields are copies. Each plugin instance owns its own state. Closing and reopening a conversation starts fresh. The current adapters register on the main agent only. A session with plugins saves a companion `<session-id>.plugins.json` containing IDs and digests. It enables warnings about missing versions on resume. It never grants approval or restores plugin state.
 

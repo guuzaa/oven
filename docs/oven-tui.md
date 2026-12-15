@@ -11,6 +11,12 @@ Nothing in this crate is reachable except the `oven` binary:
 src/bin/oven-cli.rs  →  Cli::parse().run()  →  Ui::new(app).run()
 ```
 
+## Lua commands and plugins
+
+Use `/plugins` to list installed plugins and `/plugins inspect <id>` to review the source or diff and requested capabilities. With an empty composer, Ctrl+Y fills in the action for the displayed snapshot. Check the command and press Enter to submit it. Use `/plugins close` to dismiss the review.
+
+Run `/plugins reload` after changing plugin files. Use `/plugins disable <id>` to revoke approval. The [plugin guide](plugins.md) walks through adding `/review`. The [default profile](runtime.md#bundled-commands) also supplies `/loop <goal>` without any plugin installation.
+
 ## Images
 
 Use `/attach <path>` for a PNG or JPEG, or `/paste-image` (Ctrl+V) for the

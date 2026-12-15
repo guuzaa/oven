@@ -2,6 +2,8 @@
 
 [The default profile](../runtime/init.lua) ships inside the CLI and desktop executables. It selects tools, commands, mode order, agent roles, checklist rules and prompt sections. [Tool definitions](../runtime/tools/) supply a schema, description, view and executable Lua function. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
 
+Only the user config accepts a `runtime.lua` script. Oven rejects such scripts in a project's `.oven.toml`. If the user sets `runtime.defaults = false`, the project cannot re-enable defaults or replace the user's tool selection. To share Lua with a project, put a [plugin](plugins.md) in `.oven/plugins/` for each user to inspect and approve.
+
 ## Keep the defaults and remove individual entries
 
 ```toml
@@ -138,7 +140,7 @@ Add [runtime/types](../runtime/types/) to the Lua Language Server setting `Lua.w
 From the repository root run the standalone fixture runner. It uses the embedded VM and requires no provider, credentials, plugin installation or separate Lua executable.
 
 ```sh
-cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/tools.json examples/lua-tests/review.json
+cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/commands.json examples/lua-tests/tools.json examples/lua-tests/review.json
 ```
 
 Each JSON file holds a nonempty array of cases. Use `name`, `key`, `args`, optional `context`, ordered `calls` and an exact JSON `expect`. Paths are relative to the suite. Set `plugin` for an API 1 plugin or package, `profile` for a Lua profile or runtime TOML, or omit both for a bundled tool. Use `tool:<name>` for tools. Plugin commands use `command:<name>` and hooks use their hook name. Each case starts fresh. The runner verifies operation names and arguments before supplying each mock reply. Unexpected, missing or mismatched requests and wrong results fail the command.

@@ -5,7 +5,12 @@ and tools), `oven-host` (shell and process infrastructure), `oven-mem` (durable
 memory) and `oven-llm` (providers, routing, model catalog) into one
 long-lived task driven by commands, and publishes facts back as events. It makes no rendering decisions
 and owns no presentation state: `oven-tui` is a client of this crate, so the
-same runtime also serves headless runs.
+same runtime also serves the desktop client and headless runs.
+
+The app loads the [runtime profile](runtime.md) and manages [Lua plugins](plugins.md) through
+`oven-plugin` and its default `oven-lua` backend. Discovery captures source for review.
+An approval binds to the path and snapshot. The app checks permissions again when
+a callback requests a host service.
 
 The crate is layered, and a layer reaches only into the ones below it:
 `api` (the facade), `runtime`, `commands`, `capabilities`, `core` and
@@ -50,6 +55,7 @@ pending reply. The frontend receives snapshots and events.
 | `src/runtime/lifecycle.rs` | turn phases, cancellation and pending replies |
 | `src/runtime/snapshot.rs` | revisioned state publication |
 | `src/commands/mod.rs` | `SlashRegistry`, `CommandContext`, `CommandOutcome`; one module per built-in. |
+| `src/runtime/plugins.rs` | plugin discovery, approvals and lifecycle. |
 | `runtime/tools/*.lua` at the repository root | tool declarations, execution, display and output. |
 | `src/capabilities/lua.rs` | mounts a workspace selection and drives Lua tool coroutines. |
 | `src/capabilities/services.rs` | connects session services and approvals to `oven-host`. |
@@ -380,12 +386,14 @@ anything that moves app state still comes back as an outcome.
 `cx.agent()` hands back the driver, or `AppError::AgentBusy` while a running turn
 holds it. That one call is what decides whether a command applies mid-turn or
 waits: `/agents` never asks, so it works while a subagent is being watched;
-`/clear`, `/compact`, `/memory`, `/plan`, `/model` and `/setup` all ask, so they
+`/clear`, `/compact`, `/memory`, `/plan` and `/setup` all ask, so they
 queue. `SlashRegistry::run_shared` runs a command with no driver at all, and
 `Ok(None)` is how it says the command is one that needs it.
 
 | Command | Does |
 | --- | --- |
+| `/plugins` | lists plugins. Use `inspect <id>`, `enable <id> <digest>`, `disable <id>`, `reload` or `close` to manage [approved snapshots](plugins.md) |
+| `/loop <goal>` | starts the [bundled review workflow](runtime.md#bundled-commands) in the default profile |
 | `/model [id] [effort]` | switches (or reports) the model and reasoning effort; writes the overlay to the user config |
 | `/setup name=… api_key=… [model=… base_url=… protocol=…]` | merges a provider overlay and rebuilds routing around it |
 | `/compact` | summarizes history into a fresh session file |
@@ -426,7 +434,9 @@ can show the setup wizard rather than an error.
 
 `config.rs` merges a user-level `~/.oven/config.toml` (created from
 `config.example.toml` on first run) with a project-level `.oven.toml`, project
-winning, with env vars layered last (`OVEN_MODEL`, `OVEN_BASE_URL`, `OVEN_API_KEY`).
+settings taking precedence for providers. Unset fields fall back to
+`OVEN_MODEL`, `OVEN_BASE_URL` and `OVEN_API_KEY`. The loader rejects project
+`runtime.lua` scripts and preserves a user's `runtime.defaults = false`.
 Known vendor names are canonicalized (`grok` → `xai`, `kimi` → `moonshot`), unknown
 vendors require a `base_url`, and per-model metadata can be declared in
 `[providers.<slug>.models.<wire-id>]` — context window, output limit and the

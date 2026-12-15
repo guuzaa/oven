@@ -1,0 +1,143 @@
+---
+import { Content as HookGuide } from "../../../../../docs/hooks.md";
+import review from "../../../../../examples/plugins/review.lua?raw";
+const source = "https://github.com/guuzaa/oven/blob/master";
+---
+
+<section id="plugins">
+  <h2>Use Lua plugins</h2>
+  <p class="doc-intro">
+    The <strong>v0.2.0 downloads</strong> predate plugins. For the Lua preview, build the <code>plugin</code>{" "}
+    branch from the repository root. Both clients embed Lua 5.4.
+  </p>
+  <pre><code># Terminal
+cargo run --locked -p oven-tui
+
+# Desktop on macOS or Windows
+cargo run --locked -p oven-desktop</code></pre>
+  <h3 class="doc-sub">Try /review in a project</h3>
+  <ol class="setup-list">
+    <li>
+      <h3>Install the file</h3>
+      <p>
+        Save <a href="#write-plugins">the example below</a> as <code>.oven/plugins/review.lua</code> in the
+        project you open in Oven. Create the directories if needed. For all projects, use{" "}
+        <code>~/.oven/plugins/</code> instead. Run <code>/plugins reload</code> if Oven is already open, then{" "}
+        <code>/plugins</code> to check that Oven found it.
+      </p>
+    </li>
+    <li>
+      <h3>Review and approve</h3>
+      <p>
+        Enter <code>/plugins inspect review</code>. Check the path, source and capabilities. This example
+        requests permission to register a command and add prompt instructions. Only approve trusted code.
+        Other plugins can see tool arguments or draft answers through hooks.
+      </p>
+      <p class="mt-2">
+        On desktop, choose <strong>Approve and enable</strong>. In the terminal, leave the composer empty and
+        press <kbd>Ctrl</kbd> + <kbd>Y</kbd> to fill in <code>/plugins enable review &lt;digest&gt;</code> for
+        this snapshot. Press <kbd>Enter</kbd> to confirm. Use <code>/plugins close</code> to dismiss the
+        inspector.
+      </p>
+    </li>
+    <li>
+      <h3>Review a change</h3>
+      <p>
+        With a model connected, enter <code>/review focus on error handling</code>. Oven keeps the focus in
+        history and adds a request for file and line references for this turn only.
+      </p>
+    </li>
+  </ol>
+  <h3 class="doc-sub">Update or remove a plugin</h3>
+  <p>
+    Approval covers a specific path and source snapshot. After edits, run <code>/plugins reload</code>,
+    inspect the diff and approve the new version. If a replacement fails, the current session can keep running
+    the previous approved version. Check the active version with <code>/plugins</code>.
+  </p>
+  <p class="mt-3">
+    Run <code>/plugins disable review</code> to revoke approval. To uninstall, remove the file and reload.
+    Reload other open clients to apply the revocation there. Launch with <code>OVEN_NO_PLUGINS=1</code> to
+    skip external plugins and user profile Lua.
+  </p>
+  <h3 class="doc-sub">Run a built-in workflow</h3>
+  <p>
+    The default profile includes <code>/loop</code> even with external plugins disabled. Give it a goal and a
+    check you can repeat.
+  </p>
+  <pre><code>/loop Fix duplicate submissions on Enter and add a regression test.</code></pre>
+  <p>
+    The same model implements the change, checks it and reviews the evidence. During review it can call{" "}
+    <code>loop_retry</code> with a next action. A plain review answer ends the turn. Cycles share the turn
+    budget and stop on stalled retries. Follow the phase and cycle above the composer.
+  </p>
+</section>
+
+<section id="write-plugins">
+  <h2>Write a Lua plugin</h2>
+  <p class="doc-intro">
+    Start with <a href={source + "/examples/plugins/review.lua"}>review.lua</a>. This complete API 1 plugin
+    adds one slash command. Save it as a single file and follow the <a href="#plugins">approval steps</a>{" "}
+    above.
+  </p>
+  <pre><code>{review.trim()}</code></pre>
+  <p>
+    The header declares the plugin ID, API version and capabilities. Register the command at load time. Oven
+    passes the turn context and the text after <code>/review</code> to <code>run(ctx, args)</code>. An empty
+    string selects the default request. Return <code>user_input</code> for the conversation. The optional{" "}
+    <code>instructions</code> list requires <code>prompt</code>.
+  </p>
+  <h3 class="doc-sub">Test a change offline</h3>
+  <p>
+    From the repository root, run the two{" "}
+    <a href={source + "/examples/lua-tests/commands.json"}>command cases</a>. They exercise the repository
+    copy with and without arguments using the embedded VM. No API key is needed.
+  </p>
+  <pre><code>cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/commands.json</code></pre>
+  <p>
+    Try changing the fallback text in <code>examples/plugins/review.lua</code> and the matching{" "}
+    <code>expect.user_input</code> in the second case. Run the tests again, then copy your edit into the
+    plugins folder, reload and approve the diff.
+  </p>
+  <h3 class="doc-sub">Add tools, hooks or templates</h3>
+  <div class="cheat">
+    <dl>
+      <dt>Tool</dt>
+      <dd>
+        Declare <code>tool</code> and call <code>oven.register_tool</code> with a name, description, object
+        schema in <code>parameters</code> and an <code>execute(args, ctx)</code> callback. Return text or a
+        JSON-compatible value. <a href={source + "/examples/plugins/find-context.lua"}>find-context.lua</a>{" "}
+        also declares <code>fs</code> and <code>search</code> to read lines around a match.
+      </dd>
+      <dt>Hook</dt>
+      <dd>
+        Declare each event by name and register it with <code>oven.on</code>.{" "}
+        <a href={source + "/examples/plugins/plan-execute.lua"}>plan-execute.lua</a> uses{" "}
+        <code>before_step</code> to narrow tools and <code>before_finish</code> to request another step. See
+        <a href="#hooks">when each hook runs</a> and how failures affect a turn.
+      </dd>
+      <dt>Template</dt>
+      <dd>
+        Save <code>Explain $ARGUMENTS with examples.</code> as <code>explain.md</code> in the plugins folder.
+        Reload, inspect and enable it, then try <code>/explain the parser</code>. Templates and commands share
+        names.
+      </dd>
+    </dl>
+  </div>
+  <p class="mt-4">
+    To distribute them together, see the{" "}
+    <a href="https://github.com/guuzaa/oven/tree/master/examples/plugins/review">review package</a>. Its{" "}
+    <code>plugin.toml</code> declares the ID, version, API and capabilities. <code>init.lua</code> loads local
+    modules from <code>lua/</code> alongside packaged prompts and skills. Install only one review example at a
+    time because both declare the same ID.
+  </p>
+  <p class="mt-3">
+    Plugins use host APIs subject to permission checks. Lua has no general shell, network or filesystem
+    access. See the <a href={source + "/docs/plugins.md#api-1"}>API reference</a> for hook results, storage,
+    status labels and limits. For built-in tools, roles and modes, edit the{" "}
+    <a href={source + "/docs/runtime.md"}>runtime profile</a> and start a new session.
+  </p>
+</section>
+
+<section id="hooks">
+  <HookGuide />
+</section>

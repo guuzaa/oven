@@ -42,7 +42,8 @@
 ---@field args? table
 ---@field text? string
 ---@field index? integer
----@field final? boolean
+---@field final? boolean Only on after_step. True when before_finish is next.
+---@field outcome? "success"|"failed"|"rejected"|"cancelled" Only on after_tool_call.
 ---@field roles? OvenRole[]
 ---@field timeout_ms? integer
 

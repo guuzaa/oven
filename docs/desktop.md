@@ -5,7 +5,8 @@ Apple Silicon macOS and Windows x64. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
 
-The v0.3.0 development branch shares [Lua plugins](plugins.md) with the CLI. Type `/plugins` in the composer to inspect and enable plugins.
+For [Lua plugins](plugins.md), run `cargo run --locked -p oven-desktop` from the `plugin` checkout. The v0.2.0 downloads predate plugins. Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
+
 The default members keep GPUI out of CLI builds on other targets.
 
 ## Install the desktop preview

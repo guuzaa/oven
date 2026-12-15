@@ -1,4 +1,5 @@
 ---
+import PluginGuide from "../components/PluginGuide.astro";
 import HeaderWaves from "../components/HeaderWaves.astro";
 import Layout from "../layouts/Layout.astro";
 import {
@@ -12,6 +13,7 @@ import {
   BookOpen,
   Workflow,
   Command,
+  Puzzle,
 } from "@lucide/astro";
 import "../styles/docs.css";
 
@@ -38,6 +40,15 @@ const groups = [
     ],
   },
   {
+    title: "Lua plugins",
+    icon: Puzzle,
+    links: [
+      ["plugins", "Use plugins"],
+      ["write-plugins", "Write a plugin"],
+      ["hooks", "Hook timing"],
+    ],
+  },
+  {
     title: "Reference",
     icon: Command,
     links: [
@@ -58,6 +69,8 @@ const shortcuts = [
   ["Insert line break", "Shift + Enter", "Shift + Enter"],
 ];
 const references = [
+  ["plugins", "Lua API", "Capabilities, callbacks, packages and approval."],
+  ["runtime", "Runtime profiles", "Configure tools, modes, roles and bundled commands."],
   ["architectures", "Architecture", "Commands, events and the agent lifecycle."],
   ["desktop", "Desktop", "Native app setup, controls and packaging."],
   ["subagents", "Subagents", "Roles, delegation and cancellation."],
@@ -70,7 +83,7 @@ const references = [
 
 <Layout
   title="Documentation"
-  description="Start a coding session on desktop or in the terminal. Explore how Oven uses models, tools and project memory."
+  description="Start a coding session on desktop or in the terminal. Explore models, tools and memory. Install and write Lua plugins."
 >
   <div class="scroll-progress" aria-hidden="true"></div>
   <div class="wrap grid items-start gap-8 pt-6 pb-24 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14 lg:pt-12">
@@ -244,7 +257,9 @@ const references = [
             </div>
             <div class="doc-layer" data-lane="app">
               <b>oven-app</b>
-              <span>runtime actor, sessions, subagents, slash commands, the built-in tools</span>
+              <span>
+                runtime actor, sessions, subagents, slash commands, plugin approvals and tool mounting
+              </span>
             </div>
             <div class="doc-layer" data-lane="agent">
               <b>oven-agent</b>
@@ -265,7 +280,7 @@ const references = [
               </div>
             </div>
             <p class="doc-stack-note">
-              Commands flow down, events flow up. A layer only reaches the ones below it.
+              The app uses oven-plugin for the plugin contract and oven-lua to run Lua callbacks.
             </p>
           </div>
         </details>
@@ -275,8 +290,9 @@ const references = [
         <h2>The agent loop</h2>
         <p class="doc-intro">
           Each <code>Agent::step</code> sends one request to the model and runs the tools it asks for.
-          <code>Agent::run</code> repeats these steps until the model replies without requesting tools. Select
-          a stage or play the animation to follow two steps.
+          <code>Agent::run</code> normally finishes on a reply without tool calls. A{" "}
+          <a href="#8-before_finish">before_finish hook</a> can request another step or abort the turn. Select a
+          stage or play the animation to follow two steps.
         </p>
         <div class="loop">
           <div class="loop-flow">
@@ -334,7 +350,7 @@ const references = [
         <h2>Tool calls</h2>
         <p class="doc-intro">
           Every tool declares what it may do — read, write, execute or reach outside — and the mode decides
-          what that means. The model only sees tools it is allowed to call. Switch modes to compare.
+          what that means. Switch modes to compare the default profile.
         </p>
         <div class="tool-panel">
           <div class="tabs" role="tablist" aria-label="Mode" id="tool-modes"></div>
@@ -348,6 +364,14 @@ const references = [
           </p>
         </div>
 
+        <h3 class="doc-sub">How the model finds tools</h3>
+        <p>
+          The runtime can keep large Lua and MCP tool sets out of the initial request. The model uses{" "}
+          <code>tool_search</code> to find matching schemas and <code>tool_invoke</code> to call a result.
+          Mode restrictions, plugin filters and approvals still apply. In <code>~/.oven/config.toml</code>,
+          set <code>discovery</code> under <code>[runtime]</code> to <code>"auto"</code> (default),
+          <code>"always"</code> or <code>"off"</code> for direct calls only.
+        </p>
         <h3 class="doc-sub">One reply, five calls</h3>
         <p class="doc-intro">
           Calls from one reply run at the same time. Approvals are asked one by one in the model's order,
@@ -510,9 +534,9 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
               next session.
             </p>
             <p>
-              Tools: <code>memory_read</code>, <code>memory_write</code> (upsert by id),{" "}
-              <code>memory_forget</code>. Humans use <code>/memory</code> or <code>oven mem</code>.{" "}
-              <code>--amnesia</code> turns it all off.
+              Use <code>memory_list</code>, <code>memory_search</code>, <code>memory_read</code>,{" "}
+              <code>memory_write</code> (upsert by id), <code>memory_forget</code>. Humans use{" "}
+              <code>/memory</code> or <code>oven mem</code>. <code>--amnesia</code> turns it all off.
             </p>
           </div>
         </div>
@@ -566,6 +590,8 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
           </li>
         </ol>
       </section>
+
+      <PluginGuide />
 
       <section id="desktop">
         <h2>Desktop controls</h2>
@@ -678,7 +704,19 @@ oven --amnesia -Q "explain src/main.rs"</code></pre>
               <dt>
                 <code>/plan</code>
               </dt>
-              <dd>toggle plan mode</dd>
+              <dd>
+                show mode and checklist. Use <code>/plan on</code> or <code>/plan off</code> to switch
+              </dd>
+              <dt>
+                <code>/plugins</code>
+              </dt>
+              <dd>
+                <a href="#plugins">inspect and manage plugins</a>
+              </dd>
+              <dt>
+                <code>/loop</code>
+              </dt>
+              <dd>implement and review a goal with the default profile</dd>
               <dt>
                 <code>/agents</code>
               </dt>

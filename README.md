@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./scripts/worker/website/public/icon.svg" alt="Oven" width="112" height="112" />
+<img src="./docs/logo/01-prompt.svg" alt="Oven" width="112" height="112" />
 
 # Oven
 
@@ -8,13 +8,13 @@ A lightweight coding agent harness built for fun.
 
 Oven aims to start quickly, keep memory and binaries small, and stay simple to use.
 
-Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions.
+Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions. Extend the terminal and desktop app with Lua commands, tools and hooks.
 
 <p>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-ff8550" alt="Platform: macOS, Linux, Windows" />
 <img src="https://img.shields.io/badge/rust-1.100.1%2B-ff8550" alt="Rust 1.100.1+" />
 <a href="https://github.com/guuzaa/oven/releases/latest"><img src="https://img.shields.io/github/v/release/guuzaa/oven?label=release&color=ff8550" alt="Latest release" /></a>
-<a href="https://github.com/guuzaa/oven/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff8550" alt="License: MIT" /></a>
+<a href="https://github.com/guuzaa/oven/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-ff8550" alt="License: MIT" /></a>
 </p>
 
 [Desktop preview](docs/desktop.md) · [Install](#install) · [Usage](#usage) · [Configuration](#configuration) ·
@@ -28,19 +28,33 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 
 ## Lua plugins
 
-Lua plugins are the main feature planned for v0.3.0. On this branch you can
-add slash commands, prompt templates, tools and lifecycle hooks in both the
-terminal and desktop app. Oven embeds Lua 5.4. No extra runtime is required.
+The `plugin` branch embeds Lua 5.4 in both clients. [Build from source](#build-from-source)
+to try it. The v0.2.0 downloads predate plugin support.
 
-1. Copy [review.lua](examples/plugins/review.lua) into `~/.oven/plugins/`.
-2. Start Oven, run `/plugins inspect review` and approve the reviewed source.
-3. Try `/review focus on error handling`. Run `/plugins disable review` to turn it off.
+### Try a code review
 
-The v0.2.0 downloads predate plugins. [Build from source](#build-from-source)
-to try [runtime profiles](docs/runtime.md), the [plugin guide](docs/plugins.md), [example package](examples/plugins/review/)
-[two-stage workflow](examples/plugins/plan-execute.lua) and
-[/loop change review](docs/plugins.md#loop-over-a-change-goal). See the
-[plugin work report](docs/plugin-work-report.md) for implementation and test results.
+1. Create `.oven/plugins/` in your project or `~/.oven/plugins/` for all projects.
+   Copy [review.lua](examples/plugins/review.lua) there. If Oven is open, run `/plugins reload`.
+2. Run `/plugins inspect review`. Check the path, source and requested capabilities.
+   Only approve code you trust. Plugins can influence model requests and tool choices.
+3. On desktop choose **Approve and enable**. In the TUI, press **Ctrl+Y** in an
+   empty composer to fill in `/plugins enable review <digest>`, then **Enter** to confirm.
+4. Try `/review focus on error handling`. The extra review instructions apply to this turn.
+   Run `/plugins disable review` to revoke approval.
+
+After editing a plugin, reload, inspect the diff and approve the new version.
+Set `OVEN_NO_PLUGINS=1` before launch to skip external plugins and user profile Lua.
+The default profile still provides [`/loop <goal>`](docs/plugins.md#loop-over-a-change-goal)
+to implement, verify and review a change in one turn.
+
+### Write a plugin
+
+Start with the [API 1 guide](docs/plugins.md#api-1), [hook timing](docs/hooks.md) and [offline tests](docs/runtime.md#test-lua-tools).
+The [review package](examples/plugins/review/) adds a tool, template, module and skill.
+Install it **instead of** the single file because both use the same ID.
+See [find-context.lua](examples/plugins/find-context.lua) for workspace reads and
+[plan-execute.lua](examples/plugins/plan-execute.lua) for a two-stage workflow.
+The [plugin work report](docs/plugin-work-report.md) covers design choices and measurements.
 
 ## Install
 
@@ -69,13 +83,12 @@ Restart your terminal, then verify with `oven --help`.
 
 ```bash
 # One-shot query
-oven "what does this project do?"
-oven -Q "what is love?"
+oven -Q "what does this project do?"
 
 # Interactive TUI
 oven
 
-# Pick model / API key
+# Supply a model and key when unset in config
 OVEN_MODEL=deepseek-v4-flash OVEN_API_KEY=sk-xxx oven
 
 # Resume a session
@@ -98,13 +111,13 @@ Run `oven --help` for the full CLI.
 
 ## How it works
 
-Oven runs inside your project directory and speaks the OpenAI chat completions
-format, so any compatible provider works. The model can read and write files,
+Oven runs inside your project directory and supports Chat Completions and
+Responses endpoints. The model can read and write files,
 run shell commands, and delegate jobs to subagents
 ([`docs/subagents.md`](docs/subagents.md)).
 
 - Durable memory under `.oven/memory` / `~/.oven/memory`, injected into the
-  system prompt and managed with `memory_read`, `memory_write`,
+  system prompt and managed with `memory_list`, `memory_search`, `memory_read`, `memory_write`,
   `memory_forget` or `/memory` ([`docs/memory.md`](docs/memory.md))
 - MCP servers mounted as `<server>_<tool>` ([`docs/oven-app.md`](docs/oven-app.md))
 - Sessions as JSONL files under `~/.oven/sessions/`, resumed with `-c`
@@ -112,9 +125,11 @@ run shell commands, and delegate jobs to subagents
 
 ## Configuration
 
-Config lives in `.oven.toml` at the project root, or globally at
-`~/.oven/config.toml` (created as a template on first run). Env vars
-`OVEN_MODEL`, `OVEN_API_KEY`, and `OVEN_BASE_URL` override it.
+Oven loads `~/.oven/config.toml` (created from a template on first run), then
+merges project settings from `.oven.toml`. Provider settings fall back to
+`OVEN_MODEL`, `OVEN_API_KEY` and `OVEN_BASE_URL` when the corresponding fields
+are unset. Keep `runtime.lua` in the user config. For project-specific Lua,
+use [reviewable plugins](#lua-plugins) under `.oven/plugins/`.
 
 `oven model` manages that file without starting the TUI:
 
@@ -151,8 +166,6 @@ oven model add myproxy --base-url https://proxy.example/v1 --api-key sk-xxx \
 # Provider in use; every vendor is declared under [providers.<slug>].
 active = "deepseek"
 
-tools = ["file_read", "file_write", "bash"]
-
 # Fraction of the model's context window that triggers automatic history
 # compaction after a turn completes. 0 disables auto-compaction; /compact
 # still works. Ignored when the active model's window size is unknown.
@@ -165,6 +178,14 @@ max_iters = 200
 trace_keep = 20
 # Soft limit in MiB. Zero disables the size limit. The newest run always stays.
 trace_max_mb = 128
+
+[runtime]
+defaults = true
+discovery = "auto"
+
+# Optional exclusions from the default profile
+# [tools]
+# disable = ["bash"]
 
 [subagents]
 enabled = true
@@ -194,9 +215,12 @@ reasoning_effort = "low"
 # max_output_tokens = 8192
 ```
 
-- `tools` — capabilities the agent can invoke (`file_read`, `file_write`,
-  `bash`, `glob`, `grep`, `web_fetch`); an empty list means the defaults.
-  `web_fetch` returns a page to the model as markdown.
+- The [runtime profile](docs/runtime.md) selects built-in tools, commands, modes,
+  roles and prompts. Set `disable` under `[tools]` or `[modes]`
+  to exclude built-ins or remove modes. Start a new session after profile changes.
+- With `discovery = "auto"`, larger tool sets can use `tool_search` and
+  `tool_invoke`. See [tool discovery](docs/plugins.md#tool-discovery) for provider
+  limits, preferences and the `"off"` and `"always"` options.
 - `max_iters` — provider round trips one turn may take before the loop asks
   whether to continue; `[subagents]` tunes delegation (`enabled`,
   `max_concurrent`, and the subagents' own `max_iters`).
@@ -226,20 +250,23 @@ reasoning_effort = "low"
 
 ## Interactive mode
 
-Type a prompt and press Enter to send. `Esc` cancels a running turn, or
-rewinds the last exchange when idle. `Shift+Tab` toggles plan or ask mode and
+Type a prompt and press Enter to send. `Esc Esc` cancels a running turn, or
+rewinds the last exchange when idle. `Shift+Tab` cycles through Agent, Plan and Ask by default.
 `Ctrl-C` quits.
 
 ## Slash commands
 
 | Command  | What it does |
 |----------|--------------|
+| `/plugins` | List plugins. Use `inspect <id>`, `reload`, `disable <id>` or `close` to manage them |
+| `/loop <goal>` | Implement and review a change with the default profile |
+| `/attach <path>` | Add a PNG or JPEG. See [image commands](docs/image-input.md) |
 | `/trace` | Show live counts and the current run ID |
 | `/clear` | New chat (new session, old file kept) |
 | `/exit`  | Quit |
 | `/model` | Switch model: `/model <id> [none\|low\|medium\|high]` |
 | `/setup` | Configure provider: `/setup name=... api_key=...` |
-| `/plan`  | Toggle plan mode: `/plan [on\|off]` |
+| `/plan`  | Show mode and checklist. Switch with `/plan on` or `/plan off` |
 | `/agents` | List subagents; `/agents <name>` opens one, `/agents stop <name\|all>` stops them |
 | `/compact`  | Compact conversation history into a summary; auto-compaction triggers at `compact_threshold`. |
 | `/memory` | List, show or remove memories: `/memory [show <ref> \| rm <ref>]`, where `<ref>` is `workspace/<id>`, `user/<id>` or a bare id |
@@ -270,6 +297,7 @@ build the CLI and libraries. On macOS and Windows, use
 `cargo run -p oven-desktop` for the [desktop preview](docs/desktop.md).
 
 ```bash
+# From the root of the plugin checkout
 cargo build --release --locked -p oven-tui
 ./target/release/oven
 ```

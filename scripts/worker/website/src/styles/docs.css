@@ -40,6 +40,15 @@
 .mode-tag:first-child {
   margin-top: 0;
 }
+.manual #hooks h3 {
+  @apply mt-8 scroll-mt-16 text-xl;
+}
+.manual #hooks p + p {
+  @apply mt-3;
+}
+.manual #hooks ul {
+  @apply my-4 list-disc space-y-2 pl-5 text-secondary marker:text-brand;
+}
 .manual .doc-sub {
   @apply mt-10 mb-3 text-2xl;
 }

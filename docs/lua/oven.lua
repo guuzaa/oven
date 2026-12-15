@@ -8,13 +8,13 @@
 ---@field session OvenScope
 ---@field agent OvenScope
 ---@field turn OvenScope
----@field index? integer
+---@field index? integer One-based step number, absent in before_tool_call, before_turn and session_start.
 ---@field mode? string
 ---@field name? string
 ---@field args? table
 ---@field text? string
----@field final? boolean
----@field outcome? string
+---@field final? boolean Only on after_step. True when before_finish is next.
+---@field outcome? 'success'|'failed'|'rejected'|'cancelled' Only on after_tool_call.
 
 ---@class OvenCommand
 ---@field name string
@@ -31,6 +31,7 @@
 ---@field action? 'continue'|'accept'|'abort'
 ---@field instruction? string
 ---@field tools? string[]
+---@field prefer_tools? string[]
 ---@field block? boolean
 ---@field reason? string
 

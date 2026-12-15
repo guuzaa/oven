@@ -21,10 +21,10 @@ const TRACE = [
   {
     chapter: "start",
     title: "oven starts",
-    text: "AppBuilder loads the provider configuration, the AGENTS.md / CLAUDE.md instructions, skills, MCP servers and the memory index, then builds the system prompt once — base, environment, instructions, skills, memory catalog. It mounts the tools, creates the driver agent and the subagent roles on the one event bus they publish on, and starts the runtime actor, which waits on its inbox.",
+    text: "AppBuilder resolves the runtime profile, loads provider settings, project instructions, skills and memory, and mounts tools and MCP servers. Oven checks plugin snapshots against local approvals before activating external plugins. The default profile supplies the agent modes, subagent roles and /loop command.",
     lanes: ["app", "mem", "host"],
     events: ["AppState { levels: { phase: Idle, mode: Plan, … } }"],
-    where: ["crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
+    where: ["runtime/init.lua", "crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
     log: [["d", "~/tiny-cli · 2 memories · 3 skills · 1 MCP server"]],
     status: "plan · idle",
   },
@@ -61,10 +61,7 @@ const TRACE = [
     text: "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab or /model mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
     lanes: ["agent"],
     events: ["Turn(StepStarted { index: 1 })"],
-    where: [
-      "crates/oven-agent/src/runtime/agent/request.rs",
-      "runtime/prompts/plan.md",
-    ],
+    where: ["crates/oven-agent/src/runtime/agent/request.rs", "runtime/prompts/plan.md"],
   },
   {
     chapter: "loop",
@@ -91,10 +88,7 @@ const TRACE = [
       "Tool(Finished { task: Success })",
       "TodosChanged { 3 items }",
     ],
-    where: [
-      "crates/oven-agent/src/runtime/agent/step.rs",
-      "runtime/tools/todo_write.lua",
-    ],
+    where: ["crates/oven-agent/src/runtime/agent/step.rs", "runtime/tools/todo_write.lua"],
     log: [
       ["t", "todo_write · 3 todos (1 in_progress, 0 completed)"],
       ["t", "Agent explore: find how ls prints"],
@@ -261,7 +255,7 @@ select! { _ = cancelled() => Err(cancelled()), res = turn => res }`,
     label: "build_request",
     tag: "step",
     title: "Build the request",
-    text: "Mode, model and reasoning effort come from the shared Selection, read again every step. The request is the conversation and the model it goes to; the options are how we ask — the reasoning effort lives there, so one request can go out with different options. The system prompt is the frozen base plus the mode overlay. A checklist edit is a user message on the next request only. Five tool rounds without todo_write append a reminder on the following request, then the count restarts. Tools the mode hides are not sent at all.",
+    text: "Mode, model and reasoning effort come from the shared Selection, read again every step. The request is the conversation and the model it goes to; the options are how we ask — the reasoning effort lives there, so one request can go out with different options. The system prompt is the frozen base plus the mode overlay. A checklist edit is a user message on the next request only. Five tool rounds without todo_write append a reminder on the following request, then the count restarts. Mode rules and plugin filters restrict tools. Larger sets can use tool_search and tool_invoke.",
     code: `let request = self.build_request();
 let options = self.build_options();   // CallOptions { reasoning_effort }
 Request {
@@ -294,7 +288,7 @@ sink.emit(AgentEvent::Usage { usage });`,
     label: "tool calls?",
     tag: "decision",
     title: "Did it ask for tools?",
-    text: "No tool calls means the step is final: the loop emits Completed with usage and duration and returns the text. Otherwise the calls are planned, gated, run and committed.",
+    text: "A reply without tool calls is a candidate answer. A before_finish hook can abort or request another step within the turn budget. Otherwise Oven accepts the answer. Tool calls go through planning, permission checks and execution.",
     code: `if !response.has_tool_calls() {
     return Ok(Step { text, calls: vec![], usage }); // is_final()
 }`,
@@ -366,6 +360,8 @@ const TOOLS = [
   { name: "grep", perm: "read" },
   { name: "web_fetch", perm: "read" },
   { name: "skill_read", perm: "read" },
+  { name: "memory_list", perm: "read" },
+  { name: "memory_search", perm: "read" },
   { name: "memory_read", perm: "read" },
   { name: "task_output", perm: "read" },
   { name: "list_models", perm: "read" },
@@ -381,7 +377,7 @@ const TOOLS = [
 ];
 const MODES = {
   agent:
-    "Everything is offered and nothing asks first. Writes still show up as tool calls in the transcript.",
+    "Agent mode permits reads, writes and shell commands. Writes still show up as tool calls in the transcript.",
   plan: "Agent mode plus todo_write and the plan rules. task may only start read-only roles.",
   ask: "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",
 };
@@ -449,7 +445,7 @@ const PLAN_STEPS = [
   },
   {
     label: "Shift+Tab → plan",
-    text: "The mode is written to the Selection the running agent shares, so the next step sends the plan rules and offers todo_write. /plan does the same, but waits until the agent is free.",
+    text: "The mode is written to the Selection the running agent shares, so the next step sends the plan rules and offers todo_write. /plan on does the same, but waits until the agent is free.",
     layers: ["plan"],
     todos: [],
   },
@@ -598,7 +594,7 @@ const PHASES = [
   {
     id: "running",
     label: "Running",
-    text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancel apply at once; everything else waits in the inbox. Subagents never appear here.",
+    text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancellation apply immediately. Disabling a plugin requests cancellation before queued cleanup. Subagents never appear here.",
   },
   {
     id: "awaiting",
