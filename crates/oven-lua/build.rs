@@ -26,8 +26,11 @@ fn append_scripts(dir: &Path, source: &mut String) {
 }
 
 fn main() {
-    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
-    let mut source = fs::read_to_string(runtime.join("tools/init.lua")).unwrap();
+    let manifest = env::var_os("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR");
+    let runtime = PathBuf::from(manifest).join("../../runtime");
+    let init = runtime.join("tools/init.lua");
+    let mut source = fs::read_to_string(&init)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", init.display()));
     append_scripts(&runtime.join("lib"), &mut source);
     append_scripts(&runtime.join("tools"), &mut source);
     source.push_str("return tools");
