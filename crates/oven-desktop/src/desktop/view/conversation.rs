@@ -64,82 +64,85 @@ impl Desktop {
                     .files
                     .render(index, &history.files, &c.changes, view.clone(), style);
             }
-            match c.activity.item(&c.frame, index) {
-                Item::Row(raw) => {
-                    let Some(row) = Activity::row(&c.frame, raw) else {
-                        return div().into_any_element();
-                    };
-                    if row.running && matches!(row.kind, RowKind::Thinking(_)) {
-                        return transcript::thinking_preview(&row.body, style);
-                    }
-                    let target = view.clone();
-                    div()
-                        .w_full()
-                        .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
-                            let _ = target.update(cx, |s, cx| {
-                                if let Some(chat) = style.current(s) {
-                                    chat.reading.clear_selection();
-                                    s.show_menu(ev.position, menu::Subject::Message(raw));
-                                    cx.notify();
-                                }
-                            });
-                        })
-                        .child(c.reading.row(
-                            raw,
-                            row,
-                            index,
-                            view.clone(),
-                            style,
-                            c.idle() && !entity.read(cx).branching,
-                        ))
-                        .into_any_element()
-                }
-                Item::Summary {
-                    first,
-                    duration_ms,
-                    thoughts,
-                    messages,
-                    tools,
-                    failed,
-                    open,
-                } => {
-                    let label =
-                        Caption::Process(thoughts, tools, messages, failed).render(style.lang);
-                    let toggle = view.clone();
-                    div()
-                        .px_6()
-                        .py_1()
-                        .child(
-                            t.control(("process", first))
-                                .justify_start()
-                                .w_full()
-                                .gap_1()
-                                .text_size(px(14.))
-                                .text_color(rgb(t.muted))
-                                .aria_label(label)
-                                .aria_expanded(open)
-                                .child(Activity::title(duration_ms, style.lang))
-                                .child(if open { Icon::Down } else { Icon::Forward }.draw(16.))
-                                .on_click(move |_, _, cx| {
-                                    let _ = toggle.update(cx, |app, cx| {
-                                        if let Some(chat) = style.current(app) {
-                                            chat.activity.toggle(
-                                                first,
-                                                &chat.frame.history.rows,
-                                                &chat.list,
-                                            );
-                                            cx.notify();
-                                        }
-                                    });
-                                }),
-                        )
-                        .child(div().w_full().h(px(1.)).bg(rgb(t.line)))
-                        .into_any_element()
-                }
-            }
+            transcript_item(c, index, &view, style, entity.read(cx).branching)
         })
         .flex_1()
         .w_full()
         .into_any_element()
+    }
+}
+
+fn transcript_item(
+    c: &Chat,
+    index: usize,
+    view: &WeakEntity<Desktop>,
+    style: TranscriptContext,
+    branching: bool,
+) -> AnyElement {
+    let t = style.theme;
+    match c.activity.item(&c.frame, index) {
+        Item::Row(raw) => {
+            let Some(row) = Activity::row(&c.frame, raw) else {
+                return div().into_any_element();
+            };
+            if row.running && matches!(row.kind, RowKind::Thinking(_)) {
+                return transcript::thinking_preview(&row.body, style);
+            }
+            let target = view.clone();
+            div()
+                .w_full()
+                .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                    let _ = target.update(cx, |s, cx| {
+                        let Some(chat) = style.current(s) else { return };
+                        chat.reading.clear_selection();
+                        s.show_menu(ev.position, menu::Subject::Message(raw));
+                        cx.notify();
+                    });
+                })
+                .child(
+                    c.reading
+                        .row(raw, row, index, view.clone(), style, c.idle() && !branching),
+                )
+                .into_any_element()
+        }
+        Item::Summary {
+            first,
+            duration_ms,
+            thoughts,
+            messages,
+            tools,
+            failed,
+            open,
+        } => {
+            let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
+            let toggle = view.clone();
+            div()
+                .px_6()
+                .py_1()
+                .child(
+                    t.control(("process", first))
+                        .justify_start()
+                        .w_full()
+                        .gap_1()
+                        .text_size(px(14.))
+                        .text_color(rgb(t.muted))
+                        .aria_label(label)
+                        .aria_expanded(open)
+                        .child(Activity::title(duration_ms, style.lang))
+                        .child(if open { Icon::Down } else { Icon::Forward }.draw(16.))
+                        .on_click(move |_, _, cx| {
+                            let _ = toggle.update(cx, |app, cx| {
+                                let Some(chat) = style.current(app) else {
+                                    return;
+                                };
+                                chat.activity
+                                    .toggle(first, &chat.frame.history.rows, &chat.list);
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(div().w_full().h(px(1.)).bg(rgb(t.line)))
+                .into_any_element()
+        }
     }
 }

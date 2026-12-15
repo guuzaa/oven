@@ -6,6 +6,9 @@ edition = { workspace = true }
 rust-version = { workspace = true }
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 oven-app = { workspace = true }
 oven-mem = { workspace = true }

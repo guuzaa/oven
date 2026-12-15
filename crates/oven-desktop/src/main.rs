@@ -92,29 +92,7 @@ fn main() -> anyhow::Result<()> {
                     cx.new(move |cx| {
                         let desktop = Desktop::new(owner, project, w, cx);
                         if window_check {
-                            cx.spawn(async move |view, cx| {
-                                let mut check = desktop::WindowCheck::default();
-                                for _ in 0..100 {
-                                    cx.background_executor()
-                                        .timer(Duration::from_millis(100))
-                                        .await;
-                                    let result =
-                                        view.update_in(cx, |s, w, cx| check.advance(s, w, cx));
-                                    match result {
-                                        Ok(Some(success)) => {
-                                            passed.set(success);
-                                            break;
-                                        }
-                                        Ok(None) => continue,
-                                        Err(_) => break,
-                                    }
-                                }
-                                if !passed.get() {
-                                    eprintln!("Window check stopped at {check:?}");
-                                }
-                                let _ = view.update(cx, |_, cx| cx.quit());
-                            })
-                            .detach();
+                            run_window_check(passed, cx);
                         }
                         desktop
                     })
@@ -128,4 +106,29 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(checked.get(), "desktop window check failed");
     }
     Ok(())
+}
+
+fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
+    cx.spawn(async move |view, cx| {
+        let mut check = desktop::WindowCheck::default();
+        for _ in 0..100 {
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+            let result = view.update_in(cx, |s, w, cx| check.advance(s, w, cx));
+            match result {
+                Ok(Some(success)) => {
+                    passed.set(success);
+                    break;
+                }
+                Ok(None) => continue,
+                Err(_) => break,
+            }
+        }
+        if !passed.get() {
+            eprintln!("Window check stopped at {check:?}");
+        }
+        let _ = view.update(cx, |_, cx| cx.quit());
+    })
+    .detach();
 }

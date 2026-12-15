@@ -225,22 +225,23 @@ impl Runtime {
             .drive(async {
                 let mut errors = Vec::new();
                 let rev = self.agent.history_revision();
-                if rev == self.persisted_rev {
-                    let pending = self.agent.history_records_from(self.persisted_messages);
-                    if !pending.is_empty() {
-                        if let Err(error) = store.append_records(pending).await {
-                            errors.push(error.to_string());
-                        } else {
-                            store.mark_content(true);
-                            self.persisted_messages = self.agent.history().len();
-                            if let Err(error) = record_recent_path(store).await {
-                                errors.push(error.to_string());
-                            }
-                        }
-                    }
+                let pending = if rev == self.persisted_rev {
+                    self.agent.history_records_from(self.persisted_messages)
                 } else {
                     self.persisted_messages = 0;
                     self.persisted_rev = rev;
+                    Vec::new()
+                };
+                if !pending.is_empty() {
+                    if let Err(error) = store.append_records(pending).await {
+                        errors.push(error.to_string());
+                    } else {
+                        store.mark_content(true);
+                        self.persisted_messages = self.agent.history().len();
+                        if let Err(error) = record_recent_path(store).await {
+                            errors.push(error.to_string());
+                        }
+                    }
                 }
                 if should_persist_todos(self.agent.todos(), self.agent.todo_written_this_turn())
                     && let Err(error) = persist_todo_snapshot(store, self.agent.todos()).await

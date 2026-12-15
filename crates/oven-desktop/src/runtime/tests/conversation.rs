@@ -91,56 +91,7 @@ async fn first_turn() -> (PathBuf, String) {
     let (tx, ready) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(connect(root.clone(), None, rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
-    // Start from an empty home and exercise the same commands as the form.
-    assert!(conn.frames.borrow().levels.provider.needs_setup());
-    let slash = |name: &str, args: String| Command::Submit {
-        input: Input::Slash {
-            name: name.into(),
-            args,
-        },
-    };
-    conn.send
-        .send(slash("setup", "name=fixture api_key=dummy".into()))
-        .unwrap();
-    conn.frames.wait_for(|f| f.error.is_some()).await.unwrap();
-    assert!(conn.frames.borrow().levels.provider.needs_setup());
-    conn.send
-        .send(slash(
-            "setup",
-            format!("name=fixture api_key=dummy base_url=http://{url}/v1 protocol=completions model=local context_window=64000 max_output_tokens=4096"),
-        ))
-        .unwrap();
-    conn.frames
-        .wait_for(|f| {
-            !f.levels.provider.needs_setup()
-                && f.commands_processed >= 2
-                && f.notice
-                    .as_ref()
-                    .is_some_and(|(text, _)| text.contains("saved to "))
-        })
-        .await
-        .unwrap();
-    assert_eq!(conn.frames.borrow().error, None);
-    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
-    assert_eq!(conn.frames.borrow().levels.context_window, Some(64000));
-    let config = std::env::current_dir().unwrap().join(".oven/config.toml");
-    let original = std::fs::read(&config).unwrap();
-    conn.send.send(slash("setup",format!("name=fixture api_key=invalid base_url=http://{url}/reject protocol=completions model=wrong"))).unwrap();
-    conn.frames
-        .wait_for(|f| f.commands_processed >= 3 && f.error.is_some())
-        .await
-        .unwrap();
-    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
-    assert_eq!(std::fs::read(config).unwrap(), original);
-
-    conn.send
-        .send(slash("model", "fixture/local".into()))
-        .unwrap();
-    conn.frames
-        .wait_for(|f| f.commands_processed >= 4 && f.levels.model == "fixture/local")
-        .await
-        .unwrap();
-    assert_eq!(conn.frames.borrow().error, None);
+    configure_provider(&mut conn, url).await;
     assert!(saved(std::slice::from_ref(&root)).await.unwrap()[&root].is_empty());
     conn.send
         .send(Command::Submit {
@@ -460,4 +411,57 @@ async fn reopen_and_branch(root: PathBuf, id: String) {
         .unwrap();
     assert_eq!(recent().await, vec![root.parent().unwrap().join("项目 B")]);
     assert!(saved(std::slice::from_ref(&root)).await.unwrap()[&root].is_empty());
+}
+
+async fn configure_provider(conn: &mut Connection, url: std::net::SocketAddr) {
+    // Start from an empty home and exercise the same commands as the form.
+    assert!(conn.frames.borrow().levels.provider.needs_setup());
+    let slash = |name: &str, args: String| Command::Submit {
+        input: Input::Slash {
+            name: name.into(),
+            args,
+        },
+    };
+    conn.send
+        .send(slash("setup", "name=fixture api_key=dummy".into()))
+        .unwrap();
+    conn.frames.wait_for(|f| f.error.is_some()).await.unwrap();
+    assert!(conn.frames.borrow().levels.provider.needs_setup());
+    conn.send
+        .send(slash(
+            "setup",
+            format!("name=fixture api_key=dummy base_url=http://{url}/v1 protocol=completions model=local context_window=64000 max_output_tokens=4096"),
+        ))
+        .unwrap();
+    conn.frames
+        .wait_for(|f| {
+            !f.levels.provider.needs_setup()
+                && f.commands_processed >= 2
+                && f.notice
+                    .as_ref()
+                    .is_some_and(|(text, _)| text.contains("saved to "))
+        })
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().error, None);
+    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
+    assert_eq!(conn.frames.borrow().levels.context_window, Some(64000));
+    let config = std::env::current_dir().unwrap().join(".oven/config.toml");
+    let original = std::fs::read(&config).unwrap();
+    conn.send.send(slash("setup",format!("name=fixture api_key=invalid base_url=http://{url}/reject protocol=completions model=wrong"))).unwrap();
+    conn.frames
+        .wait_for(|f| f.commands_processed >= 3 && f.error.is_some())
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().levels.model, "fixture/local");
+    assert_eq!(std::fs::read(config).unwrap(), original);
+
+    conn.send
+        .send(slash("model", "fixture/local".into()))
+        .unwrap();
+    conn.frames
+        .wait_for(|f| f.commands_processed >= 4 && f.levels.model == "fixture/local")
+        .await
+        .unwrap();
+    assert_eq!(conn.frames.borrow().error, None);
 }

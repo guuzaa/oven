@@ -297,7 +297,7 @@ impl Chat {
             true
         }
     }
-    fn slash(&mut self, name: &str, args: String) -> bool {
+    pub(super) fn slash(&mut self, name: &str, args: String) -> bool {
         self.command(Command::Submit {
             input: Input::Slash {
                 name: name.into(),

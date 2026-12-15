@@ -218,42 +218,7 @@ impl Transcript {
         let mut turn_started_at: Option<u64> = None;
         for (m, ts, thinking_ms) in messages {
             match m.role {
-                Role::User => {
-                    let images: Vec<_> = m.image_refs().cloned().collect();
-                    if !images.is_empty() {
-                        turn_started_at = Some(*ts);
-                        self.seal_activity();
-                        self.close_changes();
-                        self.push_row(
-                            LineKind::User,
-                            &crate::widgets::input::image_prompt(&m.text(), &images),
-                        );
-                        continue;
-                    }
-                    for block in &m.content {
-                        match block {
-                            ContentBlock::Text { text } => {
-                                self.seal_activity();
-                                if let Some(sh) = LocalShell::try_parse(text) {
-                                    self.push_prompt(LineKind::Shell, &sh.command);
-                                    self.push_shell_output(&sh.output, sh.ok());
-                                } else if text.starts_with(NOTICE_MARK) {
-                                    self.push_row(LineKind::System, notice_body(text));
-                                } else {
-                                    turn_started_at = Some(*ts);
-                                    self.close_changes();
-                                    self.push_row(LineKind::User, text);
-                                }
-                            }
-                            ContentBlock::ToolResult {
-                                tool_use_id,
-                                content,
-                                is_error,
-                            } => self.note_seed_result(tool_use_id, *is_error, content),
-                            _ => {}
-                        }
-                    }
-                }
+                Role::User => self.seed_user(m, *ts, &mut turn_started_at),
                 Role::Tool => {
                     for block in &m.content {
                         if let ContentBlock::ToolResult {
@@ -266,59 +231,103 @@ impl Transcript {
                         }
                     }
                 }
-                Role::Assistant => {
-                    let mut emitted = false;
-                    let mut has_tool = false;
-                    // Providers that open the text block first (an empty
-                    // leading `content` delta) persist the reasoning after the
-                    // answer; live events always put reasoning first, so the
-                    // seeded transcript renders the same order.
-                    let is_thinking =
-                        |block: &ContentBlock| matches!(block, ContentBlock::Thinking { .. });
-                    let blocks = m
-                        .content
-                        .iter()
-                        .filter(|block| is_thinking(block))
-                        .chain(m.content.iter().filter(|block| !is_thinking(block)));
-                    for block in blocks {
-                        match block {
-                            ContentBlock::Thinking { thinking } => {
-                                self.push_thinking(&format_thought(*thinking_ms), thinking, false);
-                                emitted = true;
-                            }
-                            ContentBlock::Text { text } => {
-                                let body = trim_message(text);
-                                if has_visible_text(&body) {
-                                    self.stop_live_thinking();
-                                    self.seal_activity();
-                                    self.push_row(LineKind::Text, &body);
-                                    emitted = true;
-                                }
-                            }
-                            ContentBlock::ToolUse(call) => {
-                                self.note_tool_start(
-                                    call.id(),
-                                    call.name(),
-                                    &present_tool(call.name(), call.input()),
-                                );
-                                emitted = true;
-                                has_tool = true;
-                            }
-                            _ => {}
-                        }
-                    }
-                    // A message ending in a tool call is mid-turn: the answer
-                    // it led to is still to come, so no turn end yet.
-                    if emitted && !has_tool {
-                        self.push_elapsed(turn_elapsed(turn_started_at, *ts));
-                    }
-                }
+                Role::Assistant => self.seed_assistant(m, *ts, *thinking_ms, turn_started_at),
                 Role::System => {}
             }
         }
         self.pending_questions.clear();
         self.seal_activity();
         self.close_changes();
+    }
+
+    fn seed_user(&mut self, m: &Message, ts: u64, turn_started_at: &mut Option<u64>) {
+        let images: Vec<_> = m.image_refs().cloned().collect();
+        if !images.is_empty() {
+            *turn_started_at = Some(ts);
+            self.seal_activity();
+            self.close_changes();
+            self.push_row(
+                LineKind::User,
+                &crate::widgets::input::image_prompt(&m.text(), &images),
+            );
+            return;
+        }
+        for block in &m.content {
+            match block {
+                ContentBlock::Text { text } => {
+                    self.seal_activity();
+                    if let Some(sh) = LocalShell::try_parse(text) {
+                        self.push_prompt(LineKind::Shell, &sh.command);
+                        self.push_shell_output(&sh.output, sh.ok());
+                    } else if text.starts_with(NOTICE_MARK) {
+                        self.push_row(LineKind::System, notice_body(text));
+                    } else {
+                        *turn_started_at = Some(ts);
+                        self.close_changes();
+                        self.push_row(LineKind::User, text);
+                    }
+                }
+                ContentBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } => self.note_seed_result(tool_use_id, *is_error, content),
+                _ => {}
+            }
+        }
+    }
+
+    fn seed_assistant(
+        &mut self,
+        m: &Message,
+        ts: u64,
+        thinking_ms: Option<u64>,
+        turn_started_at: Option<u64>,
+    ) {
+        let mut emitted = false;
+        let mut has_tool = false;
+        // Providers that open the text block first (an empty
+        // leading `content` delta) persist the reasoning after the
+        // answer; live events always put reasoning first, so the
+        // seeded transcript renders the same order.
+        let is_thinking = |block: &ContentBlock| matches!(block, ContentBlock::Thinking { .. });
+        let blocks = m
+            .content
+            .iter()
+            .filter(|block| is_thinking(block))
+            .chain(m.content.iter().filter(|block| !is_thinking(block)));
+        for block in blocks {
+            match block {
+                ContentBlock::Thinking { thinking } => {
+                    self.push_thinking(&format_thought(thinking_ms), thinking, false);
+                    emitted = true;
+                }
+                ContentBlock::Text { text } => {
+                    let body = trim_message(text);
+                    if has_visible_text(&body) {
+                        self.stop_live_thinking();
+                        self.seal_activity();
+                        self.push_row(LineKind::Text, &body);
+                        emitted = true;
+                    }
+                }
+                ContentBlock::ToolUse(call) => {
+                    self.note_tool_start(
+                        call.id(),
+                        call.name(),
+                        &present_tool(call.name(), call.input()),
+                    );
+                    emitted = true;
+                    has_tool = true;
+                }
+                _ => {}
+            }
+        }
+        // A message ending in a tool call is mid-turn: the answer
+        // it led to is still to come, so no turn end yet.
+        if emitted && !has_tool {
+            self.push_elapsed(turn_elapsed(turn_started_at, ts));
+        }
     }
 
     pub(super) fn total_lines(&self) -> usize {

@@ -82,18 +82,20 @@ impl Plugins {
                 if path.is_symlink() || !backend.supports(&path) {
                     continue;
                 }
-                match Candidate::read(backend, &path) {
-                    Ok(candidate) => {
-                        let id = candidate.info.id.clone();
-                        if let Some(first) = entries.get_mut(&id) {
-                            if first.info.origin != candidate.info.origin {
-                                first.info.error = Some(format!("duplicate plugin ID: {id}"));
-                            }
-                        } else {
-                            entries.insert(id, candidate);
-                        }
+                let candidate = match Candidate::read(backend, &path) {
+                    Ok(candidate) => candidate,
+                    Err(e) => {
+                        errors.push(format!("{}: {e}", path.display()));
+                        continue;
                     }
-                    Err(e) => errors.push(format!("{}: {e}", path.display())),
+                };
+                let id = candidate.info.id.clone();
+                if let Some(first) = entries.get_mut(&id) {
+                    if first.info.origin != candidate.info.origin {
+                        first.info.error = Some(format!("duplicate plugin ID: {id}"));
+                    }
+                } else {
+                    entries.insert(id, candidate);
                 }
             }
         }

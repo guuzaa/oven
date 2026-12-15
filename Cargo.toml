@@ -30,6 +30,12 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.100.1"
 
+[workspace.lints.clippy]
+too_many_lines = "warn"
+excessive_nesting = "warn"
+too_many_arguments = "warn"
+type_complexity = "warn"
+
 [workspace.dependencies]
 oven-plugin = { path = "./crates/oven-plugin" }
 oven-lua = { path = "./crates/oven-lua" }

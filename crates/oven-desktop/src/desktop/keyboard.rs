@@ -75,109 +75,11 @@ impl Desktop {
             return;
         }
         if self.sidebar.search.read(cx).focus.is_focused(w) && !cmd {
-            if matches!(k.key.as_str(), "up" | "down" | "enter")
-                || (k.key == "f10" && k.modifiers.shift)
-            {
-                let results = self
-                    .groups(cx)
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(group, g)| g.chats.iter().map(move |item| (group, item)))
-                    .collect::<Vec<_>>();
-                let current = results.iter().position(|(_, item)| {
-                    Some(&item.target) == self.sidebar.search_target.as_ref()
-                });
-                if k.key == "enter" || k.key == "f10" {
-                    if let Some((_, item)) = results.get(current.unwrap_or(0)) {
-                        if k.key == "enter" {
-                            self.select_session(item.target.clone(), cx);
-                        } else if !self.sidebar.search.read(cx).text.trim().is_empty() {
-                            self.show_menu(
-                                self.sidebar.search.read(cx).bounds().bottom_left(),
-                                menu::Subject::Session((*item).clone()),
-                            );
-                            cx.notify();
-                        }
-                    }
-                } else if !self.sidebar.search.read(cx).text.trim().is_empty()
-                    && let Some(i) = next_index(results.len(), current, k.key == "up")
-                {
-                    let (group, item) = results[i];
-                    self.sidebar.tree_scroll.scroll_to_item(group + 1 + i);
-                    self.sidebar.search_target = Some(item.target.clone());
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }
+            self.search_key(k, cx);
             return;
         }
         if self.preferences.open {
-            if let Some(ext) = &self.preferences.extension
-                && ext.editing
-            {
-                let fields = ext.fields.iter().collect::<Vec<_>>();
-                if fields.iter().any(|f| f.read(cx).composing()) {
-                    return;
-                }
-                match k.key.as_str() {
-                    "s" if cmd => self.save_extension(cx),
-                    "tab" => {
-                        cycle_focus(&fields, k.modifiers.shift, w, cx);
-                    }
-                    "escape" => self.edit_extension(false, cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-                return;
-            }
-            let fields = &self.preferences.fields;
-            if fields.iter().any(|f| f.read(cx).composing()) {
-                return;
-            }
-            let p = &self.preferences;
-            let sections = Section::available(self.active.is_some());
-            let choices = match p.section {
-                None => sections.len(),
-                Some(Section::Language) => Locale::ALL.len(),
-                _ => 0,
-            };
-            match k.key.as_str() {
-                "escape" => self.navigate_back(cx),
-                "up" | "down" | "tab" if choices > 0 => {
-                    let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
-                    let current = p.cursor.or_else(|| {
-                        p.section
-                            .and_then(|_| Locale::ALL.iter().position(|&l| l == self.lang))
-                    });
-                    self.preferences.cursor = Some(if reverse {
-                        (current.unwrap_or(0) + choices - 1) % choices
-                    } else {
-                        current.map_or(0, |i| (i + 1) % choices)
-                    });
-                    cx.notify();
-                }
-                "enter" if choices > 0 => {
-                    if let Some(i) = p.cursor {
-                        if p.section.is_none() {
-                            if let Some(&section) = sections.get(i) {
-                                self.show_section(section, cx);
-                            }
-                        } else {
-                            self.switch_language(Locale::ALL[i], cx);
-                        }
-                    }
-                }
-                _ if p.section != Some(Section::Config) => return,
-                "s" if cmd => self.config_task(true, cx),
-                "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
-                    self.config_task(true, cx)
-                }
-                "tab" if self.preferences.initial.is_some() && !self.preferences.busy => {
-                    cycle_focus(&fields.each_ref(), k.modifiers.shift, w, cx);
-                }
-                _ => return,
-            }
-            cx.stop_propagation();
+            self.preferences_key(k, cmd, w, cx);
             return;
         }
         if cmd && k.key == "," {
@@ -224,6 +126,117 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        self.chat_key(k, cmd, w, cx);
+    }
+    fn search_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+        if !(matches!(k.key.as_str(), "up" | "down" | "enter")
+            || (k.key == "f10" && k.modifiers.shift))
+        {
+            return;
+        }
+        cx.stop_propagation();
+        let results = self
+            .groups(cx)
+            .iter()
+            .enumerate()
+            .flat_map(|(group, g)| g.chats.iter().map(move |item| (group, item)))
+            .collect::<Vec<_>>();
+        let current = results
+            .iter()
+            .position(|(_, item)| Some(&item.target) == self.sidebar.search_target.as_ref());
+        if k.key == "enter" || k.key == "f10" {
+            let Some((_, item)) = results.get(current.unwrap_or(0)) else {
+                return;
+            };
+            if k.key == "enter" {
+                self.select_session(item.target.clone(), cx);
+            } else if !self.sidebar.search.read(cx).text.trim().is_empty() {
+                self.show_menu(
+                    self.sidebar.search.read(cx).bounds().bottom_left(),
+                    menu::Subject::Session((*item).clone()),
+                );
+                cx.notify();
+            }
+        } else if !self.sidebar.search.read(cx).text.trim().is_empty()
+            && let Some(i) = next_index(results.len(), current, k.key == "up")
+        {
+            let (group, item) = results[i];
+            self.sidebar.tree_scroll.scroll_to_item(group + 1 + i);
+            self.sidebar.search_target = Some(item.target.clone());
+            cx.notify();
+        }
+    }
+    fn preferences_key(
+        &mut self,
+        k: &Keystroke,
+        cmd: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(ext) = &self.preferences.extension
+            && ext.editing
+        {
+            let fields = ext.fields.iter().collect::<Vec<_>>();
+            if fields.iter().any(|f| f.read(cx).composing()) {
+                return;
+            }
+            match k.key.as_str() {
+                "s" if cmd => self.save_extension(cx),
+                "tab" => {
+                    cycle_focus(&fields, k.modifiers.shift, w, cx);
+                }
+                "escape" => self.edit_extension(false, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let fields = &self.preferences.fields;
+        if fields.iter().any(|f| f.read(cx).composing()) {
+            return;
+        }
+        let p = &self.preferences;
+        let sections = Section::available(self.active.is_some());
+        let choices = match p.section {
+            None => sections.len(),
+            Some(Section::Language) => Locale::ALL.len(),
+            _ => 0,
+        };
+        match k.key.as_str() {
+            "escape" => self.navigate_back(cx),
+            "up" | "down" | "tab" if choices > 0 => {
+                let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+                let current = p.cursor.or_else(|| {
+                    p.section
+                        .and_then(|_| Locale::ALL.iter().position(|&l| l == self.lang))
+                });
+                self.preferences.cursor = next_index(choices, current, reverse);
+                cx.notify();
+            }
+            "enter" if choices > 0 => {
+                if let Some(i) = p.cursor {
+                    if p.section.is_none() {
+                        if let Some(&section) = sections.get(i) {
+                            self.show_section(section, cx);
+                        }
+                    } else {
+                        self.switch_language(Locale::ALL[i], cx);
+                    }
+                }
+            }
+            _ if p.section != Some(Section::Config) => return,
+            "s" if cmd => self.config_task(true, cx),
+            "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
+                self.config_task(true, cx)
+            }
+            "tab" if self.preferences.initial.is_some() && !self.preferences.busy => {
+                cycle_focus(&fields.each_ref(), k.modifiers.shift, w, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+    fn chat_key(&mut self, k: &Keystroke, cmd: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
         if cmd {

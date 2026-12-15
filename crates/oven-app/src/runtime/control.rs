@@ -149,6 +149,22 @@ impl Control {
         Ok(CommandResult::Applied)
     }
 
+    fn disable_plugin_handles(&self, id: &str) {
+        let handles = self
+            .shared
+            .plugin_switches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for h in handles.iter().filter_map(std::sync::Weak::upgrade) {
+            if h.manifest().id == id {
+                h.disable();
+                self.shared.state.send_if_modified(|state| {
+                    Arc::make_mut(&mut state.plugin_status).remove(id).is_some()
+                });
+            }
+        }
+    }
+
     fn dispatch(
         &mut self,
         mut queued: QueuedInput,
@@ -157,19 +173,7 @@ impl Control {
     ) -> Result<(), AppError> {
         if let Input::Slash { name, .. } = &queued.input {
             if let Some(id) = super::plugins::disable_id(&queued.input) {
-                let handles = self
-                    .shared
-                    .plugin_switches
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for h in handles.iter().filter_map(std::sync::Weak::upgrade) {
-                    if h.manifest().id == id {
-                        h.disable();
-                        self.shared.state.send_if_modified(|state| {
-                            Arc::make_mut(&mut state.plugin_status).remove(id).is_some()
-                        });
-                    }
-                }
+                self.disable_plugin_handles(id);
             }
             queued.plugin_generation = self
                 .shared

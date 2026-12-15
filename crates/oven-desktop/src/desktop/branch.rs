@@ -107,35 +107,26 @@ impl Desktop {
             cx.write_to_clipboard(ClipboardItem::new_string(row.body.clone()));
         } else if !row.images.is_empty() {
             let images = row.images.clone();
-            cx.spawn(async move |view, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        images
-                            .into_iter()
-                            .map(|image| {
-                                let format = if image.media_type == "image/png" {
-                                    ImageFormat::Png
-                                } else {
-                                    ImageFormat::Jpeg
-                                };
-                                Ok(ClipboardEntry::Image(Image::from_bytes(
-                                    format,
-                                    image.read()?.to_vec(),
-                                )))
-                            })
-                            .collect::<Result<Vec<_>, String>>()
+            let job = cx.background_executor().spawn(async move {
+                images
+                    .into_iter()
+                    .map(|image| {
+                        let format = if image.media_type == "image/png" {
+                            ImageFormat::Png
+                        } else {
+                            ImageFormat::Jpeg
+                        };
+                        Ok(ClipboardEntry::Image(Image::from_bytes(
+                            format,
+                            image.read()?.to_vec(),
+                        )))
                     })
-                    .await;
-                let _ = view.update(cx, |s, cx| match result {
-                    Ok(entries) => cx.write_to_clipboard(ClipboardItem { entries }),
-                    Err(e) => {
-                        s.error = Some(e.into());
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+                    .collect::<Result<Vec<_>, String>>()
+            });
+            Self::on_task(job, cx, |s, result, cx| match result {
+                Ok(entries) => cx.write_to_clipboard(ClipboardItem { entries }),
+                Err(e) => s.error = Some(e.into()),
+            });
         } else if let RowKind::Tool(title) = &row.kind {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 row.detail.as_ref().unwrap_or(title).clone(),

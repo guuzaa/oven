@@ -19,6 +19,17 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+fn prompt_function(lua: &Lua, template: String) -> Result<Function> {
+    let count = template.matches("$ARGUMENTS").count();
+    let fixed = template.len() - count * "$ARGUMENTS".len();
+    lua.create_function(move |_, (_, args): (Table, String)| {
+        if fixed.saturating_add(count.saturating_mul(args.len())) > 65536 {
+            return Err(Error::runtime("expanded prompt exceeds 64 KiB"));
+        }
+        Ok(template.replace("$ARGUMENTS", &args))
+    })
+}
+
 pub(crate) struct Vm {
     host: HostBridge,
     lua: Lua,
@@ -148,17 +159,7 @@ impl Vm {
                     };
                     let f = match kind {
                         "tool" => t.get::<Function>("execute")?,
-                        "prompt" if prompt => {
-                            let template = t.get::<String>("template")?;
-                            let count = template.matches("$ARGUMENTS").count();
-                            let fixed = template.len() - count * "$ARGUMENTS".len();
-                            lua.create_function(move |_, (_, args): (Table, String)| {
-                                if fixed.saturating_add(count.saturating_mul(args.len())) > 65536 {
-                                    return Err(Error::runtime("expanded prompt exceeds 64 KiB"));
-                                }
-                                Ok(template.replace("$ARGUMENTS", &args))
-                            })?
-                        }
+                        "prompt" if prompt => prompt_function(lua, t.get("template")?)?,
                         _ => t.get::<Function>("run")?,
                     };
                     items

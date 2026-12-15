@@ -129,63 +129,8 @@ impl Desktop {
                     .child(t.muted(summary))
                     .when(run.damaged > 0, |d| d.child(self.t(Key::TracePartial))),
             );
-        let by_model = state.by_model;
-        let panel = panel.when(!run.tasks.is_empty(), |panel| {
-            let tasks = run.tasks.clone();
-            let mut rows = vec![];
-            if by_model {
-                for (i, task) in tasks.iter().enumerate() {
-                    for j in 0..task.models.len().max(1) {
-                        rows.push((i, j));
-                    }
-                }
-            }
-            let count = if by_model { rows.len() } else { tasks.len() };
-            let height = 34. * count.min(3) as f32;
-            let id = if by_model {
-                "trace-models"
-            } else {
-                "trace-tasks"
-            };
-            panel.child(
-                uniform_list((id, pos), count, move |range, _, _| {
-                    range
-                        .map(|idx| {
-                            let (i, j) = if by_model { rows[idx] } else { (idx, 0) };
-                            let (label, task) = if by_model
-                                && let Some((name, model)) = tasks[i].models.iter().nth(j)
-                            {
-                                (format!("#{} {name}", i + 1), model)
-                            } else {
-                                (
-                                    format!("{} #{}", lang.get(Key::Task), i + 1),
-                                    &tasks[i].total,
-                                )
-                            };
-                            let cost = match task.cost() {
-                                Some(n) => format!("{} ${n:.6}", lang.get(Key::EstimatedCost)),
-                                None => lang.get(Key::UnknownCost).to_owned(),
-                            };
-                            bar()
-                                .h(px(34.))
-                                .flex_shrink_0()
-                                .text_size(px(13.))
-                                .child(div().flex_1().min_w_0().truncate().child(label))
-                                .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
-                                .when(task.retries > 0, |r| {
-                                    r.child(t.muted(format!(
-                                        "↻ {} · {} ms",
-                                        task.retries, task.waited_ms
-                                    )))
-                                })
-                                .child(cost)
-                        })
-                        .collect()
-                })
-                .w_full()
-                .h(px(height))
-                .flex_shrink_0(),
-            )
+        let panel = panel.when(!run.tasks.is_empty(), |p| {
+            p.child(self.trace_tasks(run, pos, state.by_model))
         });
         let spans = run.spans.clone();
         if spans.is_empty() {
@@ -207,6 +152,65 @@ impl Desktop {
                 .flex_1()
                 .w_full(),
             )
+    }
+
+    fn trace_tasks(
+        &self,
+        run: &crate::model::timeline::Run,
+        pos: usize,
+        by_model: bool,
+    ) -> impl IntoElement + use<> {
+        let t = self.theme;
+        let lang = self.lang;
+        let tasks = run.tasks.clone();
+        let mut rows = vec![];
+        if by_model {
+            for (i, task) in tasks.iter().enumerate() {
+                for j in 0..task.models.len().max(1) {
+                    rows.push((i, j));
+                }
+            }
+        }
+        let count = if by_model { rows.len() } else { tasks.len() };
+        let height = 34. * count.min(3) as f32;
+        let id = if by_model {
+            "trace-models"
+        } else {
+            "trace-tasks"
+        };
+        uniform_list((id, pos), count, move |range, _, _| {
+            range
+                .map(|idx| {
+                    let (i, j) = if by_model { rows[idx] } else { (idx, 0) };
+                    let (label, task) =
+                        if by_model && let Some((name, model)) = tasks[i].models.iter().nth(j) {
+                            (format!("#{} {name}", i + 1), model)
+                        } else {
+                            (
+                                format!("{} #{}", lang.get(Key::Task), i + 1),
+                                &tasks[i].total,
+                            )
+                        };
+                    let cost = match task.cost() {
+                        Some(n) => format!("{} ${n:.6}", lang.get(Key::EstimatedCost)),
+                        None => lang.get(Key::UnknownCost).to_owned(),
+                    };
+                    bar()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .text_size(px(13.))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
+                        .when(task.retries > 0, |r| {
+                            r.child(t.muted(format!("↻ {} · {} ms", task.retries, task.waited_ms)))
+                        })
+                        .child(cost)
+                })
+                .collect()
+        })
+        .w_full()
+        .h(px(height))
+        .flex_shrink_0()
     }
 }
 

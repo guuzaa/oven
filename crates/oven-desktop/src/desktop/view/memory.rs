@@ -103,100 +103,7 @@ impl Desktop {
             panel = panel.child(t.muted(e.render(self.lang)).text_color(rgb(t.bad)));
         }
         if let Some(i) = n.selected {
-            let row = &n.rows[i];
-            let mut actions = bar().child(div().flex_1());
-            if !n.editing {
-                let body = row.body.clone();
-                actions = actions
-                    .child(
-                        t.button("copy-note", self.t(Key::Copy), false)
-                            .child(Icon::Copy.draw(14.))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
-                            }),
-                    )
-                    .child(
-                        self.action("edit-note", self.t(Key::Edit), true, cx, |c, _| {
-                            c.notes.editing = true
-                        }),
-                    );
-            } else {
-                if !n.importing && row.metadata.current() {
-                    actions = actions.child(
-                        t.button(
-                            "expire",
-                            self.t(if n.confirm {
-                                Key::NoteConfirm
-                            } else {
-                                Key::NoteExpire
-                            }),
-                            false,
-                        )
-                        .text_color(rgb(t.bad))
-                        .on_click(cx.listener(|s, _, _, cx| s.save_note(true, cx))),
-                    );
-                }
-                actions = actions.child(
-                    t.button("save-note", self.t(Key::NoteSave), true)
-                        .on_click(cx.listener(|s, _, _, cx| s.save_note(false, cx))),
-                );
-            }
-            return panel
-                .child(
-                    column()
-                        .id(if n.editing {
-                            "note-editor"
-                        } else {
-                            "note-preview"
-                        })
-                        .flex_1()
-                        .gap_2()
-                        .overflow_y_scroll()
-                        .when(!n.editing, |d| d.child(heading(row.description.clone())))
-                        .when(n.importing, |d| d.child(t.muted(self.t(Key::NoteReview))))
-                        .child(t.muted(self.t(if row.kind == MemoryKind::Preference {
-                            Key::NotePreference
-                        } else {
-                            Key::NoteFact
-                        })))
-                        .child(t.muted(format!(".oven/memory/{}.md", row.id)))
-                        .children(
-                            row.source
-                                .as_ref()
-                                .map(|v| t.muted(format!("{} · {v}", self.t(Key::NoteSource)))),
-                        )
-                        .when_some(Evidence::from_note(row), |d, e| {
-                            d.child(t.muted(format!(
-                                "Git · {}\n{}",
-                                &e.commit[..12],
-                                e.files.join("\n")
-                            )))
-                            .child(
-                                t.muted(self.t(n.revision.unwrap_or(Key::NoteBusy)))
-                                    .text_color(rgb(if n.revision == Some(Key::CodeChanged) {
-                                        t.bad
-                                    } else {
-                                        t.muted
-                                    })),
-                            )
-                        })
-                        .when(!n.editing, |d| {
-                            d.child(
-                                preview_body(&row.body, t)
-                                    .mt_2()
-                                    .pt_3()
-                                    .border_t_1()
-                                    .border_color(rgb(t.line)),
-                            )
-                        })
-                        .when(n.editing, |d| {
-                            d.child(self.t(Key::NoteSummary))
-                                .child(t.field(&n.description, w, cx))
-                                .child(self.t(Key::NoteBody))
-                                .child(t.field(&n.body, w, cx))
-                        }),
-                )
-                .child(actions);
+            return self.note_detail(panel, chat, i, w, cx);
         }
         let query = n.search.read(cx).text.trim().to_lowercase();
         let mut list = column().id("notes").flex_1().gap_2().overflow_y_scroll();
@@ -293,6 +200,111 @@ impl Desktop {
             )
             .when(count == 0, |d| d.child(t.muted(self.t(Key::NoteEmpty))))
             .child(list)
+    }
+    fn note_detail(
+        &self,
+        panel: Div,
+        chat: &Chat,
+        i: usize,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let n = &chat.notes;
+        let row = &n.rows[i];
+        let mut actions = bar().child(div().flex_1());
+        if !n.editing {
+            let body = row.body.clone();
+            actions = actions
+                .child(
+                    t.button("copy-note", self.t(Key::Copy), false)
+                        .child(Icon::Copy.draw(14.))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
+                        }),
+                )
+                .child(
+                    self.action("edit-note", self.t(Key::Edit), true, cx, |c, _| {
+                        c.notes.editing = true
+                    }),
+                );
+        } else {
+            if !n.importing && row.metadata.current() {
+                actions = actions.child(
+                    t.button(
+                        "expire",
+                        self.t(if n.confirm {
+                            Key::NoteConfirm
+                        } else {
+                            Key::NoteExpire
+                        }),
+                        false,
+                    )
+                    .text_color(rgb(t.bad))
+                    .on_click(cx.listener(|s, _, _, cx| s.save_note(true, cx))),
+                );
+            }
+            actions = actions.child(
+                t.button("save-note", self.t(Key::NoteSave), true)
+                    .on_click(cx.listener(|s, _, _, cx| s.save_note(false, cx))),
+            );
+        }
+        panel
+            .child(
+                column()
+                    .id(if n.editing {
+                        "note-editor"
+                    } else {
+                        "note-preview"
+                    })
+                    .flex_1()
+                    .gap_2()
+                    .overflow_y_scroll()
+                    .when(!n.editing, |d| d.child(heading(row.description.clone())))
+                    .when(n.importing, |d| d.child(t.muted(self.t(Key::NoteReview))))
+                    .child(t.muted(self.t(if row.kind == MemoryKind::Preference {
+                        Key::NotePreference
+                    } else {
+                        Key::NoteFact
+                    })))
+                    .child(t.muted(format!(".oven/memory/{}.md", row.id)))
+                    .children(
+                        row.source
+                            .as_ref()
+                            .map(|v| t.muted(format!("{} · {v}", self.t(Key::NoteSource)))),
+                    )
+                    .when_some(Evidence::from_note(row), |d, e| {
+                        d.child(t.muted(format!(
+                            "Git · {}\n{}",
+                            &e.commit[..12],
+                            e.files.join("\n")
+                        )))
+                        .child(
+                            t.muted(self.t(n.revision.unwrap_or(Key::NoteBusy)))
+                                .text_color(rgb(if n.revision == Some(Key::CodeChanged) {
+                                    t.bad
+                                } else {
+                                    t.muted
+                                })),
+                        )
+                    })
+                    .when(!n.editing, |d| {
+                        d.child(
+                            preview_body(&row.body, t)
+                                .mt_2()
+                                .pt_3()
+                                .border_t_1()
+                                .border_color(rgb(t.line)),
+                        )
+                    })
+                    .when(n.editing, |d| {
+                        d.child(self.t(Key::NoteSummary))
+                            .child(t.field(&n.description, w, cx))
+                            .child(self.t(Key::NoteBody))
+                            .child(t.field(&n.body, w, cx))
+                    }),
+            )
+            .child(actions)
     }
 }
 

@@ -138,19 +138,7 @@ impl WindowCheck {
                 Self::SearchResult
             }
             Self::SearchResult => {
-                desktop.key(&key("down"), w, cx);
-                if desktop.sidebar.search_target
-                    != Some(crate::desktop::sessions::Target::Live(active))
-                {
-                    return Some(false);
-                }
-                desktop.key(&key("shift-f10"), w, cx);
-                if desktop.menu.is_none() {
-                    return Some(false);
-                }
-                desktop.menu_key(&key("escape"), w, cx);
-                desktop.key(&key("enter"), w, cx);
-                if desktop.sidebar.filtering {
+                if !check_search(desktop, active, w, cx) {
                     return Some(false);
                 }
                 Self::Ready
@@ -160,4 +148,23 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn check_search(
+    desktop: &mut Desktop,
+    active: ChatId,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> bool {
+    desktop.key(&key("down"), w, cx);
+    if desktop.sidebar.search_target != Some(crate::desktop::sessions::Target::Live(active)) {
+        return false;
+    }
+    desktop.key(&key("shift-f10"), w, cx);
+    if desktop.menu.is_none() {
+        return false;
+    }
+    desktop.menu_key(&key("escape"), w, cx);
+    desktop.key(&key("enter"), w, cx);
+    !desktop.sidebar.filtering
 }

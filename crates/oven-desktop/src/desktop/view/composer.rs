@@ -168,6 +168,59 @@ impl Desktop {
         )
     }
 
+    fn plugin_review(
+        &self,
+        footer: Div,
+        c: &Chat,
+        review: &oven_app::PluginReview,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let mut buttons =
+            bar()
+                .gap_2()
+                .child(self.action("plugins-close", "Close", false, cx, |chat, _| {
+                    chat.slash("plugins", "close".into());
+                }));
+        if let Some(action) = review.action.clone() {
+            let label = if action.starts_with("enable ") {
+                "Approve and enable"
+            } else {
+                "Disable"
+            };
+            buttons =
+                buttons.child(
+                    self.action("plugins-confirm", label, true, cx, move |chat, _| {
+                        chat.slash("plugins", action.clone());
+                    }),
+                );
+        }
+        let mut panel = column()
+            .id("plugin-inspector")
+            .max_h(px(240.))
+            .overflow_y_scroll()
+            .gap_1()
+            .p_2()
+            .bg(rgb(t.page));
+        if review.action.is_none() {
+            for (i, plugin) in c.frame.plugins.iter().enumerate() {
+                let id = plugin.id.clone();
+                panel = panel.child(self.action(
+                    ("plugin-inspect", i),
+                    format!("Inspect {id}"),
+                    false,
+                    cx,
+                    move |chat, _| {
+                        chat.slash("plugins", format!("inspect {id}"));
+                    },
+                ));
+            }
+        }
+        footer
+            .child(panel.child(div().text_sm().child(review.text.clone())))
+            .child(buttons)
+    }
+
     fn composer_footer(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
@@ -182,70 +235,7 @@ impl Desktop {
         }
         if pending.is_none() && c.composer.images.is_empty() {
             if let Some(review) = &c.frame.plugin_review {
-                let mut buttons = bar().gap_2().child(self.action(
-                    "plugins-close",
-                    "Close",
-                    false,
-                    cx,
-                    |chat, _| {
-                        chat.command(oven_app::Command::Submit {
-                            input: oven_app::Input::Slash {
-                                name: "plugins".into(),
-                                args: "close".into(),
-                            },
-                        });
-                    },
-                ));
-                if let Some(action) = review.action.clone() {
-                    let label = if action.starts_with("enable ") {
-                        "Approve and enable"
-                    } else {
-                        "Disable"
-                    };
-                    buttons = buttons.child(self.action(
-                        "plugins-confirm",
-                        label,
-                        true,
-                        cx,
-                        move |chat, _| {
-                            chat.command(oven_app::Command::Submit {
-                                input: oven_app::Input::Slash {
-                                    name: "plugins".into(),
-                                    args: action.clone(),
-                                },
-                            });
-                        },
-                    ));
-                }
-                let mut panel = column()
-                    .id("plugin-inspector")
-                    .max_h(px(240.))
-                    .overflow_y_scroll()
-                    .gap_1()
-                    .p_2()
-                    .bg(rgb(t.page));
-                if review.action.is_none() {
-                    for (i, plugin) in c.frame.plugins.iter().enumerate() {
-                        let id = plugin.id.clone();
-                        panel = panel.child(self.action(
-                            ("plugin-inspect", i),
-                            format!("Inspect {id}"),
-                            false,
-                            cx,
-                            move |chat, _| {
-                                chat.command(oven_app::Command::Submit {
-                                    input: oven_app::Input::Slash {
-                                        name: "plugins".into(),
-                                        args: format!("inspect {id}"),
-                                    },
-                                });
-                            },
-                        ));
-                    }
-                }
-                footer = footer
-                    .child(panel.child(div().text_sm().child(review.text.clone())))
-                    .child(buttons);
+                footer = self.plugin_review(footer, c, review, cx);
             } else if let Some(prefix) = c.composer.draft.read(cx).text.strip_prefix('/')
                 && !prefix.contains(char::is_whitespace)
             {
