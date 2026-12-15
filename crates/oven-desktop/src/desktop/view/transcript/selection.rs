@@ -23,6 +23,7 @@ impl Reading {
         })
     }
     pub fn clear_selection(&mut self) {
+        self.revision += 1;
         self.selection = None;
     }
     pub fn selected(&self, index: usize) -> Option<&str> {
@@ -47,6 +48,7 @@ impl Reading {
         block: Div,
         view: WeakEntity<crate::Desktop>,
     ) -> AnyElement {
+        let body = SharedString::from(body);
         let (style, tool) = presentation;
         let t = style.theme;
         if let Some((id, a, b, text)) = &self.selection
@@ -104,25 +106,36 @@ impl Reading {
                                 return;
                             }
                             app.focus.focus(w, cx);
-                            app.reading_mut().selection = Some((index, pos, pos, body.clone()));
+                            let reading = app.reading_mut();
+                            reading.revision += 1;
+                            reading.selection = Some((index, pos, pos, body.clone()));
                             cx.notify();
                         });
                     })
                     .on_mouse_move(move |e, _, cx| {
-                        if e.dragging() {
-                            let _ = view.update(cx, |app, cx| {
-                                if style.current(app).is_some()
-                                    && let Some((id, _, end, text)) =
-                                        &mut app.reading_mut().selection
-                                    && *id == index
-                                {
-                                    *end = text.floor_char_boundary(
-                                        drag.index_for_position(e.position).unwrap_or_else(|i| i),
-                                    );
-                                    cx.notify();
-                                }
-                            });
+                        if !e.dragging() {
+                            return;
                         }
+                        let _ = view.update(cx, |app, cx| {
+                            if style.current(app).is_none() {
+                                return;
+                            }
+                            let reading = app.reading_mut();
+                            let Some((id, _, end, text)) = &mut reading.selection else {
+                                return;
+                            };
+                            if *id != index {
+                                return;
+                            }
+                            let next = text.floor_char_boundary(
+                                drag.index_for_position(e.position).unwrap_or_else(|i| i),
+                            );
+                            if next != *end {
+                                *end = next;
+                                reading.revision += 1;
+                                cx.notify();
+                            }
+                        });
                     })
                     .child(styled),
             )

@@ -109,9 +109,16 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
+    let measure = std::env::args_os()
+        .nth(4)
+        .is_some_and(|a| a == "--measure-render");
     cx.spawn(async move |view, cx| {
+        if measure {
+            let _ = view.update(cx, |s, _| s.render_check = Some(Default::default()));
+        }
         let mut check = desktop::WindowCheck::default();
-        for _ in 0..100 {
+        let limit = if measure { 160 } else { 100 };
+        for _ in 0..limit {
             cx.background_executor()
                 .timer(Duration::from_millis(100))
                 .await;

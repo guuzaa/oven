@@ -8,6 +8,26 @@ use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, Window, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
 use std::sync::Arc;
 
+// Enabled only by the isolated --window-check render benchmark.
+#[derive(Default)]
+pub(crate) struct RenderCheck {
+    pub stage: Option<&'static str>,
+    ticks: usize,
+}
+
+impl RenderCheck {
+    fn sample(&mut self, stage: &'static str, cx: &mut Context<Desktop>) -> bool {
+        if self.ticks == 24 {
+            *self = Self::default();
+            return false;
+        }
+        self.stage = Some(stage);
+        self.ticks += 1;
+        cx.notify();
+        true
+    }
+}
+
 #[derive(Default, Debug)]
 pub(crate) enum WindowCheck {
     #[default]

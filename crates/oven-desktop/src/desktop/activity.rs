@@ -23,6 +23,7 @@ pub(super) enum Item {
 // Only committed turns are grouped. Live rows keep their original order.
 #[derive(Default)]
 pub(super) struct Activity {
+    pub revision: u64,
     items: Vec<Item>,
     open: HashSet<usize>,
 }
@@ -35,6 +36,7 @@ impl Activity {
     }
 
     fn rebuild(&mut self, rows: &[Arc<Row>]) {
+        self.revision += 1;
         self.items.clear();
         let mut start = 0;
         for turn in rows.chunk_by(|_, next| next.kind != RowKind::User) {
@@ -190,7 +192,12 @@ impl Activity {
 
     pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) {
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
-            self.items.len() + shared_prefix(&previous.live, &f.live)
+            let shared = shared_prefix(&previous.live, &f.live);
+            if shared == f.live.len() && shared == previous.live.len() {
+                return;
+            }
+            self.revision += 1;
+            self.items.len() + shared
         } else {
             let shared = shared_prefix(&previous.history.rows, &f.history.rows);
             self.open.retain(|&i| i < shared);

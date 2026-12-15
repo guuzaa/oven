@@ -96,8 +96,10 @@ repeatable tasks and batch cost report.
 
 ## Project memory
 
-Choose **Project memory** above **Settings** in the sidebar to search the active project's notes
-by ID, summary, content or source. Select a note to inspect its location
+Open **Settings → Project memory** to search the active project's notes
+by ID, summary, content or source. Combine search with **All**, **Current**
+or **Deprecated**. The counter shows matches and the total number of notes.
+Select a note to inspect its location
 and source, edit the summary and text, then choose **Save** or press ⌘S
 on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second
 click and keeps the file. **Cancel** discards the edit. Leaving the panel
@@ -326,6 +328,23 @@ temporary home against a local HTTP fixture. It rejects the first setup,
 accepts the correction, advertises a second model and verifies the request
 uses that model. The check requires an intermediate streamed fragment,
 one message submission and a saved final reply. It uses dummy credentials.
+
+For a native redraw benchmark, run the following from the repository root
+with a visible desktop. On Windows add `.exe` to the binary path.
+
+```sh
+cargo build --release --locked -p oven-desktop
+python3 -B crates/oven-desktop/package/render_check.py target/release/oven-desktop
+```
+
+The script creates a temporary home and project. It requests 24 redraws
+100 ms apart for each scene, first a 500-paragraph answer after 1,000 messages,
+then a list of 1,000 workspace notes. Keep the window visible and avoid mouse
+movement during the run. The timer spans desktop render through the final
+GPUI paint callback, excluding GPU presentation. Median and p95 skip the first
+two frames. Total time includes every frame, including extra animation
+redraws. macOS also reports peak RSS for the entire window check.
+Pass multiple instrumented binaries to run them sequentially.
 
 The standalone window check requires a directory and uses the minimum window size
 of 780 × 580. It checks that long errors and notices leave room for answers,

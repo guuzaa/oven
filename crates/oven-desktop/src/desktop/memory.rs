@@ -2,7 +2,61 @@ use super::*;
 use oven_app::{AgentMode, memory::Evidence};
 use oven_mem::{Memory, MemoryKind, MemoryStore};
 use runtime::memory::{load, preview, save};
+#[derive(Default)]
+pub(super) struct Results {
+    pub current: Option<bool>,
+    pub query: String,
+    indices: Vec<usize>,
+}
+
+impl Results {
+    fn filtered(&self) -> bool {
+        self.current.is_some() || !self.query.is_empty()
+    }
+
+    fn rebuild(&mut self, rows: &[Memory]) {
+        self.indices.clear();
+        if self.filtered() {
+            self.indices
+                .extend(rows.iter().enumerate().filter_map(|(i, row)| {
+                    (self
+                        .current
+                        .is_none_or(|current| row.metadata.current() == current)
+                        && matches(row, &self.query))
+                    .then_some(i)
+                }));
+        }
+    }
+    pub fn len(&self, total: usize) -> usize {
+        if !self.filtered() {
+            total
+        } else {
+            self.indices.len()
+        }
+    }
+    pub fn index(&self, position: usize) -> usize {
+        if !self.filtered() {
+            position
+        } else {
+            self.indices[position]
+        }
+    }
+}
+
+fn matches(note: &Memory, query: &str) -> bool {
+    [
+        note.id.as_str(),
+        &note.description,
+        &note.body,
+        note.source.as_deref().unwrap_or_default(),
+    ]
+    .iter()
+    .any(|s| query.is_empty() || s.to_lowercase().contains(query))
+}
+
 pub(super) struct Notes {
+    pub results: Results,
+    pub scroll: UniformListScrollHandle,
     store: Arc<MemoryStore>,
     pub rows: Vec<Memory>,
     pub search: Entity<Field>,
@@ -20,11 +74,24 @@ pub(super) struct Notes {
 impl Notes {
     pub(super) fn new(store: Arc<MemoryStore>, cx: &mut Context<Desktop>) -> Self {
         let search = Field::new(Key::NoteSearch, false, cx);
-        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        cx.observe(&search, |s, field, cx| {
+            if let Some(chat) = s.chats.values_mut().find(|c| c.notes.search == field) {
+                let query = field.read(cx).text.trim().to_lowercase();
+                if query != chat.notes.results.query {
+                    chat.notes.results.query = query;
+                    chat.notes.results.rebuild(&chat.notes.rows);
+                    chat.notes.scroll = UniformListScrollHandle::new();
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         Self {
             store,
             search,
             rows: vec![],
+            results: Results::default(),
+            scroll: UniformListScrollHandle::new(),
             selected: None,
             busy: false,
             revision: None,
@@ -69,15 +136,45 @@ impl Notes {
         self.revision = None;
         self.confirm = false;
         self.error = None;
-        self.editing = self.importing;
         self.selected = index;
-        let row = index.map(|i| &self.rows[i]);
-        self.description.update(cx, |f, cx| {
-            f.set(row.map(|r| r.description.clone()).unwrap_or_default(), cx)
-        });
-        self.body.update(cx, |f, cx| {
-            f.set(row.map(|r| r.body.clone()).unwrap_or_default(), cx)
-        });
+        if self.importing {
+            self.edit(cx);
+        } else if self.editing {
+            self.editing = false;
+            self.description
+                .update(cx, |f, cx| f.set(String::new(), cx));
+            self.body.update(cx, |f, cx| f.set(String::new(), cx));
+        }
+    }
+
+    pub(super) fn filter(&mut self, current: Option<bool>) {
+        self.results.current = current;
+        self.results.rebuild(&self.rows);
+        self.scroll = UniformListScrollHandle::new();
+    }
+
+    pub(super) fn release_list(&mut self) {
+        // Reopening rescans the store. Keep any in-flight operation or draft.
+        if !self.busy && self.selected.is_none() {
+            self.rows = Vec::new();
+            self.results.indices = Vec::new();
+            self.scroll = UniformListScrollHandle::new();
+        }
+    }
+
+    pub(super) fn copy(&self, cx: &mut App) {
+        if let Some(i) = self.selected {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.rows[i].body.clone()));
+        }
+    }
+
+    pub(super) fn edit(&mut self, cx: &mut App) {
+        let Some(i) = self.selected else { return };
+        self.editing = true;
+        let row = &self.rows[i];
+        self.description
+            .update(cx, |f, cx| f.set(row.description.clone(), cx));
+        self.body.update(cx, |f, cx| f.set(row.body.clone(), cx));
     }
 }
 
@@ -221,8 +318,16 @@ impl Desktop {
                 return;
             };
             chat.notes.busy = false;
+            if chat.panel() != Panel::Memory {
+                chat.notes.release_list();
+                return;
+            }
             match result {
-                Ok(rows) => chat.notes.rows = rows,
+                Ok(rows) => {
+                    let n = &mut chat.notes;
+                    n.results.rebuild(&rows);
+                    n.rows = rows;
+                }
                 Err(e) => chat.notes.error = Some(e.to_string().into()),
             }
         });
@@ -259,11 +364,17 @@ impl Desktop {
             match result {
                 Ok(Some(note)) => {
                     if n.importing {
+                        n.results = Results::default();
+                        n.scroll = UniformListScrollHandle::new();
                         n.search.update(cx, |f, cx| f.set(String::new(), cx));
                         n.importing = false;
                     }
                     n.rows[index] = note;
+                    n.results.rebuild(&n.rows);
                     n.select(None, cx);
+                    if chat.panel() != Panel::Memory {
+                        chat.notes.release_list();
+                    }
                     if s.active == Some(id) && chat.panel() == Panel::Memory {
                         s.refocus = true;
                     }
@@ -273,5 +384,53 @@ impl Desktop {
             }
         });
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn filters_workspace_notes_by_body_or_source() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(".oven/memory");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("test.md"),
+            "---\nkind: fact\ndescription: 约定\nsource: README.md\n---\n\n分支名称\n",
+        )
+        .unwrap();
+        let rows = load(root.path().into()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        for q in ["test", "分支", "readme", "约定"] {
+            assert!(matches(&rows[0], q));
+        }
+        assert!(!matches(&rows[0], "unknown"));
+        let mut rows = vec![rows[0].clone(), rows[0].clone()];
+        rows[1].body = "Rust".into();
+        let mut results = Results {
+            query: "rust".into(),
+            ..Default::default()
+        };
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 1);
+        assert_eq!(results.index(0), 1);
+        rows[1].metadata.status = Some("deprecated".into());
+        results.current = Some(true);
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 0);
+        results.current = Some(false);
+        results.rebuild(&rows);
+        assert_eq!(results.index(0), 1);
+        rows[1].body.clear();
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 0);
+        results.query.clear();
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 1);
+        results.current = None;
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 2);
+        assert_eq!(results.index(0), 0);
     }
 }

@@ -57,6 +57,8 @@ catalog! {
     CodeChanged:"关联代码已变化，请核对正文后更新或标记过期。","Referenced code changed. Review this note and edit or deprecate it.","関連コードが変更されました。内容を確認して更新するか、廃止してください。","관련 코드가 변경되었습니다. 내용을 검토한 후 수정하거나 사용 중단으로 표시하세요.";
     CodeMatches:"关联文件与记录的版本一致。","Referenced files match the recorded revision.","関連ファイルは記録済みのバージョンと一致します。","관련 파일이 기록된 버전과 일치합니다.";
     CodeUnknown:"无法核对关联版本，请手动检查。","Could not compare the recorded revision. Review it manually.","バージョンを照合できません。手動で確認してください。","버전을 비교할 수 없습니다. 직접 확인하세요.";
+    NoteAll:"全部","All","すべて","전체";
+    NoteCurrent:"有效","Current","有効","유효";
     NoteSearch:"搜索标题、正文或来源","Search summaries, text or sources","要約、本文、出典を検索","요약, 본문 또는 출처 검색";
     NoteSummary:"摘要","Summary","要約","요약";
     NoteBody:"正文","Note text","本文","본문";

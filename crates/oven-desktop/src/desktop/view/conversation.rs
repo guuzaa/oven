@@ -1,4 +1,72 @@
 use super::*;
+
+// A composer edit, blinking caret or settings change need not lay out the
+// conversation again. GPUI also invalidates cached views on bounds and hover
+// changes. Keep only the last visible transcript, never a second chat history.
+#[derive(PartialEq)]
+struct Snapshot {
+    style: TranscriptContext,
+    activity: u64,
+    reading: u64,
+    idle: bool,
+    offset: ListOffset,
+    following: bool,
+}
+
+impl Snapshot {
+    fn new(desktop: &Desktop, c: &Chat) -> Self {
+        Self {
+            style: TranscriptContext {
+                chat: desktop.active.unwrap(),
+                panel: c.panel(),
+                theme: desktop.theme,
+                lang: desktop.lang,
+            },
+            activity: c.activity.revision,
+            reading: c.reading.revision,
+            idle: c.idle() && !desktop.branching,
+            offset: c.list.logical_scroll_top(),
+            following: c.list.is_following_tail(),
+        }
+    }
+}
+
+pub(in crate::desktop) struct Transcript {
+    owner: WeakEntity<Desktop>,
+    last: Option<Snapshot>,
+}
+
+impl Transcript {
+    pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Entity<Self> {
+        let owner = cx.weak_entity();
+        cx.new(|_| Self { owner, last: None })
+    }
+}
+
+impl Render for Transcript {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = self.owner.clone();
+        let owner = view.upgrade().unwrap();
+        let desktop = owner.read(cx);
+        let c = &desktop.chats[&desktop.active.unwrap()];
+        let snapshot = Snapshot::new(desktop, c);
+        let style = snapshot.style;
+        let idle = snapshot.idle;
+        self.last = Some(snapshot);
+        list(c.list.clone(), move |index, _, cx| {
+            let Some(entity) = view.upgrade() else {
+                return div().into_any_element();
+            };
+            let Some(c) = entity.read(cx).chats.get(&style.chat) else {
+                return div().into_any_element();
+            };
+            transcript_item(c, index, &view, style, idle)
+        })
+        .flex_1()
+        .size_full()
+    }
+}
+
 impl Desktop {
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
         let t = self.theme;
@@ -43,6 +111,20 @@ impl Desktop {
             }
             return viewport.child(empty).into_any_element();
         }
+        if !files {
+            let transcript = self.transcript.clone();
+            if transcript.read(cx).last.as_ref() == Some(&Snapshot::new(self, c)) {
+                return transcript
+                    .cached(StyleRefinement {
+                        flex_grow: Some(1.),
+                        flex_shrink: Some(1.),
+                        flex_basis: Some(relative(0.).into()),
+                        ..Default::default()
+                    })
+                    .into_any_element();
+            }
+            return transcript.into_any_element();
+        }
         let view = cx.weak_entity();
         let i = self.active.unwrap();
         let style = TranscriptContext {
@@ -58,13 +140,13 @@ impl Desktop {
             let Some(c) = entity.read(cx).chats.get(&i) else {
                 return div().into_any_element();
             };
-            let history = &c.frame.history;
-            if files {
-                return c
-                    .files
-                    .render(index, &history.files, &c.changes, view.clone(), style);
-            }
-            transcript_item(c, index, &view, style, entity.read(cx).branching)
+            c.files.render(
+                index,
+                &c.frame.history.files,
+                &c.changes,
+                view.clone(),
+                style,
+            )
         })
         .flex_1()
         .w_full()
@@ -77,7 +159,7 @@ fn transcript_item(
     index: usize,
     view: &WeakEntity<Desktop>,
     style: TranscriptContext,
-    branching: bool,
+    idle: bool,
 ) -> AnyElement {
     let t = style.theme;
     match c.activity.item(&c.frame, index) {
@@ -99,10 +181,7 @@ fn transcript_item(
                         cx.notify();
                     });
                 })
-                .child(
-                    c.reading
-                        .row(raw, row, index, view.clone(), style, c.idle() && !branching),
-                )
+                .child(c.reading.row(raw, row, index, view.clone(), style, idle))
                 .into_any_element()
         }
         Item::Summary {

@@ -71,17 +71,6 @@ fn preview_body(text: &str, t: Theme) -> Div {
     content
 }
 
-fn matches(note: &Memory, query: &str) -> bool {
-    [
-        note.id.as_str(),
-        &note.description,
-        &note.body,
-        note.source.as_deref().unwrap_or_default(),
-    ]
-    .iter()
-    .any(|s| query.is_empty() || s.to_lowercase().contains(query))
-}
-
 impl Desktop {
     pub(super) fn notes_panel(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -105,69 +94,40 @@ impl Desktop {
         if let Some(i) = n.selected {
             return self.note_detail(panel, chat, i, w, cx);
         }
-        let query = n.search.read(cx).text.trim().to_lowercase();
-        let mut list = column().id("notes").flex_1().gap_2().overflow_y_scroll();
-        let mut count = 0;
-        for (i, row) in n
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| matches(r, &query))
-        {
-            count += 1;
-            let label = if row.metadata.current() {
-                row.id.to_string()
-            } else {
-                format!("{} · {}", self.t(Key::NoteOld), row.id)
-            };
-            list = list.child(
-                column()
-                    .id(("note", i))
-                    .p_3()
-                    .gap_1()
-                    .rounded_lg()
-                    .bg(rgb(t.surface))
-                    .cursor_pointer()
-                    .flex_shrink_0()
-                    .hover(|d| d.bg(rgb(t.selected)))
-                    .role(Role::Button)
-                    .aria_label(row.description.clone())
-                    .child(
-                        bar()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.description.clone()),
-                            )
-                            .child(t.muted(self.t(if row.kind == MemoryKind::Preference {
-                                Key::NotePreference
-                            } else {
-                                Key::NoteFact
-                            }))),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .truncate()
-                            .child(excerpt(&row.body, &query)),
-                    )
-                    .child(
-                        t.muted(match &row.source {
-                            Some(source) => format!("{label} · {source}"),
-                            None => label,
-                        })
-                        .truncate(),
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| s.inspect_note(i, cx))),
-            );
-        }
+        let count = n.results.len(n.rows.len());
+        let id = self.active.unwrap();
+        let list = uniform_list(
+            "notes",
+            count,
+            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                let n = &s.chats[&id].notes;
+                range
+                    .map(|position| {
+                        let index = n.results.index(position);
+                        div().h(px(98.)).child(s.note_card(
+                            id,
+                            index,
+                            &n.rows[index],
+                            &n.results.query,
+                            cx,
+                        ))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&n.scroll)
+        .flex_1()
+        .w_full();
         panel
             .child(
                 bar()
                     .child(div().flex_1().min_w_0().child(t.field(&n.search, w, cx)))
+                    .child(
+                        t.muted(format!("{count} / {}", n.rows.len()))
+                            .px_2()
+                            .rounded_md()
+                            .bg(rgb(t.surface)),
+                    )
                     .child(
                         t.button("reload-notes", self.t(Key::Reload), false)
                             .on_click(cx.listener(|s, _, _, cx| s.reload_notes(cx))),
@@ -175,31 +135,140 @@ impl Desktop {
             )
             .child(
                 bar()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         t.button("import-instruction", self.t(Key::NoteInstruction), false)
+                            .bg(rgb(t.surface))
                             .on_click(
                                 cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Preference, cx)),
                             ),
                     )
                     .child(
                         t.button("import-reference", self.t(Key::NoteReference), false)
+                            .bg(rgb(t.surface))
                             .on_click(cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Fact, cx))),
+                    )
+                    .child(div().flex_1())
+                    .when(
+                        chat.idle()
+                            && chat.frame.levels.mode == AgentMode::Agent
+                            && !chat.frame.history.rows.is_empty(),
+                        |d| {
+                            d.child(
+                                t.button("compact-notes", self.t(Key::CompactNotes), false)
+                                    .text_color(rgb(t.accent))
+                                    .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx))),
+                            )
+                        },
                     ),
             )
-            .when(
-                chat.idle()
-                    && chat.frame.levels.mode == AgentMode::Agent
-                    && !chat.frame.history.rows.is_empty(),
-                |d| {
-                    d.child(
-                        t.button("compact-notes", self.t(Key::CompactNotes), false)
-                            .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx))),
-                    )
-                },
+            .child(
+                bar().gap_1().children(
+                    [
+                        ("all-notes", Key::NoteAll, None),
+                        ("current-notes", Key::NoteCurrent, Some(true)),
+                        ("old-notes", Key::NoteOld, Some(false)),
+                    ]
+                    .into_iter()
+                    .map(|(id, key, filter)| {
+                        let active = n.results.current == filter;
+                        self.action(id, self.t(key), false, cx, move |c, _| {
+                            c.notes.filter(filter)
+                        })
+                        .aria_selected(active)
+                        .h(px(28.))
+                        .when(active, |b| {
+                            b.bg(rgb(t.selected))
+                                .text_color(rgb(t.accent))
+                                .font_weight(FontWeight::MEDIUM)
+                        })
+                    }),
+                ),
             )
-            .when(count == 0, |d| d.child(t.muted(self.t(Key::NoteEmpty))))
-            .child(list)
+            .when(count == 0, |d| {
+                d.child(
+                    column()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(Icon::Search.draw(22.).text_color(rgb(t.muted)))
+                        .child(t.muted(self.t(Key::NoteEmpty))),
+                )
+            })
+            .when(count > 0, |d| d.child(list))
+    }
+    fn note_card(
+        &self,
+        id: ChatId,
+        i: usize,
+        row: &Memory,
+        query: &str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        let label = if row.metadata.current() {
+            row.id.to_string()
+        } else {
+            format!("{} · {}", self.t(Key::NoteOld), row.id)
+        };
+        column()
+            .id(("note", i))
+            .h(px(90.))
+            .px_3()
+            .justify_center()
+            .border_1()
+            .border_color(rgb(t.line))
+            .gap_1()
+            .rounded_lg()
+            .bg(rgb(t.page))
+            .cursor_pointer()
+            .flex_shrink_0()
+            .hover(|d| d.bg(rgb(t.faint)).border_color(rgb(t.accent)))
+            .role(Role::Button)
+            .aria_label(row.description.clone())
+            .child(
+                bar()
+                    .child(Icon::Book.draw(15.).text_color(rgb(t.accent)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(row.description.clone()),
+                    )
+                    .child(
+                        t.muted(self.t(if row.kind == MemoryKind::Preference {
+                            Key::NotePreference
+                        } else {
+                            Key::NoteFact
+                        }))
+                        .px_2()
+                        .rounded_md()
+                        .bg(rgb(t.surface))
+                        .text_color(rgb(t.accent)),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(14.))
+                    .truncate()
+                    .child(excerpt(&row.body, query)),
+            )
+            .child(
+                t.muted(match &row.source {
+                    Some(source) => format!("{label} · {source}"),
+                    None => label,
+                })
+                .when(!row.metadata.current(), |d| d.text_color(rgb(t.bad)))
+                .truncate(),
+            )
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active == Some(id) {
+                    s.inspect_note(i, cx);
+                }
+            }))
     }
     fn note_detail(
         &self,
@@ -214,18 +283,20 @@ impl Desktop {
         let row = &n.rows[i];
         let mut actions = bar().child(div().flex_1());
         if !n.editing {
-            let body = row.body.clone();
+            let id = self.active.unwrap();
             actions = actions
                 .child(
                     t.button("copy-note", self.t(Key::Copy), false)
                         .child(Icon::Copy.draw(14.))
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
-                        }),
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active == Some(id) {
+                                s.chats[&id].notes.copy(cx);
+                            }
+                        })),
                 )
                 .child(
-                    self.action("edit-note", self.t(Key::Edit), true, cx, |c, _| {
-                        c.notes.editing = true
+                    self.action("edit-note", self.t(Key::Edit), true, cx, |c, cx| {
+                        c.notes.edit(cx)
                     }),
                 );
         } else {
@@ -310,8 +381,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{excerpt, matches};
-    use crate::runtime::memory::load;
+    use super::excerpt;
 
     #[test]
     fn excerpt_finds_matching_line() {
@@ -320,23 +390,5 @@ mod tests {
             "second LINE"
         );
         assert_eq!(excerpt("第一行\n下一行", ""), "第一行");
-    }
-
-    #[tokio::test]
-    async fn filters_workspace_notes_by_body_or_source() {
-        let root = tempfile::tempdir().unwrap();
-        let folder = root.path().join(".oven/memory");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(
-            folder.join("test.md"),
-            "---\nkind: fact\ndescription: 约定\nsource: README.md\n---\n\n分支名称\n",
-        )
-        .unwrap();
-        let rows = load(root.path().into()).await.unwrap();
-        assert_eq!(rows.len(), 1);
-        for q in ["test", "分支", "readme", "约定"] {
-            assert!(matches(&rows[0], q));
-        }
-        assert!(!matches(&rows[0], "unknown"));
     }
 }

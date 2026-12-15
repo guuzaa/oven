@@ -28,19 +28,39 @@ impl WindowCheck {
                 if chat.notes.busy {
                     return None;
                 }
+                if desktop
+                    .render_check
+                    .as_mut()
+                    .is_some_and(|check| check.sample("notes", cx))
+                {
+                    return None;
+                }
+                let expected = if desktop.render_check.is_some() {
+                    1000
+                } else {
+                    1
+                };
                 if desktop.preferences.open
                     || chat.panel() != Panel::Memory
-                    || chat.notes.rows.len() != 1
+                    || chat.notes.rows.len() != expected
                     || chat.notes.rows[0].source.as_deref() != Some("fixture")
                 {
                     return Some(false);
                 }
+                chat.notes.filter(Some(false));
+                if chat.notes.results.len(chat.notes.rows.len()) != 0 {
+                    return Some(false);
+                }
+                chat.notes.filter(None);
                 chat.notes.select(Some(0), cx);
                 desktop.refocus = true;
                 Self::NotePreview
             }
             Self::NotePreview => {
-                if chat.notes.editing || chat.notes.focus().is_some() {
+                if chat.notes.editing
+                    || chat.notes.focus().is_some()
+                    || !chat.notes.body.read(cx).text.is_empty()
+                {
                     return Some(false);
                 }
                 desktop.key(&key("enter"), w, cx);
@@ -68,7 +88,10 @@ impl WindowCheck {
                     return Some(false);
                 }
                 desktop.navigate_back(cx);
-                if !desktop.preferences.open || desktop.preferences.section.is_some() {
+                if !desktop.chats[&active].notes.rows.is_empty()
+                    || !desktop.preferences.open
+                    || desktop.preferences.section.is_some()
+                {
                     return Some(false);
                 }
                 desktop.close_settings(cx);

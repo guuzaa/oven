@@ -135,13 +135,17 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # Per-turn instructions follow the user message as a system suffix.
+        messages = body["messages"]
+        users = [m for m in messages if m["role"] == "user"]
         if (self.path != "/v1/chat/completions" or body.get("model") != "second"
                 or not body.get("stream") or self.headers.get("Authorization") != "Bearer corrected"
-                or str(body["messages"]).count("首次对话测试") != 1
-                or "/review 首次对话测试" in str(body["messages"])
-                or "首次对话测试" not in str(body["messages"][-1])
-                or str(body["messages"]).count(REVIEW_NOTE) != 1
-                or REVIEW_NOTE not in str(body["messages"][0])):
+                or str(messages).count("首次对话测试") != 1
+                or "/review 首次对话测试" in str(messages)
+                or len(users) != 1 or "首次对话测试" not in str(users[0]["content"])
+                or str(messages).count(REVIEW_NOTE) != 1
+                or messages[-1]["role"] != "system"
+                or REVIEW_NOTE not in str(messages[-1]["content"])):
             return self.send_error(400)
         self.server.turns += 1
         self.send_response(200)

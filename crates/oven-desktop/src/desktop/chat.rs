@@ -349,8 +349,11 @@ impl Chat {
     }
 
     pub(super) fn back(&mut self, cx: &mut App) -> bool {
-        if self.panel() == Panel::Memory && self.notes.back(cx) {
-            return false;
+        if self.panel() == Panel::Memory {
+            if self.notes.back(cx) {
+                return false;
+            }
+            self.notes.release_list();
         }
         if self.panel() == Panel::Setup {
             self.clear_setup(cx);
@@ -382,11 +385,18 @@ impl Chat {
         if self.in_settings() && self.panel() == Panel::Setup {
             self.clear_setup(cx);
         }
+        let was_memory = self.panel() == Panel::Memory;
         self.panels.leave_settings();
+        if was_memory && self.panel() != Panel::Memory {
+            self.notes.release_list();
+        }
     }
     pub(super) fn switch_panel(&mut self, panel: Panel) {
         self.mode_cursor = None;
         let previous = self.panels.switch(panel);
+        if previous == Panel::Memory && panel != Panel::Memory {
+            self.notes.release_list();
+        }
         if previous == Panel::Patch && panel != Panel::Patch {
             self.patch = Default::default();
         }

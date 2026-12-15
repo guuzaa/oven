@@ -1,5 +1,5 @@
 mod composer;
-mod conversation;
+pub(super) mod conversation;
 mod markdown;
 mod memory;
 mod message_actions;
@@ -17,33 +17,43 @@ use crate::model::{Row, RowKind};
 use crate::ui::{Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct TranscriptContext {
     chat: ChatId,
     panel: Panel,
     lang: Locale,
     theme: Theme,
 }
-fn answer_dots(theme: Theme, lang: Locale) -> Stateful<Div> {
-    bar()
-        .id("answer-dots")
-        .aria_label(lang.get(Key::Running))
-        .gap(px(3.))
-        .flex_shrink_0()
-        .children((0..3usize).map(move |i| {
-            div()
-                .size(px(5.))
-                .rounded_full()
-                .bg(rgb(theme.accent))
-                .with_animation(
-                    ("dot", i),
-                    Animation::new(Duration::from_millis(1050)).repeat_synced(),
-                    move |dot, phase| {
-                        let wave = (phase - i as f32 * 0.16) * std::f32::consts::TAU;
-                        dot.opacity(0.6 - 0.4 * wave.cos())
-                    },
-                )
-        }))
+impl Desktop {
+    // Share one timer across all visible indicators. When no indicator is
+    // rendered, the last tick expires without scheduling another wakeup.
+    fn answer_dots(&self, cx: &Context<Self>) -> Stateful<Div> {
+        if !self.tick_pending.replace(true) {
+            cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let _ = view.update(cx, |s, cx| {
+                    s.tick_pending.set(false);
+                    s.dot = (s.dot + 1) % 3;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        bar()
+            .id("answer-dots")
+            .aria_label(self.t(Key::Running))
+            .gap(px(3.))
+            .flex_shrink_0()
+            .children((0..3).map(|i| {
+                div()
+                    .size(px(5.))
+                    .rounded_full()
+                    .bg(rgb(self.theme.accent))
+                    .opacity(if i == self.dot { 1. } else { 0.35 })
+            }))
+    }
 }
 
 impl TranscriptContext {
@@ -317,6 +327,11 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sample = self
+            .render_check
+            .as_ref()
+            .and_then(|check| check.stage)
+            .map(|stage| (stage, std::time::Instant::now()));
         self.restore_focus(w, cx);
         self.theme = Theme::new(w.appearance());
         let t = self.theme;
@@ -420,6 +435,18 @@ impl Render for Desktop {
             .children(self.message_editor(w, cx))
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))
+            })
+            .when_some(sample, |root, (stage, start)| {
+                root.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, _, _| {
+                            eprintln!("render {stage} {}", start.elapsed().as_micros());
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
             })
             .when_some(self.preview.clone(), |root, image| {
                 root.child(

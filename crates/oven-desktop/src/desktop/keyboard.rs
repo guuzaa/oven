@@ -95,14 +95,12 @@ impl Desktop {
             match k.key.as_str() {
                 "escape" => self.navigate_back(cx),
                 "enter" if notes.selected.is_some() && !notes.editing => {
-                    notes.editing = true;
+                    notes.edit(cx);
                     self.refocus = true;
                     cx.notify();
                 }
                 "c" if cmd && notes.selected.is_some() && !notes.editing => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        notes.body.read(cx).text.clone(),
-                    ));
+                    notes.copy(cx);
                 }
                 "s" if cmd && notes.editing => self.save_note(false, cx),
                 "tab" if notes.editing => {

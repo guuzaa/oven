@@ -59,11 +59,13 @@ pub(super) fn diff(source: &str, t: Theme) -> Styles {
 
 #[derive(Default)]
 pub struct Reading {
+    pub(super) revision: u64,
     expanded: HashSet<usize>,
-    selection: Option<((usize, usize), usize, usize, String)>,
+    selection: Option<((usize, usize), usize, usize, SharedString)>,
 }
 impl Reading {
     pub fn end_turn(&mut self, start: usize) {
+        self.revision += 1;
         self.expanded.retain(|&i| i < start);
     }
 
@@ -212,7 +214,7 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let header = bar()
             .gap_2()
-            .child(Icon::Oven.draw(20.).text_color(rgb(t.ink)))
+            .child(Icon::Oven.draw(20.).text_color(rgb(t.accent)))
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Oven"))
             .when(matches!(row.kind, RowKind::Question(_)), |b| {
                 b.child(t.muted(lang.get(Key::Question)))
@@ -350,6 +352,7 @@ impl Reading {
                             let Some(chat) = style.current(app) else {
                                 return;
                             };
+                            chat.reading.revision += 1;
                             let open = &mut chat.reading.expanded;
                             if !open.remove(&index) {
                                 open.insert(index);

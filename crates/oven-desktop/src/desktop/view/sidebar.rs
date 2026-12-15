@@ -425,7 +425,7 @@ impl Desktop {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
             })
             .when(matches!(status, Some(Key::Running)), |b| {
-                b.child(answer_dots(t, self.lang))
+                b.child(self.answer_dots(cx))
             })
             .when_some(
                 caption.filter(|_| !matches!(status, Some(Key::Running))),

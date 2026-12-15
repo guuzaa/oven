@@ -97,6 +97,7 @@ impl Field {
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         self.menu = None;
         self.history = Default::default();
+        self.layout = None;
         self.text = text;
         self.cursor = self.text.len();
         self.anchor = self.cursor;

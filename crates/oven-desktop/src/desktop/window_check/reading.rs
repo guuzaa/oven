@@ -12,9 +12,12 @@ impl WindowCheck {
             Self::Reading => {
                 chat.list.bounds_for_item(400)?;
                 let mut frame = chat.frame.clone();
-                Arc::make_mut(&mut frame.live[0])
-                    .body
-                    .push_str(&"继续输出\n".repeat(40));
+                let extra = if desktop.render_check.is_some() {
+                    "\n\n继续输出 **测试** `let n = 1;`".repeat(500)
+                } else {
+                    "继续输出\n".repeat(40)
+                };
+                Arc::make_mut(&mut frame.live[0]).body.push_str(&extra);
                 chat.update(frame, cx);
                 Self::Updated
             }
@@ -27,6 +30,13 @@ impl WindowCheck {
             }
             Self::Latest => {
                 chat.list.bounds_for_item(1000)?;
+                if desktop
+                    .render_check
+                    .as_mut()
+                    .is_some_and(|check| check.sample("chat", cx))
+                {
+                    return None;
+                }
                 let mut frame = chat.frame.clone();
                 frame.levels.phase = AppPhase::Idle;
                 frame.live.clear();
