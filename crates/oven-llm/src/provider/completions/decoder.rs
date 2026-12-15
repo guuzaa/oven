@@ -699,29 +699,6 @@ mod tests {
     }
 
     #[test]
-    fn decode_usage_with_no_cache_fields_has_zero_cache_read_tokens() {
-        let wire = wire_response(
-            vec![choice(assistant_message(Some("hi")), Some("stop"))],
-            Some(WireUsage {
-                prompt_tokens: 10,
-                completion_tokens: 5,
-                total_tokens: 15,
-                ..Default::default()
-            }),
-        );
-        let response = decode_response(wire).unwrap();
-        assert_eq!(
-            response.usage,
-            Some(Usage {
-                input_tokens: 10,
-                output_tokens: 5,
-                cache_read_tokens: 0,
-                reasoning_tokens: 0,
-            })
-        );
-    }
-
-    #[test]
     fn decode_response_with_no_usage_has_none_usage() {
         let wire = wire_response(
             vec![choice(assistant_message(Some("hi")), Some("stop"))],

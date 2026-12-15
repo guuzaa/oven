@@ -170,3 +170,22 @@ fn format_model_switched(model: &str, reasoning_effort: Option<ReasoningEffort>)
         None => format!("model switched to {model}"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AppConfig, Router, resolve_model_switch};
+    use crate::test_support::MockProvider;
+
+    #[test]
+    fn unqualified_model_prefers_a_matching_provider_then_the_active_one() {
+        let mut config = AppConfig::default();
+        let original = config.active_provider.name.clone();
+        let mut router = Router::new();
+        let fallback = resolve_model_switch(&router, &mut config, "local".into(), None);
+        assert_eq!(fallback.overlay.name.as_ref(), Some(&original));
+        router.register(Box::new(MockProvider::new(vec![])));
+        let routed = resolve_model_switch(&router, &mut config, "local".into(), None);
+        assert_eq!(routed.overlay.name.as_deref(), Some("mock"));
+        assert_eq!(config.active_provider.name, "mock");
+    }
+}

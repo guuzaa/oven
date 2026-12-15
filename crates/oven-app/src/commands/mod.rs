@@ -333,6 +333,7 @@ mod tests {
         }
         let mut reg = SlashRegistry::new();
         reg.register(Box::new(Echo));
+        assert_eq!(reg.commands(), [("echo".into(), String::new())]);
         let out = with_context(ProviderName::Custom("mock".into()), |cx| {
             reg.run(cx, "echo", "hello world")
         })

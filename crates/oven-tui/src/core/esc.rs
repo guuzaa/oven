@@ -102,12 +102,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn empty_prompt_cannot_trigger_rewind() {
-        assert!(matches!(
-            EscAction::new(None, false, false, false, None),
-            EscAction::Ignore
-        ));
-    }
 }

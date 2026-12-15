@@ -3238,8 +3238,11 @@ fn shell_turn_uses_shell_row_and_rewinds_with_bang_prefix() {
 #[test]
 fn rewind_uses_the_latest_user_or_shell_row() {
     let mut t = Transcript::new();
+    wide(&mut t);
     t.push_prompt(LineKind::User, "first");
-    t.push_row(LineKind::Text, "one");
+    t.start_shell_turn("pwd");
+    t.push_row(LineKind::Text, "/tmp");
+    assert_eq!(t.rewind_text(), Some("! pwd".into()));
     t.push_prompt(LineKind::User, "second");
     assert_eq!(t.rewind_text(), Some("second".into()));
 }

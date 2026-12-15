@@ -98,6 +98,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn missing_asset_aborts_branch_without_losing_the_image_only_preview() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let session = Session::open(dir, "photos").await.unwrap();
+        let image = crate::images::from_rgba(1, 1, vec![255; 4]).unwrap();
+        let root = canonical_root(dir);
+        session
+            .overwrite(&[
+                Record::SessionMeta(SessionMeta {
+                    root: root.clone(),
+                    working_dir: Some(root.clone()),
+                    created_at: 1,
+                    format_version: SESSION_FORMAT_VERSION,
+                }),
+                message(
+                    1,
+                    Message::user(vec![ContentBlock::Image {
+                        source: ImageSource::Asset(image),
+                    }]),
+                ),
+                message(2, Message::assistant_text("done")),
+            ])
+            .await
+            .unwrap();
+        assert!(matches!(
+            session.branch(dir, 1, Some("done".into())).await,
+            Err(SessionError::Io(..))
+        ));
+        let entries = summaries(dir, &[root.into()]).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].first_user_text, "[Image]");
+        assert_eq!(entries[0].id, "photos");
+    }
+
+    #[tokio::test]
+    async fn branching_at_unchanged_text_removes_unanswered_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let source = Session::open(root, "source").await.unwrap();
+        let reply = Message::assistant(vec![
+            ContentBlock::text("checking"),
+            ContentBlock::ToolUse(oven_llm::ToolUse::new(
+                "pending",
+                "read",
+                serde_json::json!({}),
+            )),
+        ]);
+        source
+            .overwrite(&[message(1, Message::user_text("go")), message(2, reply)])
+            .await
+            .unwrap();
+        let id = source
+            .branch(root, 1, Some("checking".into()))
+            .await
+            .unwrap()
+            .unwrap();
+        let branch = Session::open(root, &id).await.unwrap();
+        let records = branch.load_records().await.unwrap();
+        assert!(matches!(records.last(), Some(Record::Message {message, ..})
+            if message.role == Role::Assistant && message.text() == "checking" && message.content.len() == 1));
+    }
+
+    #[tokio::test]
     async fn prefixes_survive_source_deletion_with_images_and_only_earlier_usage() {
         let tmp = tempdir::TempDir::new("branch").unwrap();
         let dir = tmp.path();

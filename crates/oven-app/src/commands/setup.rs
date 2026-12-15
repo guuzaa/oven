@@ -183,6 +183,16 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_protocol_lists_the_accepted_choices() {
+        let error = run("protocol=other").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("expected completions or responses")
+        );
+    }
+
+    #[test]
     fn kind_is_rejected() {
         let err = run("kind=chat").unwrap_err();
         assert!(err.to_string().contains("kind is no longer used"));

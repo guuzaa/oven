@@ -111,6 +111,23 @@ fn blank_description_becomes_none() {
     assert_eq!(question.options[0].description, None);
 }
 
+#[tokio::test]
+async fn malformed_question_is_rejected_before_contacting_the_user() {
+    use crate::capabilities::services::Invocation;
+    use oven_host::{Operation, Services};
+    let tool = LuaTool::bundled("answer", Resources::new("."));
+    let cx = test_context();
+    let host = Invocation {
+        tool: &tool,
+        cx: &cx,
+    };
+    let error = host
+        .session(Operation::Ask, &json!({"options":[]}))
+        .await
+        .unwrap_err();
+    assert!(error.contains("missing field `question`"), "{error}");
+}
+
 #[test]
 fn missing_question_is_rejected() {
     assert!(AnswerTool::parse(&json!({ "options": [] })).is_err());
@@ -200,12 +217,6 @@ async fn a_call_the_user_declined_keeps_no_detail() {
     let outcome = declined().await;
     assert_eq!(outcome.output, USER_SKIPPED);
     assert_eq!(outcome.detail, None);
-}
-
-#[tokio::test]
-async fn returns_what_the_user_picked() {
-    let outcome = answered(ANSWER).await;
-    assert_eq!(outcome.output, format!("{USER_ANSWER_PREFIX}{ANSWER}"));
 }
 
 #[tokio::test]

@@ -2032,6 +2032,12 @@ supports_vision = true
     async fn save_at_leaves_no_temp_files() {
         let tmp = tempdir::TempDir::new("oven-save-atomic").unwrap();
         let path = tmp.path().join(SAVED_CONFIG_FILE);
+        std::fs::create_dir(&path).unwrap();
+        assert!(
+            matches!(AppConfig::save_at(&path, &AppConfig::empty()).await, Err(ConfigError::Write(p, _)) if p == path)
+        );
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        std::fs::remove_dir(&path).unwrap();
         AppConfig::save_at(&path, &AppConfig::empty())
             .await
             .unwrap();
@@ -2062,6 +2068,62 @@ supports_vision = true
         assert!(!text.contains("active"), "{text}");
         assert!(!text.contains("deepseek"), "{text}");
         assert!(!text.contains("providers"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn unnamed_overlay_updates_only_the_selected_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let overlay = ProviderConfig {
+            api_key: Some("updated".into()),
+            ..Default::default()
+        };
+        AppConfig::save_at(&path, &AppConfig::empty())
+            .await
+            .unwrap();
+        assert!(matches!(
+            AppConfig::save_provider_at(&path, &overlay).await,
+            Err(ConfigError::InvalidProvider(_))
+        ));
+        let mut config: AppConfig = toml::from_str(
+            r#"
+            active = "xai"
+            [providers.xai]
+            api_key = "first"
+            [providers.deepseek]
+            api_key = "second"
+        "#,
+        )
+        .unwrap();
+        config.select_provider("deepseek").unwrap();
+        assert!(config.select_provider("missing").is_err());
+        config.active_provider_config_mut().unwrap().model = Some("custom".into());
+        AppConfig::save_at(&path, &config).await.unwrap();
+        AppConfig::save_provider_at(&path, &overlay).await.unwrap();
+        let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+        assert_eq!(saved.active_provider.name, "deepseek");
+        assert_eq!(saved.providers["deepseek"].model.as_deref(), Some("custom"));
+        assert_eq!(saved.providers["deepseek"].api_key, overlay.api_key);
+        assert_eq!(saved.providers["xai"].api_key.as_deref(), Some("first"));
+    }
+
+    #[tokio::test]
+    async fn malformed_provider_and_blocked_parent_are_reported_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "[providers]\nxai = 42";
+        std::fs::write(&path, text).unwrap();
+        assert!(
+            matches!(AppConfig::load_file(&path).await, Err(ConfigError::Parse(p, _)) if p == path)
+        );
+        let nested = path.join("config.toml");
+        for result in [
+            AppConfig::ensure_user_config_at(&nested).await,
+            AppConfig::save_at(&nested, &AppConfig::default()).await,
+        ] {
+            assert!(matches!(result, Err(ConfigError::Write(p, _)) if p == nested));
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     }
 
     #[test]

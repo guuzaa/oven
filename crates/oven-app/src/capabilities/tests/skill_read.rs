@@ -24,6 +24,12 @@ async fn reads_skill_content_dynamically() {
         .await
         .unwrap();
     assert_eq!(out, "updated body\n");
+    std::fs::remove_file(&file).unwrap();
+    let err = tool
+        .run(&json!({"skill_id": "files"}), &test_context())
+        .await
+        .unwrap_err();
+    assert!(err.message.contains(SKILL_FILE), "{}", err.message);
 }
 
 #[tokio::test]

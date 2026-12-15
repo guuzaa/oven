@@ -1254,47 +1254,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_from_a_newer_format_is_refused() {
-        use std::io::Write;
-
+    async fn newer_format_is_refused_even_before_an_unreadable_record() {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(
-            file,
-            r#"{{"type":"session_meta","root":"/ws","created_at":1,"format_version":99}}"#
-        )
-        .unwrap();
-        file.flush().unwrap();
-
-        let error = session.load_records().await.unwrap_err();
-        assert!(
-            refused_as(&error, "99"),
-            "a file this build cannot read must be refused, got {error}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_newer_format_is_refused_before_the_records_behind_it_are_read() {
-        use std::io::Write;
-
-        let tmp = tmp();
-        let session = Session::open(tmp.path(), "s").await.unwrap();
-        let mut file = std::fs::File::create(session.path()).unwrap();
-        writeln!(
-            file,
-            r#"{{"type":"session_meta","root":"/ws","created_at":1,"format_version":99}}"#
-        )
-        .unwrap();
-        // A record this build knows, in a shape this build does not know.
-        writeln!(file, r#"{{"type":"todo_list","items":[]}}"#).unwrap();
-        file.flush().unwrap();
-
-        let error = session.load_records().await.unwrap_err();
-        assert!(
-            refused_as(&error, "99"),
-            "a newer format is refused as such, not as a parse error: {error}"
-        );
+        let meta = r#"{"type":"session_meta","root":"/ws","created_at":1,"format_version":99}"#;
+        for tail in ["", r#"{"type":"todo_list","items":[]}"#] {
+            std::fs::write(session.path(), format!("{meta}\n{tail}\n")).unwrap();
+            let error = session.load_records().await.unwrap_err();
+            assert!(refused_as(&error, "99"), "tail {tail:?}: {error}");
+        }
     }
 
     #[tokio::test]
@@ -1630,6 +1598,62 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(r#""working_dir":"/ws""#), "{text}");
+    }
+
+    #[tokio::test]
+    async fn session_io_failures_identify_the_blocked_path() {
+        let dir = tmp();
+        let session = Session::open(dir.path(), "blocked").await.unwrap();
+        let path = session.path().to_owned();
+        let lock = path.with_extension("lock");
+        std::fs::create_dir(&lock).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(
+            matches!(session.clone().lock_writer().await, Err(SessionError::Io(p, _)) if p == lock)
+        );
+        let records = [Record::Thinking {
+            timestamp: 1,
+            duration_ms: 2,
+        }];
+        for result in [
+            session.append_records(&records).await,
+            session.overwrite(&records).await,
+        ] {
+            assert!(matches!(result, Err(SessionError::Io(p, _)) if p == path));
+        }
+        let invalid = Session::open(dir.path(), "invalid").await.unwrap();
+        std::fs::write(invalid.path(), [0xff]).unwrap();
+        assert!(
+            matches!(invalid.load_records().await, Err(SessionError::Io(p, e))
+            if p == invalid.path() && e.kind() == std::io::ErrorKind::InvalidData)
+        );
+        let file = dir.path().join("regular");
+        std::fs::write(&file, "keep").unwrap();
+        assert!(
+            matches!(Session::open(&file, "s").await, Err(SessionError::Io(p, _)) if p == file)
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+    }
+
+    #[tokio::test]
+    async fn recent_index_reports_corruption_and_preserves_the_original_on_write_failure() {
+        let dir = tmp();
+        let root = dir.path();
+        let path = recent_path(root);
+        std::fs::write(&path, "{bad").unwrap();
+        assert!(matches!(load_recent(root).await, Err(SessionError::Parse(p, 1, _)) if p == path));
+        std::fs::create_dir(root.join("cwd_latest.json.tmp")).unwrap();
+        assert!(
+            matches!(save_recent(root, &BTreeMap::new()).await, Err(SessionError::Io(p, _)) if p == path)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{bad");
+        std::fs::remove_dir(root.join("cwd_latest.json.tmp")).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(
+            matches!(save_recent(root, &BTreeMap::new()).await, Err(SessionError::Io(p, _)) if p == path)
+        );
+        assert!(path.is_dir());
     }
 
     #[tokio::test]

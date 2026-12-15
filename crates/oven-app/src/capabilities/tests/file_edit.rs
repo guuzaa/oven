@@ -129,18 +129,22 @@ async fn every_edit_of_a_call_reports_where_it_landed() {
 }
 
 #[tokio::test]
-async fn an_edit_that_matched_nowhere_reports_the_error_only() {
+async fn missing_match_leaves_the_file_and_its_line_ending_unchanged() {
     let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "hello\n").unwrap();
+    let path = tmp.path().join("a.txt");
     let edit = FileEditTool::new(tmp.path());
-    let err = edit
-        .run(
-            &json!({"path": "a.txt", "edit": [{ "old_string": "zzz", "new_string": "x" }]}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("not found"), "{}", err.message);
+    for original in ["hello", "hello\n"] {
+        std::fs::write(&path, original).unwrap();
+        let err = edit
+            .run(
+                &json!({"path": "a.txt", "edit": [{"old_string":"zzz","new_string":"x"}]}),
+                &test_context(),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("not found"), "{}", err.message);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    }
 }
 
 #[tokio::test]
@@ -194,21 +198,6 @@ async fn each_repeated_site_needs_its_own_edit() {
         .unwrap_err();
     assert!(err.message.contains("edit[0]"), "{}", err.message);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a a");
-}
-
-#[tokio::test]
-async fn missing_old_string_errors() {
-    let tmp = tmp_dir();
-    std::fs::write(tmp.path().join("a.txt"), "hello").unwrap();
-    let edit = FileEditTool::new(tmp.path());
-    let err = edit
-        .run(
-            &json!({"path": "a.txt", "edit": [{ "old_string": "zzz", "new_string": "x" }]}),
-            &test_context(),
-        )
-        .await
-        .unwrap_err();
-    assert!(err.message.contains("not found"), "{}", err.message);
 }
 
 #[tokio::test]

@@ -4,9 +4,12 @@ use super::*;
 fn empty_request_mounts_builtin_defaults() {
     let tmp = tempdir::TempDir::new("tools-default").unwrap();
     let reg = ToolRegistry::from_config(tmp.path(), &[]);
+    assert!(!reg.is_empty());
     assert_eq!(reg.len(), BUILTIN_TOOLS.len());
     for spec in BUILTIN_TOOLS.iter() {
         assert!(reg.contains(spec.name), "{} missing", spec.name);
+        let tool = (spec.make)(tmp.path().to_owned());
+        assert_eq!(tool.name(), spec.name);
     }
 }
 

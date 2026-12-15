@@ -93,6 +93,22 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn failed_updates_leave_corrupt_or_oversized_storage_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.json");
+        for data in [b"{broken".to_vec(), vec![b' '; super::LIMIT + 1]] {
+            std::fs::write(&path, &data).unwrap();
+            assert!(store(&path, Request::Set("key".into(), json!(1))).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), data);
+        }
+        assert!(store(&path.join("nested"), Request::Get("key".into())).is_err());
+        let directory = dir.path().join("directory.json");
+        std::fs::create_dir(&directory).unwrap();
+        assert!(store(&directory, Request::Get("key".into())).is_err());
+        assert!(directory.is_dir());
+    }
+
+    #[test]
     fn concurrent_writers_preserve_other_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("data.json");

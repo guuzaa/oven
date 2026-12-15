@@ -172,6 +172,34 @@ fn completed() -> NodeOutcome {
 }
 
 #[tokio::test]
+async fn task_propagates_spawn_failure_and_lost_outcome() {
+    use crate::capabilities::subagent::Subagents;
+    use oven_agent::Agent;
+    use oven_llm::Router;
+
+    let agent = Agent::new(Router::new(), vec![]);
+    let bare = Subagents::bare(agent.id(), agent.router_handle());
+    let unavailable = TaskTool::new(bare, vec![role("explore", true)]);
+    let args = json!({"description":"find it","prompt":"go"});
+    let ctx = test_context();
+    let err = unavailable.run(&args, &ctx).await.unwrap_err();
+    assert!(err.message.contains("unknown role 'explore'"), "{err}");
+
+    let spawner = MockSpawner::running(false);
+    let task = tool(spawner.clone());
+    let call = task.run(&args, &ctx);
+    tokio::pin!(call);
+    assert!(futures::poll!(&mut call).is_pending());
+    let running = spawner.running.as_ref().unwrap();
+    drop(running.outcome.lock().unwrap().take().unwrap());
+    let err = call.await.unwrap_err();
+    assert!(
+        err.message.contains(&AgentError::cancelled().message),
+        "{err}"
+    );
+}
+
+#[tokio::test]
 async fn foreground_returns_the_report_with_a_tally() {
     let spawner = MockSpawner::new(completed());
     let ToolOutcome { output: out, .. } = tool(spawner.clone())
@@ -382,6 +410,24 @@ async fn task_output_lists_subagents() {
             .unwrap();
     assert!(out.contains("explore#1 · running"), "{out}");
     assert!(out.contains("4 steps, 3 tool calls"), "{out}");
+}
+
+#[tokio::test]
+async fn task_output_trims_finished_reports_and_omits_blank_ones() {
+    let reports = vec![
+        NodeReport {
+            info: info("explore#1", NodeStatus::Completed),
+            report: Some("   ".into()),
+        },
+        NodeReport {
+            info: info("explore#2", NodeStatus::Completed),
+            report: Some("  result\n".into()),
+        },
+    ];
+    let tool = TaskOutputTool::new(MockSpawner::with_reports(completed(), reports));
+    let text = tool.run(&json!({}), &test_context()).await.unwrap().output;
+    assert_eq!(text.lines().count(), 3);
+    assert!(text.ends_with("\n  result"), "{text}");
 }
 
 #[tokio::test]

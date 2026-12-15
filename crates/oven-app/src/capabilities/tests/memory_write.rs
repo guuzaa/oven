@@ -76,6 +76,52 @@ async fn reports_created_and_persists_source() {
 }
 
 #[tokio::test]
+async fn similar_notes_are_identified_and_invalid_metadata_is_not_saved() {
+    let (tmp, tool) = tool(None).await;
+    let mut data = args("proxy requires http2");
+    tool.run(&data, &turn()).await.unwrap();
+    data["id"] = json!("second");
+    data["body"] = json!("a different observation");
+    let result = tool.run(&data, &turn()).await.unwrap();
+    assert!(
+        result
+            .output
+            .contains("Check for overlap with workspace/proxy-requires-http2")
+    );
+    data["id"] = json!("invalid");
+    data["stale_after"] = json!("not-a-date");
+    assert!(tool.run(&data, &turn()).await.is_err());
+    assert!(!tmp.path().join("workspace/invalid.md").exists());
+}
+
+#[tokio::test]
+async fn malformed_host_requests_cannot_mutate_memory() {
+    use crate::capabilities::notes::invoke;
+    use oven_host::Operation;
+    let (tmp, tool) = tool(None).await;
+    for (op, args, expected) in [
+        (Operation::Put, json!({}), "missing id"),
+        (
+            Operation::Put,
+            json!({"scope":"other","id":"note"}),
+            "unknown memory scope",
+        ),
+        (
+            Operation::Put,
+            json!({"scope":"workspace","id":"note","tags":42}),
+            "invalid type",
+        ),
+        (Operation::Find, json!({"limit":false}), "invalid type"),
+    ] {
+        let err = invoke(&tool.resources, &turn(), op, &args, op.name())
+            .await
+            .unwrap_err();
+        assert!(err.contains(expected), "{err}");
+    }
+    assert!(!tmp.path().join("workspace/note.md").exists());
+}
+
+#[tokio::test]
 async fn reports_replaced_with_the_previous_description() {
     let (_tmp, tool) = tool(None).await;
     tool.run(&args("first fact"), &turn()).await.unwrap();

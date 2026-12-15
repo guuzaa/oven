@@ -149,8 +149,9 @@ mod tests {
     use crate::domain::{StopReason, Usage};
     use crate::provider::ModelInfo;
     use crate::provider::Provider;
-    use crate::provider::http;
-    use crate::provider::transport::test_support::{api_key, sample_request, sent_body, wire_body};
+    use crate::provider::transport::test_support::{
+        api_key, assert_endpoint, assert_provider_options, sample_request, sent_body, wire_body,
+    };
     use futures::StreamExt;
 
     fn deepseek_models() -> Vec<ModelInfo> {
@@ -164,7 +165,6 @@ mod tests {
     fn zhipu_models() -> Vec<ModelInfo> {
         catalog::models_for(&ProviderName::Zhipu, ProviderKind::Completions)
     }
-    use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
     use serde_json::json;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -315,66 +315,9 @@ mod tests {
         );
     }
 
-    // --- build_headers ---
-
     #[test]
-    fn build_headers_includes_authorization_and_content_type() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("secret-token"),
-        );
-        let headers =
-            http::build_headers(&provider.endpoint.api_key, &provider.endpoint.extra_headers);
-        assert_eq!(headers.get(AUTHORIZATION).unwrap(), "Bearer secret-token");
-        assert_eq!(headers.get(CONTENT_TYPE).unwrap(), "application/json");
-    }
-
-    #[test]
-    fn build_headers_merges_extra_headers() {
-        let mut extra = HeaderMap::new();
-        extra.insert(
-            HeaderName::from_static("x-custom"),
-            HeaderValue::from_static("value"),
-        );
-        let provider = CompletionsProvider::with_models(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-            Vec::new(),
-            extra,
-        );
-        let headers =
-            http::build_headers(&provider.endpoint.api_key, &provider.endpoint.extra_headers);
-        assert_eq!(headers.get("x-custom").unwrap(), "value");
-    }
-
-    // --- endpoint ---
-
-    #[test]
-    fn endpoint_joins_base_url_without_trailing_slash() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        assert_eq!(
-            http::endpoint(&provider.endpoint.base_url, "chat/completions"),
-            "https://example.com/chat/completions"
-        );
-    }
-
-    #[test]
-    fn endpoint_handles_trailing_and_leading_slashes() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com/",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        assert_eq!(
-            http::endpoint(&provider.endpoint.base_url, "/chat/completions"),
-            "https://example.com/chat/completions"
-        );
+    fn request_headers_and_endpoint() {
+        assert_endpoint::<Completions>("chat/completions");
     }
 
     // --- build_body (Requirement 7.1, 7.2, 7.3) ---
@@ -435,36 +378,8 @@ mod tests {
     }
 
     #[test]
-    fn sent_bytes_equal_the_merged_body_when_nothing_is_merged() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options();
-        assert_eq!(
-            sent_body(&provider, &req, &options),
-            wire_body(&provider, &req, &options)
-        );
-    }
-
-    #[test]
-    fn sent_bytes_carry_provider_options() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options()
-            .temperature(0.5)
-            .provider_option("temperature", json!(0.9))
-            .provider_option("top_k", json!(40));
-        let body = sent_body(&provider, &req, &options);
-        assert_eq!(body["temperature"], 0.9);
-        assert_eq!(body["top_k"], 40);
-        assert_eq!(body, wire_body(&provider, &req, &options));
+    fn provider_options_reach_the_wire() {
+        assert_provider_options::<Completions>(sample_options());
     }
 
     #[test]
@@ -475,15 +390,6 @@ mod tests {
         let body = sent_body(&provider, &req, &options);
         assert_eq!(body["reasoning_split"], true);
         assert_eq!(body, wire_body(&provider, &req, &options));
-    }
-
-    #[test]
-    fn a_minimax_request_always_splits_the_reasoning_out() {
-        let provider = CompletionsProvider::minimax(api_key("k"));
-        let req = sample_request();
-        let options = sample_options();
-        let body = wire_body(&provider, &req, &options);
-        assert_eq!(body["reasoning_split"], true);
     }
 
     #[test]
@@ -505,34 +411,6 @@ mod tests {
         let body = wire_body(&provider, &req, &options);
         assert_eq!(body["reasoning_effort"], "high");
         assert!(body.get("thinking").is_none());
-    }
-
-    #[test]
-    fn build_body_merges_provider_options() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options().provider_option("top_k", json!(40));
-        let body = wire_body(&provider, &req, &options);
-        assert_eq!(body["top_k"], 40);
-    }
-
-    #[test]
-    fn build_body_provider_options_override_standard_field() {
-        let provider = CompletionsProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options()
-            .temperature(0.5)
-            .provider_option("temperature", json!(1.5));
-        let body = wire_body(&provider, &req, &options);
-        assert_eq!(body["temperature"], 1.5);
     }
 
     // --- status code mapping (Requirement 6.3, 6.4, 6.5) via wiremock ---

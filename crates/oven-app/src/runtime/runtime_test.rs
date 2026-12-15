@@ -568,6 +568,37 @@ async fn slash_reply_emits_reply_not_done() {
 }
 
 #[tokio::test]
+async fn stop_controls_report_missing_and_empty_subagents_to_the_subscriber() {
+    let root = tempfile::tempdir().unwrap();
+    let app = App::builder(root.path());
+    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let mut events = handle.subscribe();
+    let id = AgentId::next();
+    handle.stop_subagent(id);
+    handle.stop_subagents();
+    tokio::time::timeout(settle_timeout(), async {
+        let mut missing = false;
+        while let Some(event) = events.recv().await {
+            match &event.kind {
+                AppEventKind::Error { message } => {
+                    assert_eq!(message, &format!("no subagent {id:?} to stop"));
+                    missing = true;
+                }
+                AppEventKind::Notification { text } if text == "cancelled 0 subagents" => {
+                    assert!(missing);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        panic!("stop responses were lost");
+    })
+    .await
+    .unwrap();
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn slash_exit_emits_exit_event() {
     let tmp = tempdir::TempDir::new("app-runtime-exit").unwrap();
     let app = AppBuilder::new(tmp.path());
@@ -6790,6 +6821,7 @@ end)"#,
             parallel_tool_response(&[
                 ("a", "count", serde_json::json!({"text":"中文"})),
                 ("b", "count", serde_json::json!({"text":"deny"})),
+                ("c", "count", serde_json::json!({"text":17})),
             ]),
             text_response("candidate"),
             text_response("accepted"),
@@ -6852,6 +6884,10 @@ end)"#,
         let second = format!("{:?}", requests[1].messages);
         assert!(second.contains("characters=2"), "{second}");
         assert!(second.contains("denied_by_plugin"));
+        assert!(
+            second.contains("count: count: invalid type for text"),
+            "{second}"
+        );
         assert!(!second.contains("temporary_1"));
         let third = format!("{:?}", requests[2].messages);
         assert!(third.find("review_candidate").unwrap() < third.find("second_check").unwrap());
@@ -6862,6 +6898,68 @@ end)"#,
     assert!(!history.contains("temporary_") && !history.contains("review_candidate"));
     app.prompt("/plugins disable count").await.unwrap();
     assert!(app.state().plugins[0].generation.is_none());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_plugin_is_not_published_when_approval_cannot_be_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("helper.md"), "Read $ARGUMENTS").unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        root.into(),
+        AppConfig::default(),
+        Some(root.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    let enable = format!("/plugins enable helper {}", &digest[..12]);
+    let grants = root.join("plugin-grants");
+    std::fs::write(&grants, "blocked").unwrap();
+    assert!(app.prompt(&enable).await.is_err());
+    std::fs::remove_file(&grants).unwrap();
+    std::fs::create_dir_all(grants.join(&digest)).unwrap();
+    assert!(app.prompt(&enable).await.is_err());
+    assert!(app.state().plugins[0].generation.is_none());
+    assert!(matches!(app.classify("/helper"), Input::Chat(_)));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn duplicate_plugin_ids_cannot_be_enabled_even_with_the_reviewed_digest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["plugins", ".oven/plugins"] {
+        let dir = root.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("helper.md"), "Read $ARGUMENTS").unwrap();
+    }
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        root.into(),
+        AppConfig::default(),
+        Some(root.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let state = app.state();
+    let plugin = state.plugins.iter().find(|p| p.id == "helper").unwrap();
+    let err = app
+        .prompt(format!("/plugins enable helper {}", &plugin.digest[..12]))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("duplicate plugin ID"), "{err}");
+    assert!(matches!(app.classify("/helper"), Input::Chat(_)));
     app.shutdown().await;
 }
 
@@ -6888,6 +6986,11 @@ async fn lua_reload_keeps_last_approved_instance_on_failure() {
         .await
         .unwrap();
     let generation = app.state().plugins[0].generation;
+    let broken = dir.join("invalid.lua");
+    std::fs::write(&broken, "not a plugin").unwrap();
+    assert!(app.prompt("/plugins reload").await.is_err());
+    assert_eq!(app.state().plugins[0].generation, generation);
+    std::fs::remove_file(broken).unwrap();
     std::fs::remove_file(script).unwrap();
     let path = dir.join("help.lua");
     std::fs::write(
@@ -6899,6 +7002,8 @@ async fn lua_reload_keeps_last_approved_instance_on_failure() {
     app.prompt("/plugins inspect help").await.unwrap();
     let review = app.state().plugin_review.unwrap();
     assert!(review.text.contains("broken"));
+    app.prompt("/plugins close").await.unwrap();
+    assert!(app.state().plugin_review.is_none());
     assert!(
         app.prompt(&format!("/plugins {}", review.action.as_ref().unwrap()))
             .await
@@ -7602,7 +7707,10 @@ async fn lua_host_delegates_only_step_reads_and_respects_tool_gates() {
         dir.join("gate.lua"),
         r#"-- @plugin gate
 -- @api 1
--- @capabilities before_tool_call
+-- @capabilities before_tool_call, before_step
+oven.on("before_step", function(ctx)
+    if ctx.index == 2 then return {tools={"reader","file_read"}} end
+end)
 oven.on("before_tool_call",function(ctx)
     if ctx.name=="file_read" and ctx.args.path=="blocked.txt" then
         return {block=true,reason="gated"}
@@ -7614,7 +7722,7 @@ end)"#,
 -- @api 1
 -- @capabilities call_tool, fs, search, tool, before_step, after_step, emit
 oven.on("before_step", function(ctx)
-    if ctx.index == 2 then return {tools={"reader"}} end
+    if ctx.index == 2 then return {tools={"reader","glob"}} end
 end)
 oven.register_tool({name="reader",parameters={type="object"},execute=function()
     local read = oven.call_tool("file_read",{path="note.txt"})
@@ -8013,6 +8121,10 @@ disable=["unused"]
         .await
         .unwrap();
     assert_eq!(app.state().modes.len(), 2);
+    assert_eq!(
+        app.prompt("/mode").await.unwrap(),
+        "Current mode: review · review, work"
+    );
     assert_eq!(app.prompt("test").await.unwrap(), "done");
     assert!(!tmp.path().join("changed").exists());
     app.prompt("/mode work").await.unwrap();

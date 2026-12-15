@@ -125,14 +125,14 @@ mod tests {
     use super::*;
     use crate::provider::ModelInfo;
     use crate::provider::Provider;
-    use crate::provider::transport::test_support::{api_key, sample_request, sent_body, wire_body};
+    use crate::provider::transport::test_support::{
+        api_key, assert_endpoint, assert_provider_options, sample_request, wire_body,
+    };
     use futures::StreamExt;
 
     use crate::domain::message::ContentBlock;
     use crate::domain::reasoning::ReasoningEffort;
     use crate::domain::stream::StreamCollector;
-    use crate::provider::http;
-    use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue};
     use serde_json::json;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -226,64 +226,9 @@ mod tests {
         assert!(provider.known_models().is_empty());
     }
 
-    // --- build_headers / endpoint ---
-
     #[test]
-    fn build_headers_includes_authorization_and_content_type() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("secret-token"),
-        );
-        let headers =
-            http::build_headers(&provider.endpoint.api_key, &provider.endpoint.extra_headers);
-        assert_eq!(headers.get(AUTHORIZATION).unwrap(), "Bearer secret-token");
-        assert_eq!(headers.get(CONTENT_TYPE).unwrap(), "application/json");
-    }
-
-    #[test]
-    fn build_headers_merges_extra_headers() {
-        let mut extra = HeaderMap::new();
-        extra.insert(
-            HeaderName::from_static("x-custom"),
-            HeaderValue::from_static("value"),
-        );
-        let provider = ResponsesProvider::with_models(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-            Vec::new(),
-            extra,
-        );
-        let headers =
-            http::build_headers(&provider.endpoint.api_key, &provider.endpoint.extra_headers);
-        assert_eq!(headers.get("x-custom").unwrap(), "value");
-    }
-
-    #[test]
-    fn endpoint_joins_base_url() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        assert_eq!(
-            http::endpoint(&provider.endpoint.base_url, "responses"),
-            "https://example.com/responses"
-        );
-    }
-
-    #[test]
-    fn endpoint_handles_trailing_and_leading_slashes() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com/",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        assert_eq!(
-            http::endpoint(&provider.endpoint.base_url, "/responses"),
-            "https://example.com/responses"
-        );
+    fn request_headers_and_endpoint() {
+        assert_endpoint::<Responses>("responses");
     }
 
     // --- build_body + provider_options ---
@@ -328,64 +273,8 @@ mod tests {
     }
 
     #[test]
-    fn sent_bytes_equal_the_merged_body_when_nothing_is_merged() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options();
-        assert_eq!(
-            sent_body(&provider, &req, &options),
-            wire_body(&provider, &req, &options)
-        );
-    }
-
-    #[test]
-    fn sent_bytes_carry_provider_options() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options()
-            .temperature(0.5)
-            .provider_option("temperature", json!(0.9))
-            .provider_option("top_k", json!(40));
-        let body = sent_body(&provider, &req, &options);
-        assert_eq!(body["temperature"], 0.9);
-        assert_eq!(body["top_k"], 40);
-        assert_eq!(body, wire_body(&provider, &req, &options));
-    }
-
-    #[test]
-    fn build_body_merges_provider_options() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options().provider_option("top_k", json!(40));
-        let body = wire_body(&provider, &req, &options);
-        assert_eq!(body["top_k"], 40);
-    }
-
-    #[test]
-    fn build_body_provider_options_override_standard_field() {
-        let provider = ResponsesProvider::with_base_url(
-            "https://example.com",
-            ProviderName::Custom("example".into()),
-            api_key("k"),
-        );
-        let req = sample_request();
-        let options = sample_options()
-            .temperature(0.5)
-            .provider_option("temperature", json!(1.5));
-        let body = wire_body(&provider, &req, &options);
-        assert_eq!(body["temperature"], 1.5);
+    fn provider_options_reach_the_wire() {
+        assert_provider_options::<Responses>(sample_options());
     }
 
     #[test]

@@ -836,6 +836,45 @@ fn run_of(id: &str, session: &str, started_at: u64) -> TraceRun {
     }
 }
 
+#[tokio::test]
+async fn a_directory_in_place_of_a_trace_is_an_io_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = trace_path(dir.path(), "unreadable");
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(matches!(read_trace(dir.path(), "unreadable", None).await,
+        Err(TraceError::Io { path: failed, .. }) if failed == path));
+}
+
+#[tokio::test]
+async fn a_trace_prefix_must_be_unique_and_exact_ids_take_priority() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let first = write_run(root, run_of("abc1", "s", 1)).await;
+    assert_eq!(reader::find_trace(root, "abc").await.unwrap(), first);
+    write_run(root, run_of("abc2", "s", 2)).await;
+    assert!(matches!(reader::find_trace(root, "abc").await,
+        Err(TraceError::AmbiguousTrace { candidates, .. })
+            if candidates.contains("abc1") && candidates.contains("abc2")));
+    let exact = write_run(root, run_of("abc", "s", 3)).await;
+    assert_eq!(reader::find_trace(root, "abc").await.unwrap(), exact);
+}
+
+#[tokio::test]
+async fn age_limit_removes_only_expired_traces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = write_run(root, run_of("old", "s", 1)).await;
+    let new = write_run(root, run_of("new", "s", 2)).await;
+    let age = Duration::from_secs(3600);
+    set_modified(&old, SystemTime::now() - age * 2);
+    assert_eq!(
+        prune_closed(root, None, Some(age), None, 0).await.unwrap(),
+        1
+    );
+    assert!(!old.exists());
+    assert!(new.exists());
+}
+
 #[test]
 fn a_session_is_named_by_its_id_a_prefix_of_it_or_its_short_form() {
     let id = "0193c2a1-b4d5-7e8f-9a0b-1c2d3e4f5678";

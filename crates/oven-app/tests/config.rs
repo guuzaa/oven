@@ -161,3 +161,50 @@ fn write(path: &Path, content: &str) {
 fn toml_lite(s: &str) -> AppConfig {
     toml::from_str(s).unwrap()
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn startup_uses_environment_defaults_and_flushes_the_log() {
+    use oven_app::{App, config::ProviderConfig, log};
+    use std::process::Command;
+
+    // Logging installs a process-global subscriber. Keep it and HOME private.
+    const CHILD: &str = "OVEN_STARTUP_TEST_HOME";
+    let Some(home) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "startup_uses_environment_defaults_and_flushes_the_log",
+            ])
+            .env(CHILD, dir.path())
+            .env("HOME", dir.path())
+            .env("OVEN_BASE_URL", "http://127.0.0.1:1")
+            .env("OVEN_API_KEY", "local-test-key")
+            .env("OVEN_LOG", "")
+            .env("RUST_LOG", "oven_app=invalid-level")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let log = std::fs::read_to_string(dir.path().join(".oven/logs/oven.log")).unwrap();
+        assert!(log.contains("startup complete"));
+        assert!(!log.contains("local-test-key"));
+        return;
+    };
+    let root = Path::new(&home);
+    assert_eq!(std::env::home_dir().as_deref(), Some(root));
+    let provider = ProviderConfig::default();
+    assert!(provider.has_api_key());
+    assert_eq!(
+        provider.effective_base_url().as_deref(),
+        Some("http://127.0.0.1:1")
+    );
+    log::init();
+    let first = App::open(root).await.unwrap();
+    let second = App::open(root).await.unwrap();
+    assert_ne!(first.id(), second.id());
+    first.shutdown().await;
+    second.shutdown().await;
+    tracing::info!("startup complete");
+    log::shutdown();
+}

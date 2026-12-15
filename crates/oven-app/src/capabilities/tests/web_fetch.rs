@@ -43,7 +43,7 @@ fn view_names_the_url() {
 #[tokio::test]
 async fn returns_html_as_markdown() {
     let server = serve(200, CONTENT_TYPE_HTML, PAGE_HTML).await;
-    let tool = WebFetchTool::new();
+    let tool = WebFetchTool::default();
     let ToolOutcome { output: out, .. } = tool
         .run(&json!({ "url": page_url(&server) }), &test_context())
         .await

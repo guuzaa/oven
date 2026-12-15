@@ -95,6 +95,70 @@ async fn spawn_app(app: &AppBuilder, provider: Box<dyn Provider>) -> crate::App 
 }
 
 #[tokio::test]
+async fn non_object_arguments_never_reach_the_server() {
+    use oven_agent::{CancellationToken, Selection};
+    use oven_llm::ModelId;
+    use oven_proto::{AgentMode, TurnId};
+    let cx = TurnContext::new(
+        TurnId::next(),
+        CancellationToken::new(),
+        Selection::new(AgentMode::Agent, ModelId::from("test"), None),
+    );
+    let tool = McpTool::new(
+        "local",
+        "echo",
+        "",
+        Arc::new(serde_json::json!({})),
+        Arc::new(MockCaller::new()),
+    );
+    let err = tool.run(&Value::Null, &cx).await.unwrap_err();
+    assert!(
+        err.message
+            .contains("mcp:local: arguments must be an object")
+    );
+}
+
+#[tokio::test]
+async fn unusable_transports_fail_before_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = McpServerConfig {
+        command: dir.path().join("missing").to_string_lossy().into_owned(),
+        url: Some("  ".into()),
+        ..Default::default()
+    };
+    assert!(
+        matches!(connect_stdio("test", &cfg, dir.path()).await, Err(e) if e.starts_with("spawn:"))
+    );
+    assert!(matches!(connect_http("test", &cfg).await, Err(e) if e == "missing url"));
+    // A successful spawn does not imply the child speaks MCP.
+    cfg.command = std::env::current_exe()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    cfg.args = vec!["--help".into()];
+    assert!(
+        matches!(connect_stdio("test", &cfg, dir.path()).await, Err(e) if e.starts_with("handshake:"))
+    );
+    cfg.url = Some("http://127.0.0.1/".into());
+    cfg.headers
+        .insert("authorization".into(), "secret\nvalue".into());
+    let error = connect_http("test", &cfg).await.err().unwrap();
+    assert!(error.contains("invalid header value for 'authorization'"));
+    assert!(!error.contains("secret"));
+}
+
+#[tokio::test]
+async fn failed_http_handshake_is_distinct_from_a_missing_server_command() {
+    let server = wiremock::MockServer::start().await;
+    let cfg = McpServerConfig {
+        url: Some(server.uri()),
+        ..Default::default()
+    };
+    let error = connect_http("test", &cfg).await.err().unwrap();
+    assert!(error.starts_with("handshake:"), "{error}");
+}
+
+#[tokio::test]
 async fn mcp_tools_mounted_on_agent() {
     let mut connector = MockConnector::new();
     connector.expect_connect().times(1).returning(|_, _| {
@@ -201,6 +265,9 @@ async fn mcp_http_server_mounted_on_agent() {
                 .and_then(|a| a.get("text"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or_default();
+            if text.is_empty() {
+                return Err(McpError::invalid_params("missing text", None));
+            }
             Ok(CallToolResponse::Complete(CallToolResult::success(vec![
                 ContentBlock::text(format!("echo: {text}")),
             ])))
@@ -235,6 +302,14 @@ url = "http://{addr}/mcp"
 "#
     ))
     .unwrap();
+    let tools = connect_http("test", &cfg.mcps["test"]).await.unwrap();
+    let error = tools[0]
+        .caller
+        .call_tool(CallToolRequestParams::new("echo"))
+        .await
+        .unwrap_err();
+    assert!(error.contains("missing text"), "{error}");
+    drop(tools);
     let app = AppBuilder::new(tmp.path()).with_config(cfg).await;
 
     let mock = MockProvider::new(vec![

@@ -371,6 +371,18 @@ mod tests {
     }
 
     #[test]
+    fn startup_failure_is_visible_without_an_exit_status() {
+        let shell = commit_shell(
+            "pwd",
+            Err(CommandError::Spawn(std::io::Error::other("missing"))),
+        );
+        assert!(!shell.ok());
+        assert_eq!(shell.exit_code, None);
+        assert_eq!(shell.error.as_deref(), Some("shell: spawn: missing"));
+        assert_eq!(shell.output, shell.error.unwrap());
+    }
+
+    #[test]
     fn envelope_omits_exit_on_error() {
         let shell = LocalShell {
             command: "sleep 1".into(),

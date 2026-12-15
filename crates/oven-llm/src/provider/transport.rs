@@ -218,10 +218,72 @@ impl<P: Protocol> Provider for HttpProvider<P> {
 pub(super) mod test_support {
     use super::{CallOptions, HttpProvider, Protocol, Provider, Request, SecretString, Value};
     use crate::domain::Message;
+    use crate::provider::{ProviderName, http};
+    use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
+    use serde_json::json;
     use std::sync::Arc;
 
     pub(crate) fn api_key(value: &str) -> SecretString {
         SecretString::new(value.to_string().into())
+    }
+
+    pub(in crate::provider) fn assert_endpoint<P: Protocol>(expected: &str) {
+        let name = ProviderName::Custom("example".into());
+        let provider = HttpProvider::<P>::with_base_url(
+            "https://example.com",
+            name.clone(),
+            api_key("secret-token"),
+        );
+        let endpoint = provider.endpoint;
+        let headers = http::build_headers(&endpoint.api_key, &endpoint.extra_headers);
+        assert_eq!(headers[AUTHORIZATION], "Bearer secret-token");
+        assert_eq!(headers[CONTENT_TYPE], "application/json");
+        let url = format!("https://example.com/{expected}");
+        assert_eq!(http::endpoint(&endpoint.base_url, P::PATH), url);
+
+        let mut extra = HeaderMap::new();
+        extra.insert("x-custom", HeaderValue::from_static("value"));
+        let provider = HttpProvider::<P>::with_models(
+            "https://example.com/",
+            name,
+            api_key("k"),
+            Vec::new(),
+            extra,
+        );
+        let endpoint = provider.endpoint;
+        let headers = http::build_headers(&endpoint.api_key, &endpoint.extra_headers);
+        assert_eq!(headers["x-custom"], "value");
+        assert_eq!(
+            http::endpoint(&endpoint.base_url, &format!("/{}", P::PATH)),
+            url
+        );
+    }
+
+    pub(in crate::provider) fn assert_provider_options<P: Protocol>(options: CallOptions) {
+        let provider = HttpProvider::<P>::with_base_url(
+            "https://example.com",
+            ProviderName::Custom("example".into()),
+            api_key("k"),
+        );
+        let req = sample_request();
+        let body = |options: &CallOptions| {
+            let sent = sent_body(&provider, &req, options);
+            assert_eq!(sent, wire_body(&provider, &req, options));
+            sent
+        };
+        body(&options);
+        let added = options.clone().provider_option("top_k", json!(40));
+        assert_eq!(body(&added)["top_k"], 40);
+        let overridden = options
+            .temperature(0.5)
+            .provider_option("temperature", json!(1.5));
+        assert_eq!(body(&overridden)["temperature"], 1.5);
+        let both = added
+            .temperature(0.5)
+            .provider_option("temperature", json!(0.9));
+        let merged = body(&both);
+        assert_eq!(merged["temperature"], 0.9);
+        assert_eq!(merged["top_k"], 40);
     }
 
     pub(crate) fn sample_request() -> Request {

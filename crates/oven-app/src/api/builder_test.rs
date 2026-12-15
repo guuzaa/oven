@@ -205,6 +205,39 @@ fn common_of_driver(driver: &str) -> &str {
 }
 
 #[tokio::test]
+async fn minimal_profiles_load_memory_only_when_requested() {
+    let root = tempfile::tempdir().unwrap();
+    for (tool, needs_memory) in [("file_read", false), ("memory_read", true)] {
+        let mut config = AppConfig::default();
+        config.runtime.defaults = Some(false);
+        config.tools = vec![tool.into()];
+        let mut app = AppBuilder::new(root.path()).with_config(config).await;
+        app.load_memory().await;
+        assert_eq!(app.memory_store().is_some(), needs_memory, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn disabling_the_implicit_agent_leaves_no_mode_to_run() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::default();
+    config.runtime.defaults = Some(false);
+    config.runtime.disable_modes = vec!["agent".into()];
+    let app = AppBuilder::new(root.path()).with_config(config).await;
+    assert!(matches!(app.runtime_profile(), Err(e) if e.to_string().contains("no enabled modes")));
+}
+
+#[tokio::test]
+async fn headless_query_requires_a_selected_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppBuilder::new(dir.path())
+        .with_config(AppConfig::empty())
+        .await;
+    let err = app.query("hello").await.unwrap_err();
+    assert!(err.to_string().contains("no active provider configured"));
+}
+
+#[tokio::test]
 async fn catalog_reaches_driver_and_role_prompts() {
     let tmp = tempdir::TempDir::new("memory-prompt").unwrap();
     write_workspace_memory(tmp.path());
