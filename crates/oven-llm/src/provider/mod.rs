@@ -572,29 +572,70 @@ mod tests {
         assert!(ProviderName::Anthropic.known_models().is_empty());
     }
 
-    /// Every vendor the enum names. The match is exhaustive on purpose: a new
-    /// variant fails to compile here until it is listed.
-    fn every_variant() -> Vec<ProviderName> {
-        match ProviderName::Custom(String::new()) {
-            ProviderName::OpenAI => vec![ProviderName::OpenAI],
-            ProviderName::DeepSeek => vec![ProviderName::DeepSeek],
-            ProviderName::Moonshot => vec![ProviderName::Moonshot],
-            ProviderName::Zhipu => vec![ProviderName::Zhipu],
-            ProviderName::Anthropic => vec![ProviderName::Anthropic],
-            ProviderName::Grok => vec![ProviderName::Grok],
-            ProviderName::MiniMax => vec![ProviderName::MiniMax],
-            ProviderName::Custom(_) => Vec::new(),
-        }
-    }
-
     #[test]
     fn every_vendor_is_offered() {
-        for vendor in every_variant() {
+        use ProviderName::*;
+        let expected = [OpenAI, DeepSeek, Moonshot, Zhipu, Anthropic, Grok, MiniMax];
+        assert_eq!(ProviderName::known().len(), expected.len());
+        for vendor in expected {
             assert!(
                 ProviderName::known().contains(&vendor),
                 "{} is not offered",
                 vendor.slug()
             );
+            assert_eq!(ProviderName::from(vendor.slug()), vendor);
+            // Keep the match exhaustive so a new built-in requires a test case.
+            let display = match vendor {
+                OpenAI => "OpenAI",
+                DeepSeek => "DeepSeek",
+                Moonshot => "Moonshot",
+                Zhipu => "Zhipu",
+                Anthropic => "Anthropic",
+                Grok => "Grok",
+                MiniMax => "MiniMax",
+                Custom(_) => panic!("custom provider in built-in list"),
+            };
+            assert_eq!(vendor.to_string(), display);
+            assert_eq!(ProviderName::from(display), vendor);
+            let encoded = serde_json::to_value(&vendor).unwrap();
+            assert_eq!(encoded, vendor.slug());
+            assert_eq!(
+                serde_json::from_value::<ProviderName>(encoded).unwrap(),
+                vendor
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn stream_error_stops_callbacks_and_discards_partial_response() {
+        let events = futures::stream::iter([
+            Ok(StreamEvent::MessageStart {
+                id: "partial".into(),
+                model: "m".into(),
+            }),
+            Err(ProviderError::Api {
+                status: 503,
+                body: "unavailable".into(),
+            }),
+            Ok(StreamEvent::MessageStop),
+        ]);
+        let mut seen = vec![];
+        let result = collect_stream(events.boxed(), |event| seen.push(event.clone())).await;
+        assert!(matches!(
+            result,
+            Err(ProviderError::Api { status: 503, .. })
+        ));
+        assert!(matches!(
+            seen.as_slice(),
+            [StreamEvent::MessageStart { .. }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn stream_without_start_reports_collector_error() {
+        let events = futures::stream::iter([Ok(StreamEvent::MessageStop)]);
+        let error = collect_stream(events.boxed(), |_| {}).await.unwrap_err();
+        assert!(matches!(error, ProviderError::Stream(_)));
+        assert!(error.to_string().contains("missing MessageStart"));
     }
 }

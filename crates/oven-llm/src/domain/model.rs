@@ -115,6 +115,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_cache_lookup_preserves_provider_and_protocol_suffix() {
+        let key = "proxy/org/model:responses";
+        let id = ModelId::new(key);
+        let models = std::collections::HashMap::from([(id.clone(), 42)]);
+        assert_eq!(models.get(key), Some(&42));
+        assert_eq!(models.get(id.wire_id()), None);
+        assert_eq!(ModelId::from(id.to_string()), id);
+        assert_eq!(id.as_ref(), key);
+    }
+
+    #[test]
     fn model_id_parses_slug_variant_and_bare() {
         let slug = ModelId::from("deepseek/deepseek-v4-flash:responses");
         assert_eq!(slug.vendor(), Some("deepseek"));

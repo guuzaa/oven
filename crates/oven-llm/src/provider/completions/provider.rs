@@ -146,7 +146,7 @@ mod tests {
     use super::*;
 
     use crate::domain::reasoning::ReasoningEffort;
-    use crate::domain::{StopReason, StreamCollector, Usage};
+    use crate::domain::{StopReason, Usage};
     use crate::provider::ModelInfo;
     use crate::provider::Provider;
     use crate::provider::http;
@@ -808,16 +808,17 @@ mod tests {
             ProviderName::Custom("example".into()),
             api_key("k"),
         );
-        let mut event_stream = provider
-            .stream(&sample_request(), &sample_options())
+        let mut text = String::new();
+        let response =
+            crate::complete_streaming(&provider, &sample_request(), &sample_options(), |event| {
+                if let Some(delta) = event.text_delta() {
+                    text.push_str(delta);
+                }
+            })
             .await
             .unwrap();
-        let mut collector = StreamCollector::new();
-        while let Some(event) = event_stream.next().await {
-            collector.push(&event.unwrap());
-        }
-
-        let response = collector.finish().unwrap();
+        assert_eq!(text, "hi");
+        assert_eq!(response.text(), text);
         assert_eq!(response.stop_reason, Some(StopReason::EndTurn));
         assert_eq!(
             response.usage,

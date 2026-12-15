@@ -1013,6 +1013,31 @@ mod tests {
     }
 
     #[test]
+    fn finish_closes_open_text_without_inventing_usage_or_stop_reason() {
+        let mut decoder = StreamDecoder::default();
+        for event in [
+            serde_json::json!({"type":"response.created","response":{"id":"r","model":"m","output":[]}}),
+            serde_json::json!({"type":"response.output_text.delta","output_index":0,"delta":"partial"}),
+        ] {
+            decoder
+                .decode_event(serde_json::from_value(event).unwrap())
+                .unwrap();
+        }
+        assert!(matches!(
+            decoder.finish().unwrap().as_slice(),
+            [
+                StreamEvent::ContentBlockStop { index: 0 },
+                StreamEvent::MessageDelta {
+                    stop_reason: None,
+                    usage: None
+                },
+                StreamEvent::MessageStop,
+            ]
+        ));
+        assert!(matches!(decoder.finish(), Err(DecodeError::DataAfterStop)));
+    }
+
+    #[test]
     fn finish_without_start_errors() {
         let mut decoder = StreamDecoder::default();
         let err = decoder.finish().unwrap_err();
