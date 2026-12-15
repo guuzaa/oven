@@ -53,6 +53,24 @@ pub enum AgentEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TurnEvent {
+    /// Hashes and counters only. No prompts, tool names or schemas.
+    ToolDiscovery {
+        window: u64,
+        reason: String,
+        system_hash: u64,
+        tools_hash: u64,
+        catalog_hash: u64,
+        history_hash: u64,
+        tail_hash: u64,
+        history_messages: usize,
+        /// [count, estimated tokens] before deferral.
+        builtin: [usize; 2],
+        lua: [usize; 2],
+        mcp: [usize; 2],
+        declared: [usize; 2],
+        catalog_tokens: usize,
+        cache_hit_bps: Option<u32>,
+    },
     /// The session and model at turn start. Children identify the calling tool.
     Context {
         session_id: Option<String>,
@@ -329,7 +347,7 @@ mod tests {
             usage: Some(Usage {
                 input_tokens: 1200,
                 output_tokens: 653,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 653,
             }),
             provider_ms: 410,

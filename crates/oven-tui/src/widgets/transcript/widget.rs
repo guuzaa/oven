@@ -1746,6 +1746,7 @@ impl Transcript {
                 AgentEvent::Tool(ToolEvent::OutputDelta { .. })
                 | AgentEvent::Tool(ToolEvent::QuestionAsked { .. })
                 | AgentEvent::Turn(TurnEvent::Context { .. } | TurnEvent::Started)
+                | AgentEvent::Turn(TurnEvent::ToolDiscovery { .. })
                 | AgentEvent::Turn(TurnEvent::StepStarted { .. })
                 | AgentEvent::Turn(TurnEvent::StepFinished { .. })
                 | AgentEvent::Turn(TurnEvent::StepRejected { .. })

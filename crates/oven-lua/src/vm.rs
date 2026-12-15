@@ -168,6 +168,17 @@ impl Vm {
                         .as_mut()
                         .ok_or_else(|| Error::runtime("registration closed"))?
                         .push(Registration {
+                            exposure: match t
+                                .get::<Option<String>>("exposure")?
+                                .as_deref()
+                                .unwrap_or("auto")
+                            {
+                                e @ ("inline" | "auto" | "deferred") => e.to_owned(),
+                                _ => return Err(Error::runtime("invalid tool exposure")),
+                            },
+                            keywords: t
+                                .get::<Option<Vec<String>>>("keywords")?
+                                .unwrap_or_default(),
                             kind: kind.into(),
                             name,
                             description,
@@ -198,6 +209,8 @@ impl Vm {
                     .as_mut()
                     .ok_or_else(|| Error::runtime("registration closed"))?
                     .push(Registration {
+                        exposure: "auto".into(),
+                        keywords: vec![],
                         kind: "hook".into(),
                         name: name.clone(),
                         description: String::new(),

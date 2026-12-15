@@ -335,7 +335,7 @@ mod tests {
             usage: Some(Usage {
                 input_tokens: 3,
                 output_tokens: 4,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             }),
         };
@@ -419,7 +419,7 @@ mod tests {
             usage: Some(Usage {
                 input_tokens: 10,
                 output_tokens: 5,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             }),
         });

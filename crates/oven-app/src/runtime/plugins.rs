@@ -273,7 +273,8 @@ impl Runtime {
     }
 
     fn check_tool_name(&self, name: &str) -> Result<(), String> {
-        if self.agent.builtin_names().any(|n| n == name)
+        if matches!(name, "tool_search" | "tool_invoke")
+            || self.agent.builtin_names().any(|n| n == name)
             || self
                 .plugins
                 .entries
@@ -712,6 +713,8 @@ impl Runtime {
             turn_id,
             Some((input.to_owned(), vec![])),
             instructions,
+            serde_json::from_value(output.get("prefer_tools").cloned().unwrap_or_default())
+                .unwrap_or_default(),
             generation.is_none().then_some(plugin),
         )
         .await;

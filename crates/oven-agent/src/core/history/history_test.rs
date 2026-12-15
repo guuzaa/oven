@@ -6,7 +6,7 @@ fn usage(input: u32) -> Usage {
     Usage {
         input_tokens: input,
         output_tokens: 10,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 0,
     }
 }

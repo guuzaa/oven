@@ -703,7 +703,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 7,
                 output_tokens: 11,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             })
         );

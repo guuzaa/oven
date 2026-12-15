@@ -34,6 +34,9 @@ const MAX_FINISHED: usize = 8;
 
 /// A role a subagent can run as: the tools it may use and what it is told.
 pub(crate) struct Role {
+    pub(crate) discovery: oven_agent::DiscoveryMode,
+    pub(crate) group_scope: Option<Vec<String>>,
+    pub(crate) workspace: Option<std::path::PathBuf>,
     pub(crate) spec: RoleSpec,
     tools: Vec<Arc<dyn Tool>>,
     system: String,
@@ -42,6 +45,9 @@ pub(crate) struct Role {
 impl Role {
     pub(crate) fn new(spec: RoleSpec, tools: Vec<Arc<dyn Tool>>, system: String) -> Self {
         Self {
+            discovery: Default::default(),
+            group_scope: None,
+            workspace: None,
             spec,
             tools,
             system,
@@ -365,6 +371,9 @@ impl SubagentSpawner for Subagents {
 
         let mut agent = Agent::with_router(self.router.clone(), role.tools.clone())
             .with_id(id)
+            .with_discovery(role.discovery)
+            .with_group_scope(role.group_scope.clone())
+            .with_workspace(role.workspace.clone())
             .with_system(role.system.clone())
             .with_model(model);
         agent.set_reasoning_effort(request.reasoning_effort);

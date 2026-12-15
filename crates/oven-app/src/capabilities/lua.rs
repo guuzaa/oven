@@ -51,6 +51,11 @@ impl LuaTool {
     }
 
     fn build(name: &str, resources: Resources, binding: Option<&Binding>) -> Result<Self, String> {
+        if let Some(e) = binding.and_then(|b| b.exposure.as_deref())
+            && !matches!(e, "inline" | "auto" | "deferred")
+        {
+            return Err(format!("invalid exposure for {name}"));
+        }
         let source = binding.map_or(name, |b| b.execute.as_str());
         let mut d = if let Some(b) = binding.filter(|b| b.script.is_some()) {
             Definition {
@@ -145,6 +150,27 @@ macro_rules! impl_lua_tool {
     ($t:ty) => {
         #[async_trait]
         impl Tool for $t {
+            fn group(&self) -> String {
+                if self.inner().binding.is_some() {
+                    "lua:profile"
+                } else {
+                    "builtin"
+                }
+                .into()
+            }
+            fn exposure(&self) -> &str {
+                self.inner()
+                    .binding
+                    .as_ref()
+                    .and_then(|b| b.exposure.as_deref())
+                    .unwrap_or("auto")
+            }
+            fn keywords(&self) -> &[String] {
+                self.inner()
+                    .binding
+                    .as_ref()
+                    .map_or(&[], |b| b.keywords.as_slice())
+            }
             fn name(&self) -> &str {
                 &self.inner().name
             }

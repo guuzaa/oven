@@ -354,7 +354,7 @@ impl Builder {
 
     fn turn_event(&mut self, key: TurnKey, turn: &TurnEvent, at_ms: u64) {
         match turn {
-            TurnEvent::Started | TurnEvent::Context { .. } => {}
+            TurnEvent::ToolDiscovery { .. } | TurnEvent::Started | TurnEvent::Context { .. } => {}
             TurnEvent::StepStarted { index } => {
                 let node = self.turns[&key].node;
                 let step = self.push(
@@ -933,7 +933,7 @@ mod tests {
                         usage: Some(Usage {
                             input_tokens: 1200,
                             output_tokens: 653,
-                            cache_read_tokens: 0,
+                            cache_read_tokens: None,
                             reasoning_tokens: 653,
                         }),
                         provider_ms: 410,

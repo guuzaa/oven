@@ -45,10 +45,7 @@ pub(crate) fn decode_usage(usage: WireUsage) -> Usage {
     Usage {
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
-        cache_read_tokens: usage
-            .input_tokens_details
-            .and_then(|d| d.cached_tokens)
-            .unwrap_or(0),
+        cache_read_tokens: usage.input_tokens_details.and_then(|d| d.cached_tokens),
         reasoning_tokens: usage
             .output_tokens_details
             .and_then(|d| d.reasoning_tokens)
@@ -470,6 +467,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cache_usage_preserves_explicit_zero() {
+        let mut wire = sample_usage();
+        wire.input_tokens_details.as_mut().unwrap().cached_tokens = Some(0);
+        assert_eq!(decode_usage(wire).cache_read_tokens, Some(0));
+    }
+
     fn sample_usage() -> WireUsage {
         WireUsage {
             input_tokens: 268,
@@ -556,7 +560,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 268,
                 output_tokens: 41,
-                cache_read_tokens: 256,
+                cache_read_tokens: Some(256),
                 reasoning_tokens: 0,
             })
         );
@@ -793,7 +797,7 @@ mod tests {
                 let usage = usage.unwrap();
                 assert_eq!(usage.input_tokens, 268);
                 assert_eq!(usage.output_tokens, 41);
-                assert_eq!(usage.cache_read_tokens, 256);
+                assert_eq!(usage.cache_read_tokens, Some(256));
                 assert_eq!(usage.reasoning_tokens, 0);
             }
             other => panic!("expected MessageDelta, got {other:?}"),
@@ -823,7 +827,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 268,
                 output_tokens: 41,
-                cache_read_tokens: 256,
+                cache_read_tokens: Some(256),
                 reasoning_tokens: 0,
             })
         );
@@ -868,7 +872,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 304,
                 output_tokens: 149,
-                cache_read_tokens: 256,
+                cache_read_tokens: Some(256),
                 reasoning_tokens: 137,
             })
         );
@@ -1085,7 +1089,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 0,
                 output_tokens: 5,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             })
         );

@@ -99,7 +99,7 @@ mod tests {
             usage: Usage {
                 input_tokens: 1000,
                 output_tokens: 40,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             },
             tool_calls: 3,

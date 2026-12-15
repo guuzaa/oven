@@ -60,10 +60,11 @@ fn append_memory(mut system: String, store: &MemoryStore, guidance: &str) -> Str
 #[cfg(test)]
 impl AppBuilder {
     fn system_without_memory(&self) -> String {
-        oven_agent::system_prompt(
-            &self.root,
+        oven_agent::static_prompt(
             &self.instructions,
             self.skills.merged_system_prompt(),
+            &self.runtime_profile().unwrap().prompt.system,
+            true,
         )
     }
 
@@ -377,8 +378,7 @@ impl AppBuilder {
             base.extend(registry.merged_tools());
         }
         let prompt = &profile.prompt;
-        let mut child_system = oven_agent::compose_prompt(
-            &self.root,
+        let mut child_system = oven_agent::static_prompt(
             &self.instructions,
             self.skills.merged_system_prompt(),
             &prompt.system,
@@ -410,7 +410,7 @@ impl AppBuilder {
         let subagents = Subagents::new(SubagentParts {
             parent: main_id,
             router: router.clone(),
-            roles: Self::build_roles(profile, &base, &child_system),
+            roles: self.build_roles(profile, &base, &child_system),
             max_concurrent: self.config.subagents.max_concurrent,
             max_iters: self.config.subagents.max_iters,
             events: events.clone(),
@@ -438,11 +438,14 @@ impl AppBuilder {
         tools.extend(self.tools.driver_tools(&resources));
         let mut names = std::collections::HashSet::new();
         for tool in &tools {
-            if !names.insert(tool.name()) {
+            if matches!(tool.name(), "tool_search" | "tool_invoke") || !names.insert(tool.name()) {
                 return Err(AppError::Runtime(format!("duplicate tool {}", tool.name())));
             }
         }
-        let mut main = Agent::with_router(router, tools).with_id(main_id);
+        let mut main = Agent::with_router(router, tools)
+            .with_id(main_id)
+            .with_discovery(self.config.runtime.discovery.unwrap_or_default())
+            .with_workspace(prompt.context.then(|| self.root.clone()));
         if !main_system.is_empty() {
             main = main.with_system(main_system);
         }
@@ -499,7 +502,12 @@ impl AppBuilder {
         })
     }
 
-    fn build_roles(profile: &Profile, base: &[Arc<dyn Tool>], system: &str) -> Vec<SubagentRole> {
+    fn build_roles(
+        &self,
+        profile: &Profile,
+        base: &[Arc<dyn Tool>],
+        system: &str,
+    ) -> Vec<SubagentRole> {
         profile
             .agents
             .iter()
@@ -525,7 +533,7 @@ impl AppBuilder {
                         .collect::<Vec<_>>()
                         .join("\n\n")
                 };
-                SubagentRole::new(
+                let mut child = SubagentRole::new(
                     RoleSpec {
                         name: role.name.clone(),
                         description: role.description.clone(),
@@ -533,7 +541,11 @@ impl AppBuilder {
                     },
                     tools,
                     prompt,
-                )
+                );
+                child.discovery = self.config.runtime.discovery.unwrap_or_default();
+                child.workspace = profile.prompt.context.then(|| self.root.clone());
+                child.group_scope = role.tools.clone();
+                child
             })
             .collect()
     }

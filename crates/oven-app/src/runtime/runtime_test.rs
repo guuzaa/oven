@@ -143,7 +143,7 @@ fn text_response(text: &str) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -278,7 +278,7 @@ fn response_with_usage(text: &str, input: u32, output: u32) -> Response {
     response.usage = Some(Usage {
         input_tokens: input,
         output_tokens: output,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 0,
     });
     response
@@ -659,14 +659,14 @@ async fn slash_clear_emits_history_cleared_and_resets_usage() {
 const FIRST_STEP_USAGE: Usage = Usage {
     input_tokens: 40,
     output_tokens: 7,
-    cache_read_tokens: 0,
+    cache_read_tokens: None,
     reasoning_tokens: 0,
 };
 
 const LAST_STEP_USAGE: Usage = Usage {
     input_tokens: 90,
     output_tokens: 4,
-    cache_read_tokens: 5,
+    cache_read_tokens: Some(5),
     reasoning_tokens: 0,
 };
 
@@ -2996,7 +2996,7 @@ fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -3359,6 +3359,7 @@ async fn todo_write_appends_snapshot_without_advancing_prefix() {
     let session = Session::open(&dir, "s1").await.unwrap();
     let path = session.path().to_path_buf();
     let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("clear list").await.unwrap(), "cleared");
     let last = last_jsonl_line(&path);
     assert!(
@@ -3451,6 +3452,7 @@ async fn cancel_does_not_roll_back_todos() {
         AppConfig::default(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     let mut sub = handle.subscribe();
     handle.submit(handle.classify("plan")).await.unwrap();
 
@@ -3519,6 +3521,7 @@ async fn rewind_restores_previous_todo_list() {
         AppConfig::default(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("t1").await.unwrap(), "first");
     assert_eq!(handle.prompt("t2").await.unwrap(), "second");
     assert_eq!(handle.todos().items[0].id, "b");
@@ -3571,6 +3574,7 @@ async fn next_prompt_clears_finished_todos() {
     ]);
     let session = Session::open(&dir, "s1").await.unwrap();
     let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("t1").await.unwrap(), "done");
     assert_eq!(handle.todos().items[0].id, "a");
     assert_eq!(handle.prompt("t2").await.unwrap(), "next");
@@ -3646,6 +3650,7 @@ async fn slash_clear_does_not_copy_todos_to_new_session() {
         AppConfig::default(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("first").await.unwrap(), "one");
     assert!(!handle.todos().is_empty());
 
@@ -4017,7 +4022,7 @@ fn text_response_using(text: &str, usage: Usage) -> Response {
 const CHILD_USAGE: Usage = Usage {
     input_tokens: 900,
     output_tokens: 100,
-    cache_read_tokens: 0,
+    cache_read_tokens: None,
     reasoning_tokens: 0,
 };
 
@@ -5259,7 +5264,7 @@ fn tokens(input: u32) -> Usage {
     Usage {
         input_tokens: input,
         output_tokens: 4,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 0,
     }
 }
@@ -5674,6 +5679,7 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
         app.config().clone(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     let mut sub = handle.subscribe();
     handle.submit(handle.classify(PROMPT)).await.unwrap();
     let turn_id = wait_turn_id(&mut sub).await;
@@ -6065,7 +6071,7 @@ fn finish_turn(input_tokens: u32) -> GateRound {
         Some(Usage {
             input_tokens,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     ))
@@ -6284,7 +6290,7 @@ fn empty_response() -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 0,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -6753,16 +6759,16 @@ end})
         let reqs = captured.lock().unwrap();
         assert_eq!(reqs.len(), 3);
         assert_eq!(reqs[2].messages.last().unwrap().text(), "Check tests");
-        assert_eq!(
+        assert_eq!(reqs[0].system, reqs[1].system);
+        let tail = reqs[0].messages.last().unwrap();
+        assert_eq!(tail.role, Role::System);
+        assert_eq!(tail.text(), "REVIEW_ONCE");
+        assert!(
             reqs[0]
-                .system
-                .as_deref()
-                .unwrap()
-                .matches("REVIEW_ONCE")
-                .count(),
-            1
+                .messages
+                .iter()
+                .any(|m| m.role == Role::User && m.text() == "specific")
         );
-        assert_eq!(reqs[0].messages.last().unwrap().text(), "specific");
         assert!(!format!("{:?}", reqs[1]).contains("REVIEW_ONCE"));
     }
     handle.shutdown().await;
@@ -7081,10 +7087,11 @@ async fn lua_plan_execute_example_restricts_planning_and_restores_tools() {
         assert!(reqs[0].tools.is_empty());
         assert!(format!("{:?}", reqs[1].messages).contains("unknown tool"));
         assert!(reqs[2].tools.iter().any(|t| t.name == "count_characters"));
-        assert!(
-            reqs.iter()
-                .all(|r| r.system.as_deref().unwrap().contains("severity order"))
-        );
+        assert!(reqs.iter().all(|r| {
+            r.messages
+                .iter()
+                .any(|m| m.role == Role::System && m.text().contains("severity order"))
+        }));
     }
     app.shutdown().await;
 }
@@ -7964,6 +7971,8 @@ async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
             Ok(Arc::new(Fixture {
                 manifest: fixture_manifest(),
                 commands: vec![Registration {
+                    exposure: "auto".into(),
+                    keywords: vec![],
                     kind: "command".into(),
                     name: "fixture".into(),
                     description: String::new(),
@@ -8230,7 +8239,48 @@ async fn lua_find_context_composes_host_primitives_without_call_tool() {
     let app = plugin_app(root, root, agents).await;
     assert_eq!(app.prompt("find").await.unwrap(), "done");
     app.shutdown().await;
+    let baseline = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response(
+                "g",
+                "grep",
+                serde_json::json!({"pattern":"needle","path":"note.txt"}),
+            ),
+            tool_response(
+                "r",
+                "file_read",
+                serde_json::json!({"path":"note.txt","offset":2,"limit":3}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(baseline.clone());
+    let direct = spawn_app(&AppBuilder::new(root), Box::new(provider)).await;
+    assert_eq!(direct.prompt("find").await.unwrap(), "done");
+    direct.shutdown().await;
+    let baseline = baseline.lock().unwrap();
     let reqs = captured.lock().unwrap();
+    assert_eq!((reqs.len(), baseline.len()), (2, 3));
+    let results = |r: &Request| {
+        r.messages
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .map(|m| serde_json::to_string(m).unwrap())
+            .collect::<String>()
+    };
+    let separate = results(&baseline[2]);
+    let combined = results(&reqs[1]);
+    for line in ["before", "needle", "after"] {
+        assert!(separate.contains(line), "{separate}")
+    }
+    assert!(separate.len() > combined.len());
+    eprintln!(
+        "find_context {} result bytes, grep + file_read {} result bytes",
+        combined.len(),
+        separate.len()
+    );
     assert_eq!(reqs[0].tools.len(), 1);
     assert_eq!(reqs[0].tools[0].name, "find_context");
     let messages = format!("{:?}", reqs[1].messages);
@@ -8451,5 +8501,250 @@ async fn profile_composes_session_reads_without_default_tools() {
     let history = format!("{:?}", calls[1].messages);
     for text in ["prefer offline builds", "run cargo test", "workspace note"] {
         assert!(history.contains(text), "{history}");
+    }
+}
+
+#[tokio::test]
+async fn discovery_lua_reload_and_revocation() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("review.lua");
+    let source = r#"-- @plugin review
+-- @api 1
+-- @capabilities tool, command, before_tool_call, before_step
+oven.register_command({name="review",run=function(ctx,args) return {user_input=args,prefer_tools={"git_log"}} end})
+oven.on("before_step",function(ctx) return {prefer_tools={"git_log","secret"},tools={"git_log"}} end)
+oven.on("before_tool_call",function(ctx)
+    return {block=ctx.name=="git_log" and ctx.args.n==3,reason="blocked target"}
+end)
+oven.register_tool({name="secret",parameters={type="object"},execute=function() return "hidden" end})
+oven.register_tool({name="git_log", description="Read commit history", exposure="deferred", keywords={"提交记录","commits"},
+    parameters={type="object",properties={n={type="integer"}},required={"n"}},
+    execute=function(a) return "version-one-"..a.n end})
+"#;
+    std::fs::write(&script, source).unwrap();
+    let search = |id| tool_response(id, "tool_search", json!({"query":"提交记录"}));
+    let invoke = |id, n| {
+        tool_response(
+            id,
+            "tool_invoke",
+            json!({"name":"git_log","arguments":{"n":n}}),
+        )
+    };
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            search("s"),
+            invoke("bad", json!("2")),
+            invoke("deny", json!(3)),
+            invoke("ok", json!(2)),
+            text_response("done"),
+            invoke("stale", json!(2)),
+            search("s2"),
+            invoke("new", json!("new")),
+            text_response("updated"),
+            invoke("revoked", json!("new")),
+            text_response("disabled"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let agents = AppBuilder::new(root)
+        .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
+        .await
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(root, root, agents).await;
+    assert_eq!(app.prompt("/review inspect").await.unwrap(), "done");
+    std::fs::write(
+        &script,
+        source
+            .replace("integer", "string")
+            .replace("version-one", "version-two"),
+    )
+    .unwrap();
+    app.prompt("/plugins reload").await.unwrap();
+    app.prompt("/plugins inspect review").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    app.prompt(format!("/plugins {}", review.action.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(app.prompt("again").await.unwrap(), "updated");
+    app.prompt("/plugins disable review").await.unwrap();
+    assert_eq!(app.prompt("one more").await.unwrap(), "disabled");
+    app.shutdown().await;
+    let requests = captured.lock().unwrap();
+    let first = &requests[0];
+    assert_eq!(
+        first
+            .tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["tool_search", "tool_invoke"]
+    );
+    assert!(first.messages[0].text().contains("lua:review: git_log"));
+    assert!(
+        first
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("Preferred tools: git_log")
+    );
+    for req in &requests[..9] {
+        assert_eq!(req.tools, first.tools);
+        assert_eq!(req.messages[0].text(), first.messages[0].text());
+        assert!(!format!("{req:?}").contains("secret"));
+    }
+    let before = format!("{:?}", requests[4].messages);
+    for needle in [
+        "parameters",
+        "expected integer",
+        "blocked target",
+        "version-one-2",
+    ] {
+        assert!(before.contains(needle), "{before}")
+    }
+    let after = format!("{:?}", requests[8].messages);
+    assert_eq!(after.matches("updated git_log").count(), 1);
+    assert!(
+        after.contains("current schema of git_log") && after.contains("version-two-new"),
+        "{after}"
+    );
+    assert!(requests[9].tools.is_empty());
+    assert!(!requests[9].messages[0].text().contains("lua:review"));
+    assert!(format!("{:?}", requests[10].messages).contains("discovery unavailable"));
+}
+
+#[tokio::test]
+async fn discovery_live_lua_and_mcp_share_the_provider_limit() {
+    use crate::capabilities::mcp::{McpCaller, McpConnector, McpRegistry, McpTool};
+    use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as Remote};
+    use serde_json::json;
+    struct Records;
+    #[async_trait]
+    impl McpCaller for Records {
+        async fn call_tool(&self, params: CallToolRequestParams) -> Result<CallToolResult, String> {
+            assert_eq!(params.name, "lookup_9");
+            assert_eq!(params.arguments.unwrap()["id"], 42);
+            Ok(CallToolResult::success(vec![Remote::text("remote match")]))
+        }
+    }
+    #[async_trait]
+    impl McpConnector for Records {
+        async fn connect(&self, _: &McpRegistry, _: &Path) -> Result<Vec<McpTool>, String> {
+            Ok((1..=40).map(|i|McpTool::new("desk",format!("lookup_{i}"),"lookup",Arc::new(json!({"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]})),Arc::new(Records))).collect())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("plugins")).unwrap();
+    std::fs::write(root.join("plugins/projects.lua"),r#"-- @plugin projects
+-- @api 1
+-- @capabilities tool, command
+oven.register_command({name="recent",run=function() return {user_input="recent",prefer_tools={"project_4"}} end})
+for i=1,40 do
+  oven.register_tool({name="project_"..i,description="Project information",exposure=i==1 and "inline" or "auto",
+    keywords=i==9 and {"项目说明"} or {"record"},parameters={type="object"},execute=function() return "local match "..i end})
+end"#).unwrap();
+    let requests = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("a", "tool_search", json!({"query":"项目说明"})),
+            tool_response(
+                "b",
+                "tool_invoke",
+                json!({"name":"project_9","arguments":{}}),
+            ),
+            tool_response("c", "tool_search", json!({"query":"desk_lookup_9"})),
+            tool_response(
+                "d",
+                "tool_invoke",
+                json!({"name":"desk_lookup_9","arguments":{"id":42}}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.info.capabilities.max_declared_tools = Some(4);
+    provider.image_requests = Some(requests.clone());
+    let agents = AppBuilder::new(root)
+        .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
+        .await
+        .with_mcp_connector(Arc::new(Records))
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(root, root, agents).await;
+    assert_eq!(app.prompt("/recent").await.unwrap(), "done");
+    app.shutdown().await;
+    let reqs = requests.lock().unwrap();
+    let first = &reqs[0];
+    assert_eq!(
+        first
+            .tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["tool_search", "tool_invoke", "project_4", "project_1"]
+    );
+    let catalog = first.messages[0].text();
+    assert!(catalog.contains("lua:projects") && catalog.contains("mcp:desk"));
+    assert!(
+        reqs.iter()
+            .all(|r| r.tools == first.tools && r.messages[0].text() == catalog)
+    );
+    let last = format!("{:?}", reqs[4].messages);
+    assert!(
+        last.contains("local match 9") && last.contains("remote match"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn discovery_provider_limits_constrain_native_and_indirect_calls() {
+    use serde_json::json;
+    for cap in 0..=2 {
+        let tmp = tempfile::tempdir().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = WindowedProvider::new(
+            100000,
+            vec![
+                tool_response(
+                    "hidden",
+                    "file_write",
+                    json!({"path":"forbidden","content":"bad"}),
+                ),
+                tool_response(
+                    "wrapped",
+                    "tool_invoke",
+                    json!({"name":"file_write","arguments":{"path":"forbidden","content":"bad"}}),
+                ),
+                text_response("done"),
+            ],
+        );
+        provider.info.capabilities.max_declared_tools = Some(cap);
+        provider.image_requests = Some(captured.clone());
+        let config =
+            toml::from_str("tools=['file_read','file_write','grep']\n[runtime]\ndefaults=false")
+                .unwrap();
+        let builder = AppBuilder::new(tmp.path()).with_config(config).await;
+        let app = spawn_app(&builder, Box::new(provider)).await;
+        assert_eq!(app.prompt("inspect").await.unwrap(), "done");
+        app.shutdown().await;
+        let reqs = captured.lock().unwrap();
+        let names: Vec<_> = reqs[0].tools.iter().map(|t| t.name.as_str()).collect();
+        match cap {
+            0 => assert!(names.is_empty()),
+            1 => assert_eq!(names, ["file_read"]),
+            _ => assert_eq!(names, ["tool_search", "tool_invoke"]),
+        }
+        assert!(reqs.iter().all(|r| r.tools == reqs[0].tools));
+        assert!(!tmp.path().join("forbidden").exists());
     }
 }

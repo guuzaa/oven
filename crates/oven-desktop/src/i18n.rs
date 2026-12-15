@@ -298,7 +298,9 @@ impl Locale {
             usage.input_tokens.saturating_add(usage.output_tokens),
             window.unwrap_or_default(),
         );
-        let cache = percent(usage.cache_read_tokens, usage.input_tokens);
+        let cache = usage
+            .cache_read_tokens
+            .map_or_else(|| "—".into(), |read| percent(read, usage.input_tokens));
         let speed = if provider_ms == 0 || usage.output_tokens == 0 {
             "—".into()
         } else {
@@ -446,7 +448,7 @@ mod tests {
         let usage = oven_llm::Usage {
             input_tokens: 80,
             output_tokens: 20,
-            cache_read_tokens: 50,
+            cache_read_tokens: Some(50),
             reasoning_tokens: 8,
         };
         assert_eq!(

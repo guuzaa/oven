@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 struct ExtensionTool {
+    revision: String,
+    keywords: Vec<String>,
+    exposure: String,
     handle: Arc<Active>,
     name: String,
     description: String,
@@ -60,6 +63,21 @@ fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
 
 #[async_trait]
 impl Tool for ExtensionTool {
+    fn revision(&self) -> &str {
+        &self.revision
+    }
+    fn group(&self) -> String {
+        format!("lua:{}", self.handle.manifest().id)
+    }
+    fn available(&self) -> bool {
+        self.handle.active()
+    }
+    fn keywords(&self) -> &[String] {
+        &self.keywords
+    }
+    fn exposure(&self) -> &str {
+        &self.exposure
+    }
     fn name(&self) -> &str {
         &self.name
     }
@@ -113,6 +131,13 @@ impl Plugins {
         {
             for r in h.registrations().iter().filter(|r| r.kind == "tool") {
                 tools.push(Arc::new(ExtensionTool {
+                    revision: self
+                        .entries
+                        .get(&h.manifest().id)
+                        .map(|p| p.info.digest.clone())
+                        .unwrap_or_default(),
+                    keywords: r.keywords.clone(),
+                    exposure: r.exposure.clone(),
                     handle: h.clone(),
                     name: r.name.clone(),
                     description: r.description.clone(),
@@ -279,6 +304,12 @@ impl TurnHooks for Hooks {
             }
         }
         oven_agent::StepOptions {
+            prefer_tools: results
+                .iter()
+                .filter_map(|(_, v)| v["prefer_tools"].as_array())
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
             instruction: instructions(&results),
             tools,
         }

@@ -998,7 +998,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 123,
             output_tokens: 45,
-            cache_read_tokens: 6,
+            cache_read_tokens: Some(6),
             reasoning_tokens: 7,
         };
         session
@@ -1807,7 +1807,7 @@ mod tests {
                     Usage {
                         input_tokens: 1,
                         output_tokens: 2,
-                        cache_read_tokens: 0,
+                        cache_read_tokens: None,
                         reasoning_tokens: 0,
                     },
                 ),

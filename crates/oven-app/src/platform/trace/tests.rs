@@ -176,7 +176,7 @@ fn a_rejected_reply_says_what_the_provider_sent() {
             usage: Some(Usage {
                 input_tokens: 1200,
                 output_tokens: 653,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 653,
             }),
             provider_ms: 410,

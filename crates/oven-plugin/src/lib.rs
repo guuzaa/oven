@@ -12,6 +12,8 @@ pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone)]
 pub struct Registration {
+    pub exposure: String,
+    pub keywords: Vec<String>,
     pub kind: String,
     pub name: String,
     pub description: String,

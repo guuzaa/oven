@@ -47,6 +47,8 @@
 ---@field timeout_ms? integer
 
 ---@class OvenTool
+---@field exposure? "inline"|"auto"|"deferred"
+---@field keywords? string[]
 ---@field name string
 ---@field description? string
 ---@field parameters? table

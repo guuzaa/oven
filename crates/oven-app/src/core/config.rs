@@ -145,6 +145,7 @@ struct ModelEntry {
 /// undeclared.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelMetadata {
+    pub max_declared_tools: Option<u32>,
     pub context_window: Option<u32>,
     pub max_output_tokens: Option<u32>,
     pub supports_system_prompt: Option<bool>,
@@ -163,6 +164,7 @@ impl ModelMetadata {
     /// catalog's, it does not merge with it.
     pub fn from_info(info: &ModelInfo) -> Self {
         Self {
+            max_declared_tools: info.capabilities.max_declared_tools,
             context_window: (info.context_window > 0).then_some(info.context_window),
             max_output_tokens: (info.max_output_tokens > 0).then_some(info.max_output_tokens),
             supports_system_prompt: Some(info.capabilities.supports_system_prompt),
@@ -175,6 +177,9 @@ impl ModelMetadata {
     /// Apply the declared fields onto a model entry: the limits replace the
     /// entry's, and a capability replaces its flag only when it is set.
     pub fn apply_to(&self, info: &mut ModelInfo) {
+        if let Some(limit) = self.max_declared_tools {
+            info.capabilities.max_declared_tools = Some(limit);
+        }
         if let Some(tokens) = self.context_window {
             info.context_window = tokens;
         }
@@ -192,6 +197,11 @@ impl ModelMetadata {
     /// Merge `incoming` in: [`Prefer::Incoming`] lets it win, [`Prefer::Stored`]
     /// lets it fill only what is unset.
     fn merge(&mut self, incoming: &Self, prefer: Prefer) {
+        pick(
+            &mut self.max_declared_tools,
+            &incoming.max_declared_tools,
+            prefer,
+        );
         pick(&mut self.context_window, &incoming.context_window, prefer);
         pick(
             &mut self.max_output_tokens,
@@ -282,6 +292,7 @@ impl Serialize for ProviderConfig {
         map.serialize_entry("protocol", &self.protocol)?;
         map.serialize_entry("api_key", &self.api_key)?;
         map.serialize_entry("reasoning_effort", &self.reasoning_effort)?;
+        map.serialize_entry("max_declared_tools", &self.metadata.max_declared_tools)?;
         map.serialize_entry("context_window", &self.metadata.context_window)?;
         map.serialize_entry("max_output_tokens", &self.metadata.max_output_tokens)?;
         map.serialize_entry(
@@ -559,6 +570,7 @@ fn is_custom_vendor_name(name: Option<&str>) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RuntimeConfig {
+    pub discovery: Option<oven_agent::DiscoveryMode>,
     pub defaults: Option<bool>,
     pub lua: String,
     pub disable_tools: Vec<String>,
@@ -917,6 +929,9 @@ impl AppConfig {
             overlay.trace_max_mb,
             default_trace_max_mb(),
         );
+        if let Some(mode) = overlay.runtime.discovery {
+            self.runtime.discovery = Some(mode)
+        }
         if let Some(value) = overlay.runtime.defaults {
             self.runtime.defaults = Some(value);
         }
@@ -1304,6 +1319,27 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
             std::fs::read_to_string(&path).unwrap(),
             EXISTING_USER_CONFIG
         );
+    }
+
+    #[test]
+    fn discovery_config_merges_with_provider_limits() {
+        let mut config: AppConfig =
+            toml::from_str("[runtime]\ndiscovery='off'\n[providers.demo]\nmax_declared_tools=2")
+                .unwrap();
+        assert_eq!(
+            config.runtime.discovery,
+            Some(oven_agent::DiscoveryMode::Off)
+        );
+        config.merge(toml::from_str("[runtime]\ndiscovery='always'").unwrap());
+        assert_eq!(
+            config.runtime.discovery,
+            Some(oven_agent::DiscoveryMode::Always)
+        );
+        assert_eq!(
+            config.providers["demo"].metadata.max_declared_tools,
+            Some(2)
+        );
+        assert!(toml::from_str::<AppConfig>("[runtime]\ndiscovery='unknown'").is_err());
     }
 
     #[test]

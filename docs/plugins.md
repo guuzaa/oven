@@ -63,6 +63,17 @@ Each declared capability enables the matching API. Register callbacks at load ti
 
 Lua strings, numbers and booleans map to their JSON equivalents. Use string keys for objects and contiguous integer keys starting at 1 for arrays. Use `{}` for an empty object, `oven.array()` for an empty array and `oven.null` for JSON null. Omit optional properties with `nil`. Avoid cyclic tables, mixed keys and non-serializable values. Tool output follows the standard host truncation policy.
 
+### Tool discovery
+
+Oven keeps a stable set of tool declarations until compaction or a change that requires a new snapshot. Small sets normally use direct calls. For larger sets, the model can find a tool with `tool_search` and call it with `tool_invoke`. These two names are reserved.
+
+- Set `exposure = "inline"` to request priority for direct calls, `"deferred"` to request discovery, or omit the field for `"auto"`. Provider limits and permissions still apply.
+- Add `keywords = {"commit history", "提交记录"}` to help a query in another language match the tool. Search uses exact names, groups such as `lua:review` and `mcp:desk`, and BM25 over names, descriptions, parameters and keywords. Pages start at 1. Results include up to five complete schemas. A single result larger than the 64 KiB output limit returns an error and cannot unlock an indirect call.
+- A command, `before_step` or `build_context` can return `prefer_tools = {"git_log"}`. Preferences affect initial selection, ranking and temporary hints. They cannot widen a `tools` allowlist.
+- A call such as `{"name":"git_log","arguments":{"limit":5}}` goes through the target's hooks, approval, execution and result handling. The host checks object arguments, single JSON types, required keys, properties, additional properties, array items, enum, const and false schemas. It performs no type coercion. Keep validation of ranges, patterns, references, schema combinations and domain rules in the tool or MCP server. A changed schema requires a new search when discovery is active.
+
+In the TOML configuration, set `discovery` under `[runtime]` to `"auto"` (default), `"off"` for native calls only, or `"always"` to exercise search even with a small tool set. The optional `max_declared_tools` provider or model setting counts both discovery tools. A limit below two leaves room for native calls only.
+
 ### Host services
 
 The [find_context example](../examples/plugins/find-context.lua) implements an entire read tool in Lua. Its callback checks the file, searches for the first match, computes a window and reads just those lines. It uses the `fs` and `search` capabilities and works even with `runtime.defaults = false`.

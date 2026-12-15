@@ -87,11 +87,15 @@ impl Agent {
         index: usize,
     ) -> Result<Step, AgentError> {
         step.refresh()?;
+        self.refresh_groups();
         self.selection = step.selection_snapshot();
         let mut context = match &step.hooks {
             Some(hooks) => hooks.context(step, index).await,
             None => Default::default(),
         };
+        context
+            .prefer_tools
+            .extend(step.prefer_tools.iter().cloned());
         if let Some(extra) = &step.continuation {
             if !context.instruction.is_empty() {
                 context.instruction.push('\n');
@@ -202,26 +206,28 @@ impl Agent {
         response
             .tool_calls()
             .map(|call| {
-                let argument_error = call
+                let mut name = call.name().to_owned();
+                let mut input = call.input().clone();
+                let resolved = call
                     .arguments()
-                    .err()
-                    .map(|_| INVALID_JSON_ARGUMENTS.to_string());
-                let tool = self
-                    .tools
-                    .iter()
-                    .find(|tool| {
-                        self.selection.allows(tool.name())
-                            && options.allows(tool.name())
-                            && tool.name() == call.name()
-                    })
-                    .cloned();
-                let suggestion = if tool.is_none() {
-                    suggest(
-                        call.name(),
+                    .map_err(|_| INVALID_JSON_ARGUMENTS.to_string())
+                    .and_then(|_| self.resolve_discovery(&mut name, &mut input, options));
+                let argument_error = resolved.as_ref().err().cloned();
+                let tool = resolved.ok().and_then(|gateway| {
+                    gateway.or_else(|| {
                         self.tools
                             .iter()
-                            .map(|tool| tool.name())
-                            .filter(|n| self.selection.allows(n) && options.allows(n)),
+                            .find(|t| t.name() == name && self.visible(t.as_ref(), options))
+                            .cloned()
+                    })
+                });
+                let suggestion = if tool.is_none() && argument_error.is_none() {
+                    suggest(
+                        &name,
+                        self.tools
+                            .iter()
+                            .filter(|t| self.visible(t.as_ref(), options))
+                            .map(|t| t.name()),
                     )
                 } else {
                     None
@@ -229,19 +235,18 @@ impl Agent {
                 let caps = tool.as_ref().map(|tool| tool.caps());
                 let todos = tool
                     .as_ref()
-                    .and_then(|tool| tool.effect(call.input()))
+                    .and_then(|tool| tool.effect(&input))
                     .map(|effect| match effect {
                         ToolEffect::Todos(list) => list,
                     });
                 PlannedCall {
                     id: call.id().to_string(),
                     call_id: ToolCallId::next(),
-                    name: call.name().to_string(),
-                    input: call.input().clone(),
-                    view: tool.as_ref().map_or_else(
-                        || ToolView::named(call.name()),
-                        |tool| tool.view(call.input()),
-                    ),
+                    view: tool
+                        .as_ref()
+                        .map_or_else(|| ToolView::named(&name), |tool| tool.view(&input)),
+                    name,
+                    input,
                     todos,
                     exclusive: caps.is_some_and(|caps| caps.exclusive),
                     argument_error,
@@ -554,7 +559,15 @@ async fn run_tool(
         );
     }
     let access = cx.mode().tool_access(tool.caps().permission);
-    if !cx.allows(tool.name())
+    if !tool.available()
+        || (tool.name() != "tool_search" && !cx.allows(tool.name()))
+        || (tool.caps().plan_only
+            && !cx
+                .selection_snapshot()
+                .mode_spec()
+                .map_or(cx.mode() == oven_proto::AgentMode::Plan, |s| {
+                    s.offer_plan_tools
+                }))
         || access == ToolAccess::Hidden
         || (access == ToolAccess::RequiresApproval && !approved && !tool.approval_at_host())
     {
@@ -618,7 +631,7 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
     let mut gates = Vec::with_capacity(planned.len());
     for call in planned {
         if let Some(error) = call.argument_error.clone() {
-            tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool arguments were not valid JSON");
+            tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool call rejected before dispatch");
             gates.push(Gate::Refused(ToolResult::Failed {
                 output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
                 error,

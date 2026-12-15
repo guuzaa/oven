@@ -11,8 +11,9 @@ use super::message::{ContentBlock, Role, ToolUse};
 pub struct Usage {
     pub input_tokens: u32,
     pub output_tokens: u32,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub cache_read_tokens: u32,
+    /// None means the provider omitted cache details. Some(0) is a measured miss.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub reasoning_tokens: u32,
 }
@@ -33,7 +34,11 @@ impl Sub for Usage {
         Usage {
             input_tokens: self.input_tokens.saturating_sub(rhs.input_tokens),
             output_tokens: self.output_tokens.saturating_sub(rhs.output_tokens),
-            cache_read_tokens: self.cache_read_tokens.saturating_sub(rhs.cache_read_tokens),
+            cache_read_tokens: match (self.cache_read_tokens, rhs.cache_read_tokens) {
+                (Some(a), Some(b)) => Some(a.saturating_sub(b)),
+                (a, None) if rhs.input_tokens == 0 => a,
+                _ => None,
+            },
             reasoning_tokens: self.reasoning_tokens.saturating_sub(rhs.reasoning_tokens),
         }
     }
@@ -52,7 +57,12 @@ impl Add for Usage {
         Usage {
             input_tokens: self.input_tokens.saturating_add(rhs.input_tokens),
             output_tokens: self.output_tokens.saturating_add(rhs.output_tokens),
-            cache_read_tokens: self.cache_read_tokens.saturating_add(rhs.cache_read_tokens),
+            cache_read_tokens: match (self.cache_read_tokens, rhs.cache_read_tokens) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                (None, b) if self.input_tokens == 0 => b,
+                (a, None) if rhs.input_tokens == 0 => a,
+                _ => None,
+            },
             reasoning_tokens: self.reasoning_tokens.saturating_add(rhs.reasoning_tokens),
         }
     }
@@ -152,8 +162,31 @@ mod tests {
         let usage = Usage::default();
         assert_eq!(usage.input_tokens, 0);
         assert_eq!(usage.output_tokens, 0);
-        assert_eq!(usage.cache_read_tokens, 0);
+        assert_eq!(usage.cache_read_tokens, None);
         assert_eq!(usage.reasoning_tokens, 0);
+    }
+
+    #[test]
+    fn missing_cache_is_distinct_from_a_reported_zero() {
+        let unknown = Usage {
+            input_tokens: 10,
+            ..Default::default()
+        };
+        let miss = Usage {
+            cache_read_tokens: Some(0),
+            ..unknown
+        };
+        assert_eq!(serde_json::to_value(miss).unwrap()["cache_read_tokens"], 0);
+        assert_eq!(
+            serde_json::from_value::<Usage>(serde_json::to_value(unknown).unwrap())
+                .unwrap()
+                .cache_read_tokens,
+            None
+        );
+        assert_eq!((Usage::default() + miss).cache_read_tokens, Some(0));
+        assert_eq!((unknown + miss).cache_read_tokens, None);
+        assert_eq!((miss + unknown).cache_read_tokens, None);
+        assert_eq!((miss - unknown).cache_read_tokens, None);
     }
 
     #[test]
@@ -161,7 +194,7 @@ mod tests {
         let mut usage = Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 1,
+            cache_read_tokens: Some(1),
             reasoning_tokens: 2,
         };
         usage.reset();
@@ -173,7 +206,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         };
         let json = serde_json::to_value(usage).unwrap();
@@ -188,7 +221,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 5,
+            cache_read_tokens: Some(5),
             reasoning_tokens: 0,
         };
         let json = serde_json::to_value(usage).unwrap();
@@ -200,7 +233,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 8,
         };
         let json = serde_json::to_value(usage).unwrap();
@@ -212,13 +245,13 @@ mod tests {
         let a = Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 3,
+            cache_read_tokens: Some(3),
             reasoning_tokens: 4,
         };
         let b = Usage {
             input_tokens: 5,
             output_tokens: 7,
-            cache_read_tokens: 1,
+            cache_read_tokens: Some(1),
             reasoning_tokens: 2,
         };
         assert_eq!(
@@ -226,7 +259,7 @@ mod tests {
             Usage {
                 input_tokens: 15,
                 output_tokens: 27,
-                cache_read_tokens: 4,
+                cache_read_tokens: Some(4),
                 reasoning_tokens: 6,
             }
         );
@@ -235,7 +268,7 @@ mod tests {
             Usage {
                 input_tokens: 5,
                 output_tokens: 13,
-                cache_read_tokens: 2,
+                cache_read_tokens: Some(2),
                 reasoning_tokens: 2,
             }
         )
@@ -247,13 +280,13 @@ mod tests {
         total += Usage {
             input_tokens: 1,
             output_tokens: 2,
-            cache_read_tokens: 3,
+            cache_read_tokens: Some(3),
             reasoning_tokens: 4,
         };
         total += Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 30,
+            cache_read_tokens: Some(30),
             reasoning_tokens: 40,
         };
         assert_eq!(
@@ -261,14 +294,14 @@ mod tests {
             Usage {
                 input_tokens: 11,
                 output_tokens: 22,
-                cache_read_tokens: 33,
+                cache_read_tokens: Some(33),
                 reasoning_tokens: 44,
             }
         );
         total -= Usage {
             input_tokens: 10,
             output_tokens: 20,
-            cache_read_tokens: 30,
+            cache_read_tokens: Some(30),
             reasoning_tokens: 40,
         };
         assert_eq!(
@@ -276,7 +309,7 @@ mod tests {
             Usage {
                 input_tokens: 1,
                 output_tokens: 2,
-                cache_read_tokens: 3,
+                cache_read_tokens: Some(3),
                 reasoning_tokens: 4,
             }
         );
@@ -287,13 +320,13 @@ mod tests {
         let a = Usage {
             input_tokens: u32::MAX,
             output_tokens: u32::MAX - 1,
-            cache_read_tokens: u32::MAX,
+            cache_read_tokens: Some(u32::MAX),
             reasoning_tokens: 0,
         };
         let b = Usage {
             input_tokens: 1,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: Some(0),
             reasoning_tokens: u32::MAX,
         };
         assert_eq!(
@@ -301,7 +334,7 @@ mod tests {
             Usage {
                 input_tokens: u32::MAX,
                 output_tokens: u32::MAX,
-                cache_read_tokens: u32::MAX,
+                cache_read_tokens: Some(u32::MAX),
                 reasoning_tokens: u32::MAX,
             }
         );
@@ -352,7 +385,7 @@ mod tests {
             usage: Some(Usage {
                 input_tokens: 5,
                 output_tokens: 7,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             }),
         };
@@ -392,7 +425,7 @@ mod tests {
             usage: Some(Usage {
                 input_tokens: 1,
                 output_tokens: 2,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             }),
         };

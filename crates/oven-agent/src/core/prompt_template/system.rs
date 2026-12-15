@@ -35,6 +35,19 @@ pub fn compose_prompt(
     }
     let mut out = base.trim().to_owned();
     append_section(&mut out, "environment", format_args!("{}", env_block(root)));
+    static_prompt(instructions, skills, &out, context)
+}
+
+pub fn static_prompt(
+    instructions: &[InstructionDoc],
+    skills: Option<String>,
+    base: &str,
+    context: bool,
+) -> String {
+    let mut out = base.trim().to_owned();
+    if !context {
+        return out;
+    }
     for doc in instructions {
         let id = match doc.scope {
             super::InstructionScope::Global => "instructions.global",
@@ -61,7 +74,7 @@ pub fn compose_prompt(
     out
 }
 
-fn env_block(root: &Path) -> String {
+pub(crate) fn env_block(root: &Path) -> String {
     let workspace = canonical_root(root);
     let git = if is_git_repo(root) { "yes" } else { "no" };
     format!(

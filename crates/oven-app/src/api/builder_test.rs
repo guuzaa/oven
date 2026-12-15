@@ -85,7 +85,7 @@ impl Provider for CaptureProvider {
             usage: Some(Usage {
                 input_tokens: 1,
                 output_tokens: 1,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             }),
         })
@@ -446,7 +446,7 @@ fn tool_response(name: &str, input: serde_json::Value) -> Response {
         usage: Some(Usage {
             input_tokens: 1,
             output_tokens: 1,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -462,7 +462,7 @@ fn text_response(text: &str) -> Response {
         usage: Some(Usage {
             input_tokens: 1,
             output_tokens: 1,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }

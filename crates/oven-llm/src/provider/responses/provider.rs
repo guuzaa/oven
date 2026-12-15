@@ -438,7 +438,7 @@ mod tests {
             Some(crate::domain::Usage {
                 input_tokens: 10,
                 output_tokens: 5,
-                cache_read_tokens: 7,
+                cache_read_tokens: Some(7),
                 reasoning_tokens: 3,
             })
         );

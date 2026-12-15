@@ -59,6 +59,7 @@ pub(super) fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelo
             },
             TurnEvent::Started
             | TurnEvent::Context { .. }
+            | TurnEvent::ToolDiscovery { .. }
             | TurnEvent::StepStarted { .. }
             | TurnEvent::ProviderRetried { .. }
             | TurnEvent::Completed { .. }

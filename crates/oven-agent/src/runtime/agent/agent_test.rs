@@ -392,7 +392,7 @@ fn text_response(text: &str) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -408,7 +408,7 @@ fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -1999,6 +1999,7 @@ async fn todo_write_updates_sot_and_emits_todo_updated() {
         text_response("done"),
     ]);
     let mut agent = agent_with_todo_write(Box::new(mock));
+    agent.set_mode(AgentMode::Plan);
     let mut sink = VecEventSink::default();
     let result = run_plain(&mut agent, "plan it", &mut sink).await.unwrap();
     assert_eq!(result.text(), "done");
@@ -2034,6 +2035,7 @@ async fn todo_write_error_leaves_sot_unchanged() {
         text_response("done"),
     ]);
     let mut agent = agent_with_todo_write(Box::new(mock));
+    agent.set_mode(AgentMode::Plan);
     agent.set_todos(oven_proto::TodoList {
         items: vec![oven_proto::TodoItem {
             id: "keep".into(),
@@ -2897,7 +2899,7 @@ async fn a_rejected_reply_says_what_the_provider_sent() {
     response.usage = Some(Usage {
         input_tokens: 1200,
         output_tokens: 653,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 653,
     });
     let mut agent = Agent::new(
@@ -3173,3 +3175,6 @@ async fn review_hook_continuation_respects_the_loop_limit() {
         assert_valid_event_sequence(&sink.events);
     }
 }
+
+#[path = "discovery/replay.rs"]
+mod discovery_replay;

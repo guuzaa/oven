@@ -34,6 +34,7 @@ impl ModelCapabilities {
             supports_json_mode: true,
             supports_parallel_tool_calls: true,
             supports_system_prompt: true,
+            max_declared_tools: None,
             max_concurrent_tools: None,
         }
     }
@@ -149,6 +150,8 @@ pub struct ModelCapabilities {
     pub supports_json_mode: bool,
     pub supports_parallel_tool_calls: bool,
     pub supports_system_prompt: bool,
+    /// Maximum function declarations per request, independent of parallelism.
+    pub max_declared_tools: Option<u32>,
     pub max_concurrent_tools: Option<u32>,
 }
 
@@ -169,6 +172,7 @@ mod tests {
         let base = ModelCapabilities {
             supports_tools: false,
             supports_streaming: false,
+            max_declared_tools: None,
             max_concurrent_tools: Some(2),
             ..ModelCapabilities::supported()
         };

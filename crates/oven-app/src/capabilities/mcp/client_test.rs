@@ -66,7 +66,7 @@ fn usage(input: u32, output: u32) -> Usage {
     Usage {
         input_tokens: input,
         output_tokens: output,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 0,
     }
 }
@@ -335,4 +335,73 @@ url = "http://{addr}/mcp"
 
     ct.cancel();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn discovery_mcp_list_changes_invalidate_old_handles() {
+    use rmcp::{
+        ServerHandler, ServiceExt,
+        model::{ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig},
+        service::{RequestContext, RoleServer},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Changing(AtomicUsize);
+    impl ServerHandler for Changing {
+        fn get_info(&self) -> ServerConfig {
+            ServerConfig::new(
+                ServerCapabilities::builder()
+                    .enable_tools()
+                    .enable_tool_list_changed()
+                    .build(),
+            )
+        }
+        async fn list_tools(
+            &self,
+            _: Option<PaginatedRequestParams>,
+            _: RequestContext<RoleServer>,
+        ) -> Result<ListToolsResult, rmcp::ErrorData> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(ListToolsResult::with_all_items(vec![
+                rmcp::model::Tool::new(
+                    format!("echo{n}"),
+                    "Echo",
+                    rmcp::model::object(serde_json::json!({"type":"object"})),
+                ),
+            ]))
+        }
+    }
+    let (a, b) = tokio::io::duplex(8192);
+    let (server, client) = tokio::join!(
+        Changing(AtomicUsize::new(0)).serve(a),
+        Listings::default().serve(b)
+    );
+    let server = server.unwrap();
+    let client = Arc::new(client.unwrap());
+    let tools = collect_tools("test", client.clone()).await.unwrap();
+    assert_eq!(tools[0].name(), "test_echo0");
+    assert!(tools[0].available());
+    server.peer().notify_tool_list_changed().await.unwrap();
+    let next = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(new) = tools[0].group_update()
+                && !new.is_empty()
+            {
+                break new;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!tools[0].available());
+    assert_eq!(next[0].name(), "test_echo1");
+    assert!(next[0].available());
+    server.cancel().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while next[0].available() {
+            tokio::task::yield_now().await
+        }
+    })
+    .await
+    .unwrap();
 }

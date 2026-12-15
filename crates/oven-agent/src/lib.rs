@@ -24,7 +24,7 @@ pub use core::interaction::{NO_USER_TO_ANSWER, PendingRequest, RequestSink, User
 pub use core::models::ModelCatalog;
 pub use core::prompt_template::{
     InstructionDoc, InstructionScope, MEMORY_PROMPT, TOP_LEVEL_PROMPT, compose_prompt,
-    load_instructions, subagent_preamble, system_prompt,
+    load_instructions, static_prompt, subagent_preamble, system_prompt,
 };
 pub use core::selection::{ModeSpec, ModelSelection, Selection};
 pub use core::subagent::{
@@ -37,6 +37,6 @@ pub use core::turn::{
 };
 pub use core::view::{ToolCaps, ToolEffect, ToolOutcome};
 pub use oven_llm::RouterHandle;
-pub use runtime::agent::{Agent, REPLY_CUT_OFF, REPLY_EMPTY, router_handle};
+pub use runtime::agent::{Agent, DiscoveryMode, REPLY_CUT_OFF, REPLY_EMPTY, router_handle};
 pub use runtime::compact::{CompactStats, NOTHING_TO_COMPACT};
 pub use tokio_util::sync::CancellationToken;

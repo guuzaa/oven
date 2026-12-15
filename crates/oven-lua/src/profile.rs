@@ -33,6 +33,9 @@ pub struct Prompt {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
+    pub exposure: Option<String>,
+    #[serde(default)]
+    pub keywords: Vec<String>,
     pub name: String,
     pub execute: String,
     pub description: Option<String>,

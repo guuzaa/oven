@@ -136,14 +136,16 @@ fn decode_usage(usage: WireUsage) -> Usage {
     // 1. `prompt_tokens_details.cached_tokens`（OpenAI / zhipu / deepseek / kimi）
     // 2. `cached_tokens`（kimi 顶层冗余字段）
     // 3. `prompt_cache_hit_tokens`（deepseek 冗余字段）
-    let cache_read_tokens = usage
-        .prompt_tokens_details
-        .and_then(|d| d.cached_tokens)
-        .filter(|v| *v > 0)
-        .or_else(|| usage.cached_tokens.filter(|v| *v > 0))
-        .or_else(|| usage.prompt_cache_hit_tokens.filter(|v| *v > 0))
-        .unwrap_or(0);
-
+    let reported = [
+        usage.prompt_tokens_details.and_then(|d| d.cached_tokens),
+        usage.cached_tokens,
+        usage.prompt_cache_hit_tokens,
+    ];
+    let cache_read_tokens = reported
+        .into_iter()
+        .flatten()
+        .find(|v| *v > 0)
+        .or_else(|| reported.into_iter().flatten().next());
     Usage {
         input_tokens: usage.prompt_tokens,
         output_tokens: usage.completion_tokens,
@@ -560,10 +562,20 @@ mod tests {
             Some(Usage {
                 input_tokens: 10,
                 output_tokens: 5,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             })
         );
+    }
+
+    #[test]
+    fn cache_usage_preserves_explicit_zero_and_nonzero_fallback() {
+        let mut wire = WireUsage::default();
+        assert_eq!(decode_usage(wire.clone()).cache_read_tokens, None);
+        wire.cached_tokens = Some(0);
+        assert_eq!(decode_usage(wire.clone()).cache_read_tokens, Some(0));
+        wire.prompt_cache_hit_tokens = Some(8);
+        assert_eq!(decode_usage(wire).cache_read_tokens, Some(8));
     }
 
     #[test]
@@ -592,7 +604,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 100,
                 output_tokens: 50,
-                cache_read_tokens: 40,
+                cache_read_tokens: Some(40),
                 reasoning_tokens: 84,
             })
         );
@@ -624,7 +636,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 100,
                 output_tokens: 50,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 33,
             })
         );
@@ -657,7 +669,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 58,
                 output_tokens: 37,
-                cache_read_tokens: 58,
+                cache_read_tokens: Some(58),
                 reasoning_tokens: 19,
             })
         );
@@ -692,7 +704,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 308,
                 output_tokens: 62,
-                cache_read_tokens: 256,
+                cache_read_tokens: Some(256),
                 reasoning_tokens: 12,
             })
         );
@@ -1092,7 +1104,7 @@ mod tests {
             Some(Usage {
                 input_tokens: 7,
                 output_tokens: 11,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             })
         );

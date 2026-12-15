@@ -172,7 +172,7 @@ async fn first_turn() -> (PathBuf, String) {
     }
     assert!(streamed && answered && thinking);
     let metrics = conn.frames.borrow().response.unwrap();
-    assert_eq!(metrics.usage.cache_read_tokens, 50);
+    assert_eq!(metrics.usage.cache_read_tokens, Some(50));
     assert_eq!(metrics.usage.output_tokens, 20);
     assert!(metrics.provider_ms > 0);
     let before = conn.frames.borrow().history.clone();

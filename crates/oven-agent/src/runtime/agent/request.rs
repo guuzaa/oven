@@ -17,9 +17,9 @@ use crate::core::prompt_template;
 use oven_plugin::checklist::Phase;
 use oven_proto::AGENT_TARGET;
 use oven_proto::AgentError;
+use oven_proto::AgentMode;
 use oven_proto::EventSink;
 use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
-use oven_proto::{AgentMode, ToolAccess};
 
 /// Some models write a tool call as text instead of a structured call. The
 /// markup is not prose, so the transcript drops it; the call itself still
@@ -28,26 +28,6 @@ const TOOL_CALL_OPEN: &str = "<tool_call>";
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
 
 impl Agent {
-    fn llm_tools(&self, mode: AgentMode) -> Vec<oven_llm::Tool> {
-        self.tools
-            .iter()
-            .filter(|t| self.selection.allows(t.name()))
-            .filter(|t| {
-                !t.caps().plan_only
-                    || self
-                        .selection
-                        .mode_spec()
-                        .map_or(mode == AgentMode::Plan, |spec| spec.offer_plan_tools)
-            })
-            .filter(|t| !matches!(mode.tool_access(t.caps().permission), ToolAccess::Hidden))
-            .map(|t| oven_llm::Tool {
-                name: t.name().to_string(),
-                description: Some(t.description().to_string()),
-                input_schema: t.schema(),
-            })
-            .collect()
-    }
-
     /// The system prompt of the next request: the configured one, or the
     /// first system message in the history when there is none, with the mode
     /// overlay on top. The checklist stays off this prefix.
@@ -91,7 +71,12 @@ impl Agent {
         (limit > 0).then_some(limit)
     }
 
-    pub(crate) fn build_request(&self) -> Request {
+    #[cfg(test)]
+    pub(crate) fn build_request(&mut self) -> Request {
+        self.step_request("", &Default::default())
+    }
+
+    pub(crate) fn history_request(&self, context: &crate::StepOptions) -> (Request, Vec<usize>) {
         let mode = self.selection.mode();
         let mut messages: Vec<Arc<Message>> = self
             .history
@@ -99,11 +84,16 @@ impl Agent {
             .filter(|message| message.role != Role::System)
             .cloned()
             .collect();
-        for tool in &self.tools {
-            if self.selection.allows(tool.name())
-                && !matches!(mode.tool_access(tool.caps().permission), ToolAccess::Hidden)
-                && let Some(note) = tool.request_note()
-            {
+        if let Some(root) = &self.workspace {
+            messages.push(Arc::new(Message::system(prompt_template::env_block(root))))
+        }
+        let mut visible = Vec::with_capacity(self.tools.len());
+        for (index, tool) in self.tools.iter().enumerate() {
+            if !self.visible(tool.as_ref(), context) {
+                continue;
+            }
+            visible.push(index);
+            if let Some(note) = tool.request_note() {
                 messages.push(Arc::new(Message::user_text(note)));
             }
         }
@@ -119,13 +109,11 @@ impl Agent {
                 "todo notice appended"
             );
         }
-        let mut builder = Request::builder()
-            .set_messages(messages)
-            .set_tools(self.llm_tools(mode));
+        let mut builder = Request::builder().set_messages(messages);
         if let Some(system) = self.system_prompt(mode) {
             builder = builder.system(system);
         }
-        builder.build()
+        (builder.build(), visible)
     }
 
     pub(super) async fn complete_response(
@@ -140,6 +128,18 @@ impl Agent {
             .complete_or_stream(sink, &options, instructions, context)
             .await;
         let provider_ms = as_ms(started.elapsed());
+        if let Some(mut trace) = self.discovery.trace.take() {
+            if let TurnEvent::ToolDiscovery { cache_hit_bps, .. } = &mut trace
+                && let Ok((response, _)) = &result
+                && let Some(usage) = response.usage
+                && usage.input_tokens > 0
+                && let Some(cached) = usage.cache_read_tokens
+            {
+                *cache_hit_bps =
+                    Some((u64::from(cached) * 10000 / u64::from(usage.input_tokens)) as u32);
+            }
+            sink.emit(AgentEvent::Turn(trace));
+        }
         let stop_reason = result
             .as_ref()
             .ok()
@@ -173,10 +173,14 @@ impl Agent {
 
     /// Only the temporary request may contain inline data. History and events
     /// keep their original references, even after a retry or cancellation.
-    pub(crate) async fn prepare_request(&self, model: &ModelId) -> Result<Request, AgentError> {
+    pub(crate) async fn prepare_request(
+        &self,
+        model: &ModelId,
+        mut req: Request,
+    ) -> Result<Request, AgentError> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use oven_llm::ImageSource;
-        let mut req = self.build_request();
+
         let mut assets = Vec::new();
 
         for (m, message) in req.messages.iter().enumerate() {
@@ -219,14 +223,8 @@ impl Agent {
         .map_err(|e| AgentError::from(e.to_string()))?
     }
 
-    pub(super) async fn complete_or_stream(
-        &mut self,
-        sink: &mut impl EventSink,
-        options: &CallOptions,
-        instructions: &str,
-        context: &crate::StepOptions,
-    ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
-        let mut req = self.prepare_request(&options.model).await?;
+    fn step_request(&mut self, instructions: &str, context: &crate::StepOptions) -> Request {
+        let (mut req, visible) = self.history_request(context);
         let mode = self.selection.mode();
         if let Some(reminder) = self
             .checklist_decision(Phase::Request, self.todo_notice)
@@ -242,20 +240,30 @@ impl Agent {
             );
         }
         if !instructions.is_empty() {
-            let system = req.system.get_or_insert_default();
-            prompt_template::append_section(
-                system,
-                "turn.instructions",
-                format_args!("{instructions}"),
-            );
-        }
-        if context.tools.is_some() {
-            req.tools.retain(|t| context.allows(&t.name));
+            req.messages.push(Arc::new(Message::system(instructions)));
         }
         if !context.instruction.is_empty() {
             req.messages
                 .push(Arc::new(Message::user_text(context.instruction.as_str())));
         }
+        let history_len = self
+            .history
+            .shared_messages()
+            .filter(|m| m.role != Role::System)
+            .count();
+        self.discover(&mut req, context, history_len, visible);
+        req
+    }
+
+    pub(super) async fn complete_or_stream(
+        &mut self,
+        sink: &mut impl EventSink,
+        options: &CallOptions,
+        instructions: &str,
+        context: &crate::StepOptions,
+    ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
+        let req = self.step_request(instructions, context);
+        let req = self.prepare_request(&options.model, req).await?;
         let router = self.router();
         if router
             .resolve_model(&options.model)

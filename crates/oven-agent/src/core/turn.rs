@@ -26,6 +26,7 @@ pub enum FinishDecision {
 
 #[derive(Default, Debug)]
 pub struct StepOptions {
+    pub prefer_tools: Vec<String>,
     pub instruction: String,
     pub tools: Option<Vec<String>>,
 }
@@ -132,6 +133,7 @@ pub struct TurnContext {
     pub turn_id: TurnId,
     pub hooks: Option<Arc<dyn TurnHooks>>,
     pub instructions: Option<Arc<str>>,
+    pub prefer_tools: Arc<[String]>,
     pub(crate) host_scope: Option<Arc<Vec<String>>>,
     pub(crate) reads: Option<Arc<ReadTools>>,
     pub(crate) continuation: Option<Arc<str>>,
@@ -151,6 +153,7 @@ impl TurnContext {
             turn_id,
             hooks: None,
             instructions: Default::default(),
+            prefer_tools: Default::default(),
             reads: None,
             host_scope: None,
             continuation: None,

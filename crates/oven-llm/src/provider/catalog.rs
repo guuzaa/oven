@@ -44,6 +44,7 @@ pub fn models_for(name: &ProviderName, kind: ProviderKind) -> Vec<ModelInfo> {
 fn caps(vision: bool, concurrent: u32) -> ModelCapabilities {
     ModelCapabilities {
         supports_vision: vision,
+        max_declared_tools: None,
         max_concurrent_tools: Some(concurrent),
         ..ModelCapabilities::supported()
     }
