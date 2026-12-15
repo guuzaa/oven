@@ -46,3 +46,15 @@ wiremock = { workspace = true }
 axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
 # Test-only MCP server features; unified only when building tests.
 rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
+
+[[bench]]
+name = "profile_lua"
+harness = false
+
+[[bench]]
+name = "profile_reads"
+harness = false
+
+[[bench]]
+name = "profile_session"
+harness = false

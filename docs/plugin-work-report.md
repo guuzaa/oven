@@ -59,12 +59,14 @@ Lua 插件是 v0.3.0 的主功能。CLI 与 Desktop 共用一套授权、调度�
 ```sh
 base=$(mktemp -d)
 git archive 9c4b40d | tar -x -C "$base"
-mkdir -p "$base/crates/oven-app/examples"
-cp crates/oven-app/examples/profile_session.rs "$base/crates/oven-app/examples/"
+mkdir -p "$base/crates/oven-app/benches"
+cp crates/oven-app/benches/profile_session.rs "$base/crates/oven-app/benches/"
+printf '\n[[bench]]\nname = "profile_session"\nharness = false\n' >> "$base/crates/oven-app/Cargo.toml"
 for root in "$base" "$PWD"
 do
   (cd "$root" && cargo build --release --locked -p oven-tui -p oven-desktop &&
-    cargo build --release --locked -p oven-app --example profile_session)
+    cargo build --release --locked -p oven-app --bench profile_session \
+      --message-format=json-render-diagnostics > target/release/profile_session.jsonl)
 done
 python3 scripts/profile-plugins.py "$base/target/release" target/release
 cargo run --release --locked -p oven-lua --example profile -- 32

@@ -1,6 +1,8 @@
-"""Compare two macOS release directories containing oven, oven-desktop and examples/profile_session."""
+"""Compare two macOS release directories containing oven, oven-desktop and the session benchmark."""
+import functools
 import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 import statistics
@@ -10,9 +12,24 @@ import tempfile
 import time
 
 
+@functools.cache
+def session_binary(folder):
+    # Cargo uses hashed benchmark filenames. Pick the artifact from this build.
+    manifest = folder / "profile_session.jsonl"
+    if not manifest.exists():
+        return folder / "examples/profile_session"  # Older release directories.
+    with manifest.open() as messages:
+        for line in messages:
+            item = json.loads(line)
+            if (item["reason"] == "compiler-artifact" and item["target"]["name"] == "profile_session"
+                    and item.get("executable")):
+                return Path(item["executable"])
+    raise ValueError(f"Missing profile_session artifact in {manifest}")
+
+
 def run(folder, home, expected, sessions=1):
     env = dict(PATH="/usr/bin:/bin", HOME=str(home), OVEN_PROFILE_HOLD="1", LANG="en_US.UTF-8")
-    cmd = [folder / "oven", "--version"] if expected is None else [folder / "examples/profile_session", str(sessions)]
+    cmd = [folder / "oven", "--version"] if expected is None else [session_binary(folder), str(sessions)]
     start = time.perf_counter_ns()
     with subprocess.Popen(cmd, cwd=home, env=env, text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as child:
