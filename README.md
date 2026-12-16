@@ -4,9 +4,9 @@
 
 # Oven
 
-A lightweight coding agent harness built for fun.
+**Lightweight by design. Fast by default.**
 
-Oven aims to start quickly, keep memory and binaries small, and stay simple to use.
+Oven is a lightweight, open-source coding agent. Small binaries. Fast startup. Low memory usage.
 
 Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions. Extend the terminal and desktop app with Lua commands, tools and hooks.
 

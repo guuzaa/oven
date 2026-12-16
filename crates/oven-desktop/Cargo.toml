@@ -1,6 +1,6 @@
 [package]
 name = "oven-desktop"
-description = "Native GPUI desktop client for Oven"
+description = "Oven is an open-source coding agent for the desktop. Lightweight by design. Fast by default."
 version = { workspace = true }
 edition = { workspace = true }
 rust-version = { workspace = true }

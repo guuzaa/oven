@@ -1,6 +1,6 @@
 [package]
 name = "oven-tui"
-description = "TUI layer: entry point"
+description = "Oven is an open-source coding agent for the terminal. Lightweight by design. Fast by default."
 version = { workspace = true }
 edition = { workspace = true }
 rust-version = { workspace = true }

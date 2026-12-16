@@ -227,7 +227,7 @@ catalog! {
     Edit:"修改","Edit","編集","수정";
     NoDetail:"无详细内容","No details","詳細なし","세부 정보 없음";
     ChangesHint:"文件写入、编辑和失败原因会按路径汇总。","Writes, edits and failures appear here, grouped by path.","書き込み、編集、失敗の理由をパスごとに表示します。","경로별로 쓰기, 수정 및 실패 이유를 표시합니다.";
-    Start:"从哪里开始？","What are we working on?","何から始めますか？","무엇부터 시작할까요?";
+    Start:"轻量设计，天生就快。","Lightweight by design. Fast by default.","軽量設計。はじめから高速。","가볍게 설계하고, 처음부터 빠르게.";
     StartHint:"选择一种工作方式，或直接输入任务。","Choose how to work, or type a task below.","作業方法を選ぶか、下にタスクを入力してください。","작업 방식을 선택하거나 아래에 작업을 입력하세요.";
     AgentHelp:"直接执行任务，可修改文件和运行命令。","Work directly, edit files and run commands.","ファイル編集やコマンド実行を含む作業を進めます。","파일을 수정하고 명령을 실행하며 작업합니다.";
     PlanHelp:"分解任务并跟踪进度，也可修改文件和运行命令。","Plan and track steps. Can also edit files and run commands.","手順を整理し進捗を追跡します。編集やコマンド実行も可能です。","단계를 계획하고 추적합니다. 파일 수정과 명령 실행도 가능합니다.";

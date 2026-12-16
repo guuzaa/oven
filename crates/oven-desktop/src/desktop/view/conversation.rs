@@ -85,7 +85,7 @@ impl Desktop {
             .gap_2()
             .pb_4()
             .child(Icon::Oven.draw(32.).text_color(rgb(t.ink)))
-            .child(heading(self.t(Key::Start)))
+            .child(heading(self.t(Key::Start)).text_center())
             .when(chat.is_some(), |b| b.child(t.muted(self.t(Key::StartHint))));
         column()
             .flex_1()

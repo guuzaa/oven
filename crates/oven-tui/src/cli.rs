@@ -19,7 +19,7 @@ enum TraceFlag {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "oven", about = "A toy coding agent for joy only.")]
+#[command(name = "oven", about = env!("CARGO_PKG_DESCRIPTION"))]
 #[command(version = concat!(env!("CARGO_PKG_VERSION"), " (",
         env!("GIT_HASH"), " ", env!("GIT_COMMIT_DATE"), " ", env!("BUILD_TARGET"), ")"))]
 pub struct Cli {

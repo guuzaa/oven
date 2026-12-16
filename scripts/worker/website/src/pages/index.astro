@@ -3,6 +3,7 @@ import Layout from "../layouts/Layout.astro";
 import Preview from "../components/Preview.astro";
 import Install from "../components/Install.astro";
 import { ArrowRight, Download, Terminal, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
+const description = "Oven is a lightweight, open-source coding agent. Small binaries. Fast startup. Low memory usage.";
 const features = [
   [
     "Your code.",
@@ -35,10 +36,7 @@ const features = [
 ];
 ---
 
-<Layout
-  title="Open-source coding agent for desktop and terminal"
-  description="An open-source coding agent for desktop and terminal. Edit files, run tests and review changes with your choice of model."
->
+<Layout title="Lightweight by design. Fast by default." description={description}>
   <section class="relative isolate overflow-hidden pb-12 text-center lg:pb-20">
     <div class="wrap pt-6 lg:pt-16">
       <a
@@ -49,15 +47,13 @@ const features = [
         <span id="badge">Preview · Release notes</span>
         <ArrowRight size={13} />
       </a>
-      <h1 class="mt-6 text-[clamp(2.65rem,14vw,3rem)] sm:text-[clamp(2.9rem,6.9vw,6.1rem)] leading-[1.03] font-semibold tracking-[-.065em]">
-        Your code. <br class="sm:hidden" />
-        Your models.
+      <h1 class="mt-6 text-[clamp(1.5rem,8.4vw,6.1rem)] leading-[1.03] font-semibold tracking-[-.065em]">
+        Lightweight by design.
         <br />
-        <span class="text-[#d9511c] dark:text-brand">Your memory.</span>
+        <span class="text-[#d9511c] dark:text-brand">Fast by default.</span>
       </h1>
       <p class="mx-auto mt-6 max-w-[36rem] text-base leading-relaxed text-balance text-secondary sm:text-lg">
-        Oven is an open-source coding agent for desktop and terminal. Choose a model, ask Oven to edit files
-        and run tests, and save project rules for next time.
+        {description}
       </p>
       <div class="mx-auto mt-7 flex flex-wrap justify-center gap-3 max-[420px]:max-w-60 max-[420px]:[&>a]:w-full">
         <a class="action" id="primary" href="/downloads#desktop">
