@@ -23,7 +23,7 @@ impl Desktop {
             },
         };
         let header = bar()
-            .h(px(56.))
+            .h(px(ui::HEADER))
             .px_4()
             .border_b_1()
             .border_color(rgb(t.line))
@@ -42,7 +42,7 @@ impl Desktop {
             .child(
                 div()
                     .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_size(px(16.))
                     .child(self.t(title)),
             )
@@ -88,7 +88,7 @@ impl Desktop {
                             720.
                         },
                     ))
-                    .rounded(px(16.))
+                    .rounded(px(ui::PANEL_RADIUS))
                     .border_1()
                     .border_color(rgb(t.line))
                     .bg(rgb(t.page))
@@ -96,7 +96,7 @@ impl Desktop {
                     .overflow_hidden()
                     .child(header)
                     .children(nested.and_then(|c| self.alert(c, cx)))
-                    .child(content),
+                    .child(ui::reveal(content, "settings-enter")),
             )
     }
 
@@ -130,7 +130,7 @@ impl Desktop {
                         t.nav(("settings-section", i), icon, self.t(section.title()))
                             .h(px(52.))
                             .px_3()
-                            .text_size(px(15.))
+                            .text_size(px(ui::BODY))
                             .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
                             .when_some(detail, |b, value| {
                                 b.child(t.muted(value.to_owned()).max_w(relative(0.55)).truncate())
@@ -149,15 +149,15 @@ impl Desktop {
                             .aria_selected(self.lang == lang)
                             .h(px(52.))
                             .justify_start()
-                            .text_size(px(15.))
+                            .text_size(px(ui::BODY))
                             .when(self.lang == lang, |b| {
-                                b.bg(rgb(t.bubble))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                b.bg(rgb(t.selected))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(div().flex_1())
                                     .child(Icon::Check.draw(16.))
                             })
                             .when(p.cursor == Some(i), |b| {
-                                b.border_1().border_color(rgb(t.ink))
+                                b.border_1().border_color(rgb(t.focus))
                             })
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 s.preferences.cursor = None;
@@ -319,9 +319,12 @@ impl Desktop {
         }
         if ext.editing {
             if mcp {
-                content = content
-                    .child(self.t(Key::McpHint))
-                    .child(t.muted(MCP_EXAMPLE).p_3().rounded_md().bg(rgb(t.faint)));
+                content = content.child(self.t(Key::McpHint)).child(
+                    t.muted(MCP_EXAMPLE)
+                        .p_3()
+                        .rounded(px(ui::RADIUS))
+                        .bg(rgb(t.faint)),
+                );
             }
             for (i, field) in ext.fields.iter().enumerate() {
                 let label = if mcp {
@@ -378,7 +381,7 @@ impl Desktop {
             let reveal = path.clone();
             content = content.child(
                 bar()
-                    .rounded_lg()
+                    .rounded(px(ui::RADIUS))
                     .p_2()
                     .bg(rgb(t.surface))
                     .child(

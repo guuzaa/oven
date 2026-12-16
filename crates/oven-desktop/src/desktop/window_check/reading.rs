@@ -3,7 +3,7 @@ impl WindowCheck {
     pub(super) fn reading(
         &mut self,
         desktop: &mut Desktop,
-        _w: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Desktop>,
     ) -> Option<bool> {
         let active = desktop.active?;
@@ -89,7 +89,26 @@ impl WindowCheck {
                 chat.switch_panel(Panel::Trace);
                 Self::Timeline
             }
-            Self::Timeline => {
+            Self::Timeline if w.viewport_size().width == px(780.) && desktop.sidebar.open => {
+                // At the minimum width the toolbar uses three compact icon buttons.
+                left_click(gpui::point(px(658.), px(28.)), w, cx);
+                Self::ChatTab
+            }
+            Self::ChatTab => {
+                if chat.panel() != Panel::Chat {
+                    return Some(false);
+                }
+                left_click(gpui::point(px(701.), px(28.)), w, cx);
+                Self::FilesTab
+            }
+            Self::FilesTab => {
+                if chat.panel() != Panel::Files {
+                    return Some(false);
+                }
+                left_click(gpui::point(px(744.), px(28.)), w, cx);
+                Self::TraceTab
+            }
+            Self::Timeline | Self::TraceTab => {
                 if chat.panel() != Panel::Trace {
                     return Some(false);
                 }

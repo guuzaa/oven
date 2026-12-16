@@ -157,7 +157,7 @@ impl Desktop {
                 t.muted(self.t(Key::ProxyHint))
                     .bg(rgb(t.surface))
                     .p_2()
-                    .rounded_md(),
+                    .rounded(px(ui::RADIUS)),
             );
         } else if preset.is_some_and(|p| {
             c.frame

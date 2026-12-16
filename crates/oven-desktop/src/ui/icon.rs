@@ -10,7 +10,8 @@ pub enum Icon {
     FolderOpen,
     FolderAdd,
     Search,
-    Image,
+    Plus,
+    Chat,
     Language,
     Sidebar,
     Files,
@@ -49,14 +50,13 @@ impl Icon {
             Self::New => "M12 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6M10 14l1-4 8-8 3 3-8 8Z",
 
             Self::Search => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
-            Self::Image => {
-                "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-5 5 6M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0"
-            }
+            Self::Plus => "M12 5v14M5 12h14",
+            Self::Chat => "M6 4h12q3 0 3 3v9q0 3-3 3H8l-5 3V7q0-3 3-3Z",
             Self::Language => {
                 "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
             }
             Self::Sidebar => "M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM10 4v16",
-            Self::Trace => "M3 4h13v3H3ZM7 11h8v3H7ZM12 18h9v3h-9Z",
+            Self::Trace => "M2 12h5l3-9 4 18 3-9h5",
             Self::Files => "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h6M8 16h4",
             Self::Settings => {
                 "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"

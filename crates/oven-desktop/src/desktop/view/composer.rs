@@ -17,7 +17,7 @@ impl Desktop {
             .gap_1()
             .p_2()
             .bg(rgb(t.page))
-            .rounded(px(14.))
+            .rounded(px(ui::PANEL_RADIUS))
             .border_1()
             .border_color(rgb(t.line));
         for (i, mode) in c.frame.modes.iter().copied().enumerate() {
@@ -31,7 +31,7 @@ impl Desktop {
                     .aria_label(name.clone())
                     .aria_description(self.t(help))
                     .aria_selected(current)
-                    .rounded(px(9.))
+                    .rounded(px(ui::RADIUS))
                     .px_3()
                     .py_2()
                     .gap_3()
@@ -47,7 +47,7 @@ impl Desktop {
                             .items_center()
                             .justify_center()
                             .size(px(34.))
-                            .rounded_lg()
+                            .rounded(px(ui::RADIUS))
                             .bg(rgb(if current { t.primary } else { t.surface }))
                             .child(icon.draw(19.).text_color(rgb(if current {
                                 t.page
@@ -61,7 +61,7 @@ impl Desktop {
                             .child(div().font_weight(FontWeight::MEDIUM).child(name))
                             .child(
                                 t.muted(self.t(help))
-                                    .text_size(px(13.))
+                                    .text_size(px(ui::LABEL))
                                     .line_height(px(18.)),
                             ),
                     )
@@ -96,7 +96,7 @@ impl Desktop {
             .bg(rgb(t.page))
             .border_1()
             .border_color(rgb(t.line))
-            .rounded_lg()
+            .rounded(px(ui::RADIUS))
             .shadow_sm();
         if m.matches.is_empty() {
             return menu.child(
@@ -225,6 +225,9 @@ impl Desktop {
         let t = self.theme;
         let pending = c.pending();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
+        if matches!(c.background_panel(), Panel::Files | Panel::Trace) {
+            return footer;
+        }
         if !c.frame.plugin_status.is_empty() {
             footer = footer.child(
                 div()
@@ -290,12 +293,61 @@ impl Desktop {
             footer = footer.child(self.mention_list(c, cx));
         }
         if c.mode_cursor.is_some() {
-            footer = footer.child(self.modes(c, cx).shadow_sm());
+            footer = footer.child(ui::reveal(self.modes(c, cx).shadow_sm(), "mode-enter"));
         }
         if pending.is_none() && c.mode_cursor.is_none() && !c.composer.mentions.open() {
             footer = footer.children(self.progress(c, cx));
         }
         footer
+    }
+    fn send_draft(chat: &mut Chat, cx: &mut App) {
+        if chat.pending().is_some() {
+            return;
+        }
+        if matches!(chat.panel(), Panel::Files | Panel::Trace) {
+            chat.switch_panel(Panel::Chat);
+        }
+        if chat.panel() == Panel::Chat {
+            chat.send(cx);
+        }
+    }
+
+    fn send_button(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let session = self.active;
+        let setup = c.frame.levels.provider.needs_setup();
+        let label = self.t(if setup { Key::Providers } else { Key::Send });
+        if setup {
+            self.action("send", label, true, cx, Self::send_draft)
+        } else {
+            let enabled = c.can_submit_message(cx);
+            let button = t
+                .base_control("send", if enabled { t.brand } else { t.selected })
+                .w(px(32.))
+                .h(px(32.))
+                .rounded_full()
+                .aria_label(label)
+                .tooltip(ui::hint(t, self.t(Key::Keys)))
+                .child(Icon::Send.draw(18.).text_color(rgb(if enabled {
+                    t.page
+                } else {
+                    t.muted
+                })));
+            if enabled {
+                button
+                    .bg(rgb(t.send))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(i) = session
+                            && s.active == session
+                        {
+                            s.chat_action(i, cx, Self::send_draft);
+                            cx.notify();
+                        }
+                    }))
+            } else {
+                button.cursor_default().bg(rgb(t.selected))
+            }
+        }
     }
     fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -303,15 +355,15 @@ impl Desktop {
         let levels = &c.frame.levels;
         let phase = &levels.phase;
         let pending = c.pending();
-        let (mode, icon, _) = mode_info(c.frame.levels.mode);
+        let (mode, _, _) = mode_info(c.frame.levels.mode);
         let mut controls = bar().gap_1();
         if pending.is_none() {
             controls = controls.child(
                 t.control("add-image")
                     .px_2()
                     .aria_label(self.t(Key::Image))
-                    .child(Icon::Image.draw(17.).text_color(rgb(t.muted)))
-                    .child(self.t(Key::Image))
+                    .tooltip(ui::hint(t, self.t(Key::Image)))
+                    .child(Icon::Plus.draw(18.).text_color(rgb(t.muted)))
                     .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
             );
         }
@@ -323,9 +375,8 @@ impl Desktop {
                         .aria_expanded(c.mode_cursor.is_some())
                         .px_2()
                         .gap_1()
-                        .bg(rgb(t.selected))
-                        .text_color(rgb(t.accent))
-                        .child(icon.draw(16.).text_color(rgb(t.accent)))
+                        .text_color(rgb(t.muted))
+                        .when(c.mode_cursor.is_some(), |b| b.bg(rgb(t.selected)))
                         .child(mode)
                         .child(
                             if c.mode_cursor.is_some() {
@@ -341,6 +392,9 @@ impl Desktop {
                             }
                             let Some(i) = session else { return };
                             let c = s.chats.get_mut(&i).unwrap();
+                            if matches!(c.panel(), Panel::Files | Panel::Trace) {
+                                c.switch_panel(Panel::Chat);
+                            }
                             c.mode_cursor = if c.mode_cursor.is_some() {
                                 None
                             } else {
@@ -380,32 +434,9 @@ impl Desktop {
                 .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
-        // Keep one fixed slot at the trailing edge, including while a request is pending.
+        // Keep the primary action at the trailing edge.
         if phase.is_idle() {
-            let setup = levels.provider.needs_setup();
-            let label = self.t(if setup { Key::Providers } else { Key::Send });
-            let send = if c.can_submit_message(cx) {
-                self.action("send", label, true, cx, Chat::send)
-                    .when(!setup, |b| {
-                        b.w(px(88.))
-                            .child(Icon::Send.draw(16.).text_color(rgb(t.page)))
-                    })
-            } else {
-                bar()
-                    .id("send")
-                    .h(px(34.))
-                    .when(!setup, |b| b.w(px(88.)))
-                    .when(setup, |b| b.px_3())
-                    .justify_center()
-                    .rounded(px(8.))
-                    .bg(rgb(t.selected))
-                    .text_color(rgb(t.muted))
-                    .text_size(px(13.))
-                    .child(label)
-                    .when(!setup, |b| {
-                        b.child(Icon::Send.draw(16.).text_color(rgb(t.muted)))
-                    })
-            };
+            let send = self.send_button(c, cx);
             controls = controls.child(send);
         } else if phase.is_active() {
             controls = controls.child(
@@ -421,7 +452,6 @@ impl Desktop {
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let levels = &c.frame.levels;
-        let phase = &levels.phase;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
         let controls = self.composer_controls(c, cx);
@@ -431,14 +461,18 @@ impl Desktop {
             &c.composer.draft
         };
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
+        let (context, usage) = self.lang.token_usage(
+            c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
+            levels.context_window,
+            c.frame.response.map_or(0, |r| r.provider_ms),
+        );
         footer
             .child(
                 column()
-                    .rounded(px(16.))
-                    .bg(rgb(t.page))
+                    .rounded(px(ui::PANEL_RADIUS))
+                    .bg(rgb(t.faint))
                     .border_1()
-                    .border_color(rgb(if focused { t.accent } else { t.line }))
-                    .shadow_sm()
+                    .border_color(rgb(if focused { t.focus } else { t.line }))
                     .p_3()
                     .pb_2()
                     .gap_2()
@@ -462,38 +496,36 @@ impl Desktop {
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|s, _, _, cx| {
-                                        if let Some(i) = s.active
-                                            && s.chats
-                                                .get_mut(&i)
-                                                .unwrap()
-                                                .mode_cursor
-                                                .take()
-                                                .is_some()
-                                        {
-                                            cx.notify()
+                                        let Some(i) = s.active else {
+                                            return;
+                                        };
+                                        let chat = s.chats.get_mut(&i).unwrap();
+                                        if matches!(chat.panel(), Panel::Files | Panel::Trace) {
+                                            s.open_panel(Panel::Chat, cx);
+                                        } else if chat.mode_cursor.take().is_some() {
+                                            cx.notify();
                                         }
                                     }),
                                 )
                                 .child(input.clone()),
                         )
                     })
-                    .child(controls.border_t_1().border_color(rgb(t.line)).pt_2()),
+                    .child(controls),
             )
             .child(
                 bar()
                     .px_1()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(t.muted(self.lang.token_usage(
-                        c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
-                        levels.context_window,
-                        c.frame.response.map_or(0, |r| r.provider_ms),
-                    )))
+                    .gap_1()
+                    .when_some(self.git_branch.clone(), |b, branch| {
+                        b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
+                            .child(t.muted(branch).min_w_0().truncate())
+                    })
+                    .child(div().flex_1())
                     .child(
-                        t.muted(self.t(Key::Keys))
-                            .when(!phase.is_idle() || levels.provider.needs_setup(), |b| {
-                                b.invisible()
-                            }),
+                        t.muted(context)
+                            .id("context-usage")
+                            .flex_shrink_0()
+                            .tooltip(ui::hint(t, usage)),
                     ),
             )
     }

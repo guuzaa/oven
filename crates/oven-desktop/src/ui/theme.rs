@@ -15,6 +15,10 @@ pub struct Theme {
     pub pressed: u32,
     pub bubble: u32,
     pub highlight: u32,
+    // Warm highlights from the landing preview are reserved for workspace navigation and send.
+    pub brand: u32,
+    pub send: u32,
+    pub focus: u32,
     pub good: u32,
     pub bad: u32,
     pub added: u32,
@@ -25,40 +29,46 @@ impl Theme {
         use WindowAppearance::*;
         match appearance {
             Dark | VibrantDark => Self {
-                page: 0x12171d,
-                surface: 0x191f27,
-                faint: 0x202731,
-                line: 0x343f4b,
-                ink: 0xeff4fa,
-                muted: 0xafbece,
-                hover: 0x27313c,
-                selected: 0x293d50,
-                accent: 0xa6dcff,
-                primary: 0x9bd7ff,
-                pressed: 0x75bcf5,
-                bubble: 0x203348,
-                highlight: 0x344f69,
-                good: 0x79e2ae,
-                bad: 0xffa6b6,
-                added: 0x16372c,
-                removed: 0x41232e,
+                page: 0x202022,
+                surface: 0x19191b,
+                faint: 0x272729,
+                line: 0x343436,
+                ink: 0xe4e4e7,
+                muted: 0xa9a9b0,
+                hover: 0x303033,
+                selected: 0x37373a,
+                accent: 0xf4f4f5,
+                primary: 0xf5f5f5,
+                pressed: 0xd4d4d8,
+                bubble: 0x343437,
+                highlight: 0x49494e,
+                brand: 0xfdba74,
+                send: 0xfb923c,
+                focus: 0x858589,
+                good: 0x86efac,
+                bad: 0xfca5a5,
+                added: 0x18372a,
+                removed: 0x42282b,
             },
             Light | VibrantLight => Self {
                 page: 0xffffff,
-                surface: 0xf3f6f9,
-                faint: 0xf7f9fc,
-                line: 0xdbe3eb,
-                ink: 0x182637,
-                muted: 0x47586c,
-                hover: 0xe8eef5,
-                selected: 0xdcebf9,
-                accent: 0x134c81,
-                primary: 0x175e98,
-                pressed: 0x104773,
-                bubble: 0xeaf3fe,
-                highlight: 0xc4dff9,
-                good: 0x136244,
-                bad: 0xa32541,
+                surface: 0xf7f7f7,
+                faint: 0xf5f5f5,
+                line: 0xe8e8e8,
+                ink: 0x171717,
+                muted: 0x606060,
+                hover: 0xefefef,
+                selected: 0xe9e9e9,
+                accent: 0x242424,
+                primary: 0x171717,
+                pressed: 0x383838,
+                bubble: 0xf3f3f3,
+                highlight: 0xdadada,
+                brand: 0x943900,
+                send: 0xb4430a,
+                focus: 0x777777,
+                good: 0x14633c,
+                bad: 0x982139,
                 added: 0xe4f7ee,
                 removed: 0xfdebee,
             },
@@ -97,10 +107,11 @@ mod tests {
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
             let t = Theme::new(appearance);
             for bg in [t.page, t.surface, t.faint, t.hover, t.selected, t.bubble] {
-                for text in [t.ink, t.muted, t.accent, t.good, t.bad] {
+                for text in [t.ink, t.muted, t.accent, t.brand, t.good, t.bad] {
                     check(text, bg);
                 }
             }
+            check(t.page, t.send);
             check(t.page, t.primary);
             check(t.page, t.pressed);
             check(t.bad, t.removed);
@@ -109,6 +120,7 @@ mod tests {
                 check(t.ink, bg);
             }
             check(t.accent, t.highlight);
+            check(t.brand, t.highlight);
         }
     }
 }

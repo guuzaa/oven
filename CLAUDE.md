@@ -27,11 +27,23 @@ Oven is a lightweight agent harness. Before making a technical decision, record 
 - Add #[derive(Copy)] only on structs with 1 primitive field
 - NO TRIVIAL COMMENTS
 
+# Desktop UI
+
+- Use the [landing page preview](scripts/worker/website/src/components/Preview.astro) as the visual reference for Oven Desktop. Match its proportions, hierarchy and interaction patterns. Populate branch names, context usage, file changes and timelines from live data. Hide unavailable branch names.
+- Follow the system appearance. Use neutral grays in both themes and avoid blue-tinted surfaces. Reserve orange for the active workspace tab, enabled send button, inline code and timeline bars. Use red and green for meaningful states and diffs, with labels, icons or signs so color alone never carries the meaning.
+- Define colors in `crates/oven-desktop/src/ui/theme.rs` and reuse the typography, spacing, radii and controls in `src/ui/mod.rs` within that crate. Use whitespace and subtle surface changes to separate sections. Highlight the current conversation with a single neutral background.
+- Keep Conversation, Changes and Trace in a stable header. At narrow widths, collapse tab labels to icons with tooltips and accessible names. Preserve native window controls and dragging on macOS.
+- Center the composer in an empty chat and dock it below an active conversation. Keep attachments, mode, model and send on one row. Keep tool summaries compact and expandable, with failures and pending requests clearly visible.
+- Preserve keyboard navigation, visible focus, localized labels and reduced-motion behavior. Keep animations brief and avoid moving controls while a user is responding to a request.
+- For visual changes, compare both themes with the preview at the minimum window size (780 × 580) and the default size (1080 × 760). Check long titles, empty and active chats, Changes, Trace and Settings. Extend the native window checks when interactions change.
+
 # Commands
 - `cargo run -r` to build in release mode 
 - `cargo test` to verify if tests pass 
 - `cargo clippy --all-targets 2>&1 | rg "warning|error"` to static-check code style 
 - `cargo fmt` to format code style
+- `cargo test -p oven-desktop` to run desktop tests, including text contrast in both themes
+- `cargo build -p oven-desktop && python3 crates/oven-desktop/package/package_check.py target/debug --binary-only` to exercise the native window with isolated fixtures
 
 # Architectures
 - `oven-proto`: protocol vocabulary; events, state, commands
@@ -39,4 +51,5 @@ Oven is a lightweight agent harness. Before making a technical decision, record 
 - `oven-host`: host system interaction infrastructure
 - `oven-mem`: durable memory; files, index, catalog
 - `oven-app`: app layer; service composition, tools, mcp, slash commands
+- `oven-desktop`: native GPUI client for conversations, project navigation, changes, traces and settings
 - `oven-tui`: entry point; render events and state; send commands

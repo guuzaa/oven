@@ -114,7 +114,7 @@ impl Desktop {
             .child(
                 column()
                     .p_3()
-                    .rounded_lg()
+                    .rounded(px(ui::RADIUS))
                     .gap_1()
                     .bg(rgb(t.surface))
                     .child(
@@ -196,9 +196,9 @@ impl Desktop {
                         None => lang.get(Key::UnknownCost).to_owned(),
                     };
                     bar()
-                        .h(px(34.))
+                        .h(px(ui::CONTROL))
                         .flex_shrink_0()
-                        .text_size(px(13.))
+                        .text_size(px(ui::LABEL))
                         .child(div().flex_1().min_w_0().truncate().child(label))
                         .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
                         .when(task.retries > 0, |r| {
@@ -223,10 +223,10 @@ fn duration(ms: u64) -> String {
 }
 
 fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
-    let (label, color) = match &span.kind {
-        Kind::Turn => (lang.get(Key::TraceTurn).to_owned(), t.ink),
-        Kind::Step(n) => (format!("{} {n}", lang.get(Key::TraceModel)), t.muted),
-        Kind::Tool(name) => (name.clone(), t.muted),
+    let label = match &span.kind {
+        Kind::Turn => lang.get(Key::TraceTurn).to_owned(),
+        Kind::Step(n) => format!("{} {n}", lang.get(Key::TraceModel)),
+        Kind::Tool(name) => name.clone(),
     };
     let scale = total.max(1) as f32;
     let start = (span.start_ms as f32 / scale).min(1.);
@@ -236,7 +236,7 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
         .h(px(40.))
         .border_b_1()
         .border_color(rgb(t.line))
-        .text_size(px(13.))
+        .text_size(px(ui::LABEL))
         .child(
             div()
                 .w(px(126.))
@@ -256,7 +256,7 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
             div()
                 .relative()
                 .flex_1()
-                .h(px(10.))
+                .h(px(12.))
                 .rounded_sm()
                 .bg(rgb(t.surface))
                 .child(
@@ -267,7 +267,7 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
                         .min_w(px(2.))
                         .h_full()
                         .rounded_sm()
-                        .bg(rgb(color)),
+                        .bg(rgb(t.brand)),
                 ),
         )
         .child(t.muted(duration(span.duration_ms)).w(px(76.)).text_right())

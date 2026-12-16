@@ -33,7 +33,7 @@ impl Desktop {
                 .child(
                     div()
                         .size(px(72.))
-                        .rounded(px(21.))
+                        .rounded(px(16.))
                         .bg(rgb(t.selected))
                         .text_color(rgb(t.accent))
                         .flex()
@@ -70,25 +70,19 @@ impl Desktop {
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
-            .w((w.viewport_size().width * 0.24).clamp(px(224.), px(288.)))
-            .border_r_1()
-            .border_color(rgb(t.line))
+            .w((w.viewport_size().width * 0.23).clamp(px(224.), px(288.)))
             .flex_shrink_0()
-            .px_3()
+            .px_4()
             .pb_3()
             .gap_2()
             .child(
                 bar()
-                    .h(px(60.))
-                    .px_2()
-                    .text_color(rgb(t.ink))
-                    .child(Icon::Oven.draw(28.).text_color(rgb(t.accent)))
+                    .h(px(ui::HEADER))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Oven"),
+                            .h_full()
+                            .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
                     )
                     .when(self.active.is_some(), |b| {
                         b.child(
@@ -105,13 +99,18 @@ impl Desktop {
                         )
                     }),
             );
+        if let Some(id) = self.active {
+            let root = self.chats[&id].root.clone();
+            side = side.child(
+                t.nav("new-current", Icon::New, self.t(Key::New))
+                    .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx))),
+            );
+        }
         side = side
             .when(!self.sidebar.filtering, |side| {
                 side.child(
-                    t.nav("filter-projects", Icon::Search, self.t(Key::Search))
-                        .bg(rgb(t.page))
-                        .border_1()
-                        .border_color(rgb(t.line))
+                    t.nav("filter-projects", Icon::Search, self.t(Key::SearchLabel))
+                        .tooltip(ui::hint(t, self.t(Key::Search)))
                         .text_color(rgb(t.muted))
                         .child(t.shortcut(if cfg!(target_os = "macos") {
                             "⌘ F"
@@ -124,13 +123,13 @@ impl Desktop {
             .when(self.sidebar.filtering, |b| {
                 b.child(
                     bar()
-                        .h(px(34.))
+                        .h(px(ui::CONTROL))
                         .px_2()
-                        .rounded_lg()
+                        .rounded(px(ui::RADIUS))
                         .bg(rgb(t.page))
                         .border_1()
                         .border_color(rgb(if self.sidebar.search.read(cx).focus.is_focused(w) {
-                            t.accent
+                            t.focus
                         } else {
                             t.line
                         }))
@@ -158,7 +157,7 @@ impl Desktop {
                         div()
                             .text_color(rgb(t.muted))
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(px(ui::LABEL))
                             .child(self.t(Key::Projects)),
                     )
                     .child(
@@ -171,22 +170,13 @@ impl Desktop {
             )
             .child(self.project_tree(cx));
         side.child(
-            column()
-                .pt_2()
-                .border_t_1()
-                .border_color(rgb(t.line))
-                .child(
-                    t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
-                        .when(self.in_settings(), |b| {
-                            b.bg(rgb(t.selected)).text_color(rgb(t.accent))
-                        })
-                        .child(t.shortcut(if cfg!(target_os = "macos") {
-                            "⌘ ,"
-                        } else {
-                            "Ctrl ,"
-                        }))
-                        .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
-                ),
+            column().pt_2().child(
+                t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
+                    .when(self.in_settings(), |b| {
+                        b.bg(rgb(t.selected)).text_color(rgb(t.accent))
+                    })
+                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
+            ),
         )
     }
 
@@ -217,8 +207,8 @@ impl Desktop {
             let mut folder = column().id(("project", i)).flex_shrink_0().child(
                 bar()
                     .gap_0()
-                    .h(px(34.))
-                    .rounded(px(8.))
+                    .h(px(ui::CONTROL))
+                    .rounded(px(ui::RADIUS))
                     .hover(move |b| b.bg(rgb(t.hover)))
                     .child(
                         bar()
@@ -233,8 +223,8 @@ impl Desktop {
                             .px_2()
                             .gap_2()
                             .cursor_pointer()
-                            .text_size(px(14.))
-                            .when(current, |b| b.font_weight(FontWeight::SEMIBOLD))
+                            .text_size(px(ui::LABEL))
+                            .when(current, |b| b.font_weight(FontWeight::MEDIUM))
                             .child(icon.draw(17.).text_color(rgb(if current {
                                 t.accent
                             } else {
@@ -271,7 +261,7 @@ impl Desktop {
                             .aria_label(self.t(Key::New))
                             .w(px(28.))
                             .h(px(28.))
-                            .child(Icon::New.draw(16.).text_color(rgb(if current {
+                            .child(Icon::Plus.draw(16.).text_color(rgb(if current {
                                 t.accent
                             } else {
                                 t.muted
@@ -368,11 +358,6 @@ impl Desktop {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
         });
-        let color = if status.is_some() || selected {
-            t.accent
-        } else {
-            t.muted
-        };
         let highlighted = self.sidebar.search_target.as_ref() == Some(&item.target);
         let right = item.clone();
         let more = item.clone();
@@ -392,28 +377,11 @@ impl Desktop {
                 }),
             )
             .justify_start()
-            .px_2()
-            .gap_2()
-            .when(selected, |b| {
-                b.bg(rgb(t.selected))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(t.accent))
-            })
-            .child(
-                div()
-                    .w(px(17.))
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .size(px(6.))
-                            .when(selected, |d| d.w(px(3.)).h(px(16.)))
-                            .rounded_full()
-                            .bg(rgb(color))
-                            .when(!selected && status.is_none(), |d| d.opacity(0.45)),
-                    ),
-            )
+            .pl_4()
+            .pr_1()
+            .gap_1()
+            .text_color(rgb(if selected { t.ink } else { t.muted }))
+            .when(selected, |b| b.bg(rgb(t.selected)))
             .child(
                 div()
                     .flex_1()
@@ -433,7 +401,10 @@ impl Desktop {
                     b.child(
                         t.muted(text)
                             .flex_shrink_0()
-                            .when(status.is_some(), |b| b.text_color(rgb(t.accent))),
+                            .when(status.is_some(), |b| b.text_color(rgb(t.accent)))
+                            .when(status.is_none(), |b| {
+                                b.invisible().group_hover("session-row", |b| b.visible())
+                            }),
                     )
                 },
             )

@@ -31,7 +31,7 @@ fn preview_body(text: &str, t: Theme) -> Div {
     let mut content = column()
         .gap_3()
         .flex_shrink_0()
-        .text_size(px(15.))
+        .text_size(px(ui::BODY))
         .line_height(px(24.));
     let blocks = markdown(text, t);
     if blocks.is_empty() {
@@ -44,7 +44,7 @@ fn preview_body(text: &str, t: Theme) -> Div {
                 rich,
             ),
             Block::Text(rich) => (div(), rich),
-            Block::Code(_, rich) => (div().bg(rgb(t.faint)).p_3().rounded_md(), rich),
+            Block::Code(_, rich) => (div().bg(rgb(t.faint)).p_3().rounded(px(ui::RADIUS)), rich),
             Block::Table(table) => {
                 for (i, cells) in table.rows.into_iter().enumerate() {
                     content = content.child(
@@ -125,7 +125,7 @@ impl Desktop {
                     .child(
                         t.muted(format!("{count} / {}", n.rows.len()))
                             .px_2()
-                            .rounded_md()
+                            .rounded(px(ui::RADIUS))
                             .bg(rgb(t.surface)),
                     )
                     .child(
@@ -220,7 +220,7 @@ impl Desktop {
             .border_1()
             .border_color(rgb(t.line))
             .gap_1()
-            .rounded_lg()
+            .rounded(px(ui::RADIUS))
             .bg(rgb(t.page))
             .cursor_pointer()
             .flex_shrink_0()
@@ -245,7 +245,7 @@ impl Desktop {
                             Key::NoteFact
                         }))
                         .px_2()
-                        .rounded_md()
+                        .rounded(px(ui::RADIUS))
                         .bg(rgb(t.surface))
                         .text_color(rgb(t.accent)),
                     ),

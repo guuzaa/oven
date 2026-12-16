@@ -40,27 +40,11 @@ impl WindowCheck {
                     .list
                     .bounds_for_item(chat.list.item_count().checked_sub(1)?)?;
                 // Hit the first control at the bottom of the answer, below the text.
-                let position = gpui::point(bounds.left() + px(38.), bounds.bottom() - px(25.));
-                w.defer(cx, move |w, cx| {
-                    w.dispatch_event(
-                        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                            position,
-                            button: gpui::MouseButton::Left,
-                            click_count: 1,
-                            ..Default::default()
-                        }),
-                        cx,
-                    );
-                    w.dispatch_event(
-                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                            position,
-                            button: gpui::MouseButton::Left,
-                            click_count: 1,
-                            ..Default::default()
-                        }),
-                        cx,
-                    );
-                });
+                let position = gpui::point(
+                    bounds.left() + px(24. + 24. + 12. + 14.),
+                    bounds.bottom() - px(25.),
+                );
+                left_click(position, w, cx);
                 Self::Branched(chat.frame.levels.session.id.clone()?)
             }
             Self::Branched(ref original) => {

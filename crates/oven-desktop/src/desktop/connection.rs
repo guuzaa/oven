@@ -149,6 +149,7 @@ impl Desktop {
         {
             self.sidebar.invalidate();
         }
+        let finished = chat.frame.levels.phase.is_active() && frame.levels.phase.is_idle();
         chat.update(frame, cx);
         if self.active == Some(i)
             && !self.preferences.open
@@ -156,6 +157,9 @@ impl Desktop {
             && (old != chat.panel() || pending != chat.pending().map(|p| p.id))
         {
             self.refocus = true
+        }
+        if finished && self.active == Some(i) {
+            self.refresh_branch(i, cx);
         }
         self.promote_pin(i, cx);
         self.trim_chats(cx);

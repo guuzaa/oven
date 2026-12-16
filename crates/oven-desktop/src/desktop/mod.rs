@@ -44,6 +44,8 @@ pub struct Desktop {
     focus: FocusHandle,
     chats: std::collections::BTreeMap<ChatId, Chat>,
     active: Option<ChatId>,
+    git_branch: Option<String>,
+    branch_revision: u64,
     navigation: Navigation,
     pub(crate) render_check: Option<window_check::RenderCheck>,
     tick_pending: std::cell::Cell<bool>,
@@ -80,6 +82,8 @@ impl Desktop {
             focus,
             chats: Default::default(),
             active: None,
+            git_branch: None,
+            branch_revision: 0,
             navigation: Default::default(),
             render_check: None,
             tick_pending: Default::default(),
@@ -190,11 +194,28 @@ impl Desktop {
         self.editor = None;
         self.menu = None;
         self.active = Some(i);
+        self.git_branch = None;
+        self.refresh_branch(i, cx);
         self.trim_chats(cx);
         self.refocus = true;
         self.error = None;
         self.failed_open = None;
         cx.notify();
+    }
+
+    fn refresh_branch(&mut self, i: ChatId, cx: &mut Context<Self>) {
+        let root = self.chats[&i].root.clone();
+        self.branch_revision += 1;
+        let revision = self.branch_revision;
+        let job = self
+            .workers
+            .rt
+            .spawn(async move { runtime::patch::branch(&root).await });
+        Self::on_task(job, cx, move |s, result, _| {
+            if s.active == Some(i) && revision == s.branch_revision {
+                s.git_branch = result.ok().flatten();
+            }
+        });
     }
 
     fn chat_action(&mut self, id: ChatId, cx: &mut App, action: impl FnOnce(&mut Chat, &mut App)) {

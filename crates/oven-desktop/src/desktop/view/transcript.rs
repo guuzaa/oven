@@ -1,5 +1,6 @@
 use super::markdown::{Block, Styles, Table, markdown};
 use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use crate::ui;
 mod files;
 mod selection;
 pub use files::FileList;
@@ -27,7 +28,7 @@ pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyEleme
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis_start()
-                .text_size(px(13.))
+                .text_size(px(ui::LABEL))
                 .text_color(rgb(t.muted))
                 .child(current_line(text).to_owned()),
         )
@@ -79,7 +80,10 @@ impl Reading {
         idle: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
-        let mut actions = bar().gap_0();
+        let mut actions = bar()
+            .gap_0()
+            .opacity(0.6)
+            .group_hover("message-row", |b| b.opacity(1.));
         if idle && let Some(key) = row.branch_action() {
             let (id, icon) = if key == Key::Edit {
                 ("edit", Icon::New)
@@ -150,15 +154,16 @@ impl Reading {
         let bubble = div()
             .max_w(relative(1.0))
             .min_w_0()
-            .text_size(px(15.))
+            .text_size(px(ui::BODY))
             .line_height(px(24.))
             .bg(rgb(t.bubble))
             .rounded(px(16.))
-            .rounded_br(px(6.))
+            .rounded_br(px(4.))
             .px_4()
             .py(px(10.));
         bar()
             .w_full()
+            .group("message-row")
             .justify_end()
             .items_end()
             .px_6()
@@ -214,8 +219,6 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let header = bar()
             .gap_2()
-            .child(Icon::Oven.draw(20.).text_color(rgb(t.accent)))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Oven"))
             .when(matches!(row.kind, RowKind::Question(_)), |b| {
                 b.child(t.muted(lang.get(Key::Question)))
             })
@@ -225,14 +228,16 @@ impl Reading {
         let mut message = column()
             .id(("message", index))
             .w_full()
-            .px_6()
-            .py_2()
-            .gap(px(10.))
-            .child(header);
+            .flex_1()
+            .gap_3()
+            .when(row.kind != RowKind::Assistant, |b| b.child(header));
         // Allocate one selection ID per text block or table cell.
         let mut part = 0;
         for block in markdown(&row.body, t) {
-            let mut container = column().w_full().text_size(px(15.)).line_height(px(25.));
+            let mut container = column()
+                .w_full()
+                .text_size(px(ui::BODY))
+                .line_height(px(25.));
             let (language, block) = match block {
                 Block::Text(text) => (None, text),
                 Block::Heading(level, text) => {
@@ -260,7 +265,7 @@ impl Reading {
             let code = language.is_some();
             if let Some(language) = language {
                 let source = block.text.clone();
-                container = container.bg(rgb(t.faint)).rounded_lg().child(
+                container = container.bg(rgb(t.faint)).rounded(px(ui::RADIUS)).child(
                     bar()
                         .pl_3()
                         .pr_1()
@@ -288,7 +293,7 @@ impl Reading {
             for option in options {
                 message = message.child(
                     div()
-                        .rounded_md()
+                        .rounded(px(ui::RADIUS))
                         .bg(rgb(t.faint))
                         .py_1()
                         .px_3()
@@ -301,7 +306,16 @@ impl Reading {
                 );
             }
         }
-        message.child(actions).into_any_element()
+        bar()
+            .group("message-row")
+            .w_full()
+            .items_start()
+            .px_6()
+            .py_2()
+            .gap_3()
+            .child(Icon::Oven.draw(24.).text_color(rgb(t.ink)))
+            .child(message.child(actions))
+            .into_any_element()
     }
     fn activity_row(
         &self,
@@ -329,7 +343,7 @@ impl Reading {
         };
         let header = bar()
             .gap_1()
-            .text_size(px(13.))
+            .text_size(px(ui::LABEL))
             .text_color(rgb(if row.failed { t.bad } else { t.muted }))
             .child(
                 t.control(("expand", index))
@@ -338,15 +352,19 @@ impl Reading {
                     .min_w_0()
                     .justify_start()
                     .px_2()
-                    .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
                     .when(row.running && !thinking, |b| {
                         b.child(lang.get(Key::Running))
                     })
                     .when(row.failed, |b| b.child(lang.get(Key::Failed)))
                     .when(!thinking && !row.failed && !row.running, |b| {
-                        b.child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                        b.child(Icon::Check.draw(14.).text_color(rgb(t.good)))
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(
+                        if expanded { Icon::Up } else { Icon::Down }
+                            .draw(13.)
+                            .text_color(rgb(t.muted)),
+                    )
                     .on_click(move |_, _, cx| {
                         let _ = toggle.update(cx, |app, cx| {
                             let Some(chat) = style.current(app) else {
@@ -362,8 +380,16 @@ impl Reading {
                         });
                     }),
             )
-            .child(copy);
-        let block = column().w_full().px_6().py_1().child(header);
+            .child(
+                copy.invisible()
+                    .group_hover("activity-row", |b| b.visible()),
+            );
+        let block = column()
+            .group("activity-row")
+            .w_full()
+            .pl(px(52.))
+            .pr_6()
+            .child(header);
         if !expanded {
             return block
                 .when(row.failed, |b| {
@@ -404,7 +430,7 @@ impl Reading {
         if let RowKind::Tool(summary) = &row.kind
             && !summary.is_empty()
         {
-            content = content.child(div().px_2().text_size(px(13.)).child(summary.clone()));
+            content = content.child(div().px_2().text_size(px(ui::LABEL)).child(summary.clone()));
         }
         if let Some(detail) = &row.detail {
             content = content.child(self.text(
@@ -490,7 +516,7 @@ impl Reading {
             .my_2()
             .border_1()
             .border_color(rgb(t.line))
-            .rounded_lg()
+            .rounded(px(ui::RADIUS))
             .overflow_x_scroll()
             .child(grid)
     }
@@ -556,7 +582,7 @@ mod tests {
             }
         }
         assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::BOLD));
-        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.accent).into()));
+        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.brand).into()));
         assert_eq!(
             styles[4].1.background_color,
             Some(gpui::rgb(t.faint).into())

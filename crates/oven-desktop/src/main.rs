@@ -84,6 +84,12 @@ fn main() -> anyhow::Result<()> {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    #[cfg(target_os = "macos")]
+                    titlebar: Some(TitlebarOptions {
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(16.), px(21.))),
+                        ..Default::default()
+                    }),
                     window_min_size: Some(minimum),
                     ..Default::default()
                 },

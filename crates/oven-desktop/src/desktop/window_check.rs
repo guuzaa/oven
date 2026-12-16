@@ -46,6 +46,9 @@ pub(crate) enum WindowCheck {
     Files,
     Patch,
     Timeline,
+    ChatTab,
+    FilesTab,
+    TraceTab,
     Providers,
     Preset,
     Custom,
@@ -145,7 +148,10 @@ impl WindowCheck {
             | Self::Latest
             | Self::Files
             | Self::Patch
-            | Self::Timeline => self.reading(desktop, w, cx),
+            | Self::Timeline
+            | Self::ChatTab
+            | Self::FilesTab
+            | Self::TraceTab => self.reading(desktop, w, cx),
             Self::Providers
             | Self::Preset
             | Self::Custom
@@ -184,6 +190,29 @@ mod providers;
 mod questions;
 mod reading;
 mod settings;
+
+fn left_click(position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut Context<Desktop>) {
+    w.defer(cx, move |w, cx| {
+        w.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                button: gpui::MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+}
 
 fn right_click(position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut Context<Desktop>) {
     w.defer(cx, move |w, cx| {

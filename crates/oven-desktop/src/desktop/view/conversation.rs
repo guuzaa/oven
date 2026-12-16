@@ -68,6 +68,27 @@ impl Render for Transcript {
 }
 
 impl Desktop {
+    pub(super) fn empty_chat(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let intro = column()
+            .items_center()
+            .gap_2()
+            .pb_4()
+            .child(Icon::Oven.draw(32.).text_color(rgb(t.ink)))
+            .child(heading(self.t(Key::Start)))
+            .child(t.muted(self.t(Key::StartHint)));
+        column()
+            .flex_1()
+            .child(div().flex_1())
+            .when(
+                chat.mode_cursor.is_none()
+                    && chat.composer.images.is_empty()
+                    && !chat.composer.mentions.open(),
+                |b| b.child(ui::reveal(intro, "intro")),
+            )
+            .child(self.composer(w, chat, cx))
+            .child(div().flex_1())
+    }
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
         let t = self.theme;
         let files = c.background_panel() == Panel::Files;
@@ -76,40 +97,16 @@ impl Desktop {
         } else {
             c.list.clone()
         };
-        if state.item_count() == 0 {
-            let viewport = div()
-                .id("empty-panel")
+        if files && state.item_count() == 0 {
+            return column()
                 .flex_1()
-                .min_h_0()
-                .overflow_y_scroll();
-            let mut empty = column()
-                .min_h_full()
-                .py_3()
                 .items_center()
                 .justify_center()
                 .gap_3()
-                .px_5();
-            if files {
-                empty = empty
-                    .child(Icon::Files.draw(28.))
-                    .child(heading(self.t(Key::NoChanges)))
-                    .child(t.muted(self.t(Key::ChangesHint)));
-            } else if c.mode_cursor.is_none() {
-                empty = empty.child(
-                    column()
-                        .w_full()
-                        .max_w(px(536.))
-                        .gap_4()
-                        .child(
-                            column()
-                                .gap_1()
-                                .child(heading(self.t(Key::Start)))
-                                .child(t.muted(self.t(Key::StartHint)).text_size(px(14.))),
-                        )
-                        .child(self.modes(c, cx)),
-                );
-            }
-            return viewport.child(empty).into_any_element();
+                .child(Icon::Files.draw(28.).text_color(rgb(t.muted)))
+                .child(heading(self.t(Key::NoChanges)))
+                .child(t.muted(self.t(Key::ChangesHint)))
+                .into_any_element();
         }
         if !files {
             let transcript = self.transcript.clone();
@@ -203,9 +200,15 @@ fn transcript_item(
                         .justify_start()
                         .w_full()
                         .gap_1()
-                        .text_size(px(14.))
+                        .text_size(px(ui::LABEL))
                         .text_color(rgb(t.muted))
-                        .aria_label(label)
+                        .aria_label(label.clone())
+                        .tooltip(ui::hint(t, label))
+                        .child(if failed > 0 {
+                            Icon::Close.draw(14.).text_color(rgb(t.bad))
+                        } else {
+                            Icon::Check.draw(14.).text_color(rgb(t.good))
+                        })
                         .aria_expanded(open)
                         .child(Activity::title(duration_ms, style.lang))
                         .child(if open { Icon::Down } else { Icon::Forward }.draw(16.))
@@ -220,7 +223,6 @@ fn transcript_item(
                             });
                         }),
                 )
-                .child(div().w_full().h(px(1.)).bg(rgb(t.line)))
                 .into_any_element()
         }
     }

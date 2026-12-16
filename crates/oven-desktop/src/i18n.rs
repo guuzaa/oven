@@ -102,6 +102,7 @@ catalog! {
     Open:"打开项目","Open project","プロジェクトを開く","프로젝트 열기";
     Choose:"选择一个项目","Choose a project","プロジェクトを選択","프로젝트 선택";
     ChooseHint:"选择你信任的文件夹，Oven 将在其中读取文件、执行命令和保存变更。","Choose a trusted folder. Oven can read files, run commands and save changes there.","信頼できるフォルダを選択してください。Oven はその中でファイルの読み取り、コマンドの実行、変更の保存を行えます。","신뢰하는 폴더를 선택하세요. Oven은 해당 폴더에서 파일을 읽고 명령을 실행하며 변경 사항을 저장할 수 있습니다.";
+    Conversation:"对话","Conversation","会話","대화";
     New:"新建对话","New chat","新しいチャット","새 채팅";
     PinChat:"置顶对话","Pin chat","チャットを固定","채팅 고정";
     UnpinChat:"取消置顶","Unpin chat","固定を解除","고정 해제";
@@ -121,6 +122,7 @@ catalog! {
     NoModelMatch:"没有匹配的模型。仍可输入完整的模型 ID 切换。","No matching models. You can still enter a full model ID to switch.","該当するモデルがありません。完全なモデル ID を入力して切り替えられます。","일치하는 모델이 없습니다. 전체 모델 ID를 입력해 전환할 수 있습니다.";
     Projects:"项目","Projects","プロジェクト","프로젝트";
 
+    SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索项目或对话","Search projects and chats","プロジェクトや会話を検索","프로젝트 및 채팅 검색";
     NoMatch:"未找到匹配的项目或对话","No matching projects or chats","該当する項目がありません","검색 결과 없음";
     Opening:"正在打开项目…","Opening project…","プロジェクトを開いています…","프로젝트 여는 중…";
@@ -282,7 +284,7 @@ impl Locale {
         usage: oven_llm::Usage,
         window: Option<u32>,
         provider_ms: u64,
-    ) -> String {
+    ) -> (String, String) {
         fn percent(part: u32, total: u32) -> String {
             if total == 0 {
                 return "—".into();
@@ -311,14 +313,15 @@ impl Locale {
                 f64::from(usage.output_tokens) * 1000. / provider_ms as f64
             )
         };
-        match self {
-            Self::Zh => format!("上下文 {context}  ·  缓存命中 {cache}  ·  {speed} tokens/s"),
-            Self::En => format!("Context {context}  ·  Cache hit {cache}  ·  {speed} tokens/s"),
-            Self::Ja => {
-                format!("コンテキスト {context}  ·  キャッシュヒット {cache}  ·  {speed} tokens/s")
-            }
-            Self::Ko => format!("컨텍스트 {context}  ·  캐시 적중 {cache}  ·  {speed} tokens/s"),
-        }
+        let (label, hit) = match self {
+            Self::Zh => ("上下文", "缓存命中"),
+            Self::En => ("Context", "Cache hit"),
+            Self::Ja => ("コンテキスト", "キャッシュヒット"),
+            Self::Ko => ("컨텍스트", "캐시 적중"),
+        };
+        let summary = format!("{label} {context}");
+        let details = format!("{summary}  ·  {hit} {cache}  ·  {speed} tokens/s");
+        (summary, details)
     }
 
     pub fn age(self, seconds: u64) -> String {
@@ -454,20 +457,21 @@ mod tests {
             reasoning_tokens: 8,
         };
         assert_eq!(
-            Locale::Zh.token_usage(usage, Some(400), 500),
+            Locale::Zh.token_usage(usage, Some(400), 500).1,
             "上下文 25%  ·  缓存命中 62.5%  ·  40.0 tokens/s"
         );
         assert_eq!(
-            Locale::En.token_usage(usage, None, 0),
+            Locale::En.token_usage(usage, None, 0).1,
             "Context —  ·  Cache hit 62.5%  ·  — tokens/s"
         );
         assert!(
             Locale::En
                 .token_usage(usage, Some(200000), 500)
+                .0
                 .contains("<0.1%")
         );
         assert_eq!(
-            Locale::Zh.token_usage(Default::default(), Some(8192), 0),
+            Locale::Zh.token_usage(Default::default(), Some(8192), 0).1,
             "上下文 0%  ·  缓存命中 —  ·  — tokens/s"
         );
     }

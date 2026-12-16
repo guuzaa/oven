@@ -143,7 +143,7 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
                             font_weight: (bold > 0).then_some(FontWeight::BOLD),
                             font_style: (italic > 0).then_some(FontStyle::Italic),
                             background_color: inline.then(|| rgb(t.faint).into()),
-                            color: inline.then(|| rgb(t.accent).into()),
+                            color: inline.then(|| rgb(t.brand).into()),
                             ..Default::default()
                         },
                     ));

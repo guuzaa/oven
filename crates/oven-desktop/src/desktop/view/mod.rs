@@ -14,7 +14,7 @@ pub(in crate::desktop) mod transcript;
 
 use super::*;
 use crate::model::{Row, RowKind};
-use crate::ui::{Icon, Theme, bar, column, heading};
+use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -110,12 +110,15 @@ impl Desktop {
             }))
     }
 
-    fn header(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut head = bar()
-            .h(px(60.))
+            .h(px(ui::HEADER))
             .px_4()
             .gap_1()
+            .when(cfg!(target_os = "macos") && !self.sidebar.open, |b| {
+                b.pl(px(88.))
+            })
             .border_b_1()
             .border_color(rgb(t.line));
         if !self.sidebar.open {
@@ -131,65 +134,77 @@ impl Desktop {
             );
         }
         let panel = c.background_panel();
-        if panel == Panel::Chat {
-            // Reuse the subtitle slot so a notice cannot move a pending approval.
-            let subtitle = match c.notice() {
-                Some(text) => t
-                    .muted(text.to_owned())
-                    .text_color(rgb(t.accent))
-                    .truncate(),
-                None => t
-                    .muted(c.root.display().to_string())
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_start(),
-            };
-            head.child(
+        if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
+            let compact = w.viewport_size().width < px(if self.sidebar.open { 920. } else { 800. });
+            head = head.child(
                 column()
+                    .id("chat-title")
                     .flex_1()
                     .px_2()
+                    .h_full()
+                    .justify_center()
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
+                    .tooltip(ui::hint(t, c.root.display().to_string()))
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(ui::LABEL))
+                            .font_weight(FontWeight::MEDIUM)
                             .child(c.title(self.lang)),
                     )
-                    .child(subtitle.line_height(px(17.))),
-            )
-            .child(
-                self.trace_button("trace", "Trace", cx)
-                    .flex_row_reverse()
-                    .child(Icon::Trace.draw(16.)),
-            )
-            .child(
-                self.panel_button("files", self.t(Key::Changes), Panel::Files, cx)
-                    .aria_label(format!(
-                        "{} {}",
-                        self.t(Key::Changes),
-                        c.frame.history.files.len()
-                    ))
-                    .gap_2()
-                    .child(
-                        div()
-                            .px_2()
-                            .rounded_full()
-                            .bg(rgb(t.surface))
-                            .text_size(px(12.))
-                            .when(!c.frame.history.files.is_empty(), |b| {
-                                b.bg(rgb(t.selected)).text_color(rgb(t.accent))
-                            })
-                            .child(c.frame.history.files.len().to_string()),
-                    )
-                    .child(Icon::Files.draw(16.)),
-            )
-            .when(!self.sidebar.open, |head| {
+                    .when_some(c.notice(), |b, notice| {
+                        b.child(t.muted(notice.to_owned()).truncate().line_height(px(17.)))
+                    }),
+            );
+            for (target, id, label, icon) in [
+                (
+                    Panel::Chat,
+                    "conversation",
+                    self.t(Key::Conversation),
+                    Icon::Chat,
+                ),
+                (Panel::Files, "files", self.t(Key::Changes), Icon::Files),
+                (Panel::Trace, "trace", "Trace", Icon::Trace),
+            ] {
+                let selected = panel == target;
+                let color = if selected { t.brand } else { t.muted };
+                let hint = if target == Panel::Files {
+                    format!("{label} · {}", c.frame.history.files.len())
+                } else {
+                    label.to_owned()
+                };
+                let chat = self.active.unwrap();
+                let tab = t
+                    .control(id)
+                    .aria_label(hint.clone())
+                    .tooltip(ui::hint(t, hint))
+                    .aria_selected(selected)
+                    .px_3()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(rgb(color))
+                    .when(selected, |b| b.bg(rgb(t.selected)))
+                    .child(icon.draw(15.).text_color(rgb(color)))
+                    .when(!compact, |b| b.child(label))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active != Some(chat) || selected {
+                            return;
+                        }
+                        if target == Panel::Trace {
+                            s.load_trace(chat, cx);
+                        } else {
+                            s.open_panel(target, cx);
+                        }
+                    }));
+                head = head.child(tab);
+            }
+            head.when(!self.sidebar.open, |head| {
                 head.child(
-                    t.button("config", self.t(Key::Preferences), false)
+                    t.control("config")
+                        .w(px(34.))
+                        .aria_label(self.t(Key::Preferences))
                         .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
-                        .gap_2()
-                        .flex_row_reverse()
-                        .child(Icon::Settings.draw(16.)),
+                        .child(Icon::Settings.draw(16.).text_color(rgb(t.muted))),
                 )
             })
         } else {
@@ -211,6 +226,8 @@ impl Desktop {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
                     .px_2()
                     .when_some(c.notice(), |slot, text| {
                         slot.child(
@@ -277,6 +294,52 @@ impl Desktop {
                 c.dismiss_error()
             }),
         ))
+    }
+
+    fn workspace(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
+        let content = match chat.background_panel() {
+            Panel::Providers => self.providers(chat, cx),
+            Panel::Setup => self.setup(w, chat, cx),
+            Panel::Models => self.models(w, chat, cx),
+            Panel::Memory => self.notes_panel(w, chat, cx),
+            Panel::Trace => column().flex_1().child(self.trace_panel(chat, cx)),
+            Panel::Patch => self.patch_panel(chat, cx),
+            Panel::Files => column()
+                .flex_1()
+                .child(
+                    bar()
+                        .px_6()
+                        .py_3()
+                        .child(heading(self.t(Key::Changes)))
+                        .child(div().flex_1())
+                        .child(self.patch_button(self.t(Key::GitDiff), cx)),
+                )
+                .child(self.messages(chat, cx)),
+            Panel::Chat
+                if chat.list.item_count() == 0 && chat.idle() && chat.pending().is_none() =>
+            {
+                self.empty_chat(w, chat, cx)
+            }
+            Panel::Chat => column()
+                .flex_1()
+                .child(self.messages(chat, cx))
+                .child(self.composer(w, chat, cx)),
+        };
+        let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);
+        let content = content.when(
+            review
+                && w.viewport_size().height >= px(700.)
+                && chat.idle()
+                && chat.pending().is_none(),
+            |b| b.child(self.composer(w, chat, cx)),
+        );
+        column()
+            .flex_1()
+            .items_center()
+            .child(content.w_full().max_w(px(match chat.background_panel() {
+                Panel::Chat | Panel::Trace | Panel::Files => ui::CONTENT,
+                _ => 900.,
+            })))
     }
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -379,39 +442,11 @@ impl Render for Desktop {
         }
         let active = self.active.map(|i| &self.chats[&i]);
         if let Some(chat) = active {
-            main = main.child(self.header(chat, cx));
+            main = main.child(self.header(w, chat, cx));
             if !chat.in_settings() {
                 main = main.children(self.alert(chat, cx));
             }
-            let content = match chat.background_panel() {
-                Panel::Providers => self.providers(chat, cx),
-                Panel::Setup => self.setup(w, chat, cx),
-                Panel::Models => self.models(w, chat, cx),
-                Panel::Memory => self.notes_panel(w, chat, cx),
-                Panel::Trace => self.trace_panel(chat, cx),
-                Panel::Patch => self.patch_panel(chat, cx),
-                Panel::Files => column()
-                    .flex_1()
-                    .child(
-                        bar()
-                            .px_6()
-                            .py_3()
-                            .child(heading(self.t(Key::Changes)))
-                            .child(div().flex_1())
-                            .child(self.patch_button(self.t(Key::GitDiff), cx)),
-                    )
-                    .child(self.messages(chat, cx)),
-                Panel::Chat => column()
-                    .flex_1()
-                    .child(self.messages(chat, cx))
-                    .child(self.composer(w, chat, cx)),
-            };
-            main = main.child(
-                column()
-                    .flex_1()
-                    .items_center()
-                    .child(content.w_full().max_w(px(900.))),
-            );
+            main = main.child(self.workspace(w, chat, cx));
         } else {
             main = main.child(self.welcome(cx))
         }

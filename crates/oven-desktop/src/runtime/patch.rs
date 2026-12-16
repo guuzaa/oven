@@ -1,6 +1,27 @@
 //! Snapshot tracked changes on demand, independent of the session's tool history.
 use std::{path::Path, time::Duration};
 
+/// A detached HEAD or a non-repository has no branch badge.
+pub async fn branch(root: &Path) -> Option<String> {
+    let mut git = tokio::process::Command::new("git");
+    #[cfg(windows)]
+    git.creation_flags(0x08000000);
+    let output = tokio::time::timeout(
+        Duration::from_secs(2),
+        git.current_dir(root)
+            .kill_on_drop(true)
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
 pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
     let mut git = tokio::process::Command::new("git");
     #[cfg(windows)]
@@ -66,7 +87,8 @@ async fn tracked_diff_includes_index_and_worktree_but_stays_inside_project() {
             .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
     };
-    git(&["init", "-q"]);
+    git(&["init", "-q", "-b", "oven-test"]);
+    assert_eq!(branch(root).await.as_deref(), Some("oven-test"));
     let project = root.join("示例 项目");
     fs::create_dir(&project).unwrap();
     let file = project.join("文件.txt");
