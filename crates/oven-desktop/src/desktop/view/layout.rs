@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 const RAIL: f32 = 20.;
 const MARK: f32 = 12.;
@@ -7,6 +8,7 @@ const MARK: f32 = 12.;
 pub(in crate::desktop) struct ChatLayout {
     width: Option<Pixels>,
     drag: Option<Drag>,
+    handles_until: Option<Instant>,
     pub(super) current: std::cell::Cell<Option<(ChatId, usize)>>,
     pub(in crate::desktop) scroll: UniformListScrollHandle,
 }
@@ -52,6 +54,35 @@ impl Desktop {
         )
     }
 
+    fn show_resize_handles(&mut self, cx: &mut Context<Self>) {
+        let mut until = Instant::now() + Duration::from_millis(1500);
+        // Pointer movement extends the same timer without repainting each time.
+        if self.chat_layout.handles_until.replace(until).is_some() {
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(until.saturating_duration_since(Instant::now()))
+                    .await;
+                let Ok(Some(next)) = view.update(cx, |s, cx| {
+                    let deadline = s.chat_layout.handles_until?;
+                    if deadline > Instant::now() {
+                        return Some(deadline);
+                    }
+                    s.chat_layout.handles_until = None;
+                    cx.notify();
+                    None
+                }) else {
+                    break;
+                };
+                until = next;
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn chat_workspace(
         &self,
         w: &Window,
@@ -78,14 +109,19 @@ impl Desktop {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .w(px(2.))
-                        .h(px(56.))
-                        .rounded_full()
-                        .bg(rgb(if active { t.focus } else { t.line }))
-                        .group_hover("resize-chat", move |b| b.bg(rgb(t.focus))),
-                )
+                .on_mouse_move(cx.listener(|s, _: &MouseMoveEvent, _, cx| {
+                    s.show_resize_handles(cx);
+                }))
+                .when(active || self.chat_layout.handles_until.is_some(), |b| {
+                    b.child(
+                        div()
+                            .w(px(2.))
+                            .h(px(56.))
+                            .rounded_full()
+                            .bg(rgb(if active { t.focus } else { t.line }))
+                            .group_hover("resize-chat", move |b| b.bg(rgb(t.focus))),
+                    )
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {
@@ -105,13 +141,16 @@ impl Desktop {
             .flex_1()
             .items_center()
             .child(body)
-            .children(self.outline(w, chat, cx))
+            .when(chat.background_panel() == Panel::Chat, |b| {
+                b.children(self.outline(w, chat, cx))
+            })
     }
 
     pub(super) fn resize_layer(&self, cx: &Context<Self>) -> Option<Div> {
         let drag = self.chat_layout.drag?;
         let end = cx.listener(|s, _: &MouseUpEvent, _, cx| {
             s.chat_layout.drag = None;
+            s.show_resize_handles(cx);
             cx.notify();
         });
         Some(
@@ -126,6 +165,7 @@ impl Desktop {
                             Some(drag.resized(e.position.x, s.available_width(w)));
                     } else {
                         s.chat_layout.drag = None;
+                        s.show_resize_handles(cx);
                     }
                     cx.notify();
                 }))
@@ -134,6 +174,7 @@ impl Desktop {
                     MouseButton::Left,
                     cx.listener(|s, _, _, cx| {
                         s.chat_layout.drag = None;
+                        s.show_resize_handles(cx);
                         cx.notify();
                     }),
                 ),

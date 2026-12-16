@@ -329,9 +329,6 @@ impl Desktop {
                 .child(self.messages(chat, cx))
                 .child(self.composer(w, chat, cx)),
         };
-        if chat.background_panel() == Panel::Chat {
-            return self.chat_workspace(w, chat, content, cx);
-        }
         let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);
         let content = content.when(
             review
@@ -340,13 +337,13 @@ impl Desktop {
                 && chat.pending().is_none(),
             |b| b.child(self.composer(w, chat, cx)),
         );
+        if review || chat.background_panel() == Panel::Chat {
+            return self.chat_workspace(w, chat, content, cx);
+        }
         column()
             .flex_1()
             .items_center()
-            .child(content.w_full().max_w(px(match chat.background_panel() {
-                Panel::Trace | Panel::Files => ui::CONTENT,
-                _ => 900.,
-            })))
+            .child(content.w_full().max_w(px(900.)))
     }
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {

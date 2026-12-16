@@ -57,35 +57,33 @@ impl Desktop {
         };
         let stats = &run.stats;
         let pos = state.selected;
-        let summary = match lang {
-            Locale::Zh => format!(
-                "{} 轮 · {} 步 · {} 次工具调用 · {} 输入 / {} 输出 tokens",
-                stats.turns, stats.steps, stats.tools, stats.input, stats.output
-            ),
-            Locale::Ja => format!(
-                "{} ターン · {} ステップ · ツール {} 回 · 入力 {} / 出力 {} トークン",
-                stats.turns, stats.steps, stats.tools, stats.input, stats.output
-            ),
-            Locale::Ko => format!(
-                "{}턴 · {}단계 · 도구 {}회 · 입력 {} / 출력 {} 토큰",
-                stats.turns, stats.steps, stats.tools, stats.input, stats.output
-            ),
-            Locale::En => format!(
-                "Turns {} · Steps {} · Tools {} · Tokens {} in / {} out",
-                stats.turns, stats.steps, stats.tools, stats.input, stats.output
-            ),
+        let labels = match lang {
+            Locale::Zh => ["轮次", "步骤", "工具调用", "输入 / 输出 tokens"],
+            Locale::Ja => ["ターン", "ステップ", "ツール", "入力 / 出力トークン"],
+            Locale::Ko => ["턴", "단계", "도구 호출", "입력 / 출력 토큰"],
+            Locale::En => ["Turns", "Steps", "Tool calls", "Tokens in / out"],
         };
+        let models = stats.models.iter().cloned().collect::<Vec<_>>().join(", ");
         let total = stats.elapsed_ms;
         let panel = panel
             .child(
                 bar()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
-                        "{} / {}   {}",
-                        pos + 1,
-                        state.runs.len(),
-                        run.id
-                    )))
-                    .child(div().flex_1())
+                    .child(
+                        t.muted(format!("{} / {}", pos + 1, state.runs.len()))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(t.surface))
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        t.muted(run.id.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .id("trace-id")
+                            .tooltip(ui::hint(t, run.id.clone())),
+                    )
                     .when(pos > 0, |b| {
                         b.child(
                             self.action("older", self.t(Key::TraceOlder), false, cx, |c, _| {
@@ -105,19 +103,40 @@ impl Desktop {
                 column()
                     .p_3()
                     .rounded(px(ui::RADIUS))
-                    .gap_1()
+                    .gap_2()
                     .bg(rgb(t.surface))
                     .child(
                         bar()
+                            .child(Icon::Trace.draw(17.).text_color(rgb(t.brand)))
                             .child(
-                                div().flex_1().min_w_0().truncate().child(
-                                    stats.models.iter().cloned().collect::<Vec<_>>().join(", "),
-                                ),
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(models.clone())
+                                    .id("trace-model-list")
+                                    .tooltip(ui::hint(t, models)),
                             )
-                            .child(duration(total)),
+                            .child(heading(duration(total)).flex_shrink_0()),
                     )
-                    .child(t.muted(summary))
-                    .when(run.damaged > 0, |d| d.child(self.t(Key::TracePartial))),
+                    .child(
+                        bar()
+                            .border_t_1()
+                            .border_color(rgb(t.line))
+                            .pt_2()
+                            .child(metric(t, labels[0], stats.turns.to_string()))
+                            .child(metric(t, labels[1], stats.steps.to_string()))
+                            .child(metric(t, labels[2], stats.tools.to_string()))
+                            .child(
+                                metric(t, labels[3], format!("{} / {}", stats.input, stats.output))
+                                    .flex_none()
+                                    .w(relative(0.42)),
+                            ),
+                    )
+                    .when(run.damaged > 0, |d| {
+                        d.child(t.muted(self.t(Key::TracePartial)).text_color(rgb(t.bad)))
+                    }),
             );
         let panel = panel.when(!run.tasks.is_empty(), |p| {
             p.child(self.trace_tasks(run, pos, state.by_model))
@@ -126,21 +145,34 @@ impl Desktop {
         if spans.is_empty() {
             return panel.child(t.muted(self.t(Key::TracePending)));
         }
-        panel
+        panel.child(self.timeline_header()).child(
+            uniform_list(("trace-spans", pos), spans.len(), move |range, _, _| {
+                range
+                    .map(|i| span_row(i, &spans[i], total, lang, t))
+                    .collect()
+            })
+            .flex_1()
+            .w_full(),
+        )
+    }
+
+    fn timeline_header(&self) -> Div {
+        let t = self.theme;
+        timeline_row()
+            .h(px(30.))
+            .rounded_md()
+            .bg(rgb(t.surface))
+            .child(t.muted(self.t(Key::TraceEvent)).w(relative(EVENT_WIDTH)))
             .child(
-                bar()
-                    .h(px(20.))
-                    .child(t.muted(self.t(Key::TraceEvent)).w(px(126.)))
-                    .child(t.muted(self.t(Key::TraceStart)).w(px(78.)).text_right())
-                    .child(div().flex_1())
-                    .child(t.muted(self.t(Key::TraceDuration)).w(px(76.)).text_right()),
+                t.muted(self.t(Key::TraceStart))
+                    .w(px(TIME_WIDTH))
+                    .text_right(),
             )
+            .child(div().flex_1())
             .child(
-                uniform_list(("trace-spans", pos), spans.len(), move |range, _, _| {
-                    range.map(|i| span_row(&spans[i], total, lang, t)).collect()
-                })
-                .flex_1()
-                .w_full(),
+                t.muted(self.t(Key::TraceDuration))
+                    .w(px(TIME_WIDTH))
+                    .text_right(),
             )
     }
 
@@ -162,7 +194,7 @@ impl Desktop {
             }
         }
         let count = if by_model { rows.len() } else { tasks.len() };
-        let height = 34. * count.min(3) as f32;
+        let height = ui::CONTROL * count.min(3) as f32;
         let id = if by_model {
             "trace-models"
         } else {
@@ -187,9 +219,20 @@ impl Desktop {
                     };
                     bar()
                         .h(px(ui::CONTROL))
+                        .px_2()
+                        .rounded_md()
+                        .hover(|s| s.bg(rgb(t.hover)))
                         .flex_shrink_0()
                         .text_size(px(ui::LABEL))
-                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(label.clone())
+                                .id(("trace-task", idx))
+                                .tooltip(ui::hint(t, label)),
+                        )
                         .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
                         .when(task.retries > 0, |r| {
                             r.child(t.muted(format!("↻ {} · {} ms", task.retries, task.waited_ms)))
@@ -212,43 +255,76 @@ fn duration(ms: u64) -> String {
     }
 }
 
-fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
-    let label = match &span.kind {
-        Kind::Turn => lang.get(Key::TraceTurn).to_owned(),
-        Kind::Step(n) => format!("{} {n}", lang.get(Key::TraceModel)),
-        Kind::Tool(name) => name.clone(),
+fn metric(t: Theme, label: &'static str, value: String) -> Div {
+    column().flex_1().min_w_0().child(t.muted(label)).child(
+        div()
+            .text_size(px(ui::BODY))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(value),
+    )
+}
+
+const EVENT_WIDTH: f32 = 0.35;
+const TIME_WIDTH: f32 = 76.;
+
+fn timeline_row() -> Div {
+    bar().w_full().px_2().text_size(px(ui::LABEL))
+}
+
+fn span_row(i: usize, span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
+    let (icon, label, color) = match &span.kind {
+        Kind::Turn => (Icon::Chat, lang.get(Key::TraceTurn).to_owned(), t.ink),
+        Kind::Step(n) => (
+            Icon::Agent,
+            format!("{} {n}", lang.get(Key::TraceModel)),
+            t.brand,
+        ),
+        Kind::Tool(name) => (Icon::Plug, name.clone(), t.good),
     };
+    let color = if span.status.is_some() { t.bad } else { color };
     let scale = total.max(1) as f32;
     let start = (span.start_ms as f32 / scale).min(1.);
     let width = (span.duration_ms as f32 / scale).min(1. - start);
-    bar()
-        .w_full()
-        .h(px(40.))
-        .border_b_1()
-        .border_color(rgb(t.line))
-        .text_size(px(ui::LABEL))
+    timeline_row()
+        .h(px(52.))
+        .rounded_md()
+        .hover(|s| s.bg(rgb(t.hover)))
         .child(
-            div()
-                .w(px(126.))
-                .truncate()
-                .child(format!("#{}  {label}", span.task + 1)),
+            bar()
+                .w(relative(EVENT_WIDTH))
+                .child(icon.draw(16.).text_color(rgb(color)).flex_shrink_0())
+                .child(
+                    column()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .truncate()
+                                .child(label.clone())
+                                .id(("trace-event", i))
+                                .tooltip(ui::hint(t, label)),
+                        )
+                        .child(
+                            bar()
+                                .child(t.muted(format!("#{}", span.task + 1)))
+                                .when_some(span.status, |b, key| {
+                                    b.child(t.muted(lang.get(key)).text_color(rgb(t.bad)))
+                                }),
+                        ),
+                ),
         )
         .child(
             t.muted(format!("+{}", duration(span.start_ms)))
-                .w(px(78.))
+                .w(px(TIME_WIDTH))
                 .text_right(),
-        )
-        .child(
-            t.muted(span.status.map(|key| lang.get(key)).unwrap_or_default())
-                .w(px(62.)),
         )
         .child(
             div()
                 .relative()
                 .flex_1()
-                .h(px(12.))
-                .rounded_sm()
-                .bg(rgb(t.surface))
+                .h(px(7.))
+                .rounded_full()
+                .bg(rgb(t.line))
                 .child(
                     div()
                         .absolute()
@@ -256,9 +332,15 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
                         .w(relative(width))
                         .min_w(px(2.))
                         .h_full()
-                        .rounded_sm()
-                        .bg(rgb(t.brand)),
+                        .rounded_full()
+                        .bg(rgb(color)),
                 ),
         )
-        .child(t.muted(duration(span.duration_ms)).w(px(76.)).text_right())
+        .child(
+            div()
+                .w(px(TIME_WIDTH))
+                .text_right()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(duration(span.duration_ms)),
+        )
 }
