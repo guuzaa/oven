@@ -153,6 +153,7 @@ impl Desktop {
                         .theme
                         .control(("remove-image", i))
                         .aria_label(self.t(Key::RemoveImage))
+                        .tooltip(ui::hint(self.theme, self.t(Key::RemoveImage)))
                         .px_2()
                         .child(Icon::Close.draw(15.))
                         .on_click(cx.listener(move |s, _, _, cx| {
@@ -176,17 +177,20 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let mut buttons =
-            bar()
-                .gap_2()
-                .child(self.action("plugins-close", "Close", false, cx, |chat, _| {
-                    chat.slash("plugins", "close".into());
-                }));
+        let mut buttons = bar().gap_2().child(self.action(
+            "plugins-close",
+            self.t(Key::Dismiss),
+            false,
+            cx,
+            |chat, _| {
+                chat.slash("plugins", "close".into());
+            },
+        ));
         if let Some(action) = review.action.clone() {
             let label = if action.starts_with("enable ") {
-                "Approve and enable"
+                self.t(Key::EnablePlugin)
             } else {
-                "Disable"
+                self.t(Key::DisablePlugin)
             };
             buttons =
                 buttons.child(
@@ -207,7 +211,7 @@ impl Desktop {
                 let id = plugin.id.clone();
                 panel = panel.child(self.action(
                     ("plugin-inspect", i),
-                    format!("Inspect {id}"),
+                    format!("{} {id}", self.t(Key::InspectPlugin)),
                     false,
                     cx,
                     move |chat, _| {
@@ -236,44 +240,30 @@ impl Desktop {
                     .child(oven_app::workflow_label(&c.frame.plugin_status)),
             );
         }
-        if pending.is_none() && c.composer.images.is_empty() {
-            if let Some(review) = &c.frame.plugin_review {
-                footer = self.plugin_review(footer, c, review, cx);
-            } else if let Some(prefix) = c.composer.draft.read(cx).text.strip_prefix('/')
-                && !prefix.contains(char::is_whitespace)
-            {
-                let entries = std::iter::once("plugins")
-                    .chain(
-                        c.frame
-                            .bundled_commands
-                            .iter()
-                            .map(|(name, _)| name.as_str()),
-                    )
-                    .chain(
-                        c.frame
-                            .plugins
-                            .iter()
-                            .flat_map(|p| p.commands.iter().map(|(name, _)| name.as_str())),
-                    );
-                for (i, name) in entries
-                    .filter(|n| n.starts_with(prefix))
-                    .take(5)
-                    .enumerate()
-                {
-                    let command = format!("/{name}");
-                    footer = footer.child(self.action(
-                        ("plugin-command", i),
-                        command.clone(),
-                        false,
-                        cx,
-                        move |chat, cx| {
-                            chat.composer
-                                .draft
-                                .update(cx, |field, cx| field.set(format!("{command} "), cx));
-                        },
-                    ));
-                }
+        if pending.is_none()
+            && c.composer.images.is_empty()
+            && let Some(review) = &c.frame.plugin_review
+        {
+            footer = self.plugin_review(footer, c, review, cx);
+        }
+        let commands = c.command_suggestions(self.lang, cx);
+        if !commands.is_empty() {
+            let id = self.active.unwrap();
+            for (i, (name, hint)) in commands.into_iter().enumerate() {
+                let chosen = name.to_owned();
+                let selected = c.composer.command_cursor == Some(i);
+                footer = footer.child(
+                    t.button(("plugin-command", i), format!("/{name}"), false)
+                        .justify_start()
+                        .aria_selected(selected)
+                        .when(selected, |b| b.bg(rgb(t.selected)))
+                        .child(t.muted(hint.to_owned()).flex_1().min_w_0().truncate())
+                        .on_click(
+                            cx.listener(move |s, _, w, cx| s.fill_command(id, &chosen, w, cx)),
+                        ),
+                );
             }
+            footer = footer.child(t.muted(self.t(Key::CommandKeys)));
         }
         if !c.list.is_following_tail()
             && c.list.item_count() > 0
@@ -355,14 +345,14 @@ impl Desktop {
         let levels = &c.frame.levels;
         let phase = &levels.phase;
         let pending = c.pending();
-        let (mode, _, _) = mode_info(c.frame.levels.mode);
+        let (mode, _, help) = mode_info(c.frame.levels.mode);
         let mut controls = bar().gap_1();
         if pending.is_none() {
             controls = controls.child(
                 t.control("add-image")
                     .px_2()
-                    .aria_label(self.t(Key::Image))
-                    .tooltip(ui::hint(t, self.t(Key::Image)))
+                    .aria_label(self.t(Key::AddImage))
+                    .tooltip(ui::hint(t, self.t(Key::AddImage)))
                     .child(Icon::Plus.draw(18.).text_color(rgb(t.muted)))
                     .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
             );
@@ -372,6 +362,7 @@ impl Desktop {
                 .child(
                     t.control("mode")
                         .aria_label(mode.clone())
+                        .tooltip(ui::hint(t, self.t(help)))
                         .aria_expanded(c.mode_cursor.is_some())
                         .px_2()
                         .gap_1()

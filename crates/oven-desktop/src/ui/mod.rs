@@ -31,6 +31,7 @@ impl Render for Hint {
             .px_3()
             .py_1()
             .shadow_sm()
+            .max_w(px(440.))
             .bg(rgb(self.0.ink))
             .text_color(rgb(self.0.page))
             .text_size(px(12.))
@@ -153,7 +154,7 @@ pub fn popup(position: Point<Pixels>, content: Div, t: Theme) -> AnyElement {
             .snap_to_window_with_margin(px(RADIUS))
             .child(
                 content
-                    .w(px(182.))
+                    .w(px(232.))
                     .p_1()
                     .rounded(px(RADIUS))
                     .bg(rgb(t.page))

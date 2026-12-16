@@ -28,19 +28,9 @@ impl WindowCheck {
                 if !chat.idle() || chat.frame.levels.mode != AgentMode::Ask {
                     return None;
                 }
-                let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
-                let url = format!("http://127.0.0.1:{port}/v1");
-                chat.configure(oven_llm::ProviderName::Custom(String::new()), cx);
-                for (field, value) in [
-                    (&chat.setup.provider, "fixture"),
-                    (&chat.setup.endpoint, url.as_str()),
-                    (&chat.setup.model, "first"),
-                    (&chat.setup.key, "rejected"),
-                    (&chat.composer.draft, "/review 首次对话测试"),
-                ] {
-                    field.update(cx, |f, cx| f.set(value.to_owned(), cx));
+                if !submit_first_setup(desktop, active, w, cx) {
+                    return Some(false);
                 }
-                chat.send(cx);
                 Self::Refused
             }
             Self::Refused => {
@@ -76,7 +66,19 @@ impl WindowCheck {
                     return Some(false);
                 }
                 chat.switch_panel(Panel::Models);
-                chat.select_model("fixture/second".into());
+                chat.model.update(cx, |f, cx| f.set("secon".into(), cx));
+                desktop.refocus = true;
+                Self::ModelSearch
+            }
+            Self::ModelSearch => {
+                if !chat.model.read(cx).focus.is_focused(w) {
+                    return Some(false);
+                }
+                desktop.key(&key("down"), w, cx);
+                if desktop.chats[&active].model_cursor.as_deref() != Some("fixture/second") {
+                    return Some(false);
+                }
+                desktop.key(&key("enter"), w, cx);
                 Self::Selected
             }
             Self::Selected => {
@@ -130,7 +132,14 @@ impl WindowCheck {
                     offset_in_item: px(0.),
                 });
                 cx.notify();
+                desktop
+                    .sidebar
+                    .merge_recent(vec![chat.root.join("首次对话-空项目")]);
                 desktop.show_search(w, cx);
+                desktop.key(&key("enter"), w, cx);
+                if !desktop.sidebar.filtering {
+                    return Some(false);
+                }
                 desktop
                     .sidebar
                     .search
@@ -156,8 +165,21 @@ fn check_search(
     w: &mut Window,
     cx: &mut Context<Desktop>,
 ) -> bool {
+    desktop.key(&key("up"), w, cx);
+    desktop.key(&key("shift-f10"), w, cx);
+    if !matches!(desktop.menu.as_ref().map(|m| &m.subject),
+        Some(crate::desktop::menu::Subject::Project(root)) if root.ends_with("首次对话-空项目"))
+    {
+        return false;
+    }
+    desktop.menu_key(&key("escape"), w, cx);
     desktop.key(&key("down"), w, cx);
-    if desktop.sidebar.search_target != Some(crate::desktop::sessions::Target::Live(active)) {
+    if !desktop
+        .sidebar
+        .search_target
+        .as_ref()
+        .is_some_and(|t| t.matches(&crate::desktop::sessions::Target::Live(active)))
+    {
         return false;
     }
     desktop.key(&key("shift-f10"), w, cx);
@@ -165,6 +187,55 @@ fn check_search(
         return false;
     }
     desktop.menu_key(&key("escape"), w, cx);
+    let toggle = if cfg!(target_os = "macos") {
+        "cmd-b"
+    } else {
+        "ctrl-b"
+    };
+    desktop.key(&key(toggle), w, cx);
+    if desktop.sidebar.open
+        || desktop.sidebar.filtering
+        || !desktop.sidebar.search.read(cx).text.is_empty()
+    {
+        return false;
+    }
+    desktop.show_search(w, cx);
+    desktop
+        .sidebar
+        .search
+        .update(cx, |f, cx| f.set("首次对话".into(), cx));
     desktop.key(&key("enter"), w, cx);
     !desktop.sidebar.filtering
+}
+
+fn submit_first_setup(
+    desktop: &mut Desktop,
+    active: ChatId,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> bool {
+    let Some(port) = std::env::var("OVEN_TEST_PORT")
+        .ok()
+        .and_then(|p| p.parse::<u16>().ok())
+    else {
+        return false;
+    };
+    let url = format!("http://127.0.0.1:{port}/v1");
+    desktop.key(&key("up"), w, cx);
+    desktop.key(&key("enter"), w, cx);
+    let chat = desktop.chats.get_mut(&active).unwrap();
+    if chat.panel() != Panel::Setup || !chat.setup.provider.read(cx).text.is_empty() {
+        return false;
+    }
+    for (field, value) in [
+        (&chat.setup.provider, "fixture"),
+        (&chat.setup.endpoint, url.as_str()),
+        (&chat.setup.model, "first"),
+        (&chat.setup.key, "rejected"),
+        (&chat.composer.draft, "/review 首次对话测试"),
+    ] {
+        field.update(cx, |f, cx| f.set(value.to_owned(), cx));
+    }
+    chat.send(cx);
+    true
 }

@@ -83,7 +83,9 @@ impl Desktop {
             .when(
                 chat.mode_cursor.is_none()
                     && chat.composer.images.is_empty()
-                    && !chat.composer.mentions.open(),
+                    && !chat.composer.mentions.open()
+                    && chat.frame.plugin_review.is_none()
+                    && chat.command_suggestions(self.lang, cx).is_empty(),
                 |b| b.child(ui::reveal(intro, "intro")),
             )
             .child(self.composer(w, chat, cx))

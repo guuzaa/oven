@@ -6,6 +6,7 @@ use runtime::memory::{load, preview, save};
 pub(super) struct Results {
     pub current: Option<bool>,
     pub query: String,
+    pub cursor: Option<usize>,
     indices: Vec<usize>,
 }
 
@@ -15,6 +16,7 @@ impl Results {
     }
 
     fn rebuild(&mut self, rows: &[Memory]) {
+        self.cursor = None;
         self.indices.clear();
         if self.filtered() {
             self.indices
@@ -157,6 +159,7 @@ impl Notes {
         // Reopening rescans the store. Keep any in-flight operation or draft.
         if !self.busy && self.selected.is_none() {
             self.rows = Vec::new();
+            self.results.cursor = None;
             self.results.indices = Vec::new();
             self.scroll = UniformListScrollHandle::new();
         }
@@ -415,10 +418,12 @@ mod tests {
         results.rebuild(&rows);
         assert_eq!(results.len(rows.len()), 1);
         assert_eq!(results.index(0), 1);
+        results.cursor = Some(0);
         rows[1].metadata.status = Some("deprecated".into());
         results.current = Some(true);
         results.rebuild(&rows);
         assert_eq!(results.len(rows.len()), 0);
+        assert_eq!(results.cursor, None);
         results.current = Some(false);
         results.rebuild(&rows);
         assert_eq!(results.index(0), 1);

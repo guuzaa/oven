@@ -3,7 +3,7 @@ impl WindowCheck {
     pub(super) fn conversation(
         &mut self,
         desktop: &mut Desktop,
-        _w: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Desktop>,
     ) -> Option<bool> {
         let active = desktop.active?;
@@ -16,6 +16,10 @@ impl WindowCheck {
                     AgentMode::Plan
                 };
                 chat.switch_panel(Panel::Chat);
+                chat.composer
+                    .draft
+                    .update(cx, |f, cx| f.set("/plug".into(), cx));
+                desktop.refocus = true;
                 chat.select_mode(next);
                 Self::Mode(next)
             }
@@ -23,6 +27,10 @@ impl WindowCheck {
                 if chat.frame.levels.mode != mode {
                     return None;
                 }
+                if !check_commands(desktop, active, w, cx) {
+                    return Some(false);
+                }
+                let chat = desktop.chats.get_mut(&active)?;
                 let mut frame = chat.frame.clone();
                 frame.levels.phase = AppPhase::Running {
                     turn_id: TurnId::next(),
@@ -129,4 +137,34 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn check_commands(
+    desktop: &mut Desktop,
+    id: ChatId,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> bool {
+    let draft = desktop.chats[&id].composer.draft.clone();
+    desktop.mention_key(&key("down"), w, cx);
+    if desktop.chats[&id].composer.command_cursor != Some(0) {
+        return false;
+    }
+    desktop.mention_key(&key("tab"), w, cx);
+    if draft.read(cx).text != "/plugins " {
+        return false;
+    }
+    draft.update(cx, |f, cx| f.key(&key(UNDO), w, cx));
+    if draft.read(cx).text != "/plug" {
+        return false;
+    }
+    desktop.mention_key(&key("escape"), w, cx);
+    if !desktop.chats[&id]
+        .command_suggestions(desktop.lang, cx)
+        .is_empty()
+    {
+        return false;
+    }
+    draft.update(cx, |f, cx| f.set(String::new(), cx));
+    true
 }

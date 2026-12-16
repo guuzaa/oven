@@ -44,6 +44,8 @@ pub(super) struct PromptState {
     pub(super) options: ScrollHandle,
 }
 pub(super) struct Composer {
+    pub(super) command_cursor: Option<usize>,
+    pub(super) commands_hidden: bool,
     pub(super) mentions: super::mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
@@ -63,6 +65,10 @@ pub(super) struct Chat {
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
+    pub(super) provider_cursor: Option<oven_llm::ProviderName>,
+    pub(super) provider_scroll: ScrollHandle,
+    pub(super) model_cursor: Option<String>,
+    pub(super) model_scroll: ScrollHandle,
     pub(super) expanded_provider: Option<String>,
     feedback: Feedback,
     commands_sent: u64,
@@ -100,7 +106,16 @@ impl Chat {
             Panel::Chat
         };
         let model = Field::new(Key::FilterModels, false, cx);
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model, |s, field, cx| {
+            if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
+                && chat.model == field
+            {
+                chat.model_cursor = None;
+                chat.model_scroll.set_offset(Default::default());
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             modified,
             root,
@@ -114,6 +129,10 @@ impl Chat {
             activity,
             panels: PanelNavigation::new(panel),
             model,
+            provider_cursor: None,
+            provider_scroll: ScrollHandle::new(),
+            model_cursor: None,
+            model_scroll: ScrollHandle::new(),
             expanded_provider: None,
             todos_open: false,
             mode_cursor: None,
@@ -130,6 +149,8 @@ impl Chat {
                 options: ScrollHandle::new(),
             },
             composer: Composer {
+                command_cursor: None,
+                commands_hidden: false,
                 mentions: Default::default(),
                 draft: Field::new(Key::Draft, false, cx),
                 last: String::new(),
@@ -393,6 +414,7 @@ impl Chat {
     }
     pub(super) fn switch_panel(&mut self, panel: Panel) {
         self.mode_cursor = None;
+        self.model_cursor = None;
         let previous = self.panels.switch(panel);
         if previous == Panel::Memory && panel != Panel::Memory {
             self.notes.release_list();

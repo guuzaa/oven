@@ -91,14 +91,16 @@ impl Reading {
                 ("branch", Icon::Fork)
             };
             let target = view.clone();
+            let label = lang.get(if key == Key::Edit {
+                Key::EditBranch
+            } else {
+                key
+            });
             actions = actions.child(
                 t.control((id, index))
                     .w(px(28.))
-                    .aria_label(lang.get(if key == Key::Edit {
-                        Key::EditBranch
-                    } else {
-                        key
-                    }))
+                    .aria_label(label)
+                    .tooltip(ui::hint(t, label))
                     .text_color(rgb(t.muted))
                     .child(icon.draw(15.))
                     .on_click(move |_, w, cx| {
@@ -114,6 +116,7 @@ impl Reading {
         let copy = t
             .control(("copy", index))
             .aria_label(lang.get(Key::Copy))
+            .tooltip(ui::hint(t, lang.get(Key::Copy)))
             .w(px(30.))
             .text_color(rgb(t.muted))
             .child(Icon::Copy.draw(15.))

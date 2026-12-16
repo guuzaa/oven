@@ -109,6 +109,7 @@ impl Desktop {
                             index,
                             &n.rows[index],
                             &n.results.query,
+                            n.results.cursor == Some(position),
                             cx,
                         ))
                     })
@@ -185,15 +186,27 @@ impl Desktop {
                     }),
                 ),
             )
-            .when(count == 0, |d| {
+            .when(count == 0 && n.error.is_none(), |d| {
+                let empty = n.rows.is_empty();
                 d.child(
                     column()
                         .flex_1()
                         .items_center()
                         .justify_center()
                         .gap_2()
-                        .child(Icon::Search.draw(22.).text_color(rgb(t.muted)))
-                        .child(t.muted(self.t(Key::NoteEmpty))),
+                        .child(
+                            if empty { Icon::Folder } else { Icon::Search }
+                                .draw(22.)
+                                .text_color(rgb(t.muted)),
+                        )
+                        .child(
+                            t.muted(self.t(if empty {
+                                Key::NoteStart
+                            } else {
+                                Key::NoteEmpty
+                            }))
+                            .text_center(),
+                        ),
                 )
             })
             .when(count > 0, |d| d.child(list))
@@ -204,6 +217,7 @@ impl Desktop {
         i: usize,
         row: &Memory,
         query: &str,
+        focused: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
@@ -227,6 +241,10 @@ impl Desktop {
             .hover(|d| d.bg(rgb(t.faint)).border_color(rgb(t.accent)))
             .role(Role::Button)
             .aria_label(row.description.clone())
+            .aria_selected(focused)
+            .when(focused, |d| {
+                d.bg(rgb(t.selected)).border_color(rgb(t.focus))
+            })
             .child(
                 bar()
                     .child(Icon::Book.draw(15.).text_color(rgb(t.accent)))

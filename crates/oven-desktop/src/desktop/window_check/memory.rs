@@ -52,8 +52,15 @@ impl WindowCheck {
                     return Some(false);
                 }
                 chat.notes.filter(None);
-                chat.notes.select(Some(0), cx);
-                desktop.refocus = true;
+                desktop.key(&key("up"), w, cx);
+                if desktop.chats[&active].notes.results.cursor != Some(expected - 1) {
+                    return Some(false);
+                }
+                desktop.key(&key("down"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                if desktop.chats[&active].notes.selected != Some(0) {
+                    return Some(false);
+                }
                 Self::NotePreview
             }
             Self::NotePreview => {

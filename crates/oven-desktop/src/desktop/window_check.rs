@@ -79,6 +79,7 @@ pub(crate) enum WindowCheck {
     FirstChat,
     Refused,
     Configured,
+    ModelSearch,
     Selected,
     Partial,
     Complete,
@@ -126,6 +127,7 @@ impl WindowCheck {
             Self::FirstChat
             | Self::Refused
             | Self::Configured
+            | Self::ModelSearch
             | Self::Selected
             | Self::Partial
             | Self::Complete

@@ -38,6 +38,7 @@ impl WindowCheck {
                 if desktop.preferences.open || chat.panel() != Panel::Providers {
                     return Some(false);
                 }
+                chat.model.update(cx, |f, cx| f.set("example".into(), cx));
                 desktop.open_panel(Panel::Models, cx);
                 Self::SettingsModels
             }
@@ -45,8 +46,16 @@ impl WindowCheck {
                 if chat.panel() != Panel::Models || !chat.in_settings() {
                     return Some(false);
                 }
-                let choice = chat.frame.levels.models[0].clone();
-                desktop.activate_model(&choice, cx);
+                desktop.key(&key("enter"), w, cx);
+                if desktop.chats[&active].panel() != Panel::Models {
+                    return Some(false);
+                }
+                desktop.key(&key("up"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                let chat = &desktop.chats[&active];
+                if chat.panel() != Panel::Setup || chat.setup.provider.read(cx).text != "deepseek" {
+                    return Some(false);
+                }
                 desktop.key(&key("escape"), w, cx);
                 if desktop.chats[&active].panel() != Panel::Models
                     || !desktop.chats[&active].in_settings()

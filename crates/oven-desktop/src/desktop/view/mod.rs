@@ -125,6 +125,7 @@ impl Desktop {
             head = head.child(
                 t.control("show-sidebar")
                     .aria_label(self.t(Key::ShowSidebar))
+                    .tooltip(ui::hint(t, self.t(Key::ShowSidebar)))
                     .w(px(32.))
                     .child(Icon::Sidebar.draw(18.))
                     .on_click(cx.listener(|s, _, _, cx| {
@@ -164,7 +165,7 @@ impl Desktop {
                     Icon::Chat,
                 ),
                 (Panel::Files, "files", self.t(Key::Changes), Icon::Files),
-                (Panel::Trace, "trace", "Trace", Icon::Trace),
+                (Panel::Trace, "trace", self.t(Key::Trace), Icon::Trace),
             ] {
                 let selected = panel == target;
                 let color = if selected { t.brand } else { t.muted };
@@ -203,6 +204,7 @@ impl Desktop {
                     t.control("config")
                         .w(px(34.))
                         .aria_label(self.t(Key::Preferences))
+                        .tooltip(ui::hint(t, self.t(Key::Preferences)))
                         .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
                         .child(Icon::Settings.draw(16.).text_color(rgb(t.muted))),
                 )
@@ -246,6 +248,7 @@ impl Desktop {
             .control(id)
             .w(px(30.))
             .aria_label(self.t(Key::CopyError))
+            .tooltip(ui::hint(self.theme, self.t(Key::CopyError)))
             .child(Icon::Copy.draw(15.))
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
@@ -430,6 +433,7 @@ impl Render for Desktop {
                     .child(
                         t.control("dismiss")
                             .aria_label(self.t(Key::Dismiss))
+                            .tooltip(ui::hint(t, self.t(Key::Dismiss)))
                             .w(px(30.))
                             .child(Icon::Close.draw(16.))
                             .on_click(cx.listener(|s, _, _, cx| {

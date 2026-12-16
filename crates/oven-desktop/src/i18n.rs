@@ -30,14 +30,22 @@ macro_rules! catalog {
 }
 
 catalog! {
+    AddImage:"添加图片","Attach image","画像を添付","이미지 첨부";
+    EnablePlugin:"批准并启用","Approve and enable","承認して有効にする","승인 후 사용";
+    DisablePlugin:"停用","Disable","無効にする","사용 중지";
+    InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";
+    Trace:"执行记录","Trace","実行履歴","실행 기록";
+    ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
+    EditModelKeys:"↑ ↓ 选择模型，Enter 编辑配置","↑ ↓ to select a model, Enter to edit settings","↑ ↓ でモデルを選択、Enter で設定を編集","↑ ↓ 모델 선택, Enter 설정 편집";
+    NoteStart:"暂无项目记忆。可以导入项目指令或参考资料。","No project notes yet. Import instructions or reference material to get started.","メモはまだありません。指示や参考資料をインポートできます。","프로젝트 메모가 없습니다. 지침이나 참고 자료를 가져오세요.";
     Image:"图片","Image","画像","이미지";
     ImageMissing:"图片不可用","Image unavailable","画像を表示できません","이미지를 표시할 수 없습니다";
     Importing:"正在读取图片…","Loading image…","画像を読み込み中…","이미지 불러오는 중…";
     Cut:"剪切","Cut","切り取り","잘라내기";
     Paste:"粘贴","Paste","貼り付け","붙여넣기";
-    Fork:"从此处分叉","Branch from here","ここから分岐","여기서 분기";
-    DeleteProject:"删除项目","Delete project","プロジェクトを削除","프로젝트 삭제";
-    ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿？此操作无法撤销，项目文件将保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Project files will be kept.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。プロジェクトファイルは保持されます。","프로젝트의 모든 대화, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 프로젝트 파일은 유지됩니다.";
+    Fork:"从这里创建分支","Branch from here","ここから分岐","여기서 분기";
+    DeleteProject:"删除本项目所有对话","Delete all project chats","プロジェクトの全会話を削除","프로젝트 채팅 삭제";
+    ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿，并从最近项目中移除？此操作无法撤销。项目文件会保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Oven will remove the project from Recents and keep its files.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。最近の一覧から削除されますが、プロジェクトファイルは保持されます。","프로젝트의 모든 대화, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 최근 목록에서 제거되며 프로젝트 파일은 유지됩니다.";
     WorkedFor:"用时","Worked for","所要時間","소요 시간";
     Activity:"处理过程","Activity","処理履歴","작업 내역";
     Preferences:"设置","Settings","設定","설정";
@@ -49,7 +57,7 @@ catalog! {
     Memory:"项目记忆","Project memory","プロジェクトメモリ","프로젝트 메모리";
     NoteInstruction:"导入项目指令","Import instructions","指示をインポート","지침 가져오기";
     NoteReference:"导入历史资料","Import reference","資料をインポート","참고 자료 가져오기";
-    NotePreference:"人工偏好与指令","Preferences and instructions","設定と指示","환경설정 및 지침";
+    NotePreference:"偏好与指令","Preferences and instructions","設定と指示","환경설정 및 지침";
     NoteFact:"项目事实与资料","Project facts and references","プロジェクトの事実と資料","프로젝트 정보 및 자료";
     NoteReview:"请核对来源和内容，保存后写入项目记忆。正文最多 4,000 字。","Review the source and text before saving to project memory. Limit 4,000 characters.","保存前に出典と本文を確認してください。本文は4,000文字以内です。","프로젝트 메모리에 저장하기 전에 출처와 본문을 확인하세요. 본문은 최대 4,000자입니다.";
     CompactNotes:"压缩对话并提取记忆","Summarize and extract notes","会話を要約してメモを抽出","대화 요약 및 메모 추출";
@@ -59,7 +67,7 @@ catalog! {
     CodeUnknown:"无法核对关联版本，请手动检查。","Could not compare the recorded revision. Review it manually.","バージョンを照合できません。手動で確認してください。","버전을 비교할 수 없습니다. 직접 확인하세요.";
     NoteAll:"全部","All","すべて","전체";
     NoteCurrent:"有效","Current","有効","유효";
-    NoteSearch:"搜索标题、正文或来源","Search summaries, text or sources","要約、本文、出典を検索","요약, 본문 또는 출처 검색";
+    NoteSearch:"搜索 ID、摘要、正文或来源","Search ID, summary, text or source","ID、要約、本文、出典を検索","ID, 요약, 본문 또는 출처 검색";
     NoteSummary:"摘要","Summary","要約","요약";
     NoteBody:"正文","Note text","本文","본문";
     NoteSave:"保存","Save","保存","저장";
@@ -75,7 +83,7 @@ catalog! {
     ToolHint:"仅检查可执行文件路径。安装工具或修改 PATH 后请重启 Oven。","Checks executable paths only. Restart Oven after changing PATH or installing tools.","実行ファイルのパスのみ確認します。ツールのインストールや PATH の変更後は Oven を再起動してください。","실행 파일 경로만 확인합니다. 도구 설치 또는 PATH 변경 후 Oven을 다시 시작하세요.";
     Language:"界面语言","Language","表示言語","표시 언어";
     Mcp:"MCP 服务器","MCP servers","MCP サーバー","MCP 서버";
-    Skills:"技能 · SKILL","Skills · SKILL","スキル · SKILL","스킬 · SKILL";
+    Skills:"技能","Skills","スキル","스킬";
     SkillHint:"新建用户技能，下一次对话生效。项目 .oven/skills 下的同名技能优先。","Create a user skill for new chats. Project skills in .oven/skills take precedence.","ユーザースキルは新しいチャットに適用されます。.oven/skills の同名スキルが優先されます。","새 채팅에 적용됩니다. 프로젝트 .oven/skills의 같은 이름이 우선합니다.";
     SkillName:"技能名称","Skill name","スキル名","스킬 이름";
     BadSkill:"请填写全部内容。名称只允许字母、数字、连字符和下划线。","Complete all fields. Use letters, numbers, hyphens or underscores in names.","全項目を入力してください。名前には文字、数字、ハイフン、下線が使えます。","모든 항목을 입력하세요. 이름에는 문자, 숫자, 하이픈, 밑줄만 허용됩니다.";
@@ -159,7 +167,7 @@ catalog! {
     Save:"保存配置","Save settings","設定を保存","설정 저장";
     Settings:"模型设置","Model settings","モデル設定","모델 설정";
     Models:"选择模型","Select a model","モデルを選択","모델 선택";
-    Switch:"切换模型","Use model","モデルを使用","모델 사용";
+    Switch:"使用输入的 ID","Use typed ID","入力した ID を使用","입력한 ID 사용";
     Configure:"添加模型","Add model","モデルを追加","모델 추가";
     GoBack:"返回","Back","戻る","뒤로";
     Back:"返回对话","Back to chat","会話に戻る","채팅으로 돌아가기";
@@ -197,6 +205,8 @@ catalog! {
     PlanHelp:"分解任务并跟踪进度，也可修改文件和运行命令。","Plan and track steps. Can also edit files and run commands.","手順を整理し進捗を追跡します。編集やコマンド実行も可能です。","단계를 계획하고 추적합니다. 파일 수정과 명령 실행도 가능합니다.";
     AskHelp:"阅读项目并回答问题。运行命令前需你批准。","Read and explain the project. Commands require approval.","プロジェクトを読み解きます。コマンド実行には承認が必要です。","프로젝트를 읽고 설명합니다. 명령 실행에는 승인이 필요합니다.";
     Draft:"描述任务，输入 @ 引用项目文件…","Describe a task or type @ to mention a project file…","タスクを入力、@ でプロジェクトのファイルを参照…","작업을 입력하거나 @로 프로젝트 파일 참조…";
+    ManagePlugins:"查看和管理插件","View and manage plugins","プラグインを表示・管理","플러그인 보기 및 관리";
+    CommandKeys:"↑ ↓ 选择   ·   Tab 补全   ·   Esc 关闭","↑ ↓ select   ·   Tab complete   ·   Esc dismiss","↑ ↓ 選択   ·   Tab 補完   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab 완성   ·   Esc 닫기";
     MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss","↑ ↓ 選択   ·   Tab / Enter 挿入   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab / Enter 삽입   ·   Esc 닫기";
     FindingFiles:"正在查找文件…","Finding files…","ファイルを検索中…","파일 찾는 중…";
     NoFiles:"没有匹配的文件","No matching files","該当するファイルなし","일치하는 파일 없음";
@@ -238,6 +248,7 @@ catalog! {
 
     Retry:"重试","Retry","再試行","다시 시도";
     ProviderName:"服务商","Provider","プロバイダー","제공업체";
+    NotSelected:"未选择","None selected","未選択","선택 안 함";
     ActiveModel:"当前模型","Current model","使用中のモデル","현재 모델";
     FreeAnswer:"也可以在下方输入回答","Or type your own answer below","下に回答を入力することもできます","아래에 직접 답변을 입력해도 됩니다";
     Review:"确认请求","Review request","リクエストを確認","요청 검토";

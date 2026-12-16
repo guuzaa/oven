@@ -33,6 +33,7 @@ impl Desktop {
                     bar.child(
                         t.control("settings-back")
                             .aria_label(self.t(Key::GoBack))
+                            .tooltip(ui::hint(t, self.t(Key::GoBack)))
                             .w(px(32.))
                             .child(Icon::Back.draw(18.))
                             .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
@@ -49,6 +50,7 @@ impl Desktop {
             .child(
                 t.control("settings-close")
                     .aria_label(self.t(Key::Dismiss))
+                    .tooltip(ui::hint(t, self.t(Key::Dismiss)))
                     .w(px(32.))
                     .child(Icon::Close.draw(18.))
                     .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
@@ -205,7 +207,10 @@ impl Desktop {
             let levels = &self.chats[&i].frame.levels;
             let active = levels.model.split(':').next().unwrap_or_default();
             if !levels.provider.needs_setup() {
-                model = model.child(self.model_groups(&levels.models, active, "", cx));
+                let choices = settings::groups(&levels.models, active, "");
+                if !choices.is_empty() {
+                    model = model.child(self.model_groups(choices, active, "", cx));
+                }
             }
             model = model.child(buttons);
         } else {
@@ -409,6 +414,7 @@ impl Desktop {
                         t.control(("extension-folder", i))
                             .w(px(34.))
                             .aria_label(self.t(Key::Reveal))
+                            .tooltip(ui::hint(t, self.t(Key::Reveal)))
                             .child(Icon::Folder.draw(16.))
                             .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                     ),

@@ -25,6 +25,18 @@ pub(super) fn groups<'a>(
     groups
 }
 
+fn providers(configured: &[String]) -> impl Iterator<Item = ProviderName> + '_ {
+    let saved_custom = configured
+        .iter()
+        .map(|s| ProviderName::from(s.as_str()))
+        .filter(|p| matches!(p, ProviderName::Custom(_)));
+    ProviderName::known()
+        .iter()
+        .cloned()
+        .chain(saved_custom)
+        .chain([ProviderName::Custom(String::new())])
+}
+
 fn provider_title(name: &ProviderName) -> String {
     match name {
         ProviderName::Custom(id) => id.clone(),
@@ -36,6 +48,70 @@ fn provider_title(name: &ProviderName) -> String {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn picker_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.active else { return false };
+        let c = self.chats.get_mut(&id).unwrap();
+        let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+        let confirm = k.key == "enter";
+        if !matches!(k.key.as_str(), "up" | "down" | "tab" | "enter")
+            || (confirm && k.modifiers.shift)
+        {
+            return false;
+        }
+        if c.panel() == Panel::Providers && !c.setup.configuring {
+            let choices: Vec<_> = providers(&c.frame.levels.configured_providers).collect();
+            let current = choices
+                .iter()
+                .position(|p| Some(p) == c.provider_cursor.as_ref());
+            if confirm {
+                if let Some(i) = current {
+                    c.configure(choices[i].clone(), cx);
+                    self.refocus = true;
+                }
+            } else if let Some(i) = keyboard::next_index(choices.len(), current, reverse) {
+                c.provider_cursor = Some(choices[i].clone());
+                c.provider_scroll.scroll_to_item(i);
+            }
+            return true;
+        }
+        if c.panel() != Panel::Models {
+            return false;
+        }
+        let query = c.model.read(cx).text.trim();
+        if query.is_empty() && confirm && c.model_cursor.is_none() {
+            return true;
+        }
+        let active = c.frame.levels.model.split(':').next().unwrap_or_default();
+        // Each group heading occupies one additional child in the scroll container.
+        let results: Vec<_> = groups(&c.frame.levels.models, active, query)
+            .into_iter()
+            .enumerate()
+            .flat_map(|(group, (_, choices))| choices.into_iter().map(move |m| (group, m)))
+            .collect();
+        let current = results
+            .iter()
+            .position(|(_, m)| Some(&m.id) == c.model_cursor.as_ref());
+        if confirm {
+            if results.is_empty() && query.contains(char::is_whitespace) {
+                return true;
+            }
+            let Some(i) = current
+                .or_else(|| results.iter().position(|(_, m)| m.id == query))
+                .or_else(|| (results.len() == 1).then_some(0))
+            else {
+                // Ambiguous searches require an explicit choice. Unlisted IDs still work.
+                return !results.is_empty();
+            };
+            let choice = results[i].1.clone();
+            self.activate_model(&choice, cx);
+        } else if let Some(i) = keyboard::next_index(results.len(), current, reverse) {
+            let (group, choice) = results[i];
+            c.model_cursor = Some(choice.id.clone());
+            c.model_scroll.scroll_to_item(group + i + 1);
+        }
+        true
+    }
+
     pub(super) fn providers(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         if c.setup.configuring {
@@ -47,19 +123,13 @@ impl Desktop {
         let configured = &c.frame.levels.configured_providers;
         let mut list = column()
             .id("providers")
+            .track_scroll(&c.provider_scroll)
             .flex_1()
             .overflow_y_scroll()
             .gap_1();
-        let saved_custom = configured
-            .iter()
-            .map(|s| ProviderName::from(s.as_str()))
-            .filter(|p| matches!(p, ProviderName::Custom(_)));
-        let providers = ProviderName::known()
-            .iter()
-            .cloned()
-            .chain(saved_custom)
-            .chain([ProviderName::Custom(String::new())]);
+        let providers = providers(configured);
         for (i, provider) in providers.enumerate() {
+            let focused = c.provider_cursor.as_ref() == Some(&provider);
             let custom = provider.slug().is_empty();
             let saved = configured.iter().any(|s| s == provider.slug());
             let label = if custom {
@@ -79,9 +149,16 @@ impl Desktop {
                     c.configure(provider.clone(), cx)
                 })
                 .h(px(46.))
+                .aria_selected(focused)
+                .when(focused, |b| {
+                    b.bg(rgb(t.selected)).border_1().border_color(rgb(t.focus))
+                })
                 .justify_start()
                 .font_weight(FontWeight::MEDIUM)
-                .when(custom, |b| b.border_1().border_color(rgb(t.line)).mt_2())
+                .when(custom, |b| b.mt_2())
+                .when(custom && !focused, |b| {
+                    b.border_1().border_color(rgb(t.line))
+                })
                 .child(div().flex_1())
                 .child(t.muted(hint).truncate())
                 .child(Icon::Forward.draw(15.)),
@@ -95,6 +172,7 @@ impl Desktop {
                 b.child(heading(self.t(Key::Providers)))
             })
             .child(t.muted(self.t(Key::SetupHint)))
+            .child(t.muted(self.t(Key::Options)))
             .child(list)
             .child(
                 self.panel_button("model-list", self.t(Key::Models), Panel::Models, cx)
@@ -242,11 +320,17 @@ impl Desktop {
         let t = self.theme;
         let id = self.active.unwrap();
         let model = m.clone();
+        let focused =
+            !self.preferences.open && self.chats[&id].model_cursor.as_ref() == Some(&m.id);
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
         t.button(m.id.clone(), label, false)
             .aria_label(m.id.clone())
-            .aria_selected(selected)
+            .tooltip(ui::hint(t, m.id.clone()))
+            .when(focused, |b| {
+                b.bg(rgb(t.selected)).border_1().border_color(rgb(t.focus))
+            })
+            .aria_selected(selected || focused)
             .justify_start()
             .h(px(36.))
             .pl_4()
@@ -288,17 +372,16 @@ impl Desktop {
 
     pub(super) fn model_groups(
         &self,
-        models: &[ModelChoice],
+        groups: Vec<(&str, Vec<&ModelChoice>)>,
         active: &str,
         query: &str,
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
-        let groups = groups(models, active, query);
         let mut rows = column().gap_1();
         if groups.is_empty() {
             return rows.child(
-                t.muted(self.t(if models.is_empty() {
+                t.muted(self.t(if query.is_empty() {
                     Key::NoModels
                 } else {
                     Key::NoModelMatch
@@ -307,8 +390,9 @@ impl Desktop {
                 .text_center(),
             );
         }
-        let searching = !query.trim().is_empty();
         let id = self.active.unwrap();
+        let searching = !query.trim().is_empty()
+            || (!self.preferences.open && self.chats[&id].model_cursor.is_some());
         let expanded_provider = if self.preferences.open {
             self.preferences.expanded_provider.as_deref()
         } else {
@@ -358,7 +442,9 @@ impl Desktop {
                         })),
                 );
             }
-            if expanded {
+            if searching {
+                rows = rows.children(choices.into_iter().map(|m| self.model_row(m, active, cx)));
+            } else if expanded {
                 rows = rows.child(
                     column()
                         .pl_3()
@@ -374,9 +460,13 @@ impl Desktop {
         let t = self.theme;
         let levels = &c.frame.levels;
         let active = levels.model.split(':').next().unwrap_or_default();
+        let query = c.model.read(cx).text.trim();
+        let choices = groups(&levels.models, active, query);
+        let has_matches = !choices.is_empty();
         let rows = self
-            .model_groups(&levels.models, active, &c.model.read(cx).text, cx)
+            .model_groups(choices, active, query, cx)
             .id("choices")
+            .track_scroll(&c.model_scroll)
             .flex_1()
             .overflow_y_scroll();
         column()
@@ -395,14 +485,42 @@ impl Desktop {
                     ),
             )
             .child(
-                t.muted(format!("{}   {}", self.t(Key::ActiveModel), levels.model))
-                    .truncate(),
+                t.muted(format!(
+                    "{}   {}",
+                    self.t(Key::ActiveModel),
+                    if levels.model.is_empty() {
+                        self.t(Key::NotSelected)
+                    } else {
+                        &levels.model
+                    }
+                ))
+                .truncate(),
             )
             .child(
                 bar()
                     .child(div().flex_1().min_w_0().child(t.field(&c.model, w, cx)))
-                    .child(self.action("switch", self.t(Key::Switch), true, cx, Chat::send)),
+                    .when(
+                        c.model_cursor.is_none()
+                            && !query.is_empty()
+                            && !query.contains(char::is_whitespace),
+                        |b| {
+                            b.child(self.action(
+                                "switch",
+                                self.t(Key::Switch),
+                                true,
+                                cx,
+                                Chat::send,
+                            ))
+                        },
+                    ),
             )
+            .when(has_matches, |b| {
+                b.child(t.muted(self.t(if c.in_settings() {
+                    Key::EditModelKeys
+                } else {
+                    Key::ModelKeys
+                })))
+            })
             .child(rows)
     }
 }

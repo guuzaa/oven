@@ -8,6 +8,18 @@ use std::{
     path::Path,
 };
 
+#[derive(PartialEq, Eq)]
+pub(super) enum SearchTarget {
+    Chat(Target),
+    NewChat(PathBuf),
+}
+
+impl SearchTarget {
+    pub fn matches(&self, target: &Target) -> bool {
+        matches!(self, Self::Chat(t) if t == target)
+    }
+}
+
 pub(super) struct Sidebar {
     saved: runtime::ProjectHistory,
     // Hide deleted sessions even when an older history scan finishes later.
@@ -17,7 +29,7 @@ pub(super) struct Sidebar {
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
     pub session_limits: HashMap<PathBuf, usize>,
-    pub search_target: Option<Target>,
+    pub search_target: Option<SearchTarget>,
     pub tree_scroll: ScrollHandle,
     pub filtering: bool,
     pub search: Entity<Field>,

@@ -1,6 +1,9 @@
 use super::*;
 
-use super::super::sessions::{Item, Target};
+use super::super::{
+    sessions::{Item, Target},
+    sidebar::SearchTarget,
+};
 
 const SESSION_PAGE: usize = 6;
 
@@ -88,6 +91,7 @@ impl Desktop {
                         b.child(
                             t.control("hide-sidebar")
                                 .aria_label(self.t(Key::HideSidebar))
+                                .tooltip(ui::hint(t, self.t(Key::HideSidebar)))
                                 .w(px(30.))
                                 .child(Icon::Sidebar.draw(17.))
                                 .on_click(cx.listener(|s, _, _, cx| {
@@ -103,6 +107,11 @@ impl Desktop {
             let root = self.chats[&id].root.clone();
             side = side.child(
                 t.nav("new-current", Icon::New, self.t(Key::New))
+                    .child(t.shortcut(if cfg!(target_os = "macos") {
+                        "⌘ N"
+                    } else {
+                        "Ctrl N"
+                    }))
                     .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx))),
             );
         }
@@ -138,6 +147,7 @@ impl Desktop {
                         .child(
                             t.control("close-filter")
                                 .aria_label(self.t(Key::Dismiss))
+                                .tooltip(ui::hint(t, self.t(Key::Dismiss)))
                                 .w(px(24.))
                                 .h(px(28.))
                                 .child(Icon::Close.draw(14.))
@@ -163,6 +173,7 @@ impl Desktop {
                     .child(
                         t.control("add-project")
                             .aria_label(self.t(Key::Open))
+                            .tooltip(ui::hint(t, self.t(Key::Open)))
                             .w(px(29.))
                             .child(Icon::FolderAdd.draw(17.))
                             .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
@@ -172,12 +183,30 @@ impl Desktop {
         side.child(
             column().pt_2().child(
                 t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
+                    .child(t.shortcut(if cfg!(target_os = "macos") {
+                        "⌘ ,"
+                    } else {
+                        "Ctrl ,"
+                    }))
                     .when(self.in_settings(), |b| {
                         b.bg(rgb(t.selected)).text_color(rgb(t.accent))
                     })
                     .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
             ),
         )
+    }
+
+    fn new_project_chat(&self, root: PathBuf, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let highlighted = matches!(&self.sidebar.search_target,
+            Some(SearchTarget::NewChat(path)) if path == &root);
+        t.nav("empty-new", Icon::New, self.t(Key::New))
+            .aria_selected(highlighted)
+            .when(highlighted, |b| {
+                b.bg(rgb(t.selected)).border_1().border_color(rgb(t.accent))
+            })
+            .text_color(rgb(t.muted))
+            .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)))
     }
 
     fn project_tree(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -215,6 +244,7 @@ impl Desktop {
                             .id("toggle")
                             .role(Role::Button)
                             .aria_label(group.name.clone())
+                            .tooltip(ui::hint(t, group.root.display().to_string()))
                             .aria_expanded(group.expanded)
                             .flex_1()
                             .flex_shrink(1.)
@@ -244,6 +274,7 @@ impl Desktop {
                     .child(
                         t.control("project-actions")
                             .aria_label(self.t(Key::ProjectActions))
+                            .tooltip(ui::hint(t, self.t(Key::ProjectActions)))
                             .w(px(28.))
                             .h(px(28.))
                             .text_color(rgb(t.muted))
@@ -259,6 +290,7 @@ impl Desktop {
                     .child(
                         t.control("new-chat")
                             .aria_label(self.t(Key::New))
+                            .tooltip(ui::hint(t, self.t(Key::New)))
                             .w(px(28.))
                             .h(px(28.))
                             .child(Icon::Plus.draw(16.).text_color(rgb(if current {
@@ -273,14 +305,7 @@ impl Desktop {
             );
             if group.expanded {
                 if group.chats.is_empty() {
-                    let root = group.root.clone();
-                    folder = folder.child(
-                        t.nav("empty-new", Icon::New, self.t(Key::New))
-                            .text_color(rgb(t.muted))
-                            .on_click(
-                                cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)),
-                            ),
-                    );
+                    folder = folder.child(self.new_project_chat(group.root.clone(), cx));
                 }
                 // Search results are direct children so the scroll handle can reveal the cursor.
                 if searching {
@@ -358,12 +383,17 @@ impl Desktop {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
         });
-        let highlighted = self.sidebar.search_target.as_ref() == Some(&item.target);
+        let highlighted = self
+            .sidebar
+            .search_target
+            .as_ref()
+            .is_some_and(|target| target.matches(&item.target));
         let right = item.clone();
         let more = item.clone();
         t.control(("session", index))
             .group("session-row")
             .aria_label(item.title.clone())
+            .tooltip(ui::hint(t, item.title.clone()))
             .aria_selected(selected || highlighted)
             .when(highlighted, |b| {
                 b.border_1().border_color(rgb(t.accent)).bg(rgb(t.selected))
@@ -411,6 +441,7 @@ impl Desktop {
             .child(
                 t.control("session-actions")
                     .aria_label(self.t(Key::ChatActions))
+                    .tooltip(ui::hint(t, self.t(Key::ChatActions)))
                     .w(px(24.))
                     .h(px(24.))
                     .when(!selected && !highlighted, |b| {
