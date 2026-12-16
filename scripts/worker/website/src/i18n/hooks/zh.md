@@ -1,6 +1,6 @@
 <h2 id="hook-timing">钩子触发时机</h2>
 
-**一轮对话**可以包含多个**步骤**。每步包含一次模型请求及其触发的工具调用。钩子在主智能体上运行。
+想在运行命令前拦下某个操作，或在发出回答前再检查一遍？插件可以在这些时机运行一小段代码，这就是钩子。下面用一轮对话演示各个钩子在主智能体上的执行顺序。
 
 跳转到 [session_start](#1-session_start) · [before_turn](#2-before_turn) · [before_step](#3-before_step) · [build_context](#4-build_context) · [before_tool_call](#5-before_tool_call) · [after_tool_call](#6-after_tool_call) · [after_step](#7-after_step) · [before_finish](#8-before_finish).
 

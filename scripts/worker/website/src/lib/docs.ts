@@ -3,8 +3,7 @@ import { typesafeI18nObject } from "typesafe-i18n";
 const messages: typeof en.demo = JSON.parse(document.getElementById("trace-player")!.dataset.messages!);
 const m = typesafeI18nObject(document.documentElement.lang, messages);
 const SOURCE_URL = "https://github.com/guuzaa/oven/blob/master";
-const PLAY_INTERVAL_MS = 3_200;
-const LOOP_INTERVAL_MS = 750;
+const PLAY_INTERVAL_MS = 5_000;
 const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
 const SCROLL_OFFSET_PX = 480;
 const SCROLL_BEHAVIOR = () => (REDUCED_MOTION.matches ? "auto" : "smooth");
@@ -24,6 +23,7 @@ const TODO_MARKS: Record<string, string> = { " ": "[ ]", "~": "[~]", x: "[x]", "
 const TRACE = [
   {
     chapter: "start",
+    milestone: m.prepare(),
     title: m.start(),
     text: m.startBody(),
     lanes: ["app", "mem", "host"],
@@ -82,6 +82,7 @@ const TRACE = [
   },
   {
     chapter: "tools",
+    milestone: m.locate(),
     title: m.both(),
     text: m.bothBody(),
     lanes: ["agent", "tui"],
@@ -125,6 +126,7 @@ const TRACE = [
   },
   {
     chapter: "tools",
+    milestone: m.modify(),
     title: m.edit(),
     text: m.editBody(),
     lanes: ["agent", "host", "tui"],
@@ -149,10 +151,16 @@ const TRACE = [
   },
   {
     chapter: "tools",
+    milestone: m.verify(),
     title: m.tests(),
     text: m.testsBody(),
     lanes: ["agent", "host", "tui"],
-    events: ["Tool(Started { bash })", "Tool(Finished { bash: Success })"],
+    todos: [
+      ["x", m.find()],
+      ["x", m.flag()],
+      ["~", m.test()],
+    ],
+    events: ["TodosChanged { … }", "Tool(Started { bash })", "Tool(Finished { bash: Success })"],
     where: ["runtime/tools/bash.lua", "crates/oven-host/src/command.rs"],
     log: [
       ["t", m.testLog()],
@@ -163,6 +171,7 @@ const TRACE = [
   },
   {
     chapter: "plan",
+    milestone: m.deliver(),
     title: m.reminder(),
     text: m.reminderBody(),
     lanes: ["agent", "llm", "tui"],
@@ -171,10 +180,9 @@ const TRACE = [
       "Tool(Started { todo_write })",
       "Tool(Started { memory_write })",
       "Tool(Finished { todo_write })",
-      "Tool(Finished { memory_write: created })",
       "TodosChanged { all completed }",
     ],
-    where: ["runtime/prompts/plan.md"],
+    where: ["runtime/tools/todo_write.lua"],
     log: [["t", m.completedLog()]],
     todos: [
       ["x", m.find()],
@@ -228,130 +236,6 @@ const TRACE = [
     status: m.working(),
   },
 ];
-
-const LOOP_NODES = [
-  {
-    label: "run()",
-    tag: "turn",
-    title: m.open(),
-    text: m.openBody(),
-    code: `sink.emit(Turn(Started));
-self.dismiss_finished_todos(sink);
-self.history.push(Message::user_text(input));
-select! { _ = cancelled() => Err(cancelled()), res = turn => res }`,
-  },
-  {
-    label: "StepStarted",
-    tag: "step",
-    title: m.count(),
-    text: m.countBody(),
-    code: `for _ in 0..policy.max_iters {
-    index += 1;
-    sink.emit(Turn(StepStarted { index }));
-    let step = self.step(sink, ctx).await?;`,
-  },
-  {
-    label: "build_request",
-    tag: "step",
-    title: m.request(),
-    text: m.requestBody(),
-    code: `let request = self.build_request();
-let options = self.build_options();   // CallOptions { reasoning_effort }
-Request {
-    system: compose_system(base, mode),
-    messages: [history_without_system, todo_list?, user_reminder?],
-    tools: self.llm_tools(mode),
-    ..
-}`,
-  },
-  {
-    label: "stream",
-    tag: "llm",
-    title: m.stream(),
-    text: m.streamDetails(),
-    code: `complete_streaming(router.as_ref(), &req, &options, |event| {
-    forward ThinkingDelta / TextDelta,
-})
-.await?`,
-  },
-  {
-    label: m.commitLabel(),
-    tag: "step",
-    title: m.commit(),
-    text: m.commitBody(),
-    code: `self.history.push(Message::assistant(response.content));
-self.history.record_usage(usage);
-sink.emit(AgentEvent::Usage { usage });`,
-  },
-  {
-    label: m.toolQuestion(),
-    tag: "decision",
-    title: m.decision(),
-    text: m.decisionBody(),
-    code: `if !response.has_tool_calls() {
-    return Ok(Step { text, calls: vec![], usage }); // is_final()
-}`,
-  },
-  {
-    label: "plan_calls",
-    tag: "tools",
-    title: m.resolve(),
-    text: m.resolveBody(),
-    code: `PlannedCall { call_id, name, input, view, todos, exclusive, tool }`,
-  },
-  {
-    label: "gate_calls",
-    tag: "tools",
-    title: m.gate(),
-    text: m.gateBody(),
-    code: `match mode.tool_access(tool.caps().permission) {
-    Hidden => Refused(Rejected { .. }),
-    RequiresApproval => ctx.approve(call_id, name, view).await,
-    Allowed => Run(tool),
-}`,
-  },
-  {
-    label: "run_calls",
-    tag: "tools",
-    title: m.parallel(),
-    text: m.parallelBody(),
-    code: `for call in planned { sink.emit(Tool(Started { .. })); running.push(run(call)); }
-while let Some(done) = running.next().await {
-    sink.emit(Tool(Finished { .. }));
-}`,
-  },
-  {
-    label: "commit_calls",
-    tag: "tools",
-    title: m.order(),
-    text: m.orderBody(),
-    code: `for (call, record) in planned.zip(records) {
-    self.commit_todo(call, sink);
-    self.history.push(Message::tool_result(call.id, record.summary, record.is_error));
-}
-self.note_todo_round(wrote_todo);`,
-  },
-  {
-    label: m.steer(),
-    tag: "step",
-    title: m.followup(),
-    text: m.followupBody(),
-    code: `for text in ctx.take_pending() {
-    self.history.push(Message::user_text(text.clone()));
-    sink.emit(Turn(UserAppended { text }));
-}`,
-  },
-  {
-    label: "StepFinished",
-    tag: "step",
-    title: m.finish(),
-    text: m.finishBody(),
-    code: `sink.emit(Turn(StepFinished { index, stop: step.stop() }));
-if step.is_final() { emit Completed; return Ok(TurnOutput { .. }) }`,
-  },
-];
-const LOOP_DECISION = 5;
-const LOOP_LAP = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2, 3, 4, 5];
 
 const TOOLS = [
   { name: "file_read", perm: "read" },
@@ -432,7 +316,6 @@ const PROMPT_LAYERS = [
   { id: "memory", label: m.catalogLabel(), frozen: true },
   { id: "plan", label: "# Plan Mode" },
   { id: "todo", label: "user ## Current TODO list" },
-  { id: "remind", label: "user <reminder>" },
 ];
 const PLAN_STEPS = [
   {
@@ -442,13 +325,13 @@ const PLAN_STEPS = [
     todos: [],
   },
   {
-    label: "Shift+Tab → plan",
+    label: "Shift+Tab → Plan",
     text: m.selectBody(),
     layers: ["plan"],
     todos: [],
   },
   {
-    label: "todo_write ×3",
+    label: m.listTasks(),
     text: m.writeBody(),
     layers: ["plan", "todo"],
     todos: [
@@ -480,7 +363,7 @@ const PLAN_STEPS = [
   {
     label: m.invalid(),
     text: m.invalidBody(),
-    layers: ["plan", "remind"],
+    layers: ["plan"],
     todos: [
       ["x", m.find()],
       ["~", m.flag()],
@@ -759,6 +642,15 @@ function initScrollChrome() {
 function initTrace() {
   const root = byId("trace-player");
   const $ = byId;
+  const milestones = TRACE.flatMap(({ milestone }, index) => {
+    if (!milestone) return [];
+    const link = button("milestone", milestone, () => {
+      stop();
+      show(index);
+    });
+    $("trace-milestones").append(link);
+    return [{ link, index }];
+  });
   const dots = TRACE.map((step, index) => {
     const dot = button("trace-dot", "", () => {
       stop();
@@ -790,7 +682,7 @@ function initTrace() {
 
     $("trace-chapter").textContent = CHAPTERS[step.chapter];
     $("trace-chapter").dataset.chapter = step.chapter;
-    $("trace-count").textContent = `${m.step()} ${current + 1} / ${TRACE.length}`;
+    $("trace-count").textContent = `${current + 1} / ${TRACE.length}`;
     $("trace-title").textContent = step.title;
     $("trace-text").textContent = step.text;
     $("trace-events").replaceChildren(...step.events.map((event) => el("li", undefined, event)));
@@ -828,6 +720,10 @@ function initTrace() {
     $("trace-strip").textContent = strip;
     $("trace-status").textContent = fold("status", current) ?? "";
 
+    const active = milestones.findLast((item) => item.index <= current);
+    for (const item of milestones) {
+      item.link.setAttribute("aria-current", item === active ? "step" : "false");
+    }
     dots.forEach((dot, at) => {
       dot.classList.toggle("seen", at < current);
       if (at === current) {
@@ -903,58 +799,6 @@ function initHookWalkthrough() {
     all.setAttribute("aria-pressed", String(index === null));
   }
   select(1);
-}
-
-function initLoop() {
-  const list = byId("loop-nodes");
-  let timer = 0;
-  const nodes = LOOP_NODES.map((node, index) => {
-    const item = el("li", index === LOOP_DECISION ? "loop-node loop-decision" : "loop-node");
-    item.dataset.tag = node.tag;
-    item.append(
-      button("loop-pill", node.label, () => {
-        stopAnimation();
-        select(index);
-      }),
-    );
-    if (index === LOOP_DECISION) {
-      item.append(el("span", "loop-exit", m.exit()));
-    }
-    list.append(item);
-    return item;
-  });
-
-  function select(index: number) {
-    const node = LOOP_NODES[index];
-    nodes.forEach((item, at) => item.classList.toggle("on", at === index));
-    byId("loop-tag").textContent = node.tag;
-    byId("loop-title").textContent = node.title;
-    byId("loop-text").textContent = node.text;
-    byId("loop-code").textContent = node.code;
-  }
-
-  function stopAnimation() {
-    window.clearInterval(timer);
-    timer = 0;
-    list.classList.remove("done");
-  }
-
-  byId("loop-animate").addEventListener("click", () => {
-    stopAnimation();
-    let at = 0;
-    select(LOOP_LAP[at]);
-    timer = window.setInterval(() => {
-      at += 1;
-      if (at === LOOP_LAP.length) {
-        window.clearInterval(timer);
-        timer = 0;
-        list.classList.add("done");
-        return;
-      }
-      select(LOOP_LAP[at]);
-    }, LOOP_INTERVAL_MS);
-  });
-  select(0);
 }
 
 function toolAccess(tool: (typeof TOOLS)[number], mode: keyof typeof MODES) {
@@ -1188,7 +1032,6 @@ function initPhases() {
 }
 
 initTrace();
-initLoop();
 initHookWalkthrough();
 initTools();
 initModel();

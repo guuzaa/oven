@@ -18,6 +18,9 @@ import {
   Workflow,
   Command,
   Puzzle,
+  Search,
+  Pencil,
+  ListChecks,
 } from "@lucide/astro";
 import "../../styles/docs.css";
 
@@ -36,7 +39,6 @@ const groups = [
     title: m.how(),
     icon: Workflow,
     links: [
-      ["loop", m.loop()],
       ["model", m.model()],
       ["tools", m.tools()],
       ["plan", m.plans()],
@@ -65,6 +67,11 @@ const groups = [
       ["more", m.design()],
     ],
   },
+];
+const modes = [
+  { name: "Ask", icon: Search, goal: m.askGoal(), example: m.askExample(), effect: m.askEffect() },
+  { name: "Agent", icon: Pencil, goal: m.agentGoal(), example: m.agentExample(), effect: m.agentEffect() },
+  { name: "Plan", icon: ListChecks, goal: m.planGoal(), example: m.planExample(), effect: m.planEffect() },
 ];
 const shortcuts = [
   [m.folder(), "⌘ O", "Ctrl + O"],
@@ -177,19 +184,54 @@ export function getStaticPaths() {
             </li>
             <li>
               <h3>{m.first()}</h3>
-              <p>
+              <p data-terminal>
+                <Rich text={m.askCli()} />
+              </p>
+              <p data-desktop>
                 <Rich text={m.ask()} />
               </p>
               <div class="mt-4 flex items-start gap-3 rounded-xl border border-rule bg-surface p-4 font-mono text-sm">
                 <img src="/icon.svg" width="22" height="22" alt="" />
                 {m.question()}
               </div>
+              <p class="mt-3">{m.expect()}</p>
             </li>
           </ol>
         </fieldset>
+        <fieldset class="mt-10 min-w-0">
+          <legend class="mb-4 text-lg font-semibold">{m.compare()}</legend>
+          <div class="mode-picker">
+            {modes.map(({ name, icon: Icon, goal, example, effect }, index) => (
+              <div>
+                <label>
+                  <input
+                    type="radio"
+                    class="sr-only"
+                    name="example-mode"
+                    checked={index === 0}
+                    value={name}
+                  />
+                  <Icon size={17} />
+                  <strong>{name}</strong>
+                  <span>{goal}</span>
+                </label>
+                <div class="mode-example">
+                  <p class="font-medium">{example}</p>
+                  <p class="mt-2 text-sm text-secondary">{effect}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+        <p class="mt-4 text-sm">
+          <Rich text={m.further()} />
+        </p>
       </section>
       <section id="trace">
-        <h2>{m.trace()}</h2>
+        {/* Keep old #loop bookmarks pointing to the walkthrough. */}
+        <h2 id="loop" class="scroll-mt-16">
+          {m.trace()}
+        </h2>
         <p class="doc-intro">
           <Rich text={m.traceIntro()} />
         </p>
@@ -201,15 +243,7 @@ export function getStaticPaths() {
           tabindex="0"
           aria-label={m.tracer()}
         >
-          <ol class="lanes" id="trace-lanes" aria-label={m.active()}>
-            <li data-lane="tui">tui</li>
-            <li data-lane="app">app</li>
-            <li data-lane="agent">agent</li>
-            <li data-lane="llm">llm</li>
-            <li data-lane="host">host</li>
-            <li data-lane="mem">mem</li>
-          </ol>
-
+          <div class="milestones" id="trace-milestones"></div>
           <div class="trace-body">
             <div class="window trace-screen" aria-label={m.output()}>
               <div class="window-bar" aria-hidden="true">
@@ -233,10 +267,22 @@ export function getStaticPaths() {
               </p>
               <h3 id="trace-title"></h3>
               <p id="trace-text"></p>
-              <h4>{m.events()}</h4>
-              <ul class="trace-events" id="trace-events"></ul>
-              <h4>{m.where()}</h4>
-              <p class="trace-where" id="trace-where"></p>
+              <details>
+                <summary>{m.technical()}</summary>
+                <ol class="lanes" id="trace-lanes" aria-label={m.active()}>
+                  <li data-lane="tui">tui</li>
+                  <li data-lane="app">app</li>
+                  <li data-lane="agent">agent</li>
+                  <li data-lane="llm">llm</li>
+                  <li data-lane="host">host</li>
+                  <li data-lane="mem">mem</li>
+                </ol>
+
+                <h4>{m.events()}</h4>
+                <ul class="trace-events" id="trace-events"></ul>
+                <h4>{m.where()}</h4>
+                <p class="trace-where" id="trace-where"></p>
+              </details>
             </article>
           </div>
 
@@ -289,27 +335,6 @@ export function getStaticPaths() {
         </details>
       </section>
 
-      <section id="loop">
-        <h2>{m.loopTitle()}</h2>
-        <p class="doc-intro">
-          <Rich text={m.loopIntro()} />
-        </p>
-        <div class="loop">
-          <div class="loop-flow">
-            <ol class="loop-nodes" id="loop-nodes"></ol>
-            <button class="ctl ctl-main" type="button" id="loop-animate">
-              {m.animate()}
-            </button>
-          </div>
-          <article class="mode loop-detail" aria-live="polite">
-            <p class="mode-tag" id="loop-tag"></p>
-            <h3 id="loop-title"></h3>
-            <p id="loop-text"></p>
-            <pre class="doc-code" id="loop-code"></pre>
-          </article>
-        </div>
-      </section>
-
       <section id="model">
         <h2>{m.model()}</h2>
         <p class="doc-intro">
@@ -321,44 +346,57 @@ export function getStaticPaths() {
             <p class="mode-tag" id="model-tag"></p>
             <h3 id="model-title"></h3>
             <p id="model-text"></p>
-            <pre class="doc-code" id="model-code"></pre>
+            <details>
+              <summary>{m.sample()}</summary>
+              <pre class="doc-code" id="model-code"></pre>
+            </details>
             <p class="model-takes" id="model-takes"></p>
           </article>
         </div>
-        <ul class="facts">
-          <li>
-            <Rich text={m.axis()} />
-          </li>
-          <li>
-            <Rich text={m.options()} />
-          </li>
-          <li>
-            <Rich text={m.levels()} />
-          </li>
-        </ul>
+        <details>
+          <summary>{m.settingsDetail()}</summary>
+          <ul class="facts">
+            <li>
+              <Rich text={m.axis()} />
+            </li>
+            <li>
+              <Rich text={m.options()} />
+            </li>
+            <li>
+              <Rich text={m.levels()} />
+            </li>
+          </ul>
+        </details>
       </section>
 
       <section id="tools">
         <h2>{m.tools()}</h2>
         <p class="doc-intro">{m.toolsIntro()}</p>
-        <div class="tool-panel">
-          <div class="tabs" role="tablist" aria-label={m.mode()} id="tool-modes"></div>
-          <ul class="tool-grid" id="tool-grid"></ul>
-          <p class="tool-legend">
-            <span class="badge badge-ok">{m.offered()}</span>
-            <span class="badge badge-ask">{m.asks()}</span>
-            <span class="badge badge-off">{m.hidden()}</span>
-            <span class="badge badge-ex">{m.exclusive()}</span>
-            <span class="tool-mode-note" id="tool-mode-note"></span>
-          </p>
-        </div>
+        <details>
+          <summary>{m.toolDetail()}</summary>
+          <div class="tool-panel">
+            <div class="tabs" role="tablist" aria-label={m.mode()} id="tool-modes"></div>
+            <ul class="tool-grid" id="tool-grid"></ul>
+            <p class="tool-legend">
+              <span class="badge badge-ok">{m.offered()}</span>
+              <span class="badge badge-ask">{m.asks()}</span>
+              <span class="badge badge-off">{m.hidden()}</span>
+              <span class="badge badge-ex">{m.exclusive()}</span>
+              <span class="tool-mode-note" id="tool-mode-note"></span>
+            </p>
+          </div>
+        </details>
+        <details>
+          <summary>{m.discover()}</summary>
 
-        <h3 class="doc-sub">{m.discover()}</h3>
-        <p>
-          <Rich text={m.discovery()} />
-        </p>
+          <p>
+            <Rich text={m.discovery()} />
+          </p>
+        </details>
         <h3 class="doc-sub">{m.five()}</h3>
-        <p class="doc-intro">{m.parallel()}</p>
+        <p class="doc-intro">
+          <Rich text={m.parallel()} />
+        </p>
         <div class="par">
           <div class="par-head">
             <button class="ctl ctl-main" type="button" id="par-run">
@@ -398,10 +436,12 @@ export function getStaticPaths() {
             </article>
           </div>
           <div class="plan-right">
-            <h4>{m.prompt()}</h4>
-            <ol class="prompt-stack" id="plan-stack"></ol>
             <h4>{m.widget()}</h4>
             <ul class="plan-todos" id="plan-todos"></ul>
+            <details>
+              <summary>{m.planDetail()}</summary>
+              <ol class="prompt-stack" id="plan-stack"></ol>
+            </details>
           </div>
         </div>
         <ul class="facts">
@@ -422,24 +462,24 @@ export function getStaticPaths() {
         <p class="doc-intro">
           <Rich text={m.subIntro()} />
         </p>
-        <div class="sub">
-          <div class="sub-roles">
-            <article class="mode">
-              <p class="mode-tag">explore</p>
-              <h3>{m.readonly()}</h3>
-              <p>
-                <Rich text={m.readOnlyBody()} />
-              </p>
-            </article>
-            <article class="mode">
-              <p class="mode-tag mode-tag-alt">general</p>
-              <h3>{m.full()}</h3>
-              <p>
-                <Rich text={m.fullBody()} />
-              </p>
-            </article>
-          </div>
-
+        <div class="sub-roles">
+          <article class="mode">
+            <p class="mode-tag">explore</p>
+            <h3>{m.readonly()}</h3>
+            <p>
+              <Rich text={m.readOnlyBody()} />
+            </p>
+          </article>
+          <article class="mode">
+            <p class="mode-tag mode-tag-alt">general</p>
+            <h3>{m.full()}</h3>
+            <p>
+              <Rich text={m.fullBody()} />
+            </p>
+          </article>
+        </div>
+        <details>
+          <summary>{m.taskDetail()}</summary>
           <div class="sub-life">
             <h4>{m.life()}</h4>
             <div class="life" id="life"></div>
@@ -450,25 +490,25 @@ export function getStaticPaths() {
             <div class="tabs" role="tablist" aria-label={m.delivery()} id="sub-modes"></div>
             <ol class="seq" id="sub-seq"></ol>
           </div>
-        </div>
-        <ul class="facts">
-          <li>
-            <Rich text={m.wait()} />
-          </li>
-          <li>
-            <Rich text={m.stop()} />
-          </li>
-          <li>
-            <Rich text={m.duration()} />
-          </li>
-        </ul>
+          <ul class="facts">
+            <li>
+              <Rich text={m.wait()} />
+            </li>
+            <li>
+              <Rich text={m.stop()} />
+            </li>
+            <li>
+              <Rich text={m.duration()} />
+            </li>
+          </ul>
+        </details>
       </section>
 
       <section id="memory">
         <h2>{m.memory()}</h2>
         <p class="doc-intro">{m.memoryIntro()}</p>
         <div class="memory">
-          <div class="window mem-file">
+          <div class="window mem-file" role="group" aria-label={m.noteExample()}>
             <div class="window-bar" aria-hidden="true">
               <i></i>
               <i></i>
@@ -477,10 +517,10 @@ export function getStaticPaths() {
             </div>
             <pre><span class="t-dim">---</span>
 <span class="t-prompt">kind:</span> fact
-<span class="t-prompt">description:</span> Integration tests need OVEN_TEST_PROXY=1 or they hang on DNS.
+<span class="t-prompt">description:</span> {m.noteSummary()}
 <span class="t-prompt">source:</span> 01J8Z…
 <span class="t-dim">---</span>
-<span class="t-out">Run `OVEN_TEST_PROXY=1 cargo test -p tiny-cli`. Without it the resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
+<span class="t-out">{m.noteText()}</span></pre>
           </div>
           <div class="mem-side">
             <dl class="mem-scopes">
@@ -515,30 +555,33 @@ export function getStaticPaths() {
           <div class="phase-map" id="phase-map"></div>
           <p class="phase-text" id="phase-text" aria-live="polite"></p>
         </div>
-        <ol class="steps">
-          <li class="step">
-            <h3>{m.save()}</h3>
-            <p>
-              <Rich text={m.saveBody()} />
-            </p>
-          </li>
-          <li class="step">
-            <h3>{m.publish()}</h3>
-            <p>
-              <Rich text={m.publishBody()} />
-            </p>
-          </li>
-          <li class="step">
-            <h3>{m.compact()}</h3>
-            <p>{m.compactBody()}</p>
-          </li>
-          <li class="step">
-            <h3>{m.idle()}</h3>
-            <p>
-              <Rich text={m.idleBody()} />
-            </p>
-          </li>
-        </ol>
+        <details>
+          <summary>{m.endDetail()}</summary>
+          <ol class="steps">
+            <li class="step">
+              <h3>{m.save()}</h3>
+              <p>
+                <Rich text={m.saveBody()} />
+              </p>
+            </li>
+            <li class="step">
+              <h3>{m.publish()}</h3>
+              <p>
+                <Rich text={m.publishBody()} />
+              </p>
+            </li>
+            <li class="step">
+              <h3>{m.compact()}</h3>
+              <p>{m.compactBody()}</p>
+            </li>
+            <li class="step">
+              <h3>{m.idle()}</h3>
+              <p>
+                <Rich text={m.idleBody()} />
+              </p>
+            </li>
+          </ol>
+        </details>
       </section>
 
       <PluginGuide />

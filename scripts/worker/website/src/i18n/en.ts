@@ -207,7 +207,7 @@ export default {
   docs: {
     title: "Documentation",
     description:
-      "Start a coding session on desktop or in the terminal. Explore models, tools and memory. Install and write Lua plugins.",
+      "Open a project and ask your first question. Follow a code change to learn how to switch modes, check tests and resume a chat.",
     tracer: "Turn tracer",
     active: "Active crates",
     output: "What the TUI shows",
@@ -221,9 +221,8 @@ export default {
     top: "Back to top",
     start: "Get started",
     quick: "Quickstart",
-    trace: "Trace a turn",
+    trace: "A change in action",
     how: "How Oven works",
-    loop: "Agent loop",
     model: "Model & effort",
     tools: "Tool calls",
     plans: "Plans & checklists",
@@ -237,7 +236,7 @@ export default {
     reference: "Reference",
     controls: "Desktop controls",
     terminalUsage: "Terminal usage",
-    shortcuts: "TUI shortcuts",
+    shortcuts: "Terminal shortcuts",
     inspect: "Inspect a run",
     design: "Design notes",
     folder: "Open a folder",
@@ -262,71 +261,67 @@ export default {
     protocol: "Protocol",
     protocolNote: "Commands and events shared by both interfaces.",
     heading: "Oven documentation",
-    intro: "Connect a model and explore your project with Oven on desktop or in the terminal.",
+    intro: "New to a codebase? Ask Oven which file to open first and follow the code from there.",
     getDesktop:
-      "[Get Oven Desktop](/downloads#desktop) for Apple Silicon Macs or Windows x64. Launch Oven and choose **Open project** to select a trusted folder.",
+      "[Download Oven Desktop](/downloads#desktop) for an Apple silicon Mac or Windows x64 PC. Launch Oven, click **Open project** and choose a folder you trust.",
     getCli:
-      "[Install the CLI](/downloads#install), restart your terminal and change to the project directory.",
+      "[Install the CLI](/downloads#install), open a new terminal and change to your project directory.",
     setupDesktop:
-      "Choose a provider and enter your API key. Check the model ID and base URL, then select **Save and use**.",
+      "In **Add model**, select your provider and enter your API key. Check the model ID and base URL, then click **Save and use**.",
     setupCli:
-      "Run `oven model add` to configure your provider and API key. Start a conversation with `oven`.",
-    ask: "Select **Ask** mode to explore the code. Oven can read files and will ask before running a command.",
+      "Run `oven model add` and follow the prompts for your provider and API key. Then type `oven` to open a chat.",
+    ask: "Choose **Ask** from the mode menu below the input and send this question.",
     traceIntro:
-      "Follow a request to add `--json` to `tiny ls` in Plan mode. Select a step to see the terminal output, active Rust crates and events. Use the left and right arrow keys to move between steps.",
+      "How could another program read the file list from `tiny ls`? Play this Plan mode example to see Oven add a `--json` flag. Use the left and right arrow keys to go at your own pace.",
     pluginHost: "The app uses oven-plugin for the plugin contract and oven-lua to run Lua callbacks.",
-    loopIntro:
-      "Each `Agent::step` sends one request to the model and runs the tools it asks for. `Agent::run` normally finishes on a reply without tool calls. A [before_finish hook](#8-before_finish) can request another step or abort the turn. Select a stage or play the animation to follow two steps.",
     effort:
-      "The model and the reasoning effort are one selection, read again at every step. The effort is a single axis —`none`, `minimal`, `low`, `medium`, `high`,`xhigh`, `max`, or a token budget. Pick a vendor to see how it interprets the selected effort.",
+      "Start with the model’s default. For a tricky bug, you might want the model to spend more time reasoning. Pick a provider to see which settings its models support.",
     toolsIntro:
-      "Every tool declares what it may do — read, write, execute or reach outside — and the mode decides what that means. Switch modes to compare the default profile.",
+      "Which tools can read files, edit code or run tests? Open the list and switch modes to see what needs approval.",
     discovery:
       'The runtime can keep large Lua and MCP tool sets out of the initial request. The model uses `tool_search` to find matching schemas and `tool_invoke` to call a result. Mode restrictions, plugin filters and approvals still apply. In `~/.oven/config.toml`, set `discovery` under `[runtime]` to `"auto"` (default), `"always"` or `"off"` for direct calls only.',
     parallel:
-      "Calls from one reply run at the same time. Approvals are asked one by one in the model's order, tools that rewrite a file or talk to the user take turns, and results enter the history in the order the model asked — which is what a provider expects back.",
+      "The two file edits take turns. The search and other checks can run at the same time. Run the example to compare the finish order with the order in the chat history.",
     planIntro:
-      "There is no separate todo mode: the checklist lives on **plan** mode. <kbd>Shift</kbd>+ <kbd>Tab</kbd> switches live; the next step picks it up. Each `todo_write` replaces the whole list. Walk through one plan.",
+      "The flag is in place. Did the tests run yet? Check the open items in **Plan**. In the terminal, switch with <kbd>Shift</kbd> + <kbd>Tab</kbd>. The change takes effect on the next step.",
     subIntro:
-      "The `task` tool hands a self-contained job to another `Agent` with its own history, on the same router and the same tool instances. Only its final report comes back as the tool result.",
+      "Oven can give a subagent a focused job like finding the file that prints the list. It works in a separate conversation and brings back a report.",
     readOnlyBody:
-      "Every tool whose permission is *read*: `file_read`, `glob`, `grep`, `web_fetch`, `memory_read`… The only role plan mode allows.",
-    fullBody:
-      "Everything except `answer`, `todo_write`, `task`, `task_output` and the memory writers: no questions, no plan, no nesting.",
+      "Finds code, reads files and reports where to look. **Plan** can only delegate to this role.",
+    fullBody: "Can edit files and run tests. It can’t ask you questions or delegate the work again.",
     memoryIntro:
-      "Oven saves project facts and personal preferences as local Markdown files. New sessions can use these notes to recall details such as which environment variables a test needs.",
+      "Last time, a missing environment variable held up the tests. Oven can save that detail in a project note so it’s there when you start a new chat.",
     catalog:
-      "**Facts** can go stale, so the model checks them against the code. **Preferences** are followed unless you or the project instructions say otherwise. The catalog is rendered once when the agents are built, so it stays a cached prompt prefix; a new memory shows up in the catalog next session.",
+      "Check saved **facts** against the code as projects change. **Preferences** like “keep commit messages short” can follow you across projects.",
     memoryTools:
-      "Use `memory_list`, `memory_search`, `memory_read`, `memory_write` (upsert by id), `memory_forget`. Humans use `/memory` or `oven mem`. `--amnesia` turns it all off.",
+      "Use `/memory` or `oven mem` to inspect or delete notes. Start with `oven --amnesia` to turn memory off for this session.",
     endingIntro:
-      "Each turn ends with `Completed`, `Cancelled` or `Failed`. Select a phase to see what Oven is doing.",
+      "If Oven seems to pause, check the status. It may need your approval to run a command, or it may be ready for your next question.",
     saveBody:
       "Oven saves committed messages and checklist changes to the session file in `~/.oven/sessions/`.",
-    publishBody:
-      "Connected clients receive the latest `AppState`, including the phase, checklist and token usage.",
+    publishBody: "The app updates the status, checklist and token count.",
     compactBody: "At 80% context usage by default, Oven summarizes the conversation and keeps the checklist.",
     idleBody:
       "Oven processes queued inputs in order. With an empty queue, press <kbd>Esc</kbd> twice to rewind the last exchange.",
     controlsBody:
       "Use the Projects sidebar to resume a conversation. Choose the model below the input and select Ask, Plan or Agent. Open Trace in the top right to inspect model requests and tool calls.",
     interactive: "interactive",
-    tty: "Needs a real terminal. Sessions are saved as JSONL under `~/.oven/sessions/`.",
-    headless: "headless",
+    tty: "To pick up where you left off, run `oven -c` in the same project directory.",
+    headless: "Scripts",
     pipe: "No TUI: prints the answer to stdout and exits, which makes it scriptable. Without `-Q`,`oven` in a pipe prints its usage and exits with code 2.",
     traceCmd:
       "Type `/trace` for live counts. After the turn, use the CLI to inspect tool calls, retries, tokens and timing.",
     privacy:
       "Default traces in `.oven/trace/` omit free text. Start Oven with `--trace full` to keep event bodies that may contain sensitive information, or `--trace quiet` to skip writing a trace. Session history and memory are separate.",
-    workspace: "workspace scope: facts about this repository",
-    user: "user scope: preferences that follow you",
+    workspace: "For this project, like a test environment variable.",
+    user: "Across projects, like your preferred commit format.",
     send: "send the prompt",
     cycle: "cycle **agent** → **plan** → **ask** (read-only, shell needs approval)",
     cancel: "cancel a running turn, or rewind the last exchange",
     mention: "mention a file",
     shell: "run a shell command yourself",
     quit: "quit",
-    switchModel: "switch model: `/model <id> [none|low|medium|high]`",
+    switchModel: "switch with `/model <id>`, optionally followed by [reasoning effort](#model)",
     configure: "configure a provider",
     showPlan: "show mode and checklist. Use `/plan on` or `/plan off` to switch",
     manage: "[inspect and manage plugins](#plugins)",
@@ -336,33 +331,31 @@ export default {
     memories: "list, show or remove memories",
     counts: "show live counts and the run ID",
     newSession: "start a new session",
-    loopTitle: "The agent loop",
     planTitle: "Plan mode & the checklist",
     runTitle: "Run Oven in a terminal",
-    inside: "Inside the TUI",
+    inside: "Terminal shortcuts and commands",
     readDesign: "Read the design notes",
     open: "Open your project",
     connect: "Connect a model",
     first: "Ask your first question",
     discover: "How the model finds tools",
     five: "One reply, five calls",
-    readonly: "Read-only",
-    full: "Full tool set",
+    readonly: "Search and read",
+    full: "Edit and test",
     quiz: "Would oven remember this?",
     save: "Save",
-    publish: "Publish",
+    publish: "Refresh the view",
     compact: "Compact if needed",
-    idle: "Return to idle",
-    chatTui: "Chat in the TUI",
+    idle: "Ready for another question",
+    chatTui: "Chat in the terminal",
     oneShot: "One-shot with `-Q`",
     keys: "Keys",
     commands: "Slash commands",
     events: "Events",
     where: "Where",
-    finished: "Finished events (completion order)",
-    history: "History (request order)",
-    prompt: "System prompt of the next request",
-    widget: "Checklist widget",
+    finished: "Finish order",
+    history: "Order in the chat",
+    widget: "Checklist",
     life: "Lifecycle — click a state",
     interface: "Choose an interface",
     crates: "Explore the crates behind this turn",
@@ -372,16 +365,14 @@ export default {
       "**Request and options are separate.** The request is the conversation and the model it goes to; the options are how we ask — sampling, reasoning effort, provider-private fields. One request can go out with different options.",
     levels:
       '**The model decides.** A model with levels takes those levels, one with only a switch reads any level as "on", one with a fixed depth takes no field at all — and the switch says it out loud: `zhipu/glm-5.3 only has a reasoning switch; high will be treated as on`.',
-    whole:
-      "**Whole list, every time.** At most 40 items and only one `in_progress`; an invalid list is rejected and the old one stays.",
+    whole: "**One item at a time** A list holds up to 40 items. Only one can be in progress.",
     switches:
-      "**Survives mode switches.** Leaving plan mode drops the plan prompt and `todo_write` , but a non-empty list stays in the prompt.",
-    saved:
-      "**Persisted.** The list is saved as a `TodoList` record in the session file, so a resumed session shows it again.",
-    wait: "**Never waits on you.** A subagent's turn has no request sink, so it can't ask for approval or a question; its role decides what it may do.",
-    stop: "**Stops with its parent.** One cancel token per subagent, linked to app shutdown, to the turn that spawned it and to `/agents stop`.",
+      "**Changing modes** Oven can still see unfinished work. Switch back to Plan to update the list.",
+    saved: "**Picking up later** Reopen the chat to see the unfinished list.",
+    wait: "**Give a clear brief** A subagent can’t ask you questions or request approval.",
+    stop: "**Stop a task** Use `/agents stop`, cancel the turn or quit Oven.",
     duration:
-      "**Lives for the app run.** Only the `task` call and its report are saved. By default 4 run at once and the rest queue as *pending*.",
+      "**How many at once?** By default four can run at a time. The rest wait. The session saves just the task requests and reports.",
     tuiLayer: "keys, screen, `oven` binary",
     appLayer: "runtime actor, sessions, subagents, slash commands, plugin approvals and tool mounting",
     agentLayer: "the loop, the tool protocol, todos, prompts",
@@ -393,24 +384,53 @@ export default {
     hidden: "hidden",
     exclusive: "exclusive",
     docs: "Docs",
-    question: "Where does this project start? Walk me through the entry point.",
+    question:
+      "Which file runs first when this project starts? Pick a function there and show me what it calls next.",
     play: "Play",
-    animate: "Animate the loop",
     runStep: "Run the step",
     allNotes: "All design notes",
     terminal: "Terminal",
+    askCli:
+      "Press <kbd>Shift</kbd> + <kbd>Tab</kbd> until you see **Ask**. Type the question below and press <kbd>Enter</kbd>.",
+    expect:
+      "Open the file Oven names and follow the function calls. If a step surprises you, ask “Why does this happen here?”",
+    compare: "What would you like Oven to do next?",
+    askGoal: "Explore",
+    agentGoal: "Make a change",
+    planGoal: "Track a task",
+    askExample: "How does the file list sort names?",
+    agentExample: "Sort the file list by name and run the relevant tests.",
+    planExample:
+      "Add a JSON output option. Find where the file list is printed, update the code and run the tests.",
+    askEffect: "Oven can search and read files. Editing tools are off. Commands need your approval.",
+    agentEffect:
+      "Oven can edit files and run commands directly. Look for the changes and test results in the chat.",
+    planEffect:
+      "Oven tracks progress on a checklist. Like Agent, Plan can edit files and run commands directly.",
+    technical: "Events and source files",
+    sample: "Show example code",
+    settingsDetail: "Set reasoning effort",
+    further: "[Desktop shortcuts](#desktop) · [Terminal commands](#tui) · [Compare permissions](#tools)",
+    planDetail: "See the instructions sent to the model",
+    toolDetail: "Compare tools by mode",
+    taskDetail: "Task status and reports",
+    endDetail: "What happens at the end of a turn",
+    noteExample: "Sample project note",
+    noteText:
+      "Run `OVEN_TEST_PROXY=1 cargo test -p tiny-cli`. Without the variable, each test waits 30 seconds for DNS.",
+    noteSummary: "Integration tests need OVEN_TEST_PROXY=1",
   },
   plugins: {
     intro:
-      "The **v0.2.0 downloads** predate plugins. For the Lua preview, build the `plugin` branch from the repository root. Both clients embed Lua 5.4.",
+      "If you often ask Oven to review changes and spot missing tests, save that request as `/review`. The **v0.2.0 downloads** predate plugins. Get the [Oven source](https://github.com/guuzaa/oven) and run one of these commands from the repository root.",
     installBody:
       "Save [review.lua](#write-plugins) in `.oven/plugins/` for this project or `~/.oven/plugins/` for all projects. Create the folder if needed. Run `/plugins reload`, then `/plugins` to confirm discovery.",
     inspect:
       "Run `/plugins inspect review`. Check the path, source and capabilities ( `command` and `prompt`). Only approve trusted code. Hooks can see tool arguments and draft answers.",
     approveBody:
-      "Desktop · **Approve and enable** <br /> Terminal · Empty composer → <kbd>Ctrl</kbd> + <kbd>Y</kbd> → check `/plugins enable review <digest>` → <kbd>Enter</kbd>. Close with `/plugins close`.",
+      "On desktop, click **Approve and enable**.<br />In the terminal, clear the input and press <kbd>Ctrl</kbd> + <kbd>Y</kbd>. Check the filled-in `/plugins enable review <digest>` and press <kbd>Enter</kbd>. Use `/plugins close` to close the panel.",
     reviewBody:
-      "Try `/review focus on error handling`. The focus stays in history. Review instructions last one turn.",
+      "Try `/review focus on error handling`. Look for file names and line numbers in the reply. The review instructions apply only to this turn.",
     updateBody:
       "After edits, run `/plugins reload`, inspect the diff and approve the new snapshot. Approval is path-specific. If an update fails, check `/plugins` for the active version.",
     remove:
@@ -459,103 +479,65 @@ export default {
     subagent: "subagent",
     memory: "memory",
     ending: "ending",
-    start: "oven starts",
+    start: "Open tiny-cli",
     startBody:
-      "AppBuilder resolves the runtime profile, loads provider settings, project instructions, skills and memory, and mounts tools and MCP servers. Oven checks plugin snapshots against local approvals before activating external plugins. The default profile supplies the agent modes, subagent roles and /loop command.",
+      "The project is open. Look for plan at the bottom of the terminal. A checklist will track the work.",
     planIdle: "plan · idle",
     enter: "You press Enter",
-    enterBody:
-      "The composer hands the text to App::submit, which classifies it once: a registered slash command such as /model, !cmd for your own shell, otherwise chat. The driver is idle, so it goes to the runtime's inbox; a chat typed while tools run is parked and rides along with the next request.",
+    enterBody: "Name the command and the flag you want. Oven can find the code that prints the list.",
     sending: "plan · sending",
-    begin: "The runtime starts a turn",
+    begin: "Work begins",
     beginBody:
-      "start_turn mints a TurnId, moves the phase to Running and builds the TurnContext: a cancel token, the shared Selection (mode, model and reasoning effort), the RunPolicy (200 steps by default) and the request sink approvals and questions go through. It then awaits the turn in a select! that also watches shutdown and registry wake-ups.",
+      "The status changes from sending to working. Everything from this message to the answer counts as one turn.",
     working: "plan · working",
-    run: "Agent::run opens the turn",
-    runBody:
-      "It emits Started, resets the per-turn todo flags, clears a checklist that finished last turn and pushes your message into the history. The loop sits in a biased select! on the cancel token, so Esc Esc stops it at any await point.",
-    build: "Step 1 · build the request",
+    run: "Changed your mind?",
+    runBody: "While Oven is working, press Esc twice to stop the turn.",
+    build: "Step 1 · Get ready",
     buildBody:
-      "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab or /model mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
-    stream: "Stream the reply",
-    streamBody:
-      "The router streams the reply: thinking deltas first, then the first tool-call JSON closes the thinking window and ThinkingDone carries its length. Usage arrives as the provider sends it, which is what drives the context gauge. This reply asks for two calls: todo_write and task.",
-    both: "Run both calls at once",
+      "The model receives your request and the project instructions. Plan also asks it to break down the work.",
+    stream: "Read the reply",
+    streamBody: "The model asks for a checklist and a search for the code that prints the file list.",
+    both: "Plan and search together",
     bothBody:
-      "Each call is resolved to its tool, then gated: plan mode lets both run without asking. Started goes out for both and they run at once. The checklist is replaced when the step commits — after both calls land, so the widget appears before the step ends.",
+      "Neither job has to wait for the other. The checklist shows three items, with the first underway.",
     find: "Find where ls renders output",
     flag: "Add the --json flag",
     test: "Run the tests",
     first: "plan · step 1 · 2 tools",
     explore: "explore#1 goes to work",
     exploreBody:
-      "task hands a SpawnRequest to the subagent supervisor, which registers explore#1 as pending, takes a concurrency slot and runs a fresh Agent with read-only tools and its own history. Its events go straight to the bus under its own agent id, so the TUI routes them to the strip and its viewer, never to the main transcript.",
+      "The status strip shows explore#1, the subagent looking for the output code. It can read files but can’t edit them.",
     strip: "◆ explore#1 · running 4.2s · 3 tools · find how ls prints",
     report: "The report comes back",
     reportBody:
-      "The subagent's final answer, capped at 16 KB, becomes the task tool result; the agent itself is dropped and only its counters stay in the registry. Both results are written to the history in the order the model asked for them, and the step ends.",
+      "The search points to src/ls.rs. The main conversation gets the report. Open /agents 1 to follow the search.",
     doneStrip: "◇ explore#1 · done 12.3s · 6 tools",
     edit: "Step 2 · edit the code",
     editBody:
-      "The model calls file_edit and todo_write. file_edit is exclusive, so two edits from one reply never overlap and neither loses the other's change. The write goes through oven-host, which keeps paths inside the workspace, and the tool's view carries the diff the transcript paints.",
+      "Look at the two added lines. The first declares the flag. The second switches to JSON output when the flag is present.",
     second: "plan · step 2",
     tests: "Step 3 · run the tests",
     testsBody:
-      "bash has execute permission: it runs unattended in agent and plan mode, while ask mode parks the turn on an approval prompt (phase Awaiting) until you answer. The command runs to completion and its output comes back as one result, capped at 64 KiB on the way into the history. This step used tools but did not touch the checklist.",
+      "All 14 tests passed, including prints_json. If that test failed, Oven could compare the actual output with the expected JSON, fix the code and try again.",
     third: "plan · step 3",
-    reminder: "Step 4 · the plan reminder",
+    reminder: "Step 4 · Check off the last item",
     reminderBody:
-      "Five tool rounds have used tools but not todo_write, so this request appends a user message wrapped in <reminder> — it lives only in the request, never in the history. The counter then starts over. The model marks every item done and, in the same reply, saves something it learned.",
+      "Find the output code, add the flag, run the tests. All three items are checked. Compare them with the original request.",
     fourth: "plan · step 4",
     remember: "…and remembers a gotcha",
     rememberBody:
-      "The memory_write from that same reply. oven-mem checks the limits, writes .oven/memory/tests-need-proxy-flag.md atomically (temp file, then rename) and updates its index. The catalog in the system prompt is not re-rendered: that keeps the cached prompt prefix, and the model already has the write in its tool result.",
+      "This project needs OVEN_TEST_PROXY=1 for integration tests. Oven saves a project note for future chats.",
     answer: "Step 5 · the answer",
     answerBody:
-      "A reply with no tool calls is final. Its text streams into the transcript and the turn emits Completed with its usage and duration — every turn emits exactly one Started and exactly one of Completed, Cancelled or Failed.",
+      "Try tiny ls --json. You should see a JSON array. The reply also tells you how the tests went.",
     finishing: "plan · finishing",
-    wrap: "The runtime wraps up",
+    wrap: "Save progress",
     wrapBody:
-      "The runtime appends only the new history records to the session file, plus a checklist snapshot, then publishes the new AppState: the levels — phase, mode, model, effort, checklist, usage, context size — beside the conversation. Past 80% of the context window it compacts now. The phase goes back to Idle and anything queued during the turn runs next.",
+      "Oven saves the chat and checklist. Run oven -c in this directory to resume the latest conversation.",
     context: "plan · idle · context 18%",
     fold: "Next prompt · the list folds away",
     foldBody:
-      "A finished checklist stays on screen until you write again. The next Agent::run starts by clearing it: TodosChanged with an empty list, and the widget collapses to nothing.",
-    open: "Open the turn",
-    openBody:
-      "Emits Started, resets the todo flags, clears a checklist finished last turn and pushes the user message. Everything below runs inside a select! on the cancel token.",
-    count: "Count the step",
-    countBody:
-      "Each provider round trip is numbered from 1. After max_iters steps (200 for the driver, 60 for a subagent) the loop asks whether to keep going; a subagent has nobody to ask, so its turn fails with max_iters exceeded.",
-    request: "Build the request",
-    requestBody:
-      "Mode, model and reasoning effort come from the shared Selection, read again every step. The request is the conversation and the model it goes to; the options are how we ask — the reasoning effort lives there, so one request can go out with different options. The system prompt is the frozen base plus the mode overlay. A checklist edit is a user message on the next request only. Five tool rounds without todo_write append a reminder on the following request, then the count restarts. Mode rules and plugin filters restrict tools. Larger sets can use tool_search and tool_invoke.",
-    streamDetails:
-      "Thinking and text deltas are forwarded as they arrive. Text or a tool-call delta closes the thinking window. A model that cannot stream goes out as a one-shot completion instead; the router retries transient provider errors.",
-    commit: "Commit the reply",
-    commitBody:
-      "The assistant message enters the history with its thinking time and token usage, and Usage is emitted right away for the context gauge.",
-    decision: "Did it ask for tools?",
-    decisionBody:
-      "A reply without tool calls is a candidate answer. A before_finish hook can abort or request another step within the turn budget. Otherwise Oven accepts the answer. Tool calls go through planning, permission checks and execution.",
-    resolve: "Resolve the calls",
-    resolveBody:
-      "Each call is matched to a mounted tool by name before anything runs. Its view (summary, diff), the parsed checklist for todo_write and the exclusive flag are worked out here.",
-    gate: "Gate them, one at a time",
-    gateBody:
-      "In the model's order: an unknown tool or one hidden by ask mode is rejected; one that needs approval parks the turn on a prompt (phase Awaiting) until you answer. A screen can answer one prompt at a time, so approvals are never asked together.",
-    parallel: "Run them together",
-    parallelBody:
-      "Started goes out for every call, then they run concurrently; exclusive tools take a lock in turn. Finished arrives in completion order, and output is capped at 64 KiB.",
-    order: "Commit in request order",
-    orderBody:
-      "One tool_result per call, in the order the model asked. A valid todo_write replaces the checklist and emits TodosChanged. If no todo_write ran, plan mode reminds the model next step — while the list is non-empty.",
-    followup: "Add what you typed meanwhile",
-    followupBody:
-      "Chats you typed while the tools were running are appended as user messages, so they ride along with the tool results on the next request.",
-    finish: "Close the step, go again",
-    finishBody:
-      "StepFinished carries why the step stopped (ToolUse or FinalAnswer). A tool step loops back to build the next request with the tool results in the history.",
+      "Ask Oven to document the flag in the README. The finished checklist disappears, and Oven still knows which flag you mean.",
     agentMode:
       "Agent mode permits reads, writes and shell commands. Writes still show up as tool calls in the transcript.",
     planMode: "Agent mode plus todo_write and the plan rules. task may only start read-only roles.",
@@ -577,26 +559,20 @@ export default {
     minimaxBody:
       "MiniMax-M3 has only a switch; MiniMax-M3.1-Flash thinks always and takes a level. Every request carries reasoning_split, so the thinking comes back as thinking and not as text.",
     agent: "agent mode",
-    agentBody:
-      "Agent mode: the model never sees todo_write. The system prompt is just the frozen base, built once per session.",
-    selectBody:
-      "The mode is written to the Selection the running agent shares, so the next step sends the plan rules and offers todo_write. /plan on does the same, but waits until the agent is free.",
-    writeBody:
-      "The model writes the whole list. The agent validates it, replaces its checklist and emits TodosChanged; the widget draws it straight away. The next request appends that list once as a user message. Later steps omit it until the list changes again.",
-    skip: "step skips todos",
+    agentBody: "Agent can edit code and run tests. Switch to Plan for a checklist.",
+    selectBody: "The checklist becomes available on the next step. When idle, you can also type /plan on.",
+    writeBody: "First up is finding the code that prints the list. The other two items are still waiting.",
+    skip: "Search the code",
     skipBody:
-      "A step called grep but not todo_write. One miss does not remind. After five such tool rounds the next request appends a user message wrapped in <reminder>, then the count restarts. It is never stored in the history.",
-    progress: "todo_write: progress",
-    progressBody: "A valid update replaces the list and clears the reminder.",
-    invalid: "invalid list",
-    invalidBody:
-      "Two items in_progress at once: the call fails with the reason, the old list stays and no TodosChanged is sent. The model reads the error and retries.",
+      "The search is still in progress. Oven reminds the model after five consecutive tool steps without a checklist update.",
+    progress: "Add the flag",
+    progressBody: "Found it. The first item is checked off and the second is underway.",
+    invalid: "Two active items?",
+    invalidBody: "Only one item can be in progress. Oven rejects the update and keeps the previous list.",
     done: "all done",
-    doneBody:
-      "Every item is completed or cancelled, so the list is finished — but it stays on screen for the rest of this turn.",
+    doneBody: "The code is in and the tests passed. All three items stay visible for you to check.",
     next: "next prompt",
-    nextBody:
-      "The next turn starts by clearing a finished list: TodosChanged with no items, the widget collapses and the empty list is saved, so a resume does not bring it back.",
+    nextBody: "Send another message and the completed checklist disappears.",
     pending: "Pending",
     pendingBody:
       "Registered and named (explore#1), waiting for one of the concurrency slots (4 by default). Cancelling it here releases it at once.",
@@ -651,17 +627,16 @@ export default {
     pause: "Pause",
     follow: "Follow one turn",
     all: "Show all",
-    exit: "no → Completed",
     offered: "offered",
     asks: "asks first",
     hidden: "hidden",
     exclusive: "exclusive",
-    empty: "no list · the widget takes no space",
+    empty: "No tasks yet",
     error: "✗ todo_write failed: more than one in_progress item",
     yes: "Yes",
     no: "No",
     reveal: "Would it?",
-    step: "Step",
+    step: "Scene",
     takes: "takes",
     foreground: "foreground",
     background: "background",
@@ -672,18 +647,21 @@ export default {
     exploreLog: "Agent explore: find how ls prints",
     reportLog: "  └ [explore#1 done · 3 steps, 6 tool calls · 8.4k tokens · 12.3s]",
     editLog: "Edit src/ls.rs",
-    testLog: "Ran cargo test",
+    testLog: "Ran OVEN_TEST_PROXY=1 cargo test",
     completedLog: "todo_write · 3 todos (0 in_progress, 3 completed)",
     memoryLog: "Memorized workspace/tests-need-proxy-flag",
     answerLog:
       "∙ Added `--json` to `tiny ls`; it prints the entries as a JSON array. All 14 tests pass. I noted that the integration tests need OVEN_TEST_PROXY=1.",
     nextLog: "› thanks! now mention it in the README",
-    toolQuestion: "tool calls?",
-    commitLabel: "commit reply",
-    steer: "steered prompts",
     reviewFlags: "explore: review the flags",
     envLabel: "<env> workspace · platform · date",
     instructionsLabel: "AGENTS.md / CLAUDE.md instructions",
     catalogLabel: "# Memory · catalog",
+    prepare: "Request",
+    locate: "Find code",
+    modify: "Edit",
+    verify: "Test",
+    deliver: "Results",
+    listTasks: "List three tasks",
   },
 } as const;

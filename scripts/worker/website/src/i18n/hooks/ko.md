@@ -1,6 +1,6 @@
 <h2 id="hook-timing">훅 실행 시점</h2>
 
-한 **턴**은 여러 **단계**로 구성될 수 있습니다. 각 단계에는 모델 요청 한 번과 그에 따른 도구 호출이 포함됩니다. 훅은 주 에이전트에서 실행됩니다.
+명령을 실행하기 직전에 막거나 답변을 보내기 전에 한 번 더 검토하려면 훅을 사용합니다. 아래 예시에서 주 에이전트가 한 턴 동안 어떤 순서로 훅을 호출하는지 확인해 보세요.
 
 바로 가기 [session_start](#1-session_start) · [before_turn](#2-before_turn) · [before_step](#3-before_step) · [build_context](#4-build_context) · [before_tool_call](#5-before_tool_call) · [after_tool_call](#6-after_tool_call) · [after_step](#7-after_step) · [before_finish](#8-before_finish).
 

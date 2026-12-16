@@ -188,10 +188,8 @@ fieldset:has([value="Terminal"]:checked) [data-desktop] {
 .cheat {
   @apply min-w-0 rounded-2xl border border-rule bg-surface p-4 sm:p-6;
 }
-.loop,
 .modes,
 .cheats,
-.sub,
 .sub-roles,
 .memory,
 .plan,
@@ -225,13 +223,11 @@ fieldset:has([value="Terminal"]:checked) [data-desktop] {
 .ctl,
 .tab,
 .plan-chip,
-.loop-pill,
 .life-chip,
 .phase-chip {
   @apply inline-flex min-h-9 items-center justify-center rounded-lg border border-rule bg-surface px-3 py-1.5 text-sm font-medium text-secondary hover:bg-rule/60 hover:text-ink disabled:cursor-default disabled:opacity-40;
 }
-.manual :is(.ctl-main, [aria-pressed="true"], .tab[aria-selected="true"]),
-.loop-node.on .loop-pill {
+.manual :is(.ctl-main, [aria-pressed="true"], .tab[aria-selected="true"]) {
   @apply border-ink bg-ink text-paper hover:bg-ink/85;
 }
 .tabs,
@@ -397,22 +393,8 @@ fieldset:has([value="Terminal"]:checked) [data-desktop] {
 }
 
 /* Agent, model and tool interactions */
-.loop-flow,
-.loop-nodes,
 .seq {
   @apply grid justify-items-start gap-2;
-}
-.loop-node {
-  @apply flex flex-wrap items-center gap-2 text-xs text-secondary;
-}
-.loop-nodes.done .loop-exit {
-  @apply font-semibold text-ink;
-}
-.loop-detail {
-  @apply md:sticky md:top-10;
-}
-.loop-detail pre {
-  @apply mb-0 whitespace-pre-wrap;
 }
 .model-detail {
   @apply mt-4;
@@ -492,8 +474,8 @@ fieldset:has([value="Terminal"]:checked) [data-desktop] {
 .layer.frozen:nth-child(5)::after {
   content: " · cached prefix";
 }
-.sub-roles {
-  @apply col-span-full;
+.sub-flow {
+  @apply mt-4;
 }
 .life-chip {
   @apply px-2 text-xs;
@@ -536,4 +518,39 @@ fieldset:has([value="Terminal"]:checked) [data-desktop] {
 }
 .cheat dd {
   min-width: 0;
+}
+
+.manual section:not(#hooks) details {
+  @apply mt-4 text-sm;
+}
+.manual section:not(#hooks) summary {
+  @apply cursor-pointer font-medium hover:text-brand;
+}
+.manual summary + * {
+  @apply mt-3;
+}
+
+.mode-picker {
+  @apply grid grid-cols-3 gap-x-2 gap-y-3;
+}
+.mode-picker > div {
+  display: contents;
+}
+.mode-picker label {
+  @apply row-start-1 flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-rule px-1 py-3 text-center text-sm has-checked:border-brand has-checked:bg-brand/10 has-focus-visible:outline sm:flex-row sm:gap-2;
+}
+.mode-picker label span {
+  @apply text-xs text-secondary;
+}
+.mode-example {
+  @apply col-span-full row-start-2 rounded-xl border border-rule bg-surface p-4;
+}
+.mode-picker label:not(:has(:checked)) + .mode-example {
+  display: none;
+}
+.milestones {
+  @apply grid grid-cols-5 gap-1;
+}
+.milestone {
+  @apply cursor-pointer border-b-2 border-rule px-0.5 py-2 text-xs font-medium text-secondary hover:text-ink aria-[current=step]:border-brand aria-[current=step]:text-ink sm:text-sm;
 }

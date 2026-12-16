@@ -1,6 +1,6 @@
 <h2 id="hook-timing"><span class="inline-block">フックの</span><span class="inline-block">実行タイミング</span></h2>
 
-1 **ターン**は複数の**ステップ**にまたがります。各ステップにはモデルへのリクエスト 1 回とそれに伴うツール呼び出しが含まれます。フックはメインエージェントで実行されます。
+コマンドを実行する直前に止めたい。回答を返す前にもう一度確認したい。そんなときはフックを使います。1 ターンの例で、メインエージェントが各フックを呼び出す順序を見てみましょう。
 
 移動先 [session_start](#1-session_start) · [before_turn](#2-before_turn) · [before_step](#3-before_step) · [build_context](#4-build_context) · [before_tool_call](#5-before_tool_call) · [after_tool_call](#6-after_tool_call) · [after_step](#7-after_step) · [before_finish](#8-before_finish).
 
