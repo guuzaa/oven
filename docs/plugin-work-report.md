@@ -64,7 +64,9 @@ cp crates/oven-app/benches/profile_session.rs "$base/crates/oven-app/benches/"
 printf '\n[[bench]]\nname = "profile_session"\nharness = false\n' >> "$base/crates/oven-app/Cargo.toml"
 for root in "$base" "$PWD"
 do
-  (cd "$root" && cargo build --release --locked -p oven-tui -p oven-desktop &&
+  cli=oven-tui
+  if [ -d "$root/crates/oven-cli" ]; then cli=oven-cli; fi
+  (cd "$root" && cargo build --release --locked -p "$cli" -p oven-desktop &&
     cargo build --release --locked -p oven-app --bench profile_session \
       --message-format=json-render-diagnostics > target/release/profile_session.jsonl)
 done

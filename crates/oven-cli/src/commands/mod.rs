@@ -4,6 +4,8 @@
 pub(crate) mod mem;
 pub(crate) mod model;
 mod prompt;
+mod secret;
+mod style;
 pub(crate) mod trace;
 
 use clap::Subcommand;

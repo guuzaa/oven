@@ -63,7 +63,8 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | `oven-lua` | Embedded Lua 5.4, source snapshots, profiles and callback execution |
 | `oven-desktop` | Native macOS and Windows UI, project navigation and plugin reviews |
 | `oven-app` | Plugin approvals, registration and host services, `App`, `AppBuilder`, the app runtime actor, session persistence, local-shell orchestration, subagent supervision, memory tools, `/memory`, tracing subscriber install, the tracing projection of the agent event stream |
-| `oven-tui` | render events and state; send commands; `oven mem`, `oven trace` |
+| [`oven-cli`](oven-cli.md) | Build the `oven` executable, select the run mode, open sessions and handle `oven model`, `oven mem` and `oven trace` |
+| `oven-tui` | Render events and state, handle terminal input and send commands |
 
 `oven-proto` is the protocol layer: the vocabulary a frontend and the app
 runtime share. It is a leaf — `oven-llm` for messages and tokens, serde for
@@ -112,7 +113,6 @@ cannot move a path.
 `oven-tui` is layered; a layer reaches only into the ones below it.
 
 ```text
-cli         the oven binary: flags, and which mode they select
 runtime     the Ui actor: the event loop, the projection of app events onto
             the screen, and the keys that reach the widgets
 widgets     one component per screen region
@@ -122,7 +122,6 @@ platform    the OS the screens draw on
 
 | Layer | Path | Owns |
 | --- | --- | --- |
-| `cli` | `cli.rs` | clap parsing and mode selection |
 | `runtime` | `runtime/ui/mod.rs` | the `Ui` handle: the event loop, the queue flush, quitting |
 | | `runtime/ui/event.rs` | app events onto the screen |
 | | `runtime/ui/keys.rs` | terminal input, the key router, the `Esc` decision |
@@ -141,6 +140,9 @@ loop and graph engineering — in [`subagents.md`](./subagents.md).
 The dependency direction is:
 
 ```text
+oven-cli ───────┐
+   │            │
+   ▼            ▼
 oven-tui ──► oven-app ──► oven-agent ──► oven-llm
                 │             │                ▲
                 │             └──► oven-proto ┘

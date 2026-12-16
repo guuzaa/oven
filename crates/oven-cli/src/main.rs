@@ -1,5 +1,8 @@
+mod cli;
+mod commands;
+
 use clap::Parser;
-use oven_tui::Cli;
+use cli::Cli;
 use std::process::ExitCode;
 
 #[tokio::main]

@@ -6,7 +6,7 @@ use std::io::{self, IsTerminal, Write};
 
 use oven_app::AppError;
 
-use crate::platform::terminal;
+use super::secret::read_secret_line;
 
 /// List entries printed before a prompt summarizes the rest.
 const MAX_LISTED: usize = 20;
@@ -110,7 +110,7 @@ impl Prompter for Stdin {
         }
         print!("{prompt}: ");
         let _ = io::stdout().flush();
-        let value = terminal::read_secret_line().map_err(|err| {
+        let value = read_secret_line().map_err(|err| {
             if err.kind() == io::ErrorKind::Interrupted {
                 PromptError::Cancelled
             } else {

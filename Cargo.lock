@@ -4457,6 +4457,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oven-cli"
+version = "0.2.0"
+dependencies = [
+ "clap",
+ "crossterm",
+ "oven-app",
+ "oven-host",
+ "oven-llm",
+ "oven-tui",
+ "tempdir",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "unicode-width",
+]
+
+[[package]]
 name = "oven-desktop"
 version = "0.2.0"
 dependencies = [
@@ -4582,10 +4599,8 @@ dependencies = [
  "ansi-to-tui",
  "arboard",
  "base64 0.23.1",
- "clap",
  "crossterm",
  "futures",
- "mockall",
  "oven-app",
  "oven-host",
  "oven-llm",
@@ -4594,8 +4609,6 @@ dependencies = [
  "serde_json",
  "tempdir",
  "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
  "tui-textarea-2",
  "unicode-width",
 ]

@@ -1,0 +1,28 @@
+[package]
+name = "oven-cli"
+description = "Oven is an open-source coding agent for the terminal. Lightweight by design. Fast by default."
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "oven"
+path = "src/main.rs"
+
+[dependencies]
+oven-app = { workspace = true }
+oven-host = { workspace = true }
+oven-llm = { workspace = true }
+oven-tui = { workspace = true }
+clap = { workspace = true }
+crossterm = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+unicode-width = { workspace = true, features = ["cjk"] }
+
+[dev-dependencies]
+tempdir = { workspace = true }
+toml = { workspace = true }

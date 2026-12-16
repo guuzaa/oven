@@ -1,7 +1,4 @@
-//! The operating system the screens draw on: the terminal's raw-mode
-//! lifecycle, the styling the plain-print subcommands use, and the clipboard
-//! a selection is copied to.
+//! Terminal lifecycle and clipboard access.
 
 pub mod clipboard;
-pub mod style;
 pub mod terminal;

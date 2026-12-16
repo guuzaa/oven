@@ -298,7 +298,7 @@ build the CLI and libraries. On macOS and Windows, use
 
 ```bash
 # From the root of the plugin checkout
-cargo build --release --locked -p oven-tui
+cargo build --release --locked -p oven-cli
 ./target/release/oven
 ```
 

@@ -12,7 +12,7 @@ use oven_llm::{ModelCapabilities, ModelInfo, ProviderName, canonical_vendor};
 use unicode_width::UnicodeWidthStr;
 
 use super::{Context, MILLION, THOUSAND};
-use crate::platform::style::{Ink, Palette};
+use crate::commands::style::{Ink, Palette};
 
 /// Endpoint ids, or why the endpoint could not be asked, per provider.
 type Remote = BTreeMap<String, Result<Vec<String>, String>>;

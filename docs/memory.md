@@ -422,7 +422,7 @@ oven-agent      │        (request notes and compaction)
    ▲            │
    └──── oven-app        memory tools, dirs, config, /memory, wiring
             ▲
-         oven-tui        `oven mem` subcommand
+         oven-cli        `oven mem` subcommand
 ```
 
 
@@ -433,7 +433,7 @@ oven-agent      │        (request notes and compaction)
 | `MemoryStore` (load, index, read, put, forget), catalog block   | `oven-mem`  | the directories and their I/O, usable without an agent            |
 | `memory_list`, `memory_search`, `memory_read`, `memory_write`, `memory_forget`                  | `oven-app`  | adapters to `oven_agent::Tool`, like `McpTool`; one file each     |
 | `dirs::memory_roots(root)`, `load_memory`, wiring, `/memory`     | `oven-app`  | exactly like `dirs::skill_dirs` and the `apply_config` skill load |
-| `oven mem ls / show / rm / edit / pin / unpin / stats / stale / deprecate / index`                                | `oven-tui`  | through `oven-app`, like `oven model`                             |
+| `oven mem ls / show / rm / edit / pin / unpin / stats / stale / deprecate / index`                                | `oven-cli`  | through `oven-app`, like `oven model`                             |
 
 
 The tools live in `oven-app` rather than `oven-mem` because they implement
@@ -472,7 +472,7 @@ and `Cleared` pattern: it parses its arguments and returns
 async and owns the store, performs it and replies with a `Notification`. The
 command context stays unaware of memory.
 
-`oven mem` follows `oven model`: `oven-tui` does the asking, `oven-app` does
+`oven mem` follows `oven model`: `oven-cli` does the asking, `oven-app` does
 the reading and writing, by opening a `MemoryStore` over `dirs::memory_roots`.
 `oven mem edit` opens the memory file in `$VISUAL` or `$EDITOR` and reports
 what the editor changed: the file is named on the first line and the lines

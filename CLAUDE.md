@@ -52,4 +52,5 @@ Oven is a lightweight agent harness. Before making a technical decision, record 
 - `oven-mem`: durable memory; files, index, catalog
 - `oven-app`: app layer; service composition, tools, mcp, slash commands
 - `oven-desktop`: native GPUI client for conversations, project navigation, changes, traces and settings
-- `oven-tui`: entry point; render events and state; send commands
+- `oven-cli` owns the `oven` entry point, mode selection and subcommands
+- `oven-tui` renders events and state and sends commands

@@ -7,7 +7,6 @@ use oven_app::trace::TraceMode;
 use oven_app::{App, AppBuilder, AppError, dirs, log, session};
 
 use crate::commands::{self, Command};
-use crate::runtime::ui::Ui;
 
 /// What `--trace` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -133,7 +132,7 @@ impl Cli {
             }
         };
 
-        match Ui::new(app).run().await {
+        match oven_tui::run(app).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 tracing::error!(error = %err, "tui failed");

@@ -83,11 +83,11 @@ jobs:
         if: runner.os == 'Linux'
         env:
           ZIG_TARGET: ${{ matrix.zig_target || matrix.target }}
-        run: cargo zigbuild -p oven-tui --locked --release --target "$ZIG_TARGET"
+        run: cargo zigbuild -p oven-cli --locked --release --target "$ZIG_TARGET"
 
       - name: Build for macOS
         if: runner.os == 'macOS'
-        run: cargo build -p oven-tui --locked --release --target ${{ matrix.target }}
+        run: cargo build -p oven-cli --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
@@ -142,7 +142,7 @@ jobs:
               release-${{ matrix.target }}-
 
       - name: Build
-        run: cargo build -p oven-tui --locked --release --target ${{ matrix.target }}
+        run: cargo build -p oven-cli --locked --release --target ${{ matrix.target }}
 
       - name: Package
         shell: pwsh
