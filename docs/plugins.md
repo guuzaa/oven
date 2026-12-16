@@ -117,22 +117,22 @@ oven.register_tool({
 
 ### Hooks
 
-See [Hook timing](hooks.md) for a three-step walkthrough, callback inputs and return values, failure handling and a complete plugin that checks a draft once.
+[Follow one turn](hooks.md#follow-one-turn) or try [blocking a tool](hooks.md#5-before_tool_call) and [checking a draft once](hooks.md#8-before_finish).
 
-| Hook | When it runs | What the callback can do |
+| Hook | When | Example |
 | --- | --- | --- |
-| [`session_start`](hooks.md#1-session_start) | Once per fresh instance, after registration checks and before activation | Initialize session state. An error prevents activation. |
-| [`before_turn`](hooks.md#2-before_turn) | After input enters history, before the first step | Return `{instruction = "..."}` for the entire turn. |
-| [`before_step`](hooks.md#3-before_step) | After each `StepStarted`, before request assembly | Read `ctx.index` and return `instruction`, `tools` or `prefer_tools` for this request. |
-| [`build_context`](hooks.md#4-build_context) | After all `before_step` callbacks, before the model call | Same fields. Tool lists intersect. An error in either request hook stops the turn. |
-| [`before_tool_call`](hooks.md#5-before_tool_call) | After resolving a call, before normal dispatch and approval | Check `ctx.name` and `ctx.args`. Return `{block = true, reason = "..."}` to refuse it. Errors also refuse it. |
-| [`after_tool_call`](hooks.md#6-after_tool_call) | Once per model call in request order, after the entire batch is recorded | Observe `ctx.index`, `ctx.name` and `ctx.outcome`, including rejections. |
-| [`after_step`](hooks.md#7-after_step) | After any tool observations, before the step closes | Read `ctx.index`, `ctx.text` and `ctx.final`. True means a candidate answer awaits review. |
-| [`before_finish`](hooks.md#8-before_finish) | After `after_step` on each candidate without tool calls | Read `ctx.index` and `ctx.text`. Return nothing to accept, `{action = "continue", instruction = "..."}` to request another step or `{action = "abort", reason = "..."}` to stop. |
+| [`session_start`](hooks.md#1-session_start) | Once per fresh instance | `oven.notify("Ready")` |
+| [`before_turn`](hooks.md#2-before_turn) | After input enters history | `return {instruction = "Cite tests."}` |
+| [`before_step`](hooks.md#3-before_step) | Before each request | `return {tools = {"grep"}}` |
+| [`build_context`](hooks.md#4-build_context) | After all `before_step` hooks | `return {prefer_tools = {"grep"}}` |
+| [`before_tool_call`](hooks.md#5-before_tool_call) | After resolution, before approval | `if ctx.name == "bash" then return {block = true} end` |
+| [`after_tool_call`](hooks.md#6-after_tool_call) | After batch commit, in request order | `oven.notify(ctx.name .. " " .. ctx.outcome)` |
+| [`after_step`](hooks.md#7-after_step) | Before the step closes | `ctx.turn.state.draft = ctx.final` |
+| [`before_finish`](hooks.md#8-before_finish) | After `after_step` for each draft | `return {action = "abort", reason = "Missing evidence"}` |
 
-The active bundled command runs its turn hooks first, followed by external plugins in plugin ID order. Continuation requests combine into one extra step and count toward the regular iteration limit. Abort takes precedence. Full traces retain up to 1,024 bytes of the reason for each selected decision. The default trace keeps the plugin IDs and drops the reasons. A cancelled candidate is discarded. The headless client returns the accepted answer. The [plan and execute example](../examples/plugins/plan-execute.lua) uses two hooks to limit tools until planning finishes.
+Declare `notify` for notices. Guard continuations with a turn flag as in [plan-execute.lua](../examples/plugins/plan-execute.lua). Full traces retain up to 1,024 bytes per decision reason. Default traces keep plugin IDs only.
 
-Command callbacks and hooks for the resulting turn share the same `ctx.turn.id` and `ctx.turn.state`. Use `ctx.turn.state` for per-turn flags and `ctx.session.state` or `ctx.agent.state` for longer-lived values. Context fields are copies. Each plugin instance owns its own state. Closing and reopening a conversation starts fresh. The current adapters register on the main agent only. A session with plugins saves a companion `<session-id>.plugins.json` containing IDs and digests. It enables warnings about missing versions on resume. It never grants approval or restores plugin state.
+A session's `<session-id>.plugins.json` records IDs and digests for version warnings on resume. Reopening starts fresh plugin state and checks local approvals.
 
 ## Packages and changes
 

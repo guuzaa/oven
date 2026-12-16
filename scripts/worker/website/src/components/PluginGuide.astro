@@ -20,39 +20,38 @@ cargo run --locked -p oven-desktop</code></pre>
     <li>
       <h3>Install the file</h3>
       <p>
-        Save <a href="#write-plugins">the example below</a> as <code>.oven/plugins/review.lua</code> in the
-        project you open in Oven. Create the directories if needed. For all projects, use{" "}
-        <code>~/.oven/plugins/</code> instead. Run <code>/plugins reload</code> if Oven is already open, then{" "}
-        <code>/plugins</code> to check that Oven found it.
+        Save <a href="#write-plugins">review.lua</a> in <code>.oven/plugins/</code> for this project or{" "}
+        <code>~/.oven/plugins/</code> for all projects. Create the folder if needed. Run{" "}
+        <code>/plugins reload</code>, then <code>/plugins</code> to confirm discovery.
       </p>
     </li>
     <li>
       <h3>Review and approve</h3>
       <p>
-        Enter <code>/plugins inspect review</code>. Check the path, source and capabilities. This example
-        requests permission to register a command and add prompt instructions. Only approve trusted code.
-        Other plugins can see tool arguments or draft answers through hooks.
+        Run <code>/plugins inspect review</code>. Check the path, source and capabilities (
+        <code>command</code> and <code>prompt</code>). Only approve trusted code. Hooks can see tool arguments
+        and draft answers.
       </p>
       <p class="mt-2">
-        On desktop, choose <strong>Approve and enable</strong>. In the terminal, leave the composer empty and
-        press <kbd>Ctrl</kbd> + <kbd>Y</kbd> to fill in <code>/plugins enable review &lt;digest&gt;</code> for
-        this snapshot. Press <kbd>Enter</kbd> to confirm. Use <code>/plugins close</code> to dismiss the
-        inspector.
+        Desktop · <strong>Approve and enable</strong>
+        <br />
+        Terminal · Empty composer → <kbd>Ctrl</kbd> + <kbd>Y</kbd> → check{" "}
+        <code>/plugins enable review &lt;digest&gt;</code> → <kbd>Enter</kbd>. Close with{" "}
+        <code>/plugins close</code>.
       </p>
     </li>
     <li>
       <h3>Review a change</h3>
       <p>
-        With a model connected, enter <code>/review focus on error handling</code>. Oven keeps the focus in
-        history and adds a request for file and line references for this turn only.
+        Try <code>/review focus on error handling</code>. The focus stays in history. Review instructions last
+        one turn.
       </p>
     </li>
   </ol>
   <h3 class="doc-sub">Update or remove a plugin</h3>
   <p>
-    Approval covers a specific path and source snapshot. After edits, run <code>/plugins reload</code>,
-    inspect the diff and approve the new version. If a replacement fails, the current session can keep running
-    the previous approved version. Check the active version with <code>/plugins</code>.
+    After edits, run <code>/plugins reload</code>, inspect the diff and approve the new snapshot. Approval is
+    path-specific. If an update fails, check <code>/plugins</code> for the active version.
   </p>
   <p class="mt-3">
     Run <code>/plugins disable review</code> to revoke approval. To uninstall, remove the file and reload.
@@ -66,37 +65,32 @@ cargo run --locked -p oven-desktop</code></pre>
   </p>
   <pre><code>/loop Fix duplicate submissions on Enter and add a regression test.</code></pre>
   <p>
-    The same model implements the change, checks it and reviews the evidence. During review it can call{" "}
-    <code>loop_retry</code> with a next action. A plain review answer ends the turn. Cycles share the turn
-    budget and stop on stalled retries. Follow the phase and cycle above the composer.
+    The same model implements, tests and reviews the change. Only <code>loop_retry</code> requests another
+    cycle. A plain answer, stalled retries or an exhausted budget end the loop.
   </p>
 </section>
 
 <section id="write-plugins">
   <h2>Write a Lua plugin</h2>
   <p class="doc-intro">
-    Start with <a href={source + "/examples/plugins/review.lua"}>review.lua</a>. This complete API 1 plugin
-    adds one slash command. Save it as a single file and follow the <a href="#plugins">approval steps</a>{" "}
-    above.
+    Save <a href={source + "/examples/plugins/review.lua"}>review.lua</a> and{" "}
+    <a href="#plugins">approve it</a> to add <code>/review</code>.
   </p>
   <pre><code>{review.trim()}</code></pre>
   <p>
-    The header declares the plugin ID, API version and capabilities. Register the command at load time. Oven
-    passes the turn context and the text after <code>/review</code> to <code>run(ctx, args)</code>. An empty
-    string selects the default request. Return <code>user_input</code> for the conversation. The optional{" "}
-    <code>instructions</code> list requires <code>prompt</code>.
+    The header sets the ID, API and capabilities. <code>/review</code> uses the fallback. With{" "}
+    <code>/review tests</code>, <code>args</code> is <code>"tests"</code>. Adding <code>instructions</code>{" "}
+    requires <code>prompt</code>.
   </p>
   <h3 class="doc-sub">Test a change offline</h3>
   <p>
-    From the repository root, run the two{" "}
-    <a href={source + "/examples/lua-tests/commands.json"}>command cases</a>. They exercise the repository
-    copy with and without arguments using the embedded VM. No API key is needed.
+    Run <a href={source + "/examples/lua-tests/commands.json"}>both cases</a> from the repository root. No API
+    key needed.
   </p>
   <pre><code>cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/commands.json</code></pre>
   <p>
-    Try changing the fallback text in <code>examples/plugins/review.lua</code> and the matching{" "}
-    <code>expect.user_input</code> in the second case. Run the tests again, then copy your edit into the
-    plugins folder, reload and approve the diff.
+    Change the fallback in <code>examples/plugins/review.lua</code> and update the second case’s{" "}
+    <code>expect.user_input</code>. Rerun, copy, reload and approve.
   </p>
   <h3 class="doc-sub">Add tools, hooks or templates</h3>
   <div class="cheat">
@@ -110,10 +104,9 @@ cargo run --locked -p oven-desktop</code></pre>
       </dd>
       <dt>Hook</dt>
       <dd>
-        Declare each event by name and register it with <code>oven.on</code>.{" "}
-        <a href={source + "/examples/plugins/plan-execute.lua"}>plan-execute.lua</a> uses{" "}
-        <code>before_step</code> to narrow tools and <code>before_finish</code> to request another step. See
-        <a href="#hooks">when each hook runs</a> and how failures affect a turn.
+        Declare the hook name and register it with <code>oven.on</code>. Try{" "}
+        <a href="#5-before_tool_call">blocking a tool</a> or{" "}
+        <a href="#8-before_finish">checking a draft once</a>.
       </dd>
       <dt>Template</dt>
       <dd>

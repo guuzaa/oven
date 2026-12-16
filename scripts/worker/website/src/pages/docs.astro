@@ -291,8 +291,8 @@ const references = [
         <p class="doc-intro">
           Each <code>Agent::step</code> sends one request to the model and runs the tools it asks for.
           <code>Agent::run</code> normally finishes on a reply without tool calls. A{" "}
-          <a href="#8-before_finish">before_finish hook</a> can request another step or abort the turn. Select a
-          stage or play the animation to follow two steps.
+          <a href="#8-before_finish">before_finish hook</a> can request another step or abort the turn. Select
+          a stage or play the animation to follow two steps.
         </p>
         <div class="loop">
           <div class="loop-flow">
@@ -548,44 +548,37 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
       <section id="ending">
         <h2>Ending a turn</h2>
         <p class="doc-intro">
-          A turn ends with exactly one of <code>Completed</code>, <code>Cancelled</code> or{" "}
-          <code>Failed</code>. The runtime then saves, publishes the new state and may compact before it goes
-          back to idle. Click a phase.
+          Each turn ends with <code>Completed</code>, <code>Cancelled</code> or <code>Failed</code>. Select a
+          phase to see what Oven is doing.
         </p>
         <div class="phases">
           <div class="phase-map" id="phase-map"></div>
           <p class="phase-text" id="phase-text" aria-live="polite"></p>
         </div>
-        <ol class="steps doc-steps">
+        <ol class="steps">
           <li class="step">
             <h3>Save</h3>
             <p>
-              New history records are appended to the session JSONL under <code>~/.oven/sessions/</code>, plus
-              a checklist snapshot when it changed.
+              Oven saves committed messages and checklist changes to the session file in{" "}
+              <code>~/.oven/sessions/</code>.
             </p>
           </li>
           <li class="step">
             <h3>Publish</h3>
             <p>
-              The runtime writes the new <code>AppState</code> to a watch channel: events say{" "}
-              <i>something happened</i>, state says <i>what is true</i>. The state is split in two — the
-              levels (phase, mode, model, effort, checklist, usage) travel on every change, the conversation
-              is read once when a frontend connects.
+              Connected clients receive the latest <code>AppState</code>, including the phase, checklist and
+              token usage.
             </p>
           </li>
           <li class="step">
-            <h3>Compact?</h3>
-            <p>
-              Past 80% of the model's context window, the history is summarized into one message in a fresh
-              session file. Todos survive.
-            </p>
+            <h3>Compact if needed</h3>
+            <p>At 80% context usage by default, Oven summarizes the conversation and keeps the checklist.</p>
           </li>
           <li class="step">
-            <h3>Idle</h3>
+            <h3>Return to idle</h3>
             <p>
-              Inputs queued during the turn now run in order. <kbd>Esc</kbd> <kbd>Esc</kbd> undoes the last
-              exchange — your message, the reply and the tools it ran. Mid-turn the same two keys cancel
-              instead, and a queued prompt goes back to the composer first.
+              Oven processes queued inputs in order. With an empty queue, press <kbd>Esc</kbd> twice to rewind
+              the last exchange.
             </p>
           </li>
         </ol>

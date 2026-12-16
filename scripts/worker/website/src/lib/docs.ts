@@ -589,32 +589,32 @@ const PHASES = [
   {
     id: "idle",
     label: "Idle",
-    text: "Nothing running; the composer is free. A chat or a !shell line starts a turn; slash commands run and stay idle.",
+    text: "Oven is ready for a prompt, a slash command or a shell command.",
   },
   {
     id: "running",
     label: "Running",
-    text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancellation apply immediately. Disabling a plugin requests cancellation before queued cleanup. Subagents never appear here.",
+    text: "Oven is working on your request. You can switch modes or cancel.",
   },
   {
     id: "awaiting",
     label: "Awaiting",
-    text: "Parked on you: a tool approval, the step limit or the model's question. Your reply returns it to Running; a rejection or cancel ends the turn.",
+    text: "Oven needs an approval, an answer or permission to keep going.",
   },
   {
     id: "cancelling",
     label: "Cancelling",
-    text: "Esc Esc cancelled the turn's token. The turn reports Cancelled and the phase returns to Idle; its subagents stop too.",
+    text: "Oven is stopping the current turn and its subagents.",
   },
   {
     id: "compacting",
     label: "Compacting",
-    text: "After a turn past the threshold, or on /compact: the history becomes one summary message in a fresh session file. There is no turn to cancel.",
+    text: "Oven is summarizing history after a turn or a /compact command.",
   },
   {
     id: "shutting",
     label: "ShuttingDown",
-    text: "Ctrl+C or /exit: the running turn and every subagent are cancelled and queued inputs are dropped.",
+    text: "Oven cancels active work and drops queued inputs before exiting.",
   },
 ];
 
@@ -875,6 +875,32 @@ function initTrace() {
     }
   });
   show(0);
+}
+
+function initHookWalkthrough() {
+  const root = byId("hook-walkthrough");
+  const stages = Array.from(root.querySelectorAll<HTMLElement>("ol > li"));
+  const nav = el("nav");
+  nav.setAttribute("aria-label", "Follow one turn");
+  const controls = stages.map((stage, index) => {
+    const title = stage.querySelector("strong")!.textContent;
+    const control = button("ctl", title.split(" · ")[0], () => select(index));
+    stage.id = `hook-stage-${index}`;
+    control.setAttribute("aria-controls", stage.id);
+    nav.append(control);
+    return control;
+  });
+  const all = button("ctl", "Show all", () => select(null));
+  nav.append(all);
+  root.prepend(nav);
+  function select(index: number | null) {
+    stages.forEach((stage, i) => {
+      stage.hidden = index !== null && index !== i;
+      controls[i].setAttribute("aria-pressed", String(index === i));
+    });
+    all.setAttribute("aria-pressed", String(index === null));
+  }
+  select(1);
 }
 
 function initLoop() {
@@ -1161,6 +1187,7 @@ function initPhases() {
 
 initTrace();
 initLoop();
+initHookWalkthrough();
 initTools();
 initModel();
 initParallel();
