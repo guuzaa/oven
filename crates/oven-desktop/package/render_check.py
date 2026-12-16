@@ -1,5 +1,6 @@
 """Measure GPUI redraws in the native window with a disposable project."""
 import argparse
+import json
 import os
 from pathlib import Path
 import statistics
@@ -7,7 +8,23 @@ import subprocess
 import sys
 import tempfile
 
-from package_check import seed_session
+def seed_session(settings, project):
+    # A format-2 conversation from before image attachments were introduced.
+    root = str(project.resolve())
+    if sys.platform == "win32":
+        root = '\\\\?\\' + root
+    records = [
+        dict(type="session_meta", root=root, created_at=1, format_version=2),
+        dict(type="message", role="user", timestamp=2,
+             content=[dict(type="text", text="升级前的问题")]),
+        dict(type="message", role="assistant", timestamp=3,
+             content=[dict(type="text", text="保留的回答")]),
+    ]
+    path = settings / "sessions" / "upgrade-fixture.jsonl"
+    path.parent.mkdir(exist_ok=True)
+    data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records).encode()
+    path.write_bytes(data)
+    return path, data
 
 
 TRANSITIONS = ("settings-enter", "intro", "mode-enter")

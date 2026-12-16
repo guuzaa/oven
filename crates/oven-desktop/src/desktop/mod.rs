@@ -18,6 +18,7 @@ mod sessions;
 mod sidebar;
 mod tasks;
 mod view;
+#[cfg(feature = "e2e")]
 mod window_check;
 use crate::{
     i18n::{Caption, Key, Locale},
@@ -35,6 +36,7 @@ use preferences::{Dropdown, MODES, Section};
 use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
+#[cfg(feature = "e2e")]
 pub(crate) use window_check::{RenderCheck, WindowCheck};
 
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
@@ -48,6 +50,7 @@ pub struct Desktop {
     git_branch: Option<String>,
     branch_revision: u64,
     navigation: Navigation,
+    #[cfg(feature = "e2e")]
     pub(crate) render_check: Option<window_check::RenderCheck>,
     regions: view::Regions,
     sidebar: sidebar::Sidebar,
@@ -86,6 +89,7 @@ impl Desktop {
             git_branch: None,
             branch_revision: 0,
             navigation: Default::default(),
+            #[cfg(feature = "e2e")]
             render_check: None,
             regions: view::Regions::new(cx),
             sidebar: sidebar::Sidebar::new(pins, cx),

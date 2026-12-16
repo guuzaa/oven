@@ -228,7 +228,8 @@ impl WindowCheck {
         {
             return None;
         }
-        if desktop.navigation.loading() || desktop.branching {
+        // Pending focus requests are applied by Desktop::render before input checks.
+        if desktop.refocus || desktop.navigation.loading() || desktop.branching {
             return None;
         }
         if desktop.error.is_some() || desktop.chats.is_empty() {

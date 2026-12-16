@@ -8,9 +8,12 @@ mod ui;
 use desktop::Desktop;
 use gpui::{prelude::*, *};
 use runtime::Workers;
-use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+#[cfg(feature = "e2e")]
+use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Runtime;
 fn main() -> anyhow::Result<()> {
+    #[cfg(feature = "e2e")]
     let started = std::time::Instant::now();
     // Finder doesn't inherit the terminal's PATH. Set it before starting threads.
     #[cfg(target_os = "macos")]
@@ -38,23 +41,12 @@ fn main() -> anyhow::Result<()> {
         unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
     }
     let rt = Runtime::new()?;
-    let window_check = std::env::args_os()
-        .nth(1)
-        .is_some_and(|s| s == "--window-check");
+    let (project, window_check) = startup_project()?;
+    #[cfg(feature = "e2e")]
     let measure = window_check
         && std::env::args_os()
             .nth(4)
             .is_some_and(|a| a == "--measure-render");
-    let project = std::env::args_os()
-        .nth(if window_check { 2 } else { 1 })
-        .map(PathBuf::from)
-        .filter(|p| !window_check || p.is_dir())
-        .map(std::path::absolute)
-        .transpose()?;
-    anyhow::ensure!(
-        !window_check || project.is_some(),
-        "--window-check requires a project directory"
-    );
     // Overlap disk reads with platform and window initialization.
     let (configured, ready) = tokio::sync::oneshot::channel();
     let preferences = rt.spawn_blocking(move || {
@@ -69,15 +61,20 @@ fn main() -> anyhow::Result<()> {
     rt.spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
     let workers = Arc::new(Workers::new(rt));
     let startup = workers.startup(project, ready);
+    #[cfg(feature = "e2e")]
     let checked = Rc::new(Cell::new(false));
+    #[cfg(feature = "e2e")]
     let passed = checked.clone();
+    #[cfg(feature = "e2e")]
     let quit_status = checked.clone();
     let owner = workers.clone();
+    #[cfg(feature = "e2e")]
     let platform_start = started.elapsed();
     gpui_platform::application()
         .with_assets(ui::Icons)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
+            #[cfg(feature = "e2e")]
             let app_ready = started.elapsed();
             let ((lang, general), pins) = owner
                 .rt
@@ -93,6 +90,7 @@ fn main() -> anyhow::Result<()> {
             cx.on_app_quit(move |_| {
                 shutdown.shutdown();
                 // AppKit may terminate directly, without returning from Application::run.
+                #[cfg(feature = "e2e")]
                 if window_check {
                     if !quit_status.get() {
                         eprintln!("Desktop window check failed");
@@ -110,6 +108,7 @@ fn main() -> anyhow::Result<()> {
                 size(px(1080.), px(760.))
             };
             let bounds = Bounds::centered(None, initial, cx);
+            #[cfg(feature = "e2e")]
             let window_start = started.elapsed();
             cx.open_window(
                 WindowOptions {
@@ -124,10 +123,14 @@ fn main() -> anyhow::Result<()> {
                     ..Default::default()
                 },
                 move |w, cx| {
+                    #[cfg(feature = "e2e")]
                     let window_ready = started.elapsed();
                     w.set_window_title("Oven");
                     cx.new(move |cx| {
-                        let mut desktop = Desktop::new(owner, startup, pins, w, cx);
+                        let desktop = Desktop::new(owner, startup, pins, w, cx);
+                        #[cfg(feature = "e2e")]
+                        let mut desktop = desktop;
+                        #[cfg(feature = "e2e")]
                         if window_check {
                             if measure {
                                 eprintln!(
@@ -139,7 +142,7 @@ fn main() -> anyhow::Result<()> {
                                 );
                                 desktop.render_check = Some(desktop::RenderCheck::new(started));
                             }
-                            run_window_check(passed, measure, cx);
+                            run_window_check(passed, cx);
                         }
                         desktop
                     })
@@ -149,34 +152,67 @@ fn main() -> anyhow::Result<()> {
             cx.activate(true);
         });
     workers.shutdown();
+    #[cfg(feature = "e2e")]
     if window_check {
         anyhow::ensure!(checked.get(), "desktop window check failed");
     }
     Ok(())
 }
 
-fn run_window_check(passed: Rc<Cell<bool>>, measure: bool, cx: &mut Context<Desktop>) {
+#[cfg(feature = "e2e")]
+fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
     cx.spawn(async move |view, cx| {
         let mut check = desktop::WindowCheck::default();
-        let limit = if measure { 300 } else { 100 };
-        for _ in 0..limit {
+        // The upgrade path takes dozens of frames. Leave headroom for slow CI
+        // renders and still report the last stage before the harness kills the app.
+        let started = std::time::Instant::now();
+        let failure = loop {
+            if started.elapsed() >= Duration::from_secs(30) {
+                break Some("timed out");
+            }
             cx.background_executor()
                 .timer(Duration::from_millis(100))
                 .await;
-            let result = view.update_in(cx, |s, w, cx| check.advance(s, w, cx));
-            match result {
-                Ok(Some(success)) => {
-                    passed.set(success);
-                    break;
+            match view.update_in(cx, |s, w, cx| check.advance(s, w, cx)) {
+                Ok(Some(true)) => {
+                    passed.set(true);
+                    break None;
                 }
+                Ok(Some(false)) => break Some("unexpected state"),
                 Ok(None) => continue,
-                Err(_) => break,
+                Err(_) => break Some("window closed"),
             }
-        }
-        if !passed.get() {
-            eprintln!("Window check stopped at {check:?}");
+        };
+        if let Some(failure) = failure {
+            eprintln!(
+                "Window check stopped at {check:?} after {:?}: {failure}",
+                started.elapsed()
+            );
         }
         let _ = view.update(cx, |_, cx| cx.quit());
     })
     .detach();
+}
+
+fn startup_project() -> anyhow::Result<(Option<PathBuf>, bool)> {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let window_check = first.as_ref().is_some_and(|s| s == "--window-check");
+    anyhow::ensure!(
+        !window_check || cfg!(feature = "e2e"),
+        "--window-check requires the e2e feature"
+    );
+    let project = if window_check {
+        let path = args.next().map(PathBuf::from).filter(|p| p.is_dir());
+        anyhow::ensure!(
+            path.is_some(),
+            "--window-check requires a project directory"
+        );
+        path
+    } else {
+        first.map(PathBuf::from)
+    }
+    .map(std::path::absolute)
+    .transpose()?;
+    Ok((project, window_check))
 }

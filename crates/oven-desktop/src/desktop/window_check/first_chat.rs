@@ -63,6 +63,11 @@ impl WindowCheck {
                 Self::ModelSearch
             }
             Self::ModelSearch => {
+                // The search input must be mounted before it can receive keys.
+                let field = chat.model.read(cx);
+                if field.bounds().size.width <= px(0.) || !field.focus.is_focused(w) {
+                    return None;
+                }
                 if !select_second_model(desktop, active, w, cx) {
                     return Some(false);
                 }
@@ -177,7 +182,7 @@ fn select_second_model(
     cx: &mut Context<Desktop>,
 ) -> bool {
     let chat = &desktop.chats[&active];
-    if !chat.model_menu || chat.panel() != Panel::Chat || !chat.model.read(cx).focus.is_focused(w) {
+    if !chat.model_menu || chat.panel() != Panel::Chat {
         return false;
     }
     desktop.key(&key("down"), w, cx);

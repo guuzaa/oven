@@ -398,6 +398,7 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "e2e")]
         let probe = self
             .render_check
             .as_mut()
@@ -465,7 +466,7 @@ impl Render for Desktop {
                     .child(self.empty_chat(w, None, cx).w_full().max_w(px(ui::CONTENT))),
             )
         }
-        div()
+        let root = div()
             .size_full()
             .flex()
             .bg(rgb(t.surface))
@@ -495,19 +496,20 @@ impl Render for Desktop {
             .children(self.message_editor(w, cx))
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))
-            })
-            .children(probe)
-            .when_some(self.preview.clone(), |root, image| {
-                root.child(
-                    ui::backdrop(0x000000dd)
-                        .id("full-image")
-                        .p_8()
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.preview = None;
-                            cx.notify();
-                        }))
-                        .child(images::picture(image, true, self.lang).size_full()),
-                )
-            })
+            });
+        #[cfg(feature = "e2e")]
+        let root = root.children(probe);
+        root.when_some(self.preview.clone(), |root, image| {
+            root.child(
+                ui::backdrop(0x000000dd)
+                    .id("full-image")
+                    .p_8()
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.preview = None;
+                        cx.notify();
+                    }))
+                    .child(images::picture(image, true, self.lang).size_full()),
+            )
+        })
     }
 }

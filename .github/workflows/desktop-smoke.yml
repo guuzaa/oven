@@ -52,11 +52,11 @@ jobs:
           cache-prefix: desktop-smoke-opt1-no-lto
       - name: Lint Windows desktop code and tests
         if: runner.os == 'Windows'
-        run: cargo clippy --release --locked -p oven-desktop --all-targets -- -D warnings
+        run: cargo clippy --release --locked -p oven-desktop --features e2e --all-targets -- -D warnings
       - name: Exercise desktop and model encoders with GPUI features
         run: cargo test --release --locked -p oven-desktop -p oven-llm
+      - name: Check native window, project startup and shutdown
+        run: cargo test --release --locked -p oven-desktop --features e2e --test window
       - name: Build the native release executable
         run: cargo build --release --locked -p oven-desktop
-      - name: Check native window, project startup and shutdown
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/oven-desktop/package/package_check.py target/desktop/release --binary-only
       - uses: ./.github/actions/desktop-package

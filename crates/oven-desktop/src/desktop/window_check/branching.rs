@@ -68,6 +68,11 @@ impl WindowCheck {
                 if editor.field.read(cx).text != "首次对话测试" {
                     return Some(false);
                 }
+                // A freshly created editor has no hit target until its first layout.
+                let bounds = editor.field.read(cx).bounds();
+                if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+                    return None;
+                }
                 editor.field.update(cx, |f, cx| {
                     f.key(
                         &key(if cfg!(target_os = "macos") {
@@ -79,11 +84,7 @@ impl WindowCheck {
                         cx,
                     )
                 });
-                right_click(
-                    editor.field.read(cx).bounds().origin + gpui::point(px(5.), px(6.)),
-                    w,
-                    cx,
-                );
+                right_click(bounds.origin + gpui::point(px(5.), px(6.)), w, cx);
                 Self::FieldMenu
             }
             Self::FieldMenu => {

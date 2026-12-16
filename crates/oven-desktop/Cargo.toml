@@ -9,7 +9,13 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+e2e = ["dep:axum", "dep:futures", "dep:sha2"]
+
 [dependencies]
+axum = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+sha2 = { version = "0.11", optional = true }
 oven-app = { workspace = true }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }
@@ -42,3 +48,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 tempdir = { workspace = true }
+
+[[test]]
+name = "window"
+required-features = ["e2e"]

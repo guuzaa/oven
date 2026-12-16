@@ -43,7 +43,7 @@ Oven is a lightweight agent harness. Before making a technical decision, record 
 - `cargo clippy --all-targets 2>&1 | rg "warning|error"` to static-check code style 
 - `cargo fmt` to format code style
 - `cargo test -p oven-desktop` to run desktop tests, including text contrast in both themes
-- `cargo build -p oven-desktop && python3 crates/oven-desktop/package/package_check.py target/debug --binary-only` to exercise the native window with isolated fixtures
+- `cargo test -p oven-desktop --features e2e --test window` to exercise the native window with isolated fixtures
 
 # Architectures
 - `oven-proto`: protocol vocabulary; events, state, commands

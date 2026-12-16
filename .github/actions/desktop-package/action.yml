@@ -13,14 +13,8 @@ runs:
       shell: pwsh
       run: ./crates/oven-desktop/package/windows.ps1
 
-    - name: Verify extracted app and native window
-      if: runner.os == 'macOS'
+    - name: Check a separate native package with the E2E driver
       shell: bash
-      run: python3 crates/oven-desktop/package/package_check.py "$CARGO_TARGET_DIR/release"
-
-    - name: Install, open, reinstall and uninstall on Windows
-      if: runner.os == 'Windows'
-      shell: pwsh
       env:
         RUNNER_ENVIRONMENT: ${{ runner.environment }}
-      run: python crates/oven-desktop/package/package_check.py "$env:CARGO_TARGET_DIR\release" --windows-install
+      run: cargo test --release --locked -p oven-desktop --features e2e --test window -- --ignored packaged_window

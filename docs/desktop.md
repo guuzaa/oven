@@ -340,7 +340,7 @@ contain API keys.
 
 ```sh
 cargo test --locked -p oven-desktop
-cargo run --release --locked -p oven-desktop -- --window-check "/path/to/test project"
+cargo test --locked -p oven-desktop --features e2e --test window
 ```
 
 The `runtime::tests::startup` integration test opens an isolated workspace,
@@ -355,7 +355,9 @@ working model intact. It also closes a worker during a streaming response, check
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The package checker also launches a separate first-chat window in a
+The [native test](../crates/oven-desktop/tests/window.rs) requires a visible desktop.
+The opt-in `e2e` feature compiles the GPUI driver and enables `--window-check`.
+The test launches a separate first-chat window in a
 temporary home against a local HTTP fixture. It rejects the first setup,
 accepts the correction, advertises a second model and verifies the request
 uses that model. The check requires an intermediate streamed fragment,
@@ -365,7 +367,7 @@ For a native redraw benchmark, run the following from the repository root
 with a visible desktop. On Windows add `.exe` to the binary path.
 
 ```sh
-cargo build --release --locked -p oven-desktop
+cargo build --release --locked -p oven-desktop --features e2e
 python3 -B crates/oven-desktop/package/render_check.py target/release/oven-desktop
 ```
 
@@ -486,8 +488,11 @@ timestamps and expected signer. Keep the private key in the signing environment.
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
 It also builds the release executable and runs the native window check on
-both platforms using the package checker’s `--binary-only` mode.
-Both platforms also build and test the same preview packages used by Release CI.
+both platforms using the Cargo `window` integration test.
+Both workflows build the preview artifacts without the test driver. The
+[package test](../crates/oven-desktop/tests/package/mod.rs) runs the same packaging
+scripts in a temporary directory with the driver enabled. It exercises that
+separate build, so the uploaded archive and installer contain no test driver.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
 Desktop smoke uses a separate cache and builds with optimization level 1
@@ -502,7 +507,7 @@ includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
 the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
 installer.
 
-The [package check](../crates/oven-desktop/package/package_check.py)
+The [window fixture](../crates/oven-desktop/tests/common/mod.rs)
 opens a temporary project whose name includes Chinese characters and a
 space, checks that invalid TOML fails, and validates recent projects and
 traces after exit. On macOS it extracts the archive, verifies its signature and launches the
@@ -512,8 +517,8 @@ On hosted Windows runners it installs the package twice, checks each launch
 and runs the uninstaller. The package checker seeds a format-2 session in
 the temporary home. The app must reopen both Chinese messages, and the
 original session must remain byte-for-byte intact after the checks, including
-Windows uninstall. For a local macOS check after packaging, run
-`python3 crates/oven-desktop/package/package_check.py target/release`.
+Windows uninstall. For a local macOS package check, run
+`cargo test --release --locked -p oven-desktop --features e2e --test window -- --ignored packaged_window`.
 
 Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input
