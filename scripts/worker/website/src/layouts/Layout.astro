@@ -10,7 +10,7 @@ const pathname = Astro.url.pathname.replace(/(?:index)?\.html$/, "");
 const home = pathname === "/";
 const label = home ? "Oven — " + title : title + " — Oven";
 const links = [
-  ["Product", "/#features"],
+  ["Features", "/#features"],
   ["Docs", "/docs"],
   ["Roadmap", "/roadmap"],
   ["Releases", "/releases"],
@@ -52,13 +52,20 @@ const links = [
     )}
   </head>
   <body>
-    <header class="wrap relative z-10 flex min-h-20 flex-wrap items-center gap-5 py-4">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:bg-surface focus:p-3"
+    >
+      Skip to content
+    </a>
+    <header class="wrap relative z-10 flex min-h-20 flex-wrap items-center gap-2 py-4 md:gap-4">
       <a class="mr-auto flex items-center gap-2 text-2xl font-bold tracking-tight" href="/">
         <img src="/icon.svg" alt="" width="36" height="36" />
         Oven
       </a>
       <button
-        class="peer order-2 hidden p-2 max-md:[@media(scripting:enabled)]:block"
+        class="order-2 size-11 p-2.5 md:hidden"
+        hidden
         aria-label="Menu"
         aria-controls="nav"
         aria-expanded="false"
@@ -68,11 +75,11 @@ const links = [
       <nav
         id="nav"
         aria-label="Main"
-        class="order-3 flex w-full flex-wrap gap-5 text-sm font-medium peer-aria-expanded:flex md:order-none md:mr-4 md:w-auto md:gap-8 max-md:[@media(scripting:enabled)]:hidden"
+        class="order-3 flex w-full flex-wrap gap-x-5 text-sm font-medium md:order-none md:mr-4 md:w-auto lg:gap-x-8"
       >
         {links.map(([name, url]) => (
           <a
-            class="inline-flex items-center gap-1 aria-[current=page]:text-brand"
+            class="inline-flex min-h-11 items-center gap-1 aria-[current=page]:text-accent"
             href={url}
             aria-current={pathname === url ? "page" : undefined}
           >
@@ -81,24 +88,32 @@ const links = [
           </a>
         ))}
       </nav>
-      <a class="action rounded-full! py-2.5!" href="/downloads">
+      <a class="action rounded-full! max-sm:px-3!" href="/downloads">
         Download
       </a>
     </header>
-    <main>
+    <main id="main" tabindex="-1">
       <slot />
     </main>
-    <footer class="wrap flex flex-wrap items-center gap-5 border-t border-rule py-9 text-sm text-secondary">
+    <footer class="wrap flex flex-wrap items-center gap-x-5 border-t border-rule py-6 text-sm text-secondary [&>a]:inline-flex [&>a]:min-h-11 [&>a]:items-center">
       <span class="mr-auto flex items-center gap-2">
         <img src="/icon.svg" width="26" height="26" alt="Oven" />
-        Made for the joy of coding.
+        Built with Rust · MIT licensed
       </span>
       <a href="/docs">Docs</a>
       <a href="/releases">Releases</a>
       <a href="https://github.com/guuzaa/oven">GitHub ↗</a>
     </footer>
+    <style>
+      @media (width < 48rem) {
+        button:not([hidden])[aria-expanded="false"] + nav {
+          display: none;
+        }
+      }
+    </style>
     <script>
       const menu = document.querySelector<HTMLButtonElement>("header button")!;
+      menu.hidden = false;
       const close = () => menu.setAttribute("aria-expanded", "false");
       menu.onclick = () =>
         menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));

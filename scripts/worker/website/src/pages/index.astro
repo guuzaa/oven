@@ -2,43 +2,33 @@
 import Layout from "../layouts/Layout.astro";
 import Preview from "../components/Preview.astro";
 import Install from "../components/Install.astro";
-import {
-  ArrowRight,
-  ArrowUpRight,
-  Download,
-  Terminal,
-  Monitor,
-  Check,
-  FileCode,
-  ChevronDown,
-  BookOpen,
-} from "@lucide/astro";
+import { ArrowRight, Download, Terminal, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
 const features = [
   [
     "Your code.",
     "See every step. Review every change.",
-    "Follow tool calls, answer questions and interrupt a task when you need to. Inspect the diff by file and check the test results.",
-    "Trace a turn",
+    "Watch Oven read files, edit code and run commands. Stop a task at any time, then review the changes file by file.",
+    "Follow a task step by step",
     "trace",
   ],
   [
     "Your models.",
     "Choose the model for the job.",
-    "Connect DeepSeek, xAI, Moonshot, Zhipu or an OpenAI-compatible endpoint. Switch models in a conversation with your own API key. Provider usage fees may apply.",
+    "Connect your provider with your own API key. Switch models during a conversation without starting over. Your provider may charge for usage.",
     "Explore model settings",
     "model",
   ],
   [
     "Your memory.",
-    "New session. Same project knowledge.",
-    "Save project conventions as local notes. Oven can reuse them in later sessions. Inspect or remove saved notes with /memory in the terminal.",
+    "Keep project rules across sessions.",
+    "Save conventions as local notes that Oven can include in future model requests. Use /memory in the terminal to review or delete them.",
     "How memory works",
     "memory",
   ],
   [
-    "Your plugins.",
+    "Your plugins",
     "Turn a review checklist into a command.",
-    "Add /review to the terminal and desktop with a single Lua file. Inspect the source and permissions before enabling it. Try the Lua preview in a source build of the plugin branch.",
+    "One Lua file adds /review to both apps. Check its code and permissions before enabling it. The preview requires building the plugin branch from source.",
     "Use and write Lua plugins",
     "plugins",
   ],
@@ -46,44 +36,48 @@ const features = [
 ---
 
 <Layout
-  title="Your code. Your models. Your memory."
-  description="An open-source coding agent for desktop and terminal. Choose your models, keep project knowledge and extend Oven with Lua plugins."
+  title="Open-source coding agent for desktop and terminal"
+  description="An open-source coding agent for desktop and terminal. Edit files, run tests and review changes with your choice of model."
 >
-  <section class="relative isolate overflow-hidden pb-20 text-center">
+  <section class="relative isolate overflow-hidden pb-12 text-center sm:pb-20">
     <div class="wrap pt-10 sm:pt-16">
       <a
-        href="/downloads"
-        class="inline-flex items-center gap-2 rounded-full border border-rule bg-surface/70 px-3 py-1.5 text-xs font-medium"
+        href="/releases"
+        class="inline-flex min-h-11 items-center gap-2 rounded-full border border-rule bg-surface/70 px-3 py-1.5 text-xs font-medium"
       >
         <span class="size-2 rounded-full bg-brand"></span>
-        <span id="badge">Oven Desktop preview</span>
+        <span id="badge">Preview · Release notes</span>
         <ArrowRight size={13} />
       </a>
-      <h1 class="mt-6 text-[clamp(2.9rem,6.9vw,6.1rem)] leading-[1.03] font-semibold tracking-[-.065em]">
+      <h1 class="mt-6 text-[clamp(2.65rem,14vw,3rem)] sm:text-[clamp(2.9rem,6.9vw,6.1rem)] leading-[1.03] font-semibold tracking-[-.065em]">
         Your code. <br class="sm:hidden" />
         Your models.
         <br />
-        <span class="text-brand">Your memory.</span>
+        <span class="text-[#d9511c] dark:text-brand">Your memory.</span>
       </h1>
       <p class="mx-auto mt-6 max-w-[36rem] text-base leading-relaxed text-balance text-secondary sm:text-lg">
-        An open-source coding agent for desktop and terminal. Choose your models and keep project knowledge
-        across sessions.
+        Oven is an open-source coding agent for desktop and terminal. Choose a model, ask Oven to edit files
+        and run tests, and save project rules for next time.
       </p>
-      <div class="mt-7 flex flex-wrap justify-center gap-3">
-        <a class="action" id="primary" href="/downloads">
+      <div class="mx-auto mt-7 flex flex-wrap justify-center gap-3 max-[420px]:max-w-60 max-[420px]:[&>a]:w-full">
+        <a class="action" id="primary" href="/downloads#desktop">
           <Download size={17} />
-          <span>View downloads</span>
+          <span>Desktop downloads</span>
         </a>
         <a class="action outline-action" href="#install">
           <Terminal size={17} />
           Install CLI
         </a>
       </div>
-      <p class="mt-5 font-mono text-xs text-secondary">Open source · MIT licensed · Built in Rust</p>
+      <p class="mt-4 text-sm text-balance leading-6 text-secondary">
+        Desktop · Apple Silicon Macs and Windows x64
+        <br />
+        CLI · macOS, Linux and Windows
+      </p>
     </div>
     <div
       aria-hidden="true"
-      class="absolute inset-x-0 bottom-20 -z-10 h-[720px] overflow-hidden opacity-85 dark:opacity-40"
+      class="absolute inset-x-0 bottom-12 sm:bottom-20 -z-10 h-[520px] sm:h-[620px] overflow-hidden opacity-45 sm:opacity-85 dark:opacity-30"
     >
       <svg class="h-full w-full" viewBox="0 0 1440 720" preserveAspectRatio="none" fill="none">
         <defs>
@@ -125,21 +119,25 @@ const features = [
   </section>
   <div id="features" class="wrap max-w-5xl!">
     {features.map(([title, headline, body, link, anchor], i) => (
-      <section class="grid items-center gap-10 border-t border-rule py-16 md:grid-cols-2 md:gap-20 md:py-24">
+      <section class="grid items-center gap-6 border-t border-rule py-12 md:grid-cols-2 md:gap-10 md:py-20 lg:gap-20">
         <div class:list={[i % 2 === 1 && "md:order-last"]}>
           <p class="eyebrow">
-            0{i + 1} / {title}
+            0{i + 1} / {title} {anchor === "plugins" && "· Source preview"}
           </p>
           <h2 class="heading text-balance">{headline}</h2>
           <p class="intro">{body}</p>
-          <a class="mt-6 inline-flex items-center gap-2 text-sm font-semibold" href={"/docs#" + anchor}>
+          <a
+            class="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold"
+            href={"/docs#" + anchor}
+          >
             {link}
             <ArrowRight size={15} />
           </a>
         </div>
         <div
-          class="flex min-h-72 items-center justify-center rounded-3xl border border-rule bg-linear-to-br from-brand/5 to-brand/15 p-5 sm:p-10"
-          aria-label="Example"
+          class="flex min-h-72 items-center justify-center rounded-3xl border border-rule bg-linear-to-br from-brand/5 to-brand/15 p-5 lg:p-10"
+          role="group"
+          aria-label={headline + " Example"}
         >
           {i === 0 && (
             <div class="w-full overflow-hidden rounded-xl bg-[#222124] py-5 font-mono text-xs text-zinc-200 shadow-xl">
@@ -162,13 +160,10 @@ const features = [
           {i === 1 && (
             <div class="w-full rounded-xl bg-surface p-5 text-sm shadow-lg">
               <div class="mb-3 flex items-center justify-between border-b border-rule pb-3 text-secondary">
-                Model provider <ChevronDown size={15} />
+                Supported providers
               </div>
-              {["DeepSeek", "Moonshot", "Zhipu", "OpenAI-compatible"].map((provider, n) => (
-                <div class="flex justify-between py-2 font-medium">
-                  {provider}
-                  {!n && <Check class="text-brand" size={16} />}
-                </div>
+              {["DeepSeek", "xAI", "Moonshot", "Zhipu", "OpenAI-compatible"].map((provider) => (
+                <div class="flex justify-between py-2 font-medium">{provider}</div>
               ))}
             </div>
           )}
@@ -176,10 +171,11 @@ const features = [
             <div class="rotate-[-3deg] rounded-xl bg-surface p-7 shadow-lg">
               <div class="mb-5 flex items-center gap-2 font-mono text-xs text-secondary">
                 <BookOpen size={16} />
-                workspace/cli-output
+                Project note · CLI
               </div>
               <p class="text-xl leading-snug font-medium tracking-tight">
-                Keep human-readable output by default. Use <code class="text-brand">--json</code> for scripts.
+                Keep human-readable output by default. Use <code class="text-accent">--json</code> for
+                scripts.
               </p>
             </div>
           )}
@@ -189,7 +185,7 @@ const features = [
                 <FileCode size={16} /> review.lua
               </div>
               <p class="my-5 font-mono text-sm">
-                <span class="text-brand">/review</span> focus on error handling
+                <span class="text-accent">/review</span> focus on error handling
               </p>
               <p class="text-sm leading-relaxed text-secondary">
                 Check correctness and test coverage. Cite file and line numbers.
@@ -203,34 +199,21 @@ const features = [
   <section id="setup" class="border-y border-rule bg-surface">
     <div class="wrap grid max-w-5xl! items-center gap-10 py-20 md:grid-cols-2">
       <div>
-        <p class="eyebrow">Desktop + Terminal</p>
-        <h2 class="heading">
-          One agent.
-          <br />
-          Two interfaces.
-        </h2>
+        <p class="eyebrow">Get started</p>
+        <h2 class="heading">Start on desktop or in the terminal.</h2>
         <p class="intro">
-          Open a project and connect a model in the native desktop app, or work from your terminal. Both share
-          settings and saved conversations. Close a session in one before resuming it in the other.
+          Open a project and connect your model provider. Both apps share settings and saved conversations.
+          Close a session in one app before resuming it in the other.
         </p>
         <a class="action mt-6" href="/downloads">
           <Monitor size={17} />
-          Desktop & CLI builds
+          View all downloads
         </a>
       </div>
       <Install />
     </div>
   </section>
-  <div class="wrap flex flex-wrap justify-between gap-5 py-10 text-sm">
-    <p>Built in the open with Rust and GPUI.</p>
-    <div class="flex gap-6 font-medium">
-      <a href="/roadmap">Roadmap →</a>
-      <a class="flex items-center gap-1" href="https://github.com/guuzaa/oven">
-        GitHub <ArrowUpRight size={15} />
-      </a>
-    </div>
-  </div>
-  <section class="py-20 text-center">
+  <section class="wrap py-16 text-center">
     <img
       class="mx-auto mb-5 transition-transform hover:-rotate-12"
       src="/icon.svg"
@@ -239,9 +222,10 @@ const features = [
       alt=""
     />
     <h2 class="heading">Let’s get cooking.</h2>
-    <a class="action mt-8" href="/downloads">
-      <Download size={17} />
-      Download Oven
+    <p class="mt-4 text-secondary">Oven is a preview. Try it in a test project first.</p>
+    <a class="action mt-6" href="/docs#start">
+      <BookOpen size={17} />
+      Start your first session
     </a>
   </section>
 </Layout>

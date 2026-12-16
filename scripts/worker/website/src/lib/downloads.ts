@@ -45,12 +45,7 @@ async function load() {
   const release = await response.json();
   const assets = files(release);
   const apps = assets.filter((a) => a.group === "Desktop");
-  const current = apps.find((a) => a.label.startsWith(os));
-  if (hero && os && current) {
-    hero.href = "/downloads#desktop";
-    hero.querySelector("span")!.textContent = "Download for " + os;
-  }
-  if (badge && apps.length) badge.textContent = "Oven Desktop · " + release.tag_name;
+  if (badge) badge.textContent = "Preview " + release.tag_name + " · Release notes";
   if (!list || !notice) return;
   notice.textContent = release.tag_name;
   renderDesktop(apps);

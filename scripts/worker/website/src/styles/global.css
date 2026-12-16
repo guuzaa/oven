@@ -10,6 +10,7 @@
   --color-secondary: #6c645d;
   --color-rule: #e6e0d8;
   --color-brand: #ed6027;
+  --color-accent: #b74110;
 }
 @layer base {
   @media (prefers-color-scheme: dark) {
@@ -20,6 +21,7 @@
       --color-secondary: #c0b6ae;
       --color-rule: #393533;
       --color-brand: #ff854d;
+      --color-accent: #ff854d;
     }
   }
   html {
@@ -39,11 +41,14 @@
       transform 0.18s;
   }
   a:hover {
-    @apply text-brand;
+    @apply text-accent;
   }
   :focus-visible {
     outline: 3px solid var(--color-brand);
     outline-offset: 3px;
+  }
+  a:focus-visible {
+    outline-color: var(--color-accent);
   }
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -65,7 +70,7 @@
     @apply bg-surface text-ink ring-1 ring-rule hover:bg-rule hover:text-ink;
   }
   .heading {
-    @apply text-4xl font-semibold tracking-[-.055em] sm:text-5xl;
+    @apply text-4xl text-balance font-semibold tracking-[-.055em] sm:text-5xl;
   }
   .intro {
     @apply mt-5 max-w-xl text-lg leading-relaxed text-secondary;

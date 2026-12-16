@@ -8,16 +8,14 @@ import {
   FileCode,
   Activity,
   Check,
-  ChevronDown,
   Plus,
-  ArrowUp,
   GitBranch,
   Terminal,
 } from "@lucide/astro";
 const views = [
   ["Conversation", MessageSquare],
   ["Changes", FileCode],
-  ["Trace", Activity],
+  ["Timeline", Activity],
 ] as const;
 const timeline = [
   ["Model request", 0, 24],
@@ -31,11 +29,12 @@ const timeline = [
 <figure
   id="preview"
   aria-label="Illustrative desktop session"
-  class="relative mx-auto mt-14 w-[94%] max-w-[1040px]"
+  class="relative mx-auto mt-8 sm:mt-12 w-[94%] max-w-[1040px]"
 >
+  <figcaption class="mb-3 text-center text-sm font-medium">Desktop demo · Add JSON output</figcaption>
   <div class="overflow-hidden rounded-2xl bg-[#202022] text-left text-[13px] text-zinc-200 shadow-[0_24px_64px_-20px_#58270860,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
     <div class="flex">
-      <div class="hidden w-[23%] flex-col gap-1 bg-[#19191b] p-4 text-zinc-400 md:flex">
+      <div class="hidden w-[23%] flex-col gap-1 bg-[#19191b] p-4 text-zinc-400 lg:flex">
         <div class="mb-6 flex items-center gap-2">
           <i class="size-3 rounded-full bg-[#fa605a]"></i>
           <i class="size-3 rounded-full bg-[#f7bd49]"></i>
@@ -66,103 +65,104 @@ const timeline = [
         <div
           class="flex min-h-14 items-center justify-center gap-1 border-b border-white/8 px-2 sm:px-5"
           role="group"
-          aria-label="Preview view"
+          aria-label="Example views"
         >
           <span class="mr-auto hidden items-center gap-2 font-medium text-zinc-100 sm:flex">
-            Add JSON output <ChevronDown size={14} />
+            Add JSON output
+          </span>
+          <span data-fallback class="text-zinc-300">
+            Conversation
           </span>
           {views.map(([label, Icon], i) => (
             <button
+              hidden
               aria-pressed={i === 0}
               aria-controls={"scene" + i}
-              class="flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-orange-300 sm:px-3"
+              class="flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-2 max-[380px]:[&>svg]:hidden text-xs text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-orange-300 sm:px-3"
             >
               <Icon size={14} />
               {label}
             </button>
           ))}
         </div>
-        <div class="mx-auto flex min-h-[400px] w-full max-w-3xl flex-col p-4 sm:px-9 sm:py-7">
-          <div id="scene0">
-            <p class="ml-auto w-fit rounded-2xl rounded-br-sm bg-[#343437] px-4 py-3">
-              Add a <code class="text-orange-200">--json</code> flag to <code>tiny ls</code> and run the
-              tests.
-            </p>
-            <div class="mt-6 flex gap-3">
-              <img src="/icon.svg" alt="Oven" class="size-6" />
-              <div class="min-w-0 flex-1">
-                <p class="mb-4 leading-6">I’ll keep the default output and add JSON as an option.</p>
-                {["Read src/cli.rs", "Edited src/cli.rs and tests/ls.rs", "Ran cargo test"].map((task, i) => (
-                  <div class="flex items-center gap-2 py-1.5 text-zinc-400">
-                    <Check size={14} class="text-green-300" />
-                    {task}
-                    {i === 1 && (
-                      <span class="font-mono text-green-300">
-                        +18 <span class="text-red-300">−2</span>
-                      </span>
-                    )}
-                  </div>
-                ))}
-                <p class="mt-4 leading-6">
-                  All 24 tests passed. Try{" "}
-                  <code class="rounded bg-white/8 px-1.5 py-0.5 text-orange-200">tiny ls --json</code> to list
-                  files as JSON.
-                </p>
+        <div class="mx-auto flex min-h-[360px] w-full max-w-3xl flex-col p-4 sm:px-9 sm:py-7">
+          <div class="grid grid-cols-1 pb-5 [&>div]:col-start-1 [&>div]:row-start-1">
+            <div id="scene0">
+              <p class="ml-auto w-fit rounded-2xl rounded-br-sm bg-[#343437] px-4 py-3">
+                Add a <code class="text-orange-200">--json</code> flag to <code>tiny ls</code> and run the
+                tests.
+              </p>
+              <div class="mt-6 flex gap-3">
+                <img src="/icon.svg" alt="Oven" class="size-6" />
+                <div class="min-w-0 flex-1">
+                  <p class="mb-4 leading-6">I’ll keep the default output and add JSON as an option.</p>
+                  {["Read src/cli.rs", "Edited src/cli.rs and tests/ls.rs", "Ran cargo test"].map(
+                    (task, i) => (
+                      <div class="flex flex-wrap items-center gap-2 py-1.5 text-zinc-400">
+                        <Check size={14} class="text-green-300" />
+                        {task}
+                        {i === 1 && (
+                          <span class="font-mono text-green-300">
+                            +18 <span class="text-red-300">−2</span>
+                          </span>
+                        )}
+                      </div>
+                    ),
+                  )}
+                  <p class="mt-4 leading-6">
+                    All 24 tests passed. Try{" "}
+                    <code class="rounded bg-white/8 px-1.5 py-0.5 text-orange-200">tiny ls --json</code> to
+                    list files as JSON.
+                  </p>
+                </div>
               </div>
             </div>
-          </div>
-          <div hidden id="scene1">
-            <p class="mb-5">
-              2 files changed <span class="text-green-300">+18</span> <span class="text-red-300">−2</span>
-            </p>
-            {["src/cli.rs", "tests/ls.rs"].map((file, i) => (
-              <div class="mb-4 overflow-hidden rounded-lg border border-white/10 font-mono text-xs">
-                <div class="bg-white/5 px-4 py-2">{file}</div>
-                <pre class="overflow-auto bg-green-400/10 px-4 py-2 text-green-200">{i?'+ assert!(json.is_array());':'+ #[arg(long)]\n+ json: bool,'}</pre>
-              </div>
-            ))}
-          </div>
-          <div hidden id="scene2">
-            <p class="mb-6">Execution timeline · 8.0s</p>
-            {timeline.map(([name, start, width]) => (
-              <div class="grid grid-cols-[8rem_1fr] items-center border-t border-white/10 py-3 font-mono text-xs text-zinc-400">
-                {name}
-                <span
-                  class="h-3 rounded bg-orange-300"
-                  style={{ marginLeft: start + "%", width: width + "%" }}
-                ></span>
-              </div>
-            ))}
-          </div>
-          <div class="mt-auto pt-6 text-zinc-400" aria-hidden="true">
-            <div class="rounded-xl border border-white/15 bg-white/3 px-4 py-3">
-              Ask Oven anything…
-              <div class="mt-4 flex items-center gap-2 text-xs">
-                <Plus size={15} /> DeepSeek <ChevronDown size={12} />
-                <ArrowUp class="ml-auto rounded-full bg-orange-400 p-1 text-black" size={23} />
-              </div>
+            <div inert class="invisible" id="scene1">
+              <p class="mb-5">
+                Excerpts from 2 changed files <span class="text-green-300">+18</span>{" "}
+                <span class="text-red-300">−2</span>
+              </p>
+              {["src/cli.rs", "tests/ls.rs"].map((file, i) => (
+                <div class="mb-4 overflow-hidden rounded-lg border border-white/10 font-mono text-xs">
+                  <div class="bg-white/5 px-4 py-2">{file}</div>
+                  <pre class="whitespace-pre-wrap break-all bg-green-400/10 px-3 py-2 text-green-200">{i?'+ assert!(json.is_array());':'+ #[arg(long)]\n+ json: bool,'}</pre>
+                </div>
+              ))}
             </div>
-            <div class="mt-3 flex items-center gap-2 font-mono text-[11px]">
-              <GitBranch size={13} />
-              main <Terminal class="ml-auto" size={13} /> Context 12%
+            <div inert class="invisible" id="scene2">
+              <p class="mb-6">Execution timeline · 8 seconds</p>
+              {timeline.map(([name, start, width]) => (
+                <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-white/10 py-3 font-mono text-xs text-zinc-400">
+                  {name}
+                  <span
+                    class="h-3 rounded bg-orange-300"
+                    style={{ marginLeft: start + "%", width: width + "%" }}
+                  ></span>
+                  <span class="text-right">{(width * 0.08).toFixed(1)}s</span>
+                </div>
+              ))}
             </div>
+          </div>
+          <div class="mt-auto flex items-center gap-2 border-t border-white/10 pt-4 font-mono text-xs text-zinc-400">
+            <GitBranch size={13} /> main <Terminal class="ml-auto" size={13} /> DeepSeek
           </div>
         </div>
       </div>
     </div>
   </div>
-  <figcaption class="mt-6 text-center text-xs text-secondary">
-    Interactive example · Select Conversation, Changes or Trace
-  </figcaption>
 </figure>
 <script>
   const buttons = document.querySelectorAll<HTMLButtonElement>("#preview button");
-  buttons.forEach(
-    (button) =>
-      (button.onclick = () =>
-        buttons.forEach((item) => {
-          item.setAttribute("aria-pressed", String(item === button));
-          document.getElementById(item.getAttribute("aria-controls")!)!.hidden = item !== button;
-        })),
-  );
+  document.querySelector<HTMLElement>("#preview [data-fallback]")!.hidden = true;
+  buttons.forEach((button) => {
+    button.hidden = false;
+    button.onclick = () => {
+      buttons.forEach((item) => {
+        const panel = document.getElementById(item.getAttribute("aria-controls")!)!;
+        item.setAttribute("aria-pressed", String(item === button));
+        panel.inert = item !== button;
+        panel.classList.toggle("invisible", item !== button);
+      });
+    };
+  });
 </script>
