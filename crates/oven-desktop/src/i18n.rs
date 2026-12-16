@@ -35,6 +35,17 @@ catalog! {
     DisablePlugin:"停用","Disable","無効にする","사용 중지";
     InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";
     Trace:"执行记录","Trace","実行履歴","실행 기록";
+    Effort:"推理强度","Reasoning","推論の強度","추론 강도";
+    GenericEffort:"通用推理强度","Reasoning (generic)","推論の強度（汎用）","일반 추론 강도";
+    GenericEffortHint:"模型未声明支持的档位，服务商可能忽略或拒绝所选强度。","This model does not list supported levels. The provider may ignore or reject your choice.","対応する強度が不明なため、プロバイダーが指定を無視または拒否する場合があります。","지원되는 강도가 명시되지 않아 제공업체가 선택을 무시하거나 거부할 수 있습니다.";
+    EffortOn:"开启","On","オン","켜기";
+    EffortOff:"关闭","Off","オフ","끄기";
+    EffortMinimal:"最低","Minimal","最小","최소";
+    EffortLow:"低","Low","低","낮음";
+    EffortMedium:"中","Medium","中","중간";
+    EffortHigh:"高","High","高","높음";
+    EffortExtra:"极高","Extra high","非常に高い","매우 높음";
+    EffortMax:"最高","Max","最大","최대";
     ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
     EditModelKeys:"↑ ↓ 选择模型，Enter 编辑配置","↑ ↓ to select a model, Enter to edit settings","↑ ↓ でモデルを選択、Enter で設定を編集","↑ ↓ 모델 선택, Enter 설정 편집";
     NoteStart:"暂无项目记忆。可以导入项目指令或参考资料。","No project notes yet. Import instructions or reference material to get started.","メモはまだありません。指示や参考資料をインポートできます。","프로젝트 메모가 없습니다. 지침이나 참고 자료를 가져오세요.";

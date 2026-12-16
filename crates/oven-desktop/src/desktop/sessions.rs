@@ -163,7 +163,7 @@ impl Desktop {
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.active {
-            self.chats.get_mut(&i).unwrap().mode_cursor = None;
+            self.chats.get_mut(&i).unwrap().close_pickers();
         }
         self.navigation.cancel();
         self.sidebar.filtering = true;

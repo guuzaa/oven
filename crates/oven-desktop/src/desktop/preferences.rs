@@ -145,7 +145,7 @@ impl Desktop {
         self.preferences.expanded_provider = None;
         self.refocus = true;
         if let Some(i) = self.active {
-            self.chats.get_mut(&i).unwrap().mode_cursor = None
+            self.chats.get_mut(&i).unwrap().close_pickers()
         }
         self.check_environment(cx);
         self.config_task(false, cx);

@@ -67,6 +67,7 @@ pub(super) struct Chat {
     pub(super) model: Entity<Field>,
     pub(super) provider_cursor: Option<oven_llm::ProviderName>,
     pub(super) provider_scroll: ScrollHandle,
+    pub(super) model_menu: bool,
     pub(super) model_cursor: Option<String>,
     pub(super) model_scroll: ScrollHandle,
     pub(super) expanded_provider: Option<String>,
@@ -131,6 +132,7 @@ impl Chat {
             model,
             provider_cursor: None,
             provider_scroll: ScrollHandle::new(),
+            model_menu: false,
             model_cursor: None,
             model_scroll: ScrollHandle::new(),
             expanded_provider: None,
@@ -289,7 +291,7 @@ impl Chat {
             self.todos_open = false;
         }
         if frame.pending.is_some() || frame.levels.phase.is_active() {
-            self.mode_cursor = None;
+            self.close_pickers();
         }
         if frame.levels.phase.is_idle()
             && !frame.awaiting_turn
@@ -412,8 +414,21 @@ impl Chat {
             self.notes.release_list();
         }
     }
-    pub(super) fn switch_panel(&mut self, panel: Panel) {
+    pub(super) fn close_pickers(&mut self) {
         self.mode_cursor = None;
+        if self.model_menu {
+            self.model_menu = false;
+            self.model_cursor = None;
+        }
+    }
+    pub(super) fn open_model_menu(&mut self, cx: &mut App) {
+        self.switch_panel(Panel::Chat);
+        self.model.update(cx, |f, cx| f.set(String::new(), cx));
+        self.model_scroll.set_offset(Default::default());
+        self.model_menu = true;
+    }
+    pub(super) fn switch_panel(&mut self, panel: Panel) {
+        self.close_pickers();
         self.model_cursor = None;
         let previous = self.panels.switch(panel);
         if previous == Panel::Memory && panel != Panel::Memory {

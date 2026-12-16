@@ -33,6 +33,7 @@ pub(crate) enum WindowCheck {
     #[default]
     Open,
     ModeMenu(gpui::Bounds<gpui::Pixels>),
+    ModelMenu(gpui::Bounds<gpui::Pixels>),
     Mode(AgentMode),
     Streaming,
     Folded,
@@ -142,6 +143,7 @@ impl WindowCheck {
             | Self::DraftBranch => self.branching(desktop, w, cx),
             Self::Open
             | Self::ModeMenu(_)
+            | Self::ModelMenu(_)
             | Self::Mode(_)
             | Self::Streaming
             | Self::Folded

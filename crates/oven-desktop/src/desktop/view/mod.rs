@@ -3,6 +3,7 @@ pub(super) mod conversation;
 mod markdown;
 mod memory;
 mod message_actions;
+mod model_menu;
 mod patch;
 mod preferences;
 mod progress;
@@ -375,6 +376,7 @@ impl Desktop {
                 }
             }
             Panel::Memory => c.notes.focus(),
+            Panel::Chat if c.model_menu => Some(&c.model),
             Panel::Models => Some(&c.model),
             Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
             Panel::Chat if c.mode_cursor.is_some() => None,

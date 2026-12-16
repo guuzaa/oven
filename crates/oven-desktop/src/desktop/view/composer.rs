@@ -392,24 +392,7 @@ impl Desktop {
                             cx.notify()
                         })),
                 )
-                .child(
-                    self.panel_button(
-                        "model",
-                        if c.frame.levels.model.is_empty() {
-                            self.t(Key::Models).to_owned()
-                        } else {
-                            c.frame.levels.model.clone()
-                        },
-                        Panel::Models,
-                        cx,
-                    )
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .max_w(px(260.))
-                    .px_2()
-                    .text_color(rgb(t.muted))
-                    .child(Icon::Down.draw(13.)),
-                );
+                .child(self.model_trigger(c, cx));
         }
         controls = controls.child(div().flex_1());
         if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
@@ -460,7 +443,16 @@ impl Desktop {
                     .rounded(px(ui::PANEL_RADIUS))
                     .bg(rgb(t.faint))
                     .border_1()
-                    .border_color(rgb(if focused { t.focus } else { t.line }))
+                    .border_color(gpui::transparent_black())
+                    // GPUI paints a parent's border last. Paint the outline behind the popover.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset(px(-1.))
+                            .rounded(px(ui::PANEL_RADIUS))
+                            .border_1()
+                            .border_color(rgb(if focused { t.focus } else { t.line })),
+                    )
                     .p_3()
                     .pb_2()
                     .gap_2()
@@ -498,7 +490,7 @@ impl Desktop {
                                 .child(input.clone()),
                         )
                     })
-                    .child(controls)
+                    .child(controls.when(c.model_menu, |bar| bar.child(self.model_menu(w, c, cx))))
                     .when(c.mode_cursor.is_some(), |card| {
                         let menu = self
                             .modes(c, cx)

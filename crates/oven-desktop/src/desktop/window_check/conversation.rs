@@ -39,9 +39,14 @@ impl WindowCheck {
                 if chat.composer.draft.read(cx).bounds() != bounds {
                     return Some(false);
                 }
-                chat.mode_cursor = None;
-                chat.composer.draft.read(cx).focus.clone().focus(w, cx);
-                if !check_commands(desktop, active, w, cx) {
+                chat.open_model_menu(cx);
+                desktop.refocus = true;
+                Self::ModelMenu(bounds)
+            }
+            Self::ModelMenu(bounds) => {
+                if !check_model_menu(desktop, active, bounds, w, cx)
+                    || !check_commands(desktop, active, w, cx)
+                {
                     return Some(false);
                 }
                 let chat = desktop.chats.get_mut(&active)?;
@@ -151,6 +156,33 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn check_model_menu(
+    desktop: &mut Desktop,
+    active: ChatId,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> bool {
+    let chat = &desktop.chats[&active];
+    let search = chat.model.read(cx);
+    if chat.panel() != Panel::Chat
+        || chat.composer.draft.read(cx).bounds() != bounds
+        || !search.focus.is_focused(w)
+        || search.bounds().top() < px(0.)
+        || search.bounds().size.width < px(80.)
+        || chat.model_scroll.bounds().size.height <= px(0.)
+    {
+        return false;
+    }
+    desktop.key(&key("escape"), w, cx);
+    let chat = &desktop.chats[&active];
+    if chat.model_menu || chat.composer.draft.read(cx).text != "/plug" {
+        return false;
+    }
+    chat.composer.draft.read(cx).focus.clone().focus(w, cx);
+    true
 }
 
 fn check_commands(

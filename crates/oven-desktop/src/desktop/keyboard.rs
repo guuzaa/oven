@@ -67,6 +67,20 @@ impl Desktop {
         {
             return;
         }
+        if let Some(c) = self.active.and_then(|id| self.chats.get_mut(&id))
+            && c.model_menu
+            && !cmd
+        {
+            if k.key == "escape" {
+                c.close_pickers();
+                self.refocus = true;
+            } else if !self.picker_key(k, cx) && k.key != "enter" {
+                return;
+            }
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if self.sidebar.filtering && k.key == "escape" && !self.preferences.open {
             self.clear_search(cx);
             self.refocus = true;

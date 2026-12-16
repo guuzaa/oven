@@ -180,7 +180,7 @@ impl Desktop {
         if let Some(previous) = self.active {
             let previous = self.chats.get_mut(&previous).unwrap();
             previous.leave_settings(cx);
-            previous.mode_cursor = None
+            previous.close_pickers()
         }
         self.preferences.open = false;
         self.navigation.touch(i);

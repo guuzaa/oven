@@ -65,20 +65,15 @@ impl WindowCheck {
                 {
                     return Some(false);
                 }
-                chat.switch_panel(Panel::Models);
+                chat.open_model_menu(cx);
                 chat.model.update(cx, |f, cx| f.set("secon".into(), cx));
                 desktop.refocus = true;
                 Self::ModelSearch
             }
             Self::ModelSearch => {
-                if !chat.model.read(cx).focus.is_focused(w) {
+                if !select_second_model(desktop, active, w, cx) {
                     return Some(false);
                 }
-                desktop.key(&key("down"), w, cx);
-                if desktop.chats[&active].model_cursor.as_deref() != Some("fixture/second") {
-                    return Some(false);
-                }
-                desktop.key(&key("enter"), w, cx);
                 Self::Selected
             }
             Self::Selected => {
@@ -86,8 +81,10 @@ impl WindowCheck {
                     return None;
                 }
                 let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
-                if chat.frame.levels.provider.base_url.as_deref()
-                    != Some(&format!("http://127.0.0.1:{port}/v1"))
+                if chat.model_menu
+                    || chat.panel() != Panel::Chat
+                    || chat.frame.levels.provider.base_url.as_deref()
+                        != Some(&format!("http://127.0.0.1:{port}/v1"))
                     || chat.composer.draft.read(cx).text != "/review 首次对话测试"
                 {
                     return Some(false);
@@ -157,6 +154,24 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn select_second_model(
+    desktop: &mut Desktop,
+    active: ChatId,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> bool {
+    let chat = &desktop.chats[&active];
+    if !chat.model_menu || chat.panel() != Panel::Chat || !chat.model.read(cx).focus.is_focused(w) {
+        return false;
+    }
+    desktop.key(&key("down"), w, cx);
+    if desktop.chats[&active].model_cursor.as_deref() != Some("fixture/second") {
+        return false;
+    }
+    desktop.key(&key("enter"), w, cx);
+    true
 }
 
 fn check_search(

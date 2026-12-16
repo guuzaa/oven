@@ -74,7 +74,7 @@ impl Desktop {
             }
             return true;
         }
-        if c.panel() != Panel::Models {
+        if c.panel() != Panel::Models && !c.model_menu {
             return false;
         }
         let query = c.model.read(cx).text.trim();
@@ -100,6 +100,11 @@ impl Desktop {
                 .or_else(|| (results.len() == 1).then_some(0))
             else {
                 // Ambiguous searches require an explicit choice. Unlisted IDs still work.
+                if c.model_menu && results.is_empty() {
+                    c.select_model(query.to_owned());
+                    self.refocus = true;
+                    return true;
+                }
                 return !results.is_empty();
             };
             let choice = results[i].1.clone();
@@ -391,7 +396,8 @@ impl Desktop {
             );
         }
         let id = self.active.unwrap();
-        let searching = !query.trim().is_empty()
+        let searching = self.chats[&id].model_menu
+            || !query.trim().is_empty()
             || (!self.preferences.open && self.chats[&id].model_cursor.is_some());
         let expanded_provider = if self.preferences.open {
             self.preferences.expanded_provider.as_deref()
@@ -443,7 +449,14 @@ impl Desktop {
                 );
             }
             if searching {
-                rows = rows.children(choices.into_iter().map(|m| self.model_row(m, active, cx)));
+                for model in choices {
+                    let row = self.model_row(model, active, cx);
+                    rows = if self.chats[&id].model_menu {
+                        rows.child(self.menu_row(model, row, cx))
+                    } else {
+                        rows.child(row)
+                    };
+                }
             } else if expanded {
                 rows = rows.child(
                     column()
