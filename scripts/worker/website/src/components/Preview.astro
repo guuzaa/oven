@@ -156,9 +156,9 @@ const codeParts = (text: string) =>
       class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3 max-lg:hidden"
     >
       <div class="flex h-14 items-center gap-2" aria-hidden="true">
-        {Array.from({ length: 3 }, () => (
-          <i class="size-3.5 rounded-full border border-black/10 bg-linear-to-b from-zinc-200 to-zinc-100 dark:from-zinc-600 dark:to-zinc-500"></i>
-        ))}
+        <i class="size-3 rounded-full bg-[#fa605a]"></i>
+        <i class="size-3 rounded-full bg-[#f7bd49]"></i>
+        <i class="size-3 rounded-full bg-[#56c451]"></i>
       </div>
       <div class="nav-row" aria-hidden="true">
         <SquarePen size={16} /> New chat <kbd>⌘ N</kbd>
@@ -252,8 +252,9 @@ const codeParts = (text: string) =>
                     i % 2 ? <code class="inline-code">{part}</code> : part,
                   )}
                 </p>
-                <div class="mt-6 sm:pl-9">
-                  <p class="mb-3 leading-6">{s.plan}</p>
+                <div class="relative mt-6 sm:pl-9">
+                  <img src="/icon.svg" alt="Oven" width="24" height="24" class="absolute top-0 left-0" />
+                  <p class="mb-3 leading-6 max-sm:pl-8">{s.plan}</p>
                   {[
                     "Read " + s.changes[0].file,
                     "Edited " + s.changes.map((c) => c.file).join(" and "),
@@ -359,40 +360,24 @@ const codeParts = (text: string) =>
   </div>
 </figure>
 <style>
-  /* Keep the example in sync with oven-desktop/src/ui/theme.rs. */
+  /* Use the native dark palette regardless of the surrounding page theme. */
   .window {
-    --page: #fff;
-    --panel: #f7f7f7;
-    --faint: #f5f5f5;
-    --line: #e8e8e8;
-    --ink: #171717;
-    --muted: #606060;
-    --hover: #efefef;
-    --selected: #e9e9e9;
-    --bubble: #f3f3f3;
-    --code: #943900;
-    --good: #14633c;
-    --bad: #982139;
-    --added: #e4f7ee;
+    color-scheme: dark;
+    --page: #202022;
+    --panel: #19191b;
+    --faint: #272729;
+    --line: #343436;
+    --ink: #e4e4e7;
+    --muted: #a9a9b0;
+    --hover: #303033;
+    --selected: #37373a;
+    --bubble: #343437;
+    --code: #fdba74;
+    --good: #86efac;
+    --bad: #fca5a5;
+    --added: #18372a;
     background: var(--page);
     color: var(--ink);
-  }
-  @media (prefers-color-scheme: dark) {
-    .window {
-      --page: #202022;
-      --panel: #19191b;
-      --faint: #272729;
-      --line: #343436;
-      --ink: #e4e4e7;
-      --muted: #a9a9b0;
-      --hover: #303033;
-      --selected: #37373a;
-      --bubble: #343437;
-      --code: #fdba74;
-      --good: #86efac;
-      --bad: #fca5a5;
-      --added: #18372a;
-    }
   }
   .nav-row {
     display: flex;
