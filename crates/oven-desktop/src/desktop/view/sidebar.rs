@@ -45,17 +45,18 @@ impl Desktop {
                     )
                     .when(self.active.is_some(), |b| {
                         b.child(
-                            t.control("hide-sidebar")
-                                .aria_label(self.t(Key::HideSidebar))
-                                .tooltip(ui::hint(t, self.t(Key::HideSidebar)))
-                                .w(px(30.))
-                                .child(Icon::Sidebar.draw(17.))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.clear_search(cx);
-                                    s.sidebar.open = false;
-                                    s.refocus = true;
-                                    cx.notify()
-                                })),
+                            t.icon_button(
+                                "hide-sidebar",
+                                self.t(Key::HideSidebar),
+                                Icon::Sidebar.draw(17.),
+                            )
+                            .w(px(30.))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.clear_search(cx);
+                                s.sidebar.open = false;
+                                s.refocus = true;
+                                cx.notify()
+                            })),
                         )
                     }),
             );
@@ -101,17 +102,18 @@ impl Desktop {
                         .child(Icon::Search.draw(15.))
                         .child(div().flex_1().min_w_0().child(self.sidebar.search.clone()))
                         .child(
-                            t.control("close-filter")
-                                .aria_label(self.t(Key::Dismiss))
-                                .tooltip(ui::hint(t, self.t(Key::Dismiss)))
-                                .w(px(24.))
-                                .h(px(28.))
-                                .child(Icon::Close.draw(14.))
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    s.clear_search(cx);
-                                    s.refocus = true;
-                                    cx.notify()
-                                })),
+                            t.icon_button(
+                                "close-filter",
+                                self.t(Key::Dismiss),
+                                Icon::Close.draw(14.),
+                            )
+                            .w(px(24.))
+                            .h(px(28.))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.clear_search(cx);
+                                s.refocus = true;
+                                cx.notify()
+                            })),
                         ),
                 )
             })
@@ -127,11 +129,8 @@ impl Desktop {
                             .child(self.t(Key::Projects)),
                     )
                     .child(
-                        t.control("add-project")
-                            .aria_label(self.t(Key::Open))
-                            .tooltip(ui::hint(t, self.t(Key::Open)))
+                        t.icon_button("add-project", self.t(Key::Open), Icon::FolderAdd.draw(17.))
                             .w(px(29.))
-                            .child(Icon::FolderAdd.draw(17.))
                             .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
                     ),
             )
@@ -228,13 +227,10 @@ impl Desktop {
                             })),
                     )
                     .child(
-                        t.control("project-actions")
-                            .aria_label(self.t(Key::ProjectActions))
-                            .tooltip(ui::hint(t, self.t(Key::ProjectActions)))
+                        t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
                             .w(px(28.))
                             .h(px(28.))
                             .text_color(rgb(t.muted))
-                            .child("⋯")
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 s.show_menu(
                                     w.mouse_position(),
@@ -244,19 +240,18 @@ impl Desktop {
                             })),
                     )
                     .child(
-                        t.control("new-chat")
-                            .aria_label(self.t(Key::New))
-                            .tooltip(ui::hint(t, self.t(Key::New)))
-                            .w(px(28.))
-                            .h(px(28.))
-                            .child(Icon::Plus.draw(16.).text_color(rgb(if current {
+                        t.icon_button(
+                            "new-chat",
+                            self.t(Key::New),
+                            Icon::Plus.draw(16.).text_color(rgb(if current {
                                 t.accent
                             } else {
                                 t.muted
-                            })))
-                            .on_click(
-                                cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx)),
-                            ),
+                            })),
+                        )
+                        .w(px(28.))
+                        .h(px(28.))
+                        .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
                     ),
             );
             if group.expanded {
@@ -395,15 +390,12 @@ impl Desktop {
                 },
             )
             .child(
-                t.control("session-actions")
-                    .aria_label(self.t(Key::ChatActions))
-                    .tooltip(ui::hint(t, self.t(Key::ChatActions)))
+                t.icon_button("session-actions", self.t(Key::ChatActions), "⋯")
                     .w(px(24.))
                     .h(px(24.))
                     .when(!selected && !highlighted, |b| {
                         b.invisible().group_hover("session-row", |b| b.visible())
                     })
-                    .child("⋯")
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.show_menu(w.mouse_position(), menu::Subject::Session(more.clone()));
                         cx.stop_propagation();

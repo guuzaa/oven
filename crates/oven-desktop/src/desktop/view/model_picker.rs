@@ -1,0 +1,370 @@
+use super::*;
+use oven_app::ModelChoice;
+use oven_llm::{ModelId, ProviderName};
+use std::collections::BTreeMap;
+
+pub(super) struct ModelPicker<'a> {
+    pub active: &'a str,
+    pub query: &'a str,
+    pub groups: Vec<(&'a str, Vec<&'a ModelChoice>)>,
+}
+
+impl Chat {
+    pub(super) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
+        let levels = &self.frame.levels;
+        ModelPicker::new(&levels.models, &levels.model, query)
+    }
+}
+
+impl<'a> ModelPicker<'a> {
+    fn new(models: &'a [ModelChoice], model: &'a str, query: &'a str) -> Self {
+        let active = model.split(':').next().unwrap_or_default();
+        let query = query.trim();
+        let filter = query.to_lowercase();
+        let mut groups = BTreeMap::<&str, Vec<&ModelChoice>>::new();
+        for m in models {
+            if m.id.to_lowercase().contains(&filter) || m.provider.to_lowercase().contains(&filter)
+            {
+                let provider = m
+                    .provider
+                    .strip_prefix("Custom(")
+                    .and_then(|s| s.strip_suffix(')'))
+                    .unwrap_or(&m.provider);
+                groups.entry(provider).or_default().push(m);
+            }
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by_key(|(_, models)| !models.iter().any(|m| m.id == active));
+        Self {
+            active,
+            query,
+            groups,
+        }
+    }
+
+    pub fn valid_id(&self) -> bool {
+        !self.query.is_empty() && !self.query.contains(char::is_whitespace)
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn picker_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.active else { return false };
+        let c = self.chats.get_mut(&id).unwrap();
+        let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+        let confirm = k.key == "enter";
+        if !matches!(k.key.as_str(), "up" | "down" | "tab" | "enter")
+            || (confirm && k.modifiers.shift)
+        {
+            return false;
+        }
+        if c.panel() == Panel::Providers && !c.setup.configuring {
+            let choices: Vec<_> =
+                settings::providers(&c.frame.levels.configured_providers).collect();
+            let current = choices
+                .iter()
+                .position(|p| Some(p) == c.provider_cursor.as_ref());
+            if confirm {
+                if let Some(i) = current {
+                    c.configure(choices[i].clone(), cx);
+                    self.refocus = true;
+                }
+            } else if let Some(i) = keyboard::next_index(choices.len(), current, reverse) {
+                c.provider_cursor = Some(choices[i].clone());
+                c.provider_scroll.scroll_to_item(i);
+            }
+            return true;
+        }
+        if c.panel() != Panel::Models && !c.model_menu {
+            return false;
+        }
+        let picker = c.model_picker(&c.model.read(cx).text);
+        let query = picker.query;
+        if query.is_empty() && confirm && c.model_cursor.is_none() {
+            return true;
+        }
+        // Each group heading occupies one additional child in the scroll container.
+        let results: Vec<_> = picker
+            .groups
+            .into_iter()
+            .enumerate()
+            .flat_map(|(group, (_, choices))| choices.into_iter().map(move |m| (group, m)))
+            .collect();
+        let current = results
+            .iter()
+            .position(|(_, m)| Some(&m.id) == c.model_cursor.as_ref());
+        if confirm {
+            if results.is_empty() && query.contains(char::is_whitespace) {
+                return true;
+            }
+            let Some(i) = current
+                .or_else(|| results.iter().position(|(_, m)| m.id == query))
+                .or_else(|| (results.len() == 1).then_some(0))
+            else {
+                // Ambiguous searches require an explicit choice. Unlisted IDs still work.
+                if c.model_menu && results.is_empty() {
+                    c.select_model(query.to_owned());
+                    self.refocus = true;
+                    return true;
+                }
+                return !results.is_empty();
+            };
+            let choice = results[i].1.clone();
+            self.activate_model(&choice, cx);
+        } else if let Some(i) = keyboard::next_index(results.len(), current, reverse) {
+            let (group, choice) = results[i];
+            c.model_cursor = Some(choice.id.clone());
+            c.model_scroll.scroll_to_item(group + i + 1);
+        }
+        true
+    }
+
+    fn model_row(&self, m: &ModelChoice, active: &str, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let id = self.active.unwrap();
+        let model = m.clone();
+        let focused =
+            !self.preferences.open && self.chats[&id].model_cursor.as_ref() == Some(&m.id);
+        let selected = m.id == active;
+        let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
+        t.button(m.id.clone(), label, false)
+            .aria_label(m.id.clone())
+            .tooltip(ui::hint(t, m.id.clone()))
+            .when(focused, |b| t.focused_row(b))
+            .aria_selected(selected || focused)
+            .justify_start()
+            .h(px(36.))
+            .pl_4()
+            .when(selected, |b| {
+                b.bg(rgb(t.selected))
+                    .child(div().flex_1())
+                    .child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
+            })
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active != Some(id) {
+                    return;
+                }
+                s.activate_model(&model, cx);
+            }))
+    }
+
+    pub(in crate::desktop) fn activate_model(
+        &mut self,
+        choice: &ModelChoice,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active else { return };
+        let settings = self.in_settings();
+        let chat = self.chats.get_mut(&id).unwrap();
+        if settings {
+            if chat.setup.configuring {
+                return;
+            }
+            let model = ModelId::from(choice.id.as_str());
+            let provider = ProviderName::from(model.vendor().unwrap_or(&choice.provider));
+            chat.prepare_setup(provider, Some(model.wire_id()), cx);
+            self.open_panel(Panel::Setup, cx);
+        } else {
+            chat.select_model(choice.id.clone());
+            self.refocus = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn model_list(
+        &self,
+        id: &'static str,
+        c: &Chat,
+        picker: ModelPicker<'_>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        self.model_groups(picker, cx)
+            .id(id)
+            .track_scroll(&c.model_scroll)
+            .flex_1()
+            .overflow_y_scroll()
+    }
+
+    pub(super) fn model_groups(&self, picker: ModelPicker<'_>, cx: &Context<Self>) -> Div {
+        let ModelPicker {
+            groups,
+            active,
+            query,
+        } = picker;
+        let t = self.theme;
+        let mut rows = column().gap_1();
+        if groups.is_empty() {
+            return rows.child(
+                t.muted(self.t(if query.is_empty() {
+                    Key::NoModels
+                } else {
+                    Key::NoModelMatch
+                }))
+                .py_6()
+                .text_center(),
+            );
+        }
+        let id = self.active.unwrap();
+        let searching = self.chats[&id].model_menu
+            || !query.is_empty()
+            || (!self.preferences.open && self.chats[&id].model_cursor.is_some());
+        let expanded_provider = if self.preferences.open {
+            self.preferences.expanded_provider.as_deref()
+        } else {
+            self.chats[&id].expanded_provider.as_deref()
+        };
+        for (index, (name, choices)) in groups.into_iter().enumerate() {
+            let current = choices.iter().find(|m| m.id == active);
+            let expanded = searching || expanded_provider == Some(name);
+            let provider = name.to_owned();
+            if searching {
+                rows = rows.child(
+                    bar()
+                        .px_2()
+                        .h(px(30.))
+                        .child(provider)
+                        .child(t.muted(choices.len().to_string())),
+                );
+            } else {
+                rows = rows.child(
+                    t.button(("model-group", index), provider.clone(), false)
+                        .aria_expanded(expanded)
+                        .justify_start()
+                        .h(px(38.))
+                        .bg(rgb(t.faint))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(div().flex_1())
+                        .when_some(current, |b, m| {
+                            b.child(
+                                t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())
+                                    .truncate(),
+                            )
+                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                        })
+                        .child(t.muted(choices.len().to_string()))
+                        .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active != Some(id) {
+                                return;
+                            }
+                            let next = (!expanded).then(|| provider.clone());
+                            if s.preferences.open {
+                                s.preferences.expanded_provider = next;
+                            } else {
+                                s.chats.get_mut(&id).unwrap().expanded_provider = next;
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            if searching {
+                for model in choices {
+                    let row = self.model_row(model, active, cx);
+                    rows = if self.chats[&id].model_menu {
+                        rows.child(self.menu_row(model, row, cx))
+                    } else {
+                        rows.child(row)
+                    };
+                }
+            } else if expanded {
+                rows = rows.child(
+                    column()
+                        .pl_3()
+                        .flex_shrink_0()
+                        .children(choices.into_iter().map(|m| self.model_row(m, active, cx))),
+                );
+            }
+        }
+        rows
+    }
+
+    pub(super) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let levels = &c.frame.levels;
+        let picker = c.model_picker(&c.model.read(cx).text);
+        let has_matches = !picker.groups.is_empty();
+        let can_switch = c.model_cursor.is_none() && picker.valid_id();
+        let rows = self.model_list("choices", c, picker, cx);
+        column()
+            .flex_1()
+            .gap_3()
+            .p_6()
+            .child(
+                bar()
+                    .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
+                    .child(div().flex_1())
+                    .child(
+                        self.panel_button("setup", self.t(Key::Configure), Panel::Providers, cx)
+                            .bg(rgb(t.surface))
+                            .flex_row_reverse()
+                            .child(Icon::New.draw(16.)),
+                    ),
+            )
+            .child(
+                t.muted(format!(
+                    "{}   {}",
+                    self.t(Key::ActiveModel),
+                    if levels.model.is_empty() {
+                        self.t(Key::NotSelected)
+                    } else {
+                        &levels.model
+                    }
+                ))
+                .truncate(),
+            )
+            .child(
+                bar()
+                    .child(div().flex_1().min_w_0().child(t.field(&c.model, w, cx)))
+                    .when(can_switch, |b| {
+                        b.child(self.action("switch", self.t(Key::Switch), true, cx, Chat::send))
+                    }),
+            )
+            .when(has_matches, |b| {
+                b.child(t.muted(self.t(if c.in_settings() {
+                    Key::EditModelKeys
+                } else {
+                    Key::ModelKeys
+                })))
+            })
+            .child(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelChoice, ModelPicker};
+
+    #[test]
+    fn custom_id_requires_a_single_nonempty_token() {
+        let picker = ModelPicker::new(&[], "proxy/model:high", "  custom/新模型  ");
+        assert_eq!(picker.active, "proxy/model");
+        assert_eq!(picker.query, "custom/新模型");
+        assert!(picker.valid_id());
+        assert!(picker.groups.is_empty());
+        for query in ["", "  ", "two words", "model\tname"] {
+            assert!(!ModelPicker::new(&[], "", query).valid_id());
+        }
+    }
+
+    #[test]
+    fn groups_interleaved_models_and_keeps_qualified_ids() {
+        let model = |provider: &str, id: &str| ModelChoice {
+            provider: provider.into(),
+            id: id.into(),
+            effort_support: Default::default(),
+        };
+        let models = [
+            model("Custom(proxy)", "proxy/shared"),
+            model("OpenAI", "openai/shared"),
+            model("Custom(proxy)", "proxy/second"),
+        ];
+        let all = ModelPicker::new(&models, "openai/shared", "").groups;
+        assert_eq!(all[0].0, "OpenAI");
+        assert_eq!(all[1].0, "proxy");
+        assert_eq!(all[1].1.len(), 2);
+        let filtered = ModelPicker::new(&models, "proxy/shared", " SHARED ").groups;
+        assert_eq!(filtered.len(), 2);
+        assert_eq!(filtered[0].1[0].id, "proxy/shared");
+        assert_eq!(ModelPicker::new(&models, "", "PROXY").groups[0].1.len(), 2);
+    }
+}

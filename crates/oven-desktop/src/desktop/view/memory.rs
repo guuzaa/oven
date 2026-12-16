@@ -27,46 +27,35 @@ fn excerpt(body: &str, query: &str) -> String {
 }
 
 fn preview_body(text: &str, t: Theme) -> Div {
-    use super::markdown::{Block, markdown};
+    use super::markdown::{self, Block};
     let mut content = column()
         .gap_3()
         .flex_shrink_0()
         .text_size(px(ui::BODY))
         .line_height(px(24.));
-    let blocks = markdown(text, t);
+    let blocks = markdown::markdown(text, t);
     if blocks.is_empty() {
         return content.child(text.to_owned());
     }
     for block in blocks {
         let (style, rich) = match block {
-            Block::Heading(_, rich) => (
-                div().font_weight(FontWeight::SEMIBOLD).text_size(px(17.)),
-                rich,
-            ),
+            Block::Heading(_, rich) => (markdown::heading(div(), 17.), rich),
             Block::Text(rich) => (div(), rich),
-            Block::Code(_, rich) => (div().bg(rgb(t.faint)).p_3().rounded(px(ui::RADIUS)), rich),
+            Block::Code(_, rich) => (markdown::code_block(div(), t).p_3(), rich),
             Block::Table(table) => {
                 for (i, cells) in table.rows.into_iter().enumerate() {
                     content = content.child(
-                        bar()
-                            .items_start()
-                            .when(i == 0, |b| b.font_weight(FontWeight::SEMIBOLD))
-                            .children(cells.into_iter().map(|cell| {
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(StyledText::new(cell.text).with_highlights(cell.styles))
-                            })),
+                        markdown::table_row(i).items_start().gap_2().children(
+                            cells
+                                .into_iter()
+                                .map(|cell| markdown::table_cell().child(cell.styled())),
+                        ),
                     );
                 }
                 continue;
             }
         };
-        content = content.child(
-            style
-                .flex_shrink_0()
-                .child(StyledText::new(rich.text).with_highlights(rich.styles)),
-        );
+        content = content.child(style.flex_shrink_0().child(rich.styled()));
     }
     content
 }
@@ -187,27 +176,12 @@ impl Desktop {
                 ),
             )
             .when(count == 0 && n.error.is_none(), |d| {
-                let empty = n.rows.is_empty();
-                d.child(
-                    column()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .child(
-                            if empty { Icon::Folder } else { Icon::Search }
-                                .draw(22.)
-                                .text_color(rgb(t.muted)),
-                        )
-                        .child(
-                            t.muted(self.t(if empty {
-                                Key::NoteStart
-                            } else {
-                                Key::NoteEmpty
-                            }))
-                            .text_center(),
-                        ),
-                )
+                let (icon, key) = if n.rows.is_empty() {
+                    (Icon::Folder, Key::NoteStart)
+                } else {
+                    (Icon::Search, Key::NoteEmpty)
+                };
+                d.child(t.empty_state(icon.draw(22.).text_color(rgb(t.muted)), self.t(key)))
             })
             .when(count > 0, |d| d.child(list))
     }
@@ -387,10 +361,19 @@ impl Desktop {
                         )
                     })
                     .when(n.editing, |d| {
-                        d.child(self.t(Key::NoteSummary))
-                            .child(t.field(&n.description, w, cx))
-                            .child(self.t(Key::NoteBody))
-                            .child(t.field(&n.body, w, cx))
+                        d.child(
+                            ui::labeled_field(
+                                self.t(Key::NoteSummary),
+                                t.field(&n.description, w, cx),
+                            )
+                            .gap_2()
+                            .flex_shrink_0(),
+                        )
+                        .child(
+                            ui::labeled_field(self.t(Key::NoteBody), t.field(&n.body, w, cx))
+                                .gap_2()
+                                .flex_shrink_0(),
+                        )
                     }),
             )
             .child(actions)

@@ -66,23 +66,30 @@ impl Desktop {
             effort_options(&m.effort_support).next().is_some(),
             |b| {
                 b.child(
-                    t.control(format!("effort-{}", m.id))
-                        .w(px(30.))
-                        .aria_label(self.t(Key::Effort))
-                        .tooltip(ui::hint(t, self.t(Key::Effort)))
-                        .child(Icon::Forward.draw(14.).text_color(rgb(t.muted)))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.active == Some(id) {
-                                s.chats.get_mut(&id).unwrap().model_cursor = Some(model.clone());
-                                cx.notify();
-                            }
-                        })),
+                    t.icon_button(
+                        format!("effort-{}", m.id),
+                        self.t(Key::Effort),
+                        Icon::Forward.draw(14.).text_color(rgb(t.muted)),
+                    )
+                    .w(px(30.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active == Some(id) {
+                            s.chats.get_mut(&id).unwrap().model_cursor = Some(model.clone());
+                            cx.notify();
+                        }
+                    })),
                 )
             },
         )
     }
 
-    fn effort_menu(&self, c: &Chat, m: &ModelChoice, cx: &Context<Self>) -> Option<Div> {
+    fn effort_menu(
+        &self,
+        c: &Chat,
+        m: &ModelChoice,
+        active: bool,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let mut options = effort_options(&m.effort_support).peekable();
         options.peek()?;
         let t = self.theme;
@@ -96,7 +103,7 @@ impl Desktop {
         for (level, label) in options {
             let word = level.keyword()?;
             let arg = format!("{} {word}", m.id);
-            let checked = m.id == levels.model.split(':').next().unwrap_or_default()
+            let checked = active
                 && current.is_some_and(|value| {
                     if m.effort_support == EffortSupport::Toggle {
                         value.is_off() == level.is_off()
@@ -150,26 +157,19 @@ impl Desktop {
     pub(super) fn model_menu(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active.unwrap();
-        let levels = &c.frame.levels;
-        let active = levels.model.split(':').next().unwrap_or_default();
-        let query = c.model.read(cx).text.trim();
-        let groups = settings::groups(&levels.models, active, query);
-        let target = c.model_cursor.as_deref().unwrap_or(active);
-        let mut choices = groups
+        let picker = c.model_picker(&c.model.read(cx).text);
+        let target = c.model_cursor.as_deref().unwrap_or(picker.active);
+        let mut choices = picker
+            .groups
             .iter()
             .flat_map(|(_, choices)| choices.iter().copied());
         let model = choices
             .clone()
             .find(|m| m.id == target)
             .or_else(|| choices.next());
-        let effort = model.and_then(|m| self.effort_menu(c, m, cx));
-        let custom = groups.is_empty() && !query.is_empty() && !query.contains(char::is_whitespace);
-        let rows = self
-            .model_groups(groups, active, query, cx)
-            .id("model-menu-choices")
-            .track_scroll(&c.model_scroll)
-            .flex_1()
-            .overflow_y_scroll();
+        let effort = model.and_then(|m| self.effort_menu(c, m, m.id == picker.active, cx));
+        let custom = picker.groups.is_empty() && picker.valid_id();
+        let rows = self.model_list("model-menu-choices", c, picker, cx);
         let search = bar()
             .px_2()
             .h(px(38.))

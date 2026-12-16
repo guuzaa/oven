@@ -117,10 +117,7 @@ impl Desktop {
                 Icon::Files
             };
             menu = menu.child(
-                t.nav(("mention", i), icon, path.clone())
-                    .when(m.selected == i, |row| {
-                        row.bg(rgb(t.bubble)).text_color(rgb(t.accent))
-                    })
+                t.choice_row(t.nav(("mention", i), icon, path.clone()), m.selected == i)
                     .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx))),
             );
         }
@@ -136,26 +133,22 @@ impl Desktop {
                 .cloned()
                 .enumerate()
                 .map(|(i, image)| {
-                    let preview = image.clone();
-                    let tile = div()
-                        .id(("preview", i))
-                        .role(Role::Button)
-                        .aria_label(self.t(Key::Image))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.active == Some(id) {
-                                s.preview = Some(preview.clone());
-                                cx.notify();
-                            }
-                        }))
-                        .child(images::picture(image, false, self.lang).size(px(64.)));
+                    let tile = images::image_thumbnail(
+                        ("preview", i),
+                        image,
+                        size(px(64.), px(64.)),
+                        self.lang,
+                        id,
+                        cx.weak_entity(),
+                    );
                     let remove = self
                         .theme
-                        .control(("remove-image", i))
-                        .aria_label(self.t(Key::RemoveImage))
-                        .tooltip(ui::hint(self.theme, self.t(Key::RemoveImage)))
+                        .icon_button(
+                            ("remove-image", i),
+                            self.t(Key::RemoveImage),
+                            Icon::Close.draw(15.),
+                        )
                         .px_2()
-                        .child(Icon::Close.draw(15.))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Some(chat) = s.chats.get_mut(&id)
                                 && i < chat.composer.images.len()
@@ -359,12 +352,13 @@ impl Desktop {
         let mut controls = bar().gap_1();
         if pending.is_none() {
             controls = controls.child(
-                t.control("add-image")
-                    .px_2()
-                    .aria_label(self.t(Key::AddImage))
-                    .tooltip(ui::hint(t, self.t(Key::AddImage)))
-                    .child(Icon::Plus.draw(18.).text_color(rgb(t.muted)))
-                    .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
+                t.icon_button(
+                    "add-image",
+                    self.t(Key::AddImage),
+                    Icon::Plus.draw(18.).text_color(rgb(t.muted)),
+                )
+                .px_2()
+                .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
             );
         }
         if phase.is_idle() {

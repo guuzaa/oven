@@ -1,6 +1,6 @@
 //! Keep byte ranges local to each selectable block, even during streaming.
 use super::Theme;
-use gpui::{FontStyle, FontWeight, HighlightStyle, rgb};
+use gpui::{Div, FontStyle, FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::{fmt::Write, ops::Range};
 
@@ -24,6 +24,35 @@ pub(super) struct Table {
     pub columns: Vec<Alignment>,
     // The first row is the header. Every cell has its own selection offsets.
     pub rows: Vec<Vec<RichText>>,
+}
+
+impl RichText {
+    pub fn styled(self) -> StyledText {
+        StyledText::new(self.text).with_highlights(self.styles)
+    }
+}
+
+pub(super) fn heading(container: Div, size: f32) -> Div {
+    container
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(size))
+}
+
+pub(super) fn code_block(container: Div, theme: Theme) -> Div {
+    container
+        .bg(rgb(theme.faint))
+        .rounded(px(crate::ui::RADIUS))
+}
+
+pub(super) fn table_row(index: usize) -> Div {
+    div()
+        .flex()
+        .flex_shrink_0()
+        .when(index == 0, |row| row.font_weight(FontWeight::SEMIBOLD))
+}
+
+pub(super) fn table_cell() -> Div {
+    div().min_w_0().flex_1()
 }
 
 // Block spacing belongs to the layout. Only remove the list separator we added.

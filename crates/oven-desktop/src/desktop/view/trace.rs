@@ -47,22 +47,12 @@ impl Desktop {
             return panel.child(t.muted(self.t(Key::TraceLoading)));
         }
         if let Some(error) = &state.error {
-            return panel.child(
-                div()
-                    .id("trace-error")
-                    .overflow_y_scroll()
-                    .child(error.clone()),
-            );
+            return panel.child(ui::panel_error("trace-error", error.clone()));
         }
         let Some(run) = state.runs.get(state.selected) else {
             return panel.child(
-                column()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(Icon::Trace.draw(30.))
-                    .child(t.muted(self.t(Key::TraceEmpty)).text_center()),
+                t.empty_state(Icon::Trace.draw(30.), self.t(Key::TraceEmpty))
+                    .gap_3(),
             );
         };
         let stats = &run.stats;

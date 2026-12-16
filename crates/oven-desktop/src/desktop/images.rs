@@ -46,6 +46,34 @@ pub(super) fn picture(image: ImageRef, full: bool, lang: Locale) -> Img {
         .with_fallback(move || div().child(lang.get(Key::ImageMissing)).into_any_element())
 }
 
+pub(super) fn image_thumbnail(
+    id: impl Into<ElementId>,
+    image: ImageRef,
+    dimensions: Size<Pixels>,
+    lang: Locale,
+    chat: ChatId,
+    view: WeakEntity<Desktop>,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(lang.get(Key::Image))
+        .cursor_pointer()
+        .child(
+            picture(image.clone(), false, lang)
+                .w(dimensions.width)
+                .h(dimensions.height),
+        )
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |s, cx| {
+                if s.active == Some(chat) {
+                    s.preview = Some(image.clone());
+                    cx.notify();
+                }
+            });
+        })
+}
+
 impl Desktop {
     pub(super) fn image_key(&mut self, e: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;

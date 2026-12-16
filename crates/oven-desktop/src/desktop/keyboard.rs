@@ -11,15 +11,16 @@ pub(super) fn next_index(len: usize, current: Option<usize>, reverse: bool) -> O
     })
 }
 
-fn cycle_focus(fields: &[&Entity<Field>], reverse: bool, w: &mut Window, cx: &mut App) -> usize {
+fn cycle_focus(
+    fields: &[&Entity<Field>],
+    reverse: bool,
+    w: &mut Window,
+    cx: &mut App,
+) -> Option<usize> {
     let current = fields.iter().position(|f| f.read(cx).focus.is_focused(w));
-    let next = if reverse {
-        (current.unwrap_or(0) + fields.len() - 1) % fields.len()
-    } else {
-        current.map_or(0, |i| (i + 1) % fields.len())
-    };
+    let next = next_index(fields.len(), current, reverse)?;
     fields[next].read(cx).focus.clone().focus(w, cx);
-    next
+    Some(next)
 }
 
 impl Desktop {
@@ -324,11 +325,14 @@ impl Desktop {
         if let Some(index) = c.mode_cursor {
             match k.key.as_str() {
                 "escape" => c.mode_cursor = None,
-                "up" => {
-                    c.mode_cursor = Some((index + c.frame.modes.len() - 1) % c.frame.modes.len())
+                "up" | "down" => {
+                    c.mode_cursor = next_index(c.frame.modes.len(), Some(index), k.key == "up")
                 }
-                "down" => c.mode_cursor = Some((index + 1) % c.frame.modes.len()),
-                "enter" => c.select_mode(c.frame.modes[index]),
+                "enter" => {
+                    if let Some(&mode) = c.frame.modes.get(index) {
+                        c.select_mode(mode);
+                    }
+                }
                 _ => return,
             }
             self.refocus = true;
@@ -344,8 +348,9 @@ impl Desktop {
             "escape" => c.cancel(),
             "tab" if c.panel() == Panel::Setup => {
                 let fields = c.setup.fields();
-                let next = cycle_focus(&fields, k.modifiers.shift, w, cx);
-                c.setup.reveal(fields[next], w);
+                if let Some(next) = cycle_focus(&fields, k.modifiers.shift, w, cx) {
+                    c.setup.reveal(fields[next], w);
+                }
             }
             "enter" if !k.modifiers.shift => {
                 self.chat_action(i, cx, Chat::send);

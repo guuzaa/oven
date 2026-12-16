@@ -27,11 +27,8 @@ impl Desktop {
                 nested.is_some() || self.preferences.section.is_some(),
                 |bar| {
                     bar.child(
-                        t.control("settings-back")
-                            .aria_label(self.t(Key::GoBack))
-                            .tooltip(ui::hint(t, self.t(Key::GoBack)))
+                        t.icon_button("settings-back", self.t(Key::GoBack), Icon::Back.draw(18.))
                             .w(px(32.))
-                            .child(Icon::Back.draw(18.))
                             .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
                     )
                 },
@@ -50,31 +47,23 @@ impl Desktop {
                     .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
             )
             .child(
-                t.control("settings-close")
-                    .aria_label(self.t(Key::Dismiss))
-                    .tooltip(ui::hint(t, self.t(Key::Dismiss)))
-                    .w(px(32.))
-                    .child(Icon::Close.draw(18.))
-                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+                t.icon_button(
+                    "settings-close",
+                    self.t(Key::Dismiss),
+                    Icon::Close.draw(18.),
+                )
+                .w(px(32.))
+                .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             );
-        div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
+        ui::overlay()
             .child(
-                div()
+                ui::backdrop(0x00000066)
                     .id("settings-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(rgba(0x00000066))
                     .occlude()
                     .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             )
             .child(
-                column()
+                t.modal_surface()
                     .id("settings-dialog")
                     .occlude()
                     .size_full()
@@ -83,8 +72,6 @@ impl Desktop {
                     .rounded(px(ui::PANEL_RADIUS))
                     .border_1()
                     .border_color(rgb(t.line))
-                    .bg(rgb(t.page))
-                    .shadow_lg()
                     .overflow_hidden()
                     .child(header)
                     .children(nested.and_then(|c| self.alert(c, cx)))
@@ -323,12 +310,11 @@ impl Desktop {
                         .bg(rgb(t.faint)),
                 );
             }
-            let levels = &self.chats[&i].frame.levels;
-            let active = levels.model.split(':').next().unwrap_or_default();
-            if !levels.provider.needs_setup() {
-                let choices = settings::groups(&levels.models, active, "");
-                if !choices.is_empty() {
-                    model = model.child(self.model_groups(choices, active, "", cx));
+            let chat = &self.chats[&i];
+            if !chat.frame.levels.provider.needs_setup() {
+                let picker = chat.model_picker("");
+                if !picker.groups.is_empty() {
+                    model = model.child(self.model_groups(picker, cx));
                 }
             }
             model = model.child(buttons);
@@ -450,12 +436,7 @@ impl Desktop {
                 } else {
                     self.t([Key::SkillName, Key::NoteSummary, Key::NoteBody][i])
                 };
-                content = content.child(
-                    column()
-                        .gap_1()
-                        .child(t.muted(label))
-                        .child(t.field(field, w, cx)),
-                );
+                content = content.child(ui::labeled_field(t.muted(label), t.field(field, w, cx)));
             }
             return content.child(
                 bar()
@@ -524,12 +505,13 @@ impl Desktop {
                             .on_click(move |_, _, cx| cx.open_with_system(&file)),
                     )
                     .child(
-                        t.control(("extension-folder", i))
-                            .w(px(34.))
-                            .aria_label(self.t(Key::Reveal))
-                            .tooltip(ui::hint(t, self.t(Key::Reveal)))
-                            .child(Icon::Folder.draw(16.))
-                            .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+                        t.icon_button(
+                            ("extension-folder", i),
+                            self.t(Key::Reveal),
+                            Icon::Folder.draw(16.),
+                        )
+                        .w(px(34.))
+                        .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                     ),
             );
         }

@@ -1,10 +1,16 @@
 //! Stateless visual primitives shared by all desktop screens.
+mod button;
+mod form;
 mod icon;
 pub mod input;
+mod list;
+mod overlay;
 mod theme;
+pub use form::labeled_field;
 use gpui::{prelude::*, *};
 pub use icon::Icon;
-use input::Field;
+pub use list::panel_error;
+pub use overlay::{backdrop, overlay, popup};
 pub use theme::Theme;
 
 pub const HEADER: f32 = 56.;
@@ -83,88 +89,4 @@ impl Theme {
             .border_color(rgb(self.line))
             .bg(rgb(self.faint))
     }
-    pub fn control(self, id: impl Into<ElementId>) -> Stateful<Div> {
-        self.base_control(id, self.hover)
-    }
-    pub fn base_control(self, id: impl Into<ElementId>, hover: u32) -> Stateful<Div> {
-        bar()
-            .id(id)
-            .role(Role::Button)
-            .cursor_pointer()
-            .justify_center()
-            .h(px(CONTROL))
-            .rounded(px(RADIUS))
-            .text_size(px(LABEL))
-            .hover(move |b| b.bg(rgb(hover)))
-            .active(|b| b.opacity(0.8))
-    }
-    pub fn button(
-        self,
-        id: impl Into<ElementId>,
-        label: impl Into<SharedString>,
-        primary: bool,
-    ) -> Stateful<Div> {
-        let label = label.into();
-        self.base_control(id, if primary { self.pressed } else { self.hover })
-            .aria_label(label.clone())
-            .px_3()
-            .when(primary, |b| {
-                b.bg(rgb(self.primary))
-                    .text_color(rgb(self.page))
-                    .font_weight(FontWeight::MEDIUM)
-            })
-            .child(div().min_w_0().truncate().child(label))
-    }
-    pub fn nav(
-        self,
-        id: impl Into<ElementId>,
-        icon: Icon,
-        label: impl Into<SharedString>,
-    ) -> Stateful<Div> {
-        let label = label.into();
-        self.control(id)
-            .aria_label(label.clone())
-            .justify_start()
-            .px_2()
-            .gap_3()
-            .child(icon.draw(17.).text_color(rgb(self.muted)))
-            .child(div().flex_1().min_w_0().truncate().child(label))
-    }
-    pub fn field(self, field: &Entity<Field>, w: &Window, cx: &App) -> Div {
-        div()
-            .bg(rgb(self.page))
-            .border_1()
-            .border_color(rgb(if field.read(cx).focus.is_focused(w) {
-                self.focus
-            } else {
-                self.line
-            }))
-            .rounded(px(RADIUS))
-            .p_2()
-            .px_3()
-            .child(field.clone())
-    }
-}
-
-pub fn popup(position: Point<Pixels>, content: Div, t: Theme) -> AnyElement {
-    deferred(
-        anchored()
-            .position_mode(AnchoredPositionMode::Window)
-            .position(position)
-            .snap_to_window_with_margin(px(RADIUS))
-            .child(
-                content
-                    .w(px(232.))
-                    .p_1()
-                    .rounded(px(RADIUS))
-                    .bg(rgb(t.page))
-                    .text_color(rgb(t.ink))
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .shadow_lg()
-                    .occlude(),
-            ),
-    )
-    .with_priority(3)
-    .into_any_element()
 }

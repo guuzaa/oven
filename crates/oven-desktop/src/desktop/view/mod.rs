@@ -4,6 +4,7 @@ mod markdown;
 mod memory;
 mod message_actions;
 mod model_menu;
+mod model_picker;
 mod patch;
 mod preferences;
 mod progress;
@@ -124,15 +125,16 @@ impl Desktop {
             .border_color(rgb(t.line));
         if !self.sidebar.open {
             head = head.child(
-                t.control("show-sidebar")
-                    .aria_label(self.t(Key::ShowSidebar))
-                    .tooltip(ui::hint(t, self.t(Key::ShowSidebar)))
-                    .w(px(32.))
-                    .child(Icon::Sidebar.draw(18.))
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.sidebar.open = true;
-                        cx.notify()
-                    })),
+                t.icon_button(
+                    "show-sidebar",
+                    self.t(Key::ShowSidebar),
+                    Icon::Sidebar.draw(18.),
+                )
+                .w(px(32.))
+                .on_click(cx.listener(|s, _, _, cx| {
+                    s.sidebar.open = true;
+                    cx.notify()
+                })),
             );
         }
         let panel = c.background_panel();
@@ -202,12 +204,13 @@ impl Desktop {
             }
             head.when(!self.sidebar.open, |head| {
                 head.child(
-                    t.control("config")
-                        .w(px(34.))
-                        .aria_label(self.t(Key::Preferences))
-                        .tooltip(ui::hint(t, self.t(Key::Preferences)))
-                        .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx)))
-                        .child(Icon::Settings.draw(16.).text_color(rgb(t.muted))),
+                    t.icon_button(
+                        "config",
+                        self.t(Key::Preferences),
+                        Icon::Settings.draw(16.).text_color(rgb(t.muted)),
+                    )
+                    .w(px(34.))
+                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
                 )
             })
         } else {
@@ -246,11 +249,8 @@ impl Desktop {
 
     fn copy_error(&self, id: &'static str, message: String) -> Stateful<Div> {
         self.theme
-            .control(id)
+            .icon_button(id, self.t(Key::CopyError), Icon::Copy.draw(15.))
             .w(px(30.))
-            .aria_label(self.t(Key::CopyError))
-            .tooltip(ui::hint(self.theme, self.t(Key::CopyError)))
-            .child(Icon::Copy.draw(15.))
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
             })
@@ -429,11 +429,8 @@ impl Render for Desktop {
                         )
                     })
                     .child(
-                        t.control("dismiss")
-                            .aria_label(self.t(Key::Dismiss))
-                            .tooltip(ui::hint(t, self.t(Key::Dismiss)))
+                        t.icon_button("dismiss", self.t(Key::Dismiss), Icon::Close.draw(16.))
                             .w(px(30.))
-                            .child(Icon::Close.draw(16.))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.error = None;
                                 s.failed_open = None;
@@ -492,11 +489,8 @@ impl Render for Desktop {
             })
             .when_some(self.preview.clone(), |root, image| {
                 root.child(
-                    div()
+                    ui::backdrop(0x000000dd)
                         .id("full-image")
-                        .absolute()
-                        .inset_0()
-                        .bg(rgba(0x000000dd))
                         .p_8()
                         .on_click(cx.listener(|s, _, _, cx| {
                             s.preview = None;

@@ -1,4 +1,4 @@
-use super::markdown::{Block, Styles, Table, markdown};
+use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::ui;
 mod files;
@@ -97,12 +97,9 @@ impl Reading {
                 key
             });
             actions = actions.child(
-                t.control((id, index))
+                t.icon_button((id, index), label, icon.draw(15.))
                     .w(px(28.))
-                    .aria_label(label)
-                    .tooltip(ui::hint(t, label))
                     .text_color(rgb(t.muted))
-                    .child(icon.draw(15.))
                     .on_click(move |_, w, cx| {
                         let _ = target.update(cx, |s, cx| {
                             if style.current(s).is_some() {
@@ -114,12 +111,9 @@ impl Reading {
         }
         let copy_view = view.clone();
         let copy = t
-            .control(("copy", index))
-            .aria_label(lang.get(Key::Copy))
-            .tooltip(ui::hint(t, lang.get(Key::Copy)))
+            .icon_button(("copy", index), lang.get(Key::Copy), Icon::Copy.draw(15.))
             .w(px(30.))
             .text_color(rgb(t.muted))
-            .child(Icon::Copy.draw(15.))
             .on_click(move |_, _, cx| {
                 let _ = copy_view.update(cx, |s, cx| {
                     if style.current(s).is_some() {
@@ -181,22 +175,14 @@ impl Reading {
                     .items_end()
                     .gap_2()
                     .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
-                        let preview = image.clone();
-                        let view = view.clone();
-                        div()
-                            .id(("history-image", index * 4 + i))
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |s, cx| {
-                                    s.preview = Some(preview.clone());
-                                    cx.notify();
-                                });
-                            })
-                            .child(
-                                crate::desktop::images::picture(image, false, lang)
-                                    .w(px(220.))
-                                    .h(px(144.)),
-                            )
+                        crate::desktop::images::image_thumbnail(
+                            ("history-image", index * 4 + i),
+                            image,
+                            size(px(220.), px(144.)),
+                            lang,
+                            style.chat,
+                            view.clone(),
+                        )
                     }))
                     .when(!row.body.is_empty(), |b| {
                         b.child(self.text(
@@ -249,11 +235,10 @@ impl Reading {
                         H1 => 21.,
                         H2 => 19.,
                         _ => 17.,
-                    };
-                    container = container
-                        .text_size(px(size + t.chat_size - ui::BODY))
-                        .line_height(px(size + t.chat_size - ui::BODY + 8.))
-                        .font_weight(FontWeight::SEMIBOLD)
+                    } + t.chat_size
+                        - ui::BODY;
+                    container = markdown::heading(container, size)
+                        .line_height(px(size + 8.))
                         .when(part > 0, |b| b.mt_2());
                     (None, text)
                 }
@@ -268,7 +253,7 @@ impl Reading {
             let code = language.is_some();
             if let Some(language) = language {
                 let source = block.text.clone();
-                container = container.bg(rgb(t.faint)).rounded(px(ui::RADIUS)).child(
+                container = markdown::code_block(container, t).child(
                     bar()
                         .pl_3()
                         .pr_1()
@@ -473,27 +458,21 @@ impl Reading {
         // Keep all rows in a single scroll viewport so the header stays aligned.
         let mut grid = column().w_full().min_w(px(120. * columns as f32));
         for (r, cells) in table.rows.into_iter().enumerate() {
-            let mut row = div()
-                .flex()
+            let mut row = markdown::table_row(r)
                 .w_full()
-                .flex_shrink_0()
                 .id(("row", r))
                 .role(Role::Row)
-                .when(r == 0, |d| {
-                    d.bg(rgb(t.surface)).font_weight(FontWeight::SEMIBOLD)
-                })
+                .when(r == 0, |d| d.bg(rgb(t.surface)))
                 .when(r > 0, |d| d.border_t_1().border_color(rgb(t.line)))
                 .when(r > 0 && r % 2 == 0, |d| d.bg(rgb(t.faint)));
             for (c, (cell, align)) in cells.into_iter().zip(&table.columns).enumerate() {
-                let slot = div()
+                let slot = markdown::table_cell()
                     .id(("cell", c))
                     .role(if r == 0 {
                         Role::ColumnHeader
                     } else {
                         Role::Cell
                     })
-                    .flex_1()
-                    .min_w_0()
                     .overflow_hidden()
                     .when(c > 0, |d| d.border_l_1().border_color(rgb(t.line)));
                 let content = div().w_full().px_3().py_2().text_align(match align {

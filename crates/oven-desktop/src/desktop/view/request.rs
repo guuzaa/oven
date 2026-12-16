@@ -21,35 +21,35 @@ impl Desktop {
             let answer = response.clone();
             let id = p.id;
             let session = self.active;
+            let selected = c.prompt.selected == Some(j);
             choices = choices.child(
-                bar()
-                    .id(("option", j))
-                    .role(Role::Button)
-                    .aria_selected(c.prompt.selected == Some(j))
-                    .cursor_pointer()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .text_size(px(13.))
-                    .hover(move |s| s.bg(rgb(t.hover)))
-                    .when(c.prompt.selected == Some(j), |b| {
-                        b.bg(rgb(t.bubble)).text_color(rgb(t.accent))
-                    })
-                    .child(div().w(px(16.)).when(c.prompt.selected == Some(j), |d| {
-                        d.child(Icon::Check.draw(15.).text_color(rgb(t.ink)))
-                    }))
-                    .child(div().flex_1().child(label.render(self.lang)))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.active != session {
-                            return;
-                        }
-                        let c = s.chats.get_mut(&session.unwrap()).unwrap();
-                        if c.pending().is_some_and(|p| p.id == id) {
-                            c.respond(answer.clone());
-                            s.refocus = true;
-                            cx.notify()
-                        }
-                    })),
+                t.choice_row(
+                    bar()
+                        .id(("option", j))
+                        .role(Role::Button)
+                        .cursor_pointer()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .text_size(px(13.))
+                        .hover(move |s| s.bg(rgb(t.hover))),
+                    selected,
+                )
+                .child(div().w(px(16.)).when(selected, |d| {
+                    d.child(Icon::Check.draw(15.).text_color(rgb(t.ink)))
+                }))
+                .child(div().flex_1().child(label.render(self.lang)))
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.active != session {
+                        return;
+                    }
+                    let c = s.chats.get_mut(&session.unwrap()).unwrap();
+                    if c.pending().is_some_and(|p| p.id == id) {
+                        c.respond(answer.clone());
+                        s.refocus = true;
+                        cx.notify()
+                    }
+                })),
             );
         }
         column()
