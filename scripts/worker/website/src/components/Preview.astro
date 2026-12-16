@@ -138,22 +138,22 @@ const codeParts = (text: string) =>
 <figure
   id="preview"
   aria-label="Interactive desktop example"
-  class="relative mx-auto mt-12 hidden w-[94%] max-w-[1080px] md:block"
+  class="relative mx-auto mt-12 hidden w-[94%] max-w-[1080px] lg:block"
 >
-  <div class="window relative flex overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10 lg:min-h-[min(66vw,760px)]">
+  <div class="window relative flex overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10 min-h-[min(66vw,760px)]">
     <button
       hidden
       aria-controls="preview-sidebar"
       aria-expanded="true"
       aria-label="Toggle project sidebar"
-      class="toggle absolute top-1.5 left-2 grid size-11 place-items-center rounded-lg max-lg:hidden"
+      class="toggle absolute top-1.5 left-2 grid size-11 place-items-center rounded-lg"
     >
       <PanelLeft size={17} />
     </button>
     <div
       hidden
       id="preview-sidebar"
-      class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3 max-lg:hidden"
+      class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3"
     >
       <div class="flex h-14 items-center gap-2" aria-hidden="true">
         <i class="size-3 rounded-full bg-[#fa605a]"></i>
@@ -205,24 +205,8 @@ const codeParts = (text: string) =>
       </div>
     </div>
     <div class="flex min-w-0 flex-1 flex-col">
-      <div hidden data-mobile class="border-b border-(--line) px-4 lg:hidden">
-        <select aria-label="Project and conversation" class="min-h-11 w-full bg-(--page) text-base">
-          {projects.map((project) => (
-            <optgroup label={project}>
-              {sessions.map(
-                (s, i) =>
-                  s.project === project && (
-                    <option value={i}>
-                      {project} · {s.title}
-                    </option>
-                  ),
-              )}
-            </optgroup>
-          ))}
-        </select>
-      </div>
       <div
-        class="flex min-h-14 items-center justify-center gap-1 border-b border-(--line) px-2 sm:px-5"
+        class="flex min-h-14 items-center justify-center gap-1 border-b border-(--line) px-5"
         role="group"
         aria-label="Example views"
       >
@@ -235,26 +219,26 @@ const codeParts = (text: string) =>
             data-view
             aria-pressed={i === 0}
             aria-controls={"scene" + i}
-            class="flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--code) pointer-coarse:min-h-11 max-[380px]:[&>svg]:hidden sm:px-3"
+            class="flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 text-xs text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--code) pointer-coarse:min-h-11"
           >
             <Icon size={14} />
             {label}
           </button>
         ))}
       </div>
-      <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-4 pt-5 sm:px-10 sm:pt-8 lg:px-14">
+      <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-14 pt-8">
         <div class="grid grid-cols-1 pb-6 [&>div]:col-start-1 [&>div]:row-start-1">
           <div id="scene0">
             {sessions.map((s, i) => (
-              <div data-thread class="text-sm leading-[1.65] font-normal sm:text-[15px]" hidden={i !== 0}>
+              <div data-thread class="text-[15px] leading-[1.65] font-normal" hidden={i !== 0}>
                 <p class="bubble">
                   {codeParts(s.prompt).map((part, i) =>
                     i % 2 ? <code class="inline-code">{part}</code> : part,
                   )}
                 </p>
-                <div class="relative mt-6 sm:pl-9">
+                <div class="relative mt-6 pl-9">
                   <img src="/icon.svg" alt="Oven" width="24" height="24" class="absolute top-0 left-0" />
-                  <p class="mb-3 leading-6 max-sm:pl-8">{s.plan}</p>
+                  <p class="mb-3 leading-6">{s.plan}</p>
                   {[
                     "Read " + s.changes[0].file,
                     "Edited " + s.changes.map((c) => c.file).join(" and "),
@@ -333,10 +317,10 @@ const codeParts = (text: string) =>
         </div>
         <div aria-hidden="true" class="mt-auto select-none text-(--muted)">
           <div class="rounded-xl border border-(--line) bg-(--faint) px-3 pt-3 pb-2">
-            <p class="px-1 text-sm font-normal sm:text-[15px]">
+            <p class="px-1 text-[15px] font-normal">
               Describe a task or type @ to mention a project file…
             </p>
-            <div class="mt-2 flex items-center gap-2 sm:gap-5">
+            <div class="mt-2 flex items-center gap-5">
               <Plus size={18} class="shrink-0" />
               <span class="flex items-center gap-1">
                 Agent <ChevronDown size={12} />
@@ -435,7 +419,6 @@ const codeParts = (text: string) =>
   const views = root.querySelectorAll<HTMLButtonElement>("[data-view]");
   const chats = root.querySelectorAll<HTMLButtonElement>("[data-chat]");
   const projects = root.querySelectorAll<HTMLButtonElement>("[data-project]");
-  const picker = root.querySelector("select")!;
   const title = root.querySelector<HTMLElement>("[data-title]")!;
   const sidebar = root.querySelector<HTMLElement>("#preview-sidebar")!;
   const toggle = root.querySelector<HTMLButtonElement>('[aria-controls="preview-sidebar"]')!;
@@ -450,7 +433,6 @@ const codeParts = (text: string) =>
     });
   }
   function openChat(index: number) {
-    picker.value = String(index);
     const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
     title.textContent = selected.textContent;
 
@@ -485,13 +467,10 @@ const codeParts = (text: string) =>
     };
   });
   chats.forEach((chat) => (chat.onclick = () => openChat(Number(chat.dataset.chat))));
-  picker.onchange = () => openChat(Number(picker.value));
   views.forEach((button, i) => {
     button.hidden = false;
     button.onclick = () => showView(i);
   });
-  title.classList.add("max-lg:hidden");
-  root.querySelector<HTMLElement>("[data-mobile]")!.hidden = false;
   sidebar.hidden = false;
   toggle.hidden = false;
   toggle.onclick = () => {

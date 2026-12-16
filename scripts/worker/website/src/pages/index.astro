@@ -39,8 +39,8 @@ const features = [
   title="Open-source coding agent for desktop and terminal"
   description="An open-source coding agent for desktop and terminal. Edit files, run tests and review changes with your choice of model."
 >
-  <section class="relative isolate overflow-hidden pb-12 text-center md:pb-20">
-    <div class="wrap pt-6 md:pt-16">
+  <section class="relative isolate overflow-hidden pb-12 text-center lg:pb-20">
+    <div class="wrap pt-6 lg:pt-16">
       <a
         href="/releases"
         class="inline-flex min-h-11 items-center gap-2 rounded-full border border-rule bg-surface/70 px-3 py-1.5 text-xs font-medium"
@@ -77,7 +77,7 @@ const features = [
     </div>
     <div
       aria-hidden="true"
-      class="absolute inset-x-0 bottom-0 -z-10 h-44 overflow-hidden opacity-55 max-md:[mask-image:linear-gradient(to_right,black,transparent_32%,transparent_68%,black)] md:bottom-20 md:h-[620px] md:opacity-85 dark:opacity-30"
+      class="absolute inset-x-0 bottom-0 -z-10 h-44 overflow-hidden opacity-55 max-lg:[mask-image:linear-gradient(to_right,black,transparent_32%,transparent_68%,black)] lg:bottom-20 lg:h-[620px] lg:opacity-85 dark:opacity-30"
     >
       <svg class="h-full w-full" viewBox="0 0 1440 720" preserveAspectRatio="none" fill="none">
         <defs>
@@ -232,7 +232,7 @@ const features = [
 <script>
   import "../lib/downloads";
   const redirects: Record<string, string> = { "#run": "/docs#run", "#tui": "/docs#tui", "#how": "/#preview" };
-  if (matchMedia("(width < 48rem)").matches) {
+  if (matchMedia("(width < 64rem)").matches) {
     redirects["#how"] = redirects["#preview"] = "/#features";
   }
   if (Object.hasOwn(redirects, location.hash)) location.replace(redirects[location.hash]);
