@@ -1,0 +1,21 @@
+---
+import { localPath } from "../i18n";
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+// Keep inline formatting inside complete sentences so translators can reorder it.
+// All text is escaped by Astro, including angle brackets in CLI examples.
+const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|<kbd>.*?<\/kbd>|<br \/>|\[[^\]]+\]\([^)]+\))/);
+---
+
+{parts.map((part, i) => {
+  if (i % 2 === 0) return part;
+  if (part.startsWith("`")) return <code>{part.slice(1, -1)}</code>;
+  if (part.startsWith("**")) return <strong>{part.slice(2, -2)}</strong>;
+  if (part.startsWith("*")) return <em>{part.slice(1, -1)}</em>;
+  if (part.startsWith("<kbd>")) return <kbd>{part.slice(5, -6)}</kbd>;
+  if (part === "<br />") return <br />;
+  const [label, href] = part.slice(1, -1).split("](");
+  return <a href={localPath(Astro.params.lang, href)}>{label}</a>;
+})}

@@ -37,21 +37,39 @@ Astro generates separate HTML files for `/`, `/docs`, `/downloads`, `/releases`
 and `/roadmap`. Workers Static Assets resolves extensionless URLs and handles
 missing files. The Worker still serves all mirror endpoints.
 The releases page compiles the repository's `CHANGELOG.md` at build time.
-Update the curated roadmap in `website/src/pages/roadmap.astro` as milestones ship.
+Update the curated roadmap in `website/src/pages/[...lang]/roadmap.astro` as milestones ship.
 The desktop example uses illustrative data and never executes commands.
-The interactive docs live in `website/src/pages/docs.astro` and `website/src/lib/docs.ts`.
+The interactive docs live in `website/src/pages/[...lang]/docs.astro` and `website/src/lib/docs.ts`.
 The Lua guide in `website/src/components/PluginGuide.astro` imports the repository's
-`examples/plugins/review.lua` as text and renders [hook timing](../../docs/hooks.md) directly. Run the [offline cases](../../docs/runtime.md#test-lua-tools)
+`examples/plugins/review.lua` as text and shares Lua samples with [hook timing](../../docs/hooks.md). Run the [offline cases](../../docs/runtime.md#test-lua-tools)
 when changing the example.
 
 Downloads read `/latest` at runtime. Update `website/src/lib/assets.ts` and its
-tests when package names change. Keep the site URL in `website/astro.config.ts`,
-`website/public/robots.txt` and `website/public/sitemap.xml` in sync with the zone.
+tests when package names change. Keep the site URL in `website/astro.config.ts` and
+`website/public/robots.txt` in sync with the zone. The build generates the sitemap.
 Regenerate the social image from `scripts/worker` after editing `og.html`.
 
 ```sh
 chrome --headless --window-size=1200,630 --screenshot=website/public/og.png og.html
 ```
+
+### Website languages
+
+English keeps the original URLs. Simplified Chinese, Japanese and Korean use
+`/zh`, `/ja` and `/ko`. The language picker keeps the current page and fragment.
+Use `localPath` for page links. Leave Worker endpoints and static assets at the root.
+
+To add Spanish, for example, work in `website/src/i18n/`.
+
+1. Translate `en.ts` into `es.ts`. Preserve typesafe-i18n arguments such as
+   `{n:number}` and link destinations. Use `{{n:archivo|archivos}}` for plurals.
+2. Import the catalog in `index.ts` and add
+   `{ prefix: "es", lang: "es", name: "Español", messages: es }` to `locales`.
+   Routes, language links and sitemap entries use this list.
+3. Translate a sibling hook guide into `hooks/es.md`. Keep the heading IDs and
+   example placeholders. Add section summaries to `releases/es.json`, keyed by
+   version tag and original heading. Missing guides and release sections display
+   the English source. The full changelog stays available in every language.
 
 ## Distribution
 

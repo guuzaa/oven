@@ -1,74 +1,62 @@
 ---
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale, localPath, localePaths } from "../i18n";
+import Phrases from "../components/Phrases.astro";
+import Rich from "../components/Rich.astro";
 import Layout from "../layouts/Layout.astro";
 import Preview from "../components/Preview.astro";
 import Install from "../components/Install.astro";
 import { ArrowRight, Download, Terminal, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
-const description = "Oven is a lightweight, open-source coding agent. Small binaries. Fast startup. Low memory usage.";
+const { messages, lang, prefix } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.home);
+const description = m.description();
 const features = [
-  [
-    "Your code.",
-    "See every step. Review every change.",
-    "Watch Oven read files, edit code and run commands. Stop a task at any time, then review the changes file by file.",
-    "Follow a task step by step",
-    "trace",
-  ],
-  [
-    "Your models.",
-    "Choose the model for the job.",
-    "Connect your provider with your own API key. Switch models during a conversation without starting over. Your provider may charge for usage.",
-    "Explore model settings",
-    "model",
-  ],
-  [
-    "Your memory.",
-    "Keep project rules across sessions.",
-    "Save conventions as local notes that Oven can include in future model requests. Use /memory in the terminal to review or delete them.",
-    "How memory works",
-    "memory",
-  ],
-  [
-    "Your plugins",
-    "Turn a review checklist into a command.",
-    "One Lua file adds /review to both apps. Check its code and permissions before enabling it. The preview requires building the plugin branch from source.",
-    "Use and write Lua plugins",
-    "plugins",
-  ],
+  [m.code(), m.codeTitle(), m.codeBody(), m.codeLink(), "trace"],
+  [m.models(), m.modelsTitle(), m.modelsBody(), m.modelsLink(), "model"],
+  [m.memory(), m.memoryTitle(), m.memoryBody(), m.memoryLink(), "memory"],
+  [m.plugins(), m.pluginsTitle(), m.pluginsBody(), m.pluginsLink(), "plugins"],
 ];
+
+export function getStaticPaths() {
+  return localePaths();
+}
 ---
 
-<Layout title="Lightweight by design. Fast by default." description={description}>
+<Layout title={m.title()} description={description.replaceAll("\n", "")}>
   <section class="relative isolate overflow-hidden pb-12 text-center lg:pb-20">
     <div class="wrap pt-6 lg:pt-16">
       <a
-        href="/releases"
+        href={localPath(prefix, "/releases")}
         class="inline-flex min-h-11 items-center gap-2 rounded-full border border-rule bg-surface/70 px-3 py-1.5 text-xs font-medium"
       >
         <span class="size-2 rounded-full bg-brand"></span>
-        <span id="badge">Preview · Release notes</span>
+        <span id="badge" data-prefix={prefix} data-messages={JSON.stringify(messages.live)}>
+          {m.badge()}
+        </span>
         <ArrowRight size={13} />
       </a>
-      <h1 class="mt-6 text-[clamp(1.5rem,8.4vw,6.1rem)] leading-[1.03] font-semibold tracking-[-.065em]">
-        Lightweight by design.
+      <h1 class="mt-6 text-[clamp(1.5rem,8.4vw,6.1rem)] font-semibold [&:lang(en)]:leading-[1.03] [&:lang(en)]:tracking-[-.065em]">
+        {m.light()}
         <br />
-        <span class="text-[#d9511c] dark:text-brand">Fast by default.</span>
+        <span class="text-[#d9511c] dark:text-brand">{m.fast()}</span>
       </h1>
       <p class="mx-auto mt-6 max-w-[36rem] text-base leading-relaxed text-balance text-secondary sm:text-lg">
-        {description}
+        <Phrases text={description} />
       </p>
       <div class="mx-auto mt-7 flex flex-wrap justify-center gap-3 max-[420px]:max-w-60 max-[420px]:[&>a]:w-full">
-        <a class="action" id="primary" href="/downloads#desktop">
+        <a class="action" id="primary" href={localPath(prefix, "/downloads#desktop")}>
           <Download size={17} />
-          <span>Desktop downloads</span>
+          <span>{m.desktop()}</span>
         </a>
         <a class="action outline-action" href="#install">
           <Terminal size={17} />
-          Install CLI
+          {m.cli()}
         </a>
       </div>
       <p class="mt-4 text-sm text-balance leading-6 text-secondary">
-        Desktop · Apple Silicon Macs and Windows x64
+        <Phrases text={m.platforms()} />
         <br />
-        CLI · macOS, Linux and Windows
+        {m.systems()}
       </p>
     </div>
     <div
@@ -116,15 +104,17 @@ const features = [
   <div id="features" class="wrap max-w-5xl!">
     {features.map(([title, headline, body, link, anchor], i) => (
       <section class="grid items-center gap-6 border-t border-rule py-12 md:grid-cols-2 md:gap-10 md:py-20 lg:gap-20">
-        <div class:list={[i % 2 === 1 && "md:order-last"]}>
+        <div class:list={["@container", i % 2 === 1 && "md:order-last"]}>
           <p class="eyebrow">
-            0{i + 1} / {title} {anchor === "plugins" && "· Source preview"}
+            0{i + 1} / {title} {anchor === "plugins" && m.source()}
           </p>
-          <h2 class="heading text-balance max-sm:text-[min(9vw,2.25rem)]">{headline}</h2>
+          <h2 class="heading text-balance max-sm:text-[min(9vw,2.25rem)]">
+            <Phrases text={headline} />
+          </h2>
           <p class="intro">{body}</p>
           <a
             class="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold"
-            href={"/docs#" + anchor}
+            href={localPath(prefix, "/docs#" + anchor)}
           >
             {link}
             <ArrowRight size={15} />
@@ -133,7 +123,7 @@ const features = [
         <div
           class="flex min-h-72 items-center justify-center rounded-3xl border border-rule bg-linear-to-br from-brand/5 to-brand/15 p-5 lg:p-10"
           role="group"
-          aria-label={headline + " Example"}
+          aria-label={headline.replaceAll("\n", "") + " " + m.example()}
         >
           {i === 0 && (
             <div class="w-full overflow-hidden rounded-xl bg-[#222124] py-5 font-mono text-xs text-zinc-200 shadow-xl">
@@ -149,16 +139,16 @@ const features = [
               <div class="px-5 py-1 text-zinc-400">&#125;</div>
               <div class="mt-4 flex items-center gap-2 px-5 text-green-300">
                 <Check size={15} />
-                24 tests passed
+                {m.passed()}
               </div>
             </div>
           )}
           {i === 1 && (
             <div class="w-full rounded-xl bg-surface p-5 text-sm shadow-lg">
               <div class="mb-3 flex items-center justify-between border-b border-rule pb-3 text-secondary">
-                Supported providers
+                {m.providers()}
               </div>
-              {["DeepSeek", "xAI", "Moonshot", "Zhipu", "OpenAI-compatible"].map((provider) => (
+              {["DeepSeek", "xAI", "Moonshot", "Zhipu", m.compatible()].map((provider) => (
                 <div class="flex justify-between py-2 font-medium">{provider}</div>
               ))}
             </div>
@@ -167,11 +157,10 @@ const features = [
             <div class="rotate-[-3deg] rounded-xl bg-surface p-7 shadow-lg">
               <div class="mb-5 flex items-center gap-2 font-mono text-xs text-secondary">
                 <BookOpen size={16} />
-                Project note · CLI
+                {m.note()}
               </div>
-              <p class="text-xl leading-snug font-medium tracking-tight">
-                Keep human-readable output by default. Use <code class="text-accent">--json</code> for
-                scripts.
+              <p class="[&>code]:text-accent text-xl leading-snug font-medium tracking-tight">
+                <Rich text={m.noteBody()} />
               </p>
             </div>
           )}
@@ -181,11 +170,9 @@ const features = [
                 <FileCode size={16} /> review.lua
               </div>
               <p class="my-5 font-mono text-sm">
-                <span class="text-accent">/review</span> focus on error handling
+                <span class="text-accent">/review</span> {m.focus()}
               </p>
-              <p class="text-sm leading-relaxed text-secondary">
-                Check correctness and test coverage. Cite file and line numbers.
-              </p>
+              <p class="text-sm leading-relaxed text-secondary">{m.review()}</p>
             </div>
           )}
         </div>
@@ -194,16 +181,15 @@ const features = [
   </div>
   <section id="setup" class="border-y border-rule bg-surface">
     <div class="wrap grid max-w-5xl! items-center gap-10 py-20 md:grid-cols-2">
-      <div>
-        <p class="eyebrow">Get started</p>
-        <h2 class="heading">Start on desktop or in the terminal.</h2>
-        <p class="intro">
-          Open a project and connect your model provider. Both apps share settings and saved conversations.
-          Close a session in one app before resuming it in the other.
-        </p>
-        <a class="action mt-6" href="/downloads">
+      <div class="@container">
+        <p class="eyebrow">{m.start()}</p>
+        <h2 class="heading">
+          <Phrases text={m.startTitle()} />
+        </h2>
+        <p class="intro">{m.startBody()}</p>
+        <a class="action mt-6" href={localPath(prefix, "/downloads")}>
           <Monitor size={17} />
-          View all downloads
+          {m.downloads()}
         </a>
       </div>
       <Install />
@@ -217,19 +203,42 @@ const features = [
       height="68"
       alt=""
     />
-    <h2 class="heading">Let’s get cooking.</h2>
-    <p class="mt-4 text-secondary">Oven is a preview. Try it in a test project first.</p>
-    <a class="action mt-6" href="/docs#start">
+    <h2 class="heading">
+      <Phrases text={m.cta()} />
+    </h2>
+    <p class="mt-4 text-secondary">{m.warning()}</p>
+    <a class="action mt-6" href={localPath(prefix, "/docs#start")}>
       <BookOpen size={17} />
-      Start your first session
+      {m.session()}
     </a>
   </section>
 </Layout>
+<style>
+  h1:lang(zh) {
+    font-size: clamp(2rem, 12.8vw, 6.1rem);
+    line-height: 1.15;
+  }
+  h1:is(:lang(ja), :lang(ko)) {
+    font-size: clamp(2rem, 10.8vw, 6.1rem);
+    line-height: 1.15;
+  }
+  @media (width < 40rem) {
+    h1:lang(zh) + p {
+      font-size: clamp(0.875rem, 4.4vw, 1rem);
+    }
+  }
+  /* Fit ten full-width characters even in the narrower two-column layout. */
+  h2.heading:is(:lang(zh), :lang(ja), :lang(ko)) {
+    font-size: min(9vw, 9.8cqi, 3rem);
+  }
+</style>
 <script>
   import "../lib/downloads";
+  import { localPath } from "../i18n/path";
   const redirects: Record<string, string> = { "#run": "/docs#run", "#tui": "/docs#tui", "#how": "/#preview" };
   if (matchMedia("(width < 64rem)").matches) {
     redirects["#how"] = redirects["#preview"] = "/#features";
   }
-  if (Object.hasOwn(redirects, location.hash)) location.replace(redirects[location.hash]);
+  if (Object.hasOwn(redirects, location.hash))
+    location.replace(localPath(document.getElementById("badge")!.dataset.prefix, redirects[location.hash]));
 </script>

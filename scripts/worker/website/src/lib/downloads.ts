@@ -1,3 +1,5 @@
+import type en from "../i18n/en";
+import { typesafeI18nObject } from "typesafe-i18n";
 import { files, platform } from "./assets";
 const os = platform(navigator.userAgent, navigator.maxTouchPoints);
 const list = document.querySelector<HTMLElement>("#packages");
@@ -5,6 +7,8 @@ const hero = document.querySelector<HTMLAnchorElement>("#primary");
 const badge = document.querySelector<HTMLElement>("#badge");
 const notice = document.querySelector<HTMLElement>("#notice");
 
+const messages: typeof en.live = JSON.parse((badge ?? notice)!.dataset.messages!);
+const m = typesafeI18nObject(document.documentElement.lang, messages);
 const cards = document.querySelectorAll<HTMLElement>("[data-package]");
 const size = (bytes: number) => (bytes / 1048576).toFixed(1) + " MiB";
 
@@ -14,7 +18,7 @@ function renderDesktop(apps: ReturnType<typeof files>) {
     const action = card.querySelector<HTMLAnchorElement>("[data-download]")!;
     const state = card.querySelector<HTMLElement>("[data-state]")!;
     if (!file) {
-      state.textContent = "Not included in this release";
+      state.textContent = m.missing();
       continue;
     }
     action.href = file.href;
@@ -45,7 +49,7 @@ async function load() {
   const release = await response.json();
   const assets = files(release);
   const apps = assets.filter((a) => a.group === "Desktop");
-  if (badge) badge.textContent = "Preview " + release.tag_name + " · Release notes";
+  if (badge) badge.textContent = m.badge({ tag: release.tag_name });
   if (!list || !notice) return;
   notice.textContent = release.tag_name;
   renderDesktop(apps);
@@ -60,7 +64,7 @@ async function load() {
     const heading = document.createElement("h2");
     heading.className = "mb-4 mt-10 text-xl font-semibold";
     heading.id = group.toLowerCase();
-    heading.textContent = group === "CLI" ? "CLI archives" : "Other files";
+    heading.textContent = group === "CLI" ? m.cli() : m.other();
     list.append(heading);
     for (const file of rows) {
       const link = document.createElement("a");
@@ -73,14 +77,14 @@ async function load() {
       detail.className = "mt-1 block font-mono text-secondary";
       if (group !== "Other") detail.textContent = file.name;
       title.append(detail);
-      link.append(title, "Download ↓  " + size(file.size));
+      link.append(title, m.download() + " ↓  " + size(file.size));
       list.append(link);
     }
   }
 }
 load().catch(() => {
-  if (notice) notice.textContent = "Release data unavailable";
+  if (notice) notice.textContent = m.unavailable();
   for (const card of cards) {
-    card.querySelector<HTMLElement>("[data-state]")!.textContent = "Check GitHub Releases";
+    card.querySelector<HTMLElement>("[data-state]")!.textContent = m.github();
   }
 });

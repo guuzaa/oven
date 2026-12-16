@@ -4,16 +4,16 @@ export const desktopPackages = [
     os: "macOS",
     arch: "Apple Silicon",
     format: "ZIP",
-    instructions: "Unzip the archive and move Oven.app to Applications.",
-    signing: "Ad hoc signed",
+    instructions: "mac",
+    signing: "signed",
   },
   {
     name: "Oven-Windows-x64.exe",
     os: "Windows",
     arch: "x64",
     format: "EXE",
-    instructions: "Open the installer and follow the setup steps.",
-    signing: "Unsigned installer",
+    instructions: "windows",
+    signing: "unsigned",
   },
 ] as const;
 const systems = { darwin: "macOS", windows: "Windows", linux: "Linux" };

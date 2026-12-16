@@ -2,7 +2,7 @@
 // links, inline code and lists intact when splitting the heading hierarchy.
 export function releasesFrom(html: string) {
   const blocks = html
-    .replaceAll('href="docs/', 'href="https://github.com/guuzaa/oven/blob/master/docs/')
+    .replace(/href="(?=docs\/|crates\/)/g, 'href="https://github.com/guuzaa/oven/blob/master/')
     .split(/(?=<h2\b)/)
     .filter((block) => block.startsWith("<h2"));
   const versions = blocks.map((block) => {

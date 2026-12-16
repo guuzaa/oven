@@ -184,6 +184,9 @@ importers:
       tailwindcss:
         specifier: ^4.3.5
         version: 4.3.5
+      typesafe-i18n:
+        specifier: 5.27.1
+        version: 5.27.1(typescript@6.0.3)
     devDependencies:
       '@astrojs/check':
         specifier: ^0.9.12
@@ -1697,6 +1700,12 @@ packages:
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
+  typesafe-i18n@5.27.1:
+    resolution: {integrity: sha512-749uWo2ZXETT//kWjVYPm8QPYR8xLh8G0wLfoAyCAtAmysX67uCaAyLjAjAWojL6fuJpE5B6yIjwvO9orXzUPg==}
+    hasBin: true
+    peerDependencies:
+      typescript: '>=3.5.1'
 
   typesafe-path@0.2.2:
     resolution: {integrity: sha512-OJabfkAg1WLZSqJAJ0Z6Sdt3utnbzr/jh+NAHoyWHJe8CMSy79Gm085094M9nvTPy22KzTVn5Zq5mbapCI/hPA==}
@@ -3476,6 +3485,10 @@ snapshots:
   trough@2.2.0: {}
 
   tslib@2.9.1: {}
+
+  typesafe-i18n@5.27.1(typescript@6.0.3):
+    dependencies:
+      typescript: 6.0.3
 
   typesafe-path@0.2.2: {}
 

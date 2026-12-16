@@ -1,0 +1,18 @@
+---
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+// Translators mark preferred breaks with a newline. Keep any space between
+// phrases outside the spans so it disappears at the start of a wrapped line.
+const phrases = text.split("\n");
+---
+
+{phrases.length === 1
+  ? text
+  : phrases.map((phrase) => (
+      <>
+        {phrase.startsWith(" ") && " "}
+        <span class="inline-block max-w-full">{phrase.trimStart()}</span>
+      </>
+    ))}

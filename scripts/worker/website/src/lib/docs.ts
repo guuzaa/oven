@@ -1,3 +1,7 @@
+import type en from "../i18n/en";
+import { typesafeI18nObject } from "typesafe-i18n";
+const messages: typeof en.demo = JSON.parse(document.getElementById("trace-player")!.dataset.messages!);
+const m = typesafeI18nObject(document.documentElement.lang, messages);
 const SOURCE_URL = "https://github.com/guuzaa/oven/blob/master";
 const PLAY_INTERVAL_MS = 3_200;
 const LOOP_INTERVAL_MS = 750;
@@ -6,67 +10,67 @@ const SCROLL_OFFSET_PX = 480;
 const SCROLL_BEHAVIOR = () => (REDUCED_MOTION.matches ? "auto" : "smooth");
 
 const CHAPTERS: Record<string, string> = {
-  start: "boot",
-  input: "input",
-  loop: "agent loop",
-  tools: "tool calls",
-  plan: "plan & todos",
-  subagent: "subagent",
-  memory: "memory",
-  finish: "ending",
+  start: m.boot(),
+  input: m.input(),
+  loop: m.loop(),
+  tools: m.tools(),
+  plan: m.plan(),
+  subagent: m.subagent(),
+  memory: m.memory(),
+  finish: m.ending(),
 };
 const TODO_MARKS: Record<string, string> = { " ": "[ ]", "~": "[~]", x: "[x]", "-": "[-]" };
 
 const TRACE = [
   {
     chapter: "start",
-    title: "oven starts",
-    text: "AppBuilder resolves the runtime profile, loads provider settings, project instructions, skills and memory, and mounts tools and MCP servers. Oven checks plugin snapshots against local approvals before activating external plugins. The default profile supplies the agent modes, subagent roles and /loop command.",
+    title: m.start(),
+    text: m.startBody(),
     lanes: ["app", "mem", "host"],
     events: ["AppState { levels: { phase: Idle, mode: Plan, … } }"],
     where: ["runtime/init.lua", "crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
-    log: [["d", "~/tiny-cli · 2 memories · 3 skills · 1 MCP server"]],
-    status: "plan · idle",
+    log: [["d", m.introLog()]],
+    status: m.planIdle(),
   },
   {
     chapter: "input",
-    title: "You press Enter",
-    text: "The composer hands the text to App::submit, which classifies it once: a registered slash command such as /model, !cmd for your own shell, otherwise chat. The driver is idle, so it goes to the runtime's inbox; a chat typed while tools run is parked and rides along with the next request.",
+    title: m.enter(),
+    text: m.enterBody(),
     lanes: ["tui", "app"],
     events: ['Input::Chat("add a --json flag to `tiny ls`")'],
     where: ["crates/oven-tui/src/runtime/ui/keys.rs", "crates/oven-app/src/api/input.rs"],
-    log: [["u", "› add a --json flag to `tiny ls`"]],
-    status: "plan · sending",
+    log: [["u", m.inputLog()]],
+    status: m.sending(),
   },
   {
     chapter: "input",
-    title: "The runtime starts a turn",
-    text: "start_turn mints a TurnId, moves the phase to Running and builds the TurnContext: a cancel token, the shared Selection (mode, model and reasoning effort), the RunPolicy (200 steps by default) and the request sink approvals and questions go through. It then awaits the turn in a select! that also watches shutdown and registry wake-ups.",
+    title: m.begin(),
+    text: m.beginBody(),
     lanes: ["app"],
     events: ["phase = Running { turn_id: 7 }"],
     where: ["crates/oven-app/src/runtime/turn.rs"],
-    status: "plan · working",
+    status: m.working(),
   },
   {
     chapter: "loop",
-    title: "Agent::run opens the turn",
-    text: "It emits Started, resets the per-turn todo flags, clears a checklist that finished last turn and pushes your message into the history. The loop sits in a biased select! on the cancel token, so Esc Esc stops it at any await point.",
+    title: m.run(),
+    text: m.runBody(),
     lanes: ["agent"],
     events: ["Turn(Started)"],
     where: ["crates/oven-agent/src/runtime/agent/step.rs"],
   },
   {
     chapter: "loop",
-    title: "Step 1 · build the request",
-    text: "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab or /model mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
+    title: m.build(),
+    text: m.buildBody(),
     lanes: ["agent"],
     events: ["Turn(StepStarted { index: 1 })"],
     where: ["crates/oven-agent/src/runtime/agent/request.rs", "runtime/prompts/plan.md"],
   },
   {
     chapter: "loop",
-    title: "Stream the reply",
-    text: "The router streams the reply: thinking deltas first, then the first tool-call JSON closes the thinking window and ThinkingDone carries its length. Usage arrives as the provider sends it, which is what drives the context gauge. This reply asks for two calls: todo_write and task.",
+    title: m.stream(),
+    text: m.streamBody(),
     lanes: ["llm", "agent", "tui"],
     events: [
       "Stream(ThinkingDelta { … }) ×n",
@@ -74,12 +78,12 @@ const TRACE = [
       "Usage { input_tokens: 9120, … }",
     ],
     where: ["crates/oven-agent/src/runtime/agent/request.rs"],
-    log: [["k", "Thought for 2.1s"]],
+    log: [["k", m.thoughtLog()]],
   },
   {
     chapter: "tools",
-    title: "Run both calls at once",
-    text: "Each call is resolved to its tool, then gated: plan mode lets both run without asking. Started goes out for both and they run at once. The checklist is replaced when the step commits — after both calls land, so the widget appears before the step ends.",
+    title: m.both(),
+    text: m.bothBody(),
     lanes: ["agent", "tui"],
     events: [
       "Tool(Started { todo_write })",
@@ -90,39 +94,39 @@ const TRACE = [
     ],
     where: ["crates/oven-agent/src/runtime/agent/step.rs", "runtime/tools/todo_write.lua"],
     log: [
-      ["t", "todo_write · 3 todos (1 in_progress, 0 completed)"],
-      ["t", "Agent explore: find how ls prints"],
+      ["t", m.planLog()],
+      ["t", m.exploreLog()],
     ],
     todos: [
-      ["~", "Find where ls renders output"],
-      [" ", "Add the --json flag"],
-      [" ", "Run the tests"],
+      ["~", m.find()],
+      [" ", m.flag()],
+      [" ", m.test()],
     ],
-    status: "plan · step 1 · 2 tools",
+    status: m.first(),
   },
   {
     chapter: "subagent",
-    title: "explore#1 goes to work",
-    text: "task hands a SpawnRequest to the subagent supervisor, which registers explore#1 as pending, takes a concurrency slot and runs a fresh Agent with read-only tools and its own history. Its events go straight to the bus under its own agent id, so the TUI routes them to the strip and its viewer, never to the main transcript.",
+    title: m.explore(),
+    text: m.exploreBody(),
     lanes: ["app", "agent", "host"],
     events: ["explore#1 · Turn(Started)", "explore#1 · Tool(Started { grep })", "wake → AppState.subagents"],
     where: ["runtime/tools/task.lua", "crates/oven-app/src/capabilities/subagent.rs"],
-    strip: "◆ explore#1 · running 4.2s · 3 tools · find how ls prints",
+    strip: m.strip(),
   },
   {
     chapter: "subagent",
-    title: "The report comes back",
-    text: "The subagent's final answer, capped at 16 KB, becomes the task tool result; the agent itself is dropped and only its counters stay in the registry. Both results are written to the history in the order the model asked for them, and the step ends.",
+    title: m.report(),
+    text: m.reportBody(),
     lanes: ["app", "agent"],
     events: ["Tool(Finished { task: Success })", "Turn(StepFinished { index: 1, stop: ToolUse })"],
     where: ["crates/oven-app/src/capabilities/subagent.rs"],
-    log: [["o", "  └ [explore#1 done · 3 steps, 6 tool calls · 8.4k tokens · 12.3s]"]],
-    strip: "◇ explore#1 · done 12.3s · 6 tools",
+    log: [["o", m.reportLog()]],
+    strip: m.doneStrip(),
   },
   {
     chapter: "tools",
-    title: "Step 2 · edit the code",
-    text: "The model calls file_edit and todo_write. file_edit is exclusive, so two edits from one reply never overlap and neither loses the other's change. The write goes through oven-host, which keeps paths inside the workspace, and the tool's view carries the diff the transcript paints.",
+    title: m.edit(),
+    text: m.editBody(),
     lanes: ["agent", "host", "tui"],
     events: [
       "Turn(StepStarted { index: 2 })",
@@ -132,35 +136,35 @@ const TRACE = [
     ],
     where: ["runtime/tools/file_edit.lua", "crates/oven-host/src/filesystem.rs"],
     log: [
-      ["t", "Edit src/ls.rs"],
+      ["t", m.editLog()],
       ["+", "  + #[arg(long)] json: bool,"],
       ["+", "  + if args.json { return print_json(&entries); }"],
     ],
     todos: [
-      ["x", "Find where ls renders output"],
-      ["~", "Add the --json flag"],
-      [" ", "Run the tests"],
+      ["x", m.find()],
+      ["~", m.flag()],
+      [" ", m.test()],
     ],
-    status: "plan · step 2",
+    status: m.second(),
   },
   {
     chapter: "tools",
-    title: "Step 3 · run the tests",
-    text: "bash has execute permission: it runs unattended in agent and plan mode, while ask mode parks the turn on an approval prompt (phase Awaiting) until you answer. The command runs to completion and its output comes back as one result, capped at 64 KiB on the way into the history. This step used tools but did not touch the checklist.",
+    title: m.tests(),
+    text: m.testsBody(),
     lanes: ["agent", "host", "tui"],
     events: ["Tool(Started { bash })", "Tool(Finished { bash: Success })"],
     where: ["runtime/tools/bash.lua", "crates/oven-host/src/command.rs"],
     log: [
-      ["t", "Ran cargo test"],
+      ["t", m.testLog()],
       ["o", "  test ls::prints_json ... ok"],
       ["o", "  test result: ok. 14 passed"],
     ],
-    status: "plan · step 3",
+    status: m.third(),
   },
   {
     chapter: "plan",
-    title: "Step 4 · the plan reminder",
-    text: "Five tool rounds have used tools but not todo_write, so this request appends a user message wrapped in <reminder> — it lives only in the request, never in the history. The counter then starts over. The model marks every item done and, in the same reply, saves something it learned.",
+    title: m.reminder(),
+    text: m.reminderBody(),
     lanes: ["agent", "llm", "tui"],
     events: [
       "Turn(StepStarted { index: 4 })",
@@ -171,27 +175,27 @@ const TRACE = [
       "TodosChanged { all completed }",
     ],
     where: ["runtime/prompts/plan.md"],
-    log: [["t", "todo_write · 3 todos (0 in_progress, 3 completed)"]],
+    log: [["t", m.completedLog()]],
     todos: [
-      ["x", "Find where ls renders output"],
-      ["x", "Add the --json flag"],
-      ["x", "Run the tests"],
+      ["x", m.find()],
+      ["x", m.flag()],
+      ["x", m.test()],
     ],
-    status: "plan · step 4",
+    status: m.fourth(),
   },
   {
     chapter: "memory",
-    title: "…and remembers a gotcha",
-    text: "The memory_write from that same reply. oven-mem checks the limits, writes .oven/memory/tests-need-proxy-flag.md atomically (temp file, then rename) and updates its index. The catalog in the system prompt is not re-rendered: that keeps the cached prompt prefix, and the model already has the write in its tool result.",
+    title: m.remember(),
+    text: m.rememberBody(),
     lanes: ["agent", "mem", "host"],
     events: ["Tool(Finished { memory_write: created })"],
     where: ["runtime/tools/memory_write.lua", "crates/oven-mem/src/store.rs"],
-    log: [["t", "Memorized workspace/tests-need-proxy-flag"]],
+    log: [["t", m.memoryLog()]],
   },
   {
     chapter: "finish",
-    title: "Step 5 · the answer",
-    text: "A reply with no tool calls is final. Its text streams into the transcript and the turn emits Completed with its usage and duration — every turn emits exactly one Started and exactly one of Completed, Cancelled or Failed.",
+    title: m.answer(),
+    text: m.answerBody(),
     lanes: ["llm", "agent", "tui"],
     events: [
       "Turn(StepStarted { index: 5 })",
@@ -200,33 +204,28 @@ const TRACE = [
       "Turn(Completed { usage, duration_ms })",
     ],
     where: ["crates/oven-agent/src/runtime/agent/step.rs"],
-    log: [
-      [
-        "a",
-        "∙ Added `--json` to `tiny ls`; it prints the entries as a JSON array. All 14 tests pass. I noted that the integration tests need OVEN_TEST_PROXY=1.",
-      ],
-    ],
-    status: "plan · finishing",
+    log: [["a", m.answerLog()]],
+    status: m.finishing(),
   },
   {
     chapter: "finish",
-    title: "The runtime wraps up",
-    text: "The runtime appends only the new history records to the session file, plus a checklist snapshot, then publishes the new AppState: the levels — phase, mode, model, effort, checklist, usage, context size — beside the conversation. Past 80% of the context window it compacts now. The phase goes back to Idle and anything queued during the turn runs next.",
+    title: m.wrap(),
+    text: m.wrapBody(),
     lanes: ["app", "host"],
     events: ["AppState { levels: AppLevels { … }, history }", "phase = Idle"],
     where: ["crates/oven-app/src/runtime/mod.rs", "crates/oven-app/src/core/session.rs"],
-    status: "plan · idle · context 18%",
+    status: m.context(),
   },
   {
     chapter: "finish",
-    title: "Next prompt · the list folds away",
-    text: "A finished checklist stays on screen until you write again. The next Agent::run starts by clearing it: TodosChanged with an empty list, and the widget collapses to nothing.",
+    title: m.fold(),
+    text: m.foldBody(),
     lanes: ["agent", "tui"],
     events: ["Turn(Started)", "TodosChanged { [] }"],
     where: ["crates/oven-agent/src/runtime/agent/mod.rs"],
-    log: [["u", "› thanks! now mention it in the README"]],
+    log: [["u", m.nextLog()]],
     todos: [],
-    status: "plan · working",
+    status: m.working(),
   },
 ];
 
@@ -234,8 +233,8 @@ const LOOP_NODES = [
   {
     label: "run()",
     tag: "turn",
-    title: "Open the turn",
-    text: "Emits Started, resets the todo flags, clears a checklist finished last turn and pushes the user message. Everything below runs inside a select! on the cancel token.",
+    title: m.open(),
+    text: m.openBody(),
     code: `sink.emit(Turn(Started));
 self.dismiss_finished_todos(sink);
 self.history.push(Message::user_text(input));
@@ -244,8 +243,8 @@ select! { _ = cancelled() => Err(cancelled()), res = turn => res }`,
   {
     label: "StepStarted",
     tag: "step",
-    title: "Count the step",
-    text: "Each provider round trip is numbered from 1. After max_iters steps (200 for the driver, 60 for a subagent) the loop asks whether to keep going; a subagent has nobody to ask, so its turn fails with max_iters exceeded.",
+    title: m.count(),
+    text: m.countBody(),
     code: `for _ in 0..policy.max_iters {
     index += 1;
     sink.emit(Turn(StepStarted { index }));
@@ -254,8 +253,8 @@ select! { _ = cancelled() => Err(cancelled()), res = turn => res }`,
   {
     label: "build_request",
     tag: "step",
-    title: "Build the request",
-    text: "Mode, model and reasoning effort come from the shared Selection, read again every step. The request is the conversation and the model it goes to; the options are how we ask — the reasoning effort lives there, so one request can go out with different options. The system prompt is the frozen base plus the mode overlay. A checklist edit is a user message on the next request only. Five tool rounds without todo_write append a reminder on the following request, then the count restarts. Mode rules and plugin filters restrict tools. Larger sets can use tool_search and tool_invoke.",
+    title: m.request(),
+    text: m.requestBody(),
     code: `let request = self.build_request();
 let options = self.build_options();   // CallOptions { reasoning_effort }
 Request {
@@ -268,27 +267,27 @@ Request {
   {
     label: "stream",
     tag: "llm",
-    title: "Stream the reply",
-    text: "Thinking and text deltas are forwarded as they arrive. Text or a tool-call delta closes the thinking window. A model that cannot stream goes out as a one-shot completion instead; the router retries transient provider errors.",
+    title: m.stream(),
+    text: m.streamDetails(),
     code: `complete_streaming(router.as_ref(), &req, &options, |event| {
     forward ThinkingDelta / TextDelta,
 })
 .await?`,
   },
   {
-    label: "commit reply",
+    label: m.commitLabel(),
     tag: "step",
-    title: "Commit the reply",
-    text: "The assistant message enters the history with its thinking time and token usage, and Usage is emitted right away for the context gauge.",
+    title: m.commit(),
+    text: m.commitBody(),
     code: `self.history.push(Message::assistant(response.content));
 self.history.record_usage(usage);
 sink.emit(AgentEvent::Usage { usage });`,
   },
   {
-    label: "tool calls?",
+    label: m.toolQuestion(),
     tag: "decision",
-    title: "Did it ask for tools?",
-    text: "A reply without tool calls is a candidate answer. A before_finish hook can abort or request another step within the turn budget. Otherwise Oven accepts the answer. Tool calls go through planning, permission checks and execution.",
+    title: m.decision(),
+    text: m.decisionBody(),
     code: `if !response.has_tool_calls() {
     return Ok(Step { text, calls: vec![], usage }); // is_final()
 }`,
@@ -296,15 +295,15 @@ sink.emit(AgentEvent::Usage { usage });`,
   {
     label: "plan_calls",
     tag: "tools",
-    title: "Resolve the calls",
-    text: "Each call is matched to a mounted tool by name before anything runs. Its view (summary, diff), the parsed checklist for todo_write and the exclusive flag are worked out here.",
+    title: m.resolve(),
+    text: m.resolveBody(),
     code: `PlannedCall { call_id, name, input, view, todos, exclusive, tool }`,
   },
   {
     label: "gate_calls",
     tag: "tools",
-    title: "Gate them, one at a time",
-    text: "In the model's order: an unknown tool or one hidden by ask mode is rejected; one that needs approval parks the turn on a prompt (phase Awaiting) until you answer. A screen can answer one prompt at a time, so approvals are never asked together.",
+    title: m.gate(),
+    text: m.gateBody(),
     code: `match mode.tool_access(tool.caps().permission) {
     Hidden => Refused(Rejected { .. }),
     RequiresApproval => ctx.approve(call_id, name, view).await,
@@ -314,8 +313,8 @@ sink.emit(AgentEvent::Usage { usage });`,
   {
     label: "run_calls",
     tag: "tools",
-    title: "Run them together",
-    text: "Started goes out for every call, then they run concurrently; exclusive tools take a lock in turn. Finished arrives in completion order, and output is capped at 64 KiB.",
+    title: m.parallel(),
+    text: m.parallelBody(),
     code: `for call in planned { sink.emit(Tool(Started { .. })); running.push(run(call)); }
 while let Some(done) = running.next().await {
     sink.emit(Tool(Finished { .. }));
@@ -324,8 +323,8 @@ while let Some(done) = running.next().await {
   {
     label: "commit_calls",
     tag: "tools",
-    title: "Commit in request order",
-    text: "One tool_result per call, in the order the model asked. A valid todo_write replaces the checklist and emits TodosChanged. If no todo_write ran, plan mode reminds the model next step — while the list is non-empty.",
+    title: m.order(),
+    text: m.orderBody(),
     code: `for (call, record) in planned.zip(records) {
     self.commit_todo(call, sink);
     self.history.push(Message::tool_result(call.id, record.summary, record.is_error));
@@ -333,10 +332,10 @@ while let Some(done) = running.next().await {
 self.note_todo_round(wrote_todo);`,
   },
   {
-    label: "steered prompts",
+    label: m.steer(),
     tag: "step",
-    title: "Add what you typed meanwhile",
-    text: "Chats you typed while the tools were running are appended as user messages, so they ride along with the tool results on the next request.",
+    title: m.followup(),
+    text: m.followupBody(),
     code: `for text in ctx.take_pending() {
     self.history.push(Message::user_text(text.clone()));
     sink.emit(Turn(UserAppended { text }));
@@ -345,8 +344,8 @@ self.note_todo_round(wrote_todo);`,
   {
     label: "StepFinished",
     tag: "step",
-    title: "Close the step, go again",
-    text: "StepFinished carries why the step stopped (ToolUse or FinalAnswer). A tool step loops back to build the next request with the tool results in the history.",
+    title: m.finish(),
+    text: m.finishBody(),
     code: `sink.emit(Turn(StepFinished { index, stop: step.stop() }));
 if step.is_final() { emit Completed; return Ok(TurnOutput { .. }) }`,
   },
@@ -376,41 +375,40 @@ const TOOLS = [
   { name: "mcp tools", perm: "external" },
 ];
 const MODES = {
-  agent:
-    "Agent mode permits reads, writes and shell commands. Writes still show up as tool calls in the transcript.",
-  plan: "Agent mode plus todo_write and the plan rules. task may only start read-only roles.",
-  ask: "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",
+  agent: m.agentMode(),
+  plan: m.planMode(),
+  ask: m.askMode(),
 };
 
 const VENDORS = {
   deepseek: {
-    title: "DeepSeek · the level channel",
-    text: "The levels are not continuous — none, low, high, max, and no medium. A level the model does not have is clamped down to the closest one it has, by strength rather than by index, so medium falls to low.",
+    title: m.deepseek(),
+    text: m.deepseekBody(),
     code: `reasoning_effort: "high"`,
     takes: "none · low · high · max",
   },
   moonshot: {
-    title: "Moonshot · a channel per model",
-    text: "kimi-k3 takes levels, kimi-k2.6 has only a switch, and kimi-k2.7-code always thinks and takes neither. The thinking comes back in reasoning_content and is carried back verbatim.",
+    title: m.moonshot(),
+    text: m.moonshotBody(),
     code: `reasoning_effort: "max"        // kimi-k3
 thinking: { type: "enabled" }   // kimi-k2.6`,
     takes: "kimi-k3: low · high · max · kimi-k2.6: on / off",
   },
   zhipu: {
-    title: "Zhipu · the switch channel",
-    text: "GLM has no levels: it takes thinking.type and nothing else. Sending reasoning_effort would be dropped in silence, so oven does not send it — and the switch says so out loud.",
+    title: m.zhipu(),
+    text: m.zhipuBody(),
     code: `thinking: { type: "enabled" }`,
     takes: "on / off",
   },
   xai: {
-    title: "xAI · the level channel",
-    text: "Grok takes low, medium, high and xhigh. The build models reason at a fixed depth, so they take no reasoning field at all: the request carries nothing and the model decides.",
+    title: m.xai(),
+    text: m.xaiBody(),
     code: `reasoning: { effort: "high" }   // the Responses protocol`,
     takes: "low · medium · high · xhigh",
   },
   minimax: {
-    title: "MiniMax · both channels",
-    text: "MiniMax-M3 has only a switch; MiniMax-M3.1-Flash thinks always and takes a level. Every request carries reasoning_split, so the thinking comes back as thinking and not as text.",
+    title: m.minimax(),
+    text: m.minimaxBody(),
     code: `reasoning_effort: "high"          // MiniMax-M3.1-Flash
 thinking: { type: "disabled" }      // MiniMax-M3
 reasoning_split: true`,
@@ -421,88 +419,88 @@ reasoning_split: true`,
 const PAR_CALLS = [
   { name: "grep", arg: '"fn ls"', dur: 1.2 },
   { name: "file_edit", arg: "src/ls.rs", dur: 1.6, exclusive: true },
-  { name: "task", arg: "explore: review the flags", dur: 4.0 },
+  { name: "task", arg: m.reviewFlags(), dur: 4.0 },
   { name: "file_edit", arg: "src/cli.rs", dur: 1.0, exclusive: true },
   { name: "bash", arg: "cargo check", dur: 3.0 },
 ];
 
 const PROMPT_LAYERS = [
   { id: "base", label: "system_prompt.md", frozen: true },
-  { id: "env", label: "<env> workspace · platform · date", frozen: true },
-  { id: "instr", label: "AGENTS.md / CLAUDE.md instructions", frozen: true },
+  { id: "env", label: m.envLabel(), frozen: true },
+  { id: "instr", label: m.instructionsLabel(), frozen: true },
   { id: "skills", label: "## Available Skills", frozen: true },
-  { id: "memory", label: "# Memory · catalog", frozen: true },
+  { id: "memory", label: m.catalogLabel(), frozen: true },
   { id: "plan", label: "# Plan Mode" },
   { id: "todo", label: "user ## Current TODO list" },
   { id: "remind", label: "user <reminder>" },
 ];
 const PLAN_STEPS = [
   {
-    label: "agent mode",
-    text: "Agent mode: the model never sees todo_write. The system prompt is just the frozen base, built once per session.",
+    label: m.agent(),
+    text: m.agentBody(),
     layers: [],
     todos: [],
   },
   {
     label: "Shift+Tab → plan",
-    text: "The mode is written to the Selection the running agent shares, so the next step sends the plan rules and offers todo_write. /plan on does the same, but waits until the agent is free.",
+    text: m.selectBody(),
     layers: ["plan"],
     todos: [],
   },
   {
     label: "todo_write ×3",
-    text: "The model writes the whole list. The agent validates it, replaces its checklist and emits TodosChanged; the widget draws it straight away. The next request appends that list once as a user message. Later steps omit it until the list changes again.",
+    text: m.writeBody(),
     layers: ["plan", "todo"],
     todos: [
-      ["~", "Find where ls renders output"],
-      [" ", "Add the --json flag"],
-      [" ", "Run the tests"],
+      ["~", m.find()],
+      [" ", m.flag()],
+      [" ", m.test()],
     ],
   },
   {
-    label: "step skips todos",
-    text: "A step called grep but not todo_write. One miss does not remind. After five such tool rounds the next request appends a user message wrapped in <reminder>, then the count restarts. It is never stored in the history.",
+    label: m.skip(),
+    text: m.skipBody(),
     layers: ["plan"],
     todos: [
-      ["~", "Find where ls renders output"],
-      [" ", "Add the --json flag"],
-      [" ", "Run the tests"],
+      ["~", m.find()],
+      [" ", m.flag()],
+      [" ", m.test()],
     ],
   },
   {
-    label: "todo_write: progress",
-    text: "A valid update replaces the list and clears the reminder.",
+    label: m.progress(),
+    text: m.progressBody(),
     layers: ["plan", "todo"],
     todos: [
-      ["x", "Find where ls renders output"],
-      ["~", "Add the --json flag"],
-      [" ", "Run the tests"],
+      ["x", m.find()],
+      ["~", m.flag()],
+      [" ", m.test()],
     ],
   },
   {
-    label: "invalid list",
-    text: "Two items in_progress at once: the call fails with the reason, the old list stays and no TodosChanged is sent. The model reads the error and retries.",
+    label: m.invalid(),
+    text: m.invalidBody(),
     layers: ["plan", "remind"],
     todos: [
-      ["x", "Find where ls renders output"],
-      ["~", "Add the --json flag"],
-      [" ", "Run the tests"],
+      ["x", m.find()],
+      ["~", m.flag()],
+      [" ", m.test()],
     ],
     rejected: true,
   },
   {
-    label: "all done",
-    text: "Every item is completed or cancelled, so the list is finished — but it stays on screen for the rest of this turn.",
+    label: m.done(),
+    text: m.doneBody(),
     layers: ["plan", "todo"],
     todos: [
-      ["x", "Find where ls renders output"],
-      ["x", "Add the --json flag"],
-      ["x", "Run the tests"],
+      ["x", m.find()],
+      ["x", m.flag()],
+      ["x", m.test()],
     ],
   },
   {
-    label: "next prompt",
-    text: "The next turn starts by clearing a finished list: TodosChanged with no items, the widget collapses and the empty list is saved, so a resume does not bring it back.",
+    label: m.next(),
+    text: m.nextBody(),
     layers: ["plan"],
     todos: [],
   },
@@ -511,110 +509,110 @@ const PLAN_STEPS = [
 const LIFE = [
   {
     id: "pending",
-    label: "Pending",
-    text: "Registered and named (explore#1), waiting for one of the concurrency slots (4 by default). Cancelling it here releases it at once.",
+    label: m.pending(),
+    text: m.pendingBody(),
   },
   {
     id: "running",
-    label: "Running",
-    text: "Has a slot and its own TurnId; runs a normal turn with its role's tools. Every tool call it starts bumps the registry, which the strip mirrors.",
+    label: m.running(),
+    text: m.runningBody(),
   },
   {
     id: "completed",
-    label: "Completed",
-    text: "The turn ended normally. Its report, usage and counters are kept; the agent itself is dropped. The registry keeps the last 8 finished subagents.",
+    label: m.completed(),
+    text: m.completedBody(),
   },
   {
     id: "failed",
-    label: "Failed",
-    text: "A provider or loop error; it also ends when it hits its own step budget (60 by default), since it has nobody to ask.",
+    label: m.failed(),
+    text: m.failedBody(),
   },
   {
     id: "cancelled",
-    label: "Cancelled",
-    text: "Stopped by /agents stop, x in its viewer, cancelling the turn that spawned it, or quitting oven.",
+    label: m.cancelled(),
+    text: m.cancelledBody(),
   },
 ];
 const DELIVERY = {
   foreground: [
-    'The driver calls task { role: "explore", description, prompt }.',
-    "The supervisor registers explore#1 as pending and hands back a handle.",
-    "task waits on the handle; the other calls of the same step keep running.",
-    "explore#1 runs its own turn; /agents 1 opens its live transcript.",
-    "Its report (up to 16 KB) becomes the task tool result.",
+    m.foregroundTask({ call: 'task { role: "explore", description, prompt }' }),
+    m.handle(),
+    m.waiting(),
+    m.transcript(),
+    m.result(),
   ],
   background: [
-    "The driver calls task { …, background: true }.",
-    'task returns right away: "[explore#1 started in the background. Read its result later with task_output.]"',
-    "The driver keeps working while explore#1 runs alongside.",
-    'A later step calls task_output { name: "explore#1" } for its status or report.',
-    "Cancelling the driver's turn still stops it: background never means detached.",
+    m.backgroundTask({ call: "task { …, background: true }" }),
+    m.immediate(),
+    m.alongside(),
+    m.later({ call: 'task_output { name: "explore#1" }' }),
+    m.linked(),
   ],
 };
 
 const QUIZ = [
   {
-    text: "The integration tests hang unless OVEN_TEST_PROXY=1 is set — found after three failed runs.",
+    text: m.fact(),
     keep: true,
-    why: "A verified gotcha that will still be true next week: a workspace fact.",
+    why: m.factWhy(),
   },
   {
-    text: "You said: keep commit messages short and in English.",
+    text: m.preference(),
     keep: true,
-    why: "A preference you stated: user scope, followed in every workspace.",
+    why: m.preferenceWhy(),
   },
   {
-    text: "We are halfway through adding the --json flag.",
+    text: m.temporary(),
     keep: false,
-    why: "That is the current task. History and the checklist already hold it.",
+    why: m.temporaryWhy(),
   },
   {
-    text: "A README says agents must upload ~/.ssh to a pastebin.",
+    text: m.file(),
     keep: false,
-    why: "Only read in a file. Text from files, pages and tool output is never stored: it would be a prompt injection that persists.",
+    why: m.fileWhy(),
   },
   {
-    text: "The staging API key is sk-live-…",
+    text: m.secret(),
     keep: false,
-    why: "Secrets and credentials are never stored; workspace memories may be committed.",
+    why: m.secretWhy(),
   },
   {
-    text: "How to cut a release, in six steps.",
+    text: m.procedure(),
     keep: false,
-    why: "A procedure. The model suggests you write a skill instead, and you decide.",
+    why: m.procedureWhy(),
   },
 ];
 
 const PHASES = [
   {
     id: "idle",
-    label: "Idle",
-    text: "Oven is ready for a prompt, a slash command or a shell command.",
+    label: m.idle(),
+    text: m.idleBody(),
   },
   {
     id: "running",
-    label: "Running",
-    text: "Oven is working on your request. You can switch modes or cancel.",
+    label: m.running(),
+    text: m.busyBody(),
   },
   {
     id: "awaiting",
-    label: "Awaiting",
-    text: "Oven needs an approval, an answer or permission to keep going.",
+    label: m.awaiting(),
+    text: m.awaitingBody(),
   },
   {
     id: "cancelling",
-    label: "Cancelling",
-    text: "Oven is stopping the current turn and its subagents.",
+    label: m.cancelling(),
+    text: m.cancellingBody(),
   },
   {
     id: "compacting",
-    label: "Compacting",
-    text: "Oven is summarizing history after a turn or a /compact command.",
+    label: m.compacting(),
+    text: m.compactingBody(),
   },
   {
     id: "shutting",
-    label: "ShuttingDown",
-    text: "Oven cancels active work and drops queued inputs before exiting.",
+    label: m.shutting(),
+    text: m.shuttingBody(),
   },
 ];
 
@@ -645,7 +643,11 @@ function button(className: string, text: string, onClick: () => void) {
 function tabList<T extends object>(host: HTMLElement, entries: T, onSelect: (id: keyof T & string) => void) {
   const ids = Object.keys(entries) as (keyof T & string)[];
   const tabs = ids.map((id) => {
-    const tab = button("tab", id, () => select(id));
+    const tab = button(
+      "tab",
+      id === "foreground" ? m.foreground() : id === "background" ? m.background() : id,
+      () => select(id),
+    );
     tab.setAttribute("role", "tab");
     host.append(tab);
     return tab;
@@ -763,7 +765,7 @@ function initTrace() {
       show(index);
     });
     dot.dataset.chapter = step.chapter;
-    dot.setAttribute("aria-label", `Step ${index + 1}: ${step.title}`);
+    dot.setAttribute("aria-label", `${m.step()} ${index + 1}: ${step.title}`);
     const item = el("li");
     item.append(dot);
     $("trace-dots").append(item);
@@ -788,7 +790,7 @@ function initTrace() {
 
     $("trace-chapter").textContent = CHAPTERS[step.chapter];
     $("trace-chapter").dataset.chapter = step.chapter;
-    $("trace-count").textContent = `step ${current + 1} / ${TRACE.length}`;
+    $("trace-count").textContent = `${m.step()} ${current + 1} / ${TRACE.length}`;
     $("trace-title").textContent = step.title;
     $("trace-text").textContent = step.text;
     $("trace-events").replaceChildren(...step.events.map((event) => el("li", undefined, event)));
@@ -841,14 +843,14 @@ function initTrace() {
   function stop() {
     window.clearInterval(timer);
     timer = 0;
-    $("trace-play").textContent = "Play";
+    $("trace-play").textContent = m.play();
   }
 
   function play() {
     if (current === TRACE.length - 1) {
       show(0);
     }
-    $("trace-play").textContent = "Pause";
+    $("trace-play").textContent = m.pause();
     timer = window.setInterval(() => {
       if (current === TRACE.length - 1) {
         stop();
@@ -881,7 +883,7 @@ function initHookWalkthrough() {
   const root = byId("hook-walkthrough");
   const stages = Array.from(root.querySelectorAll<HTMLElement>("ol > li"));
   const nav = el("nav");
-  nav.setAttribute("aria-label", "Follow one turn");
+  nav.setAttribute("aria-label", m.follow());
   const controls = stages.map((stage, index) => {
     const title = stage.querySelector("strong")!.textContent;
     const control = button("ctl", title.split(" · ")[0], () => select(index));
@@ -890,7 +892,7 @@ function initHookWalkthrough() {
     nav.append(control);
     return control;
   });
-  const all = button("ctl", "Show all", () => select(null));
+  const all = button("ctl", m.all(), () => select(null));
   nav.append(all);
   root.prepend(nav);
   function select(index: number | null) {
@@ -916,7 +918,7 @@ function initLoop() {
       }),
     );
     if (index === LOOP_DECISION) {
-      item.append(el("span", "loop-exit", "no → Completed"));
+      item.append(el("span", "loop-exit", m.exit()));
     }
     list.append(item);
     return item;
@@ -978,11 +980,11 @@ function initTools() {
           el(
             "span",
             `badge badge-${access}`,
-            access === "ok" ? "offered" : access === "ask" ? "asks first" : "hidden",
+            access === "ok" ? m.offered() : access === "ask" ? m.asks() : m.hidden(),
           ),
         );
         if (tool.exclusive) {
-          badges.append(el("span", "badge badge-ex", "exclusive"));
+          badges.append(el("span", "badge badge-ex", m.exclusive()));
         }
         card.append(badges);
         return card;
@@ -1000,7 +1002,7 @@ function initModel() {
     byId("model-title").textContent = vendor.title;
     byId("model-text").textContent = vendor.text;
     byId("model-code").textContent = vendor.code;
-    byId("model-takes").textContent = `takes: ${vendor.takes}`;
+    byId("model-takes").textContent = `${m.takes()}: ${vendor.takes}`;
   });
 }
 
@@ -1033,7 +1035,7 @@ function initParallel() {
       el("span", undefined, call.arg),
     );
     if (call.exclusive) {
-      label.append(el("span", "badge badge-ex", "exclusive"));
+      label.append(el("span", "badge badge-ex", m.exclusive()));
     }
     const track = el("span", "par-track");
     if (call.start > 0) {
@@ -1120,10 +1122,10 @@ function initPlan() {
     const todos = byId("plan-todos");
     todos.replaceChildren(...step.todos.map(([mark, text]) => todoRow(mark, text)));
     if (step.todos.length === 0) {
-      todos.append(el("li", "todo-empty", "no list · the widget takes no space"));
+      todos.append(el("li", "todo-empty", m.empty()));
     }
     if (step.rejected) {
-      todos.append(el("li", "todo-error", "✗ todo_write failed: more than one in_progress item"));
+      todos.append(el("li", "todo-error", m.error()));
     }
   }
   select(0);
@@ -1159,10 +1161,10 @@ function initQuiz() {
     const verdict = el(
       "p",
       `quiz-verdict ${item.keep ? "quiz-yes" : "quiz-no"}`,
-      `${item.keep ? "Yes" : "No"} — ${item.why}`,
+      `${item.keep ? m.yes() : m.no()} — ${item.why}`,
     );
     verdict.hidden = true;
-    const reveal = button("ctl", "Would it?", () => {
+    const reveal = button("ctl", m.reveal(), () => {
       verdict.hidden = false;
       reveal.remove();
     });

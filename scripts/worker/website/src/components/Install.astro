@@ -1,5 +1,10 @@
 ---
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale } from "../i18n";
+import Rich from "./Rich.astro";
 import { Copy } from "@lucide/astro";
+const { messages, lang } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.install);
 const endpoint = new URL("/install", Astro.site).href;
 const installers = [
   ["macOS / Linux", "curl -fsSL " + endpoint + " | bash"],
@@ -7,9 +12,14 @@ const installers = [
 ];
 ---
 
-<div id="install" class="@container min-w-0 rounded-2xl bg-[#202022] p-5 text-left text-white max-[360px]:p-3 sm:p-8">
-  <h3 class="text-xl font-semibold">Install the Oven CLI</h3>
-  <div hidden class="my-3 flex flex-wrap gap-x-5 text-sm" role="group" aria-label="Operating system">
+<div
+  id="install"
+  data-copied={m.copied()}
+  data-manual={m.manual()}
+  class="@container min-w-0 rounded-2xl bg-[#202022] p-5 text-left text-white max-[360px]:p-3 sm:p-8"
+>
+  <h3 class="text-xl font-semibold">{m.title()}</h3>
+  <div hidden class="my-3 flex flex-wrap gap-x-5 text-sm" role="group" aria-label={m.os()}>
     {installers.map(([label], i) => (
       <button
         aria-pressed={!i}
@@ -22,36 +32,34 @@ const installers = [
   </div>
   {installers.map(([, command], i) => (
     <div id={"command-" + i}>
-      <p class="my-2 text-sm text-zinc-300">
-        {i ? "Run in PowerShell on Windows" : "Run in Terminal on macOS or Linux"}
-      </p>
+      <p class="my-2 text-sm text-zinc-300">{i ? m.windows() : m.unix()}</p>
       <div class="flex items-center gap-2 @max-[300px]:flex-col @max-[300px]:items-end rounded-lg bg-black/25 p-2 sm:pl-3 text-xs leading-5 sm:text-[13px]">
         <code class="min-w-0 grow select-all [overflow-wrap:anywhere]">{command}</code>
         <button
           hidden
-          aria-label="Copy install command"
-          title="Copy install command"
+          aria-label={m.copyCommand()}
+          title={m.copyCommand()}
           class="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg text-orange-300 hover:bg-white/10"
         >
           <Copy size={18} />
-          <span class="@min-[300px]:hidden">Copy</span>
+          <span class="@min-[300px]:hidden">{m.copy()}</span>
         </button>
       </div>
     </div>
   ))}
   <p role="status" class="min-h-7 text-sm leading-6 text-orange-200"></p>
   <ol class="list-decimal space-y-2 pl-5 text-sm leading-6 text-zinc-300">
-    <li>Restart your terminal after installation.</li>
+    <li>{m.restart()}</li>
     <li>
-      Run <code class="text-white">oven model add</code> to set up your provider and API key.
+      <Rich text={m.provider()} />
     </li>
     <li>
-      Open your project folder in the terminal and run <code class="text-white">oven</code>.
+      <Rich text={m.run()} />
     </li>
   </ol>
 </div>
 <script>
-  const install = document.querySelector("#install")!;
+  const install = document.querySelector<HTMLElement>("#install")!;
   const group = install.querySelector<HTMLElement>("[role=group]")!;
   const status = install.querySelector("[role=status]")!;
   const tabs = group.querySelectorAll("button");
@@ -71,11 +79,11 @@ const installers = [
     copy.onclick = async () => {
       try {
         await navigator.clipboard.writeText(code.textContent!);
-        if (!panel.hidden) status.textContent = "Command copied.";
+        if (!panel.hidden) status.textContent = install.dataset.copied!;
       } catch {
         if (panel.hidden) return;
         window.getSelection()?.selectAllChildren(code);
-        status.textContent = "Copy the selected text manually.";
+        status.textContent = install.dataset.manual!;
       }
     };
   });

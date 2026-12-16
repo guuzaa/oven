@@ -26,6 +26,9 @@
 .manual section + section {
   @apply mt-16 border-t border-rule pt-12;
 }
+.manual h2:lang(ja) {
+  text-wrap: balance;
+}
 .manual h2 {
   @apply mb-5 text-3xl font-semibold tracking-[-.045em] sm:text-4xl;
 }
@@ -252,7 +255,7 @@ fieldset:has([value="Terminal"]:checked) [data-desktop] {
 .facts li {
   @apply border-l-2 border-rule pl-4 text-secondary;
 }
-.facts b {
+.facts strong {
   @apply mb-1 block;
 }
 .manual .badge,

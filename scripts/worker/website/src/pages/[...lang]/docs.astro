@@ -1,7 +1,11 @@
 ---
-import PluginGuide from "../components/PluginGuide.astro";
-import HeaderWaves from "../components/HeaderWaves.astro";
-import Layout from "../layouts/Layout.astro";
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale, localePaths } from "../../i18n";
+import Phrases from "../../components/Phrases.astro";
+import Rich from "../../components/Rich.astro";
+import PluginGuide from "../../components/PluginGuide.astro";
+import HeaderWaves from "../../components/HeaderWaves.astro";
+import Layout from "../../layouts/Layout.astro";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -15,76 +19,79 @@ import {
   Command,
   Puzzle,
 } from "@lucide/astro";
-import "../styles/docs.css";
+import "../../styles/docs.css";
 
+const { messages, lang } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.docs);
 const groups = [
   {
-    title: "Get started",
+    title: m.start(),
     icon: BookOpen,
     links: [
-      ["start", "Quickstart"],
-      ["trace", "Trace a turn"],
+      ["start", m.quick()],
+      ["trace", m.trace()],
     ],
   },
   {
-    title: "How Oven works",
+    title: m.how(),
     icon: Workflow,
     links: [
-      ["loop", "Agent loop"],
-      ["model", "Model & effort"],
-      ["tools", "Tool calls"],
-      ["plan", "Plans & checklists"],
-      ["subagents", "Subagents"],
-      ["memory", "Memory"],
-      ["ending", "Ending a turn"],
+      ["loop", m.loop()],
+      ["model", m.model()],
+      ["tools", m.tools()],
+      ["plan", m.plans()],
+      ["subagents", m.subagents()],
+      ["memory", m.memory()],
+      ["ending", m.ending()],
     ],
   },
   {
-    title: "Lua plugins",
+    title: m.plugins(),
     icon: Puzzle,
     links: [
-      ["plugins", "Use plugins"],
-      ["write-plugins", "Write a plugin"],
-      ["hooks", "Hook timing"],
+      ["plugins", m.use()],
+      ["write-plugins", m.write()],
+      ["hooks", m.hooks()],
     ],
   },
   {
-    title: "Reference",
+    title: m.reference(),
     icon: Command,
     links: [
-      ["desktop", "Desktop controls"],
-      ["run", "Terminal usage"],
-      ["tui", "TUI shortcuts"],
-      ["inspect", "Inspect a run"],
-      ["more", "Design notes"],
+      ["desktop", m.controls()],
+      ["run", m.terminalUsage()],
+      ["tui", m.shortcuts()],
+      ["inspect", m.inspect()],
+      ["more", m.design()],
     ],
   },
 ];
 const shortcuts = [
-  ["Open a folder", "⌘ O", "Ctrl + O"],
-  ["Open settings", "⌘ ,", "Ctrl + ,"],
-  ["New chat", "⌘ N", "Ctrl + N"],
-  ["Toggle sidebar", "⌘ B", "Ctrl + B"],
-  ["Find project or chat", "⌘ F", "Ctrl + F"],
-  ["Insert line break", "Shift + Enter", "Shift + Enter"],
+  [m.folder(), "⌘ O", "Ctrl + O"],
+  [m.settings(), "⌘ ,", "Ctrl + ,"],
+  [m.chat(), "⌘ N", "Ctrl + N"],
+  [m.sidebar(), "⌘ B", "Ctrl + B"],
+  [m.find(), "⌘ F", "Ctrl + F"],
+  [m.line(), "Shift + Enter", "Shift + Enter"],
 ];
 const references = [
-  ["plugins", "Lua API", "Capabilities, callbacks, packages and approval."],
-  ["runtime", "Runtime profiles", "Configure tools, modes, roles and bundled commands."],
-  ["architectures", "Architecture", "Commands, events and the agent lifecycle."],
-  ["desktop", "Desktop", "Native app setup, controls and packaging."],
-  ["subagents", "Subagents", "Roles, delegation and cancellation."],
-  ["memory", "Memory", "Local notes, memory scopes and retrieval."],
-  ["oven-app", "App layer", "Sessions, slash commands and MCP."],
-  ["oven-tui", "Terminal UI", "Input, key bindings and the transcript."],
-  ["oven-proto", "Protocol", "Commands and events shared by both interfaces."],
+  ["plugins", "Lua API", m.apiNote()],
+  ["runtime", m.profiles(), m.profilesNote()],
+  ["architectures", m.architecture(), m.architectureNote()],
+  ["desktop", m.desktop(), m.desktopNote()],
+  ["subagents", m.subagents(), m.rolesNote()],
+  ["memory", m.memory(), m.memoryNote()],
+  ["oven-app", m.app(), m.appNote()],
+  ["oven-tui", m.tui(), m.tuiNote()],
+  ["oven-proto", m.protocol(), m.protocolNote()],
 ];
+
+export function getStaticPaths() {
+  return localePaths();
+}
 ---
 
-<Layout
-  title="Documentation"
-  description="Start a coding session on desktop or in the terminal. Explore models, tools and memory. Install and write Lua plugins."
->
+<Layout title={m.title()} description={m.description()}>
   <div class="scroll-progress" aria-hidden="true"></div>
   <div class="wrap grid items-start gap-8 pt-6 pb-24 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-14 lg:pt-12">
     <aside class="sticky top-0 z-10 bg-paper py-3 max-lg:border-b max-lg:border-rule lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-auto lg:border-r lg:border-rule lg:pt-1 lg:pr-6">
@@ -94,12 +101,13 @@ const references = [
         aria-expanded="false"
         class="flex w-full items-center gap-2 text-sm font-medium lg:hidden [@media(scripting:none)]:hidden"
       >
-        Docs <ChevronRight size={14} class="text-secondary" /> <span id="current-topic">Quickstart</span>
+        {m.docs()} <ChevronRight size={14} class="text-secondary" />{" "}
+        <span id="current-topic">{m.quick()}</span>
         <ChevronDown size={16} class="ml-auto" />
       </button>
       <nav
         id="chapters"
-        aria-label="Documentation"
+        aria-label={m.title()}
         class="space-y-7 max-lg:max-h-[70dvh] max-lg:overflow-auto max-lg:pt-5"
       >
         {groups.map(({ title, icon: Icon, links }) => (
@@ -128,14 +136,14 @@ const references = [
             count={36}
             fade={0.022}
           />
-          <p class="eyebrow">Oven documentation</p>
-          <h1 class="heading">Quickstart</h1>
+          <p class="eyebrow">{m.heading()}</p>
+          <h1 class="heading">{m.quick()}</h1>
           <p class="mt-4 max-w-[26rem] text-balance text-secondary max-sm:max-w-[75%]">
-            Connect a model and explore your project with Oven on desktop or in the terminal.
+            <Phrases text={m.intro()} />
           </p>
         </header>
         <fieldset class="mt-8">
-          <legend class="sr-only">Choose an interface</legend>
+          <legend class="sr-only">{m.interface()}</legend>
           <div class="flex gap-5 border-b border-rule">
             {["Desktop", "Terminal"].map((name, i) => {
               const Icon = i ? Terminal : Monitor;
@@ -143,58 +151,57 @@ const references = [
                 <label class="flex cursor-pointer items-center gap-2 border-b-2 border-transparent px-1 pb-3 text-sm font-medium text-secondary has-checked:border-brand has-checked:text-ink has-focus-visible:outline">
                   <input class="sr-only" type="radio" name="interface" value={name} checked={!i} />
                   <Icon size={16} />
-                  {name}
+                  {i ? m.terminal() : m.desktop()}
                 </label>
               );
             })}
           </div>
           <ol class="setup-list">
             <li>
-              <h3>Open your project</h3>
+              <h3>{m.open()}</h3>
               <p data-desktop>
-                <a href="/downloads#desktop">Get Oven Desktop</a> for Apple Silicon Macs or Windows x64.
-                Launch Oven and choose <strong>Open project</strong> to select a trusted folder.
+                <Rich text={m.getDesktop()} />
               </p>
               <p data-terminal>
-                <a href="/downloads#install">Install the CLI</a>, restart your terminal and change to the
-                project directory.
+                <Rich text={m.getCli()} />
               </p>
             </li>
             <li>
-              <h3>Connect a model</h3>
+              <h3>{m.connect()}</h3>
               <p data-desktop>
-                Choose a provider and enter your API key. Check the model ID and base URL, then select{" "}
-                <strong>Save and use</strong>.
+                <Rich text={m.setupDesktop()} />
               </p>
               <p data-terminal>
-                Run <code>oven model add</code> to configure your provider and API key. Start a conversation
-                with <code>oven</code>.
+                <Rich text={m.setupCli()} />
               </p>
             </li>
             <li>
-              <h3>Ask your first question</h3>
+              <h3>{m.first()}</h3>
               <p>
-                Select <strong>Ask</strong> mode to explore the code. Oven can read files and will ask before
-                running a command.
+                <Rich text={m.ask()} />
               </p>
               <div class="mt-4 flex items-start gap-3 rounded-xl border border-rule bg-surface p-4 font-mono text-sm">
                 <img src="/icon.svg" width="22" height="22" alt="" />
-                Where does this project start? Walk me through the entry point.
+                {m.question()}
               </div>
             </li>
           </ol>
         </fieldset>
       </section>
       <section id="trace">
-        <h2>Trace a turn</h2>
+        <h2>{m.trace()}</h2>
         <p class="doc-intro">
-          Follow a request to add <code>--json</code> to <code>tiny ls</code> in Plan mode. Select a step to
-          see the terminal output, active Rust crates and events. Use the left and right arrow keys to move
-          between steps.
+          <Rich text={m.traceIntro()} />
         </p>
 
-        <div class="trace" id="trace-player" tabindex="0" aria-label="Turn tracer">
-          <ol class="lanes" id="trace-lanes" aria-label="Active crates">
+        <div
+          class="trace"
+          id="trace-player"
+          data-messages={JSON.stringify(messages.demo)}
+          tabindex="0"
+          aria-label={m.tracer()}
+        >
+          <ol class="lanes" id="trace-lanes" aria-label={m.active()}>
             <li data-lane="tui">tui</li>
             <li data-lane="app">app</li>
             <li data-lane="agent">agent</li>
@@ -204,7 +211,7 @@ const references = [
           </ol>
 
           <div class="trace-body">
-            <div class="window trace-screen" aria-label="What the TUI shows">
+            <div class="window trace-screen" aria-label={m.output()}>
               <div class="window-bar" aria-hidden="true">
                 <i></i>
                 <i></i>
@@ -226,79 +233,72 @@ const references = [
               </p>
               <h3 id="trace-title"></h3>
               <p id="trace-text"></p>
-              <h4>Events</h4>
+              <h4>{m.events()}</h4>
               <ul class="trace-events" id="trace-events"></ul>
-              <h4>Where</h4>
+              <h4>{m.where()}</h4>
               <p class="trace-where" id="trace-where"></p>
             </article>
           </div>
 
           <div class="trace-controls">
-            <button class="ctl" type="button" id="trace-prev" aria-label="Previous step">
+            <button class="ctl" type="button" id="trace-prev" aria-label={m.previous()}>
               <ChevronLeft size={16} />
             </button>
             <button class="ctl ctl-main" type="button" id="trace-play">
-              Play
+              {m.play()}
             </button>
-            <button class="ctl" type="button" id="trace-next" aria-label="Next step">
+            <button class="ctl" type="button" id="trace-next" aria-label={m.next()}>
               <ChevronRight size={16} />
             </button>
-            <ol class="trace-dots" id="trace-dots" aria-label="Steps"></ol>
+            <ol class="trace-dots" id="trace-dots" aria-label={m.steps()}></ol>
           </div>
         </div>
         <details class="mt-5 rounded-xl border border-rule bg-surface p-5">
-          <summary class="cursor-pointer text-sm font-medium">Explore the crates behind this turn</summary>
-          <div class="doc-stack mt-5" aria-label="Crates, top to bottom">
+          <summary class="cursor-pointer text-sm font-medium">{m.crates()}</summary>
+          <div class="doc-stack mt-5" aria-label={m.stack()}>
             <div class="doc-layer" data-lane="tui">
               <b>oven-tui</b>
               <span>
-                keys, screen, <code>oven</code> binary
+                <Rich text={m.tuiLayer()} />
               </span>
             </div>
             <div class="doc-layer" data-lane="app">
               <b>oven-app</b>
-              <span>
-                runtime actor, sessions, subagents, slash commands, plugin approvals and tool mounting
-              </span>
+              <span>{m.appLayer()}</span>
             </div>
             <div class="doc-layer" data-lane="agent">
               <b>oven-agent</b>
-              <span>the loop, the tool protocol, todos, prompts</span>
+              <span>{m.agentLayer()}</span>
             </div>
             <div class="doc-row">
               <div class="doc-layer" data-lane="llm">
                 <b>oven-llm</b>
-                <span>providers, streaming</span>
+                <span>{m.llmLayer()}</span>
               </div>
               <div class="doc-layer" data-lane="host">
                 <b>oven-host</b>
-                <span>files, processes</span>
+                <span>{m.hostLayer()}</span>
               </div>
               <div class="doc-layer" data-lane="mem">
                 <b>oven-mem</b>
-                <span>durable memory</span>
+                <span>{m.memLayer()}</span>
               </div>
             </div>
-            <p class="doc-stack-note">
-              The app uses oven-plugin for the plugin contract and oven-lua to run Lua callbacks.
-            </p>
+            <p class="doc-stack-note">{m.pluginHost()}</p>
           </div>
         </details>
       </section>
 
       <section id="loop">
-        <h2>The agent loop</h2>
+        <h2>{m.loopTitle()}</h2>
         <p class="doc-intro">
-          Each <code>Agent::step</code> sends one request to the model and runs the tools it asks for.
-          <code>Agent::run</code> normally finishes on a reply without tool calls. A{" "}
-          <a href="#8-before_finish">before_finish hook</a> can request another step or abort the turn. Select
-          a stage or play the animation to follow two steps.
+          <Rich text={m.loopIntro()} />
         </p>
         <div class="loop">
           <div class="loop-flow">
             <ol class="loop-nodes" id="loop-nodes"></ol>
             <button class="ctl ctl-main" type="button" id="loop-animate">
-              Animate the loop
+              {m.animate()}
             </button>
           </div>
           <article class="mode loop-detail" aria-live="polite">
@@ -311,15 +311,12 @@ const references = [
       </section>
 
       <section id="model">
-        <h2>Model &amp; effort</h2>
+        <h2>{m.model()}</h2>
         <p class="doc-intro">
-          The model and the reasoning effort are one selection, read again at every step. The effort is a
-          single axis —<code>none</code>, <code>minimal</code>, <code>low</code>, <code>medium</code>,{" "}
-          <code>high</code>,<code>xhigh</code>, <code>max</code>, or a token budget. Pick a vendor to see how
-          it interprets the selected effort.
+          <Rich text={m.effort()} />
         </p>
         <div class="model">
-          <div class="tabs" role="tablist" aria-label="Vendor" id="model-vendors"></div>
+          <div class="tabs" role="tablist" aria-label={m.vendor()} id="model-vendors"></div>
           <article class="mode model-detail" aria-live="polite">
             <p class="mode-tag" id="model-tag"></p>
             <h3 id="model-title"></h3>
@@ -330,58 +327,42 @@ const references = [
         </div>
         <ul class="facts">
           <li>
-            <b>One axis.</b> <code>/model &lt;id&gt; [none|minimal|low|medium|high|xhigh|max|budget]</code>.
-            Unset means "no preference": no reasoning field goes out at all and the upstream default applies.
+            <Rich text={m.axis()} />
           </li>
           <li>
-            <b>Request and options are separate.</b> The request is the conversation and the model it goes to;
-            the options are how we ask — sampling, reasoning effort, provider-private fields. One request can
-            go out with different options.
+            <Rich text={m.options()} />
           </li>
           <li>
-            <b>The model decides.</b> A model with levels takes those levels, one with only a switch reads any
-            level as "on", one with a fixed depth takes no field at all — and the switch says it out loud:{" "}
-            <code>zhipu/glm-5.3 only has a reasoning switch; high will be treated as on</code>.
+            <Rich text={m.levels()} />
           </li>
         </ul>
       </section>
 
       <section id="tools">
-        <h2>Tool calls</h2>
-        <p class="doc-intro">
-          Every tool declares what it may do — read, write, execute or reach outside — and the mode decides
-          what that means. Switch modes to compare the default profile.
-        </p>
+        <h2>{m.tools()}</h2>
+        <p class="doc-intro">{m.toolsIntro()}</p>
         <div class="tool-panel">
-          <div class="tabs" role="tablist" aria-label="Mode" id="tool-modes"></div>
+          <div class="tabs" role="tablist" aria-label={m.mode()} id="tool-modes"></div>
           <ul class="tool-grid" id="tool-grid"></ul>
           <p class="tool-legend">
-            <span class="badge badge-ok">offered</span>
-            <span class="badge badge-ask">asks first</span>
-            <span class="badge badge-off">hidden</span>
-            <span class="badge badge-ex">exclusive</span>
+            <span class="badge badge-ok">{m.offered()}</span>
+            <span class="badge badge-ask">{m.asks()}</span>
+            <span class="badge badge-off">{m.hidden()}</span>
+            <span class="badge badge-ex">{m.exclusive()}</span>
             <span class="tool-mode-note" id="tool-mode-note"></span>
           </p>
         </div>
 
-        <h3 class="doc-sub">How the model finds tools</h3>
+        <h3 class="doc-sub">{m.discover()}</h3>
         <p>
-          The runtime can keep large Lua and MCP tool sets out of the initial request. The model uses{" "}
-          <code>tool_search</code> to find matching schemas and <code>tool_invoke</code> to call a result.
-          Mode restrictions, plugin filters and approvals still apply. In <code>~/.oven/config.toml</code>,
-          set <code>discovery</code> under <code>[runtime]</code> to <code>"auto"</code> (default),
-          <code>"always"</code> or <code>"off"</code> for direct calls only.
+          <Rich text={m.discovery()} />
         </p>
-        <h3 class="doc-sub">One reply, five calls</h3>
-        <p class="doc-intro">
-          Calls from one reply run at the same time. Approvals are asked one by one in the model's order,
-          tools that rewrite a file or talk to the user take turns, and results enter the history in the order
-          the model asked — which is what a provider expects back.
-        </p>
+        <h3 class="doc-sub">{m.five()}</h3>
+        <p class="doc-intro">{m.parallel()}</p>
         <div class="par">
           <div class="par-head">
             <button class="ctl ctl-main" type="button" id="par-run">
-              Run the step
+              {m.runStep()}
             </button>
             <span class="par-clock" id="par-clock">
               t = 0.0s
@@ -390,11 +371,11 @@ const references = [
           <ol class="par-rows" id="par-rows"></ol>
           <div class="par-lists">
             <div>
-              <h4>Finished events (completion order)</h4>
+              <h4>{m.finished()}</h4>
               <ol id="par-finished"></ol>
             </div>
             <div>
-              <h4>History (request order)</h4>
+              <h4>{m.history()}</h4>
               <ol id="par-history"></ol>
             </div>
           </div>
@@ -402,11 +383,11 @@ const references = [
       </section>
 
       <section id="plan">
-        <h2>Plan mode &amp; the checklist</h2>
+        <h2>
+          <Phrases text={m.planTitle()} />
+        </h2>
         <p class="doc-intro">
-          There is no separate todo mode: the checklist lives on <b>plan</b> mode. <kbd>Shift</kbd>+
-          <kbd>Tab</kbd> switches live; the next step picks it up. Each <code>todo_write</code> replaces the
-          whole list. Walk through one plan.
+          <Rich text={m.planIntro()} />
         </p>
         <div class="plan">
           <div class="plan-left">
@@ -417,89 +398,75 @@ const references = [
             </article>
           </div>
           <div class="plan-right">
-            <h4>System prompt of the next request</h4>
+            <h4>{m.prompt()}</h4>
             <ol class="prompt-stack" id="plan-stack"></ol>
-            <h4>Checklist widget</h4>
+            <h4>{m.widget()}</h4>
             <ul class="plan-todos" id="plan-todos"></ul>
           </div>
         </div>
         <ul class="facts">
           <li>
-            <b>Whole list, every time.</b> At most 40 items and only one <code>in_progress</code>; an invalid
-            list is rejected and the old one stays.
+            <Rich text={m.whole()} />
           </li>
           <li>
-            <b>Survives mode switches.</b> Leaving plan mode drops the plan prompt and <code>todo_write</code>
-            , but a non-empty list stays in the prompt.
+            <Rich text={m.switches()} />
           </li>
           <li>
-            <b>Persisted.</b> The list is saved as a <code>TodoList</code> record in the session file, so a
-            resumed session shows it again.
+            <Rich text={m.saved()} />
           </li>
         </ul>
       </section>
 
       <section id="subagents">
-        <h2>Subagents</h2>
+        <h2>{m.subagents()}</h2>
         <p class="doc-intro">
-          The <code>task</code> tool hands a self-contained job to another <code>Agent</code> with its own
-          history, on the same router and the same tool instances. Only its final report comes back as the
-          tool result.
+          <Rich text={m.subIntro()} />
         </p>
         <div class="sub">
           <div class="sub-roles">
             <article class="mode">
               <p class="mode-tag">explore</p>
-              <h3>Read-only</h3>
+              <h3>{m.readonly()}</h3>
               <p>
-                Every tool whose permission is <i>read</i>: <code>file_read</code>, <code>glob</code>,{" "}
-                <code>grep</code>, <code>web_fetch</code>, <code>memory_read</code>… The only role plan mode
-                allows.
+                <Rich text={m.readOnlyBody()} />
               </p>
             </article>
             <article class="mode">
               <p class="mode-tag mode-tag-alt">general</p>
-              <h3>Full tool set</h3>
+              <h3>{m.full()}</h3>
               <p>
-                Everything except <code>answer</code>, <code>todo_write</code>, <code>task</code>,{" "}
-                <code>task_output</code> and the memory writers: no questions, no plan, no nesting.
+                <Rich text={m.fullBody()} />
               </p>
             </article>
           </div>
 
           <div class="sub-life">
-            <h4>Lifecycle — click a state</h4>
+            <h4>{m.life()}</h4>
             <div class="life" id="life"></div>
             <p class="life-text" id="life-text" aria-live="polite"></p>
           </div>
 
           <div class="sub-flow">
-            <div class="tabs" role="tablist" aria-label="Delivery" id="sub-modes"></div>
+            <div class="tabs" role="tablist" aria-label={m.delivery()} id="sub-modes"></div>
             <ol class="seq" id="sub-seq"></ol>
           </div>
         </div>
         <ul class="facts">
           <li>
-            <b>Never waits on you.</b> A subagent's turn has no request sink, so it can't ask for approval or
-            a question; its role decides what it may do.
+            <Rich text={m.wait()} />
           </li>
           <li>
-            <b>Stops with its parent.</b> One cancel token per subagent, linked to app shutdown, to the turn
-            that spawned it and to <code>/agents stop</code>.
+            <Rich text={m.stop()} />
           </li>
           <li>
-            <b>Lives for the app run.</b> Only the <code>task</code> call and its report are saved. By default
-            4 run at once and the rest queue as <i>pending</i>.
+            <Rich text={m.duration()} />
           </li>
         </ul>
       </section>
 
       <section id="memory">
-        <h2>Memory</h2>
-        <p class="doc-intro">
-          Oven saves project facts and personal preferences as local Markdown files. New sessions can use
-          these notes to recall details such as which environment variables a test needs.
-        </p>
+        <h2>{m.memory()}</h2>
+        <p class="doc-intro">{m.memoryIntro()}</p>
         <div class="memory">
           <div class="window mem-file">
             <div class="window-bar" aria-hidden="true">
@@ -513,43 +480,36 @@ const references = [
 <span class="t-prompt">description:</span> Integration tests need OVEN_TEST_PROXY=1 or they hang on DNS.
 <span class="t-prompt">source:</span> 01J8Z…
 <span class="t-dim">---</span>
-<span class="t-out">Run `OVEN_TEST_PROXY=1 cargo test -p tiny-cli`. Without it the
-resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
+<span class="t-out">Run `OVEN_TEST_PROXY=1 cargo test -p tiny-cli`. Without it the resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
           </div>
           <div class="mem-side">
             <dl class="mem-scopes">
               <dt>
                 <code>&lt;root&gt;/.oven/memory/</code>
               </dt>
-              <dd>workspace scope: facts about this repository</dd>
+              <dd>{m.workspace()}</dd>
               <dt>
                 <code>~/.oven/memory/</code>
               </dt>
-              <dd>user scope: preferences that follow you</dd>
+              <dd>{m.user()}</dd>
             </dl>
             <p>
-              <b>Facts</b> can go stale, so the model checks them against the code. <b>Preferences</b> are
-              followed unless you or the project instructions say otherwise. The catalog is rendered once when
-              the agents are built, so it stays a cached prompt prefix; a new memory shows up in the catalog
-              next session.
+              <Rich text={m.catalog()} />
             </p>
             <p>
-              Use <code>memory_list</code>, <code>memory_search</code>, <code>memory_read</code>,{" "}
-              <code>memory_write</code> (upsert by id), <code>memory_forget</code>. Humans use{" "}
-              <code>/memory</code> or <code>oven mem</code>. <code>--amnesia</code> turns it all off.
+              <Rich text={m.memoryTools()} />
             </p>
           </div>
         </div>
 
-        <h3 class="doc-sub">Would oven remember this?</h3>
+        <h3 class="doc-sub">{m.quiz()}</h3>
         <ul class="quiz" id="quiz"></ul>
       </section>
 
       <section id="ending">
-        <h2>Ending a turn</h2>
+        <h2>{m.ending()}</h2>
         <p class="doc-intro">
-          Each turn ends with <code>Completed</code>, <code>Cancelled</code> or <code>Failed</code>. Select a
-          phase to see what Oven is doing.
+          <Rich text={m.endingIntro()} />
         </p>
         <div class="phases">
           <div class="phase-map" id="phase-map"></div>
@@ -557,28 +517,25 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
         </div>
         <ol class="steps">
           <li class="step">
-            <h3>Save</h3>
+            <h3>{m.save()}</h3>
             <p>
-              Oven saves committed messages and checklist changes to the session file in{" "}
-              <code>~/.oven/sessions/</code>.
+              <Rich text={m.saveBody()} />
             </p>
           </li>
           <li class="step">
-            <h3>Publish</h3>
+            <h3>{m.publish()}</h3>
             <p>
-              Connected clients receive the latest <code>AppState</code>, including the phase, checklist and
-              token usage.
+              <Rich text={m.publishBody()} />
             </p>
           </li>
           <li class="step">
-            <h3>Compact if needed</h3>
-            <p>At 80% context usage by default, Oven summarizes the conversation and keeps the checklist.</p>
+            <h3>{m.compact()}</h3>
+            <p>{m.compactBody()}</p>
           </li>
           <li class="step">
-            <h3>Return to idle</h3>
+            <h3>{m.idle()}</h3>
             <p>
-              Oven processes queued inputs in order. With an empty queue, press <kbd>Esc</kbd> twice to rewind
-              the last exchange.
+              <Rich text={m.idleBody()} />
             </p>
           </li>
         </ol>
@@ -587,16 +544,13 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
       <PluginGuide />
 
       <section id="desktop">
-        <h2>Desktop controls</h2>
-        <p class="doc-intro">
-          Use the Projects sidebar to resume a conversation. Choose the model below the input and select Ask,
-          Plan or Agent. Open Trace in the top right to inspect model requests and tool calls.
-        </p>
+        <h2>{m.controls()}</h2>
+        <p class="doc-intro">{m.controlsBody()}</p>
         <div class="overflow-x-auto rounded-xl border border-rule bg-surface">
           <table class="w-full text-left text-sm">
             <thead class="bg-rule/30">
               <tr>
-                <th>Action</th>
+                <th>{m.action()}</th>
                 <th>macOS</th>
                 <th>Windows</th>
               </tr>
@@ -618,145 +572,143 @@ resolver blocks for 30s per test. Seen in CI and locally.</span></pre>
         </div>
       </section>
       <section id="run">
-        <h2>Run Oven in a terminal</h2>
+        <h2>
+          <Phrases text={m.runTitle()} />
+        </h2>
         <div class="modes">
           <article class="mode">
-            <p class="mode-tag">interactive</p>
-            <h3>Chat in the TUI</h3>
+            <p class="mode-tag">{m.interactive()}</p>
+            <h3>{m.chatTui()}</h3>
             <pre><code>oven
 oven -c              # latest session here
 oven -s my-session   # named session
 oven -C ~/project    # other workspace</code></pre>
             <p>
-              Needs a real terminal. Sessions are saved as JSONL under <code>~/.oven/sessions/</code>.
+              <Rich text={m.tty()} />
             </p>
           </article>
           <article class="mode">
-            <p class="mode-tag mode-tag-alt">headless</p>
+            <p class="mode-tag mode-tag-alt">{m.headless()}</p>
             <h3>
-              One-shot with <code>-Q</code>
+              <Rich text={m.oneShot()} />
             </h3>
             <pre><code>oven -Q "what does this project do?"
 oven -Q "summarize HEAD" &gt; notes.md
 oven --amnesia -Q "explain src/main.rs"</code></pre>
             <p>
-              No TUI: prints the answer to stdout and exits, which makes it scriptable. Without{" "}
-              <code>-Q</code>,<code>oven</code> in a pipe prints its usage and exits with code 2.
+              <Rich text={m.pipe()} />
             </p>
           </article>
         </div>
       </section>
 
       <section id="tui">
-        <h2>Inside the TUI</h2>
+        <h2>{m.inside()}</h2>
         <div class="cheats">
           <div class="cheat">
-            <h3>Keys</h3>
+            <h3>{m.keys()}</h3>
             <dl>
               <dt>
                 <kbd>Enter</kbd>
               </dt>
-              <dd>send the prompt</dd>
+              <dd>{m.send()}</dd>
               <dt>
                 <kbd>Shift</kbd>+<kbd>Tab</kbd>
               </dt>
               <dd>
-                cycle <b>agent</b> → <b>plan</b> → <b>ask</b> (read-only, shell needs approval)
+                <Rich text={m.cycle()} />
               </dd>
               <dt>
                 <kbd>Esc</kbd> <kbd>Esc</kbd>
               </dt>
-              <dd>cancel a running turn, or rewind the last exchange</dd>
+              <dd>{m.cancel()}</dd>
               <dt>
                 <kbd>@</kbd>
               </dt>
-              <dd>mention a file</dd>
+              <dd>{m.mention()}</dd>
               <dt>
                 <kbd>!</kbd>cmd
               </dt>
-              <dd>run a shell command yourself</dd>
+              <dd>{m.shell()}</dd>
               <dt>
                 <kbd>Ctrl</kbd>+<kbd>C</kbd>
               </dt>
-              <dd>quit</dd>
+              <dd>{m.quit()}</dd>
             </dl>
           </div>
           <div class="cheat">
-            <h3>Slash commands</h3>
+            <h3>{m.commands()}</h3>
             <dl>
               <dt>
                 <code>/model</code>
               </dt>
               <dd>
-                switch model: <code>/model &lt;id&gt; [none|low|medium|high]</code>
+                <Rich text={m.switchModel()} />
               </dd>
               <dt>
                 <code>/setup</code>
               </dt>
-              <dd>configure a provider</dd>
+              <dd>{m.configure()}</dd>
               <dt>
                 <code>/plan</code>
               </dt>
               <dd>
-                show mode and checklist. Use <code>/plan on</code> or <code>/plan off</code> to switch
+                <Rich text={m.showPlan()} />
               </dd>
               <dt>
                 <code>/plugins</code>
               </dt>
               <dd>
-                <a href="#plugins">inspect and manage plugins</a>
+                <Rich text={m.manage()} />
               </dd>
               <dt>
                 <code>/loop</code>
               </dt>
-              <dd>implement and review a goal with the default profile</dd>
+              <dd>{m.workflow()}</dd>
               <dt>
                 <code>/agents</code>
               </dt>
-              <dd>list, open or stop subagents</dd>
+              <dd>{m.agents()}</dd>
               <dt>
                 <code>/compact</code>
               </dt>
-              <dd>summarize history to free context</dd>
+              <dd>{m.summarize()}</dd>
               <dt>
                 <code>/memory</code>
               </dt>
-              <dd>list, show or remove memories</dd>
+              <dd>{m.memories()}</dd>
               <dt>
                 <code>/trace</code>
               </dt>
-              <dd>show live counts and the run ID</dd>
+              <dd>{m.counts()}</dd>
               <dt>
                 <code>/clear</code>
               </dt>
-              <dd>start a new session</dd>
+              <dd>{m.newSession()}</dd>
               <dt>
                 <code>/exit</code>
               </dt>
-              <dd>quit</dd>
+              <dd>{m.quit()}</dd>
             </dl>
           </div>
         </div>
       </section>
 
       <section id="inspect">
-        <h2>Inspect a run</h2>
+        <h2>{m.inspect()}</h2>
         <p>
-          Type <code>/trace</code> for live counts. After the turn, use the CLI to inspect tool calls,
-          retries, tokens and timing.
+          <Rich text={m.traceCmd()} />
         </p>
         <pre class="doc-code"><code>oven trace show            # most recently written run
 oven trace show --failed   # failures and their parent calls
 oven trace stats           # summaries of retained runs</code></pre>
         <p>
-          Default traces in <code>.oven/trace/</code> omit free text. Start Oven with{" "}
-          <code>--trace full</code> to keep event bodies that may contain sensitive information, or{" "}
-          <code>--trace quiet</code> to skip writing a trace. Session history and memory are separate.
+          <Rich text={m.privacy()} />
         </p>
       </section>
 
       <section id="more">
-        <h2>Read the design notes</h2>
+        <h2>{m.readDesign()}</h2>
         <ul class="grid gap-3 sm:grid-cols-2">
           {references.map(([file, title, description]) => (
             <li>
@@ -777,15 +729,15 @@ oven trace stats           # summaries of retained runs</code></pre>
           href="https://github.com/guuzaa/oven/tree/master/docs"
           class="mt-6 inline-flex items-center gap-2 text-sm font-semibold"
         >
-          All design notes <ArrowUpRight size={15} />
+          {m.allNotes()} <ArrowUpRight size={15} />
         </a>
       </section>
     </article>
   </div>
-  <button class="to-top" type="button" aria-label="Back to top">
+  <button class="to-top" type="button" aria-label={m.top()}>
     <ArrowUp size={18} />
   </button>
   <script>
-    import "../lib/docs";
+    import "../../lib/docs";
   </script>
 </Layout>

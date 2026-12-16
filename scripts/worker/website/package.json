@@ -16,7 +16,8 @@
     "@lucide/astro": "^1.91.0",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.5.1",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "typesafe-i18n": "5.27.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",

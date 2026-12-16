@@ -1,8 +1,11 @@
 ---
-import HeaderWaves from "../components/HeaderWaves.astro";
-import Layout from "../layouts/Layout.astro";
-import { compiledContent } from "../../../../../CHANGELOG.md";
-import { releasesFrom } from "../lib/releases";
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale, localPath, localePaths } from "../../i18n";
+import Rich from "../../components/Rich.astro";
+import HeaderWaves from "../../components/HeaderWaves.astro";
+import Layout from "../../layouts/Layout.astro";
+import { compiledContent } from "../../../../../../CHANGELOG.md";
+import { releasesFrom } from "../../lib/releases";
 import {
   ArrowUpRight,
   ChevronDown,
@@ -13,8 +16,19 @@ import {
   Wrench,
   RefreshCw,
 } from "@lucide/astro";
+const { messages, lang, prefix } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.release);
 const { versions, latest, initial } = releasesFrom(await compiledContent());
-const dateFormat = new Intl.DateTimeFormat("en-US", {
+
+// Match by version and original heading so new or reordered sections fall back to the full changelog.
+type Highlights = Record<string, Record<string, string>>;
+const translations = import.meta.glob<Highlights>("../../i18n/releases/*.json", {
+  import: "default",
+  eager: true,
+});
+const highlights = translations[`../../i18n/releases/${prefix}.json`];
+
+const dateFormat = new Intl.DateTimeFormat(lang === "en" ? "en-US" : lang, {
   month: "long",
   day: "numeric",
   year: "numeric",
@@ -26,23 +40,39 @@ const icons = new Map([
   ["Changed", RefreshCw],
   ["Fixed", Wrench],
 ]);
+
+export function getStaticPaths() {
+  return localePaths();
+}
+const sections: Record<string, string> = {
+  "Release notes": m.notes(),
+  Added: m.added(),
+  "Breaking changes": m.breaking(),
+  "Breaking changes for frontend developers": m.frontend(),
+  "Build and API changes": m.api(),
+  Changed: m.changed(),
+  Desktop: m.desktop(),
+  "Desktop preview": m.preview(),
+  "Downloads and documentation": m.downloads(),
+  Fixed: m.fixed(),
+  "Image input": m.image(),
+  Memory: m.memory(),
+  "Runtime and TUI": m.runtime(),
+};
 ---
 
-<Layout
-  title="Releases"
-  description="Browse the latest Oven release, previous versions and upcoming changes."
->
+<Layout title={m.title()} description={m.description()}>
   <div class="wrap max-w-5xl! pt-10 pb-24 sm:pt-16">
     <div class="relative z-10 mb-8 flex flex-wrap items-center justify-between gap-5">
-      <h1 class="heading max-sm:text-3xl!">Releases</h1>
+      <h1 class="heading max-sm:text-3xl!">{m.title()}</h1>
       <details class="relative ml-auto" id="versions">
         <summary class="action outline-action cursor-pointer list-none select-none">
           <GitBranch size={16} />
-          All versions
+          {m.all()}
           <ChevronDown size={16} />
         </summary>
         <nav
-          aria-label="Choose version"
+          aria-label={m.choose()}
           class="absolute right-0 top-full mt-2 max-h-[50vh] w-64 overflow-auto rounded-xl border border-rule bg-surface p-2 shadow-xl"
         >
           {versions.map((v) => (
@@ -51,9 +81,9 @@ const icons = new Map([
               href={"#" + v.id}
               aria-current={v === initial ? "true" : undefined}
             >
-              <span class="font-mono">{v.label}</span>
+              <span class="font-mono">{v.id === "unreleased" ? m.upcoming() : v.label}</span>
               <span class="text-secondary">
-                {v.pending ? "Unreleased" : v === latest ? "Latest" : v.date}
+                {v.pending ? m.unreleased() : v === latest ? m.latest() : v.date}
               </span>
             </a>
           ))}
@@ -71,12 +101,12 @@ const icons = new Map([
             />
             <div class="flex items-center gap-3">
               <h2 class="text-4xl font-semibold tracking-tighter sm:text-5xl">
-                <a href={"#" + v.id}>{v.label}</a>
+                <a href={"#" + v.id}>{v.id === "unreleased" ? m.upcoming() : v.label}</a>
               </h2>
               {(v === latest || v.pending) && (
                 <span class="flex items-center gap-1.5 rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold">
                   <span class="size-1.5 rounded-full bg-brand" />
-                  {v.pending ? "Unreleased" : "Latest"}
+                  {v.pending ? m.unreleased() : m.latest()}
                 </span>
               )}
             </div>
@@ -90,20 +120,20 @@ const icons = new Map([
                 }
               >
                 <Tag size={14} />
-                {v.pending ? "View changelog" : "GitHub release"}
+                {v.pending ? m.view() : m.github()}
                 <ArrowUpRight size={14} />
               </a>
             </div>
           </header>
           <div class="mt-10 grid items-start gap-9 md:mt-14 md:grid-cols-[13rem_1fr] md:gap-14">
             <nav
-              aria-label="In this version"
+              aria-label={m.contents()}
               class="flex flex-wrap gap-x-5 gap-y-2 md:sticky md:top-10 md:flex-col"
             >
-              <p class="eyebrow mb-1! w-full">In this version</p>
+              <p class="eyebrow mb-1! w-full">{m.contents()}</p>
               {v.sections.map((s, i) => (
                 <a class="flex items-center gap-2 py-1 text-sm text-secondary" href={"#" + v.id + "-" + i}>
-                  {s.name}
+                  {sections[s.name] ?? s.name}
                   {s.count > 0 && (
                     <span class="ml-auto rounded-md bg-rule/60 px-1.5 font-mono text-xs">{s.count}</span>
                   )}
@@ -113,15 +143,34 @@ const icons = new Map([
             <div class="min-w-0 divide-y divide-rule">
               {v.sections.map((s, i) => {
                 const Icon = icons.get(s.name) ?? Tag;
+                const summary = highlights?.[v.id]?.[s.name];
+                const content = s.content.replaceAll(
+                  'href="' + new URL("/downloads", Astro.site).href + '"',
+                  'href="' + localPath(prefix, "/downloads") + '"',
+                );
                 return (
                   <section id={v.id + "-" + i} class="py-10 first:pt-0">
                     <h3 class="mb-5 flex items-center gap-3 text-2xl font-semibold tracking-tight">
                       <span class="rounded-lg bg-brand/10 p-2 text-brand">
                         <Icon size={18} />
                       </span>
-                      {s.name}
+                      {sections[s.name] ?? s.name}
                     </h3>
-                    <div class="notes leading-7 text-secondary" set:html={s.content} />
+                    {summary ? (
+                      <div class="notes leading-7 text-secondary">
+                        <p>
+                          <Rich text={summary} />
+                        </p>
+                        <details class="mt-4">
+                          <summary class="cursor-pointer text-sm font-medium text-ink">
+                            {m.original()}
+                          </summary>
+                          <div class="mt-4" lang="en" set:html={content} />
+                        </details>
+                      </div>
+                    ) : (
+                      <div lang="en" class="notes leading-7 text-secondary" set:html={content} />
+                    )}
                   </section>
                 );
               })}
@@ -134,7 +183,7 @@ const icons = new Map([
       class="mt-5 inline-flex items-center gap-1 text-sm font-medium"
       href="https://github.com/guuzaa/oven/blob/master/CHANGELOG.md"
     >
-      Full changelog <ArrowUpRight size={15} />
+      {m.full()} <ArrowUpRight size={15} />
     </a>
   </div>
 </Layout>
@@ -164,11 +213,11 @@ const icons = new Map([
   sync();
 </script>
 <style>
-  @reference "../styles/global.css";
-  summary::-webkit-details-marker {
+  @reference "../../styles/global.css";
+  #versions summary::-webkit-details-marker {
     display: none;
   }
-  details[open] summary :global(svg:last-child) {
+  #versions[open] summary :global(svg:last-child) {
     transform: rotate(180deg);
   }
   .releases article {

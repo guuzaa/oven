@@ -1,21 +1,31 @@
 ---
-import Layout from "../layouts/Layout.astro";
-import Install from "../components/Install.astro";
-import { desktopPackages } from "../lib/assets";
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale, localPath, localePaths } from "../../i18n";
+import Layout from "../../layouts/Layout.astro";
+import Install from "../../components/Install.astro";
+import { desktopPackages } from "../../lib/assets";
 import { ArrowUpRight, Download, Laptop, Monitor } from "@lucide/astro";
+
+const { messages, lang, prefix } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.download);
+export function getStaticPaths() {
+  return localePaths();
+}
 ---
 
-<Layout
-  title="Downloads"
-  description="Download Oven Desktop for Apple Silicon Macs and Windows x64, or install the CLI for macOS, Windows and Linux."
->
+<Layout title={m.title()} description={m.description()}>
   <div class="wrap max-w-5xl! pt-10 pb-20 sm:pt-16">
-    <h1 class="heading">Downloads</h1>
+    <h1 class="heading">{m.title()}</h1>
     <section id="desktop" class="mt-10 scroll-mt-32">
       <div class="mb-5 flex flex-wrap items-center gap-3">
         <h2 class="text-2xl font-semibold tracking-tight">Oven Desktop</h2>
-        <span id="notice" role="status" class="rounded-full bg-brand/10 px-3 py-1 font-mono text-xs">
-          Preview
+        <span
+          id="notice"
+          data-messages={JSON.stringify(messages.live)}
+          role="status"
+          class="rounded-full bg-brand/10 px-3 py-1 font-mono text-xs"
+        >
+          {m.preview()}
         </span>
       </div>
       <div class="grid gap-5 md:grid-cols-2">
@@ -39,23 +49,23 @@ import { ArrowUpRight, Download, Laptop, Monitor } from "@lucide/astro";
                   </p>
                 </div>
               </div>
-              <p class="my-6 grow text-sm leading-6 text-secondary">{pkg.instructions}</p>
+              <p class="my-6 grow text-sm leading-6 text-secondary">{m[pkg.instructions]()}</p>
               <a
                 hidden
                 data-download
                 class="action outline-action"
-                aria-label={"Download for " + pkg.os + " " + pkg.arch}
+                aria-label={m.forOS({ os: pkg.os }) + " " + pkg.arch}
               >
                 <Download size={16} />
-                Download for {pkg.os}
+                {m.forOS({ os: pkg.os })}
               </a>
               <div data-state class="rounded-xl bg-paper px-3 py-3 text-center text-sm text-secondary">
-                <span class="[@media(scripting:none)]:hidden">Checking availability…</span>
-                <noscript>See GitHub Releases below</noscript>
+                <span class="[@media(scripting:none)]:hidden">{m.checking()}</span>
+                <noscript>{m.fallback()}</noscript>
               </div>
               <div class="mt-4 flex flex-wrap justify-between gap-2 text-xs text-secondary">
                 <code>{pkg.name}</code>
-                <span>{pkg.signing}</span>
+                <span>{m[pkg.signing]()}</span>
               </div>
             </article>
           );
@@ -65,12 +75,12 @@ import { ArrowUpRight, Download, Laptop, Monitor } from "@lucide/astro";
         <a class="inline-flex items-center gap-1" href="https://github.com/guuzaa/oven/releases">
           GitHub Releases <ArrowUpRight size={14} />
         </a>
-        <a href="/releases">Release notes →</a>
+        <a href={localPath(prefix, "/releases")}>{m.releases()}</a>
         <a
           class="inline-flex items-center gap-1"
           href="https://github.com/guuzaa/oven/blob/master/docs/desktop.md"
         >
-          Build from source <ArrowUpRight size={14} />
+          {m.build()} <ArrowUpRight size={14} />
         </a>
       </div>
     </section>
@@ -81,5 +91,5 @@ import { ArrowUpRight, Download, Laptop, Monitor } from "@lucide/astro";
   </div>
 </Layout>
 <script>
-  import "../lib/downloads";
+  import "../../lib/downloads";
 </script>

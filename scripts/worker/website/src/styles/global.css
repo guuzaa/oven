@@ -30,6 +30,14 @@
   body {
     @apply bg-paper text-ink antialiased;
   }
+  :is(h1, h2, h3):is(:lang(zh), :lang(ja), :lang(ko)) {
+    letter-spacing: normal;
+    line-height: 1.24;
+  }
+  :lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
   button {
     cursor: pointer;
   }

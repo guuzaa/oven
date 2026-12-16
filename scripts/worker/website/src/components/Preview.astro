@@ -1,4 +1,6 @@
 ---
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale } from "../i18n";
 import {
   FolderOpen,
   PanelLeft,
@@ -20,111 +22,113 @@ import {
   ChevronDown,
 } from "@lucide/astro";
 
+const { messages, lang } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.preview);
 const views = [
-  ["Conversation", MessageSquare],
-  ["Changes", FileCode],
-  ["Trace", Activity],
+  [m.conversation(), MessageSquare],
+  [m.changes(), FileCode],
+  [m.trace(), Activity],
 ] as const;
 const sessions = [
   {
     project: "tiny-cli",
-    title: "Add JSON output",
-    prompt: "Add a --json flag to tiny ls and run the tests.",
-    plan: "I’ll keep the default output and add JSON as an option.",
+    title: m.json(),
+    prompt: m.jsonPrompt(),
+    plan: m.jsonPlan(),
     changes: [
       {
         file: "src/cli.rs",
         code: "+ #[arg(long)]\n+ json: bool,",
-        note: "Added an optional flag and kept the default output unchanged.",
+        note: m.jsonFlag(),
       },
       {
         file: "tests/ls.rs",
         code: "+ assert!(json.is_array());",
-        note: "Verified that JSON output parses as an array.",
+        note: m.jsonCheck(),
       },
     ],
     stats: [18, 2],
     command: "cargo test",
-    result: "All 24 tests passed.",
-    summary: "Try tiny ls --json to list files as JSON.",
+    result: m.jsonResult(),
+    summary: m.jsonSummary(),
     seconds: 8,
     output: '$ tiny ls --json\n["Cargo.toml", "src", "tests"]',
   },
   {
     project: "tiny-cli",
-    title: "Fix path handling",
-    prompt: "Make tiny ls handle folder names with spaces.",
-    plan: "I’ll pass the path directly instead of splitting it on spaces.",
+    title: m.paths(),
+    prompt: m.pathPrompt(),
+    plan: m.pathPlan(),
     changes: [
       {
         file: "src/ls.rs",
         code: "+ let entries = fs::read_dir(path)?;",
-        note: "Passed the full path to the directory reader.",
+        note: m.pathRead(),
       },
       {
         file: "tests/ls.rs",
         code: '+ assert!(list("my files").is_ok());',
-        note: "Covered a folder name containing spaces.",
+        note: m.pathCheck(),
       },
     ],
     stats: [9, 4],
     command: "cargo test",
-    result: "All 23 tests passed, including the new path test.",
-    summary: 'Use tiny ls "my files" to list a folder with spaces in its name.',
+    result: m.pathResult(),
+    summary: m.pathSummary(),
     seconds: 6,
   },
   {
     project: "tiny-cli",
-    title: "Update README",
-    prompt: "Show how to install and run tiny-cli in the README.",
-    plan: "I’ll check the binary name and add a quickstart.",
+    title: m.readme(),
+    prompt: m.readmePrompt(),
+    plan: m.readmePlan(),
     changes: [
       {
         file: "README.md",
         code: "+ ## Quickstart\n+ cargo install --path .\n+ tiny ls",
-        note: "Added a quickstart with installation and usage examples.",
+        note: m.readmeNote(),
       },
     ],
     stats: [3, 0],
     command: "cargo run -- ls",
-    result: "The example listed the project files successfully.",
-    summary: "Run cargo install --path . from the repository root, then use tiny ls.",
+    result: m.readmeResult(),
+    summary: m.readmeSummary(),
     seconds: 5,
   },
   {
     project: "oven",
-    title: "Add a review command",
-    prompt: "Create a Lua command that reviews my changes.",
-    plan: "I’ll add a project plugin that asks for a review with file and line references.",
+    title: m.review(),
+    prompt: m.reviewPrompt(),
+    plan: m.reviewPlan(),
     changes: [
       {
         file: ".oven/plugins/review.lua",
         code: '+ local prompt = "Review the diff for bugs. Cite file and line numbers."',
-        note: "Added a review prompt for changes in this project.",
+        note: m.reviewNote(),
       },
     ],
     stats: [14, 0],
     command: "luac -p review.lua",
-    result: "The Lua syntax check passed.",
-    summary: "In a plugin build, inspect and enable the plugin, then type /review.",
+    result: m.reviewResult(),
+    summary: m.reviewSummary(),
     seconds: 7,
   },
   {
     project: "oven",
-    title: "Document memory",
-    prompt: "Explain how to start Oven without saved memories.",
-    plan: "I’ll check the CLI help and add an example to the usage guide.",
+    title: m.memory(),
+    prompt: m.memoryPrompt(),
+    plan: m.memoryPlan(),
     changes: [
       {
         file: "README.md",
         code: "+ # Start without project memory\n+ oven --amnesia",
-        note: "Added a command for starting a session without memory.",
+        note: m.memoryNote(),
       },
     ],
     stats: [2, 0],
     command: "oven --help",
-    result: "Confirmed the flag in the CLI help.",
-    summary: "Run oven --amnesia to skip memory recall and disable memory tools for this session.",
+    result: m.memoryResult(),
+    summary: m.memorySummary(),
     seconds: 4,
   },
 ];
@@ -137,7 +141,7 @@ const codeParts = (text: string) =>
 
 <figure
   id="preview"
-  aria-label="Interactive desktop example"
+  aria-label={m.label()}
   class="relative mx-auto mt-12 hidden w-[94%] max-w-[1080px] lg:block"
 >
   <div class="window relative flex overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10 min-h-[min(66vw,760px)]">
@@ -145,29 +149,25 @@ const codeParts = (text: string) =>
       hidden
       aria-controls="preview-sidebar"
       aria-expanded="true"
-      aria-label="Toggle project sidebar"
+      aria-label={m.sidebar()}
       class="toggle absolute top-1.5 left-2 grid size-11 place-items-center rounded-lg"
     >
       <PanelLeft size={17} />
     </button>
-    <div
-      hidden
-      id="preview-sidebar"
-      class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3"
-    >
+    <div hidden id="preview-sidebar" class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3">
       <div class="flex h-14 items-center gap-2" aria-hidden="true">
         <i class="size-3 rounded-full bg-[#fa605a]"></i>
         <i class="size-3 rounded-full bg-[#f7bd49]"></i>
         <i class="size-3 rounded-full bg-[#56c451]"></i>
       </div>
       <div class="nav-row" aria-hidden="true">
-        <SquarePen size={16} /> New chat <kbd>⌘ N</kbd>
+        <SquarePen size={16} /> {m.newChat()} <kbd>⌘ N</kbd>
       </div>
       <div class="nav-row text-(--muted)" aria-hidden="true">
-        <Search size={16} /> Search <kbd>⌘ F</kbd>
+        <Search size={16} /> {m.search()} <kbd>⌘ F</kbd>
       </div>
       <p class="nav-row text-(--muted)">
-        Projects <FolderPlus class="ml-auto" size={16} />
+        {m.projects()} <FolderPlus class="ml-auto" size={16} />
       </p>
       {projects.map((project) => (
         <div class="mb-1">
@@ -201,14 +201,14 @@ const codeParts = (text: string) =>
         </div>
       ))}
       <div aria-hidden="true" class="nav-row mt-auto">
-        <SlidersHorizontal size={16} /> Settings <kbd>⌘ ,</kbd>
+        <SlidersHorizontal size={16} /> {m.settings()} <kbd>⌘ ,</kbd>
       </div>
     </div>
     <div class="flex min-w-0 flex-1 flex-col">
       <div
         class="flex min-h-14 items-center justify-center gap-1 border-b border-(--line) px-5"
         role="group"
-        aria-label="Example views"
+        aria-label={m.views()}
       >
         <span data-title class="mr-auto truncate pl-1">
           {first.title}
@@ -240,9 +240,9 @@ const codeParts = (text: string) =>
                   <img src="/icon.svg" alt="Oven" width="24" height="24" class="absolute top-0 left-0" />
                   <p class="mb-3 leading-6">{s.plan}</p>
                   {[
-                    "Read " + s.changes[0].file,
-                    "Edited " + s.changes.map((c) => c.file).join(" and "),
-                    "Ran " + s.command,
+                    m.read() + " " + s.changes[0].file,
+                    m.edited() + " " + s.changes.map((c) => c.file).join(" " + m.and() + " "),
+                    m.ran() + " " + s.command,
                   ].map((task, j) => (
                     <div class="flex items-start gap-2 py-1 text-[13px] text-(--muted)">
                       <Check size={14} class="mt-0.5 shrink-0 text-(--good)" />
@@ -282,9 +282,7 @@ const codeParts = (text: string) =>
           <div inert class="invisible" id="scene1">
             {sessions.map((s, i) => (
               <div data-diff hidden={i !== 0}>
-                <p class="mb-5">
-                  Change excerpts · {s.changes.length} {s.changes.length === 1 ? "file" : "files"}
-                </p>
+                <p class="mb-5">{m.files({ n: s.changes.length })}</p>
                 {s.changes.map(({ file, code }) => (
                   <div class="mb-4 overflow-hidden rounded-lg border border-(--line) font-mono text-xs">
                     <div class="bg-(--faint) px-4 py-2">{file}</div>
@@ -297,8 +295,8 @@ const codeParts = (text: string) =>
           <div inert class="invisible" id="scene2">
             {sessions.map((s, i) => (
               <div data-time hidden={i !== 0}>
-                <p class="mb-4">Execution timeline · {s.seconds} seconds</p>
-                {["Model request", "Read file", "Model request", "Edit files", s.command].map((step, j) => {
+                <p class="mb-4">{m.timeline({ n: s.seconds })}</p>
+                {[m.request(), m.readFile(), m.request(), m.editFiles(), s.command].map((step, j) => {
                   const width = start[j + 1] - start[j];
                   return (
                     <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-(--line) py-3 font-mono text-xs text-(--muted)">
@@ -317,9 +315,7 @@ const codeParts = (text: string) =>
         </div>
         <div aria-hidden="true" class="mt-auto select-none text-(--muted)">
           <div class="rounded-xl border border-(--line) bg-(--faint) px-3 pt-3 pb-2">
-            <p class="px-1 text-[15px] font-normal">
-              Describe a task or type @ to mention a project file…
-            </p>
+            <p class="px-1 text-[15px] font-normal">{m.placeholder()}</p>
             <div class="mt-2 flex items-center gap-5">
               <Plus size={18} class="shrink-0" />
               <span class="flex items-center gap-1">
@@ -336,7 +332,7 @@ const codeParts = (text: string) =>
           </div>
           <div class="flex h-10 items-center gap-1 px-1 text-xs">
             <GitBranch size={13} /> <span data-branch>main</span>
-            <span class="ml-auto">Context 1%</span>
+            <span class="ml-auto">{m.context()}</span>
           </div>
         </div>
       </div>

@@ -1,25 +1,30 @@
 ---
+import { typesafeI18nObject } from "typesafe-i18n";
+import { locale, localPath, locales } from "../i18n";
 import "../styles/global.css";
-import { ArrowUpRight, Menu } from "@lucide/astro";
+import { ArrowUpRight, Menu, Languages, ChevronDown } from "@lucide/astro";
 interface Props {
   title: string;
   description: string;
 }
 const { title, description } = Astro.props;
-const pathname = Astro.url.pathname.replace(/(?:index)?\.html$/, "");
-const home = pathname === "/";
+const { messages, lang, prefix, name: languageName } = locale(Astro.params.lang);
+const m = typesafeI18nObject(lang, messages.nav);
+const pathname = Astro.url.pathname.replace(/(?:index)?\.html$/, "").replace(/\/$/, "") || "/";
+const page = pathname.slice(prefix ? prefix.length + 1 : 0) || "/";
+const home = page === "/";
 const label = home ? "Oven — " + title : title + " — Oven";
 const links = [
-  ["Features", "/#features"],
-  ["Docs", "/docs"],
-  ["Roadmap", "/roadmap"],
-  ["Releases", "/releases"],
+  [m.features(), "/#features"],
+  [m.docs(), "/docs"],
+  [m.roadmap(), "/roadmap"],
+  [m.releases(), "/releases"],
   ["GitHub", "https://github.com/guuzaa/oven"],
 ];
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang={lang}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -27,6 +32,10 @@ const links = [
     <title>{label}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={new URL(pathname, Astro.site)} />
+    {locales.map((entry) => (
+      <link rel="alternate" hreflang={entry.lang} href={new URL(localPath(entry.prefix, page), Astro.site)} />
+    ))}
+    <link rel="alternate" hreflang="x-default" href={new URL(page, Astro.site)} />
     <meta property="og:title" content={label} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={new URL(pathname, Astro.site)} />
@@ -56,17 +65,20 @@ const links = [
       href="#main"
       class="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:bg-surface focus:p-3"
     >
-      Skip to content
+      {m.skip()}
     </a>
-    <header class="wrap relative z-10 flex min-h-20 flex-wrap items-center gap-2 py-4 md:gap-4">
-      <a class="mr-auto flex items-center gap-2 text-2xl font-bold tracking-tight" href="/">
+    <header class="wrap relative z-30 flex min-h-20 flex-wrap items-center gap-2 py-4 max-[380px]:gap-1 md:gap-4">
+      <a
+        class="mr-auto flex items-center gap-2 text-2xl font-bold tracking-tight max-[380px]:gap-1 max-[380px]:text-xl max-[380px]:[&_img]:size-7"
+        href={localPath(prefix, "/")}
+      >
         <img src="/icon.svg" alt="" width="36" height="36" />
         Oven
       </a>
       <button
-        class="order-2 size-11 p-2.5 md:hidden"
+        class="order-2 size-11 p-2.5 lg:hidden"
         hidden
-        aria-label="Menu"
+        aria-label={m.menu()}
         aria-controls="nav"
         aria-expanded="false"
       >
@@ -74,22 +86,48 @@ const links = [
       </button>
       <nav
         id="nav"
-        aria-label="Main"
-        class="order-3 flex w-full flex-wrap gap-x-5 text-sm font-medium md:order-none md:mr-4 md:w-auto lg:gap-x-8"
+        aria-label={m.main()}
+        class="order-3 flex w-full flex-wrap gap-x-5 text-sm font-medium lg:order-none lg:mr-4 lg:w-auto lg:gap-x-8"
       >
         {links.map(([name, url]) => (
           <a
             class="inline-flex min-h-11 items-center gap-1 aria-[current=page]:text-accent"
-            href={url}
-            aria-current={pathname === url ? "page" : undefined}
+            href={localPath(prefix, url)}
+            aria-current={page === url ? "page" : undefined}
           >
             {name}
             {name === "GitHub" && <ArrowUpRight size={14} />}
           </a>
         ))}
       </nav>
-      <a class="action rounded-full! max-sm:px-3!" href="/downloads">
-        Download
+      <details class="relative text-sm" id="language">
+        <summary
+          class="flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center gap-1"
+          aria-label={m.language() + " · " + languageName}
+        >
+          <Languages size={18} />
+          <span class="max-sm:sr-only">{languageName}</span>
+          <ChevronDown size={14} />
+        </summary>
+        <div class="absolute right-0 top-full z-20 max-sm:left-1/2 max-sm:-translate-x-1/2 min-w-36 rounded-xl border border-rule bg-surface p-1 shadow-lg">
+          {locales.map((entry) => (
+            <a
+              class="block rounded-lg px-3 py-3 hover:bg-paper aria-[current]:text-accent"
+              lang={entry.lang}
+              hreflang={entry.lang}
+              aria-current={entry.prefix === prefix ? "page" : undefined}
+              href={localPath(entry.prefix, page)}
+            >
+              {entry.name}
+            </a>
+          ))}
+        </div>
+      </details>
+      <a
+        class="action rounded-full! max-sm:px-3! max-[380px]:px-2! max-[380px]:text-xs!"
+        href={localPath(prefix, "/downloads")}
+      >
+        {m.download()}
       </a>
     </header>
     <main id="main" tabindex="-1">
@@ -98,20 +136,37 @@ const links = [
     <footer class="wrap flex flex-wrap items-center gap-x-5 border-t border-rule py-6 text-sm text-secondary [&>a]:inline-flex [&>a]:min-h-11 [&>a]:items-center">
       <span class="mr-auto flex items-center gap-2">
         <img src="/icon.svg" width="26" height="26" alt="Oven" />
-        Built with Rust · MIT licensed
+        {m.footer()}
       </span>
-      <a href="/docs">Docs</a>
-      <a href="/releases">Releases</a>
+      <a href={localPath(prefix, "/docs")}>{m.docs()}</a>
+      <a href={localPath(prefix, "/releases")}>{m.releases()}</a>
       <a href="https://github.com/guuzaa/oven">GitHub ↗</a>
     </footer>
     <style>
-      @media (width < 48rem) {
+      @media (width < 64rem) {
         button:not([hidden])[aria-expanded="false"] + nav {
           display: none;
         }
       }
     </style>
     <script>
+      const language = document.querySelector<HTMLDetailsElement>("#language")!;
+      const syncLinks = () =>
+        language.querySelectorAll("a").forEach((link) => {
+          link.search = location.search;
+          link.hash = location.hash;
+        });
+      syncLinks();
+      window.addEventListener("hashchange", syncLinks);
+      document.addEventListener("click", (event) => {
+        if (!language.contains(event.target as Node)) language.open = false;
+      });
+      language.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          language.open = false;
+          language.querySelector("summary")?.focus();
+        }
+      });
       const menu = document.querySelector<HTMLButtonElement>("header button")!;
       menu.hidden = false;
       const close = () => menu.setAttribute("aria-expanded", "false");
