@@ -45,8 +45,9 @@ mod tests {
     #[test]
     fn plan_reminder_is_wrapped_for_a_user_message() {
         const PLAN_REMINDER: &str = include_str!("../../../../../runtime/prompts/plan_reminder.md");
-        assert!(PLAN_REMINDER.starts_with("<reminder>\n"));
-        assert!(PLAN_REMINDER.trim_end().ends_with("\n</reminder>"));
+        let mut lines = PLAN_REMINDER.trim_end().lines();
+        assert_eq!(lines.next(), Some("<reminder>"));
+        assert_eq!(lines.next_back(), Some("</reminder>"));
         assert!(PLAN_REMINDER.contains("todo_write"));
     }
 }

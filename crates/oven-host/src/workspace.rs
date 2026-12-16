@@ -241,7 +241,7 @@ fn write_checked(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(error(e)),
     };
-    let mut builder = tempfile::Builder::new();
+    let builder = &mut tempfile::Builder::new();
     #[cfg(unix)]
     if permissions.is_none() {
         // Let the kernel apply the process umask at creation, as fs::write does.
