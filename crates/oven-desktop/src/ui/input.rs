@@ -366,8 +366,10 @@ impl Field {
                 self.select(line_range(&self.text, self.cursor).end, shift, w, cx)
             }
             (false, "up" | "down")
-                if matches!(self.hint, Key::Draft | Key::NoteBody)
-                    || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
+                if matches!(
+                    self.hint,
+                    Key::Draft | Key::NoteBody | Key::McpArgsExample | Key::McpToml
+                ) || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
             {
                 if let Some(layout) = &self.layout
                     && let Some(mut point) = layout.position_for_index(self.visual(self.cursor))
@@ -401,9 +403,11 @@ impl Field {
                 self.delete_to(if k.key == "backspace" { prev() } else { next() }, w, cx)
             }
             (false, "enter")
-                if self.hint == Key::NoteBody
-                    || shift
-                        && matches!(self.hint, Key::Draft | Key::AnswerHint | Key::NoteBody) =>
+                if matches!(
+                    self.hint,
+                    Key::NoteBody | Key::McpArgsExample | Key::McpToml
+                ) || shift
+                    && matches!(self.hint, Key::Draft | Key::AnswerHint | Key::NoteBody) =>
             {
                 self.replace_text_in_range(None, "\n", w, cx)
             }
@@ -556,7 +560,7 @@ impl Render for Field {
             .aria_label(cx.global::<Locale>().get(self.hint))
             .relative()
             .w_full()
-            .min_h(px(24.))
+            .min_h(px(if self.hint == Key::McpToml { 112. } else { 24. }))
             .max_h(px(112.))
             .overflow_y_scroll()
             .track_scroll(&scroll)

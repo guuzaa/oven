@@ -1,6 +1,8 @@
 mod composer;
 pub(super) mod conversation;
+pub(super) mod layout;
 mod markdown;
+mod mcp_settings;
 mod memory;
 mod message_actions;
 mod model_menu;
@@ -305,7 +307,6 @@ impl Desktop {
             Panel::Providers => self.providers(chat, cx),
             Panel::Setup => self.setup(w, chat, cx),
             Panel::Models => self.models(w, chat, cx),
-            Panel::Memory => self.notes_panel(w, chat, cx),
             Panel::Trace => column().flex_1().child(self.trace_panel(chat, cx)),
             Panel::Patch => self.patch_panel(chat, cx),
             Panel::Files => column()
@@ -325,6 +326,9 @@ impl Desktop {
                 .child(self.messages(chat, cx))
                 .child(self.composer(w, chat, cx)),
         };
+        if chat.background_panel() == Panel::Chat {
+            return self.chat_workspace(w, chat, content, cx);
+        }
         let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);
         let content = content.when(
             review
@@ -337,7 +341,7 @@ impl Desktop {
             .flex_1()
             .items_center()
             .child(content.w_full().max_w(px(match chat.background_panel() {
-                Panel::Chat | Panel::Trace | Panel::Files => ui::CONTENT,
+                Panel::Trace | Panel::Files => ui::CONTENT,
                 _ => 900.,
             })))
     }
@@ -347,7 +351,11 @@ impl Desktop {
             return;
         }
         if self.preferences.open {
-            if let Some(ext) = &self.preferences.extension
+            if let Some(id) = self.memory_chat()
+                && let Some(field) = self.chats[&id].notes.focus()
+            {
+                field.read(cx).focus.clone().focus(w, cx);
+            } else if let Some(ext) = &self.preferences.extension
                 && ext.editing
                 && !ext.busy
             {
@@ -371,7 +379,6 @@ impl Desktop {
                     c.setup.fields().first().copied()
                 }
             }
-            Panel::Memory => c.notes.focus(),
             Panel::Chat if c.model_menu => Some(&c.model),
             Panel::Models => Some(&c.model),
             Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
@@ -470,6 +477,7 @@ impl Render for Desktop {
                 root.child(self.sidebar(w, cx))
             })
             .child(main)
+            .children(self.resize_layer(cx))
             .children(self.popup(cx))
             .children(self.message_editor(w, cx))
             .when(self.in_settings(), |root| {

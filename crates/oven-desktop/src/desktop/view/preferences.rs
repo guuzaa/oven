@@ -11,7 +11,6 @@ impl Desktop {
         let (title, content) = match nested {
             None => (Key::Preferences, self.preferences_view(w, cx)),
             Some(c) => match c.panel() {
-                Panel::Memory => (Key::Memory, self.notes_panel(w, c, cx)),
                 Panel::Providers => (Key::Providers, self.providers(c, cx)),
                 Panel::Models => (Key::Models, self.models(w, c, cx)),
                 Panel::Setup => (Key::Configure, self.setup(w, c, cx)),
@@ -39,12 +38,6 @@ impl Desktop {
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(16.))
                     .child(self.t(title)),
-            )
-            .child(
-                t.button("open-settings-file", self.t(Key::EditConfig), false)
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
             )
             .child(
                 t.icon_button(
@@ -95,7 +88,7 @@ impl Desktop {
                 Section::Config => Icon::Files,
                 Section::Mcp => Icon::Fork,
                 Section::Skills | Section::Memory => Icon::Book,
-                Section::Environment => Icon::Trace,
+                Section::Plugins => Icon::Plug,
             };
             menu = menu.child(
                 t.nav(("settings-section", i), icon, self.t(section.title()))
@@ -110,17 +103,24 @@ impl Desktop {
                     .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
             );
         }
+        let page = div().flex().flex_1().min_h_0().child(menu);
         let content = match p.section {
             None | Some(Section::General) => self.general_preferences(cx),
-            Some(Section::Memory) => unreachable!("memory opens as a project panel"),
+            // The virtualized list and note detail own their scroll view.
+            Some(Section::Memory) => {
+                if let Some(id) = self.active {
+                    return page.child(self.notes_panel(w, &self.chats[&id], cx));
+                }
+                column().child(t.muted(self.t(Key::ChooseHint)))
+            }
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
             Some(section @ (Section::Mcp | Section::Skills)) => {
                 self.extension_preferences(section, w, cx)
             }
-            Some(Section::Environment) => self.environment_preferences(),
+            Some(Section::Plugins) => self.plugin_preferences(cx),
         };
-        div().flex().flex_1().min_h_0().child(menu).child(
+        page.child(
             column()
                 .flex_1()
                 .min_w_0()
@@ -161,6 +161,76 @@ impl Desktop {
         cards
     }
 
+    fn dropdown<const N: usize>(
+        &self,
+        menu: Dropdown,
+        selected: usize,
+        labels: [String; N],
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let p = &self.preferences;
+        let open = p.dropdown == Some(menu);
+        let trigger = t
+            .button(
+                ("settings-dropdown", menu as usize),
+                labels[selected].clone(),
+                false,
+            )
+            .w_full()
+            .justify_between()
+            .bg(rgb(t.faint))
+            .aria_expanded(open)
+            .when(
+                p.section == Some(Section::General)
+                    && p.dropdown.is_none()
+                    && p.cursor == Some(menu as usize),
+                |b| b.border_1().border_color(rgb(t.focus)),
+            )
+            .child(Icon::Down.draw(14.))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, _, _, cx| {
+                    if !open {
+                        s.open_dropdown(menu, cx)
+                    }
+                }),
+            );
+        let mut field = column().w(px(168.)).child(trigger);
+        if open {
+            let mut list = column()
+                .w(px(168.))
+                .p_1()
+                .bg(rgb(t.page))
+                .rounded(px(ui::RADIUS))
+                .shadow_lg()
+                .border_1()
+                .border_color(rgb(t.line))
+                .occlude()
+                .on_mouse_down_out(cx.listener(|s, _, _, cx| s.close_dropdown(cx)));
+            for (i, label) in labels.into_iter().enumerate() {
+                list = list.child(
+                    t.button(("settings-choice", i), label, false)
+                        .justify_between()
+                        .aria_selected(i == selected)
+                        .when(i == selected, |b| b.child(Icon::Check.draw(14.)))
+                        .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
+                        .on_click(cx.listener(move |s, _, _, cx| s.choose_option(i, cx))),
+                );
+            }
+            field = field.child(
+                deferred(
+                    anchored()
+                        .offset(point(px(0.), px(ui::CONTROL + 4.)))
+                        .snap_to_window()
+                        .child(list),
+                )
+                .with_priority(4),
+            );
+        }
+        field
+    }
+
     fn general_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let g = *cx.global::<General>();
@@ -169,49 +239,26 @@ impl Desktop {
                 .py_4()
                 .border_b_1()
                 .border_color(rgb(t.line))
+                .when(key == Key::Language, |b| b.child(Icon::Language.draw(16.)))
                 .child(div().flex_1().child(self.t(key)))
         };
-        let mut modes = bar().gap_1();
-        for (i, mode) in [
-            None,
-            Some(AgentMode::Ask),
-            Some(AgentMode::Plan),
-            Some(AgentMode::Agent),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let label = mode.map_or_else(
-                || self.t(Key::AutoMode).to_owned(),
-                |m| super::composer::mode_info(m).0,
-            );
-            modes = modes.child(
-                t.button(("default-mode", i), label, false)
-                    .aria_selected(g.mode == mode)
-                    .when(g.mode == mode, |b| b.bg(rgb(t.selected)))
-                    .on_click(
-                        cx.listener(move |s, _, _, cx| s.apply_general(General { mode, ..g }, cx)),
-                    ),
-            );
-        }
-        let mut languages = bar().gap_1();
-        for (i, lang) in Locale::ALL.into_iter().enumerate() {
-            languages = languages.child(
-                t.button(lang.code(), lang.name(), false)
-                    .aria_selected(self.lang == lang)
-                    .when(self.lang == lang, |b| b.bg(rgb(t.selected)))
-                    .when(
-                        self.preferences.section == Some(Section::General)
-                            && self.preferences.cursor == Some(i),
-                        |b| b.border_1().border_color(rgb(t.focus)),
-                    )
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.preferences.cursor = None;
-                        s.switch_language(lang, cx);
-                        cx.notify();
-                    })),
-            );
-        }
+        let modes = self.dropdown(
+            Dropdown::Mode,
+            MODES.iter().position(|&m| m == g.mode).unwrap_or_default(),
+            MODES.map(|m| {
+                m.map_or_else(
+                    || self.t(Key::AutoMode).to_owned(),
+                    |mode| super::composer::mode_info(mode).0,
+                )
+            }),
+            cx,
+        );
+        let languages = self.dropdown(
+            Dropdown::Language,
+            Locale::ALL.iter().position(|&l| l == self.lang).unwrap(),
+            Locale::ALL.map(|l| l.name().to_owned()),
+            cx,
+        );
         let mut size = bar().child(
             column()
                 .flex_1()
@@ -251,11 +298,7 @@ impl Desktop {
                     .border_b_1()
                     .border_color(rgb(t.line)),
             )
-            .child(
-                row(Key::Language)
-                    .child(Icon::Language.draw(16.))
-                    .child(languages),
-            )
+            .child(row(Key::Language).child(languages))
             .child(
                 column()
                     .py_4()
@@ -327,22 +370,60 @@ impl Desktop {
         model
     }
 
-    fn environment_preferences(&self) -> Div {
+    fn plugin_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let p = &self.preferences;
-        let mut environment = column().gap_3().child(t.muted(self.t(Key::ToolHint)));
-        for (name, path) in &p.tools {
-            let value = match path {
-                Some(path) => t.muted(path.display().to_string()),
-                None => t.muted(self.t(Key::MissingTool)).text_color(rgb(t.bad)),
-            };
-            environment = environment.child(
-                bar()
-                    .child(div().w(px(84.)).child(*name))
-                    .child(value.flex_1().min_w_0()),
+        let mut content = column().gap_3().child(heading(self.t(Key::Plugins)));
+        let Some(id) = self.active else {
+            return content.child(t.muted(self.t(Key::ChooseHint)));
+        };
+        let c = &self.chats[&id];
+        content = content.child(t.muted(c.root.display().to_string()).truncate());
+        if let Some(review) = &c.frame.plugin_review {
+            return self.plugin_review(content, c, review, cx);
+        }
+        if c.frame.plugins.is_empty() {
+            return content.child(t.muted(self.t(Key::NoPlugins)));
+        }
+        for (i, plugin) in c.frame.plugins.iter().enumerate() {
+            let id = plugin.id.clone();
+            let enabled = plugin.generation.is_some();
+            content = content.child(
+                column()
+                    .gap_1()
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
+                    .child(
+                        bar()
+                            .child(div().flex_1().min_w_0().truncate().child(id.clone()))
+                            .child(
+                                t.muted(self.t(if enabled {
+                                    Key::PluginActive
+                                } else {
+                                    Key::PluginInactive
+                                }))
+                                .when(enabled, |b| b.text_color(rgb(t.good))),
+                            )
+                            .child(
+                                self.action(
+                                    ("plugin-details", i),
+                                    self.t(Key::InspectPlugin),
+                                    false,
+                                    cx,
+                                    move |chat, _| {
+                                        chat.slash("plugins", format!("inspect {id}"));
+                                    },
+                                )
+                                .bg(rgb(t.faint)),
+                            ),
+                    )
+                    .child(t.muted(plugin.origin.clone()).truncate())
+                    .when_some(plugin.error.clone(), |b, error| {
+                        b.child(t.muted(error).text_color(rgb(t.bad)))
+                    }),
             );
         }
-        environment
+        content
     }
 
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
@@ -395,13 +476,6 @@ impl Desktop {
     }
 }
 
-const MCP_EXAMPLE: &str = r#"[mcps.local]
-command = "example"
-args = []
-
-[mcps.remote]
-url = "https://example.org/mcp""#;
-
 impl Desktop {
     fn extension_preferences(&self, section: Section, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -410,8 +484,19 @@ impl Desktop {
             return content;
         };
         let mcp = section == Section::Mcp;
-        content =
-            content.child(t.muted(self.t(if mcp { Key::ConfigHint } else { Key::SkillHint })));
+        if mcp {
+            let title = match &ext.server {
+                Some(form) if form.original.is_none() => Key::McpAdd,
+                _ if ext.editing && ext.server.is_none() => Key::EditMcp,
+                _ => Key::Mcp,
+            };
+            content = content.child(heading(self.t(title)));
+            if !ext.editing {
+                content = content.child(t.muted(self.t(Key::McpIntro)));
+            }
+        } else {
+            content = content.child(t.muted(self.t(Key::SkillHint)));
+        }
         if ext.busy {
             return content.child(t.muted(self.t(Key::Running)));
         }
@@ -422,21 +507,23 @@ impl Desktop {
             );
         }
         if ext.editing {
-            if mcp {
-                content = content.child(self.t(Key::McpHint)).child(
-                    t.muted(MCP_EXAMPLE)
-                        .p_3()
-                        .rounded(px(ui::RADIUS))
-                        .bg(rgb(t.faint)),
-                );
-            }
-            for (i, field) in ext.fields.iter().enumerate() {
-                let label = if mcp {
-                    "~/.oven/config.toml · TOML"
-                } else {
-                    self.t([Key::SkillName, Key::NoteSummary, Key::NoteBody][i])
-                };
-                content = content.child(ui::labeled_field(t.muted(label), t.field(field, w, cx)));
+            if let Some(form) = &ext.server {
+                content = content.child(self.server_form(ext, form, w, cx));
+            } else if mcp {
+                content = content
+                    .child(t.muted(self.t(Key::McpHint)))
+                    .child(t.field(&ext.fields[0], w, cx).min_h(px(128.)));
+            } else {
+                for (field, label) in
+                    ext.fields
+                        .iter()
+                        .zip([Key::SkillName, Key::NoteSummary, Key::NoteBody])
+                {
+                    content = content.child(ui::labeled_field(
+                        t.muted(self.t(label)),
+                        t.field(field, w, cx),
+                    ));
+                }
             }
             return content.child(
                 bar()
@@ -465,10 +552,18 @@ impl Desktop {
                 t.button(
                     "edit-extension",
                     self.t(if mcp { Key::EditMcp } else { Key::AddSkill }),
-                    true,
+                    !mcp,
                 )
                 .on_click(cx.listener(|s, _, _, cx| s.edit_extension(true, cx))),
             );
+        }
+        if mcp {
+            if ext.status.is_some_and(|key| key != Key::ConfigSaved)
+                && ext.catalog.servers.is_empty()
+            {
+                return content.child(buttons);
+            }
+            return content.child(self.server_list(ext, buttons, cx));
         }
         content = content.child(buttons).child(t.muted(format!(
             "{} · {}",

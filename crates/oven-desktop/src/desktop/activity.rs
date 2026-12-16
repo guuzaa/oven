@@ -20,11 +20,19 @@ pub(super) enum Item {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Turn {
+    pub item: usize,
+    pub user: usize,
+    pub reply: Option<usize>,
+}
+
 // Only committed turns are grouped. Live rows keep their original order.
 #[derive(Default)]
 pub(super) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
+    pub turns: Vec<Turn>,
     toggled: HashSet<usize>,
     expand_steps: bool,
     all_replies: bool,
@@ -44,6 +52,7 @@ impl Activity {
     fn rebuild(&mut self, rows: &[Arc<Row>]) {
         self.revision += 1;
         self.items.clear();
+        self.turns.clear();
         let mut start = 0;
         for turn in rows.chunk_by(|_, next| next.kind != RowKind::User) {
             let first = usize::from(turn[0].kind == RowKind::User);
@@ -61,6 +70,11 @@ impl Activity {
                     })
             };
             if first == 1 {
+                self.turns.push(Turn {
+                    item: self.items.len(),
+                    user: start,
+                    reply: answer.map(|i| start + i),
+                });
                 self.items.push(Item::Row(start));
             }
             let mut open = false;
@@ -412,7 +426,11 @@ mod tests {
             gpui::ListAlignment::Top,
             gpui::px(100.),
         );
+        assert_eq!(activity.turns[1].item, 3);
+        assert_eq!(activity.turns[1].user, 8);
+        assert_eq!(activity.turns[1].reply, Some(10));
         activity.toggle(1, &rows, &list);
+        assert_eq!(activity.turns[1].item, 9);
         assert_eq!(list.item_count(), collapsed.len() + 2 + 6);
         assert_eq!(
             &activity.items[2..9],

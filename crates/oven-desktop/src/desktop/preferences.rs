@@ -6,7 +6,7 @@ pub(crate) enum Section {
     General,
     Models,
     Config,
-    Environment,
+    Plugins,
     Mcp,
     Skills,
     Memory,
@@ -17,7 +17,7 @@ impl Section {
         Self::General,
         Self::Models,
         Self::Config,
-        Self::Environment,
+        Self::Plugins,
         Self::Mcp,
         Self::Skills,
         Self::Memory,
@@ -39,16 +39,29 @@ impl Section {
             Self::Mcp => Key::Mcp,
             Self::Skills => Key::Skills,
             Self::Memory => Key::Memory,
-            Self::Environment => Key::Environment,
+            Self::Plugins => Key::Plugins,
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Dropdown {
+    Mode,
+    Language,
+}
+
+pub(super) const MODES: [Option<oven_app::AgentMode>; 4] = [
+    None,
+    Some(oven_app::AgentMode::Ask),
+    Some(oven_app::AgentMode::Plan),
+    Some(oven_app::AgentMode::Agent),
+];
 
 pub(super) struct Preferences {
     pub extension: Option<super::extensions::Extensions>,
     pub section: Option<Section>,
     pub cursor: Option<usize>,
-    pub tools: runtime::environment::Tools,
+    pub dropdown: Option<Dropdown>,
     pub open: bool,
     pub expanded_provider: Option<String>,
     pub fields: [Entity<Field>; 3],
@@ -62,7 +75,7 @@ impl Preferences {
             extension: None,
             section: None,
             cursor: None,
-            tools: vec![],
+            dropdown: None,
             open: false,
             expanded_provider: None,
             fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
@@ -73,6 +86,39 @@ impl Preferences {
     }
 }
 impl Desktop {
+    pub(super) fn open_dropdown(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
+        self.show_section(Section::General, cx);
+        self.preferences.dropdown = Some(dropdown);
+        self.preferences.cursor = match dropdown {
+            Dropdown::Mode => MODES
+                .iter()
+                .position(|&m| m == cx.global::<runtime::preferences::General>().mode),
+            Dropdown::Language => Locale::ALL.iter().position(|&l| l == self.lang),
+        };
+        cx.notify();
+    }
+
+    pub(super) fn close_dropdown(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.preferences.dropdown.take() {
+            self.preferences.cursor = Some(menu as usize);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn choose_option(&mut self, index: usize, cx: &mut Context<Self>) {
+        let menu = self.preferences.dropdown;
+        self.close_dropdown(cx);
+        match menu {
+            Some(Dropdown::Language) => self.switch_language(Locale::ALL[index], cx),
+            Some(Dropdown::Mode) => {
+                let mut g = *cx.global::<runtime::preferences::General>();
+                g.mode = MODES[index];
+                self.apply_general(g, cx);
+            }
+            None => {}
+        }
+    }
+
     pub(super) fn apply_general(
         &mut self,
         general: runtime::preferences::General,
@@ -105,25 +151,38 @@ impl Desktop {
             .get_mut(&i)
             .unwrap()
             .open_panel(panel, self.preferences.open);
+        self.close_dropdown(cx);
         self.preferences.extension = None;
         self.preferences.open = false;
         self.refocus = true;
         cx.notify();
     }
 
+    pub(super) fn memory_chat(&self) -> Option<ChatId> {
+        self.active
+            .filter(|_| self.preferences.open && self.preferences.section == Some(Section::Memory))
+    }
+
+    pub(super) fn leave_memory(&mut self) {
+        if let Some(id) = self.memory_chat() {
+            self.chats.get_mut(&id).unwrap().notes.release_list();
+        }
+    }
+
     pub(super) fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
-        if section == Section::Memory {
-            self.open_panel(Panel::Memory, cx);
-            self.reload_notes(cx);
+        if self.preferences.section == Some(section)
+            || (section == Section::Memory && self.active.is_none())
+        {
             return;
         }
-        if self.preferences.section == Some(section) {
-            return;
-        }
+        self.leave_memory();
+        self.close_dropdown(cx);
         self.preferences.extension = None;
         self.preferences.section = Some(section);
-        if matches!(section, Section::Mcp | Section::Skills) {
-            self.load_extensions(section, cx);
+        match section {
+            Section::Mcp | Section::Skills => self.load_extensions(section, cx),
+            Section::Memory => self.reload_notes(cx),
+            _ => {}
         }
         self.preferences.cursor = None;
         self.refocus = true;
@@ -132,7 +191,16 @@ impl Desktop {
 
     pub(super) fn navigate_back(&mut self, cx: &mut Context<Self>) {
         if self.preferences.open {
+            if let Some(id) = self.memory_chat()
+                && self.chats.get_mut(&id).unwrap().notes.back(cx)
+            {
+                self.refocus = true;
+                cx.notify();
+                return;
+            }
+            self.leave_memory();
             if let Some(section) = self.preferences.section.take() {
+                self.close_dropdown(cx);
                 self.preferences.extension = None;
                 self.preferences.cursor = Section::ALL.iter().position(|&item| item == section);
                 self.refocus = true;
@@ -173,29 +241,15 @@ impl Desktop {
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().close_pickers()
         }
-        self.check_environment(cx);
         self.config_task(false, cx);
         cx.notify()
     }
-    pub(super) fn check_environment(&self, cx: &mut Context<Self>) {
-        let job = self
-            .workers
-            .rt
-            .spawn_blocking(runtime::environment::inspect);
-        cx.spawn(async move |view, cx| {
-            if let Ok(tools) = job.await {
-                let _ = view.update(cx, |s, cx| {
-                    s.preferences.tools = tools;
-                    cx.notify()
-                });
-            }
-        })
-        .detach();
-    }
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.leave_memory();
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().leave_settings(cx);
         }
+        self.close_dropdown(cx);
         self.preferences.extension = None;
         self.preferences.open = false;
         self.refocus = true;

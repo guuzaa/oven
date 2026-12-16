@@ -25,11 +25,15 @@ fn visible_sessions<T>(
     })
 }
 
+pub(super) fn width(w: &Window) -> Pixels {
+    (w.viewport_size().width * 0.23).clamp(px(224.), px(288.))
+}
+
 impl Desktop {
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
-            .w((w.viewport_size().width * 0.23).clamp(px(224.), px(288.)))
+            .w(width(w))
             .flex_shrink_0()
             .px_4()
             .pb_3()

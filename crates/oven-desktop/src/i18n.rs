@@ -31,6 +31,12 @@ macro_rules! catalog {
 
 catalog! {
     AddImage:"添加图片","Attach image","画像を添付","이미지 첨부";
+    Plugins:"插件","Plugins","プラグイン","플러그인";
+    NoPlugins:"当前项目暂无插件","No plugins for this project","このプロジェクトにはプラグインがありません","현재 프로젝트에 플러그인이 없습니다";
+    PluginActive:"已启用","Enabled","有効","사용 중";
+    PluginInactive:"未启用","Inactive","無効","사용 안 함";
+    Outline:"对话目录","Conversation outline","会話の目次","대화 목차";
+    ResizeChat:"拖动调整对话宽度","Drag to resize conversation","ドラッグして会話の幅を調整","드래그하여 대화 너비 조절";
     EnablePlugin:"批准并启用","Approve and enable","承認して有効にする","승인 후 사용";
     DisablePlugin:"停用","Disable","無効にする","사용 중지";
     InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";
@@ -89,9 +95,6 @@ catalog! {
     NoteExpire:"标记过期","Mark deprecated","廃止する","사용 중단";
     NoteConfirm:"确认保存并标记过期","Save and deprecate","保存して廃止","저장 후 사용 중단";
     NoteChanged:"原文已更新。请复制要保留的内容，取消编辑后重新加载。","This note changed. Copy your edits, cancel and reload.","元の内容が変更されました。編集内容をコピーし、キャンセルして再読み込みしてください。","원본이 변경되었습니다. 수정 내용을 복사하고 취소한 후 다시 불러오세요.";
-    Environment:"运行环境","Environment","実行環境","실행 환경";
-    MissingTool:"未在 PATH 中找到","Missing from PATH","PATH にありません","PATH에 없음";
-    ToolHint:"仅检查可执行文件路径。安装工具或修改 PATH 后请重启 Oven。","Checks executable paths only. Restart Oven after changing PATH or installing tools.","実行ファイルのパスのみ確認します。ツールのインストールや PATH の変更後は Oven を再起動してください。","실행 파일 경로만 확인합니다. 도구 설치 또는 PATH 변경 후 Oven을 다시 시작하세요.";
     General:"通用设置","General","一般設定","일반 설정";
     DefaultMode:"新会话权限模式","Default chat mode","新規チャットのモード","새 채팅 모드";
     DefaultModeHint:"Ask 只读，Agent 和 Plan 可修改文件","Ask is read-only. Agent and Plan can edit files.","Ask は読み取り専用、Agent と Plan は編集可能","Ask는 읽기 전용이며 Agent와 Plan은 편집 가능";
@@ -118,7 +121,28 @@ catalog! {
     AddSkill:"新建技能","Create skill","スキルを作成","스킬 만들기";
     McpHint:"仅编辑用户配置的 [mcps] 部分。清空后保存会移除全部用户服务器。","Edit only [mcps]. Saving an empty section removes all user servers.","[mcps] のみ編集できます。空で保存すると全ユーザーサーバーを削除します。","[mcps]만 편집하세요. 비워서 저장하면 사용자 서버가 모두 삭제됩니다.";
     BadMcp:"请检查 TOML 格式，每个 [mcps.名称] 需填写 command 或 HTTP(S) url。","Check TOML. Each [mcps.name] needs a command or HTTP(S) URL.","各 [mcps.名前] に command または HTTP(S) url が必要です。","TOML을 확인하세요. [mcps.이름]에 command 또는 HTTP(S) url이 필요합니다.";
-    EditMcp:"编辑用户 MCP 配置","Edit user MCP settings","ユーザー MCP 設定を編集","사용자 MCP 설정 편집";
+    EditMcp:"高级配置 · TOML","Advanced · TOML","詳細設定 · TOML","고급 설정 · TOML";
+    McpAdd:"添加服务器","Add server","サーバーを追加","서버 추가";
+    McpIntro:"连接本地工具或远程服务。保存后对新会话生效。","Connect local tools or remote services. Changes apply to new chats.","ローカルツールやリモートサービスに接続します。新しいチャットから適用されます。","로컬 도구나 원격 서비스를 연결합니다. 새 채팅부터 적용됩니다.";
+    McpEmpty:"尚未添加 MCP 服务器","No MCP servers yet","MCP サーバーはまだありません","아직 MCP 서버가 없습니다";
+    McpLocal:"本地命令","Local command","ローカルコマンド","로컬 명령";
+    McpRemote:"远程地址","Remote URL","リモート URL","원격 URL";
+    McpName:"服务器名称","Server name","サーバー名","서버 이름";
+    McpNameExample:"例如 docs","e.g. docs","例　docs","예시 docs";
+    McpCommand:"启动命令","Command","起動コマンド","실행 명령";
+    McpCommandExample:"例如 npx 或可执行文件路径","e.g. npx or an executable path","例　npx または実行ファイルのパス","예시 npx 또는 실행 파일 경로";
+    McpArgs:"启动参数（可选，每行一个）","Arguments (optional, one per line)","引数（任意、1 行に 1 つ）","인수 (선택 사항, 한 줄에 하나씩)";
+    McpToml:"[mcps.docs]\ncommand = \"example\"","[mcps.docs]\ncommand = \"example\"","[mcps.docs]\ncommand = \"example\"","[mcps.docs]\ncommand = \"example\"";
+    McpArgsExample:"例如 -y","e.g. -y","例　-y","예시 -y";
+    McpUrl:"https://example.org/mcp","https://example.org/mcp","https://example.org/mcp","https://example.org/mcp";
+    McpProject:"项目配置","Project settings","プロジェクト設定","프로젝트 설정";
+    McpDuplicate:"该名称已存在，请换一个名称。","This name is already in use.","この名前は使用中です。","이미 사용 중인 이름입니다.";
+    McpBadName:"请填写服务器名称。","Enter a server name.","サーバー名を入力してください。","서버 이름을 입력하세요.";
+    McpBadCommand:"请填写启动命令，参数请单独填写。","Enter a command and put arguments in the separate field.","起動コマンドと引数は別々に入力してください。","명령과 인수를 별도로 입력하세요.";
+    McpBadUrl:"请输入完整的 HTTP 或 HTTPS 地址。","Enter a full HTTP or HTTPS URL.","完全な HTTP または HTTPS URL を入力してください。","전체 HTTP 또는 HTTPS URL을 입력하세요.";
+    McpRemove:"移除服务器","Remove server","サーバーを削除","서버 삭제";
+    McpConfirm:"确认移除","Confirm removal","削除を確定","삭제 확인";
+    McpAdvancedHint:"环境变量和请求头可在高级配置中编辑。","Edit environment variables and headers in advanced settings.","環境変数とヘッダーは詳細設定で編集できます。","환경 변수 및 헤더는 고급 설정에서 편집하세요.";
     UserConfig:"用户配置","User configuration","ユーザー設定","사용자 설정";
     EditConfig:"打开 config.toml","Open config.toml","config.toml を開く","config.toml 열기";
     Reveal:"显示位置","Show in folder","フォルダで表示","폴더에서 보기";

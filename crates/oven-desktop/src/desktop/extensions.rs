@@ -1,4 +1,4 @@
-use super::{Desktop, Field, Key, Section};
+use super::{Desktop, Field, Key, Section, mcp};
 use crate::runtime::settings;
 use gpui::{Context, Entity};
 use oven_app::{SkillRegistry, config::AppConfig, dirs};
@@ -7,6 +7,7 @@ use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct Catalog {
     pub mcp: String,
+    pub servers: Vec<mcp::Server>,
     pub rows: Vec<(String, PathBuf)>,
 }
 
@@ -15,6 +16,8 @@ pub(super) struct Extensions {
     pub catalog: Catalog,
     pub busy: bool,
     pub editing: bool,
+    pub server: Option<mcp::Form>,
+    pub removing: Option<usize>,
     pub status: Option<Key>,
 }
 
@@ -52,13 +55,11 @@ async fn catalog(
             config.merge(project);
         }
         for (id, server) in config.mcps {
-            let kind = if server.url.as_deref().is_some_and(|v| !v.trim().is_empty()) {
-                "HTTP"
-            } else {
-                "stdio"
-            };
-            let file = &paths[usize::from(overrides.contains(&id))];
-            data.rows.push((format!("{id} · {kind}"), file.clone()));
+            data.servers.push(mcp::Server {
+                project: overrides.contains(&id).then(|| paths[1].clone()),
+                name: id,
+                config: server,
+            });
         }
     } else {
         if let Some((_, fields)) = save {
@@ -79,7 +80,7 @@ async fn catalog(
 impl Desktop {
     pub(super) fn load_extensions(&mut self, section: Section, cx: &mut Context<Self>) {
         let labels: &[Key] = if section == Section::Mcp {
-            &[Key::NoteBody]
+            &[Key::McpToml]
         } else {
             &[Key::SkillName, Key::NoteSummary, Key::NoteBody]
         };
@@ -91,9 +92,11 @@ impl Desktop {
             catalog: Catalog::default(),
             busy: false,
             editing: false,
+            server: None,
+            removing: None,
             status: None,
         });
-        self.extension_task(false, cx);
+        self.extension_task(false, None, cx);
     }
     pub(super) fn edit_extension(&mut self, editing: bool, cx: &mut Context<Self>) {
         let Some(ext) = &mut self.preferences.extension else {
@@ -102,6 +105,10 @@ impl Desktop {
         if ext.busy {
             return;
         }
+        if ext.server.take().is_some() {
+            ext.fields = vec![Field::new(Key::McpToml, false, cx)];
+        }
+        ext.removing = None;
         ext.editing = editing;
         ext.status = None;
         for (i, field) in ext.fields.iter().enumerate() {
@@ -120,27 +127,65 @@ impl Desktop {
         cx.notify();
     }
     pub(super) fn save_extension(&mut self, cx: &mut Context<Self>) {
-        self.extension_task(true, cx);
+        self.extension_task(true, None, cx);
     }
-    fn extension_task(&mut self, save: bool, cx: &mut Context<Self>) {
+    pub(super) fn remove_server(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(ext) = &mut self.preferences.extension else {
+            return;
+        };
+        if ext.busy || ext.catalog.servers[index].project.is_some() {
+            return;
+        }
+        if ext.removing == Some(index) {
+            self.extension_task(true, Some(index), cx);
+        } else {
+            ext.removing = Some(index);
+            cx.notify();
+        }
+    }
+    fn extension_task(&mut self, save: bool, remove: Option<usize>, cx: &mut Context<Self>) {
         let Some(section) = self.preferences.section else {
             return;
         };
         let Some(ext) = &mut self.preferences.extension else {
             return;
         };
-        if ext.busy || (save && (!ext.editing || ext.fields.iter().any(|f| f.read(cx).composing())))
+        if ext.busy
+            || (save
+                && remove.is_none()
+                && (!ext.editing || ext.fields.iter().any(|f| f.read(cx).composing())))
         {
             return;
         }
+        let input = if save {
+            let mut values = ext
+                .fields
+                .iter()
+                .map(|f| f.read(cx).text.clone())
+                .collect::<Vec<_>>();
+            let source = &ext.catalog.mcp;
+            let result = if let Some(index) = remove {
+                Some(mcp::remove(source, &ext.catalog.servers[index].name))
+            } else {
+                ext.server
+                    .as_ref()
+                    .map(|form| form.apply(source, &values, &ext.catalog.servers))
+            };
+            match result {
+                Some(Ok(text)) => values = vec![text],
+                Some(Err(key)) => {
+                    ext.status = Some(key);
+                    cx.notify();
+                    return;
+                }
+                None => {}
+            }
+            Some((source.clone(), values))
+        } else {
+            None
+        };
         ext.busy = true;
         ext.status = None;
-        let input = save.then(|| {
-            (
-                ext.catalog.mcp.clone(),
-                ext.fields.iter().map(|f| f.read(cx).text.clone()).collect(),
-            )
-        });
         let token = ext.fields[0].clone();
         let root = self.active.map(|i| self.chats[&i].root.clone());
         let task = async move {
@@ -174,6 +219,10 @@ impl Desktop {
                 Ok(data) => {
                     ext.catalog = data;
                     ext.editing = false;
+                    ext.removing = None;
+                    if ext.server.take().is_some() {
+                        ext.fields = vec![Field::new(Key::McpToml, false, cx)];
+                    }
                     for field in &ext.fields {
                         field.update(cx, |f, cx| f.set(String::new(), cx));
                     }
@@ -206,11 +255,14 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(loaded.rows, vec![("docs · HTTP".into(), project)]);
+        assert_eq!(loaded.servers.len(), 1);
+        assert_eq!(loaded.servers[0].name, "docs");
+        assert!(loaded.servers[0].remote());
+        assert_eq!(loaded.servers[0].project.as_ref(), Some(&project));
         assert!(loaded.mcp.contains("command"));
         assert_eq!(
-            catalog(Section::Mcp, files, None).await.unwrap().rows,
-            loaded.rows
+            catalog(Section::Mcp, files, None).await.unwrap().servers,
+            loaded.servers
         );
 
         let skills = vec![dir.path().join("skills"), dir.path().join(".oven/skills")];

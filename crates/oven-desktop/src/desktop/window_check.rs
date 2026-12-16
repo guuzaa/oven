@@ -44,6 +44,9 @@ pub(crate) enum WindowCheck {
     Returned(UserRequestId),
     Reading,
     Updated,
+    OutlineJump,
+    DragStart(gpui::Point<gpui::Pixels>, gpui::Pixels),
+    DragEnd(gpui::Pixels),
     Latest,
     Files,
     Patch,
@@ -59,9 +62,15 @@ pub(crate) enum WindowCheck {
     Models,
     Settings,
     Languages,
+    ModeDropdown,
+    ModeSelected,
+    LanguageDropdown,
     Config,
-    Environment,
+    Plugins,
     Extension(Section),
+    ServerForm,
+    RemoteForm,
+    CheckForm,
     ExtensionEditor(Section),
     ModelPreferences,
     ModelParameters,
@@ -77,6 +86,8 @@ pub(crate) enum WindowCheck {
     Notes,
     NotePreview,
     NoteEditor,
+    MemoryAway,
+    MemoryReturn,
     Handoff,
     FirstChat,
     Refused,
@@ -151,6 +162,9 @@ impl WindowCheck {
             Self::Question | Self::Diagnostic | Self::Away(_) | Self::Returned(_) => {
                 self.questions(desktop, w, cx)
             }
+            Self::OutlineJump | Self::DragStart(..) | Self::DragEnd(_) => {
+                self.check_layout(desktop, w, cx)
+            }
             Self::Reading
             | Self::Updated
             | Self::Latest
@@ -168,10 +182,16 @@ impl WindowCheck {
             | Self::Models => self.providers(desktop, w, cx),
             Self::Settings
             | Self::Languages
+            | Self::ModeDropdown
+            | Self::ModeSelected
+            | Self::LanguageDropdown
             | Self::Config
-            | Self::Environment
-            | Self::Extension(_)
-            | Self::ExtensionEditor(_) => self.settings(desktop, w, cx),
+            | Self::Plugins => self.settings(desktop, w, cx),
+            Self::Extension(_)
+            | Self::RemoteForm
+            | Self::CheckForm
+            | Self::ServerForm
+            | Self::ExtensionEditor(_) => self.check_extensions(desktop, w, cx),
             Self::ModelPreferences
             | Self::ModelParameters
             | Self::SettingsProviders
@@ -182,9 +202,13 @@ impl WindowCheck {
             | Self::BackFromSettings
             | Self::CloseSettingsDialog
             | Self::SettingsClosed => self.navigation(desktop, w, cx),
-            Self::Restored | Self::Notes | Self::NotePreview | Self::NoteEditor | Self::Handoff => {
-                self.memory(desktop, w, cx)
-            }
+            Self::Restored
+            | Self::Notes
+            | Self::NotePreview
+            | Self::NoteEditor
+            | Self::MemoryAway
+            | Self::MemoryReturn
+            | Self::Handoff => self.memory(desktop, w, cx),
         }
     }
 }

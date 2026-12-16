@@ -7,7 +7,6 @@ pub(super) enum Panel {
     Files,
     Patch,
     Trace,
-    Memory,
 }
 
 pub(super) struct PanelNavigation {
@@ -32,7 +31,7 @@ impl PanelNavigation {
     pub fn background(&self) -> Panel {
         match self.settings_path.first() {
             // A form's input entities can only be mounted in one place.
-            Some(Panel::Models | Panel::Providers | Panel::Setup | Panel::Memory) => Panel::Chat,
+            Some(Panel::Models | Panel::Providers | Panel::Setup) => Panel::Chat,
             Some(origin) => *origin,
             None => self.current,
         }

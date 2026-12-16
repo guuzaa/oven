@@ -162,7 +162,7 @@ impl Desktop {
         )
     }
 
-    fn plugin_review(
+    pub(super) fn plugin_review(
         &self,
         footer: Div,
         c: &Chat,

@@ -64,16 +64,21 @@ impl Desktop {
     pub(super) fn notes_panel(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let n = &chat.notes;
-        let mut panel = column().flex_1().p_5().gap_2().child(
-            bar().child(
-                t.muted(chat.root.display().to_string())
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_start(),
-            ),
-        );
+        let mut panel = column()
+            .flex_1()
+            .p_4()
+            .gap_2()
+            .child(heading(self.t(Key::Memory)))
+            .child(
+                bar().child(
+                    t.muted(chat.root.display().to_string())
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_start(),
+                ),
+            );
         if n.busy {
             return panel.child(t.muted(self.t(Key::NoteBusy)));
         }
@@ -126,6 +131,7 @@ impl Desktop {
             .child(
                 bar()
                     .gap_1()
+                    .flex_wrap()
                     .child(
                         t.button("import-instruction", self.t(Key::NoteInstruction), false)
                             .bg(rgb(t.surface))

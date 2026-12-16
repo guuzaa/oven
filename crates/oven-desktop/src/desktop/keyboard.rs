@@ -93,20 +93,8 @@ impl Desktop {
             self.search_key(k, cx);
             return;
         }
-        if self.preferences.open {
-            self.preferences_key(k, cmd, w, cx);
-            return;
-        }
-        if cmd && k.key == "," {
-            self.show_settings(cx);
-            cx.stop_propagation();
-            return;
-        }
-        if let Some(id) = self.active
-            && let Some(chat) = self.chats.get_mut(&id)
-            && chat.panel() == Panel::Memory
-        {
-            let notes = &mut chat.notes;
+        if let Some(id) = self.memory_chat() {
+            let notes = &mut self.chats.get_mut(&id).unwrap().notes;
             match k.key.as_str() {
                 "escape" => self.navigate_back(cx),
                 "up" | "down" if !notes.busy && notes.selected.is_none() => {
@@ -140,6 +128,15 @@ impl Desktop {
                 }
                 _ => return,
             }
+            cx.stop_propagation();
+            return;
+        }
+        if self.preferences.open {
+            self.preferences_key(k, cmd, w, cx);
+            return;
+        }
+        if cmd && k.key == "," {
+            self.show_settings(cx);
             cx.stop_propagation();
             return;
         }
@@ -238,7 +235,14 @@ impl Desktop {
         if let Some(ext) = &self.preferences.extension
             && ext.editing
         {
-            let fields = ext.fields.iter().collect::<Vec<_>>();
+            let fields: Vec<_> = if let Some(form) = &ext.server {
+                form.fields()
+                    .iter()
+                    .map(|&(index, _)| &ext.fields[index])
+                    .collect()
+            } else {
+                ext.fields.iter().collect()
+            };
             if fields.iter().any(|f| f.read(cx).composing()) {
                 return;
             }
@@ -261,18 +265,19 @@ impl Desktop {
         let sections = Section::available(self.active.is_some());
         let choices = match p.section {
             None => sections.len(),
-            Some(Section::General) => Locale::ALL.len(),
+            Some(Section::General) => match p.dropdown {
+                Some(Dropdown::Language) => Locale::ALL.len(),
+                Some(Dropdown::Mode) => MODES.len(),
+                None => 2,
+            },
             _ => 0,
         };
         match k.key.as_str() {
+            "escape" if p.dropdown.is_some() => self.close_dropdown(cx),
             "escape" => self.navigate_back(cx),
             "up" | "down" | "tab" if choices > 0 => {
                 let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
-                let current = p.cursor.or_else(|| {
-                    p.section
-                        .and_then(|_| Locale::ALL.iter().position(|&l| l == self.lang))
-                });
-                self.preferences.cursor = next_index(choices, current, reverse);
+                self.preferences.cursor = next_index(choices, p.cursor, reverse);
                 cx.notify();
             }
             "enter" if choices > 0 => {
@@ -281,8 +286,10 @@ impl Desktop {
                         if let Some(&section) = sections.get(i) {
                             self.show_section(section, cx);
                         }
+                    } else if p.dropdown.is_some() {
+                        self.choose_option(i, cx)
                     } else {
-                        self.switch_language(Locale::ALL[i], cx);
+                        self.open_dropdown([Dropdown::Mode, Dropdown::Language][i], cx)
                     }
                 }
             }

@@ -1,5 +1,70 @@
 use super::*;
 impl WindowCheck {
+    pub(super) fn check_layout(
+        &mut self,
+        desktop: &mut Desktop,
+        w: &mut Window,
+        cx: &mut Context<Desktop>,
+    ) -> Option<bool> {
+        let chat = desktop.chats.get(&desktop.active?)?;
+        *self = match *self {
+            Self::OutlineJump => {
+                let item = chat.list.logical_scroll_top().item_ix;
+                if item == 400 || !item.is_multiple_of(2) {
+                    return Some(false);
+                }
+                let bounds = chat.list.viewport_bounds();
+                let position = gpui::point(bounds.left() + px(5.), bounds.center().y);
+                w.defer(cx, move |w, cx| {
+                    w.dispatch_event(
+                        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                            position,
+                            button: gpui::MouseButton::Left,
+                            click_count: 1,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                });
+                Self::DragStart(position, bounds.size.width)
+            }
+            Self::DragStart(mut position, width) => {
+                position.x += px(12.);
+                w.defer(cx, move |w, cx| {
+                    w.dispatch_event(
+                        gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                            position,
+                            pressed_button: Some(gpui::MouseButton::Left),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    w.dispatch_event(
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            position,
+                            button: gpui::MouseButton::Left,
+                            click_count: 1,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                });
+                Self::DragEnd(width)
+            }
+            Self::DragEnd(width) => {
+                let bounds = chat.list.viewport_bounds();
+                if bounds.size.width != width - px(24.) || bounds.right() > w.viewport_size().width
+                {
+                    return Some(false);
+                }
+                chat.list.set_follow_mode(gpui::FollowMode::Tail);
+                Self::Latest
+            }
+            _ => unreachable!(),
+        };
+        cx.notify();
+        None
+    }
     pub(super) fn reading(
         &mut self,
         desktop: &mut Desktop,
@@ -25,8 +90,12 @@ impl WindowCheck {
                 if chat.list.is_following_tail() || chat.list.logical_scroll_top().item_ix != 400 {
                     return Some(false);
                 }
-                chat.list.set_follow_mode(gpui::FollowMode::Tail);
-                Self::Latest
+                let rail = desktop.chat_layout.scroll.0.borrow().base_handle.bounds();
+                if rail.size.height < px(60.) || rail.right() > chat.list.viewport_bounds().left() {
+                    return Some(false);
+                }
+                left_click(rail.center() - gpui::point(px(0.), px(24.)), w, cx);
+                Self::OutlineJump
             }
             Self::Latest => {
                 chat.list.bounds_for_item(1000)?;

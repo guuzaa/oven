@@ -1,5 +1,4 @@
 //! Tokio owns each App, drains bounded events and publishes only the latest frame.
-pub mod environment;
 pub mod memory;
 pub mod patch;
 pub mod preferences;

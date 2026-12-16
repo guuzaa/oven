@@ -1,0 +1,153 @@
+use super::*;
+use crate::desktop::{extensions::Extensions, mcp::Form};
+
+impl Desktop {
+    pub(super) fn server_form(
+        &self,
+        ext: &Extensions,
+        form: &Form,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let field = |key, index: usize| {
+            ui::labeled_field(t.muted(self.t(key)), t.field(&ext.fields[index], w, cx))
+        };
+        let mut transport = bar().gap_1().p_1().rounded(px(ui::RADIUS)).bg(rgb(t.faint));
+        for (remote, label, icon) in [
+            (false, Key::McpLocal, Icon::Monitor),
+            (true, Key::McpRemote, Icon::Language),
+        ] {
+            let selected = remote == form.remote;
+            transport = transport.child(
+                t.control(("mcp-type", remote as usize))
+                    .flex_1()
+                    .aria_label(self.t(label))
+                    .aria_selected(selected)
+                    .when(selected, |b| b.bg(rgb(t.page)).shadow_sm())
+                    .child(icon.draw(16.))
+                    .child(self.t(label))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(ext) = s.preferences.extension.as_mut()
+                            && let Some(form) = &mut ext.server
+                        {
+                            form.remote = remote;
+                            ext.status = None;
+                            s.refocus = true;
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let mut body = column().gap_3().child(transport);
+        for &(index, key) in form.fields() {
+            body = body.child(field(key, index));
+        }
+        body.child(t.muted(self.t(Key::McpAdvancedHint)))
+    }
+
+    pub(super) fn server_list(&self, ext: &Extensions, buttons: Div, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut list = column().gap_3().child(
+            buttons.child(div().flex_1()).child(
+                t.button("add-server", self.t(Key::McpAdd), true)
+                    .child(Icon::Plus.draw(15.).text_color(rgb(t.page)))
+                    .on_click(cx.listener(|s, _, _, cx| s.edit_server(None, cx))),
+            ),
+        );
+        if ext.catalog.servers.is_empty() {
+            return list.child(
+                column()
+                    .items_center()
+                    .py_6()
+                    .gap_2()
+                    .rounded(px(ui::RADIUS))
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .child(Icon::Fork.draw(24.))
+                    .child(t.muted(self.t(Key::McpEmpty))),
+            );
+        }
+        for (i, server) in ext.catalog.servers.iter().enumerate() {
+            let remote = server.remote();
+            let source = if server.project.is_some() {
+                Key::McpProject
+            } else {
+                Key::UserConfig
+            };
+            let kind = if remote {
+                Key::McpRemote
+            } else {
+                Key::McpLocal
+            };
+            let mut row = bar()
+                .gap_3()
+                .p_3()
+                .rounded(px(ui::RADIUS))
+                .border_1()
+                .border_color(rgb(t.line))
+                .child(
+                    if remote {
+                        Icon::Language
+                    } else {
+                        Icon::Monitor
+                    }
+                    .draw(18.),
+                )
+                .child(
+                    column()
+                        .flex_1()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(server.name.clone()),
+                        )
+                        .child(
+                            t.muted(format!("{} · {}", self.t(kind), self.t(source)))
+                                .truncate(),
+                        ),
+                );
+            if let Some(file) = server.project.clone() {
+                row = row.child(
+                    t.button(("project-mcp", i), self.t(Key::Edit), false)
+                        .tooltip(ui::hint(t, file.display().to_string()))
+                        .on_click(move |_, _, cx| cx.open_with_system(&file)),
+                );
+            } else if ext.removing == Some(i) {
+                row = row
+                    .child(
+                        t.button(("cancel-remove", i), self.t(Key::CancelDelete), false)
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if let Some(ext) = &mut s.preferences.extension {
+                                    ext.removing = None;
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        t.button(("confirm-remove", i), self.t(Key::McpConfirm), false)
+                            .text_color(rgb(t.bad))
+                            .on_click(cx.listener(move |s, _, _, cx| s.remove_server(i, cx))),
+                    );
+            } else {
+                row = row
+                    .child(
+                        t.button(("edit-server", i), self.t(Key::Edit), false)
+                            .on_click(cx.listener(move |s, _, _, cx| s.edit_server(Some(i), cx))),
+                    )
+                    .child(
+                        t.icon_button(
+                            ("remove-server", i),
+                            self.t(Key::McpRemove),
+                            Icon::Trash.draw(16.),
+                        )
+                        .w(px(34.))
+                        .on_click(cx.listener(move |s, _, _, cx| s.remove_server(i, cx))),
+                    );
+            }
+            list = list.child(row);
+        }
+        list
+    }
+}

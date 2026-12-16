@@ -8,6 +8,7 @@ mod extensions;
 mod handoff;
 mod images;
 mod keyboard;
+mod mcp;
 mod memory;
 mod mentions;
 mod menu;
@@ -30,7 +31,7 @@ mod trace;
 use chat::Chat;
 use gpui::{prelude::*, *};
 use panels::Panel;
-use preferences::Section;
+use preferences::{Dropdown, MODES, Section};
 use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
@@ -52,6 +53,7 @@ pub struct Desktop {
     dot: usize,
     transcript: Entity<view::conversation::Transcript>,
     sidebar: sidebar::Sidebar,
+    chat_layout: view::layout::ChatLayout,
     deleting: Option<PathBuf>,
     branching: bool,
     editor: Option<branch::Editor>,
@@ -90,6 +92,7 @@ impl Desktop {
             dot: 0,
             transcript: view::conversation::Transcript::new(cx),
             sidebar: sidebar::Sidebar::new(cx),
+            chat_layout: Default::default(),
             deleting: None,
             branching: false,
             editor: None,
@@ -98,7 +101,6 @@ impl Desktop {
             preview: None,
             refocus: false,
         };
-        desktop.check_environment(cx);
         // Relative timestamps should advance even when all chats are idle.
         cx.spawn(async move |view, cx| {
             loop {
@@ -176,12 +178,14 @@ impl Desktop {
             chat.switch_panel(Panel::Chat);
         }
         let root = chat.root.clone();
+        self.leave_memory();
         self.navigation.cancel();
         if let Some(previous) = self.active {
             let previous = self.chats.get_mut(&previous).unwrap();
             previous.leave_settings(cx);
             previous.close_pickers()
         }
+        self.preferences.dropdown = None;
         self.preferences.open = false;
         self.navigation.touch(i);
         if self.sidebar.activate(&root) {

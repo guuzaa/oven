@@ -238,12 +238,11 @@ impl Desktop {
         cx.spawn(async move |view, cx| {
             if matches!(prompt.await, Ok(1)) {
                 let _ = view.update(cx, |s, cx| {
-                    if s.active != Some(id) {
+                    if s.memory_chat() != Some(id) {
                         return;
                     }
                     let c = s.chats.get_mut(&id).unwrap();
-                    if c.panel() == Panel::Memory
-                        && c.idle()
+                    if c.idle()
                         && c.frame.levels.mode == AgentMode::Agent
                         && c.command(oven_app::Command::Submit {
                             input: oven_app::Input::Slash {
@@ -253,8 +252,7 @@ impl Desktop {
                         })
                     {
                         c.switch_panel(Panel::Chat);
-                        s.refocus = true;
-                        cx.notify();
+                        s.close_settings(cx);
                     }
                 });
             }
@@ -301,7 +299,7 @@ impl Desktop {
                 Ok(None) => {}
                 Err(e) => n.error = Some(e.to_string().into()),
             }
-            if s.active == Some(id) && chat.panel() == Panel::Memory {
+            if s.memory_chat() == Some(id) {
                 s.refocus = true;
             }
         });
@@ -317,11 +315,12 @@ impl Desktop {
         chat.notes.error = None;
         let job = self.workers.rt.spawn(load(chat.root.clone()));
         Self::on_result(job, cx, move |s, result, _| {
+            let visible = s.memory_chat() == Some(id);
             let Some(chat) = s.chats.get_mut(&id) else {
                 return;
             };
             chat.notes.busy = false;
-            if chat.panel() != Panel::Memory {
+            if !visible {
                 chat.notes.release_list();
                 return;
             }
@@ -359,6 +358,7 @@ impl Desktop {
             .workers
             .background(save(store, old, importing, title, body, expire));
         Self::on_result(job, cx, move |s, result, cx| {
+            let visible = s.memory_chat() == Some(id);
             let Some(chat) = s.chats.get_mut(&id) else {
                 return;
             };
@@ -375,11 +375,10 @@ impl Desktop {
                     n.rows[index] = note;
                     n.results.rebuild(&n.rows);
                     n.select(None, cx);
-                    if chat.panel() != Panel::Memory {
-                        chat.notes.release_list();
-                    }
-                    if s.active == Some(id) && chat.panel() == Panel::Memory {
+                    if visible {
                         s.refocus = true;
+                    } else {
+                        n.release_list();
                     }
                 }
                 Ok(None) => n.error = Some(Key::NoteChanged.into()),

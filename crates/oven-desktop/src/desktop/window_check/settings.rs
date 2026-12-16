@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::Dropdown;
 impl WindowCheck {
     pub(super) fn settings(
         &mut self,
@@ -20,6 +21,49 @@ impl WindowCheck {
                     return Some(false);
                 }
                 desktop.key(&key("down"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                Self::ModeDropdown
+            }
+            Self::ModeDropdown => {
+                if desktop.preferences.dropdown != Some(Dropdown::Mode) {
+                    return Some(false);
+                }
+                // Only change saved defaults in the disposable render fixture.
+                if desktop.render_check.is_none() {
+                    desktop.key(&key("escape"), w, cx);
+                } else if w.viewport_size().width == px(780.)
+                    && w.viewport_size().height == px(580.)
+                {
+                    left_click(gpui::point(px(650.), px(190.)), w, cx);
+                } else {
+                    desktop.key(&key("down"), w, cx);
+                    desktop.key(&key("enter"), w, cx);
+                }
+                Self::ModeSelected
+            }
+            Self::ModeSelected => {
+                if desktop.preferences.dropdown.is_some() {
+                    return Some(false);
+                }
+                if desktop.render_check.is_some() {
+                    if cx.global::<crate::runtime::preferences::General>().mode
+                        != Some(AgentMode::Ask)
+                    {
+                        return Some(false);
+                    }
+                    desktop.key(&key("enter"), w, cx);
+                    desktop.key(&key("up"), w, cx);
+                    desktop.key(&key("enter"), w, cx);
+                }
+                desktop.key(&key("down"), w, cx);
+                desktop.key(&key("enter"), w, cx);
+                Self::LanguageDropdown
+            }
+            Self::LanguageDropdown => {
+                if desktop.preferences.dropdown != Some(Dropdown::Language) {
+                    return Some(false);
+                }
+                desktop.key(&key("down"), w, cx);
                 desktop.key(&key("up"), w, cx);
                 if desktop
                     .preferences
@@ -27,6 +71,10 @@ impl WindowCheck {
                     .map(|i| crate::desktop::Locale::ALL[i])
                     != Some(desktop.lang)
                 {
+                    return Some(false);
+                }
+                desktop.key(&key("enter"), w, cx);
+                if desktop.preferences.dropdown.is_some() {
                     return Some(false);
                 }
                 desktop.key(&key("escape"), w, cx);
@@ -42,10 +90,10 @@ impl WindowCheck {
                 desktop.key(&key("escape"), w, cx);
                 desktop.key(&key("tab"), w, cx);
                 desktop.key(&key("enter"), w, cx);
-                Self::Environment
+                Self::Plugins
             }
-            Self::Environment => {
-                if desktop.preferences.section != Some(Section::Environment) {
+            Self::Plugins => {
+                if desktop.preferences.section != Some(Section::Plugins) {
                     return Some(false);
                 }
                 desktop.key(&key("escape"), w, cx);
@@ -53,6 +101,18 @@ impl WindowCheck {
                 desktop.key(&key("enter"), w, cx);
                 Self::Extension(Section::Mcp)
             }
+            _ => unreachable!("unexpected window check step {self:?}"),
+        };
+        cx.notify();
+        None
+    }
+    pub(super) fn check_extensions(
+        &mut self,
+        desktop: &mut Desktop,
+        w: &mut Window,
+        cx: &mut Context<Desktop>,
+    ) -> Option<bool> {
+        *self = match *self {
             Self::Extension(section) => {
                 if desktop.preferences.section != Some(section) {
                     return Some(false);
@@ -64,8 +124,57 @@ impl WindowCheck {
                 if ext.status.is_some() {
                     return Some(false);
                 }
+                if section == Section::Mcp {
+                    desktop.edit_server(None, cx);
+                    Self::ServerForm
+                } else {
+                    desktop.edit_extension(true, cx);
+                    Self::ExtensionEditor(section)
+                }
+            }
+            Self::ServerForm => {
+                let ext = desktop.preferences.extension.as_ref()?;
+                if ext.server.as_ref()?.remote || !ext.fields[0].read(cx).focus.is_focused(w) {
+                    return Some(false);
+                }
+                desktop.key(&key("tab"), w, cx);
+                if !desktop.preferences.extension.as_ref()?.fields[1]
+                    .read(cx)
+                    .focus
+                    .is_focused(w)
+                {
+                    return Some(false);
+                }
+                if w.viewport_size() == gpui::size(px(780.), px(580.)) {
+                    left_click(gpui::point(px(600.), px(157.)), w, cx);
+                    Self::RemoteForm
+                } else {
+                    Self::CheckForm
+                }
+            }
+            Self::RemoteForm => {
+                let ext = desktop.preferences.extension.as_ref()?;
+                if !ext.server.as_ref()?.remote {
+                    return Some(false);
+                }
+                desktop.key(&key("tab"), w, cx);
+                if !desktop.preferences.extension.as_ref()?.fields[3]
+                    .read(cx)
+                    .focus
+                    .is_focused(w)
+                {
+                    return Some(false);
+                }
+                Self::CheckForm
+            }
+            Self::CheckForm => {
+                desktop.save_extension(cx);
+                if desktop.preferences.extension.as_ref()?.status != Some(Key::McpBadName) {
+                    return Some(false);
+                }
+                desktop.key(&key("escape"), w, cx);
                 desktop.edit_extension(true, cx);
-                Self::ExtensionEditor(section)
+                Self::ExtensionEditor(Section::Mcp)
             }
             Self::ExtensionEditor(section) => {
                 let ext = desktop.preferences.extension.as_ref()?;

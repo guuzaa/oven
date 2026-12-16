@@ -374,12 +374,6 @@ impl Chat {
     }
 
     pub(super) fn back(&mut self, cx: &mut App) -> bool {
-        if self.panel() == Panel::Memory {
-            if self.notes.back(cx) {
-                return false;
-            }
-            self.notes.release_list();
-        }
         if self.panel() == Panel::Setup {
             self.clear_setup(cx);
         }
@@ -410,11 +404,7 @@ impl Chat {
         if self.in_settings() && self.panel() == Panel::Setup {
             self.clear_setup(cx);
         }
-        let was_memory = self.panel() == Panel::Memory;
         self.panels.leave_settings();
-        if was_memory && self.panel() != Panel::Memory {
-            self.notes.release_list();
-        }
     }
     pub(super) fn close_pickers(&mut self) {
         self.mode_cursor = None;
@@ -433,9 +423,6 @@ impl Chat {
         self.close_pickers();
         self.model_cursor = None;
         let previous = self.panels.switch(panel);
-        if previous == Panel::Memory && panel != Panel::Memory {
-            self.notes.release_list();
-        }
         if previous == Panel::Patch && panel != Panel::Patch {
             self.patch = Default::default();
         }
@@ -459,7 +446,7 @@ impl Chat {
             Panel::Chat if self.feedback.replying.is_some() => {}
             Panel::Chat if self.pending().is_some() => self.submit_answer(cx),
             Panel::Chat => self.submit_message(cx),
-            Panel::Memory | Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
+            Panel::Providers | Panel::Files | Panel::Patch | Panel::Trace => {}
         }
     }
 

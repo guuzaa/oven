@@ -1,0 +1,330 @@
+use super::*;
+
+const RAIL: f32 = 20.;
+const MARK: f32 = 12.;
+
+#[derive(Default)]
+pub(in crate::desktop) struct ChatLayout {
+    width: Option<Pixels>,
+    drag: Option<Drag>,
+    current: std::cell::Cell<Option<(ChatId, usize)>>,
+    pub(in crate::desktop) scroll: UniformListScrollHandle,
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+    start: Pixels,
+    width: Pixels,
+    right: bool,
+}
+
+fn constrain(width: Pixels, available: Pixels) -> Pixels {
+    let max = (available - px(2. * RAIL)).max(px(0.));
+    width.max(px(480.)).min(max)
+}
+
+impl Drag {
+    fn resized(self, x: Pixels, available: Pixels) -> Pixels {
+        // Keep the column centered while the grabbed edge tracks the pointer.
+        let delta = if self.right {
+            x - self.start
+        } else {
+            self.start - x
+        };
+        constrain(self.width + delta * 2., available)
+    }
+}
+
+impl Desktop {
+    fn available_width(&self, w: &Window) -> Pixels {
+        w.viewport_size().width
+            - if self.sidebar.open {
+                sidebar::width(w)
+            } else {
+                px(0.)
+            }
+    }
+
+    pub(super) fn chat_workspace(
+        &self,
+        w: &Window,
+        chat: &Chat,
+        content: Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        let width = constrain(
+            self.chat_layout.width.unwrap_or(px(ui::CONTENT)),
+            self.available_width(w),
+        );
+        let mut body = content.w_full().max_w(width).relative();
+        for right in [false, true] {
+            let t = self.theme;
+            let active = self.chat_layout.drag.is_some_and(|d| d.right == right);
+            let handle = div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(10.))
+                .when(right, |b| b.right_0())
+                .when(!right, |b| b.left_0())
+                .id(("chat-width", right as usize))
+                .aria_label(self.t(Key::ResizeChat))
+                .cursor_col_resize()
+                .group("resize-chat")
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h(px(56.))
+                        .rounded_full()
+                        .bg(rgb(if active { t.focus } else { t.line }))
+                        .group_hover("resize-chat", move |b| b.bg(rgb(t.focus))),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        s.chat_layout.drag = Some(Drag {
+                            start: e.position.x,
+                            width,
+                            right,
+                        });
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                );
+            body = body.child(handle);
+        }
+        column()
+            .relative()
+            .flex_1()
+            .items_center()
+            .child(body)
+            .children(self.outline(chat, cx))
+    }
+
+    pub(super) fn resize_layer(&self, cx: &Context<Self>) -> Option<Div> {
+        let drag = self.chat_layout.drag?;
+        let end = cx.listener(|s, _: &MouseUpEvent, _, cx| {
+            s.chat_layout.drag = None;
+            cx.notify();
+        });
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .cursor_col_resize()
+                .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
+                    if e.dragging() {
+                        s.chat_layout.width =
+                            Some(drag.resized(e.position.x, s.available_width(w)));
+                    } else {
+                        s.chat_layout.drag = None;
+                    }
+                    cx.notify();
+                }))
+                .on_mouse_up(MouseButton::Left, end)
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|s, _, _, cx| {
+                        s.chat_layout.drag = None;
+                        cx.notify();
+                    }),
+                ),
+        )
+    }
+
+    fn outline(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
+        let id = self.active?;
+        let turns = &c.activity.turns;
+        let count = turns.len();
+        if count == 0 {
+            return None;
+        }
+        let top = c.list.logical_scroll_top().item_ix;
+        let current = if c.list.is_following_tail() {
+            count - 1
+        } else {
+            turns
+                .partition_point(|turn| turn.item <= top)
+                .saturating_sub(1)
+        };
+        let layout = &self.chat_layout;
+        if layout.current.replace(Some((id, current))) != Some((id, current)) {
+            layout
+                .scroll
+                .scroll_to_item(current, ScrollStrategy::Center);
+        }
+        let weak = cx.weak_entity();
+        let rail = uniform_list("conversation-turns", count, move |range, _, cx| {
+            let Some(owner) = weak.upgrade() else {
+                return vec![];
+            };
+            let s = owner.read(cx);
+            let Some(c) = s.chats.get(&id) else {
+                return vec![];
+            };
+            range
+                .map(|i| s.turn_marker(c, id, i, current, weak.clone()))
+                .collect()
+        })
+        .track_scroll(&layout.scroll)
+        .w_full()
+        .h(px(count as f32 * MARK))
+        .max_h(relative(0.65));
+        Some(
+            column()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(RAIL))
+                .justify_center()
+                .child(rail),
+        )
+    }
+    fn turn_marker(
+        &self,
+        c: &Chat,
+        id: ChatId,
+        i: usize,
+        current: usize,
+        view: WeakEntity<Self>,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        let turn = c.activity.turns[i];
+        let rows = &c.frame.history.rows;
+        let user = rows[turn.user].clone();
+        let reply = turn.reply.map(|index| rows[index].clone()).or_else(|| {
+            (i + 1 == c.activity.turns.len())
+                .then(|| {
+                    c.frame
+                        .live
+                        .iter()
+                        .rev()
+                        .find(|r| r.kind == RowKind::Assistant)
+                        .cloned()
+                })
+                .flatten()
+        });
+        let lang = self.lang;
+
+        bar()
+            .id(("turn", i))
+            .h(px(MARK))
+            .w_full()
+            .justify_center()
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(format!("{} {}", self.t(Key::Outline), i + 1))
+            .group("turn-marker")
+            .child(
+                div()
+                    .rounded_full()
+                    .h(px(2.))
+                    .w(px(if i == current { 16. } else { 10. }))
+                    .bg(rgb(if i == current { t.ink } else { t.muted }))
+                    .opacity(if i == current { 1. } else { 0.45 })
+                    .group_hover("turn-marker", move |b| b.opacity(1.).bg(rgb(t.focus))),
+            )
+            .tooltip(move |_, cx| {
+                cx.new(|_| TurnPreview {
+                    t,
+                    lang,
+                    user: user.clone(),
+                    reply: reply.clone(),
+                })
+                .into()
+            })
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |s, cx| {
+                    if s.active != Some(id) {
+                        return;
+                    }
+                    let c = &s.chats[&id];
+                    if let Some(turn) = c.activity.turns.get(i) {
+                        c.list.scroll_to(ListOffset {
+                            item_ix: turn.item,
+                            offset_in_item: px(0.),
+                        });
+                        cx.notify();
+                    }
+                });
+            })
+    }
+}
+
+struct TurnPreview {
+    t: Theme,
+    lang: Locale,
+    user: Arc<Row>,
+    reply: Option<Arc<Row>>,
+}
+
+impl Render for TurnPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = self.t;
+        let excerpt = |row: &Row| {
+            row.body
+                .trim()
+                .chars()
+                .take(220)
+                .collect::<String>()
+                .replace(['\r', '\n'], " ")
+        };
+        let mut title = excerpt(&self.user);
+        if title.is_empty() {
+            title = self.lang.get(Key::Image).to_owned();
+        }
+        column()
+            .w(px(320.))
+            .p_3()
+            .gap_1()
+            .rounded(px(ui::PANEL_RADIUS))
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .shadow_lg()
+            .text_size(px(ui::LABEL))
+            .line_height(px(19.))
+            .text_color(rgb(t.ink))
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+            .when_some(self.reply.as_deref(), |b, row| {
+                b.child(
+                    div()
+                        .line_clamp(3)
+                        .overflow_hidden()
+                        .text_color(rgb(t.muted))
+                        .child(excerpt(row)),
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Drag, px};
+    #[test]
+    fn drag_tracks_both_edges_and_fits_small_windows() {
+        for right in [false, true] {
+            let drag = Drag {
+                start: px(400.),
+                width: px(768.),
+                right,
+            };
+            let sign = if right { 1. } else { -1. };
+            assert_eq!(drag.resized(px(400. + 50. * sign), px(1200.)), px(868.));
+            assert_eq!(drag.resized(px(400. - 50. * sign), px(1200.)), px(668.));
+            assert_eq!(drag.resized(px(400. + 500. * sign), px(900.)), px(860.));
+            assert_eq!(drag.resized(px(400. - 500. * sign), px(900.)), px(480.));
+            assert_eq!(drag.resized(px(400.), px(360.)), px(320.));
+        }
+    }
+}

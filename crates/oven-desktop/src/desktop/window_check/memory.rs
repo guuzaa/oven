@@ -40,8 +40,12 @@ impl WindowCheck {
                 } else {
                     1
                 };
-                if desktop.preferences.open
-                    || chat.panel() != Panel::Memory
+                if !desktop.preferences.open
+                    || desktop.preferences.section != Some(Section::Memory)
+                    || chat.panel() != Panel::Chat
+                    || chat.in_settings()
+                    || !chat.notes.search.read(cx).focus.is_focused(w)
+                    || chat.notes.search.read(cx).bounds().left() < px(182.)
                     || chat.notes.rows.len() != expected
                     || chat.notes.rows[0].source.as_deref() != Some("fixture")
                 {
@@ -75,9 +79,35 @@ impl WindowCheck {
             }
             Self::NoteEditor => {
                 let body = chat.notes.body.read(cx);
-                if chat.panel() != Panel::Memory
+                if !desktop.preferences.open
+                    || desktop.preferences.section != Some(Section::Memory)
+                    || chat.panel() != Panel::Chat
                     || !body.focus.is_focused(w)
                     || body.text.trim() != "保留项目知识"
+                {
+                    return Some(false);
+                }
+                chat.notes
+                    .body
+                    .update(cx, |f, cx| f.set("未保存的编辑".into(), cx));
+                click_section(Section::General, desktop, w, cx);
+                Self::MemoryAway
+            }
+            Self::MemoryAway => {
+                if !desktop.preferences.open
+                    || desktop.preferences.section != Some(Section::General)
+                    || chat.panel() != Panel::Chat
+                {
+                    return Some(false);
+                }
+                click_section(Section::Memory, desktop, w, cx);
+                Self::MemoryReturn
+            }
+            Self::MemoryReturn => {
+                let body = chat.notes.body.read(cx);
+                if !body.focus.is_focused(w)
+                    || body.text != "未保存的编辑"
+                    || desktop.memory_chat() != Some(active)
                 {
                     return Some(false);
                 }
@@ -89,8 +119,8 @@ impl WindowCheck {
                 desktop.key(&key("escape"), w, cx);
                 let chat = &desktop.chats[&active];
                 if chat.notes.selected.is_some()
-                    || chat.panel() != Panel::Memory
-                    || !chat.in_settings()
+                    || desktop.memory_chat() != Some(active)
+                    || chat.in_settings()
                 {
                     return Some(false);
                 }
@@ -120,5 +150,22 @@ impl WindowCheck {
         };
         cx.notify();
         None
+    }
+}
+
+fn click_section(
+    section: Section,
+    desktop: &mut Desktop,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) {
+    if w.viewport_size() == gpui::size(px(780.), px(580.)) {
+        let index = Section::available(true)
+            .iter()
+            .position(|&item| item == section)
+            .unwrap();
+        left_click(gpui::point(px(100.), px(110. + 46. * index as f32)), w, cx);
+    } else {
+        desktop.show_section(section, cx);
     }
 }

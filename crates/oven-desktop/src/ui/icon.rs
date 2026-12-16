@@ -19,6 +19,7 @@ pub enum Icon {
     Sidebar,
     Files,
     Trace,
+    Plug,
     Settings,
     Agent,
     Plan,
@@ -64,6 +65,7 @@ impl Icon {
                 "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
             }
             Self::Sidebar => "M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM10 4v16",
+            Self::Plug => "M9 3v5m6-5v5M5 8h14M7 8v5a5 5 0 0 0 10 0V8m-5 10v3",
             Self::Trace => "M2 12h5l3-9 4 18 3-9h5",
             Self::Files => "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h6M8 16h4",
             Self::Settings => {
