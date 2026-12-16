@@ -25,13 +25,20 @@ impl Ui {
         };
         let loading_image =
             self.importing.is_some() && self.views.focused_id().is_none() && self.prompt.is_none();
-        let inputs = self.state_rx.borrow().queued_inputs.clone();
+        let (inputs, status) = {
+            let snapshot = self.state_rx.borrow();
+            (
+                snapshot.queued_inputs.clone(),
+                snapshot.plugin_status.clone(),
+            )
+        };
+        let workflow = !status.is_empty() && self.views.focused_id().is_none();
         let mut queued = inputs.iter().filter(|q| q.deferred);
         let first = queued.next();
         let remaining = queued.count();
         let regions = layout::split(
             area,
-            input_h.saturating_add(u16::from(loading_image)),
+            input_h.saturating_add(u16::from(loading_image) + u16::from(workflow)),
             queue::height(remaining + usize::from(first.is_some())),
             self.views.height(),
             self.todos.height(),
@@ -61,6 +68,15 @@ impl Ui {
         }
         let armed = self.esc_armed();
         let mut input = regions.input;
+        if workflow && input.height > 1 {
+            f.render_widget(
+                ratatui::widgets::Paragraph::new(oven_app::workflow_label(&status))
+                    .style(crate::core::theme::dim()),
+                ratatui::layout::Rect { height: 1, ..input },
+            );
+            input.y += 1;
+            input.height -= 1;
+        }
         if loading_image && input.height > 1 {
             let label = "Loading image…";
             f.render_widget(

@@ -58,6 +58,8 @@ fn pick<T: Clone>(slot: &mut Option<T>, incoming: &Option<T>, prefer: Prefer) {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("runtime.lua is only allowed in the user config, found in {0}")]
+    ProjectScript(PathBuf),
     #[error("read config {0}: {1}")]
     Read(PathBuf, #[source] io::Error),
     #[error("parse config {0}: {1}")]
@@ -143,6 +145,7 @@ struct ModelEntry {
 /// undeclared.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelMetadata {
+    pub max_declared_tools: Option<u32>,
     pub context_window: Option<u32>,
     pub max_output_tokens: Option<u32>,
     pub supports_system_prompt: Option<bool>,
@@ -161,6 +164,7 @@ impl ModelMetadata {
     /// catalog's, it does not merge with it.
     pub fn from_info(info: &ModelInfo) -> Self {
         Self {
+            max_declared_tools: info.capabilities.max_declared_tools,
             context_window: (info.context_window > 0).then_some(info.context_window),
             max_output_tokens: (info.max_output_tokens > 0).then_some(info.max_output_tokens),
             supports_system_prompt: Some(info.capabilities.supports_system_prompt),
@@ -173,6 +177,9 @@ impl ModelMetadata {
     /// Apply the declared fields onto a model entry: the limits replace the
     /// entry's, and a capability replaces its flag only when it is set.
     pub fn apply_to(&self, info: &mut ModelInfo) {
+        if let Some(limit) = self.max_declared_tools {
+            info.capabilities.max_declared_tools = Some(limit);
+        }
         if let Some(tokens) = self.context_window {
             info.context_window = tokens;
         }
@@ -190,6 +197,11 @@ impl ModelMetadata {
     /// Merge `incoming` in: [`Prefer::Incoming`] lets it win, [`Prefer::Stored`]
     /// lets it fill only what is unset.
     fn merge(&mut self, incoming: &Self, prefer: Prefer) {
+        pick(
+            &mut self.max_declared_tools,
+            &incoming.max_declared_tools,
+            prefer,
+        );
         pick(&mut self.context_window, &incoming.context_window, prefer);
         pick(
             &mut self.max_output_tokens,
@@ -280,6 +292,7 @@ impl Serialize for ProviderConfig {
         map.serialize_entry("protocol", &self.protocol)?;
         map.serialize_entry("api_key", &self.api_key)?;
         map.serialize_entry("reasoning_effort", &self.reasoning_effort)?;
+        map.serialize_entry("max_declared_tools", &self.metadata.max_declared_tools)?;
         map.serialize_entry("context_window", &self.metadata.context_window)?;
         map.serialize_entry("max_output_tokens", &self.metadata.max_output_tokens)?;
         map.serialize_entry(
@@ -553,6 +566,30 @@ fn is_custom_vendor_name(name: Option<&str>) -> bool {
     }
 }
 
+/// Only the user config can supply executable startup declarations.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RuntimeConfig {
+    pub discovery: Option<oven_agent::DiscoveryMode>,
+    pub defaults: Option<bool>,
+    pub lua: String,
+    pub disable_tools: Vec<String>,
+    pub disable_modes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum ToolSelection {
+    Names(Vec<String>),
+    Filter(Filter),
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Filter {
+    disable: Vec<String>,
+}
+
 /// Per-process behavioural knobs that are provider-agnostic.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppConfig {
@@ -579,10 +616,13 @@ pub struct AppConfig {
     /// Tools to mount, by name (`file_read`, `file_write`, `bash`). Empty
     /// means the built-in default set.
     pub tools: Vec<String>,
+    pub runtime: RuntimeConfig,
     /// Delegation to subagents.
     pub subagents: SubagentConfig,
     /// MCP server declarations. Key is the local id used to refer to a server.
     pub mcps: BTreeMap<String, McpServerConfig>,
+    /// User interface preferences, retained verbatim as data when saving providers.
+    pub desktop: toml::Table,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -614,11 +654,17 @@ struct RawAppConfig {
     #[serde(default = "default_trace_max_mb")]
     trace_max_mb: u64,
     #[serde(default)]
-    tools: Vec<String>,
+    tools: Option<ToolSelection>,
+    #[serde(default)]
+    modes: Filter,
+    #[serde(default)]
+    runtime: RuntimeConfig,
     #[serde(default)]
     subagents: SubagentConfig,
     #[serde(default)]
     mcps: BTreeMap<String, McpServerConfig>,
+    #[serde(default)]
+    desktop: toml::Table,
 }
 
 /// Model declarations, written as a map keyed by wire id. An entry that sets
@@ -656,6 +702,9 @@ impl Serialize for AppConfig {
         map.serialize_entry("max_iters", &self.max_iters)?;
         map.serialize_entry("trace_keep", &self.trace_keep)?;
         map.serialize_entry("trace_max_mb", &self.trace_max_mb)?;
+        if self.runtime != RuntimeConfig::default() {
+            map.serialize_entry("runtime", &self.runtime)?;
+        }
         if !self.tools.is_empty() {
             map.serialize_entry("tools", &self.tools)?;
         }
@@ -664,6 +713,9 @@ impl Serialize for AppConfig {
         }
         if !self.mcps.is_empty() {
             map.serialize_entry("mcps", &self.mcps)?;
+        }
+        if !self.desktop.is_empty() {
+            map.serialize_entry("desktop", &self.desktop)?;
         }
         if !self.providers.is_empty() {
             map.serialize_entry("providers", &self.providers)?;
@@ -725,6 +777,16 @@ impl<'de> Deserialize<'de> for AppConfig {
         D: serde::Deserializer<'de>,
     {
         let raw = RawAppConfig::deserialize(deserializer)?;
+        let mut runtime = raw.runtime;
+        runtime.disable_modes.extend(raw.modes.disable);
+        let tools = match raw.tools {
+            Some(ToolSelection::Names(names)) => names,
+            Some(ToolSelection::Filter(filter)) => {
+                runtime.disable_tools.extend(filter.disable);
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
         let mut config = Self {
             active_provider: ProviderSelection::default(),
             providers: BTreeMap::new(),
@@ -735,9 +797,11 @@ impl<'de> Deserialize<'de> for AppConfig {
             max_iters: raw.max_iters,
             trace_keep: raw.trace_keep,
             trace_max_mb: raw.trace_max_mb,
-            tools: raw.tools,
+            tools,
+            runtime,
             subagents: raw.subagents,
             mcps: raw.mcps,
+            desktop: raw.desktop,
         };
 
         for (key, mut provider) in raw.providers {
@@ -873,6 +937,22 @@ impl AppConfig {
             overlay.trace_max_mb,
             default_trace_max_mb(),
         );
+        if let Some(mode) = overlay.runtime.discovery {
+            self.runtime.discovery = Some(mode)
+        }
+        if let Some(value) = overlay.runtime.defaults {
+            self.runtime.defaults = Some(value);
+        }
+        if !overlay.runtime.lua.is_empty() {
+            self.runtime.lua = overlay.runtime.lua;
+        }
+        self.runtime
+            .disable_modes
+            .extend(overlay.runtime.disable_modes);
+        self.runtime
+            .disable_tools
+            .extend(overlay.runtime.disable_tools);
+        self.desktop.extend(overlay.desktop);
         self.subagents.merge_fields(&overlay.subagents);
         // The tools already mounted, so the ones the overlay adds are looked
         // up once instead of once per name.
@@ -956,10 +1036,24 @@ impl AppConfig {
         project_config: Option<&Path>,
     ) -> Result<Self, ConfigError> {
         let mut cfg = AppConfig::default();
-        for path in [user_config, project_config].into_iter().flatten() {
-            if let Some(loaded) = Self::load_file(path).await? {
-                cfg.merge(loaded);
+        if let Some(path) = user_config
+            && let Some(user) = Self::load_file(path).await?
+        {
+            cfg.merge(user);
+        }
+        if let Some(path) = project_config
+            && let Some(mut project) = Self::load_file(path).await?
+        {
+            if !project.runtime.lua.is_empty() {
+                return Err(ConfigError::ProjectScript(path.into()));
             }
+            if cfg.runtime.defaults == Some(false) {
+                project.runtime.defaults = None;
+                project.tools.clear();
+            }
+            // A project cannot select desktop defaults for the user.
+            project.desktop.clear();
+            cfg.merge(project);
         }
         Ok(cfg)
     }
@@ -1072,8 +1166,10 @@ impl AppConfig {
             trace_keep: default_trace_keep(),
             trace_max_mb: default_trace_max_mb(),
             tools: Vec::new(),
+            runtime: RuntimeConfig::default(),
             subagents: SubagentConfig::default(),
             mcps: BTreeMap::new(),
+            desktop: toml::Table::new(),
         }
     }
 
@@ -1142,6 +1238,38 @@ async fn write_atomic(path: &Path, text: &str) -> Result<(), io::Error> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn runtime_profile_is_user_only_and_filters_survive_saving() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("config.toml");
+        let project = tmp.path().join("project.toml");
+        std::fs::write(
+            &user,
+            r#"
+[runtime]
+defaults=false
+lua='oven.set_tools({"file_read"})'
+[tools]
+disable=["bash"]
+[modes]
+disable=["ask"]
+"#,
+        )
+        .unwrap();
+        std::fs::write(&project, "tools=['file_write']\n[runtime]\ndefaults=true").unwrap();
+        let cfg = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+        assert_eq!(cfg.runtime.defaults, Some(false));
+        assert!(cfg.tools.is_empty());
+        assert_eq!(cfg.runtime.disable_tools, ["bash"]);
+        assert_eq!(cfg.runtime.disable_modes, ["ask"]);
+        let saved: AppConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(saved.runtime, cfg.runtime);
+        assert!(matches!(
+            AppConfig::load(None, Some(&user)).await,
+            Err(ConfigError::ProjectScript(_))
+        ));
+    }
+
     const SAVED_CONFIG_FILE: &str = "config.toml";
     const STALE_CONFIG_TAIL: &str = "stale-tail-must-not-remain";
     const EXISTING_USER_CONFIG: &str =
@@ -1203,6 +1331,27 @@ deepseek = { model = "deepseek-v4-pro", effort = "medium" }
             std::fs::read_to_string(&path).unwrap(),
             EXISTING_USER_CONFIG
         );
+    }
+
+    #[test]
+    fn discovery_config_merges_with_provider_limits() {
+        let mut config: AppConfig =
+            toml::from_str("[runtime]\ndiscovery='off'\n[providers.demo]\nmax_declared_tools=2")
+                .unwrap();
+        assert_eq!(
+            config.runtime.discovery,
+            Some(oven_agent::DiscoveryMode::Off)
+        );
+        config.merge(toml::from_str("[runtime]\ndiscovery='always'").unwrap());
+        assert_eq!(
+            config.runtime.discovery,
+            Some(oven_agent::DiscoveryMode::Always)
+        );
+        assert_eq!(
+            config.providers["demo"].metadata.max_declared_tools,
+            Some(2)
+        );
+        assert!(toml::from_str::<AppConfig>("[runtime]\ndiscovery='unknown'").is_err());
     }
 
     #[test]
@@ -1664,6 +1813,24 @@ supports_vision = true
     }
 
     #[tokio::test]
+    async fn desktop_preferences_survive_provider_saves_and_ignore_project_overrides() {
+        let dir = tempdir::TempDir::new("oven-desktop-config").unwrap();
+        let user = dir.path().join("config.toml");
+        let project = dir.path().join(".oven.toml");
+        std::fs::write(&user, "[desktop]\nfont_size = 16\nlanguage = 'zh-CN'\n").unwrap();
+        std::fs::write(&project, "[desktop]\nfont_size = 22\nmode = 'agent'\n").unwrap();
+        let provider = ProviderConfig {
+            name: Some("example".into()),
+            ..Default::default()
+        };
+        AppConfig::save_provider_at(&user, &provider).await.unwrap();
+        let config = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
+        assert_eq!(config.desktop["font_size"].as_integer(), Some(16));
+        assert_eq!(config.desktop["language"].as_str(), Some("zh-CN"));
+        assert!(!config.desktop.contains_key("mode"));
+    }
+
+    #[tokio::test]
     async fn save_provider_at_merges_only_set_fields() {
         let tmp = tempdir::TempDir::new("oven-save-provider").unwrap();
         let path = tmp.path().join("config.toml");
@@ -1931,6 +2098,12 @@ supports_vision = true
     async fn save_at_leaves_no_temp_files() {
         let tmp = tempdir::TempDir::new("oven-save-atomic").unwrap();
         let path = tmp.path().join(SAVED_CONFIG_FILE);
+        std::fs::create_dir(&path).unwrap();
+        assert!(
+            matches!(AppConfig::save_at(&path, &AppConfig::empty()).await, Err(ConfigError::Write(p, _)) if p == path)
+        );
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+        std::fs::remove_dir(&path).unwrap();
         AppConfig::save_at(&path, &AppConfig::empty())
             .await
             .unwrap();
@@ -1961,6 +2134,62 @@ supports_vision = true
         assert!(!text.contains("active"), "{text}");
         assert!(!text.contains("deepseek"), "{text}");
         assert!(!text.contains("providers"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn unnamed_overlay_updates_only_the_selected_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let overlay = ProviderConfig {
+            api_key: Some("updated".into()),
+            ..Default::default()
+        };
+        AppConfig::save_at(&path, &AppConfig::empty())
+            .await
+            .unwrap();
+        assert!(matches!(
+            AppConfig::save_provider_at(&path, &overlay).await,
+            Err(ConfigError::InvalidProvider(_))
+        ));
+        let mut config: AppConfig = toml::from_str(
+            r#"
+            active = "xai"
+            [providers.xai]
+            api_key = "first"
+            [providers.deepseek]
+            api_key = "second"
+        "#,
+        )
+        .unwrap();
+        config.select_provider("deepseek").unwrap();
+        assert!(config.select_provider("missing").is_err());
+        config.active_provider_config_mut().unwrap().model = Some("custom".into());
+        AppConfig::save_at(&path, &config).await.unwrap();
+        AppConfig::save_provider_at(&path, &overlay).await.unwrap();
+        let saved = AppConfig::load_file(&path).await.unwrap().unwrap();
+        assert_eq!(saved.active_provider.name, "deepseek");
+        assert_eq!(saved.providers["deepseek"].model.as_deref(), Some("custom"));
+        assert_eq!(saved.providers["deepseek"].api_key, overlay.api_key);
+        assert_eq!(saved.providers["xai"].api_key.as_deref(), Some("first"));
+    }
+
+    #[tokio::test]
+    async fn malformed_provider_and_blocked_parent_are_reported_without_overwriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let text = "[providers]\nxai = 42";
+        std::fs::write(&path, text).unwrap();
+        assert!(
+            matches!(AppConfig::load_file(&path).await, Err(ConfigError::Parse(p, _)) if p == path)
+        );
+        let nested = path.join("config.toml");
+        for result in [
+            AppConfig::ensure_user_config_at(&nested).await,
+            AppConfig::save_at(&nested, &AppConfig::default()).await,
+        ] {
+            assert!(matches!(result, Err(ConfigError::Write(p, _)) if p == nested));
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
     }
 
     #[test]

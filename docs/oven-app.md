@@ -5,7 +5,12 @@ and tools), `oven-host` (shell and process infrastructure), `oven-mem` (durable
 memory) and `oven-llm` (providers, routing, model catalog) into one
 long-lived task driven by commands, and publishes facts back as events. It makes no rendering decisions
 and owns no presentation state: `oven-tui` is a client of this crate, so the
-same runtime also serves headless runs.
+same runtime also serves the desktop client and headless runs.
+
+The app loads the [runtime profile](runtime.md) and manages [Lua plugins](plugins.md) through
+`oven-plugin` and its default `oven-lua` backend. Discovery captures source for review.
+An approval binds to the path and snapshot. The app checks permissions again when
+a callback requests a host service.
 
 The crate is layered, and a layer reaches only into the ones below it:
 `api` (the facade), `runtime`, `commands`, `capabilities`, `core` and
@@ -50,11 +55,14 @@ pending reply. The frontend receives snapshots and events.
 | `src/runtime/lifecycle.rs` | turn phases, cancellation and pending replies |
 | `src/runtime/snapshot.rs` | revisioned state publication |
 | `src/commands/mod.rs` | `SlashRegistry`, `CommandContext`, `CommandOutcome`; one module per built-in. |
-| `src/capabilities/tools/` | the built-in tools, their catalog, and the `ToolRegistry` a workspace mounts. |
+| `src/runtime/plugins.rs` | plugin discovery, approvals and lifecycle. |
+| `runtime/tools/*.lua` at the repository root | tool declarations, execution, display and output. |
+| `src/capabilities/lua.rs` | mounts a workspace selection and drives Lua tool coroutines. |
+| `src/capabilities/services.rs` | connects session services and approvals to `oven-host`. |
 | `src/capabilities/skills.rs` | skills: named guidance merged into the system prompt, and the registry that discovers them. |
 | `src/capabilities/subagent.rs` | delegated runs — the registry, the concurrency cap, one task per subagent. |
 | `src/capabilities/mcp/` | server registry plus the stdio/HTTP client that bridges remote tools. |
-| `src/capabilities/memory/` | `memory_read`, `memory_write`, `memory_forget` as agent tools. |
+| `src/capabilities/notes.rs` | connects durable memory to the host. |
 | `src/capabilities/view.rs` | how a tool call renders when only its name and input survive. |
 | `src/core/config.rs` | the merged `AppConfig` and its file format. |
 | `src/core/session.rs` | JSONL persistence and the recent-session index. |
@@ -378,12 +386,14 @@ anything that moves app state still comes back as an outcome.
 `cx.agent()` hands back the driver, or `AppError::AgentBusy` while a running turn
 holds it. That one call is what decides whether a command applies mid-turn or
 waits: `/agents` never asks, so it works while a subagent is being watched;
-`/clear`, `/compact`, `/memory`, `/plan`, `/model` and `/setup` all ask, so they
+`/clear`, `/compact`, `/memory`, `/plan` and `/setup` all ask, so they
 queue. `SlashRegistry::run_shared` runs a command with no driver at all, and
 `Ok(None)` is how it says the command is one that needs it.
 
 | Command | Does |
 | --- | --- |
+| `/plugins` | lists plugins. Use `inspect <id>`, `enable <id> <digest>`, `disable <id>`, `reload` or `close` to manage [approved snapshots](plugins.md) |
+| `/loop <goal>` | starts the [bundled review workflow](runtime.md#bundled-commands) in the default profile |
 | `/model [id] [effort]` | switches (or reports) the model and reasoning effort; writes the overlay to the user config |
 | `/setup name=… api_key=… [model=… base_url=… protocol=…]` | merges a provider overlay and rebuilds routing around it |
 | `/compact` | summarizes history into a fresh session file |
@@ -424,7 +434,9 @@ can show the setup wizard rather than an error.
 
 `config.rs` merges a user-level `~/.oven/config.toml` (created from
 `config.example.toml` on first run) with a project-level `.oven.toml`, project
-winning, with env vars layered last (`OVEN_MODEL`, `OVEN_BASE_URL`, `OVEN_API_KEY`).
+settings taking precedence for providers. Unset fields fall back to
+`OVEN_MODEL`, `OVEN_BASE_URL` and `OVEN_API_KEY`. The loader rejects project
+`runtime.lua` scripts and preserves a user's `runtime.defaults = false`.
 Known vendor names are canonicalized (`grok` → `xai`, `kimi` → `moonshot`), unknown
 vendors require a `base_url`, and per-model metadata can be declared in
 `[providers.<slug>.models.<wire-id>]` — context window, output limit and the
@@ -462,15 +474,9 @@ subagents holding the old router finish their requests on it.
 
 ## Tools, MCP and skills
 
-`capabilities/tools/` mounts a named set of tools per workspace. The built-ins come from
-its own `BUILTIN_TOOLS` — `file_read`, `file_write`, `file_edit`, `bash`,
-`glob`, `grep`, `web_fetch`, `todo_write` and `answer` — and the builder adds
-`skill_read` on top. After `AppBuilder::load_memory` — which the CLI calls
-unless `--amnesia` is passed — the builder also mounts `memory_read`,
-`memory_write` and `memory_forget` and appends the memory catalog to the system
-prompt. When `subagents.enabled`, `task`, `task_output`
-and `list_models` join as well. An empty config list means the built-in
-defaults; unknown names are skipped silently.
+[Lua declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in [lua/compat.rs](../crates/oven-app/src/capabilities/lua/compat.rs) offer access to the same Lua tools. Application startup resolves the Lua catalog directly.
+
+The execution adapter resumes a Lua coroutine until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation in Ask mode carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
 
 `answer` is how the model asks the user something: it publishes a `Question`
 (optionally with the answers to choose from) on the turn's question channel and
@@ -561,7 +567,7 @@ blocks the UI thread. It never touches the agent.
 
 Unit tests live in-file (`core/session.rs`, `core/config.rs`,
 `core/provider.rs`, `runtime/shared.rs`, `runtime/mailbox.rs`, `commands/*`,
-`capabilities/tools/`, `capabilities/memory/*`, `platform/*`,
+`capabilities/lua.rs`, `capabilities/services.rs`, `capabilities/notes.rs`, `platform/*`,
 `capabilities/mcp/registry.rs`, `capabilities/mcp/client_test.rs`). The
 runtime's behaviour — input ordering, queued commands, mid-turn model switches,
 compaction, rewinds, session switching, approval and loop-limit handling,

@@ -1,6 +1,9 @@
 use super::*;
 
-use super::super::sessions::{Item, Target};
+use super::super::{
+    sessions::{Item, Target},
+    sidebar::SearchTarget,
+};
 
 const SESSION_PAGE: usize = 6;
 
@@ -23,95 +26,56 @@ fn visible_sessions<T>(
 }
 
 impl Desktop {
-    pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        column().flex_1().items_center().justify_center().child(
-            column()
-                .w(px(380.))
-                .items_center()
-                .gap_4()
-                .child(
-                    div()
-                        .size(px(72.))
-                        .rounded(px(21.))
-                        .bg(rgb(t.selected))
-                        .text_color(rgb(t.accent))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::FolderOpen.draw(34.).text_color(rgb(t.accent))),
-                )
-                .child(heading(self.t(Key::Choose)))
-                .child(
-                    div()
-                        .text_center()
-                        .text_color(rgb(t.muted))
-                        .line_height(px(23.))
-                        .child(self.t(Key::ChooseHint)),
-                )
-                .child(
-                    t.button("welcome-open", self.t(Key::Open), true)
-                        .h(px(39.))
-                        .px_5()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .child(if cfg!(target_os = "macos") {
-                                    "⌘ O"
-                                } else {
-                                    "Ctrl O"
-                                }),
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                ),
-        )
-    }
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
-            .w((w.viewport_size().width * 0.24).clamp(px(224.), px(288.)))
-            .border_r_1()
-            .border_color(rgb(t.line))
+            .w((w.viewport_size().width * 0.23).clamp(px(224.), px(288.)))
             .flex_shrink_0()
-            .px_3()
+            .px_4()
             .pb_3()
             .gap_2()
             .child(
                 bar()
-                    .h(px(60.))
-                    .px_2()
-                    .text_color(rgb(t.ink))
-                    .child(Icon::Oven.draw(28.).text_color(rgb(t.accent)))
+                    .h(px(ui::HEADER))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Oven"),
+                            .h_full()
+                            .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
                     )
                     .when(self.active.is_some(), |b| {
                         b.child(
                             t.control("hide-sidebar")
                                 .aria_label(self.t(Key::HideSidebar))
+                                .tooltip(ui::hint(t, self.t(Key::HideSidebar)))
                                 .w(px(30.))
                                 .child(Icon::Sidebar.draw(17.))
                                 .on_click(cx.listener(|s, _, _, cx| {
                                     s.clear_search(cx);
-                                    s.sidebar_open = false;
+                                    s.sidebar.open = false;
                                     s.refocus = true;
                                     cx.notify()
                                 })),
                         )
                     }),
             );
+        if let Some(id) = self.active {
+            let root = self.chats[&id].root.clone();
+            side = side.child(
+                t.nav("new-current", Icon::New, self.t(Key::New))
+                    .child(t.shortcut(if cfg!(target_os = "macos") {
+                        "⌘ N"
+                    } else {
+                        "Ctrl N"
+                    }))
+                    .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx))),
+            );
+        }
         side = side
-            .when(!self.filtering, |side| {
+            .when(!self.sidebar.filtering, |side| {
                 side.child(
-                    t.nav("filter-projects", Icon::Search, self.t(Key::Search))
-                        .bg(rgb(t.page))
-                        .border_1()
-                        .border_color(rgb(t.line))
+                    t.nav("filter-projects", Icon::Search, self.t(Key::SearchLabel))
+                        .tooltip(ui::hint(t, self.t(Key::Search)))
                         .text_color(rgb(t.muted))
                         .child(t.shortcut(if cfg!(target_os = "macos") {
                             "⌘ F"
@@ -121,24 +85,25 @@ impl Desktop {
                         .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
                 )
             })
-            .when(self.filtering, |b| {
+            .when(self.sidebar.filtering, |b| {
                 b.child(
                     bar()
-                        .h(px(34.))
+                        .h(px(ui::CONTROL))
                         .px_2()
-                        .rounded_lg()
+                        .rounded(px(ui::RADIUS))
                         .bg(rgb(t.page))
                         .border_1()
-                        .border_color(rgb(if self.search.read(cx).focus.is_focused(w) {
-                            t.accent
+                        .border_color(rgb(if self.sidebar.search.read(cx).focus.is_focused(w) {
+                            t.focus
                         } else {
                             t.line
                         }))
                         .child(Icon::Search.draw(15.))
-                        .child(div().flex_1().min_w_0().child(self.search.clone()))
+                        .child(div().flex_1().min_w_0().child(self.sidebar.search.clone()))
                         .child(
                             t.control("close-filter")
                                 .aria_label(self.t(Key::Dismiss))
+                                .tooltip(ui::hint(t, self.t(Key::Dismiss)))
                                 .w(px(24.))
                                 .h(px(28.))
                                 .child(Icon::Close.draw(14.))
@@ -158,12 +123,13 @@ impl Desktop {
                         div()
                             .text_color(rgb(t.muted))
                             .flex_1()
-                            .text_size(px(13.))
+                            .text_size(px(ui::LABEL))
                             .child(self.t(Key::Projects)),
                     )
                     .child(
                         t.control("add-project")
                             .aria_label(self.t(Key::Open))
+                            .tooltip(ui::hint(t, self.t(Key::Open)))
                             .w(px(29.))
                             .child(Icon::FolderAdd.draw(17.))
                             .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
@@ -171,38 +137,47 @@ impl Desktop {
             )
             .child(self.project_tree(cx));
         side.child(
-            column()
-                .pt_2()
-                .border_t_1()
-                .border_color(rgb(t.line))
-                .child(
-                    t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
-                        .when(self.in_settings(), |b| {
-                            b.bg(rgb(t.selected)).text_color(rgb(t.accent))
-                        })
-                        .child(t.shortcut(if cfg!(target_os = "macos") {
-                            "⌘ ,"
-                        } else {
-                            "Ctrl ,"
-                        }))
-                        .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
-                ),
+            column().pt_2().child(
+                t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
+                    .child(t.shortcut(if cfg!(target_os = "macos") {
+                        "⌘ ,"
+                    } else {
+                        "Ctrl ,"
+                    }))
+                    .when(self.in_settings(), |b| {
+                        b.bg(rgb(t.selected)).text_color(rgb(t.accent))
+                    })
+                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
+            ),
         )
+    }
+
+    fn new_project_chat(&self, root: PathBuf, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let highlighted = matches!(&self.sidebar.search_target,
+            Some(SearchTarget::NewChat(path)) if path == &root);
+        t.nav("empty-new", Icon::New, self.t(Key::New))
+            .aria_selected(highlighted)
+            .when(highlighted, |b| {
+                b.bg(rgb(t.selected)).border_1().border_color(rgb(t.accent))
+            })
+            .text_color(rgb(t.muted))
+            .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)))
     }
 
     fn project_tree(&self, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let mut tree = column()
             .id("project-tree")
-            .track_scroll(&self.tree_scroll)
+            .track_scroll(&self.sidebar.tree_scroll)
             .flex_1()
             .overflow_y_scroll()
             .gap(px(2.));
         let groups = self.groups(cx);
-        if groups.is_empty() && self.filtering {
+        if groups.is_empty() && self.sidebar.filtering {
             tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
         }
-        let searching = !self.search.read(cx).text.trim().is_empty();
+        let searching = !self.sidebar.search.read(cx).text.trim().is_empty();
         let mut result = 0;
         for (i, group) in groups.iter().enumerate() {
             let path = group.root.clone();
@@ -217,14 +192,15 @@ impl Desktop {
             let mut folder = column().id(("project", i)).flex_shrink_0().child(
                 bar()
                     .gap_0()
-                    .h(px(34.))
-                    .rounded(px(8.))
+                    .h(px(ui::CONTROL))
+                    .rounded(px(ui::RADIUS))
                     .hover(move |b| b.bg(rgb(t.hover)))
                     .child(
                         bar()
                             .id("toggle")
                             .role(Role::Button)
                             .aria_label(group.name.clone())
+                            .tooltip(ui::hint(t, group.root.display().to_string()))
                             .aria_expanded(group.expanded)
                             .flex_1()
                             .flex_shrink(1.)
@@ -233,8 +209,8 @@ impl Desktop {
                             .px_2()
                             .gap_2()
                             .cursor_pointer()
-                            .text_size(px(14.))
-                            .when(current, |b| b.font_weight(FontWeight::SEMIBOLD))
+                            .text_size(px(ui::LABEL))
+                            .when(current, |b| b.font_weight(FontWeight::MEDIUM))
                             .child(icon.draw(17.).text_color(rgb(if current {
                                 t.accent
                             } else {
@@ -242,14 +218,10 @@ impl Desktop {
                             })))
                             .child(div().flex_1().truncate().child(group.name.clone()))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                let searching = !s.search.read(cx).text.trim().is_empty();
-                                s.groups.take();
+                                let searching = !s.sidebar.search.read(cx).text.trim().is_empty();
                                 s.clear_search(cx);
-                                if searching || !s.expanded.remove(&toggle) {
-                                    s.expanded.insert(toggle.clone());
+                                if s.sidebar.toggle_folder(&toggle, searching) {
                                     s.load_history(vec![toggle.clone()], cx);
-                                } else {
-                                    s.session_limits.remove(&toggle);
                                 }
                                 s.refocus = true;
                                 cx.notify()
@@ -258,6 +230,7 @@ impl Desktop {
                     .child(
                         t.control("project-actions")
                             .aria_label(self.t(Key::ProjectActions))
+                            .tooltip(ui::hint(t, self.t(Key::ProjectActions)))
                             .w(px(28.))
                             .h(px(28.))
                             .text_color(rgb(t.muted))
@@ -273,9 +246,10 @@ impl Desktop {
                     .child(
                         t.control("new-chat")
                             .aria_label(self.t(Key::New))
+                            .tooltip(ui::hint(t, self.t(Key::New)))
                             .w(px(28.))
                             .h(px(28.))
-                            .child(Icon::New.draw(16.).text_color(rgb(if current {
+                            .child(Icon::Plus.draw(16.).text_color(rgb(if current {
                                 t.accent
                             } else {
                                 t.muted
@@ -287,14 +261,7 @@ impl Desktop {
             );
             if group.expanded {
                 if group.chats.is_empty() {
-                    let root = group.root.clone();
-                    folder = folder.child(
-                        t.nav("empty-new", Icon::New, self.t(Key::New))
-                            .text_color(rgb(t.muted))
-                            .on_click(
-                                cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)),
-                            ),
-                    );
+                    folder = folder.child(self.new_project_chat(group.root.clone(), cx));
                 }
                 // Search results are direct children so the scroll handle can reveal the cursor.
                 if searching {
@@ -306,6 +273,7 @@ impl Desktop {
                     continue;
                 }
                 let limit = self
+                    .sidebar
                     .session_limits
                     .get(&group.root)
                     .copied()
@@ -330,7 +298,9 @@ impl Desktop {
                             .child(Icon::Down.draw(17.))
                             .child(self.t(Key::More))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                s.session_limits.insert(root.clone(), shown + SESSION_PAGE);
+                                s.sidebar
+                                    .session_limits
+                                    .insert(root.clone(), shown + SESSION_PAGE);
                                 cx.notify();
                             })),
                     );
@@ -369,17 +339,17 @@ impl Desktop {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
         });
-        let color = if status.is_some() || selected {
-            t.accent
-        } else {
-            t.muted
-        };
-        let highlighted = self.search_target.as_ref() == Some(&item.target);
+        let highlighted = self
+            .sidebar
+            .search_target
+            .as_ref()
+            .is_some_and(|target| target.matches(&item.target));
         let right = item.clone();
         let more = item.clone();
         t.control(("session", index))
             .group("session-row")
             .aria_label(item.title.clone())
+            .tooltip(ui::hint(t, item.title.clone()))
             .aria_selected(selected || highlighted)
             .when(highlighted, |b| {
                 b.border_1().border_color(rgb(t.accent)).bg(rgb(t.selected))
@@ -393,28 +363,11 @@ impl Desktop {
                 }),
             )
             .justify_start()
-            .px_2()
-            .gap_2()
-            .when(selected, |b| {
-                b.bg(rgb(t.selected))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(t.accent))
-            })
-            .child(
-                div()
-                    .w(px(17.))
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .size(px(6.))
-                            .when(selected, |d| d.w(px(3.)).h(px(16.)))
-                            .rounded_full()
-                            .bg(rgb(color))
-                            .when(!selected && status.is_none(), |d| d.opacity(0.45)),
-                    ),
-            )
+            .pl_4()
+            .pr_1()
+            .gap_1()
+            .text_color(rgb(if selected { t.ink } else { t.muted }))
+            .when(selected, |b| b.bg(rgb(t.selected)))
             .child(
                 div()
                     .flex_1()
@@ -426,7 +379,7 @@ impl Desktop {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
             })
             .when(matches!(status, Some(Key::Running)), |b| {
-                b.child(answer_dots(t, self.lang))
+                b.child(self.answer_dots(cx))
             })
             .when_some(
                 caption.filter(|_| !matches!(status, Some(Key::Running))),
@@ -434,13 +387,17 @@ impl Desktop {
                     b.child(
                         t.muted(text)
                             .flex_shrink_0()
-                            .when(status.is_some(), |b| b.text_color(rgb(t.accent))),
+                            .when(status.is_some(), |b| b.text_color(rgb(t.accent)))
+                            .when(status.is_none(), |b| {
+                                b.invisible().group_hover("session-row", |b| b.visible())
+                            }),
                     )
                 },
             )
             .child(
                 t.control("session-actions")
                     .aria_label(self.t(Key::ChatActions))
+                    .tooltip(ui::hint(t, self.t(Key::ChatActions)))
                     .w(px(24.))
                     .h(px(24.))
                     .when(!selected && !highlighted, |b| {

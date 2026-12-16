@@ -75,7 +75,9 @@ impl Agent {
             return Err(AgentError::cancelled());
         }
         let mut options = self.build_options();
-        let mut req = self.prepare_request(&options.model).await?;
+        let mut req = self
+            .prepare_request(&options.model, self.history_request(&Default::default()).0)
+            .await?;
         let suffix = if extract { EXTRACT } else { SUMMARY_ONLY };
         let prompt = format!("{COMPACT_PROMPT}{suffix}");
         req.push_message(Message::user_text(prompt));
@@ -100,6 +102,7 @@ impl Agent {
         self.acknowledge_request_notes();
         let usage = response.usage.unwrap_or_default();
 
+        self.reset_discovery();
         self.history.clear();
         self.history.push(Message::user_text(format!(
             "{SUMMARY_PREAMBLE}\n\n{summary}"
@@ -200,7 +203,7 @@ mod tests {
                 usage: Some(Usage {
                     input_tokens: 90_000,
                     output_tokens: 500,
-                    cache_read_tokens: 10_000,
+                    cache_read_tokens: Some(10_000),
                     reasoning_tokens: 0,
                 }),
             })
@@ -437,7 +440,7 @@ mod tests {
         Usage {
             input_tokens: 90_000,
             output_tokens: 500,
-            cache_read_tokens: 10_000,
+            cache_read_tokens: Some(10_000),
             reasoning_tokens: 0,
         }
     }

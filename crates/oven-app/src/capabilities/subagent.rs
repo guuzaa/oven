@@ -34,6 +34,9 @@ const MAX_FINISHED: usize = 8;
 
 /// A role a subagent can run as: the tools it may use and what it is told.
 pub(crate) struct Role {
+    pub(crate) discovery: oven_agent::DiscoveryMode,
+    pub(crate) group_scope: Option<Vec<String>>,
+    pub(crate) workspace: Option<std::path::PathBuf>,
     pub(crate) spec: RoleSpec,
     tools: Vec<Arc<dyn Tool>>,
     system: String,
@@ -42,6 +45,9 @@ pub(crate) struct Role {
 impl Role {
     pub(crate) fn new(spec: RoleSpec, tools: Vec<Arc<dyn Tool>>, system: String) -> Self {
         Self {
+            discovery: Default::default(),
+            group_scope: None,
+            workspace: None,
             spec,
             tools,
             system,
@@ -365,6 +371,9 @@ impl SubagentSpawner for Subagents {
 
         let mut agent = Agent::with_router(self.router.clone(), role.tools.clone())
             .with_id(id)
+            .with_discovery(role.discovery)
+            .with_group_scope(role.group_scope.clone())
+            .with_workspace(role.workspace.clone())
             .with_system(role.system.clone())
             .with_model(model);
         agent.set_reasoning_effort(request.reasoning_effort);
@@ -654,6 +663,26 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn unknown_roles_leave_no_pending_task() {
+        let agents = bare();
+        let result = agents
+            .spawn(SpawnRequest {
+                call_id: None,
+                session_id: None,
+                role: "missing".into(),
+                label: "lookup".into(),
+                prompt: "read".into(),
+                background: false,
+                model: ModelId::from("default"),
+                reasoning_effort: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await;
+        assert!(matches!(result, Err(e) if e.message.contains("unknown role 'missing'")));
+        assert!(agents.snapshot().is_empty());
+    }
+
     #[test]
     fn an_unavailable_model_points_at_list_models() {
         let subagents = bare();
@@ -801,6 +830,61 @@ mod tests {
     }
 
     #[test]
+    fn commands_resolve_by_name_and_position_and_cancel_only_the_target() {
+        use crate::commands::{CommandOutcome, SlashRegistry};
+        let (agents, _) = noticed();
+        let commands = SlashRegistry::default();
+        let run = |args| {
+            commands
+                .run_shared(&agents, "agents", args)
+                .unwrap()
+                .unwrap()
+        };
+        assert!(agents.resolve("1").unwrap_err().contains("no subagents"));
+        let first = registered(&agents, false);
+        let second = registered(&agents, true);
+        agents.lock().entries[1].info.name = "explore#2".into();
+        assert!(matches!(run("explore#2"), CommandOutcome::FocusSubagent { id } if id == second));
+        for invalid in ["0", "3", "absent"] {
+            assert!(
+                agents
+                    .resolve(invalid)
+                    .unwrap_err()
+                    .contains("explore#1, explore#2")
+            );
+        }
+        assert!(matches!(run("stop 1"), CommandOutcome::Reply(s) if s == "stopping 1"));
+        assert!(agents.lock().entries[0].cancel.is_cancelled());
+        assert!(!agents.lock().entries[1].cancel.is_cancelled());
+        agents.finish(
+            first,
+            NodeStatus::Completed,
+            "done".into(),
+            Usage::default(),
+        );
+        assert_eq!(
+            agents.reports(Some("1")).unwrap()[0].report.as_deref(),
+            Some("done")
+        );
+        assert!(matches!(run("stop all"), CommandOutcome::Reply(s) if s == "stopped 1 subagents"));
+        assert!(agents.lock().entries[1].cancel.is_cancelled());
+        assert!(matches!(run("forget 1"), CommandOutcome::Reply(s) if s == "dropped 1"));
+        assert_eq!(agents.resolve("1").unwrap(), second);
+    }
+
+    #[test]
+    fn pruning_finished_agents_preserves_older_active_work() {
+        let (agents, _) = noticed();
+        let active = registered(&agents, false);
+        for _ in 0..=MAX_FINISHED {
+            let id = registered(&agents, false);
+            agents.finish(id, NodeStatus::Completed, String::new(), Usage::default());
+        }
+        assert_eq!(agents.resolve("1").unwrap(), active);
+        assert_eq!(agents.snapshot().len(), MAX_FINISHED + 1);
+    }
+
+    #[test]
     fn a_finished_foreground_subagent_says_nothing_extra() {
         let (subagents, inbox) = noticed();
         let id = registered(&subagents, false);
@@ -864,7 +948,7 @@ mod tests {
         };
 
         let refused = ToolCallId::next();
-        sink.emit(started(refused));
+        sink.emit_at(oven_host::monotonic_ms(), started(refused));
         sink.emit(finished(
             refused,
             ToolResult::Rejected {

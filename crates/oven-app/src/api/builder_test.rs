@@ -1,3 +1,11 @@
+const EXPLORE_ROLE: &str = "explore";
+const GENERAL_ROLE: &str = "general";
+const EXPLORE_GUIDANCE: &str = "You may only read: search, read files, walk directories. You cannot \
+write, edit or run anything, so report what should change instead of changing it. Name the files \
+and line numbers you found.";
+const GENERAL_GUIDANCE: &str = "You have the full tool set. Nobody can answer questions while you \
+work, so make the reasonable assumption, state it in your answer, and carry on.";
+
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -14,8 +22,7 @@ use oven_llm::{
 use oven_mem::{MemoryRoots, MemoryStore};
 use oven_proto::{NullSink, TurnId};
 
-use crate::capabilities::memory::{MemoryForgetTool, MemoryReadTool, MemoryWriteTool};
-use crate::capabilities::tools::ListModelsTool;
+use crate::capabilities::compat::ListModelsTool;
 use crate::core::config::AppConfig;
 
 use super::AppBuilder;
@@ -78,7 +85,7 @@ impl Provider for CaptureProvider {
             usage: Some(Usage {
                 input_tokens: 1,
                 output_tokens: 1,
-                cache_read_tokens: 0,
+                cache_read_tokens: None,
                 reasoning_tokens: 0,
             }),
         })
@@ -198,6 +205,39 @@ fn common_of_driver(driver: &str) -> &str {
 }
 
 #[tokio::test]
+async fn minimal_profiles_load_memory_only_when_requested() {
+    let root = tempfile::tempdir().unwrap();
+    for (tool, needs_memory) in [("file_read", false), ("memory_read", true)] {
+        let mut config = AppConfig::default();
+        config.runtime.defaults = Some(false);
+        config.tools = vec![tool.into()];
+        let mut app = AppBuilder::new(root.path()).with_config(config).await;
+        app.load_memory().await;
+        assert_eq!(app.memory_store().is_some(), needs_memory, "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn disabling_the_implicit_agent_leaves_no_mode_to_run() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::default();
+    config.runtime.defaults = Some(false);
+    config.runtime.disable_modes = vec!["agent".into()];
+    let app = AppBuilder::new(root.path()).with_config(config).await;
+    assert!(matches!(app.runtime_profile(), Err(e) if e.to_string().contains("no enabled modes")));
+}
+
+#[tokio::test]
+async fn headless_query_requires_a_selected_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppBuilder::new(dir.path())
+        .with_config(AppConfig::empty())
+        .await;
+    let err = app.query("hello").await.unwrap_err();
+    assert!(err.to_string().contains("no active provider configured"));
+}
+
+#[tokio::test]
 async fn catalog_reaches_driver_and_role_prompts() {
     let tmp = tempdir::TempDir::new("memory-prompt").unwrap();
     write_workspace_memory(tmp.path());
@@ -211,11 +251,11 @@ async fn catalog_reaches_driver_and_role_prompts() {
     let common = common_of_driver(&captured.driver);
     assert_eq!(
         captured.explore,
-        super::role_system(common, super::EXPLORE_ROLE, super::EXPLORE_GUIDANCE)
+        super::role_system(common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
     );
     assert_eq!(
         captured.general,
-        super::role_system(common, super::GENERAL_ROLE, super::GENERAL_GUIDANCE)
+        super::role_system(common, GENERAL_ROLE, GENERAL_GUIDANCE)
     );
     assert!(captured.explore.contains(CATALOG_ENTRY));
     assert!(captured.general.contains(CATALOG_ENTRY));
@@ -257,11 +297,11 @@ async fn empty_store_adds_guidance_without_catalog() {
     assert!(!empty.driver.contains(MEMORY_TAG));
     assert_eq!(
         empty.explore,
-        super::role_system(&common, super::EXPLORE_ROLE, super::EXPLORE_GUIDANCE)
+        super::role_system(&common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
     );
     assert_eq!(
         empty.general,
-        super::role_system(&common, super::GENERAL_ROLE, super::GENERAL_GUIDANCE)
+        super::role_system(&common, GENERAL_ROLE, GENERAL_GUIDANCE)
     );
 }
 
@@ -280,17 +320,17 @@ async fn unloaded_matches_prompt_without_memory() {
     assert!(!has_tool(&disabled.driver_tools, "memory_list"));
     assert_eq!(
         disabled.explore,
-        super::role_system(&common, super::EXPLORE_ROLE, super::EXPLORE_GUIDANCE)
+        super::role_system(&common, EXPLORE_ROLE, EXPLORE_GUIDANCE)
     );
     assert_eq!(
         disabled.general,
-        super::role_system(&common, super::GENERAL_ROLE, super::GENERAL_GUIDANCE)
+        super::role_system(&common, GENERAL_ROLE, GENERAL_GUIDANCE)
     );
     assert!(
         !disabled
             .explore_tools
             .iter()
-            .any(|name| name == MemoryReadTool::NAME)
+            .any(|name| name == "memory_read")
     );
 }
 
@@ -305,7 +345,7 @@ async fn memory_read_is_in_the_explore_tool_set() {
         captured
             .explore_tools
             .iter()
-            .any(|name| name == MemoryReadTool::NAME)
+            .any(|name| name == "memory_read")
     );
 }
 
@@ -317,12 +357,12 @@ fn has_tool(tools: &[String], name: &str) -> bool {
 async fn memory_writers_are_excluded_from_subagent_roles() {
     let tmp = tempdir::TempDir::new("memory-write-roles").unwrap();
     let captured = capture(tmp.path(), AppConfig::default()).await;
-    assert!(has_tool(&captured.driver_tools, MemoryWriteTool::NAME));
-    assert!(!has_tool(&captured.explore_tools, MemoryWriteTool::NAME));
-    assert!(!has_tool(&captured.general_tools, MemoryWriteTool::NAME));
-    assert!(has_tool(&captured.driver_tools, MemoryForgetTool::NAME));
-    assert!(!has_tool(&captured.explore_tools, MemoryForgetTool::NAME));
-    assert!(!has_tool(&captured.general_tools, MemoryForgetTool::NAME));
+    assert!(has_tool(&captured.driver_tools, "memory_write"));
+    assert!(!has_tool(&captured.explore_tools, "memory_write"));
+    assert!(!has_tool(&captured.general_tools, "memory_write"));
+    assert!(has_tool(&captured.driver_tools, "memory_forget"));
+    assert!(!has_tool(&captured.explore_tools, "memory_forget"));
+    assert!(!has_tool(&captured.general_tools, "memory_forget"));
 }
 
 #[tokio::test]
@@ -406,7 +446,7 @@ fn tool_response(name: &str, input: serde_json::Value) -> Response {
         usage: Some(Usage {
             input_tokens: 1,
             output_tokens: 1,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -422,7 +462,7 @@ fn text_response(text: &str) -> Response {
         usage: Some(Usage {
             input_tokens: 1,
             output_tokens: 1,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -439,7 +479,7 @@ async fn write_does_not_change_the_driver_system_prompt() {
             systems: Arc::clone(&systems),
             responses: Mutex::new(VecDeque::from([
                 tool_response(
-                    MemoryWriteTool::NAME,
+                    "memory_write",
                     serde_json::json!({
                         "scope": "workspace",
                         "id": MEMORY_ID,
@@ -473,4 +513,32 @@ async fn write_does_not_change_the_driver_system_prompt() {
     )
     .unwrap();
     assert!(raw.contains("brand new description"));
+}
+
+#[tokio::test]
+async fn session_profile_tools_are_driver_only_and_honor_disabled_operations() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.runtime.lua = r#"
+        oven.register_tool({name="summary",parameters={type="object"},
+            operations={"models.list","agent.reports"},execute=function() return "ok" end})
+    "#
+    .into();
+    let allowed = capture(root.path(), cfg.clone()).await;
+    assert!(has_tool(&allowed.driver_tools, "summary"));
+    assert!(!has_tool(&allowed.explore_tools, "summary"));
+    assert!(!has_tool(&allowed.general_tools, "summary"));
+    for op in ["task_output", "list_models"] {
+        cfg.runtime.disable_tools = vec![op.into()];
+        assert!(!has_tool(
+            &capture(root.path(), cfg.clone()).await.driver_tools,
+            "summary"
+        ));
+    }
+    cfg.runtime.disable_tools.clear();
+    cfg.subagents.enabled = false;
+    assert!(!has_tool(
+        &capture(root.path(), cfg).await.driver_tools,
+        "summary"
+    ));
 }

@@ -97,6 +97,7 @@ impl Field {
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         self.menu = None;
         self.history = Default::default();
+        self.layout = None;
         self.text = text;
         self.cursor = self.text.len();
         self.anchor = self.cursor;
@@ -516,7 +517,7 @@ impl EntityInputHandler for Field {
 }
 impl Render for Field {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::new(_w.appearance());
+        let theme = Theme::current(_w, cx);
         let focus = self.focus.clone();
         let entity = cx.entity();
         let empty = self.text.is_empty();

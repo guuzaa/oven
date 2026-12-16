@@ -10,8 +10,12 @@ pub enum Icon {
     FolderOpen,
     FolderAdd,
     Search,
-    Image,
+    Plus,
+    Chat,
     Language,
+    Sun,
+    Moon,
+    Monitor,
     Sidebar,
     Files,
     Trace,
@@ -49,14 +53,18 @@ impl Icon {
             Self::New => "M12 4H6Q3 4 3 7v11q0 3 3 3h11q3 0 3-3v-6M10 14l1-4 8-8 3 3-8 8Z",
 
             Self::Search => "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
-            Self::Image => {
-                "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-5 5 6M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0"
+            Self::Plus => "M12 5v14M5 12h14",
+            Self::Chat => "M6 4h12q3 0 3 3v9q0 3-3 3H8l-5 3V7q0-3 3-3Z",
+            Self::Sun => {
+                "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0"
             }
+            Self::Moon => "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z",
+            Self::Monitor => "M3 4h18v13H3zM12 17v3m-5 0h10",
             Self::Language => {
                 "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0ZM3 12h18M12 3Q4 12 12 21Q20 12 12 3Z"
             }
             Self::Sidebar => "M6 4h12q3 0 3 3v10q0 3-3 3H6q-3 0-3-3V7q0-3 3-3ZM10 4v16",
-            Self::Trace => "M3 4h13v3H3ZM7 11h8v3H7ZM12 18h9v3h-9Z",
+            Self::Trace => "M2 12h5l3-9 4 18 3-9h5",
             Self::Files => "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h6M8 16h4",
             Self::Settings => {
                 "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
@@ -67,7 +75,7 @@ impl Icon {
             Self::Check => "M4 12l5 5L20 6",
             Self::Down => "M6 9l6 6 6-6",
             Self::Up => "M6 15l6-6 6 6",
-            Self::Stop => "M6 6h12v12H6Z",
+            Self::Stop => "M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Z",
             Self::Pin => "M8 3h8m-7 0v6l-4 4v2h14v-2l-4-4V3m-3 12v6",
             Self::Trash => "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
             Self::Copy => "M9 9h11v12H9ZM15 6V3H4v12h2",
@@ -76,7 +84,7 @@ impl Icon {
             Self::Close => "M6 6l12 12M6 18 18 6",
             Self::Send => "M12 20V4m-7 7 7-7 7 7",
         };
-        let paint = if matches!(self, Self::Oven) {
+        let paint = if matches!(self, Self::Oven | Self::Stop) {
             r#"fill="black" fill-rule="evenodd""#
         } else {
             r#"stroke="black" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round""#

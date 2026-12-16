@@ -21,9 +21,51 @@ pub struct HistoryEntry {
     pub thinking_ms: Option<u64>,
 }
 
+/// Metadata only. A client never needs a Lua handle or plugin source to render a list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginInfo {
+    pub id: String,
+    pub origin: String,
+    pub digest: String,
+    pub capabilities: Vec<String>,
+    pub generation: Option<u64>,
+    pub commands: Vec<(String, String)>,
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub hooks: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginReview {
+    pub text: String,
+    pub action: Option<String>,
+}
+
+/// Stable plugin order keeps the same workflow in view across updates.
+pub fn workflow_label(status: &std::collections::BTreeMap<String, String>) -> String {
+    status
+        .iter()
+        .map(|(id, stage)| format!("{id} · {stage}"))
+        .collect::<Vec<_>>()
+        .join("  |  ")
+}
+
 /// The whole published state: the levels, plus the conversation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppState {
+    #[serde(default)]
+    pub modes: Arc<Vec<AgentMode>>,
+    #[serde(default)]
+    pub plugins: Arc<Vec<PluginInfo>>,
+    #[serde(default)]
+    pub bundled_commands: Arc<Vec<(String, String)>>,
+    #[serde(default)]
+    pub plugin_status: Arc<std::collections::BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_review: Option<Arc<PluginReview>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_notice: Option<Arc<String>>,
     #[serde(default)]
     pub revision: u64,
     #[serde(default)]
@@ -100,6 +142,10 @@ impl ProviderView {
 }
 
 impl AppState {
+    pub fn has_bundled_command(&self, name: &str) -> bool {
+        self.bundled_commands.iter().any(|(cmd, _)| cmd == name)
+    }
+
     /// The conversation with its record timestamps and thinking durations,
     /// sharing the agent's messages so a transcript re-seed does not copy
     /// every message.
@@ -222,6 +268,12 @@ mod tests {
     #[test]
     fn the_state_survives_the_wire() {
         let state = AppState {
+            modes: Default::default(),
+            plugins: Default::default(),
+            bundled_commands: Default::default(),
+            plugin_review: None,
+            plugin_notice: None,
+            plugin_status: Default::default(),
             revision: 7,
             pending_request: None,
             queued_inputs: Default::default(),

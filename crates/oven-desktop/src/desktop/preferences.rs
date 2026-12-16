@@ -3,7 +3,7 @@ use runtime::settings::{self, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
-    Language,
+    General,
     Models,
     Config,
     Environment,
@@ -14,7 +14,7 @@ pub(crate) enum Section {
 
 impl Section {
     const ALL: [Self; 7] = [
-        Self::Language,
+        Self::General,
         Self::Models,
         Self::Config,
         Self::Environment,
@@ -33,7 +33,7 @@ impl Section {
 
     pub fn title(self) -> Key {
         match self {
-            Self::Language => Key::Language,
+            Self::General => Key::General,
             Self::Models => Key::Settings,
             Self::Config => Key::UserConfig,
             Self::Mcp => Key::Mcp,
@@ -73,6 +73,28 @@ impl Preferences {
     }
 }
 impl Desktop {
+    pub(super) fn apply_general(
+        &mut self,
+        general: runtime::preferences::General,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = *cx.global::<runtime::preferences::General>();
+        if previous == general {
+            return;
+        }
+        cx.set_global(general);
+        for chat in self.chats.values_mut() {
+            chat.activity
+                .display(&general, &chat.frame.history.rows, &chat.list);
+            if previous.font_size != general.font_size {
+                chat.list.remeasure();
+            }
+        }
+        self.persist(runtime::Preference::General(general), Key::SaveFailed, cx);
+        cx.refresh_windows();
+        cx.notify();
+    }
+
     pub(super) fn in_settings(&self) -> bool {
         self.preferences.open || self.active.is_some_and(|i| self.chats[&i].in_settings())
     }
@@ -85,7 +107,6 @@ impl Desktop {
             .open_panel(panel, self.preferences.open);
         self.preferences.extension = None;
         self.preferences.open = false;
-        self.groups.take();
         self.refocus = true;
         cx.notify();
     }
@@ -96,6 +117,10 @@ impl Desktop {
             self.reload_notes(cx);
             return;
         }
+        if self.preferences.section == Some(section) {
+            return;
+        }
+        self.preferences.extension = None;
         self.preferences.section = Some(section);
         if matches!(section, Section::Mcp | Section::Skills) {
             self.load_extensions(section, cx);
@@ -146,7 +171,7 @@ impl Desktop {
         self.preferences.expanded_provider = None;
         self.refocus = true;
         if let Some(i) = self.active {
-            self.chats.get_mut(&i).unwrap().mode_cursor = None
+            self.chats.get_mut(&i).unwrap().close_pickers()
         }
         self.check_environment(cx);
         self.config_task(false, cx);
@@ -189,49 +214,45 @@ impl Desktop {
                 cx.notify();
                 return;
             };
-            self.workers
-                .rt
-                .spawn_blocking(move || settings::save(old, new))
+            self.workers.background(async move {
+                tokio::task::spawn_blocking(move || settings::save(old, new))
+                    .await
+                    .unwrap_or(Err(Key::ConfigFailed))
+            })
         } else {
             prefs.initial = None;
-            self.workers.rt.spawn_blocking(settings::load)
+            self.workers.read(async {
+                tokio::task::spawn_blocking(settings::load)
+                    .await
+                    .unwrap_or(Err(Key::ConfigFailed))
+            })
         };
         prefs.busy = true;
         prefs.status = None;
         cx.notify();
-        cx.spawn(async move |view, cx| {
-            let result = job.await.unwrap_or(Err(Key::ConfigFailed));
-            let _ = view.update(cx, |s, cx| {
-                let p = &mut s.preferences;
-                p.busy = false;
-                match result {
-                    Ok(values) => {
-                        p.initial = Some(values);
-                        for (field, value) in p.fields.iter().zip(values) {
-                            field.update(cx, |f, cx| f.set(value.to_string(), cx))
-                        }
-                        p.status = save.then_some(Key::ConfigSaved);
+        Self::on_config(job, cx, move |s, result, cx| {
+            let p = &mut s.preferences;
+            p.busy = false;
+            match result {
+                Ok(values) => {
+                    p.initial = Some(values);
+                    for (field, value) in p.fields.iter().zip(values) {
+                        field.update(cx, |f, cx| f.set(value.to_string(), cx))
                     }
-                    Err(key) => p.status = Some(key),
+                    p.status = save.then_some(Key::ConfigSaved);
                 }
-                cx.notify()
-            });
-        })
-        .detach()
+                Err(key) => p.status = Some(key),
+            }
+        });
     }
     pub(super) fn open_config(&self, reveal: bool, cx: &mut Context<Self>) {
-        let job = self.workers.rt.spawn(settings::ensure());
-        cx.spawn(async move |view, cx| {
-            let result = job.await.unwrap_or(Err(Key::ConfigFailed));
-            let _ = view.update(cx, |s, cx| match result {
-                Ok(path) if reveal => cx.reveal_path(&path),
-                Ok(path) => cx.open_with_system(&path),
-                Err(key) => {
-                    s.preferences.status = Some(key);
-                    cx.notify()
-                }
-            });
-        })
-        .detach()
+        let job = self.workers.background(settings::ensure());
+        Self::on_config(job, cx, move |s, result, cx| match result {
+            Ok(path) if reveal => cx.reveal_path(&path),
+            Ok(path) => cx.open_with_system(&path),
+            Err(key) => {
+                s.preferences.status = Some(key);
+            }
+        });
     }
 }

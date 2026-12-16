@@ -60,6 +60,9 @@ jobs:
         shell: bash
         run: ./target/debug/oven -h && ./target/debug/oven -V
 
+      - name: Verify embedded Lua with a local model
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/oven-desktop/package/package_check.py target/debug --cli-only
+
       - name: Run tests on ${{ matrix.os }}
         run: cargo test --locked
 

@@ -143,7 +143,7 @@ impl Desktop {
         });
         let token = ext.fields[0].clone();
         let root = self.active.map(|i| self.chats[&i].root.clone());
-        let job = self.workers.rt.spawn(async move {
+        let task = async move {
             let paths = if section == Section::Mcp {
                 let mut files = vec![settings::path()?];
                 files.extend(root.map(|r| AppConfig::default_project_config_path(&r)));
@@ -155,34 +155,34 @@ impl Desktop {
                 vec![dirs::config_home().ok_or(Key::BadConfig)?.join("skills")]
             };
             catalog(section, paths, input).await
-        });
+        };
+        let job = if save {
+            self.workers.background(task)
+        } else {
+            self.workers.read(task)
+        };
         cx.notify();
-        cx.spawn(async move |view, cx| {
-            let result = job.await.unwrap_or(Err(Key::ConfigFailed));
-            let _ = view.update(cx, |s, cx| {
-                let Some(ext) = &mut s.preferences.extension else {
-                    return;
-                };
-                if ext.fields[0] != token {
-                    return;
-                }
-                ext.busy = false;
-                match result {
-                    Ok(data) => {
-                        ext.catalog = data;
-                        ext.editing = false;
-                        for field in &ext.fields {
-                            field.update(cx, |f, cx| f.set(String::new(), cx));
-                        }
-                        ext.status = save.then_some(Key::ConfigSaved);
+        Self::on_config(job, cx, move |s, result, cx| {
+            let Some(ext) = &mut s.preferences.extension else {
+                return;
+            };
+            if ext.fields[0] != token {
+                return;
+            }
+            ext.busy = false;
+            match result {
+                Ok(data) => {
+                    ext.catalog = data;
+                    ext.editing = false;
+                    for field in &ext.fields {
+                        field.update(cx, |f, cx| f.set(String::new(), cx));
                     }
-                    Err(key) => ext.status = Some(key),
+                    ext.status = save.then_some(Key::ConfigSaved);
                 }
-                s.refocus = true;
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(key) => ext.status = Some(key),
+            }
+            s.refocus = true;
+        });
     }
 }
 

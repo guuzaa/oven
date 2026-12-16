@@ -21,10 +21,10 @@ const TRACE = [
   {
     chapter: "start",
     title: "oven starts",
-    text: "AppBuilder loads the provider configuration, the AGENTS.md / CLAUDE.md instructions, skills, MCP servers and the memory index, then builds the system prompt once — base, environment, instructions, skills, memory catalog. It mounts the tools, creates the driver agent and the subagent roles on the one event bus they publish on, and starts the runtime actor, which waits on its inbox.",
+    text: "AppBuilder resolves the runtime profile, loads provider settings, project instructions, skills and memory, and mounts tools and MCP servers. Oven checks plugin snapshots against local approvals before activating external plugins. The default profile supplies the agent modes, subagent roles and /loop command.",
     lanes: ["app", "mem", "host"],
     events: ["AppState { levels: { phase: Idle, mode: Plan, … } }"],
-    where: ["crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
+    where: ["runtime/init.lua", "crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
     log: [["d", "~/tiny-cli · 2 memories · 3 skills · 1 MCP server"]],
     status: "plan · idle",
   },
@@ -61,10 +61,7 @@ const TRACE = [
     text: "Mode, model and reasoning effort are read fresh from the Selection, so Shift+Tab or /model mid-turn lands here. The request is the conversation and the model it goes to; the effort travels beside it as the options, so one request can go out with a different effort. The system prompt is the frozen base plus the # Plan Mode rules, and the checklist rides along as a user message when there is one. Tools are filtered by mode: todo_write only in plan, writers hidden in ask.",
     lanes: ["agent"],
     events: ["Turn(StepStarted { index: 1 })"],
-    where: [
-      "crates/oven-agent/src/runtime/agent/request.rs",
-      "crates/oven-agent/src/core/prompt_template/plan.md",
-    ],
+    where: ["crates/oven-agent/src/runtime/agent/request.rs", "runtime/prompts/plan.md"],
   },
   {
     chapter: "loop",
@@ -91,10 +88,7 @@ const TRACE = [
       "Tool(Finished { task: Success })",
       "TodosChanged { 3 items }",
     ],
-    where: [
-      "crates/oven-agent/src/runtime/agent/step.rs",
-      "crates/oven-app/src/capabilities/tools/todo_write.rs",
-    ],
+    where: ["crates/oven-agent/src/runtime/agent/step.rs", "runtime/tools/todo_write.lua"],
     log: [
       ["t", "todo_write · 3 todos (1 in_progress, 0 completed)"],
       ["t", "Agent explore: find how ls prints"],
@@ -112,7 +106,7 @@ const TRACE = [
     text: "task hands a SpawnRequest to the subagent supervisor, which registers explore#1 as pending, takes a concurrency slot and runs a fresh Agent with read-only tools and its own history. Its events go straight to the bus under its own agent id, so the TUI routes them to the strip and its viewer, never to the main transcript.",
     lanes: ["app", "agent", "host"],
     events: ["explore#1 · Turn(Started)", "explore#1 · Tool(Started { grep })", "wake → AppState.subagents"],
-    where: ["crates/oven-app/src/capabilities/tools/task.rs", "crates/oven-app/src/capabilities/subagent.rs"],
+    where: ["runtime/tools/task.lua", "crates/oven-app/src/capabilities/subagent.rs"],
     strip: "◆ explore#1 · running 4.2s · 3 tools · find how ls prints",
   },
   {
@@ -136,7 +130,7 @@ const TRACE = [
       "Tool(Finished { file_edit })",
       "TodosChanged { … }",
     ],
-    where: ["crates/oven-app/src/capabilities/tools/file_edit.rs", "crates/oven-host/src/filesystem.rs"],
+    where: ["runtime/tools/file_edit.lua", "crates/oven-host/src/filesystem.rs"],
     log: [
       ["t", "Edit src/ls.rs"],
       ["+", "  + #[arg(long)] json: bool,"],
@@ -155,7 +149,7 @@ const TRACE = [
     text: "bash has execute permission: it runs unattended in agent and plan mode, while ask mode parks the turn on an approval prompt (phase Awaiting) until you answer. The command runs to completion and its output comes back as one result, capped at 64 KiB on the way into the history. This step used tools but did not touch the checklist.",
     lanes: ["agent", "host", "tui"],
     events: ["Tool(Started { bash })", "Tool(Finished { bash: Success })"],
-    where: ["crates/oven-app/src/capabilities/tools/bash.rs", "crates/oven-host/src/command.rs"],
+    where: ["runtime/tools/bash.lua", "crates/oven-host/src/command.rs"],
     log: [
       ["t", "Ran cargo test"],
       ["o", "  test ls::prints_json ... ok"],
@@ -176,7 +170,7 @@ const TRACE = [
       "Tool(Finished { memory_write: created })",
       "TodosChanged { all completed }",
     ],
-    where: ["crates/oven-agent/src/core/prompt_template/plan.md"],
+    where: ["runtime/prompts/plan.md"],
     log: [["t", "todo_write · 3 todos (0 in_progress, 3 completed)"]],
     todos: [
       ["x", "Find where ls renders output"],
@@ -191,7 +185,7 @@ const TRACE = [
     text: "The memory_write from that same reply. oven-mem checks the limits, writes .oven/memory/tests-need-proxy-flag.md atomically (temp file, then rename) and updates its index. The catalog in the system prompt is not re-rendered: that keeps the cached prompt prefix, and the model already has the write in its tool result.",
     lanes: ["agent", "mem", "host"],
     events: ["Tool(Finished { memory_write: created })"],
-    where: ["crates/oven-app/src/capabilities/memory/write.rs", "crates/oven-mem/src/store.rs"],
+    where: ["runtime/tools/memory_write.lua", "crates/oven-mem/src/store.rs"],
     log: [["t", "Memorized workspace/tests-need-proxy-flag"]],
   },
   {
@@ -261,7 +255,7 @@ select! { _ = cancelled() => Err(cancelled()), res = turn => res }`,
     label: "build_request",
     tag: "step",
     title: "Build the request",
-    text: "Mode, model and reasoning effort come from the shared Selection, read again every step. The request is the conversation and the model it goes to; the options are how we ask — the reasoning effort lives there, so one request can go out with different options. The system prompt is the frozen base plus the mode overlay. A checklist edit is a user message on the next request only. Five tool rounds without todo_write append a reminder on the following request, then the count restarts. Tools the mode hides are not sent at all.",
+    text: "Mode, model and reasoning effort come from the shared Selection, read again every step. The request is the conversation and the model it goes to; the options are how we ask — the reasoning effort lives there, so one request can go out with different options. The system prompt is the frozen base plus the mode overlay. A checklist edit is a user message on the next request only. Five tool rounds without todo_write append a reminder on the following request, then the count restarts. Mode rules and plugin filters restrict tools. Larger sets can use tool_search and tool_invoke.",
     code: `let request = self.build_request();
 let options = self.build_options();   // CallOptions { reasoning_effort }
 Request {
@@ -294,7 +288,7 @@ sink.emit(AgentEvent::Usage { usage });`,
     label: "tool calls?",
     tag: "decision",
     title: "Did it ask for tools?",
-    text: "No tool calls means the step is final: the loop emits Completed with usage and duration and returns the text. Otherwise the calls are planned, gated, run and committed.",
+    text: "A reply without tool calls is a candidate answer. A before_finish hook can abort or request another step within the turn budget. Otherwise Oven accepts the answer. Tool calls go through planning, permission checks and execution.",
     code: `if !response.has_tool_calls() {
     return Ok(Step { text, calls: vec![], usage }); // is_final()
 }`,
@@ -366,6 +360,8 @@ const TOOLS = [
   { name: "grep", perm: "read" },
   { name: "web_fetch", perm: "read" },
   { name: "skill_read", perm: "read" },
+  { name: "memory_list", perm: "read" },
+  { name: "memory_search", perm: "read" },
   { name: "memory_read", perm: "read" },
   { name: "task_output", perm: "read" },
   { name: "list_models", perm: "read" },
@@ -381,7 +377,7 @@ const TOOLS = [
 ];
 const MODES = {
   agent:
-    "Everything is offered and nothing asks first. Writes still show up as tool calls in the transcript.",
+    "Agent mode permits reads, writes and shell commands. Writes still show up as tool calls in the transcript.",
   plan: "Agent mode plus todo_write and the plan rules. task may only start read-only roles.",
   ask: "Read-only tools run; bash asks for approval; writers, task and MCP tools are not even sent to the model.",
 };
@@ -449,7 +445,7 @@ const PLAN_STEPS = [
   },
   {
     label: "Shift+Tab → plan",
-    text: "The mode is written to the Selection the running agent shares, so the next step sends the plan rules and offers todo_write. /plan does the same, but waits until the agent is free.",
+    text: "The mode is written to the Selection the running agent shares, so the next step sends the plan rules and offers todo_write. /plan on does the same, but waits until the agent is free.",
     layers: ["plan"],
     todos: [],
   },
@@ -593,32 +589,32 @@ const PHASES = [
   {
     id: "idle",
     label: "Idle",
-    text: "Nothing running; the composer is free. A chat or a !shell line starts a turn; slash commands run and stay idle.",
+    text: "Oven is ready for a prompt, a slash command or a shell command.",
   },
   {
     id: "running",
     label: "Running",
-    text: "The driver's turn (or your !shell command) is in flight. Mode switches, /model, /agents and cancel apply at once; everything else waits in the inbox. Subagents never appear here.",
+    text: "Oven is working on your request. You can switch modes or cancel.",
   },
   {
     id: "awaiting",
     label: "Awaiting",
-    text: "Parked on you: a tool approval, the step limit or the model's question. Your reply returns it to Running; a rejection or cancel ends the turn.",
+    text: "Oven needs an approval, an answer or permission to keep going.",
   },
   {
     id: "cancelling",
     label: "Cancelling",
-    text: "Esc Esc cancelled the turn's token. The turn reports Cancelled and the phase returns to Idle; its subagents stop too.",
+    text: "Oven is stopping the current turn and its subagents.",
   },
   {
     id: "compacting",
     label: "Compacting",
-    text: "After a turn past the threshold, or on /compact: the history becomes one summary message in a fresh session file. There is no turn to cancel.",
+    text: "Oven is summarizing history after a turn or a /compact command.",
   },
   {
     id: "shutting",
     label: "ShuttingDown",
-    text: "Ctrl+C or /exit: the running turn and every subagent are cancelled and queued inputs are dropped.",
+    text: "Oven cancels active work and drops queued inputs before exiting.",
   },
 ];
 
@@ -879,6 +875,32 @@ function initTrace() {
     }
   });
   show(0);
+}
+
+function initHookWalkthrough() {
+  const root = byId("hook-walkthrough");
+  const stages = Array.from(root.querySelectorAll<HTMLElement>("ol > li"));
+  const nav = el("nav");
+  nav.setAttribute("aria-label", "Follow one turn");
+  const controls = stages.map((stage, index) => {
+    const title = stage.querySelector("strong")!.textContent;
+    const control = button("ctl", title.split(" · ")[0], () => select(index));
+    stage.id = `hook-stage-${index}`;
+    control.setAttribute("aria-controls", stage.id);
+    nav.append(control);
+    return control;
+  });
+  const all = button("ctl", "Show all", () => select(null));
+  nav.append(all);
+  root.prepend(nav);
+  function select(index: number | null) {
+    stages.forEach((stage, i) => {
+      stage.hidden = index !== null && index !== i;
+      controls[i].setAttribute("aria-pressed", String(index === i));
+    });
+    all.setAttribute("aria-pressed", String(index === null));
+  }
+  select(1);
 }
 
 function initLoop() {
@@ -1165,6 +1187,7 @@ function initPhases() {
 
 initTrace();
 initLoop();
+initHookWalkthrough();
 initTools();
 initModel();
 initParallel();

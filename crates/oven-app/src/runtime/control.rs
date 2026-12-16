@@ -132,7 +132,7 @@ impl Control {
             Command::Rewind => {
                 self.dispatch(QueuedInput::new(Input::Rewind), Delivery::NextTurn, false)?
             }
-            Command::SetMode { mode } => self.set_mode(mode),
+            Command::SetMode { mode } => self.set_mode(mode)?,
             Command::Cancel { turn_id } => self.cancel(turn_id),
             Command::StopSubagent { id } => self.stop_subagent(id),
             Command::StopSubagents => self.stop_subagents(),
@@ -149,12 +149,41 @@ impl Control {
         Ok(CommandResult::Applied)
     }
 
+    fn disable_plugin_handles(&self, id: &str) {
+        let handles = self
+            .shared
+            .plugin_switches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for h in handles.iter().filter_map(std::sync::Weak::upgrade) {
+            if h.manifest().id == id {
+                h.disable();
+                self.shared.state.send_if_modified(|state| {
+                    Arc::make_mut(&mut state.plugin_status).remove(id).is_some()
+                });
+            }
+        }
+    }
+
     fn dispatch(
         &mut self,
-        queued: QueuedInput,
+        mut queued: QueuedInput,
         delivery: Delivery,
         deferred: bool,
     ) -> Result<(), AppError> {
+        if let Input::Slash { name, .. } = &queued.input {
+            if let Some(id) = super::plugins::disable_id(&queued.input) {
+                self.disable_plugin_handles(id);
+            }
+            queued.plugin_generation = self
+                .shared
+                .state
+                .borrow()
+                .plugins
+                .iter()
+                .find(|p| p.commands.iter().any(|(n, _)| n == name))
+                .and_then(|p| p.generation);
+        }
         let input = &queued.input;
         if let Input::Images { images, .. } = input {
             crate::images::validate(images).map_err(AppError::Runtime)?;
@@ -167,7 +196,14 @@ impl Control {
                 self.model_command(args);
                 return Ok(());
             }
-            if self.shared.apply_now(input) {
+            let bundled_command = matches!(
+                input,
+                Input::Slash { name, .. } if self.shared.state.borrow().has_bundled_command(name)
+            );
+            if !bundled_command
+                && queued.plugin_generation.is_none()
+                && self.shared.apply_now(input)
+            {
                 return Ok(());
             }
             if let Some(text) = queued_notice(input) {
@@ -218,10 +254,17 @@ impl Control {
         });
     }
 
-    pub(super) fn set_mode(&self, mode: AgentMode) {
+    pub(super) fn set_mode(&self, mode: AgentMode) -> Result<(), AppError> {
+        if !self.shared.state.borrow().modes.contains(&mode) {
+            return Err(AppError::Runtime(format!(
+                "unavailable mode {}",
+                mode.label()
+            )));
+        }
         let mut next = self.selection();
         next.set_mode(mode);
         self.update_selection(next, |_| false);
+        Ok(())
     }
 }
 
@@ -255,6 +298,7 @@ mod tests {
             &agent,
             None,
             Arc::new(Scheduler::default()),
+            tokio::sync::watch::channel(true).1,
         );
         Control::new(
             Arc::new(shared),

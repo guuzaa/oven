@@ -214,7 +214,8 @@ mod tests {
 
     #[test]
     fn resume_snapshot_shows_list_without_event() {
-        let widget = TodosWidget::new(sample());
+        let mut widget = TodosWidget::new(TodoList::default());
+        synced(&mut widget, sample().items);
         assert_eq!(widget.height(), 3);
         let row = render(&widget);
         assert!(row.contains("[ ]"));

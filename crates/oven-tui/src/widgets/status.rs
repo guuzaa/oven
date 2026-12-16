@@ -270,7 +270,7 @@ fn segments_width(segments: &[Segment]) -> usize {
 
 fn mode_style(mode: AgentMode, gray: Style) -> Style {
     match mode {
-        AgentMode::Agent => gray,
+        AgentMode::Agent | AgentMode::Custom(_) => gray,
         AgentMode::Plan => theme::mode(),
         AgentMode::Ask => theme::ask_mode(),
     }
@@ -303,9 +303,10 @@ fn context_percent(tokens: u32, window: Option<u32>) -> Option<u32> {
 /// Share of the last turn's input tokens that the cache answered, in tenths
 /// of a percent and truncated: a hit short of perfect must not read as a
 /// full 100%. The reads are already counted among the input tokens; `None`
-/// while no input token has been recorded.
+/// when the provider omitted cache details or no input was recorded.
 fn cache_hit_tenths(u: &Usage) -> Option<u64> {
-    (u.input_tokens > 0).then(|| u64::from(u.cache_read_tokens) * 1000 / u64::from(u.input_tokens))
+    let read = u.cache_read_tokens?;
+    (u.input_tokens > 0).then(|| u64::from(read) * 1000 / u64::from(u.input_tokens))
 }
 
 fn human(n: u32) -> String {
@@ -340,7 +341,7 @@ mod tests {
         Usage {
             input_tokens: 1200,
             output_tokens: 56,
-            cache_read_tokens: 789,
+            cache_read_tokens: Some(789),
             reasoning_tokens: 10,
         }
     }
@@ -351,7 +352,7 @@ mod tests {
     const NEAR_PERFECT: Usage = Usage {
         input_tokens: 183_114,
         output_tokens: 109,
-        cache_read_tokens: 183_040,
+        cache_read_tokens: Some(183_040),
         reasoning_tokens: 0,
     };
 
@@ -359,7 +360,7 @@ mod tests {
         Usage {
             input_tokens: input,
             output_tokens: 0,
-            cache_read_tokens: cache,
+            cache_read_tokens: Some(cache),
             reasoning_tokens: 0,
         }
     }
@@ -538,7 +539,7 @@ mod tests {
         let rewound = Usage {
             input_tokens: 100,
             output_tokens: 10,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         };
         bar.sync(&AppLevels {

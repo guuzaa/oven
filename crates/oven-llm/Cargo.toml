@@ -11,6 +11,9 @@ authors = ["Jowell Young <guza@duck.com>"]
 readme = "README.md"
 include = ["README.md", "Cargo.toml", "LICENSE", "src/**/*.rs"]
 
+[lints]
+workspace = true
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }

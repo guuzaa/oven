@@ -131,6 +131,18 @@ impl Ui {
                 self.handle_viewer_key(key, esc_armed)
             }
             PromptFlow::Free => match key.code {
+                KeyCode::Char('y')
+                    if key.modifiers == KeyModifiers::CONTROL
+                        && self.input.is_blank()
+                        && !self.input.has_attachments()
+                        && self.input.overlay() == Overlay::None
+                        && self.review.as_ref().is_some_and(|r| r.action.is_some()) =>
+                {
+                    if let Some(command) = self.review.as_ref().and_then(|r| r.action.as_deref()) {
+                        self.input.set_text(&format!("/plugins {command}"));
+                    }
+                    KeyResult::Handled
+                }
                 KeyCode::Char('v')
                     if key.modifiers == KeyModifiers::CONTROL
                         && self.input.overlay() == Overlay::None =>
@@ -142,7 +154,15 @@ impl Ui {
                     KeyResult::Action(Action::Quit)
                 }
                 _ if is_mode_toggle(key) => {
-                    self.state.mode = self.state.mode.toggle();
+                    let state = self.state_rx.borrow();
+                    let modes = &state.modes;
+                    self.state.mode = modes
+                        .iter()
+                        .position(|m| *m == self.state.mode)
+                        .map_or_else(
+                            || self.state.mode.toggle(),
+                            |i| modes[(i + 1) % modes.len()],
+                        );
                     self.outbox.push(Outbox::Command(Command::SetMode {
                         mode: self.state.mode,
                     }));

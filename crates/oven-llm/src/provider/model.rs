@@ -34,6 +34,7 @@ impl ModelCapabilities {
             supports_json_mode: true,
             supports_parallel_tool_calls: true,
             supports_system_prompt: true,
+            max_declared_tools: None,
             max_concurrent_tools: None,
         }
     }
@@ -149,6 +150,8 @@ pub struct ModelCapabilities {
     pub supports_json_mode: bool,
     pub supports_parallel_tool_calls: bool,
     pub supports_system_prompt: bool,
+    /// Maximum function declarations per request, independent of parallelism.
+    pub max_declared_tools: Option<u32>,
     pub max_concurrent_tools: Option<u32>,
 }
 
@@ -163,6 +166,44 @@ pub struct Pricing {
 mod tests {
     use super::*;
     use crate::ProviderKind;
+
+    #[test]
+    fn partial_overrides_preserve_unrelated_capabilities() {
+        let base = ModelCapabilities {
+            supports_tools: false,
+            supports_streaming: false,
+            max_declared_tools: None,
+            max_concurrent_tools: Some(2),
+            ..ModelCapabilities::supported()
+        };
+        let first = base.with_overrides(Some(false), None, Some(true), None);
+        assert_eq!(
+            first,
+            ModelCapabilities {
+                supports_vision: false,
+                supports_streaming: true,
+                ..base
+            }
+        );
+        let second = first.with_overrides(None, Some(true), None, Some(false));
+        assert_eq!(
+            second,
+            ModelCapabilities {
+                supports_tools: true,
+                supports_system_prompt: false,
+                ..first
+            }
+        );
+    }
+
+    #[test]
+    fn qualified_model_keeps_its_slug_and_defaults_to_completions_only() {
+        let model = ModelInfo::minimal("org/model", ProviderName::Custom("proxy".into()));
+        assert_eq!(model.slug(), "org/model");
+        assert!(model.supports_protocol(ProviderKind::Completions));
+        assert!(!model.supports_protocol(ProviderKind::Responses));
+        assert!(!model.supports_protocol(ProviderKind::Messages));
+    }
 
     #[test]
     fn minimal_fills_zero_defaults() {

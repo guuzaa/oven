@@ -190,6 +190,7 @@ mod tests {
                 supports_json_mode: true,
                 supports_parallel_tool_calls: true,
                 supports_system_prompt: true,
+                max_declared_tools: None,
                 max_concurrent_tools: None,
             },
             effort_support: EffortSupport::default(),

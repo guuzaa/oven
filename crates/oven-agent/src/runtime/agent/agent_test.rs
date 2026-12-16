@@ -392,7 +392,7 @@ fn text_response(text: &str) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -408,7 +408,7 @@ fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -1915,8 +1915,16 @@ impl Provider for CaptureTools {
     }
 }
 
+fn checklist_policy() -> oven_lua::profile::Todo {
+    oven_lua::profile::load(true, "")
+        .unwrap()
+        .checklist
+        .clone()
+        .unwrap()
+}
+
 fn agent_with_todo_write(provider: Box<dyn Provider>) -> Agent {
-    Agent::new(router_with(provider), vec![Arc::new(TodoTool)])
+    Agent::new(router_with(provider), vec![Arc::new(TodoTool)]).with_checklist(checklist_policy())
 }
 
 fn agent_with_file_and_todo(provider: Box<dyn Provider>) -> Agent {
@@ -1927,6 +1935,7 @@ fn agent_with_file_and_todo(provider: Box<dyn Provider>) -> Agent {
             Arc::new(TodoTool),
         ],
     )
+    .with_checklist(checklist_policy())
 }
 
 #[tokio::test]
@@ -1990,6 +1999,7 @@ async fn todo_write_updates_sot_and_emits_todo_updated() {
         text_response("done"),
     ]);
     let mut agent = agent_with_todo_write(Box::new(mock));
+    agent.set_mode(AgentMode::Plan);
     let mut sink = VecEventSink::default();
     let result = run_plain(&mut agent, "plan it", &mut sink).await.unwrap();
     assert_eq!(result.text(), "done");
@@ -2025,6 +2035,7 @@ async fn todo_write_error_leaves_sot_unchanged() {
         text_response("done"),
     ]);
     let mut agent = agent_with_todo_write(Box::new(mock));
+    agent.set_mode(AgentMode::Plan);
     agent.set_todos(oven_proto::TodoList {
         items: vec![oven_proto::TodoItem {
             id: "keep".into(),
@@ -2420,7 +2431,8 @@ fn set_todos_shows_checklist_without_todo_write() {
     let mut agent = Agent::new(
         router_with(Box::new(MockProvider::new(Vec::new()))),
         Vec::new(),
-    );
+    )
+    .with_checklist(checklist_policy());
     agent.set_todos(oven_proto::TodoList {
         items: vec![pending_item()],
     });
@@ -2454,7 +2466,8 @@ fn the_request_aliases_the_historys_messages() {
 #[tokio::test]
 async fn compact_reshows_todo_list_on_the_next_request_only() {
     let (mock, _) = CaptureRequests::new(vec![text_response("the summary"), text_response("ok")]);
-    let mut agent = Agent::new(router_with(Box::new(mock)), Vec::new());
+    let mut agent =
+        Agent::new(router_with(Box::new(mock)), Vec::new()).with_checklist(checklist_policy());
     agent.push_history(Message::user_text("do the thing"));
     agent.set_todos(oven_proto::TodoList {
         items: vec![pending_item()],
@@ -2750,7 +2763,7 @@ async fn todo_list_is_sent_only_after_it_changes() {
 
 #[tokio::test]
 async fn reminder_waits_for_the_miss_threshold() {
-    let misses = usize::from(PLAN_REMINDER_AFTER_MISSES);
+    let misses = usize::from(checklist_policy().after);
     let tmp = tmp_dir();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let mut responses = file_read_rounds(misses + 1);
@@ -2776,7 +2789,7 @@ async fn reminder_waits_for_the_miss_threshold() {
 
 #[tokio::test]
 async fn todo_write_resets_the_reminder_streak() {
-    let misses = usize::from(PLAN_REMINDER_AFTER_MISSES);
+    let misses = usize::from(checklist_policy().after);
     let tmp = tmp_dir();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let todos = json!({"todos":[{"id":"a","content":"one","status":"in_progress"}]});
@@ -2804,7 +2817,7 @@ async fn todo_write_resets_the_reminder_streak() {
 
 #[tokio::test]
 async fn rewind_clears_a_reminder_streak() {
-    let misses = usize::from(PLAN_REMINDER_AFTER_MISSES);
+    let misses = usize::from(checklist_policy().after);
     let tmp = tmp_dir();
     std::fs::write(tmp.path().join("note.txt"), "hello").unwrap();
     let mut responses = file_read_rounds(misses - 1);
@@ -2886,7 +2899,7 @@ async fn a_rejected_reply_says_what_the_provider_sent() {
     response.usage = Some(Usage {
         input_tokens: 1200,
         output_tokens: 653,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 653,
     });
     let mut agent = Agent::new(
@@ -3064,3 +3077,104 @@ async fn a_retry_is_stamped_where_the_wait_happened() {
         "the retry is stamped where the wait was, not where the call ended: {moment} vs {last}"
     );
 }
+
+#[derive(Debug)]
+struct ReviewHook {
+    cancel_at: Option<usize>,
+}
+
+#[async_trait]
+impl crate::TurnHooks for ReviewHook {
+    async fn before_turn(&self, _: &TurnContext) -> String {
+        String::new()
+    }
+    async fn context(&self, _: &TurnContext, _: usize) -> Result<crate::StepOptions, String> {
+        Ok(Default::default())
+    }
+    async fn before_tool(
+        &self,
+        _: &TurnContext,
+        _: &str,
+        _: &serde_json::Value,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    async fn after_step(&self, _: &TurnContext, _: usize, _: &crate::Step) {}
+    async fn finish(
+        &self,
+        ctx: &TurnContext,
+        index: usize,
+        _: &crate::Step,
+    ) -> crate::FinishDecision {
+        if self.cancel_at == Some(index) {
+            ctx.cancellation.cancel();
+            return std::future::pending().await;
+        }
+        if index == 1 {
+            crate::FinishDecision::Continue("review".into(), Vec::new())
+        } else {
+            crate::FinishDecision::Accept
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_hook_cancellation_discards_only_the_pending_candidate() {
+    for index in [1, 2] {
+        let mut agent = looping_read_agent(vec![text_response("first"), text_response("second")]);
+        let mut ctx = turn_ctx(&agent);
+        ctx.hooks = Some(Arc::new(ReviewHook {
+            cancel_at: Some(index),
+        }));
+        let mut sink = VecEventSink::default();
+        let result =
+            tokio::time::timeout(Duration::from_secs(2), agent.run("review", &ctx, &mut sink))
+                .await
+                .unwrap();
+        assert!(result.unwrap_err().is_cancelled());
+        assert_valid_event_sequence(&sink.events);
+        assert!(
+            matches!(&sink.events[sink.events.len()-2],AgentEvent::Turn(TurnEvent::StepFinished{stop: StepStop::CandidateDiscarded,index: i,..}) if *i==index)
+        );
+        let answers: Vec<_> = agent
+            .history()
+            .filter(|m| m.role == Role::Assistant)
+            .map(|m| m.text())
+            .collect();
+        assert_eq!(answers.len(), index - 1);
+        if index == 2 {
+            assert_eq!(answers[0], "first");
+        }
+    }
+}
+
+#[tokio::test]
+async fn review_hook_continuation_respects_the_loop_limit() {
+    for decision in [LoopLimitDecision::Continue, LoopLimitDecision::Exit] {
+        let mut agent = looping_read_agent(vec![text_response("first"), text_response("second")]);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut ctx = turn_ctx_with(&agent, 1).with_requests(Arc::new(tx));
+        ctx.hooks = Some(Arc::new(ReviewHook { cancel_at: None }));
+        let mut sink = VecEventSink::default();
+        let result = {
+            let turn = agent.run("review", &ctx, &mut sink);
+            tokio::pin!(turn);
+            let (_, request) = tokio::select! {
+                request=rx.recv()=>request.unwrap(),
+                _=&mut turn=>panic!("review bypassed user budget")
+            };
+            let (limit, respond) = loop_limit_prompt(request);
+            assert_eq!(limit, 1);
+            respond.send(decision).unwrap();
+            turn.await
+        };
+        match decision {
+            LoopLimitDecision::Continue => assert_eq!(result.unwrap().text(), "second"),
+            LoopLimitDecision::Exit => assert_eq!(result.unwrap_err().message, MAX_ITERS_EXCEEDED),
+        }
+        assert_valid_event_sequence(&sink.events);
+    }
+}
+
+#[path = "discovery/replay.rs"]
+mod discovery_replay;

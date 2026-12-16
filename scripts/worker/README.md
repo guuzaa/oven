@@ -40,6 +40,9 @@ The releases page compiles the repository's `CHANGELOG.md` at build time.
 Update the curated roadmap in `website/src/pages/roadmap.astro` as milestones ship.
 The desktop example uses illustrative data and never executes commands.
 The interactive docs live in `website/src/pages/docs.astro` and `website/src/lib/docs.ts`.
+The Lua guide in `website/src/components/PluginGuide.astro` imports the repository's
+`examples/plugins/review.lua` as text and renders [hook timing](../../docs/hooks.md) directly. Run the [offline cases](../../docs/runtime.md#test-lua-tools)
+when changing the example.
 
 Downloads read `/latest` at runtime. Update `website/src/lib/assets.ts` and its
 tests when package names change. Keep the site URL in `website/astro.config.ts`,

@@ -42,11 +42,25 @@ fn project_turn(envelope: &AgentEventEnvelope, event: &TurnEvent) {
         }
         TurnEvent::Started => event!(info, envelope, "turn started"),
         TurnEvent::Prompt { text } => event!(trace, envelope, text = %text, "turn prompt"),
+        TurnEvent::ToolDiscovery {
+            window,
+            reason,
+            cache_hit_bps,
+            ..
+        } => event!(
+            info,
+            envelope,
+            window,
+            reason,
+            ?cache_hit_bps,
+            "tool discovery"
+        ),
         TurnEvent::StepStarted { index } => event!(info, envelope, index, "step started"),
         TurnEvent::StepFinished {
             index,
             stop,
             provider_ms,
+            ..
         } => event!(
             info,
             envelope,

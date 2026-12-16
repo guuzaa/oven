@@ -21,6 +21,8 @@ pub enum Delivery {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_generation: Option<u64>,
     pub id: InputId,
     pub input: Input,
 }
@@ -29,6 +31,7 @@ impl QueuedInput {
     pub fn new(input: Input) -> Self {
         Self {
             id: InputId::next(),
+            plugin_generation: None,
             input,
         }
     }

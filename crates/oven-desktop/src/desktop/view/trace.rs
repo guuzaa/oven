@@ -1,25 +1,5 @@
 use super::*;
-use crate::model::timeline::{self, Kind, Run, Span};
-
-#[derive(Default)]
-pub(in crate::desktop) struct TracePanel {
-    loading: bool,
-    error: Option<String>,
-    runs: Vec<Run>,
-    selected: usize,
-    by_model: bool,
-}
-
-impl TracePanel {
-    pub(in crate::desktop) fn from_runs(runs: Vec<Run>) -> Self {
-        Self {
-            selected: runs.len().saturating_sub(1),
-            runs,
-            ..Default::default()
-        }
-    }
-}
-
+use crate::model::timeline::{Kind, Span};
 impl Desktop {
     pub(super) fn trace_button(
         &self,
@@ -31,49 +11,7 @@ impl Desktop {
         self.theme
             .button(id, label, false)
             .on_click(cx.listener(move |s, _, _, cx| {
-                if s.active != Some(chat_id) {
-                    return;
-                }
-                let chat = s.chats.get_mut(&chat_id).unwrap();
-                chat.switch_panel(Panel::Trace);
-                s.refocus = true;
-                cx.notify();
-                let Some(session) = chat.frame.levels.session.id.clone() else {
-                    return;
-                };
-                if chat.trace.loading {
-                    return;
-                }
-                chat.trace.loading = true;
-                let root = chat.root.clone();
-                let expected = session.clone();
-                let job = s
-                    .workers
-                    .rt
-                    .spawn(async move { timeline::load(&root, &session).await });
-                cx.spawn(async move |view, cx| {
-                    let result = job
-                        .await
-                        .map_err(|e| e.to_string())
-                        .and_then(|r| r.map_err(|e| e.to_string()));
-                    let _ = view.update(cx, |s, cx| {
-                        let Some(chat) = s.chats.get_mut(&chat_id) else {
-                            return;
-                        };
-                        if chat.frame.levels.session.id.as_ref() != Some(&expected) {
-                            return;
-                        }
-                        chat.trace = match result {
-                            Ok(runs) => TracePanel::from_runs(runs),
-                            Err(error) => TracePanel {
-                                error: Some(error),
-                                ..Default::default()
-                            },
-                        };
-                        cx.notify();
-                    });
-                })
-                .detach();
+                s.load_trace(chat_id, cx);
             }))
     }
 
@@ -176,7 +114,7 @@ impl Desktop {
             .child(
                 column()
                     .p_3()
-                    .rounded_lg()
+                    .rounded(px(ui::RADIUS))
                     .gap_1()
                     .bg(rgb(t.surface))
                     .child(
@@ -191,63 +129,8 @@ impl Desktop {
                     .child(t.muted(summary))
                     .when(run.damaged > 0, |d| d.child(self.t(Key::TracePartial))),
             );
-        let by_model = state.by_model;
-        let panel = panel.when(!run.tasks.is_empty(), |panel| {
-            let tasks = run.tasks.clone();
-            let mut rows = vec![];
-            if by_model {
-                for (i, task) in tasks.iter().enumerate() {
-                    for j in 0..task.models.len().max(1) {
-                        rows.push((i, j));
-                    }
-                }
-            }
-            let count = if by_model { rows.len() } else { tasks.len() };
-            let height = 34. * count.min(3) as f32;
-            let id = if by_model {
-                "trace-models"
-            } else {
-                "trace-tasks"
-            };
-            panel.child(
-                uniform_list((id, pos), count, move |range, _, _| {
-                    range
-                        .map(|idx| {
-                            let (i, j) = if by_model { rows[idx] } else { (idx, 0) };
-                            let (label, task) = if by_model
-                                && let Some((name, model)) = tasks[i].models.iter().nth(j)
-                            {
-                                (format!("#{} {name}", i + 1), model)
-                            } else {
-                                (
-                                    format!("{} #{}", lang.get(Key::Task), i + 1),
-                                    &tasks[i].total,
-                                )
-                            };
-                            let cost = match task.cost() {
-                                Some(n) => format!("{} ${n:.6}", lang.get(Key::EstimatedCost)),
-                                None => lang.get(Key::UnknownCost).to_owned(),
-                            };
-                            bar()
-                                .h(px(34.))
-                                .flex_shrink_0()
-                                .text_size(px(13.))
-                                .child(div().flex_1().min_w_0().truncate().child(label))
-                                .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
-                                .when(task.retries > 0, |r| {
-                                    r.child(t.muted(format!(
-                                        "↻ {} · {} ms",
-                                        task.retries, task.waited_ms
-                                    )))
-                                })
-                                .child(cost)
-                        })
-                        .collect()
-                })
-                .w_full()
-                .h(px(height))
-                .flex_shrink_0(),
-            )
+        let panel = panel.when(!run.tasks.is_empty(), |p| {
+            p.child(self.trace_tasks(run, pos, state.by_model))
         });
         let spans = run.spans.clone();
         if spans.is_empty() {
@@ -270,6 +153,65 @@ impl Desktop {
                 .w_full(),
             )
     }
+
+    fn trace_tasks(
+        &self,
+        run: &crate::model::timeline::Run,
+        pos: usize,
+        by_model: bool,
+    ) -> impl IntoElement + use<> {
+        let t = self.theme;
+        let lang = self.lang;
+        let tasks = run.tasks.clone();
+        let mut rows = vec![];
+        if by_model {
+            for (i, task) in tasks.iter().enumerate() {
+                for j in 0..task.models.len().max(1) {
+                    rows.push((i, j));
+                }
+            }
+        }
+        let count = if by_model { rows.len() } else { tasks.len() };
+        let height = 34. * count.min(3) as f32;
+        let id = if by_model {
+            "trace-models"
+        } else {
+            "trace-tasks"
+        };
+        uniform_list((id, pos), count, move |range, _, _| {
+            range
+                .map(|idx| {
+                    let (i, j) = if by_model { rows[idx] } else { (idx, 0) };
+                    let (label, task) =
+                        if by_model && let Some((name, model)) = tasks[i].models.iter().nth(j) {
+                            (format!("#{} {name}", i + 1), model)
+                        } else {
+                            (
+                                format!("{} #{}", lang.get(Key::Task), i + 1),
+                                &tasks[i].total,
+                            )
+                        };
+                    let cost = match task.cost() {
+                        Some(n) => format!("{} ${n:.6}", lang.get(Key::EstimatedCost)),
+                        None => lang.get(Key::UnknownCost).to_owned(),
+                    };
+                    bar()
+                        .h(px(ui::CONTROL))
+                        .flex_shrink_0()
+                        .text_size(px(ui::LABEL))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .child(t.muted(format!("↑ {}  ↓ {}", task.input, task.output)))
+                        .when(task.retries > 0, |r| {
+                            r.child(t.muted(format!("↻ {} · {} ms", task.retries, task.waited_ms)))
+                        })
+                        .child(cost)
+                })
+                .collect()
+        })
+        .w_full()
+        .h(px(height))
+        .flex_shrink_0()
+    }
 }
 
 fn duration(ms: u64) -> String {
@@ -281,10 +223,10 @@ fn duration(ms: u64) -> String {
 }
 
 fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
-    let (label, color) = match &span.kind {
-        Kind::Turn => (lang.get(Key::TraceTurn).to_owned(), t.ink),
-        Kind::Step(n) => (format!("{} {n}", lang.get(Key::TraceModel)), t.muted),
-        Kind::Tool(name) => (name.clone(), t.muted),
+    let label = match &span.kind {
+        Kind::Turn => lang.get(Key::TraceTurn).to_owned(),
+        Kind::Step(n) => format!("{} {n}", lang.get(Key::TraceModel)),
+        Kind::Tool(name) => name.clone(),
     };
     let scale = total.max(1) as f32;
     let start = (span.start_ms as f32 / scale).min(1.);
@@ -294,7 +236,7 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
         .h(px(40.))
         .border_b_1()
         .border_color(rgb(t.line))
-        .text_size(px(13.))
+        .text_size(px(ui::LABEL))
         .child(
             div()
                 .w(px(126.))
@@ -314,7 +256,7 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
             div()
                 .relative()
                 .flex_1()
-                .h(px(10.))
+                .h(px(12.))
                 .rounded_sm()
                 .bg(rgb(t.surface))
                 .child(
@@ -325,7 +267,7 @@ fn span_row(span: &Span, total: u64, lang: Locale, t: Theme) -> Div {
                         .min_w(px(2.))
                         .h_full()
                         .rounded_sm()
-                        .bg(rgb(color)),
+                        .bg(rgb(t.brand)),
                 ),
         )
         .child(t.muted(duration(span.duration_ms)).w(px(76.)).text_right())

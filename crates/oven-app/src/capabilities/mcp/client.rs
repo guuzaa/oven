@@ -9,7 +9,7 @@
 use std::fmt::Write;
 use std::path::Path;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -43,9 +43,37 @@ pub trait McpConnector: Send + Sync {
     async fn connect(&self, registry: &McpRegistry, root: &Path) -> Result<Vec<McpTool>, String>;
 }
 
-/// rmcp-backed [`McpCaller`] over an established stdio session.
+/// One list revision per client. Keep the list independent of the service handle.
+#[derive(Default)]
+struct Listings {
+    // Invalidate old executors before waiting for the replacement schemas.
+    current: RwLock<(u64, Vec<rmcp::model::Tool>)>,
+}
+
+impl rmcp::ClientHandler for Listings {
+    async fn on_tool_list_changed(&self, context: rmcp::service::NotificationContext<RoleClient>) {
+        let generation = {
+            let mut state = self.current.write().unwrap();
+            state.0 += 1;
+            state.1.clear();
+            state.0
+        };
+        match tokio::time::timeout(CONNECT_TIMEOUT, context.peer.list_all_tools()).await {
+            Ok(Ok(tools)) => {
+                let mut state = self.current.write().unwrap();
+                if state.0 == generation {
+                    state.1 = tools;
+                }
+            }
+            _ => tracing::warn!("MCP tool list refresh failed"),
+        }
+    }
+}
+
+type Client = Arc<RunningService<RoleClient, Listings>>;
+/// rmcp-backed [`McpCaller`] over an established session.
 struct RmcpCaller {
-    client: Arc<RunningService<RoleClient, ()>>,
+    client: Client,
 }
 
 #[async_trait]
@@ -94,12 +122,12 @@ impl McpConnector for DefaultMcpConnector {
 /// A tool hosted by a remote MCP server, exposed to the model under
 /// `<server_id>_<tool_name>` so tools from different servers cannot collide.
 pub struct McpTool {
+    listing: Option<(Client, u64)>,
     server_id: String,
     remote_name: String,
     name: String,
     description: String,
-    /// The remote schema, shared: it never changes after the handshake, so
-    /// every request may use the same one instead of copying the tree.
+    /// Immutable for one remote listing.
     schema: Arc<Value>,
     caller: Arc<dyn McpCaller>,
 }
@@ -119,6 +147,7 @@ impl McpTool {
         let trimmed = description.trim_end().len();
         description.truncate(trimmed);
         Self {
+            listing: None,
             server_id,
             remote_name,
             name,
@@ -142,10 +171,13 @@ async fn connect_stdio(
     cmd.current_dir(root);
 
     let transport = TokioChildProcess::new(cmd).map_err(|e| format!("spawn: {e}"))?;
-    let client = tokio::time::timeout(CONNECT_TIMEOUT, serve_client((), transport))
-        .await
-        .map_err(|_| "connect timed out".to_string())?
-        .map_err(|e| format!("handshake: {e}"))?;
+    let client = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        serve_client(Listings::default(), transport),
+    )
+    .await
+    .map_err(|_| "connect timed out".to_string())?
+    .map_err(|e| format!("handshake: {e}"))?;
     collect_tools(server_id, Arc::new(client)).await
 }
 
@@ -171,22 +203,31 @@ async fn connect_http(server_id: &str, cfg: &McpServerConfig) -> Result<Vec<McpT
     }
 
     let transport = StreamableHttpClientTransport::from_config(config);
-    let client = tokio::time::timeout(CONNECT_TIMEOUT, serve_client((), transport))
-        .await
-        .map_err(|_| "connect timed out".to_string())?
-        .map_err(|e| format!("handshake: {e}"))?;
+    let client = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        serve_client(Listings::default(), transport),
+    )
+    .await
+    .map_err(|_| "connect timed out".to_string())?
+    .map_err(|e| format!("handshake: {e}"))?;
     collect_tools(server_id, Arc::new(client)).await
 }
 
-async fn collect_tools(
-    server_id: &str,
-    client: Arc<RunningService<RoleClient, ()>>,
-) -> Result<Vec<McpTool>, String> {
+async fn collect_tools(server_id: &str, client: Client) -> Result<Vec<McpTool>, String> {
     let remote_tools = tokio::time::timeout(CONNECT_TIMEOUT, client.peer().list_all_tools())
         .await
         .map_err(|_| "list_tools timed out".to_string())?
         .map_err(|e| format!("list_tools: {e}"))?;
 
+    Ok(bridge(server_id, client, 0, &remote_tools))
+}
+
+fn bridge(
+    server_id: &str,
+    client: Client,
+    generation: u64,
+    remote_tools: &[rmcp::model::Tool],
+) -> Vec<McpTool> {
     let mut tools = Vec::with_capacity(remote_tools.len());
     let caller: Arc<dyn McpCaller> = Arc::new(RmcpCaller {
         client: client.clone(),
@@ -199,15 +240,22 @@ async fn collect_tools(
             .as_deref()
             .map(str::to_string)
             .unwrap_or_default();
-        tools.push(McpTool::new(
+        let mut tool = McpTool::new(
             server_id,
             remote_name,
             description,
             schema,
             Arc::clone(&caller),
-        ));
+        );
+        tool.listing = Some((client.clone(), generation));
+        tools.push(tool);
     }
-    Ok(tools)
+    if tools.is_empty() && generation == 0 {
+        let mut source = McpTool::new(server_id, "", "", Arc::new(Value::Null), caller);
+        source.listing = Some((client, generation));
+        tools.push(source);
+    }
+    tools
 }
 
 /// `<server_id>_<tool_name>` with non-alphanumerics replaced by `_` and a
@@ -231,6 +279,31 @@ fn mcp_tool_name(server_id: &str, tool_name: &str) -> String {
 
 #[async_trait]
 impl Tool for McpTool {
+    fn available(&self) -> bool {
+        self.listing.as_ref().is_none_or(|(client, version)| {
+            !self.remote_name.is_empty()
+                && !client.is_closed()
+                && !client.peer().is_transport_closed()
+                && client.service().current.read().unwrap().0 == *version
+        })
+    }
+
+    fn group_update(&self) -> Option<Vec<Arc<dyn Tool>>> {
+        let (client, version) = self.listing.as_ref()?;
+        if client.is_closed() || client.peer().is_transport_closed() {
+            return None;
+        }
+        let state = client.service().current.read().unwrap();
+        (state.0 != *version).then(|| {
+            bridge(&self.server_id, client.clone(), state.0, &state.1)
+                .into_iter()
+                .map(|t| Arc::new(t) as Arc<dyn Tool>)
+                .collect()
+        })
+    }
+    fn group(&self) -> String {
+        format!("mcp:{}", self.server_id)
+    }
     fn name(&self) -> &str {
         &self.name
     }

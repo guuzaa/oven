@@ -250,6 +250,45 @@ mod tests {
     use oven_proto::Record;
 
     #[test]
+    fn preview_and_png_thumbnail_preserve_aspect_ratio() {
+        let image = from_rgba(8, 4, vec![255; 8 * 4 * 4]).unwrap();
+        let preview = preview_pixels(&image, 4, 4).unwrap();
+        assert_eq!(preview.dimensions(), (4, 2));
+        assert_eq!(preview.get_pixel(0, 0).0, [255; 3]);
+        let data = image.read().unwrap();
+        // Keep the PNG header and truncate the first data chunk.
+        let start = data.windows(4).position(|w| w == b"IDAT").unwrap();
+        assert!(from_bytes(&data[..start + 4]).is_err());
+        let png = thumbnail(&data, 4).unwrap();
+        assert_eq!(image::guess_format(&png).unwrap(), ImageFormat::Png);
+        let thumb = image::load_from_memory(&png).unwrap();
+        assert_eq!((thumb.width(), thumb.height()), (4, 2));
+    }
+
+    #[test]
+    fn a_matching_digest_does_not_make_invalid_image_data_trusted() {
+        let mut image = from_rgba(1, 1, vec![255; 4]).unwrap();
+        for bytes in [b"invalid".as_slice(), b"\x89PNG\r\n\x1a\n"] {
+            image.bytes = bytes.len();
+            image.id = format!("{:x}", Sha256::digest(bytes));
+            assert!(verify(&image, bytes).is_err());
+        }
+        image.reader = Some(Arc::new(Draft(Arc::from(b"invalid".as_slice()))));
+        assert!(preview_pixels(&image, 1, 1).is_err());
+    }
+
+    #[test]
+    fn incomplete_image_headers_and_missing_files_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.png");
+        assert!(from_file(&path).is_err());
+        for bytes in [b"\x89PNG\r\n\x1a\n".as_slice(), b"\xff\xd8\xff"] {
+            assert!(from_bytes(bytes).is_err());
+            assert!(thumbnail(bytes, 4).is_err());
+        }
+    }
+
+    #[test]
     fn image_import_checks_limits_and_detects_corruption() {
         assert!(from_bytes(b"not an image").is_err());
         assert!(from_rgba(80_000, 2, vec![]).is_err());

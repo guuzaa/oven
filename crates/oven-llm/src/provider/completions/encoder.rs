@@ -743,24 +743,6 @@ mod tests {
     }
 
     #[test]
-    fn encode_request_maps_tools_and_sampling() {
-        let req = Request {
-            tools: vec![Tool {
-                name: "get_weather".to_string(),
-                description: None,
-                input_schema: Arc::new(serde_json::json!({})),
-            }],
-            ..Default::default()
-        };
-        let options = CallOptions::new("gpt-4")
-            .temperature(0.5)
-            .top_p(0.9)
-            .max_tokens(100);
-        let wire = encode_request(&req, &options, Channels::default(), true).unwrap();
-        assert_eq!(wire.model, "gpt-4");
-    }
-
-    #[test]
     fn encode_request_sends_wire_id_not_slug() {
         let req = Request::default();
         let options = CallOptions::new("deepseek/deepseek-v4-flash:responses");
@@ -769,7 +751,7 @@ mod tests {
     }
 
     #[test]
-    fn encode_request_maps_rest() {
+    fn encode_request_maps_tools_sampling_and_stream_options() {
         let req = Request {
             tools: vec![Tool {
                 name: "get_weather".to_string(),

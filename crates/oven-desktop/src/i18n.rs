@@ -30,14 +30,33 @@ macro_rules! catalog {
 }
 
 catalog! {
+    AddImage:"添加图片","Attach image","画像を添付","이미지 첨부";
+    EnablePlugin:"批准并启用","Approve and enable","承認して有効にする","승인 후 사용";
+    DisablePlugin:"停用","Disable","無効にする","사용 중지";
+    InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";
+    Trace:"执行记录","Trace","実行履歴","실행 기록";
+    Effort:"推理强度","Reasoning","推論の強度","추론 강도";
+    GenericEffort:"通用推理强度","Reasoning (generic)","推論の強度（汎用）","일반 추론 강도";
+    GenericEffortHint:"模型未声明支持的档位，服务商可能忽略或拒绝所选强度。","This model does not list supported levels. The provider may ignore or reject your choice.","対応する強度が不明なため、プロバイダーが指定を無視または拒否する場合があります。","지원되는 강도가 명시되지 않아 제공업체가 선택을 무시하거나 거부할 수 있습니다.";
+    EffortOn:"开启","On","オン","켜기";
+    EffortOff:"关闭","Off","オフ","끄기";
+    EffortMinimal:"最低","Minimal","最小","최소";
+    EffortLow:"低","Low","低","낮음";
+    EffortMedium:"中","Medium","中","중간";
+    EffortHigh:"高","High","高","높음";
+    EffortExtra:"极高","Extra high","非常に高い","매우 높음";
+    EffortMax:"最高","Max","最大","최대";
+    ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
+    EditModelKeys:"↑ ↓ 选择模型，Enter 编辑配置","↑ ↓ to select a model, Enter to edit settings","↑ ↓ でモデルを選択、Enter で設定を編集","↑ ↓ 모델 선택, Enter 설정 편집";
+    NoteStart:"暂无项目记忆。可以导入项目指令或参考资料。","No project notes yet. Import instructions or reference material to get started.","メモはまだありません。指示や参考資料をインポートできます。","프로젝트 메모가 없습니다. 지침이나 참고 자료를 가져오세요.";
     Image:"图片","Image","画像","이미지";
     ImageMissing:"图片不可用","Image unavailable","画像を表示できません","이미지를 표시할 수 없습니다";
     Importing:"正在读取图片…","Loading image…","画像を読み込み中…","이미지 불러오는 중…";
     Cut:"剪切","Cut","切り取り","잘라내기";
     Paste:"粘贴","Paste","貼り付け","붙여넣기";
-    Fork:"从此处分叉","Branch from here","ここから分岐","여기서 분기";
-    DeleteProject:"删除项目","Delete project","プロジェクトを削除","프로젝트 삭제";
-    ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿？此操作无法撤销，项目文件将保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Project files will be kept.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。プロジェクトファイルは保持されます。","프로젝트의 모든 대화, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 프로젝트 파일은 유지됩니다.";
+    Fork:"从这里创建分支","Branch from here","ここから分岐","여기서 분기";
+    DeleteProject:"删除本项目所有对话","Delete all project chats","プロジェクトの全会話を削除","프로젝트 채팅 삭제";
+    ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿，并从最近项目中移除？此操作无法撤销。项目文件会保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Oven will remove the project from Recents and keep its files.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。最近の一覧から削除されますが、プロジェクトファイルは保持されます。","프로젝트의 모든 대화, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 최근 목록에서 제거되며 프로젝트 파일은 유지됩니다.";
     WorkedFor:"用时","Worked for","所要時間","소요 시간";
     Activity:"处理过程","Activity","処理履歴","작업 내역";
     Preferences:"设置","Settings","設定","설정";
@@ -49,7 +68,7 @@ catalog! {
     Memory:"项目记忆","Project memory","プロジェクトメモリ","프로젝트 메모리";
     NoteInstruction:"导入项目指令","Import instructions","指示をインポート","지침 가져오기";
     NoteReference:"导入历史资料","Import reference","資料をインポート","참고 자료 가져오기";
-    NotePreference:"人工偏好与指令","Preferences and instructions","設定と指示","환경설정 및 지침";
+    NotePreference:"偏好与指令","Preferences and instructions","設定と指示","환경설정 및 지침";
     NoteFact:"项目事实与资料","Project facts and references","プロジェクトの事実と資料","프로젝트 정보 및 자료";
     NoteReview:"请核对来源和内容，保存后写入项目记忆。正文最多 4,000 字。","Review the source and text before saving to project memory. Limit 4,000 characters.","保存前に出典と本文を確認してください。本文は4,000文字以内です。","프로젝트 메모리에 저장하기 전에 출처와 본문을 확인하세요. 본문은 최대 4,000자입니다.";
     CompactNotes:"压缩对话并提取记忆","Summarize and extract notes","会話を要約してメモを抽出","대화 요약 및 메모 추출";
@@ -57,7 +76,9 @@ catalog! {
     CodeChanged:"关联代码已变化，请核对正文后更新或标记过期。","Referenced code changed. Review this note and edit or deprecate it.","関連コードが変更されました。内容を確認して更新するか、廃止してください。","관련 코드가 변경되었습니다. 내용을 검토한 후 수정하거나 사용 중단으로 표시하세요.";
     CodeMatches:"关联文件与记录的版本一致。","Referenced files match the recorded revision.","関連ファイルは記録済みのバージョンと一致します。","관련 파일이 기록된 버전과 일치합니다.";
     CodeUnknown:"无法核对关联版本，请手动检查。","Could not compare the recorded revision. Review it manually.","バージョンを照合できません。手動で確認してください。","버전을 비교할 수 없습니다. 직접 확인하세요.";
-    NoteSearch:"搜索标题、正文或来源","Search summaries, text or sources","要約、本文、出典を検索","요약, 본문 또는 출처 검색";
+    NoteAll:"全部","All","すべて","전체";
+    NoteCurrent:"有效","Current","有効","유효";
+    NoteSearch:"搜索 ID、摘要、正文或来源","Search ID, summary, text or source","ID、要約、本文、出典を検索","ID, 요약, 본문 또는 출처 검색";
     NoteSummary:"摘要","Summary","要約","요약";
     NoteBody:"正文","Note text","本文","본문";
     NoteSave:"保存","Save","保存","저장";
@@ -71,9 +92,25 @@ catalog! {
     Environment:"运行环境","Environment","実行環境","실행 환경";
     MissingTool:"未在 PATH 中找到","Missing from PATH","PATH にありません","PATH에 없음";
     ToolHint:"仅检查可执行文件路径。安装工具或修改 PATH 后请重启 Oven。","Checks executable paths only. Restart Oven after changing PATH or installing tools.","実行ファイルのパスのみ確認します。ツールのインストールや PATH の変更後は Oven を再起動してください。","실행 파일 경로만 확인합니다. 도구 설치 또는 PATH 변경 후 Oven을 다시 시작하세요.";
+    General:"通用设置","General","一般設定","일반 설정";
+    DefaultMode:"新会话权限模式","Default chat mode","新規チャットのモード","새 채팅 모드";
+    DefaultModeHint:"Ask 只读，Agent 和 Plan 可修改文件","Ask is read-only. Agent and Plan can edit files.","Ask は読み取り専用、Agent と Plan は編集可能","Ask는 읽기 전용이며 Agent와 Plan은 편집 가능";
+    AutoMode:"默认","Default","既定","기본";
+    Appearance:"外观","Appearance","外観","테마";
+    Light:"浅色","Light","ライト","라이트";
+    Dark:"深色","Dark","ダーク","다크";
+    System:"跟随系统","System","システム","시스템";
+    FontSize:"字号大小","Font size","文字サイズ","글꼴 크기";
+    ChatOnly:"只影响会话内容的字号","Applies to chat messages only","チャット本文のみに適用","채팅 내용에만 적용";
+    Steps:"工作步骤展示","Work steps","作業ステップ","작업 단계";
+    FoldAfter:"回答结束后收起","Collapse after reply","回答後に折りたたむ","답변 후 접기";
+    KeepOpen:"保持展开","Keep expanded","展開したまま","펼친 상태 유지";
+    FoldedReplies:"收起后显示的回复","Replies when collapsed","折りたたみ時の表示","접었을 때 표시";
+    FinalOnly:"最终回复","Final reply","最後の回答","최종 답변";
+    AllReplies:"全部回复","All replies","すべての回答","모든 답변";
     Language:"界面语言","Language","表示言語","표시 언어";
     Mcp:"MCP 服务器","MCP servers","MCP サーバー","MCP 서버";
-    Skills:"技能 · SKILL","Skills · SKILL","スキル · SKILL","스킬 · SKILL";
+    Skills:"技能","Skills","スキル","스킬";
     SkillHint:"新建用户技能，下一次对话生效。项目 .oven/skills 下的同名技能优先。","Create a user skill for new chats. Project skills in .oven/skills take precedence.","ユーザースキルは新しいチャットに適用されます。.oven/skills の同名スキルが優先されます。","새 채팅에 적용됩니다. 프로젝트 .oven/skills의 같은 이름이 우선합니다.";
     SkillName:"技能名称","Skill name","スキル名","스킬 이름";
     BadSkill:"请填写全部内容。名称只允许字母、数字、连字符和下划线。","Complete all fields. Use letters, numbers, hyphens or underscores in names.","全項目を入力してください。名前には文字、数字、ハイフン、下線が使えます。","모든 항목을 입력하세요. 이름에는 문자, 숫자, 하이픈, 밑줄만 허용됩니다.";
@@ -99,7 +136,9 @@ catalog! {
     ModelHint:"打开项目后即可选择模型并配置服务商。","Open a project to select a model and configure a provider.","モデル選択とプロバイダー設定にはプロジェクトを開いてください。","프로젝트를 열어 모델을 선택하고 제공업체를 설정하세요.";
     Open:"打开项目","Open project","プロジェクトを開く","프로젝트 열기";
     Choose:"选择一个项目","Choose a project","プロジェクトを選択","프로젝트 선택";
+    ProjectRequired:"选择项目后即可输入消息","Open a project to type a message","プロジェクトを開くとメッセージを入力できます","프로젝트를 열면 메시지를 입력할 수 있습니다";
     ChooseHint:"选择你信任的文件夹，Oven 将在其中读取文件、执行命令和保存变更。","Choose a trusted folder. Oven can read files, run commands and save changes there.","信頼できるフォルダを選択してください。Oven はその中でファイルの読み取り、コマンドの実行、変更の保存を行えます。","신뢰하는 폴더를 선택하세요. Oven은 해당 폴더에서 파일을 읽고 명령을 실행하며 변경 사항을 저장할 수 있습니다.";
+    Conversation:"对话","Conversation","会話","대화";
     New:"新建对话","New chat","新しいチャット","새 채팅";
     PinChat:"置顶对话","Pin chat","チャットを固定","채팅 고정";
     UnpinChat:"取消置顶","Unpin chat","固定を解除","고정 해제";
@@ -119,6 +158,7 @@ catalog! {
     NoModelMatch:"没有匹配的模型。仍可输入完整的模型 ID 切换。","No matching models. You can still enter a full model ID to switch.","該当するモデルがありません。完全なモデル ID を入力して切り替えられます。","일치하는 모델이 없습니다. 전체 모델 ID를 입력해 전환할 수 있습니다.";
     Projects:"项目","Projects","プロジェクト","프로젝트";
 
+    SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索项目或对话","Search projects and chats","プロジェクトや会話を検索","프로젝트 및 채팅 검색";
     NoMatch:"未找到匹配的项目或对话","No matching projects or chats","該当する項目がありません","검색 결과 없음";
     Opening:"正在打开项目…","Opening project…","プロジェクトを開いています…","프로젝트 여는 중…";
@@ -155,7 +195,7 @@ catalog! {
     Save:"保存配置","Save settings","設定を保存","설정 저장";
     Settings:"模型设置","Model settings","モデル設定","모델 설정";
     Models:"选择模型","Select a model","モデルを選択","모델 선택";
-    Switch:"切换模型","Use model","モデルを使用","모델 사용";
+    Switch:"使用输入的 ID","Use typed ID","入力した ID を使用","입력한 ID 사용";
     Configure:"添加模型","Add model","モデルを追加","모델 추가";
     GoBack:"返回","Back","戻る","뒤로";
     Back:"返回对话","Back to chat","会話に戻る","채팅으로 돌아가기";
@@ -193,6 +233,8 @@ catalog! {
     PlanHelp:"分解任务并跟踪进度，也可修改文件和运行命令。","Plan and track steps. Can also edit files and run commands.","手順を整理し進捗を追跡します。編集やコマンド実行も可能です。","단계를 계획하고 추적합니다. 파일 수정과 명령 실행도 가능합니다.";
     AskHelp:"阅读项目并回答问题。运行命令前需你批准。","Read and explain the project. Commands require approval.","プロジェクトを読み解きます。コマンド実行には承認が必要です。","프로젝트를 읽고 설명합니다. 명령 실행에는 승인이 필요합니다.";
     Draft:"描述任务，输入 @ 引用项目文件…","Describe a task or type @ to mention a project file…","タスクを入力、@ でプロジェクトのファイルを参照…","작업을 입력하거나 @로 프로젝트 파일 참조…";
+    ManagePlugins:"查看和管理插件","View and manage plugins","プラグインを表示・管理","플러그인 보기 및 관리";
+    CommandKeys:"↑ ↓ 选择   ·   Tab 补全   ·   Esc 关闭","↑ ↓ select   ·   Tab complete   ·   Esc dismiss","↑ ↓ 選択   ·   Tab 補完   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab 완성   ·   Esc 닫기";
     MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss","↑ ↓ 選択   ·   Tab / Enter 挿入   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab / Enter 삽입   ·   Esc 닫기";
     FindingFiles:"正在查找文件…","Finding files…","ファイルを検索中…","파일 찾는 중…";
     NoFiles:"没有匹配的文件","No matching files","該当するファイルなし","일치하는 파일 없음";
@@ -234,6 +276,7 @@ catalog! {
 
     Retry:"重试","Retry","再試行","다시 시도";
     ProviderName:"服务商","Provider","プロバイダー","제공업체";
+    NotSelected:"未选择","None selected","未選択","선택 안 함";
     ActiveModel:"当前模型","Current model","使用中のモデル","현재 모델";
     FreeAnswer:"也可以在下方输入回答","Or type your own answer below","下に回答を入力することもできます","아래에 직접 답변을 입력해도 됩니다";
     Review:"确认请求","Review request","リクエストを確認","요청 검토";
@@ -280,7 +323,7 @@ impl Locale {
         usage: oven_llm::Usage,
         window: Option<u32>,
         provider_ms: u64,
-    ) -> String {
+    ) -> (String, String) {
         fn percent(part: u32, total: u32) -> String {
             if total == 0 {
                 return "—".into();
@@ -298,7 +341,9 @@ impl Locale {
             usage.input_tokens.saturating_add(usage.output_tokens),
             window.unwrap_or_default(),
         );
-        let cache = percent(usage.cache_read_tokens, usage.input_tokens);
+        let cache = usage
+            .cache_read_tokens
+            .map_or_else(|| "—".into(), |read| percent(read, usage.input_tokens));
         let speed = if provider_ms == 0 || usage.output_tokens == 0 {
             "—".into()
         } else {
@@ -307,14 +352,15 @@ impl Locale {
                 f64::from(usage.output_tokens) * 1000. / provider_ms as f64
             )
         };
-        match self {
-            Self::Zh => format!("上下文 {context}  ·  缓存命中 {cache}  ·  {speed} tokens/s"),
-            Self::En => format!("Context {context}  ·  Cache hit {cache}  ·  {speed} tokens/s"),
-            Self::Ja => {
-                format!("コンテキスト {context}  ·  キャッシュヒット {cache}  ·  {speed} tokens/s")
-            }
-            Self::Ko => format!("컨텍스트 {context}  ·  캐시 적중 {cache}  ·  {speed} tokens/s"),
-        }
+        let (label, hit) = match self {
+            Self::Zh => ("上下文", "缓存命中"),
+            Self::En => ("Context", "Cache hit"),
+            Self::Ja => ("コンテキスト", "キャッシュヒット"),
+            Self::Ko => ("컨텍스트", "캐시 적중"),
+        };
+        let summary = format!("{label} {context}");
+        let details = format!("{summary}  ·  {hit} {cache}  ·  {speed} tokens/s");
+        (summary, details)
     }
 
     pub fn age(self, seconds: u64) -> String {
@@ -446,24 +492,25 @@ mod tests {
         let usage = oven_llm::Usage {
             input_tokens: 80,
             output_tokens: 20,
-            cache_read_tokens: 50,
+            cache_read_tokens: Some(50),
             reasoning_tokens: 8,
         };
         assert_eq!(
-            Locale::Zh.token_usage(usage, Some(400), 500),
+            Locale::Zh.token_usage(usage, Some(400), 500).1,
             "上下文 25%  ·  缓存命中 62.5%  ·  40.0 tokens/s"
         );
         assert_eq!(
-            Locale::En.token_usage(usage, None, 0),
+            Locale::En.token_usage(usage, None, 0).1,
             "Context —  ·  Cache hit 62.5%  ·  — tokens/s"
         );
         assert!(
             Locale::En
                 .token_usage(usage, Some(200000), 500)
+                .0
                 .contains("<0.1%")
         );
         assert_eq!(
-            Locale::Zh.token_usage(Default::default(), Some(8192), 0),
+            Locale::Zh.token_usage(Default::default(), Some(8192), 0).1,
             "上下文 0%  ·  缓存命中 —  ·  — tokens/s"
         );
     }

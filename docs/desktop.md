@@ -3,7 +3,10 @@
 [oven-desktop](../crates/oven-desktop/) is a GPUI client for
 Apple Silicon macOS and Windows x64. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
-`Cargo.lock`. Use `cargo test --workspace --locked` for all eight crates.
+`Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
+
+For [Lua plugins](plugins.md), run `cargo run --locked -p oven-desktop` from the `plugin` checkout. The v0.2.0 downloads predate plugins. Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
+
 The default members keep GPUI out of CLI builds on other targets.
 
 ## Install the desktop preview
@@ -42,7 +45,11 @@ onboarding still need release acceptance.
 cargo run --locked -p oven-desktop
 ```
 
-Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
+Oven starts a new chat in the folder supplied on the command line or the
+most recent available desktop project. When no project is selected, the
+chat stays visible with typing, attachments and sending disabled. Use the
+folder button above the draft or **Open project** (打开项目) to select a
+trusted directory. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
 integrations.
 If prompted, choose a provider and enter an API key. Review the model ID
@@ -94,8 +101,10 @@ repeatable tasks and batch cost report.
 
 ## Project memory
 
-Choose **Project memory** above **Settings** in the sidebar to search the active project's notes
-by ID, summary, content or source. Select a note to inspect its location
+Open **Settings → Project memory** to search the active project's notes
+by ID, summary, content or source. Combine search with **All**, **Current**
+or **Deprecated**. The counter shows matches and the total number of notes.
+Select a note to inspect its location
 and source, edit the summary and text, then choose **Save** or press ⌘S
 on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second
 click and keeps the file. **Cancel** discards the edit. Leaving the panel
@@ -140,9 +149,25 @@ and unsent input.
 
 ## Desktop controls
 
-Oven follows the system appearance. It matches the system language to
-Simplified Chinese, English, Japanese or Korean and defaults to English
-for other languages. Use **Settings → Language** to switch immediately. Oven stores the choice in `~/.oven/desktop-language`.
+**Settings → General** controls the mode for new chats, light, dark or
+system appearance, message font size and how completed work steps and
+intermediate replies appear. Oven saves these preferences and the interface
+language in `~/.oven/config.toml`. On the first launch without a `[desktop]`
+section it imports existing `desktop-settings.json` and `desktop-language`
+preferences. The old files are no longer updated.
+
+```toml
+[desktop]
+language = "zh-CN"   # zh-CN, en, ja, ko. Omit to use the system language.
+appearance = "light" # light, dark, system
+font_size = 15       # 12–22 px
+expand_steps = false
+all_replies = false
+# mode = "ask"       # ask, plan, agent. Omit for the default mode.
+```
+
+Only the user config controls these preferences. A project's `.oven.toml`
+cannot override them. Use **Settings → General → Language** to switch immediately.
 Messages, tool output and backend diagnostics keep their original text.
 
 Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode
@@ -324,6 +349,23 @@ temporary home against a local HTTP fixture. It rejects the first setup,
 accepts the correction, advertises a second model and verifies the request
 uses that model. The check requires an intermediate streamed fragment,
 one message submission and a saved final reply. It uses dummy credentials.
+
+For a native redraw benchmark, run the following from the repository root
+with a visible desktop. On Windows add `.exe` to the binary path.
+
+```sh
+cargo build --release --locked -p oven-desktop
+python3 -B crates/oven-desktop/package/render_check.py target/release/oven-desktop
+```
+
+The script creates a temporary home and project. It requests 24 redraws
+100 ms apart for each scene, first a 500-paragraph answer after 1,000 messages,
+then a list of 1,000 workspace notes. Keep the window visible and avoid mouse
+movement during the run. The timer spans desktop render through the final
+GPUI paint callback, excluding GPU presentation. Median and p95 skip the first
+two frames. Total time includes every frame, including extra animation
+redraws. macOS also reports peak RSS for the entire window check.
+Pass multiple instrumented binaries to run them sequentially.
 
 The standalone window check requires a directory and uses the minimum window size
 of 780 × 580. It checks that long errors and notices leave room for answers,

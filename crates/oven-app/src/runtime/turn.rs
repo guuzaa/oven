@@ -86,8 +86,19 @@ impl Runtime {
     /// Runs one turn: for `prompt`, or, when there is none, for the notices
     /// waiting in the inbox.
     pub(crate) async fn start_turn(&mut self, prompt: Option<(String, Vec<oven_llm::ImageRef>)>) {
+        self.start_with_instructions(TurnId::next(), prompt, String::new(), vec![], None)
+            .await;
+    }
+
+    pub(super) async fn start_with_instructions(
+        &mut self,
+        turn_id: TurnId,
+        prompt: Option<(String, Vec<oven_llm::ImageRef>)>,
+        instructions: String,
+        prefer_tools: Vec<String>,
+        bundled_command: Option<Arc<super::plugins::Active>>,
+    ) {
         self.sync_selection();
-        let turn_id = TurnId::next();
         tracing::info!(
             target: AGENT_TARGET,
             turn_id = turn_id.0,
@@ -106,6 +117,13 @@ impl Runtime {
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
+        let has_command = bundled_command.is_some();
+        let hooks = self.plugins.prepare_turn(bundled_command, &mut self.agent);
+        if let Some(h) = &hooks {
+            ctx.hooks = Some(h.clone());
+        }
+        ctx.prefer_tools = prefer_tools.into();
+        ctx.instructions = (!instructions.is_empty()).then(|| instructions.into());
         ctx.session_id = self.session.as_ref().map(|store| store.current_id());
         self.shared.events.emit_agent(
             self.agent.id(),
@@ -152,6 +170,17 @@ impl Runtime {
         // finishes afterwards finds an idle agent and wakes it.
         self.shared.inbox().finish(result.is_err());
         self.control.end_turn();
+        if has_command {
+            self.agent.set_extension_tools(self.plugins.tools(None));
+        }
+        self.plugins.release_turn();
+        self.shared.state.send_if_modified(|s| {
+            if s.plugin_status.is_empty() {
+                return false;
+            }
+            s.plugin_status = Default::default();
+            true
+        });
 
         if let Some(store) = &self.session {
             self.agent.ensure_session_meta(store.root.clone());
@@ -167,10 +196,14 @@ impl Runtime {
         // still reaches the summary. Cancelling it drops only the summary:
         // the turn that just finished stays persisted, the same way a
         // cancelled turn keeps the steps that already completed.
-        let cancelled = result.as_ref().is_err_and(|error| error.is_cancelled());
+        let keep_prefix = result.as_ref().is_err_and(|error| {
+            error.is_cancelled()
+                || hooks
+                    .is_some_and(|h| h.aborted() || error.message == oven_proto::MAX_ITERS_EXCEEDED)
+        });
         self.sync_selection();
         let auto_compact = result.is_ok().then(|| self.arm_auto_compact()).flatten();
-        if result.is_ok() || (cancelled && self.agent.history().len() != 0) {
+        if result.is_ok() || (keep_prefix && self.agent.history().len() != 0) {
             self.persist_turn().await;
         }
 

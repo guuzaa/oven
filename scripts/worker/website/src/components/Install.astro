@@ -1,52 +1,84 @@
 ---
 import { Copy } from "@lucide/astro";
-const origin = Astro.site!.origin;
+const endpoint = new URL("/install", Astro.site).href;
+const installers = [
+  ["macOS / Linux", "curl -fsSL " + endpoint + " | bash"],
+  ["Windows", "irm " + endpoint + " | iex"],
+];
 ---
 
-<div id="install" class="min-w-0 rounded-2xl bg-[#202022] p-6 text-left text-white sm:p-8">
-  <h3 class="text-xl font-semibold">Oven CLI</h3>
-  <div class="my-5 flex flex-wrap gap-4 text-sm">
-    {["macOS / Linux", "PowerShell"].map((label, i) => (
+<div id="install" class="@container min-w-0 rounded-2xl bg-[#202022] p-5 text-left text-white max-[360px]:p-3 sm:p-8">
+  <h3 class="text-xl font-semibold">Install the Oven CLI</h3>
+  <div hidden class="my-3 flex flex-wrap gap-x-5 text-sm" role="group" aria-label="Operating system">
+    {installers.map(([label], i) => (
       <button
         aria-pressed={!i}
-        class="border-b border-transparent pb-1 text-zinc-400 aria-pressed:border-orange-400 aria-pressed:text-white"
+        aria-controls={"command-" + i}
+        class="min-h-11 border-b-2 border-transparent text-zinc-400 hover:text-white aria-pressed:border-orange-400 aria-pressed:text-white"
       >
         {label}
       </button>
     ))}
   </div>
-  <div class="flex items-center gap-3 rounded-lg bg-black/25 p-3 text-sm">
-    <code class="grow break-all">curl -fsSL {origin}/install | bash</code>
-    <button aria-label="Copy install command" class="p-1 text-orange-300">
-      <Copy size={16} />
-    </button>
-  </div>
-  <p class="mt-4 text-sm leading-6 text-zinc-400">
-    <span role="status"></span>Restart your terminal, run <code>oven model add</code>, then run{" "}
-    <code>oven</code> in your project.
-  </p>
+  {installers.map(([, command], i) => (
+    <div id={"command-" + i}>
+      <p class="my-2 text-sm text-zinc-300">
+        {i ? "Run in PowerShell on Windows" : "Run in Terminal on macOS or Linux"}
+      </p>
+      <div class="flex items-center gap-2 @max-[300px]:flex-col @max-[300px]:items-end rounded-lg bg-black/25 p-2 sm:pl-3 text-xs leading-5 sm:text-[13px]">
+        <code class="min-w-0 grow select-all [overflow-wrap:anywhere]">{command}</code>
+        <button
+          hidden
+          aria-label="Copy install command"
+          title="Copy install command"
+          class="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg text-orange-300 hover:bg-white/10"
+        >
+          <Copy size={18} />
+          <span class="@min-[300px]:hidden">Copy</span>
+        </button>
+      </div>
+    </div>
+  ))}
+  <p role="status" class="min-h-7 text-sm leading-6 text-orange-200"></p>
+  <ol class="list-decimal space-y-2 pl-5 text-sm leading-6 text-zinc-300">
+    <li>Restart your terminal after installation.</li>
+    <li>
+      Run <code class="text-white">oven model add</code> to set up your provider and API key.
+    </li>
+    <li>
+      Open your project folder in the terminal and run <code class="text-white">oven</code>.
+    </li>
+  </ol>
 </div>
 <script>
   const install = document.querySelector("#install")!;
-  const tabs = install.querySelectorAll<HTMLButtonElement>("[aria-pressed]");
-  const code = install.querySelector("code")!;
+  const group = install.querySelector<HTMLElement>("[role=group]")!;
   const status = install.querySelector("[role=status]")!;
-  const endpoint = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)
-    ? new URL("/install", import.meta.env.SITE).href
-    : location.origin + "/install";
-  function select(windows: boolean) {
-    tabs.forEach((tab, i) => tab.setAttribute("aria-pressed", String(Boolean(i) === windows)));
-    code.textContent = windows ? "irm " + endpoint + " | iex" : "curl -fsSL " + endpoint + " | bash";
+  const tabs = group.querySelectorAll("button");
+  function select(index: number) {
+    tabs.forEach((tab, i) => {
+      tab.setAttribute("aria-pressed", String(i === index));
+      document.getElementById(tab.getAttribute("aria-controls")!)!.hidden = i !== index;
+    });
     status.textContent = "";
   }
-  select(/Windows/i.test(navigator.userAgent));
-  tabs.forEach((tab, i) => (tab.onclick = () => select(Boolean(i))));
-  install.querySelector<HTMLButtonElement>("[aria-label]")!.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(code.textContent!);
-      status.textContent = "Copied. ";
-    } catch {
-      status.textContent = "Select the command and copy it manually. ";
-    }
-  };
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => select(i);
+    const panel = document.getElementById(tab.getAttribute("aria-controls")!)!;
+    const code = panel.querySelector("code")!;
+    const copy = panel.querySelector("button")!;
+    copy.hidden = false;
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent!);
+        if (!panel.hidden) status.textContent = "Command copied.";
+      } catch {
+        if (panel.hidden) return;
+        window.getSelection()?.selectAllChildren(code);
+        status.textContent = "Copy the selected text manually.";
+      }
+    };
+  });
+  select(/Windows/i.test(navigator.userAgent) ? 1 : 0);
+  group.hidden = false;
 </script>

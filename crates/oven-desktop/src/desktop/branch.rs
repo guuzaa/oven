@@ -107,35 +107,26 @@ impl Desktop {
             cx.write_to_clipboard(ClipboardItem::new_string(row.body.clone()));
         } else if !row.images.is_empty() {
             let images = row.images.clone();
-            cx.spawn(async move |view, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async move {
-                        images
-                            .into_iter()
-                            .map(|image| {
-                                let format = if image.media_type == "image/png" {
-                                    ImageFormat::Png
-                                } else {
-                                    ImageFormat::Jpeg
-                                };
-                                Ok(ClipboardEntry::Image(Image::from_bytes(
-                                    format,
-                                    image.read()?.to_vec(),
-                                )))
-                            })
-                            .collect::<Result<Vec<_>, String>>()
+            let job = cx.background_executor().spawn(async move {
+                images
+                    .into_iter()
+                    .map(|image| {
+                        let format = if image.media_type == "image/png" {
+                            ImageFormat::Png
+                        } else {
+                            ImageFormat::Jpeg
+                        };
+                        Ok(ClipboardEntry::Image(Image::from_bytes(
+                            format,
+                            image.read()?.to_vec(),
+                        )))
                     })
-                    .await;
-                let _ = view.update(cx, |s, cx| match result {
-                    Ok(entries) => cx.write_to_clipboard(ClipboardItem { entries }),
-                    Err(e) => {
-                        s.error = Some(e.into());
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
+                    .collect::<Result<Vec<_>, String>>()
+            });
+            Self::on_task(job, cx, |s, result, cx| match result {
+                Ok(entries) => cx.write_to_clipboard(ClipboardItem { entries }),
+                Err(e) => s.error = Some(e.into()),
+            });
         } else if let RowKind::Tool(title) = &row.kind {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 row.detail.as_ref().unwrap_or(title).clone(),
@@ -154,7 +145,7 @@ impl Desktop {
         cx.notify();
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];
-        if c.panel != Panel::Chat {
+        if c.panel() != Panel::Chat {
             return;
         }
         if action == Key::Copy {
@@ -206,23 +197,18 @@ impl Desktop {
             let key = session.branch(&path, branch.index, branch.answer).await?;
             Ok::<_, anyhow::Error>((key, branch.draft))
         });
-        cx.spawn(async move |view, cx| {
-            let result = task.await.map_err(anyhow::Error::from).and_then(|r| r);
-            let _ = view.update(cx, |s, cx| {
-                s.branching = false;
-                match result {
-                    Ok((key, draft)) => {
-                        s.load_history(vec![root.clone()], cx);
-                        if s.active == Some(id) && !s.navigation.loading() {
-                            s.open_with_draft(root, key, draft, cx);
-                        }
+        Self::on_result(task, cx, move |s, result, cx| {
+            s.branching = false;
+            match result {
+                Ok((key, draft)) => {
+                    s.load_history(vec![root.clone()], cx);
+                    if s.active == Some(id) && !s.navigation.loading() {
+                        s.open_with_draft(root, key, draft, cx);
                     }
-                    Err(e) => s.error = Some(e.to_string().into()),
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(e) => s.error = Some(e.to_string().into()),
+            }
+        });
     }
 }
 

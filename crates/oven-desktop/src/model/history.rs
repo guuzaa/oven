@@ -171,6 +171,67 @@ impl HistoryCache {
     }
 }
 impl History {
+    fn apply_tool_result(
+        &mut self,
+        matched: Option<(&oven_llm::ToolUse, usize)>,
+        content: &[ContentBlock],
+        is_error: bool,
+        timestamp: u64,
+    ) {
+        let output = content
+            .iter()
+            .filter_map(|b| {
+                if let ContentBlock::Text { text } = b {
+                    Some(text.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some((call, index)) = matched {
+            if matches!(self.rows[index].kind, RowKind::Question(_)) {
+                if !is_error && let Some(reply) = Row::answer(&output) {
+                    self.rows.push(Arc::new(reply));
+                    return;
+                }
+                let mut row = Row::new(RowKind::Tool(call.name().into()), output);
+                row.failed = is_error;
+                self.rows.push(Arc::new(row));
+                return;
+            }
+            let row = Arc::make_mut(&mut self.rows[index]);
+            row.timestamp_ms = Some(timestamp);
+            row.body = output;
+            row.failed = is_error;
+            if matches!(call.name(), "file_edit" | "file_write")
+                && let Some(path) = call.input()["path"].as_str()
+                && let Some(detail) = if is_error {
+                    Some(row.body.as_str())
+                } else {
+                    row.detail.as_deref()
+                }
+            {
+                let files = Arc::make_mut(&mut self.files);
+                let index = files
+                    .iter()
+                    .position(|file| file.path == path)
+                    .unwrap_or_else(|| {
+                        files.push(FileChange {
+                            path: path.into(),
+                            ..Default::default()
+                        });
+                        files.len() - 1
+                    });
+                files[index].append(detail, is_error);
+            }
+        } else {
+            let mut row = Row::new(RowKind::Tool(String::new()), output);
+            row.failed = is_error;
+            self.rows.push(Arc::new(row));
+        }
+    }
+
     fn append(&mut self, messages: &[HistoryEntry], start: usize) -> bool {
         let mut calls = std::collections::HashMap::new();
         for (i, entry) in messages.iter().enumerate().skip(start) {
@@ -225,58 +286,12 @@ impl History {
                         content,
                         is_error,
                     } => {
-                        let output = content
-                            .iter()
-                            .filter_map(|b| {
-                                if let ContentBlock::Text { text } = b {
-                                    Some(text.as_str())
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        if let Some((call, index)) = calls.remove(tool_use_id.as_str()) {
-                            if matches!(self.rows[index].kind, RowKind::Question(_)) {
-                                if !is_error && let Some(reply) = Row::answer(&output) {
-                                    self.rows.push(Arc::new(reply));
-                                    continue;
-                                }
-                                let mut row = Row::new(RowKind::Tool(call.name().into()), output);
-                                row.failed = *is_error;
-                                self.rows.push(Arc::new(row));
-                                continue;
-                            }
-                            let row = Arc::make_mut(&mut self.rows[index]);
-                            row.timestamp_ms = Some(entry.timestamp);
-                            row.body = output;
-                            row.failed = *is_error;
-                            if matches!(call.name(), "file_edit" | "file_write")
-                                && let Some(path) = call.input()["path"].as_str()
-                                && let Some(detail) = if *is_error {
-                                    Some(row.body.as_str())
-                                } else {
-                                    row.detail.as_deref()
-                                }
-                            {
-                                let files = Arc::make_mut(&mut self.files);
-                                let index = files
-                                    .iter()
-                                    .position(|file| file.path == path)
-                                    .unwrap_or_else(|| {
-                                        files.push(FileChange {
-                                            path: path.into(),
-                                            ..Default::default()
-                                        });
-                                        files.len() - 1
-                                    });
-                                files[index].append(detail, *is_error);
-                            }
-                        } else {
-                            let mut row = Row::new(RowKind::Tool(String::new()), output);
-                            row.failed = *is_error;
-                            self.rows.push(Arc::new(row));
-                        }
+                        self.apply_tool_result(
+                            calls.remove(tool_use_id.as_str()),
+                            content,
+                            *is_error,
+                            entry.timestamp,
+                        );
                     }
                     _ => {}
                 }

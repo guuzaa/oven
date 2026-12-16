@@ -11,9 +11,9 @@ use std::sync::Arc;
 use oven_llm::{Client, Message, ModelId, ReasoningEffort, Router, RouterHandle};
 
 use crate::core::history::History;
-use crate::core::prompt_template::PLAN_REMINDER_AFTER_MISSES;
 use crate::core::selection::Selection;
 use crate::core::tool::Tool;
+use oven_plugin::checklist::{Checklist, Decision, Phase, Policy};
 use oven_proto::AgentEvent;
 use oven_proto::AgentId;
 use oven_proto::AgentMode;
@@ -21,6 +21,8 @@ use oven_proto::EventSink;
 use oven_proto::Record;
 use oven_proto::TodoList;
 
+mod discovery;
+pub use discovery::DiscoveryMode;
 mod notify;
 mod request;
 mod step;
@@ -36,16 +38,22 @@ pub fn router_handle(router: Router) -> RouterHandle {
 /// The conversation driver. Holds tools and dispatches tool calls returned by
 /// the provider until the provider replies without tool calls.
 pub struct Agent {
+    group_scope: Option<Vec<String>>,
+    discovery_mode: DiscoveryMode,
+    discovery: discovery::Discovery,
+    workspace: Option<std::path::PathBuf>,
     id: AgentId,
     router: RouterHandle,
     pub(crate) tools: Vec<Arc<dyn Tool>>,
     pub(crate) history: History,
     selection: Selection,
     system: Option<String>,
+    builtin_count: usize,
     todos: TodoList,
     todo_written_this_turn: bool,
     /// Plan-mode tool rounds since the last checklist write or reminder.
     todo_misses: u8,
+    checklist: Option<Arc<dyn Policy>>,
     /// The checklist changed and the next request should show it once.
     pub(crate) todo_notice: bool,
 }
@@ -60,8 +68,13 @@ impl Agent {
     /// snapshotting it, so a `/setup` or `/model` switch reaches both.
     pub fn with_router(router: RouterHandle, tools: Vec<Arc<dyn Tool>>) -> Self {
         Self {
+            group_scope: None,
+            discovery_mode: Default::default(),
+            discovery: Default::default(),
+            workspace: None,
             id: AgentId::next(),
             router,
+            builtin_count: tools.len(),
             tools,
             history: History::new(),
             selection: Selection::new(AgentMode::Agent, ModelId::new("default"), None),
@@ -69,8 +82,20 @@ impl Agent {
             todos: TodoList::default(),
             todo_written_this_turn: false,
             todo_misses: 0,
+            checklist: None,
             todo_notice: false,
         }
+    }
+
+    /// Install the current extension snapshot between turns.
+    pub fn set_extension_tools(&mut self, tools: Vec<Arc<dyn Tool>>) {
+        self.discovery.active = None;
+        self.tools.truncate(self.builtin_count);
+        self.tools.extend(tools);
+    }
+
+    pub fn builtin_names(&self) -> impl Iterator<Item = &str> {
+        self.tools[..self.builtin_count].iter().map(|t| t.name())
     }
 
     pub fn with_id(mut self, id: AgentId) -> Self {
@@ -89,6 +114,72 @@ impl Agent {
 
     pub fn model(&self) -> ModelId {
         self.selection.model().0
+    }
+
+    /// Preserve a child role's allowlist across remote list changes.
+    pub fn with_group_scope(mut self, names: Option<Vec<String>>) -> Self {
+        self.group_scope = names;
+        self
+    }
+
+    fn refresh_groups(&mut self) {
+        let mut updates = std::collections::BTreeMap::new();
+        for t in &self.tools[..self.builtin_count] {
+            if !t.available()
+                && !updates.contains_key(&t.group())
+                && let Some(next) = t.group_update()
+            {
+                updates.insert(t.group(), next);
+            }
+        }
+        for (group, next) in updates {
+            let mut names = std::collections::HashSet::new();
+            if next.iter().any(|t| {
+                t.group() != group
+                    || matches!(t.name(), "tool_search" | "tool_invoke")
+                    || !names.insert(t.name())
+                    || self
+                        .tools
+                        .iter()
+                        .any(|old| old.name() == t.name() && old.group() != group)
+            }) {
+                tracing::warn!(%group, "rejected conflicting tool listing");
+                continue;
+            }
+            // Keep an unavailable source if the server temporarily lists no permitted tools.
+            let next: Vec<_> = next
+                .into_iter()
+                .filter(|t| {
+                    self.group_scope
+                        .as_ref()
+                        .is_none_or(|names| names.iter().any(|n| n == t.name()))
+                })
+                .collect();
+            if next.is_empty() {
+                continue;
+            }
+            self.discovery.active = None;
+            let extensions = self.tools.split_off(self.builtin_count);
+            self.tools.retain(|t| t.group() != group);
+            self.tools.extend(next);
+            self.builtin_count = self.tools.len();
+            self.tools.extend(extensions);
+        }
+    }
+
+    pub fn with_discovery(mut self, mode: DiscoveryMode) -> Self {
+        self.discovery_mode = mode;
+        self.reset_discovery();
+        self
+    }
+
+    pub fn with_workspace(mut self, root: Option<std::path::PathBuf>) -> Self {
+        self.workspace = root;
+        self
+    }
+
+    pub(crate) fn reset_discovery(&mut self) {
+        self.discovery.reset();
     }
 
     pub fn with_system(mut self, content: impl Into<String>) -> Self {
@@ -147,6 +238,28 @@ impl Agent {
         self.selection.mode()
     }
 
+    pub fn with_checklist(mut self, policy: impl Policy + 'static) -> Self {
+        self.checklist = Some(Arc::new(policy));
+        self
+    }
+
+    fn checklist_decision(&self, phase: Phase, changed: bool) -> Decision<'_> {
+        let Some(policy) = &self.checklist else {
+            return Decision::default();
+        };
+        if self.todos.is_empty() && self.todo_misses == 0 {
+            return Decision::default();
+        }
+        policy.evaluate(Checklist {
+            phase,
+            mode: self.mode().label(),
+            misses: self.todo_misses,
+            nonempty: !self.todos.is_empty(),
+            finished: self.todos.is_finished(),
+            changed,
+        })
+    }
+
     pub fn set_todos(&mut self, todos: TodoList) {
         self.todos = todos;
         self.todo_notice = !self.todos.is_empty();
@@ -161,7 +274,7 @@ impl Agent {
     }
 
     fn dismiss_finished_todos(&mut self, sink: &mut impl EventSink) {
-        if !self.todos.is_finished() {
+        if !self.checklist_decision(Phase::Begin, false).dismiss {
             return;
         }
         self.todos = TodoList::default();
@@ -203,6 +316,7 @@ impl Agent {
     }
 
     pub fn clear_history(&mut self) {
+        self.reset_discovery();
         self.history.clear();
         self.todo_misses = 0;
         self.todo_notice = false;
@@ -210,12 +324,7 @@ impl Agent {
 
     pub(crate) fn acknowledge_request_notes(&mut self) {
         self.todo_notice = false;
-        if self.mode() == AgentMode::Plan
-            && !self.todos.is_empty()
-            && self.todo_misses >= PLAN_REMINDER_AFTER_MISSES
-        {
-            self.todo_misses = 0;
-        }
+        self.todo_misses = self.checklist_decision(Phase::Accepted, false).misses;
     }
 
     /// Replace the entire history with records loaded from a persisted
@@ -223,6 +332,7 @@ impl Agent {
     /// assistant message). The cumulative total is rebuilt from the restored
     /// usage.
     pub fn restore_history(&mut self, records: Vec<Record>) {
+        self.reset_discovery();
         self.history.set_messages_with_records(records);
     }
 
@@ -258,6 +368,7 @@ impl Agent {
     /// The removed turn's cumulative token usage is rolled back out of the
     /// running total.
     pub fn rewind_last_turn(&mut self) -> Option<Message> {
+        self.reset_discovery();
         let removed = self.history.rewind_last_turn();
         if removed.is_some() {
             self.todo_misses = 0;

@@ -1,3 +1,4 @@
+use super::panels::{Panel, PanelNavigation};
 use super::provider::ProviderForm;
 use super::{Activity, Field, FileList, Reading};
 use crate::{
@@ -8,19 +9,6 @@ use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Input, UserResponse};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
-
-pub(super) const MODES: [AgentMode; 3] = [AgentMode::Agent, AgentMode::Plan, AgentMode::Ask];
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Panel {
-    Chat,
-    Providers,
-    Setup,
-    Models,
-    Files,
-    Patch,
-    Trace,
-    Memory,
-}
 
 #[derive(Default)]
 struct Feedback {
@@ -56,6 +44,8 @@ pub(super) struct PromptState {
     pub(super) options: ScrollHandle,
 }
 pub(super) struct Composer {
+    pub(super) command_cursor: Option<usize>,
+    pub(super) commands_hidden: bool,
     pub(super) mentions: super::mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
@@ -65,7 +55,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Chat {
-    pub(super) notes: super::view::memory::Notes,
+    pub(super) notes: super::memory::Notes,
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
     pub(super) composer: Composer,
@@ -75,19 +65,22 @@ pub(super) struct Chat {
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
+    pub(super) provider_cursor: Option<oven_llm::ProviderName>,
+    pub(super) provider_scroll: ScrollHandle,
+    pub(super) model_menu: bool,
+    pub(super) model_cursor: Option<String>,
+    pub(super) model_scroll: ScrollHandle,
     pub(super) expanded_provider: Option<String>,
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
     pub(super) activity: Activity,
-    pub(super) patch: super::view::patch::Patch,
+    pub(super) patch: super::patch::Patch,
     pub(super) files: FileList,
-    pub(super) trace: super::view::trace::TracePanel,
+    pub(super) trace: super::trace::TracePanel,
     pub(super) reading: Reading,
     pub(super) changes: Reading,
-    pub(super) panel: Panel,
-    // First entry is the panel beneath settings. Later entries are nested pages.
-    settings_path: Vec<Panel>,
+    panels: PanelNavigation,
     pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
 }
@@ -101,20 +94,24 @@ impl Chat {
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
-        let activity = Activity::new(&frame);
+        let activity = Activity::new(&frame, cx.global());
         let list = ListState::new(activity.len(&frame), ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
-        let panel = if frame.levels.provider.needs_setup() {
-            Panel::Providers
-        } else {
-            Panel::Chat
-        };
         let model = Field::new(Key::FilterModels, false, cx);
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
+        cx.observe(&model, |s, field, cx| {
+            if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
+                && chat.model == field
+            {
+                chat.model_cursor = None;
+                chat.model_scroll.set_offset(Default::default());
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             modified,
             root,
@@ -126,9 +123,13 @@ impl Chat {
             frame,
             list,
             activity,
-            panel,
-            settings_path: Vec::new(),
+            panels: PanelNavigation::new(Panel::Chat),
             model,
+            provider_cursor: None,
+            provider_scroll: ScrollHandle::new(),
+            model_menu: false,
+            model_cursor: None,
+            model_scroll: ScrollHandle::new(),
             expanded_provider: None,
             todos_open: false,
             mode_cursor: None,
@@ -136,7 +137,7 @@ impl Chat {
             commands_sent: 0,
             reading: Reading::default(),
             changes: Reading::default(),
-            notes: super::view::memory::Notes::new(memory, cx),
+            notes: super::memory::Notes::new(memory, cx),
             setup: ProviderForm::new(cx),
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
@@ -145,6 +146,8 @@ impl Chat {
                 options: ScrollHandle::new(),
             },
             composer: Composer {
+                command_cursor: None,
+                commands_hidden: false,
                 mentions: Default::default(),
                 draft: Field::new(Key::Draft, false, cx),
                 last: String::new(),
@@ -211,6 +214,13 @@ impl Chat {
             && (self.frame.history.rows.is_empty() || self.frame.levels.session.id.is_some())
             && self.idle()
     }
+    // Waiting for a mode or model command does not start a conversation.
+    pub(super) fn show_empty_chat(&self) -> bool {
+        self.list.item_count() == 0
+            && self.frame.levels.phase.is_idle()
+            && self.frame.pending.is_none()
+    }
+
     pub(super) fn idle(&self) -> bool {
         self.tx.is_closed()
             || (self.frame.levels.phase.is_idle()
@@ -267,7 +277,7 @@ impl Chat {
         {
             self.setup.configuring = false;
             if frame.error.is_none() && !frame.levels.provider.needs_setup() {
-                if self.panel == Panel::Setup {
+                if self.panel() == Panel::Setup {
                     self.switch_panel(Panel::Chat);
                 }
                 self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
@@ -283,7 +293,7 @@ impl Chat {
             self.todos_open = false;
         }
         if frame.pending.is_some() || frame.levels.phase.is_active() {
-            self.mode_cursor = None;
+            self.close_pickers();
         }
         if frame.levels.phase.is_idle()
             && !frame.awaiting_turn
@@ -312,7 +322,7 @@ impl Chat {
             true
         }
     }
-    fn slash(&mut self, name: &str, args: String) -> bool {
+    pub(super) fn slash(&mut self, name: &str, args: String) -> bool {
         self.command(Command::Submit {
             input: Input::Slash {
                 name: name.into(),
@@ -352,73 +362,83 @@ impl Chat {
             self.command(Command::SetMode { mode });
         }
     }
+    pub(super) fn panel(&self) -> Panel {
+        self.panels.current()
+    }
+
+    fn clear_setup(&mut self, cx: &mut App) {
+        self.setup
+            .key
+            .update(cx, |field, cx| field.set(String::new(), cx));
+        self.feedback.local = None;
+    }
+
     pub(super) fn back(&mut self, cx: &mut App) -> bool {
-        if self.panel == Panel::Memory && self.notes.back(cx) {
-            return false;
-        }
-        if self.panel == Panel::Setup {
-            self.setup
-                .key
-                .update(cx, |field, cx| field.set(String::new(), cx));
-            self.feedback.local = None;
-            if !self.in_settings() {
-                self.switch_panel(Panel::Providers);
+        if self.panel() == Panel::Memory {
+            if self.notes.back(cx) {
                 return false;
             }
+            self.notes.release_list();
         }
-        if let Some(previous) = self.settings_path.pop() {
-            self.panel = previous;
-            return self.settings_path.is_empty();
+        if self.panel() == Panel::Setup {
+            self.clear_setup(cx);
+        }
+        if self.in_settings() {
+            return self.panels.back_in_settings();
+        }
+        self.switch_panel(if self.panel() == Panel::Setup {
+            Panel::Providers
         } else {
-            self.switch_panel(Panel::Chat);
-        }
+            Panel::Chat
+        });
         false
     }
-
     pub(super) fn in_settings(&self) -> bool {
-        !self.settings_path.is_empty()
+        self.panels.in_settings()
     }
-
     pub(super) fn background_panel(&self) -> Panel {
-        match self.settings_path.first() {
-            // A form's input entities can only be mounted in one place.
-            Some(Panel::Models | Panel::Providers | Panel::Setup | Panel::Memory) => Panel::Chat,
-            Some(origin) => *origin,
-            None => self.panel,
-        }
+        self.panels.background()
     }
-
     pub(super) fn open_panel(&mut self, panel: Panel, from_settings: bool) {
         if from_settings || self.in_settings() {
-            self.settings_path.push(self.panel);
-            self.panel = panel;
+            self.panels.push_settings(panel);
         } else {
             self.switch_panel(panel);
         }
     }
-
     pub(super) fn leave_settings(&mut self, cx: &mut App) {
-        if let Some(&origin) = self.settings_path.first() {
-            if self.panel == Panel::Setup {
-                self.back(cx);
-            }
-            self.panel = origin;
-            self.settings_path.clear();
+        if self.in_settings() && self.panel() == Panel::Setup {
+            self.clear_setup(cx);
+        }
+        let was_memory = self.panel() == Panel::Memory;
+        self.panels.leave_settings();
+        if was_memory && self.panel() != Panel::Memory {
+            self.notes.release_list();
         }
     }
-
-    pub(super) fn switch_panel(&mut self, panel: Panel) {
-        if !matches!(panel, Panel::Providers | Panel::Models | Panel::Setup)
-            && let Some(&origin) = self.settings_path.first()
-        {
-            self.panel = origin;
-            self.settings_path.clear();
-        }
+    pub(super) fn close_pickers(&mut self) {
         self.mode_cursor = None;
-        if self.panel == Panel::Patch && panel != Panel::Patch {
+        if self.model_menu {
+            self.model_menu = false;
+            self.model_cursor = None;
+        }
+    }
+    pub(super) fn open_model_menu(&mut self, cx: &mut App) {
+        self.switch_panel(Panel::Chat);
+        self.model.update(cx, |f, cx| f.set(String::new(), cx));
+        self.model_scroll.set_offset(Default::default());
+        self.model_menu = true;
+    }
+    pub(super) fn switch_panel(&mut self, panel: Panel) {
+        self.close_pickers();
+        self.model_cursor = None;
+        let previous = self.panels.switch(panel);
+        if previous == Panel::Memory && panel != Panel::Memory {
+            self.notes.release_list();
+        }
+        if previous == Panel::Patch && panel != Panel::Patch {
             self.patch = Default::default();
         }
-        self.panel = panel;
     }
 
     pub(super) fn select_model(&mut self, model: String) {
@@ -427,8 +447,13 @@ impl Chat {
         }
     }
 
+    // Before history catches up, the submitted draft supplies the sidebar title.
+    pub(super) fn submission(&self) -> Option<u64> {
+        self.composer.submission
+    }
+
     pub(super) fn send(&mut self, cx: &mut App) {
-        match self.panel {
+        match self.panel() {
             Panel::Setup => self.submit_setup(cx),
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
             Panel::Chat if self.feedback.replying.is_some() => {}
@@ -493,13 +518,15 @@ impl Chat {
         if !self.can_submit_message(cx) {
             return;
         }
-        if self.frame.levels.provider.needs_setup() {
+        let text = self.composer.draft.read(cx).text.clone();
+        let managing_plugins =
+            self.composer.images.is_empty() && text.split_whitespace().next() == Some("/plugins");
+        if self.frame.levels.provider.needs_setup() && !managing_plugins {
             self.switch_panel(Panel::Providers);
             return;
         }
-        let text = self.composer.draft.read(cx).text.clone();
         self.mode_cursor = None;
-        self.composer.last = text.clone();
+        let last = text.clone();
         let input = if self.composer.images.is_empty() {
             Input::Chat(text)
         } else {
@@ -511,6 +538,7 @@ impl Chat {
         if !self.command(Command::Submit { input }) {
             return;
         }
+        self.composer.last = last;
         self.composer.submission = Some(self.commands_sent);
         self.composer.sent_images = std::mem::take(&mut self.composer.images);
         self.composer

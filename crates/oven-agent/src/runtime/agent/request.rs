@@ -14,11 +14,12 @@ use oven_host::{as_ms, monotonic_ms};
 use super::Agent;
 use super::notify::{ThinkingSpan, thinking_span};
 use crate::core::prompt_template;
+use oven_plugin::checklist::Phase;
 use oven_proto::AGENT_TARGET;
 use oven_proto::AgentError;
+use oven_proto::AgentMode;
 use oven_proto::EventSink;
 use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
-use oven_proto::{AgentMode, ToolAccess};
 
 /// Some models write a tool call as text instead of a structured call. The
 /// markup is not prose, so the transcript drops it; the call itself still
@@ -27,35 +28,28 @@ const TOOL_CALL_OPEN: &str = "<tool_call>";
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
 
 impl Agent {
-    fn llm_tools(&self, mode: AgentMode) -> Vec<oven_llm::Tool> {
-        self.tools
-            .iter()
-            .filter(|t| !t.caps().plan_only || mode == AgentMode::Plan)
-            .filter(|t| !matches!(mode.tool_access(t.caps().permission), ToolAccess::Hidden))
-            .map(|t| oven_llm::Tool {
-                name: t.name().to_string(),
-                description: Some(t.description().to_string()),
-                input_schema: t.schema(),
-            })
-            .collect()
-    }
-
     /// The system prompt of the next request: the configured one, or the
     /// first system message in the history when there is none, with the mode
     /// overlay on top. The checklist stays off this prefix.
     fn system_prompt(&self, mode: AgentMode) -> Option<String> {
+        if let Some(spec) = self.selection.mode_spec() {
+            let mut base = self
+                .system
+                .clone()
+                .or_else(|| self.history.system_message().map(|s| s.to_string()));
+            if !spec.instructions.is_empty() {
+                prompt_template::append_section(
+                    base.get_or_insert_default(),
+                    "mode",
+                    format_args!("{}", spec.instructions),
+                );
+            }
+            return base;
+        }
         if let Some(system) = &self.system {
             return prompt_template::compose_system(Some(system), mode);
         }
         prompt_template::compose_system(self.history.system_message().as_deref(), mode)
-    }
-
-    /// Plan mode asks for a todo update after several tool rounds skipped the
-    /// checklist. The note is appended to that request only.
-    fn wants_plan_reminder(&self, mode: AgentMode) -> bool {
-        mode == AgentMode::Plan
-            && self.todo_misses >= prompt_template::PLAN_REMINDER_AFTER_MISSES
-            && !self.todos.is_empty()
     }
 
     /// The options this turn runs with: the model it goes to, the reasoning
@@ -77,7 +71,12 @@ impl Agent {
         (limit > 0).then_some(limit)
     }
 
-    pub(crate) fn build_request(&self) -> Request {
+    #[cfg(test)]
+    pub(crate) fn build_request(&mut self) -> Request {
+        self.step_request("", &Default::default())
+    }
+
+    pub(crate) fn history_request(&self, context: &crate::StepOptions) -> (Request, Vec<usize>) {
         let mode = self.selection.mode();
         let mut messages: Vec<Arc<Message>> = self
             .history
@@ -85,15 +84,22 @@ impl Agent {
             .filter(|message| message.role != Role::System)
             .cloned()
             .collect();
-        for tool in &self.tools {
-            if !matches!(mode.tool_access(tool.caps().permission), ToolAccess::Hidden)
-                && let Some(note) = tool.request_note()
-            {
+        if let Some(root) = &self.workspace {
+            messages.push(Arc::new(Message::system(prompt_template::env_block(root))))
+        }
+        let mut visible = Vec::with_capacity(self.tools.len());
+        for (index, tool) in self.tools.iter().enumerate() {
+            if !self.visible(tool.as_ref(), context) {
+                continue;
+            }
+            visible.push(index);
+            if let Some(note) = tool.request_note() {
                 messages.push(Arc::new(Message::user_text(note)));
             }
         }
-        let todo_notice = self.todo_notice && !self.todos.is_empty();
-        let plan_reminder = self.wants_plan_reminder(mode);
+        let todo_notice = self
+            .checklist_decision(Phase::Request, self.todo_notice)
+            .show;
         if todo_notice {
             messages.push(Arc::new(Message::user_text(self.todos.render_todo_block())));
             tracing::debug!(
@@ -103,33 +109,37 @@ impl Agent {
                 "todo notice appended"
             );
         }
-        if plan_reminder {
-            messages.push(Arc::new(Message::user_text(prompt_template::PLAN_REMINDER)));
-            tracing::debug!(
-                target: AGENT_TARGET,
-                mode = mode.label(),
-                todo_misses = self.todo_misses,
-                todo_items = self.todos.items.len(),
-                "plan reminder appended"
-            );
-        }
-        let mut builder = Request::builder()
-            .set_messages(messages)
-            .set_tools(self.llm_tools(mode));
+        let mut builder = Request::builder().set_messages(messages);
         if let Some(system) = self.system_prompt(mode) {
             builder = builder.system(system);
         }
-        builder.build()
+        (builder.build(), visible)
     }
 
     pub(super) async fn complete_response(
         &mut self,
+        instructions: &str,
+        context: &crate::StepOptions,
         sink: &mut impl EventSink,
     ) -> Result<(Response, Option<(u64, u64)>, u64), AgentError> {
         let started = Instant::now();
         let options = self.build_options();
-        let result = self.complete_or_stream(sink, &options).await;
+        let result = self
+            .complete_or_stream(sink, &options, instructions, context)
+            .await;
         let provider_ms = as_ms(started.elapsed());
+        if let Some(mut trace) = self.discovery.trace.take() {
+            if let TurnEvent::ToolDiscovery { cache_hit_bps, .. } = &mut trace
+                && let Ok((response, _)) = &result
+                && let Some(usage) = response.usage
+                && usage.input_tokens > 0
+                && let Some(cached) = usage.cache_read_tokens
+            {
+                *cache_hit_bps =
+                    Some((u64::from(cached) * 10000 / u64::from(usage.input_tokens)) as u32);
+            }
+            sink.emit(AgentEvent::Turn(trace));
+        }
         let stop_reason = result
             .as_ref()
             .ok()
@@ -163,10 +173,14 @@ impl Agent {
 
     /// Only the temporary request may contain inline data. History and events
     /// keep their original references, even after a retry or cancellation.
-    pub(crate) async fn prepare_request(&self, model: &ModelId) -> Result<Request, AgentError> {
+    pub(crate) async fn prepare_request(
+        &self,
+        model: &ModelId,
+        mut req: Request,
+    ) -> Result<Request, AgentError> {
         use base64::{Engine, engine::general_purpose::STANDARD};
         use oven_llm::ImageSource;
-        let mut req = self.build_request();
+
         let mut assets = Vec::new();
 
         for (m, message) in req.messages.iter().enumerate() {
@@ -209,12 +223,47 @@ impl Agent {
         .map_err(|e| AgentError::from(e.to_string()))?
     }
 
+    fn step_request(&mut self, instructions: &str, context: &crate::StepOptions) -> Request {
+        let (mut req, visible) = self.history_request(context);
+        let mode = self.selection.mode();
+        if let Some(reminder) = self
+            .checklist_decision(Phase::Request, self.todo_notice)
+            .reminder
+        {
+            req.messages.push(Arc::new(Message::user_text(reminder)));
+            tracing::debug!(
+                target: AGENT_TARGET,
+                mode = mode.label(),
+                todo_misses = self.todo_misses,
+                todo_items = self.todos.items.len(),
+                "plan reminder appended"
+            );
+        }
+        if !instructions.is_empty() {
+            req.messages.push(Arc::new(Message::system(instructions)));
+        }
+        if !context.instruction.is_empty() {
+            req.messages
+                .push(Arc::new(Message::user_text(context.instruction.as_str())));
+        }
+        let history_len = self
+            .history
+            .shared_messages()
+            .filter(|m| m.role != Role::System)
+            .count();
+        self.discover(&mut req, context, history_len, visible);
+        req
+    }
+
     pub(super) async fn complete_or_stream(
         &mut self,
         sink: &mut impl EventSink,
         options: &CallOptions,
+        instructions: &str,
+        context: &crate::StepOptions,
     ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
-        let req = self.prepare_request(&options.model).await?;
+        let req = self.step_request(instructions, context);
+        let req = self.prepare_request(&options.model, req).await?;
         let router = self.router();
         if router
             .resolve_model(&options.model)

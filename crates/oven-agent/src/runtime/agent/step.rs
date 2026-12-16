@@ -15,15 +15,17 @@ use super::Agent;
 use super::notify::{MAX_TOOL_OUTPUT_BYTES, call_duration, truncate};
 use crate::core::subagent::notice_message;
 use crate::core::tool::{Tool, suggest};
+use crate::core::turn::FinishDecision;
 use crate::core::turn::{PendingInput, Step, StepCall, TurnContext, TurnOutput};
 use crate::core::view::{ToolEffect, ToolOutcome};
+use oven_plugin::checklist::Phase;
 use oven_proto::EventSink;
 use oven_proto::TodoList;
+use oven_proto::ToolAccess;
 use oven_proto::ToolCallId;
 use oven_proto::ToolView;
 use oven_proto::{AGENT_TARGET, AgentError, MAX_ITERS_EXCEEDED};
 use oven_proto::{AgentEvent, CallOutcome, ToolEvent, ToolResult, TurnEvent};
-use oven_proto::{AgentMode, ToolAccess};
 use oven_proto::{ApprovalDecision, LoopLimitDecision};
 
 /// Prefix of the tool error returned when a call's arguments are not JSON.
@@ -75,9 +77,38 @@ impl Agent {
         index: usize,
     ) -> Result<Step, AgentError> {
         let mut step = ctx.for_step(self.selection());
+        self.step_with_context(sink, &mut step, index).await
+    }
+
+    async fn step_with_context(
+        &mut self,
+        sink: &mut impl EventSink,
+        step: &mut TurnContext,
+        index: usize,
+    ) -> Result<Step, AgentError> {
         step.refresh()?;
+        self.refresh_groups();
         self.selection = step.selection_snapshot();
-        let (response, thinking, provider_ms) = self.complete_response(sink).await?;
+        let mut context = match &step.hooks {
+            Some(hooks) => hooks.context(step, index).await?,
+            None => Default::default(),
+        };
+        context
+            .prefer_tools
+            .extend(step.prefer_tools.iter().cloned());
+        if let Some(extra) = &step.continuation {
+            if !context.instruction.is_empty() {
+                context.instruction.push('\n');
+            }
+            context.instruction.push_str(extra);
+        }
+        let (response, thinking, provider_ms) = self
+            .complete_response(
+                step.instructions.as_deref().unwrap_or_default(),
+                &context,
+                sink,
+            )
+            .await?;
         if let Some(error) = reply_problem(&response) {
             sink.emit(AgentEvent::Turn(TurnEvent::StepRejected {
                 index,
@@ -91,9 +122,20 @@ impl Agent {
         }
         self.acknowledge_request_notes();
 
+        if step.hooks.as_ref().is_some_and(|h| h.needs_read_tools()) {
+            let tools = self.tools[..self.builtin_count]
+                .iter()
+                .filter(|t| {
+                    t.allow_plugin_read() && step.allows(t.name()) && context.allows(t.name())
+                })
+                .cloned()
+                .collect();
+            step.host_scope = context.tools.clone().map(Arc::new);
+            step.reads = Some(Arc::new(crate::core::turn::ReadTools(tools)));
+        }
         let text = response.text();
         let usage = response.usage;
-        let planned = self.plan_calls(&response);
+        let planned = self.plan_calls(&response, &context);
         self.history.push(Message::assistant(response.content));
         if let Some((started_at, duration_ms)) = thinking {
             self.history.record_thinking(started_at, duration_ms);
@@ -119,30 +161,18 @@ impl Agent {
         // A control message may have arrived while the provider was streaming.
         step.refresh()?;
         self.selection = step.selection_snapshot();
-        let ctx = &step;
+        let ctx = &*step;
         let gates = gate_calls(&planned, ctx).await?;
         let records = run_calls(&planned, gates, ctx, sink).await;
         let (calls, wrote_todo) = self.commit_calls(&planned, records, sink);
         self.append_pending(ctx, sink);
-        self.note_todo_round(wrote_todo);
+        self.todo_misses = self.checklist_decision(Phase::Round, wrote_todo).misses;
         Ok(Step {
             text,
             calls,
             usage,
             provider_ms,
         })
-    }
-
-    /// Counts plan-mode tool rounds that left the checklist alone. A write
-    /// clears it.
-    fn note_todo_round(&mut self, wrote_todo: bool) {
-        if wrote_todo {
-            self.todo_misses = 0;
-            return;
-        }
-        if self.mode() == AgentMode::Plan && !self.todos.is_empty() {
-            self.todo_misses = self.todo_misses.saturating_add(1);
-        }
     }
 
     /// What reached the turn while its tools ran rides along with the
@@ -172,40 +202,51 @@ impl Agent {
 
     /// Resolves the response's calls against the mounted tools before any of
     /// them runs.
-    fn plan_calls(&self, response: &Response) -> Vec<PlannedCall> {
+    fn plan_calls(&self, response: &Response, options: &crate::StepOptions) -> Vec<PlannedCall> {
         response
             .tool_calls()
             .map(|call| {
-                let argument_error = call
+                let mut name = call.name().to_owned();
+                let mut input = call.input().clone();
+                let resolved = call
                     .arguments()
-                    .err()
-                    .map(|_| INVALID_JSON_ARGUMENTS.to_string());
-                let tool = self
-                    .tools
-                    .iter()
-                    .find(|tool| tool.name() == call.name())
-                    .cloned();
-                let suggestion = if tool.is_none() {
-                    suggest(call.name(), self.tools.iter().map(|tool| tool.name()))
+                    .map_err(|_| INVALID_JSON_ARGUMENTS.to_string())
+                    .and_then(|_| self.resolve_discovery(&mut name, &mut input, options));
+                let argument_error = resolved.as_ref().err().cloned();
+                let tool = resolved.ok().and_then(|gateway| {
+                    gateway.or_else(|| {
+                        self.tools
+                            .iter()
+                            .find(|t| t.name() == name && self.visible(t.as_ref(), options))
+                            .cloned()
+                    })
+                });
+                let suggestion = if tool.is_none() && argument_error.is_none() {
+                    suggest(
+                        &name,
+                        self.tools
+                            .iter()
+                            .filter(|t| self.visible(t.as_ref(), options))
+                            .map(|t| t.name()),
+                    )
                 } else {
                     None
                 };
                 let caps = tool.as_ref().map(|tool| tool.caps());
                 let todos = tool
                     .as_ref()
-                    .and_then(|tool| tool.effect(call.input()))
+                    .and_then(|tool| tool.effect(&input))
                     .map(|effect| match effect {
                         ToolEffect::Todos(list) => list,
                     });
                 PlannedCall {
                     id: call.id().to_string(),
                     call_id: ToolCallId::next(),
-                    name: call.name().to_string(),
-                    input: call.input().clone(),
-                    view: tool.as_ref().map_or_else(
-                        || ToolView::named(call.name()),
-                        |tool| tool.view(call.input()),
-                    ),
+                    view: tool
+                        .as_ref()
+                        .map_or_else(|| ToolView::named(&name), |tool| tool.view(&input)),
+                    name,
+                    input,
                     todos,
                     exclusive: caps.is_some_and(|caps| caps.exclusive),
                     argument_error,
@@ -232,7 +273,9 @@ impl Agent {
                 name: call.name.clone(),
                 outcome: record.outcome,
             });
-            wrote_todo |= self.commit_todo(call, sink);
+            if !record.is_error {
+                wrote_todo |= self.commit_todo(call, sink);
+            }
             self.history.push(Message::tool_result(
                 call.id.clone(),
                 record.summary,
@@ -311,6 +354,7 @@ impl Agent {
         // The prefix already on disk (or empty) stays if this turn is cancelled
         // before its future is polled.
         self.history.note_committed();
+        let mut pending_candidate = None;
         let turn = async {
             match prompt {
                 Some(input) => self.history.push(input),
@@ -319,19 +363,76 @@ impl Agent {
             }
             self.history.note_committed();
 
+            let mut turn_ctx = ctx.clone();
+            if let Some(hooks) = &ctx.hooks {
+                let extra = hooks.before_turn(ctx).await;
+                if !extra.is_empty() {
+                    turn_ctx.instructions = Some(match &ctx.instructions {
+                        Some(s) => format!("{s}\n{extra}").into(),
+                        None => extra.into(),
+                    });
+                }
+            }
             let mut index = 0;
             loop {
                 for _ in 0..policy.max_iters {
                     index += 1;
                     sink.emit(AgentEvent::Turn(TurnEvent::StepStarted { index }));
-                    let step = self.step(sink, ctx, index).await?;
-                    self.history.note_committed();
+                    let mut step_ctx = turn_ctx.for_step(self.selection());
+                    let step = self.step_with_context(sink, &mut step_ctx, index).await?;
+                    turn_ctx.continuation = None;
+                    let mut stop = step.stop();
+                    let mut sources = Vec::new();
+                    if !step.is_final() {
+                        self.history.note_committed();
+                    }
+                    if let Some(hooks) = &turn_ctx.hooks {
+                        if step.is_final() {
+                            pending_candidate = Some((index, step.provider_ms));
+                        }
+                        hooks.after_step(&step_ctx, index, &step).await;
+                        if step.is_final() {
+                            let decision = hooks.finish(&step_ctx, index, &step).await;
+                            if ctx.cancellation.is_cancelled() {
+                                return Err(AgentError::cancelled());
+                            }
+                            pending_candidate = None;
+                            match decision {
+                                FinishDecision::Accept => {}
+                                FinishDecision::Continue(text, origins) => {
+                                    sources = origins;
+                                    stop = oven_proto::StepStop::ContinuationRequested;
+                                    turn_ctx.continuation = Some(text.into());
+                                    self.append_pending(ctx, sink);
+                                }
+                                FinishDecision::Abort(source) => {
+                                    self.history.drop_uncommitted();
+                                    let error = format!(
+                                        "plugin {} stopped turn: {}",
+                                        source.plugin_id,
+                                        source.reason.as_deref().unwrap_or("no reason supplied")
+                                    );
+                                    sink.emit(AgentEvent::Turn(TurnEvent::StepFinished {
+                                        index,
+                                        stop: oven_proto::StepStop::CandidateDiscarded,
+                                        provider_ms: step.provider_ms,
+                                        sources: vec![source],
+                                    }));
+                                    return Err(AgentError::from(error));
+                                }
+                            }
+                        }
+                    }
+                    if step.is_final() {
+                        self.history.note_committed();
+                    }
                     sink.emit(AgentEvent::Turn(TurnEvent::StepFinished {
                         index,
-                        stop: step.stop(),
+                        stop,
+                        sources,
                         provider_ms: step.provider_ms,
                     }));
-                    if step.is_final() {
+                    if stop == oven_proto::StepStop::FinalAnswer {
                         let usage = self.last_turn_usage();
                         let duration_ms = self.history.elapsed_ms();
                         sink.emit(AgentEvent::Turn(TurnEvent::Completed {
@@ -364,6 +465,14 @@ impl Agent {
 
         if result.as_ref().is_err_and(|error| error.is_cancelled()) {
             self.history.drop_uncommitted();
+            if let Some((index, provider_ms)) = pending_candidate {
+                sink.emit(AgentEvent::Turn(TurnEvent::StepFinished {
+                    index,
+                    stop: oven_proto::StepStop::CandidateDiscarded,
+                    provider_ms,
+                    sources: Vec::new(),
+                }));
+            }
         }
 
         if let Err(error) = &result {
@@ -450,7 +559,18 @@ async fn run_tool(
         );
     }
     let access = cx.mode().tool_access(tool.caps().permission);
-    if access == ToolAccess::Hidden || (access == ToolAccess::RequiresApproval && !approved) {
+    if !tool.available()
+        || (tool.name() != "tool_search" && !cx.allows(tool.name()))
+        || (tool.caps().plan_only
+            && !cx
+                .selection_snapshot()
+                .mode_spec()
+                .map_or(cx.mode() == oven_proto::AgentMode::Plan, |s| {
+                    s.offer_plan_tools
+                }))
+        || access == ToolAccess::Hidden
+        || (access == ToolAccess::RequiresApproval && !approved && !tool.approval_at_host())
+    {
         return (
             ToolResult::Rejected {
                 reason: "tool permission changed before execution".into(),
@@ -460,12 +580,19 @@ async fn run_tool(
         );
     }
     let started = Instant::now();
+    cx.rejection = tool.approval_at_host().then(Default::default);
     let (result, detail) = match tool.run(input, cx).await {
         Ok(ToolOutcome { output, detail }) => (
             ToolResult::Success {
                 output: truncate(output, MAX_TOOL_OUTPUT_BYTES),
             },
             detail,
+        ),
+        Err(_) if let Some(reason) = cx.rejection.as_ref().and_then(|r| r.get()) => (
+            ToolResult::Rejected {
+                reason: reason.clone(),
+            },
+            None,
         ),
         Err(error) => (
             ToolResult::Failed {
@@ -504,7 +631,7 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
     let mut gates = Vec::with_capacity(planned.len());
     for call in planned {
         if let Some(error) = call.argument_error.clone() {
-            tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool arguments were not valid JSON");
+            tracing::warn!(target: AGENT_TARGET, tool = %call.name, %error, "tool call rejected before dispatch");
             gates.push(Gate::Refused(ToolResult::Failed {
                 output: Some(truncate(format!("error: {error}"), MAX_TOOL_OUTPUT_BYTES)),
                 error,
@@ -523,10 +650,20 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
             gates.push(Gate::Refused(ToolResult::Rejected { reason }));
             continue;
         };
+        if let Some(hooks) = &ctx.hooks
+            && let Err(reason) = hooks.before_tool(ctx, &call.name, &call.input).await
+        {
+            gates.push(Gate::Refused(ToolResult::Rejected { reason }));
+            continue;
+        }
         let gate = match ctx.mode().tool_access(tool.caps().permission) {
             ToolAccess::Hidden => Gate::Refused(ToolResult::Rejected {
                 reason: format!("tool '{}' is unavailable in Ask mode", call.name),
             }),
+            ToolAccess::RequiresApproval if tool.approval_at_host() => Gate::Run {
+                tool,
+                approved: false,
+            },
             ToolAccess::RequiresApproval => {
                 match ctx
                     .approve(
@@ -541,8 +678,7 @@ async fn gate_calls(planned: &[PlannedCall], ctx: &TurnContext) -> Result<Vec<Ga
                         approved: true,
                     },
                     Some(ApprovalDecision::Rejected) => Gate::Refused(ToolResult::Rejected {
-                        reason: "tool execution was not performed: the user declined permission"
-                            .into(),
+                        reason: TurnContext::DECLINED.into(),
                     }),
                     None => return Err(AgentError::cancelled()),
                 }
@@ -647,4 +783,78 @@ async fn run_calls(
             }
         })
         .collect()
+}
+
+impl TurnContext {
+    /// Only mounted, explicitly opted-in reads from this step can be delegated.
+    pub async fn call_read_tool(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+    ) -> Result<String, String> {
+        let (tool, mut ctx) = self.gate_read(name, input).await?;
+        let (result, _, _) = run_tool(tool, input, &mut ctx, false).await;
+        match result {
+            ToolResult::Success { output } => Ok(output),
+            other => Err(other.output().to_owned()),
+        }
+    }
+
+    /// Check a structured read against this step, independently of the
+    /// model tool catalog. The legacy call_tool adapter still needs a tool.
+    pub async fn authorize_read(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+    ) -> Result<(), String> {
+        if self.reads.is_none()
+            || !input.is_object()
+            || self
+                .host_scope
+                .as_ref()
+                .is_some_and(|names| !names.iter().any(|n| n == name))
+        {
+            return Err(format!("unavailable plugin read: {name}"));
+        }
+        let mut ctx = self.clone();
+        ctx.call_id = Some(ToolCallId::next());
+        ctx.check_operation(name, oven_proto::ToolPermission::Read)?;
+        if let Some(hooks) = &ctx.hooks {
+            hooks.before_tool(&ctx, name, input).await?;
+        }
+        ctx.check_operation(name, oven_proto::ToolPermission::Read)?;
+        Ok(())
+    }
+
+    async fn gate_read(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+    ) -> Result<(&Arc<dyn Tool>, Self), String> {
+        let tool = self
+            .reads
+            .iter()
+            .flat_map(|tools| &tools.0)
+            .find(|tool| tool.name() == name)
+            .ok_or_else(|| format!("unavailable plugin read tool: {name}"))?;
+        let caps = tool.caps();
+        if caps.permission != oven_proto::ToolPermission::Read
+            || caps.exclusive
+            || caps.plan_only
+            || !input.is_object()
+        {
+            return Err("expected a nonexclusive read tool and object arguments".into());
+        }
+        let mut ctx = self.clone();
+        ctx.refresh().map_err(|e| e.to_string())?;
+        ctx.call_id = Some(ToolCallId::next());
+        if let Some(hooks) = &ctx.hooks {
+            hooks.before_tool(&ctx, name, input).await?;
+        }
+        ctx.refresh().map_err(|e| e.to_string())?;
+        if !ctx.allows(name) {
+            return Err("mode no longer permits this read".into());
+        }
+        Ok((tool, ctx))
+    }
 }

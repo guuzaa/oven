@@ -50,16 +50,18 @@ fn main() -> anyhow::Result<()> {
         !window_check || project.is_some(),
         "--window-check requires a project directory"
     );
+    let project = project.or_else(|| rt.block_on(runtime::startup_project()));
     let checked = Rc::new(Cell::new(false));
     let passed = checked.clone();
     let quit_status = checked.clone();
-    let lang = runtime::preferences::load();
+    let (lang, general) = runtime::preferences::load();
     let workers = Arc::new(Workers::new(rt));
     let owner = workers.clone();
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             cx.set_global(lang);
+            cx.set_global(general);
             let shutdown = owner.clone();
             cx.on_app_quit(move |_| {
                 shutdown.shutdown();
@@ -84,6 +86,12 @@ fn main() -> anyhow::Result<()> {
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    #[cfg(target_os = "macos")]
+                    titlebar: Some(TitlebarOptions {
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(16.), px(21.))),
+                        ..Default::default()
+                    }),
                     window_min_size: Some(minimum),
                     ..Default::default()
                 },
@@ -92,29 +100,7 @@ fn main() -> anyhow::Result<()> {
                     cx.new(move |cx| {
                         let desktop = Desktop::new(owner, project, w, cx);
                         if window_check {
-                            cx.spawn(async move |view, cx| {
-                                let mut check = desktop::WindowCheck::default();
-                                for _ in 0..100 {
-                                    cx.background_executor()
-                                        .timer(Duration::from_millis(100))
-                                        .await;
-                                    let result =
-                                        view.update_in(cx, |s, w, cx| check.advance(s, w, cx));
-                                    match result {
-                                        Ok(Some(success)) => {
-                                            passed.set(success);
-                                            break;
-                                        }
-                                        Ok(None) => continue,
-                                        Err(_) => break,
-                                    }
-                                }
-                                if !passed.get() {
-                                    eprintln!("Window check stopped at {check:?}");
-                                }
-                                let _ = view.update(cx, |_, cx| cx.quit());
-                            })
-                            .detach();
+                            run_window_check(passed, cx);
                         }
                         desktop
                     })
@@ -128,4 +114,36 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(checked.get(), "desktop window check failed");
     }
     Ok(())
+}
+
+fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
+    let measure = std::env::args_os()
+        .nth(4)
+        .is_some_and(|a| a == "--measure-render");
+    cx.spawn(async move |view, cx| {
+        if measure {
+            let _ = view.update(cx, |s, _| s.render_check = Some(Default::default()));
+        }
+        let mut check = desktop::WindowCheck::default();
+        let limit = if measure { 160 } else { 100 };
+        for _ in 0..limit {
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+            let result = view.update_in(cx, |s, w, cx| check.advance(s, w, cx));
+            match result {
+                Ok(Some(success)) => {
+                    passed.set(success);
+                    break;
+                }
+                Ok(None) => continue,
+                Err(_) => break,
+            }
+        }
+        if !passed.get() {
+            eprintln!("Window check stopped at {check:?}");
+        }
+        let _ = view.update(cx, |_, cx| cx.quit());
+    })
+    .detach();
 }

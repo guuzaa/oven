@@ -69,6 +69,14 @@ impl App {
         }
     }
 
+    pub(crate) async fn ready(self) -> Result<Self, AppError> {
+        let mut rx = self.shared.plugins_ready.clone();
+        rx.wait_for(|ready| *ready)
+            .await
+            .map_err(|_| AppError::ChannelClosed)?;
+        Ok(self)
+    }
+
     pub fn id(&self) -> AppId {
         self.id
     }
@@ -90,6 +98,22 @@ impl App {
     /// reading the text itself. A submission is classified once: a message
     /// that was parked and taken back is submitted as it was classified.
     pub fn classify(&self, text: &str) -> Input {
+        if let Some(body) = text.trim_start().strip_prefix('/') {
+            let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+            let state = self.state.borrow();
+            if matches!(name, "plugins" | "mode")
+                || state.has_bundled_command(name)
+                || state
+                    .plugins
+                    .iter()
+                    .any(|p| p.commands.iter().any(|(cmd, _)| cmd == name))
+            {
+                return Input::Slash {
+                    name: name.into(),
+                    args: args.trim().into(),
+                };
+            }
+        }
         input::classify(text, &self.shared.slash)
     }
 
@@ -164,7 +188,24 @@ impl App {
     }
 
     pub fn slash_commands(&self) -> Vec<(String, String)> {
-        self.shared.slash.commands()
+        let mut commands = self.shared.slash.commands();
+        commands.push((
+            "mode".into(),
+            "List modes or switch with /mode <name>".into(),
+        ));
+        commands.push((
+            "plugins".into(),
+            "List, inspect, enable or disable plugins".into(),
+        ));
+        let state = self.state.borrow();
+        commands.extend(state.bundled_commands.iter().cloned());
+        commands.extend(
+            state
+                .plugins
+                .iter()
+                .flat_map(|p| p.commands.iter().cloned()),
+        );
+        commands
     }
 
     pub fn state(&self) -> AppState {

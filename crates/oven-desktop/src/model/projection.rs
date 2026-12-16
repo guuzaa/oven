@@ -13,6 +13,7 @@ pub struct Projection {
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
     submitted: Option<(InputId, Arc<Row>)>,
+    plugin_notice: Option<Arc<String>>,
 }
 impl Projection {
     pub fn new(initial: AppState, startup: Option<&str>) -> Self {
@@ -20,6 +21,11 @@ impl Projection {
         let mut history = HistoryCache::default();
 
         let frame = Frame {
+            modes: initial.modes,
+            plugin_status: initial.plugin_status,
+            plugins: initial.plugins,
+            bundled_commands: initial.bundled_commands,
+            plugin_review: initial.plugin_review,
             history: history.project(&initial.history),
             levels: initial.levels,
             pending,
@@ -30,7 +36,10 @@ impl Projection {
             commands_processed: 0,
             awaiting_turn: false,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
-            notice: None,
+            notice: initial
+                .plugin_notice
+                .as_ref()
+                .map(|s| (s.as_ref().clone(), Instant::now())),
         };
 
         Self {
@@ -40,6 +49,7 @@ impl Projection {
             history,
             interrupted: vec![],
             submitted: None,
+            plugin_notice: initial.plugin_notice,
         }
     }
     pub fn snapshot(&self) -> Frame {
@@ -53,6 +63,14 @@ impl Projection {
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
+            AppEventKind::InputStarted(QueuedInput {
+                id,
+                input: Input::Slash { name, args },
+                ..
+            }) => {
+                let text = format!("/{name} {args}");
+                self.submitted = Some((*id, Arc::new(Row::new(RowKind::User, text.trim_end()))));
+            }
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
                 self.frame.error = Some(Arc::new(message.clone().into()))
             }
@@ -78,6 +96,14 @@ impl Projection {
                         usage: *usage,
                         provider_ms: 0,
                     });
+                }
+                AgentEvent::Turn(TurnEvent::StepFinished {
+                    stop: oven_app::StepStop::CandidateDiscarded,
+                    ..
+                }) => {
+                    self.frame.live = Default::default();
+                    self.frame.response = None;
+                    self.step_usage = None;
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished { provider_ms, .. }) => {
                     self.frame.response =
@@ -113,6 +139,7 @@ impl Projection {
             Ok(CommandResult::Submitted(QueuedInput {
                 id,
                 input: Input::Chat(text),
+                ..
             })) => {
                 self.submitted = Some((id, Arc::new(Row::new(RowKind::User, text))));
                 None
@@ -120,6 +147,7 @@ impl Projection {
             Ok(CommandResult::Submitted(QueuedInput {
                 id,
                 input: Input::Images { text, images },
+                ..
             })) => {
                 self.submitted = Some((id, Arc::new(Row::with_images(text, images))));
                 None
@@ -129,6 +157,20 @@ impl Projection {
     }
     pub fn reconcile(&mut self, current: &AppState) {
         let frame = &mut self.frame;
+        if let Some(text) = &current.plugin_notice
+            && !self
+                .plugin_notice
+                .as_ref()
+                .is_some_and(|old| Arc::ptr_eq(old, text))
+        {
+            frame.notice = Some((text.as_ref().clone(), Instant::now()));
+        }
+        self.plugin_notice = current.plugin_notice.clone();
+        frame.plugin_status = current.plugin_status.clone();
+        frame.modes = current.modes.clone();
+        frame.plugins = current.plugins.clone();
+        frame.bundled_commands = current.bundled_commands.clone();
+        frame.plugin_review = current.plugin_review.clone();
         let queued = self
             .submitted
             .as_ref()

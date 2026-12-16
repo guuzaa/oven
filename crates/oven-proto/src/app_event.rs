@@ -26,7 +26,7 @@ pub struct AppEvent {
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum AppEventKind {
     Agent(AgentEventEnvelope),
-    /// A deferred input is starting its own turn.
+    /// A deferred input or validated plugin or bundled command is starting its own turn.
     InputStarted(QueuedInput),
     /// The user request announced earlier is closed: it was answered, or the
     /// turn dropped it. A frontend closes the prompt it opened for this id.
@@ -41,6 +41,12 @@ pub enum AppEventKind {
     },
     Shell(ShellEvent),
     Compaction(CompactionEvent),
+    Plugin {
+        plugin_id: String,
+        turn_id: Option<crate::TurnId>,
+        name: String,
+        data: serde_json::Value,
+    },
     Notification {
         text: String,
     },

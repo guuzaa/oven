@@ -193,6 +193,8 @@ mod tests {
     fn merged_system_prompt_uses_id_and_description() {
         let mut reg = SkillRegistry::new();
         reg.register(Box::new(HelperSkill));
+        assert_eq!(reg.ids(), ["helper"]);
+        assert!(reg.sources().is_empty());
         let p = reg.merged_system_prompt().unwrap();
         assert!(p.contains("- **helper**: be helpful"));
     }

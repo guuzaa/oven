@@ -354,7 +354,7 @@ impl Builder {
 
     fn turn_event(&mut self, key: TurnKey, turn: &TurnEvent, at_ms: u64) {
         match turn {
-            TurnEvent::Started | TurnEvent::Context { .. } => {}
+            TurnEvent::ToolDiscovery { .. } | TurnEvent::Started | TurnEvent::Context { .. } => {}
             TurnEvent::StepStarted { index } => {
                 let node = self.turns[&key].node;
                 let step = self.push(
@@ -373,6 +373,7 @@ impl Builder {
                 index,
                 stop,
                 provider_ms,
+                ..
             } => {
                 let open = self
                     .turns
@@ -749,6 +750,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 1,
                         stop: StepStop::ToolUse,
+                        sources: Vec::new(),
                         provider_ms: 300,
                     }),
                 ),
@@ -803,6 +805,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 1,
                         stop: StepStop::FinalAnswer,
+                        sources: Vec::new(),
                         provider_ms: 100,
                     }),
                 ),
@@ -813,6 +816,7 @@ mod tests {
                     AgentEvent::Turn(TurnEvent::StepFinished {
                         index: 2,
                         stop: StepStop::ToolUse,
+                        sources: Vec::new(),
                         provider_ms: 200,
                     }),
                 ),
@@ -856,6 +860,7 @@ mod tests {
                 AgentEvent::Turn(TurnEvent::StepFinished {
                     index: 2,
                     stop: StepStop::ToolUse,
+                    sources: Vec::new(),
                     provider_ms: 100,
                 }),
             )]),
@@ -928,7 +933,7 @@ mod tests {
                         usage: Some(Usage {
                             input_tokens: 1200,
                             output_tokens: 653,
-                            cache_read_tokens: 0,
+                            cache_read_tokens: None,
                             reasoning_tokens: 653,
                         }),
                         provider_ms: 410,

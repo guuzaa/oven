@@ -1,4 +1,5 @@
 use super::*;
+use runtime::preferences::{Appearance, General};
 
 impl Desktop {
     pub(super) fn settings_overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
@@ -8,13 +9,8 @@ impl Desktop {
             .map(|i| &self.chats[&i])
             .filter(|c| c.in_settings());
         let (title, content) = match nested {
-            None => (
-                self.preferences
-                    .section
-                    .map_or(Key::Preferences, Section::title),
-                self.preferences_view(w, cx),
-            ),
-            Some(c) => match c.panel {
+            None => (Key::Preferences, self.preferences_view(w, cx)),
+            Some(c) => match c.panel() {
                 Panel::Memory => (Key::Memory, self.notes_panel(w, c, cx)),
                 Panel::Providers => (Key::Providers, self.providers(c, cx)),
                 Panel::Models => (Key::Models, self.models(w, c, cx)),
@@ -23,7 +19,7 @@ impl Desktop {
             },
         };
         let header = bar()
-            .h(px(56.))
+            .h(px(ui::HEADER))
             .px_4()
             .border_b_1()
             .border_color(rgb(t.line))
@@ -33,6 +29,7 @@ impl Desktop {
                     bar.child(
                         t.control("settings-back")
                             .aria_label(self.t(Key::GoBack))
+                            .tooltip(ui::hint(t, self.t(Key::GoBack)))
                             .w(px(32.))
                             .child(Icon::Back.draw(18.))
                             .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
@@ -42,13 +39,20 @@ impl Desktop {
             .child(
                 div()
                     .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_size(px(16.))
                     .child(self.t(title)),
             )
             .child(
+                t.button("open-settings-file", self.t(Key::EditConfig), false)
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
+            )
+            .child(
                 t.control("settings-close")
                     .aria_label(self.t(Key::Dismiss))
+                    .tooltip(ui::hint(t, self.t(Key::Dismiss)))
                     .w(px(32.))
                     .child(Icon::Close.draw(18.))
                     .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
@@ -74,21 +78,9 @@ impl Desktop {
                     .id("settings-dialog")
                     .occlude()
                     .size_full()
-                    .max_w(px(680.))
-                    .max_h(px(
-                        if nested.is_none()
-                            && matches!(self.preferences.section, None | Some(Section::Language))
-                        {
-                            if self.preferences.section.is_none() {
-                                if self.active.is_some() { 496. } else { 440. }
-                            } else {
-                                320.
-                            }
-                        } else {
-                            720.
-                        },
-                    ))
-                    .rounded(px(16.))
+                    .max_w(px(820.))
+                    .max_h(px(660.))
+                    .rounded(px(ui::PANEL_RADIUS))
                     .border_1()
                     .border_color(rgb(t.line))
                     .bg(rgb(t.page))
@@ -96,78 +88,43 @@ impl Desktop {
                     .overflow_hidden()
                     .child(header)
                     .children(nested.and_then(|c| self.alert(c, cx)))
-                    .child(content),
+                    .child(ui::reveal(content, "settings-enter")),
             )
     }
 
     pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
+        let selected = p.section.unwrap_or(Section::General);
+        let mut menu = column().w(px(182.)).flex_shrink_0().gap_1().p_2();
+        for (i, section) in Section::available(self.active.is_some())
+            .iter()
+            .copied()
+            .enumerate()
+        {
+            let icon = match section {
+                Section::General => Icon::Settings,
+                Section::Models => Icon::Agent,
+                Section::Config => Icon::Files,
+                Section::Mcp => Icon::Fork,
+                Section::Skills | Section::Memory => Icon::Book,
+                Section::Environment => Icon::Trace,
+            };
+            menu = menu.child(
+                t.nav(("settings-section", i), icon, self.t(section.title()))
+                    .h(px(42.))
+                    .px_3()
+                    .text_size(px(14.))
+                    .aria_selected(selected == section)
+                    .when(selected == section, |b| b.bg(rgb(t.selected)))
+                    .when(p.section.is_none() && p.cursor == Some(i), |b| {
+                        b.border_1().border_color(rgb(t.focus))
+                    })
+                    .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
+            );
+        }
         let content = match p.section {
-            None => {
-                let mut menu = column().gap_1();
-                for (i, section) in Section::available(self.active.is_some())
-                    .iter()
-                    .copied()
-                    .enumerate()
-                {
-                    let icon = match section {
-                        Section::Language => Icon::Language,
-                        Section::Models => Icon::Agent,
-                        Section::Config => Icon::Settings,
-                        Section::Mcp => Icon::Fork,
-                        Section::Skills | Section::Memory => Icon::Book,
-                        Section::Environment => Icon::Trace,
-                    };
-                    let detail = match section {
-                        Section::Language => Some(self.lang.name()),
-                        Section::Models => self
-                            .active
-                            .map(|id| self.chats[&id].frame.levels.model.as_str()),
-                        _ => None,
-                    };
-                    menu = menu.child(
-                        t.nav(("settings-section", i), icon, self.t(section.title()))
-                            .h(px(52.))
-                            .px_3()
-                            .text_size(px(15.))
-                            .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
-                            .when_some(detail, |b, value| {
-                                b.child(t.muted(value.to_owned()).max_w(relative(0.55)).truncate())
-                            })
-                            .child(Icon::Forward.draw(16.).text_color(rgb(t.muted)))
-                            .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
-                    );
-                }
-                menu
-            }
-            Some(Section::Language) => {
-                let mut languages = column().gap_1();
-                for (i, lang) in Locale::ALL.into_iter().enumerate() {
-                    languages = languages.child(
-                        t.button(lang.code(), lang.name(), false)
-                            .aria_selected(self.lang == lang)
-                            .h(px(52.))
-                            .justify_start()
-                            .text_size(px(15.))
-                            .when(self.lang == lang, |b| {
-                                b.bg(rgb(t.bubble))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(div().flex_1())
-                                    .child(Icon::Check.draw(16.))
-                            })
-                            .when(p.cursor == Some(i), |b| {
-                                b.border_1().border_color(rgb(t.ink))
-                            })
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.preferences.cursor = None;
-                                s.switch_language(lang, cx);
-                                cx.notify();
-                            })),
-                    );
-                }
-                languages
-            }
+            None | Some(Section::General) => self.general_preferences(cx),
             Some(Section::Memory) => unreachable!("memory opens as a project panel"),
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
@@ -176,16 +133,180 @@ impl Desktop {
             }
             Some(Section::Environment) => self.environment_preferences(),
         };
-        column().flex_1().min_h_0().child(
+        div().flex().flex_1().min_h_0().child(menu).child(
             column()
-                .size_full()
-                .id((
-                    "settings-scroll",
-                    p.section.map_or(0, |section| section as usize + 1),
-                ))
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .id(("settings-scroll", selected as usize))
                 .overflow_y_scroll()
                 .child(content.flex_shrink_0().p_4()),
         )
+    }
+
+    fn appearance_cards(&self, g: General, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut cards = bar();
+        for (appearance, icon, key) in [
+            (Appearance::Light, Icon::Sun, Key::Light),
+            (Appearance::Dark, Icon::Moon, Key::Dark),
+            (Appearance::System, Icon::Monitor, Key::System),
+        ] {
+            let selected = g.appearance == appearance;
+            cards = cards.child(
+                t.control(("appearance", appearance as usize))
+                    .aria_label(self.t(key))
+                    .aria_selected(selected)
+                    .flex_col()
+                    .flex_1()
+                    .h(px(76.))
+                    .rounded(px(14.))
+                    .border_1()
+                    .border_color(rgb(if selected { t.focus } else { t.line }))
+                    .when(selected, |b| b.bg(rgb(t.faint)))
+                    .child(icon.draw(18.))
+                    .child(self.t(key))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.apply_general(General { appearance, ..g }, cx)
+                    })),
+            );
+        }
+        cards
+    }
+
+    fn general_preferences(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let g = *cx.global::<General>();
+        let row = |key: Key| {
+            bar()
+                .py_4()
+                .border_b_1()
+                .border_color(rgb(t.line))
+                .child(div().flex_1().child(self.t(key)))
+        };
+        let mut modes = bar().gap_1();
+        for (i, mode) in [
+            None,
+            Some(AgentMode::Ask),
+            Some(AgentMode::Plan),
+            Some(AgentMode::Agent),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let label = mode.map_or_else(
+                || self.t(Key::AutoMode).to_owned(),
+                |m| super::composer::mode_info(m).0,
+            );
+            modes = modes.child(
+                t.button(("default-mode", i), label, false)
+                    .aria_selected(g.mode == mode)
+                    .when(g.mode == mode, |b| b.bg(rgb(t.selected)))
+                    .on_click(
+                        cx.listener(move |s, _, _, cx| s.apply_general(General { mode, ..g }, cx)),
+                    ),
+            );
+        }
+        let mut languages = bar().gap_1();
+        for (i, lang) in Locale::ALL.into_iter().enumerate() {
+            languages = languages.child(
+                t.button(lang.code(), lang.name(), false)
+                    .aria_selected(self.lang == lang)
+                    .when(self.lang == lang, |b| b.bg(rgb(t.selected)))
+                    .when(
+                        self.preferences.section == Some(Section::General)
+                            && self.preferences.cursor == Some(i),
+                        |b| b.border_1().border_color(rgb(t.focus)),
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.preferences.cursor = None;
+                        s.switch_language(lang, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut size = bar().child(
+            column()
+                .flex_1()
+                .gap_1()
+                .child(self.t(Key::FontSize))
+                .child(t.muted(self.t(Key::ChatOnly))),
+        );
+        for delta in [-1i8, 1] {
+            let font_size = g.font_size.saturating_add_signed(delta);
+            let label = if delta < 0 { "−" } else { "+" };
+            let enabled = General::SIZES.contains(&font_size);
+            size = size.child(
+                t.button(("font-size", usize::from(delta > 0)), label, false)
+                    .bg(rgb(t.faint))
+                    .text_size(px(18.))
+                    .when(!enabled, |b| b.opacity(0.4).cursor_default())
+                    .when(enabled, |b| {
+                        b.on_click(cx.listener(move |s, _, _, cx| {
+                            s.apply_general(General { font_size, ..g }, cx)
+                        }))
+                    }),
+            );
+            if delta < 0 {
+                size = size.child(format!("{} px", g.font_size));
+            }
+        }
+        let mut content = column()
+            .child(
+                bar()
+                    .child(div().flex_1().child(self.t(Key::DefaultMode)))
+                    .child(modes),
+            )
+            .child(
+                t.muted(self.t(Key::DefaultModeHint))
+                    .mt_1()
+                    .pb_4()
+                    .border_b_1()
+                    .border_color(rgb(t.line)),
+            )
+            .child(
+                row(Key::Language)
+                    .child(Icon::Language.draw(16.))
+                    .child(languages),
+            )
+            .child(
+                column()
+                    .py_4()
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
+                    .child(self.t(Key::Appearance))
+                    .child(self.appearance_cards(g, cx)),
+            )
+            .child(size.py_4().border_b_1().border_color(rgb(t.line)));
+        for (title, choices, current) in [
+            (Key::Steps, [Key::FoldAfter, Key::KeepOpen], g.expand_steps),
+            (
+                Key::FoldedReplies,
+                [Key::FinalOnly, Key::AllReplies],
+                g.all_replies,
+            ),
+        ] {
+            let mut options = row(title);
+            for (value, key) in [false, true].into_iter().zip(choices) {
+                options = options.child(
+                    t.button(("general-option", key as usize), self.t(key), false)
+                        .aria_selected(current == value)
+                        .when(current == value, |b| b.bg(rgb(t.selected)))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            let mut next = g;
+                            if title == Key::Steps {
+                                next.expand_steps = value;
+                            } else {
+                                next.all_replies = value;
+                            }
+                            s.apply_general(next, cx);
+                        })),
+                );
+            }
+            content = content.child(options);
+        }
+        content
     }
 
     fn model_preferences(&self, cx: &Context<Self>) -> Div {
@@ -205,7 +326,10 @@ impl Desktop {
             let levels = &self.chats[&i].frame.levels;
             let active = levels.model.split(':').next().unwrap_or_default();
             if !levels.provider.needs_setup() {
-                model = model.child(self.model_groups(&levels.models, active, "", cx));
+                let choices = settings::groups(&levels.models, active, "");
+                if !choices.is_empty() {
+                    model = model.child(self.model_groups(choices, active, "", cx));
+                }
             }
             model = model.child(buttons);
         } else {
@@ -241,16 +365,10 @@ impl Desktop {
         let mut config = column()
             .gap_3()
             .child(
-                bar()
-                    .child(
-                        t.button("edit-config", self.t(Key::EditConfig), false)
-                            .text_color(rgb(t.accent))
-                            .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
-                    )
-                    .child(
-                        t.button("show-config", self.t(Key::Reveal), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.open_config(true, cx))),
-                    ),
+                bar().child(
+                    t.button("show-config", self.t(Key::Reveal), false)
+                        .on_click(cx.listener(|s, _, _, cx| s.open_config(true, cx))),
+                ),
             )
             .child(t.muted(self.t(Key::ConfigHint)));
         if p.initial.is_some() && !p.busy {
@@ -319,9 +437,12 @@ impl Desktop {
         }
         if ext.editing {
             if mcp {
-                content = content
-                    .child(self.t(Key::McpHint))
-                    .child(t.muted(MCP_EXAMPLE).p_3().rounded_md().bg(rgb(t.faint)));
+                content = content.child(self.t(Key::McpHint)).child(
+                    t.muted(MCP_EXAMPLE)
+                        .p_3()
+                        .rounded(px(ui::RADIUS))
+                        .bg(rgb(t.faint)),
+                );
             }
             for (i, field) in ext.fields.iter().enumerate() {
                 let label = if mcp {
@@ -378,7 +499,7 @@ impl Desktop {
             let reveal = path.clone();
             content = content.child(
                 bar()
-                    .rounded_lg()
+                    .rounded(px(ui::RADIUS))
                     .p_2()
                     .bg(rgb(t.surface))
                     .child(
@@ -406,6 +527,7 @@ impl Desktop {
                         t.control(("extension-folder", i))
                             .w(px(34.))
                             .aria_label(self.t(Key::Reveal))
+                            .tooltip(ui::hint(t, self.t(Key::Reveal)))
                             .child(Icon::Folder.draw(16.))
                             .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
                     ),

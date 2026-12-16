@@ -23,20 +23,20 @@ pub use core::history::History;
 pub use core::interaction::{NO_USER_TO_ANSWER, PendingRequest, RequestSink, UserRequest};
 pub use core::models::ModelCatalog;
 pub use core::prompt_template::{
-    InstructionDoc, InstructionScope, MEMORY_PROMPT, TOP_LEVEL_PROMPT, load_instructions,
-    subagent_preamble, system_prompt,
+    InstructionDoc, InstructionScope, MEMORY_PROMPT, TOP_LEVEL_PROMPT, compose_prompt,
+    load_instructions, static_prompt, subagent_preamble, system_prompt,
 };
-pub use core::selection::{ModelSelection, Selection};
+pub use core::selection::{ModeSpec, ModelSelection, Selection};
 pub use core::subagent::{
     NOTICE_MARK, NodeHandle, NodeOutcome, NodeReport, RoleSpec, SpawnRequest, SubagentSpawner,
 };
 pub use core::tool::Tool;
 pub use core::turn::{
-    DEFAULT_MAX_ITERS, PendingInbox, PendingInput, RunPolicy, Step, StepCall, TurnContext,
-    TurnOutput,
+    DEFAULT_MAX_ITERS, FinishDecision, PendingInbox, PendingInput, RunPolicy, Step, StepCall,
+    StepOptions, TurnContext, TurnHooks, TurnOutput,
 };
 pub use core::view::{ToolCaps, ToolEffect, ToolOutcome};
 pub use oven_llm::RouterHandle;
-pub use runtime::agent::{Agent, REPLY_CUT_OFF, REPLY_EMPTY, router_handle};
+pub use runtime::agent::{Agent, DiscoveryMode, REPLY_CUT_OFF, REPLY_EMPTY, router_handle};
 pub use runtime::compact::{CompactStats, NOTHING_TO_COMPACT};
 pub use tokio_util::sync::CancellationToken;

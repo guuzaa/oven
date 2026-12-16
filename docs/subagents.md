@@ -295,7 +295,7 @@ wake_on_finish = true  # a background subagent finishing starts a turn on an idl
 | Concern | Location |
 |---------|----------|
 | Delegation protocol (vocabulary) | `crates/oven-agent/src/core/subagent.rs` |
-| `task` / `task_output` | `crates/oven-app/src/capabilities/tools/task.rs` |
+| `task` / `task_output` | `runtime/tools/task.lua`, `runtime/tools/task_output.lua` and `crates/oven-app/src/capabilities/services.rs` |
 | Subagent system-prompt preamble | `crates/oven-agent/src/core/prompt_template/subagent.{rs,md}` |
 | Loop seams: `Step` / `RunPolicy` | `crates/oven-agent/src/core/turn.rs`, `crates/oven-agent/src/runtime/agent/step.rs` |
 | Iteration events | `crates/oven-agent/src/core/event.rs` (`StepStarted` / `StepFinished` / `StepStop` / `CallOutcome`) |

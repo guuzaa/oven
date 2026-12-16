@@ -1,0 +1,183 @@
+use super::*;
+use crate::model::Frame;
+use tokio::sync::{oneshot, watch};
+
+pub(super) struct OpenRequest {
+    root: PathBuf,
+    id: Option<String>,
+    draft: Option<branch::Draft>,
+}
+
+impl Desktop {
+    pub(super) fn open(&mut self, root: PathBuf, id: Option<String>, cx: &mut Context<Self>) {
+        self.open_with_draft(root, id, None, cx)
+    }
+    pub(super) fn open_with_draft(
+        &mut self,
+        root: PathBuf,
+        id: Option<String>,
+        draft: Option<branch::Draft>,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_open(OpenRequest { root, id, draft }, cx)
+    }
+
+    pub(super) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
+        let OpenRequest { root, id, draft } = request;
+        if self.deleting.as_ref() == Some(&root) {
+            return;
+        }
+        if let Some(id) = &id
+            && let Some(i) = self
+                .chats
+                .iter()
+                .find_map(|(&i, c)| (c.frame.levels.session.id.as_ref() == Some(id)).then_some(i))
+        {
+            self.activate(i, cx);
+            return;
+        }
+        if id.as_ref().is_some_and(|key| self.sidebar.removed(key)) {
+            return;
+        }
+        self.failed_open = None;
+        self.error = None;
+        cx.notify();
+        let Some(i) = self.navigation.begin(id.as_deref()) else {
+            return;
+        };
+        let prior = self.navigation.take_shutdown(id.as_deref());
+        let (rx, done) = self.workers.open(root.clone(), id.clone(), prior);
+        Self::on_result(rx, cx, move |s, result, cx| {
+            if !s.navigation.finish(i, id.as_deref()) {
+                if result.is_ok() {
+                    drop(result);
+                    s.navigation.track_shutdown(id, done);
+                }
+                return;
+            }
+
+            let conn = match result {
+                Ok(c) => c,
+                Err(e) => {
+                    s.error = Some(match e.downcast_ref::<runtime::OpenError>() {
+                        Some(error) => error.0.into(),
+                        None => e.to_string().into(),
+                    });
+                    s.failed_open = Some(OpenRequest { root, id, draft });
+                    return;
+                }
+            };
+
+            s.attach_chat(i, OpenRequest { root, id, draft }, conn, done, cx);
+        });
+    }
+    fn attach_chat(
+        &mut self,
+        i: ChatId,
+        request: OpenRequest,
+        mut conn: runtime::Connection,
+        done: oneshot::Receiver<()>,
+        cx: &mut Context<Self>,
+    ) {
+        let OpenRequest { root, id, draft } = request;
+        // A new branch may open before its first background history scan.
+        let modified = match &id {
+            None => Some(std::time::SystemTime::now()),
+            Some(id) => self
+                .sidebar
+                .history(&root)
+                .and_then(|entries| entries.iter().find(|item| &item.id == id))
+                .map(|item| item.modified)
+                .or_else(|| Some(std::time::SystemTime::now())),
+        };
+        let frame = conn.frames.borrow_and_update().clone();
+        self.chats.insert(
+            i,
+            Chat::new(root, modified, frame, conn.send, conn.memory, done, cx),
+        );
+        if id.is_none()
+            && let Some(mode) = cx.global::<runtime::preferences::General>().mode
+        {
+            let chat = self.chats.get_mut(&i).unwrap();
+            if chat.frame.modes.contains(&mode) {
+                chat.select_mode(mode);
+            }
+        }
+        self.observe_composer(i, cx);
+        if let Some(branch::Draft { text, images }) = draft {
+            self.chats.get_mut(&i).unwrap().composer.images = images;
+            self.chats[&i]
+                .composer
+                .draft
+                .update(cx, |f, cx| f.set(text, cx));
+        }
+        self.activate(i, cx);
+        Self::watch_frames(i, conn.frames, cx);
+    }
+
+    fn observe_composer(&self, i: ChatId, cx: &mut Context<Self>) {
+        cx.subscribe(
+            &self.chats[&i].composer.draft,
+            move |s, _, event: &crate::ui::input::PasteImage, cx| {
+                s.paste_image(i, event.0.clone(), cx);
+            },
+        )
+        .detach();
+        cx.observe(&self.chats[&i].composer.draft, move |s, _, cx| {
+            s.refresh_mentions(i, cx);
+            cx.notify();
+        })
+        .detach();
+    }
+
+    fn watch_frames(i: ChatId, mut frames: watch::Receiver<Frame>, cx: &mut Context<Self>) {
+        cx.spawn(async move |view, cx| {
+            while frames.changed().await.is_ok() {
+                let frame = frames.borrow_and_update().clone();
+                if view
+                    .update(cx, |s, cx| s.apply_frame(i, frame, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn apply_frame(&mut self, i: ChatId, frame: Frame, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get_mut(&i) else {
+            return;
+        };
+        let old = chat.panel();
+        let pending = chat.pending().map(|p| p.id);
+        let notify = frame.notice != chat.frame.notice;
+        if !Arc::ptr_eq(&frame.history, &chat.frame.history)
+            || frame.levels.session.id != chat.frame.levels.session.id
+        {
+            self.sidebar.invalidate();
+        }
+        let finished = chat.frame.levels.phase.is_active() && frame.levels.phase.is_idle();
+        chat.update(frame, cx);
+        if self.active == Some(i)
+            && !self.preferences.open
+            && !self.sidebar.filtering
+            && (old != chat.panel() || pending != chat.pending().map(|p| p.id))
+        {
+            self.refocus = true
+        }
+        if finished && self.active == Some(i) {
+            self.refresh_branch(i, cx);
+        }
+        self.promote_pin(i, cx);
+        self.trim_chats(cx);
+        if notify {
+            cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(NOTICE_DURATION).await;
+                let _ = view.update(cx, |_, cx| cx.notify());
+            })
+            .detach()
+        }
+        cx.notify();
+    }
+}

@@ -1,5 +1,5 @@
 use std::fmt::Debug;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use oven_llm::{Message, Usage};
@@ -14,7 +14,47 @@ use oven_proto::ToolCallId;
 use oven_proto::ToolView;
 use oven_proto::TurnId;
 use oven_proto::{AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, UserRequestId};
-use oven_proto::{CallOutcome, InputId, StepStop};
+use oven_proto::{CallOutcome, DecisionSource, InputId, StepStop};
+
+#[derive(Debug, Default)]
+pub enum FinishDecision {
+    #[default]
+    Accept,
+    Continue(String, Vec<DecisionSource>),
+    Abort(DecisionSource),
+}
+
+#[derive(Default, Debug)]
+pub struct StepOptions {
+    pub prefer_tools: Vec<String>,
+    pub instruction: String,
+    pub tools: Option<Vec<String>>,
+}
+
+impl StepOptions {
+    pub fn allows(&self, name: &str) -> bool {
+        self.tools
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|n| n == name))
+    }
+}
+
+#[async_trait]
+pub trait TurnHooks: Debug + Send + Sync {
+    fn needs_read_tools(&self) -> bool {
+        false
+    }
+    async fn before_turn(&self, ctx: &TurnContext) -> String;
+    async fn context(&self, ctx: &TurnContext, index: usize) -> Result<StepOptions, String>;
+    async fn before_tool(
+        &self,
+        ctx: &TurnContext,
+        name: &str,
+        args: &serde_json::Value,
+    ) -> Result<(), String>;
+    async fn after_step(&self, ctx: &TurnContext, index: usize, step: &Step);
+    async fn finish(&self, ctx: &TurnContext, index: usize, step: &Step) -> FinishDecision;
+}
 
 pub const DEFAULT_MAX_ITERS: usize = 200;
 
@@ -69,14 +109,34 @@ impl RunPolicy {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct ReadTools(pub Vec<Arc<dyn crate::Tool>>);
+
+impl Debug for ReadTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|t| t.name()))
+            .finish()
+    }
+}
+
 /// Tools receive read-only updates to permissions and the model to inherit
 /// when starting a subagent, even while the turn holds `&mut Agent`.
 #[derive(Debug, Clone)]
 pub struct TurnContext {
     /// Set on the private context passed to each running tool.
     pub call_id: Option<ToolCallId>,
+    /// Shared only by clones of a single running call. A Lua error with
+    /// the same text as a refusal cannot manufacture a rejected event.
+    pub(crate) rejection: Option<Arc<OnceLock<String>>>,
     pub session_id: Option<String>,
     pub turn_id: TurnId,
+    pub hooks: Option<Arc<dyn TurnHooks>>,
+    pub instructions: Option<Arc<str>>,
+    pub prefer_tools: Arc<[String]>,
+    pub(crate) host_scope: Option<Arc<Vec<String>>>,
+    pub(crate) reads: Option<Arc<ReadTools>>,
+    pub(crate) continuation: Option<Arc<str>>,
     pub cancellation: CancellationToken,
     selection: Selection,
     updates: Option<watch::Receiver<Selection>>,
@@ -91,7 +151,14 @@ impl TurnContext {
     pub fn new(turn_id: TurnId, cancellation: CancellationToken, selection: Selection) -> Self {
         Self {
             turn_id,
+            hooks: None,
+            instructions: Default::default(),
+            prefer_tools: Default::default(),
+            reads: None,
+            host_scope: None,
+            continuation: None,
             call_id: None,
+            rejection: None,
             session_id: None,
             cancellation,
             selection,
@@ -119,6 +186,20 @@ impl TurnContext {
         Ok(())
     }
 
+    /// Recheck immediately before dispatch, including after an approval wait.
+    pub fn check_operation(
+        &mut self,
+        name: &str,
+        permission: oven_proto::ToolPermission,
+    ) -> Result<oven_proto::ToolAccess, String> {
+        self.refresh().map_err(|e| e.message)?;
+        let access = self.mode().tool_access(permission);
+        if !self.allows(name) || access == oven_proto::ToolAccess::Hidden {
+            return Err(format!("mode no longer permits {name}"));
+        }
+        Ok(access)
+    }
+
     pub(crate) fn selection_snapshot(&self) -> Selection {
         self.selection.clone()
     }
@@ -126,6 +207,8 @@ impl TurnContext {
     pub(crate) fn for_step(&self, selection: Selection) -> Self {
         Self {
             selection,
+            reads: None,
+            host_scope: None,
             ..self.clone()
         }
     }
@@ -186,6 +269,24 @@ impl TurnContext {
         requests.submit(self.turn_id, request).then_some(reply)
     }
 
+    pub(crate) const DECLINED: &str =
+        "tool execution was not performed: the user declined permission";
+
+    /// Ask about one concrete operation inside an already running tool.
+    pub async fn approve_operation(&self, name: &str, view: ToolView) -> Result<(), String> {
+        let id = self.call_id.ok_or("approval requires a running call")?;
+        match self.approve(id, name.to_owned(), view).await {
+            Some(ApprovalDecision::Approved) => Ok(()),
+            Some(ApprovalDecision::Rejected) => {
+                if let Some(reason) = &self.rejection {
+                    let _ = reason.set(Self::DECLINED.into());
+                }
+                Err(Self::DECLINED.into())
+            }
+            None => Err("cancelled".into()),
+        }
+    }
+
     /// Puts a tool call to the user. A turn nobody can answer for refuses the
     /// call rather than hanging on a reply that will never come.
     pub async fn approve(
@@ -242,6 +343,10 @@ impl TurnContext {
             () = self.cancellation.cancelled() => None,
             response = reply => response.ok(),
         }
+    }
+
+    pub(crate) fn allows(&self, name: &str) -> bool {
+        self.selection.allows(name)
     }
 
     pub fn mode(&self) -> AgentMode {

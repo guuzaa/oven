@@ -1,5 +1,6 @@
 //! Tokio owns each App, drains bounded events and publishes only the latest frame.
 pub mod environment;
+pub mod memory;
 pub mod patch;
 pub mod preferences;
 mod projects;
@@ -7,7 +8,7 @@ pub mod settings;
 mod workers;
 use crate::{i18n::Key, model::*};
 use oven_app::*;
-pub use projects::{ProjectHistory, SavedChat, recent, saved};
+pub use projects::{ProjectHistory, SavedChat, recent, saved, startup_project};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{
     broadcast::{Receiver, error::TryRecvError},
@@ -69,6 +70,10 @@ pub async fn connect(
             _=tx.closed()=>break,
             command=commands.recv()=>{
                 let Some(command)=command else{break};
+                let command=match command{
+                    Command::Submit {input:Input::Chat(text)} if text.trim_start().starts_with('/')=>Command::Submit{input:app.classify(&text)},
+                    other=>other,
+                };
                 projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
             }
             result=state.changed()=>if result.is_err(){break},

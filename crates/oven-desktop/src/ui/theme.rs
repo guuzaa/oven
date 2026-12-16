@@ -1,7 +1,8 @@
 use gpui::WindowAppearance;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
+    pub chat_size: f32,
     pub page: u32,
     pub surface: u32,
     pub faint: u32,
@@ -15,52 +16,78 @@ pub struct Theme {
     pub pressed: u32,
     pub bubble: u32,
     pub highlight: u32,
+    pub brand: u32,
+    pub send: u32,
+    pub send_hover: u32,
+    pub focus: u32,
     pub good: u32,
     pub bad: u32,
     pub added: u32,
     pub removed: u32,
 }
 impl Theme {
+    pub fn current(w: &gpui::Window, cx: &gpui::App) -> Self {
+        use crate::runtime::preferences::{Appearance, General};
+        let general = cx.global::<General>();
+        let mut theme = Self::new(match general.appearance {
+            Appearance::System => w.appearance(),
+            Appearance::Light => WindowAppearance::Light,
+            Appearance::Dark => WindowAppearance::Dark,
+        });
+        theme.chat_size = general.font_size as f32;
+        theme
+    }
+
     pub fn new(appearance: WindowAppearance) -> Self {
         use WindowAppearance::*;
         match appearance {
             Dark | VibrantDark => Self {
-                page: 0x141414,
-                surface: 0x1d1d1d,
-                faint: 0x222222,
-                line: 0x393939,
-                ink: 0xf2f2f2,
-                muted: 0xb5b5b5,
-                hover: 0x2c2c2c,
-                selected: 0x363636,
-                accent: 0xffffff,
+                chat_size: super::BODY,
+                page: 0x202022,
+                surface: 0x19191b,
+                faint: 0x272729,
+                line: 0x343436,
+                ink: 0xe4e4e7,
+                muted: 0xa9a9b0,
+                hover: 0x303033,
+                selected: 0x37373a,
+                accent: 0xf4f4f5,
                 primary: 0xf5f5f5,
-                pressed: 0xd6d6d6,
-                bubble: 0x292929,
-                highlight: 0x505050,
-                good: 0xf5f5f5,
-                bad: 0xffffff,
-                added: 0x292929,
-                removed: 0x383838,
+                pressed: 0xd4d4d8,
+                bubble: 0x343437,
+                highlight: 0x49494e,
+                brand: 0xfdba74,
+                send: 0x93b9ff,
+                send_hover: 0xaccaff,
+                focus: 0x858589,
+                good: 0x86efac,
+                bad: 0xfca5a5,
+                added: 0x18372a,
+                removed: 0x42282b,
             },
             Light | VibrantLight => Self {
+                chat_size: super::BODY,
                 page: 0xffffff,
-                surface: 0xf6f6f6,
-                faint: 0xf8f8f8,
-                line: 0xe2e2e2,
-                ink: 0x191919,
-                muted: 0x555555,
-                hover: 0xececec,
-                selected: 0xe3e3e3,
-                accent: 0x111111,
+                surface: 0xf7f7f7,
+                faint: 0xf5f5f5,
+                line: 0xe8e8e8,
+                ink: 0x171717,
+                muted: 0x606060,
+                hover: 0xefefef,
+                selected: 0xe9e9e9,
+                accent: 0x242424,
                 primary: 0x171717,
-                pressed: 0x353535,
-                bubble: 0xf1f1f1,
-                highlight: 0xcccccc,
-                good: 0x222222,
-                bad: 0x111111,
-                added: 0xf1f1f1,
-                removed: 0xe1e1e1,
+                pressed: 0x383838,
+                bubble: 0xf3f3f3,
+                highlight: 0xdadada,
+                brand: 0x943900,
+                send: 0x3066e8,
+                send_hover: 0x2457d1,
+                focus: 0x777777,
+                good: 0x14633c,
+                bad: 0x982139,
+                added: 0xe4f7ee,
+                removed: 0xfdebee,
             },
         }
     }
@@ -97,10 +124,12 @@ mod tests {
         for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
             let t = Theme::new(appearance);
             for bg in [t.page, t.surface, t.faint, t.hover, t.selected, t.bubble] {
-                for text in [t.ink, t.muted, t.accent, t.good, t.bad] {
+                for text in [t.ink, t.muted, t.accent, t.brand, t.good, t.bad] {
                     check(text, bg);
                 }
             }
+            check(t.page, t.send);
+            check(t.page, t.send_hover);
             check(t.page, t.primary);
             check(t.page, t.pressed);
             check(t.bad, t.removed);
@@ -109,6 +138,7 @@ mod tests {
                 check(t.ink, bg);
             }
             check(t.accent, t.highlight);
+            check(t.brand, t.highlight);
         }
     }
 }

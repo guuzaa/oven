@@ -1,26 +1,17 @@
 use oven_proto::AgentMode;
 
-pub const PLAN_MODE_PROMPT: &str = include_str!("plan.md");
-pub const ASK_MODE_PROMPT: &str = include_str!("ask.md");
-
-/// Plan-mode tool rounds without `todo_write` before [`PLAN_REMINDER`] is sent.
-pub const PLAN_REMINDER_AFTER_MISSES: u8 = 5;
-
-pub const PLAN_REMINDER: &str = "\
-<reminder>
-Several tool rounds have run without calling todo_write.
-Update the list now if any item's status changed. At most one item may be in_progress.
-</reminder>";
+pub const PLAN_MODE_PROMPT: &str = include_str!("../../../../../runtime/prompts/plan.md");
+pub const ASK_MODE_PROMPT: &str = include_str!("../../../../../runtime/prompts/ask.md");
 
 pub fn compose_system(base: Option<&str>, mode: AgentMode) -> Option<String> {
-    match (base, mode) {
-        (None, AgentMode::Agent) => None,
-        (None, AgentMode::Plan) => Some(PLAN_MODE_PROMPT.to_string()),
-        (None, AgentMode::Ask) => Some(ASK_MODE_PROMPT.to_string()),
-        (Some(base), AgentMode::Agent) => Some(base.to_string()),
-        (Some(base), AgentMode::Plan) => Some(format!("{base}\n\n{PLAN_MODE_PROMPT}")),
-        (Some(base), AgentMode::Ask) => Some(format!("{base}\n\n{ASK_MODE_PROMPT}")),
-    }
+    let (id, overlay) = match mode {
+        AgentMode::Agent | AgentMode::Custom(_) => return base.map(str::to_owned),
+        AgentMode::Plan => ("mode.plan", PLAN_MODE_PROMPT),
+        AgentMode::Ask => ("mode.ask", ASK_MODE_PROMPT),
+    };
+    let mut out = base.unwrap_or_default().to_owned();
+    super::append_section(&mut out, id, format_args!("{overlay}"));
+    Some(out)
 }
 
 #[cfg(test)]
@@ -53,8 +44,10 @@ mod tests {
 
     #[test]
     fn plan_reminder_is_wrapped_for_a_user_message() {
-        assert!(PLAN_REMINDER.starts_with("<reminder>\n"));
-        assert!(PLAN_REMINDER.ends_with("\n</reminder>"));
+        const PLAN_REMINDER: &str = include_str!("../../../../../runtime/prompts/plan_reminder.md");
+        let mut lines = PLAN_REMINDER.trim_end().lines();
+        assert_eq!(lines.next(), Some("<reminder>"));
+        assert_eq!(lines.next_back(), Some("</reminder>"));
         assert!(PLAN_REMINDER.contains("todo_write"));
     }
 }

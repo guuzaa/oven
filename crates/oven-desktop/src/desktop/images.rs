@@ -61,7 +61,7 @@ impl Desktop {
     pub(super) fn paste_image(&mut self, id: ChatId, bytes: Vec<u8>, cx: &mut Context<Self>) {
         if self.active == Some(id)
             && !self.preferences.open
-            && self.chats[&id].panel == Panel::Chat
+            && self.chats[&id].panel() == Panel::Chat
             && self.chats[&id].pending().is_none()
         {
             self.import_images(

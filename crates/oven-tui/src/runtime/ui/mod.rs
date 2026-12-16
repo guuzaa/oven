@@ -32,6 +32,9 @@ const EVENT_BATCH: usize = 64;
 mod images;
 
 pub struct Ui {
+    plugins: Arc<Vec<oven_app::PluginInfo>>,
+    review: Option<Arc<oven_app::PluginReview>>,
+    plugin_notice: Option<Arc<String>>,
     preview: Option<images::Preview>,
     preview_task: Option<tokio::task::JoinHandle<Result<images::Preview, String>>>,
     importing: Option<tokio::task::JoinHandle<Result<oven_llm::ImageRef, String>>>,
@@ -65,14 +68,7 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(app: App) -> Self {
-        let events = app.subscribe();
-        let state_rx = app.watch_state();
-        let snapshot = app.state();
-        let root = app
-            .root()
-            .canonicalize()
-            .unwrap_or_else(|_| app.root().to_owned());
+    fn commands(app: &App) -> Vec<(String, String)> {
         let mut commands = app.slash_commands();
         commands.extend([
             (
@@ -86,6 +82,18 @@ impl Ui {
                 "Attach the clipboard image (Ctrl+V).".into(),
             ),
         ]);
+        commands
+    }
+
+    pub fn new(app: App) -> Self {
+        let events = app.subscribe();
+        let state_rx = app.watch_state();
+        let snapshot = app.state();
+        let root = app
+            .root()
+            .canonicalize()
+            .unwrap_or_else(|_| app.root().to_owned());
+        let commands = Self::commands(&app);
         let mut input = InputView::new(commands, snapshot.levels.provider.clone()).with_root(&root);
         input.sync(&snapshot.levels);
         if snapshot.levels.configured_providers.is_empty() && snapshot.levels.provider.needs_setup()
@@ -109,10 +117,16 @@ impl Ui {
             snapshot.levels.context_tokens,
             snapshot.levels.context_window,
         );
+        if let Some(text) = &snapshot.plugin_notice {
+            status.set_reply(text.as_ref().clone());
+        }
         if let Some(notice) = app.startup_notice() {
             status.set_reply(notice.to_string());
         }
         let mut ui = Self {
+            plugins: snapshot.plugins,
+            review: None,
+            plugin_notice: snapshot.plugin_notice.clone(),
             app,
             events,
             state_rx,
@@ -265,8 +279,35 @@ impl Ui {
     /// Follows the levels the app reports. What the driver is doing is read
     /// from its phase, so the composer is busy exactly while the app is.
     fn sync_state(&mut self) {
+        let commands_changed;
         let subagents = {
             let state = self.state_rx.borrow_and_update();
+            commands_changed = !Arc::ptr_eq(&state.plugins, &self.plugins);
+            if commands_changed {
+                self.plugins = state.plugins.clone();
+            }
+            if let Some(review) = &state.plugin_review
+                && !self
+                    .review
+                    .as_ref()
+                    .is_some_and(|last| Arc::ptr_eq(last, review))
+            {
+                self.transcript.show_plugins(&review.text);
+                if review.action.is_some() {
+                    self.transcript
+                        .show_plugins("Ctrl+Y fills the plugin action · Enter confirms");
+                }
+            }
+            self.review = state.plugin_review.clone();
+            if let Some(notice) = &state.plugin_notice
+                && !self
+                    .plugin_notice
+                    .as_ref()
+                    .is_some_and(|old| Arc::ptr_eq(old, notice))
+            {
+                self.status.set_reply(notice.as_ref().clone());
+            }
+            self.plugin_notice = state.plugin_notice.clone();
             self.state.busy = state.levels.phase.is_active();
             self.state.mode = state.levels.mode;
             self.status.sync(&state.levels);
@@ -274,6 +315,9 @@ impl Ui {
             self.todos.sync(&state.levels);
             Arc::clone(&state.levels.subagents)
         };
+        if commands_changed {
+            self.input.update_commands(Self::commands(&self.app));
+        }
         self.state.agents = self.views.mirror(&subagents);
     }
 

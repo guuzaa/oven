@@ -8,6 +8,7 @@ use tokio::{
 };
 
 pub enum Preference {
+    General(preferences::General),
     Language(Locale),
     Project(PathBuf),
     Forget(PathBuf),
@@ -28,7 +29,8 @@ impl Workers {
         let writer = rt.spawn(async move {
             while let Some(Some((change, result))) = rx.recv().await {
                 let saved = match change {
-                    Preference::Language(lang) => preferences::save(lang).await,
+                    Preference::General(general) => preferences::save(None, Some(general)).await,
+                    Preference::Language(lang) => preferences::save(Some(lang), None).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
                     Preference::Project(root) => super::projects::update_recent(root, true).await,
                     Preference::Forget(root) => super::projects::update_recent(root, false).await,
@@ -106,6 +108,18 @@ impl Workers {
         })
     }
 
+    // Reads can be abandoned on exit. Writes must outlive their UI receiver.
+    pub fn read<T: Send + 'static>(
+        &self,
+        job: impl Future<Output = T> + Send + 'static,
+    ) -> oneshot::Receiver<T> {
+        let (tx, rx) = oneshot::channel();
+        self.rt.spawn(async move {
+            let _ = tx.send(job.await);
+        });
+        rx
+    }
+
     // Drain file mutations on exit even if the originating window is closed.
     pub fn background<T: Send + 'static>(
         &self,
@@ -131,5 +145,25 @@ impl Workers {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_drains_writes_after_the_window_is_gone() {
+        let workers = Workers::new(Runtime::new().unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("saved");
+        let output = path.clone();
+        let mut quit = workers.quit.subscribe();
+        drop(workers.background(async move {
+            quit.changed().await.unwrap();
+            tokio::fs::write(output, b"done").await.unwrap();
+        }));
+        workers.shutdown();
+        assert_eq!(std::fs::read(path).unwrap(), b"done");
     }
 }

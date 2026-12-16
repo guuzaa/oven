@@ -741,14 +741,7 @@ async fn ordinary_text_still_starts_a_turn() {
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 
-#[tokio::test]
-async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
-    let root = tempdir::TempDir::new("oven-ui-deferred").unwrap();
-    let mut ui = test_ui(&root).await;
-    ui.outbox.push(queued(TEST_ANSWER));
-    ui.flush_outbox().await;
-    assert!(ui.outbox.is_empty());
-    assert!(ui.transcript.rewind_text().is_none());
+async fn apply_next_input_started(ui: &mut Ui) {
     let event = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let event = ui.events.recv().await.unwrap();
@@ -760,6 +753,40 @@ async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
     .await
     .unwrap();
     ui.apply_event(&event);
+}
+
+#[tokio::test]
+async fn loop_goal_is_echoed_when_the_command_starts_and_keeps_the_next_draft() {
+    for deferred in [false, true] {
+        let root = tempdir::TempDir::new("oven-ui-loop").unwrap();
+        let mut ui = test_ui(&root).await;
+        let command = "/loop 修复中文输入";
+        let input = ui.app.classify(command);
+        ui.outbox.push(if deferred {
+            Outbox::deferred(input)
+        } else {
+            Outbox::Command(Command::Submit { input })
+        });
+        ui.flush_outbox().await;
+        assert!(ui.transcript.rewind_text().is_none());
+        ui.input.set_text("next draft");
+        apply_next_input_started(&mut ui).await;
+        assert_eq!(ui.transcript.rewind_text().as_deref(), Some(command));
+        ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(pop_input(&mut ui), Input::Chat("next draft".into()));
+        ui.app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
+    let root = tempdir::TempDir::new("oven-ui-deferred").unwrap();
+    let mut ui = test_ui(&root).await;
+    ui.outbox.push(queued(TEST_ANSWER));
+    ui.flush_outbox().await;
+    assert!(ui.outbox.is_empty());
+    assert!(ui.transcript.rewind_text().is_none());
+    apply_next_input_started(&mut ui).await;
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
 }
 
@@ -1274,4 +1301,36 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(pop_input(&mut ui), Input::Chat("only text".into()));
     ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
+    let root = tempdir::TempDir::new("oven-ui-plugin").unwrap();
+    let mut ui = test_ui(&root).await;
+    ui.review = Some(Arc::new(oven_app::PluginReview {
+        text: "review.lua".into(),
+        action: Some("enable review 123456abcdef".into()),
+    }));
+    ui.handle_key(key(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    assert!(ui.outbox.is_empty());
+    assert!(!ui.input.is_blank());
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(
+        matches!(ui.outbox.as_slice(),[Outbox::Quiet(Input::Slash{name,args,..}) | Outbox::Command(Command::Submit{input:Input::Slash{name,args,..}})] if name=="plugins" && args=="enable review 123456abcdef")
+    );
+}
+
+#[tokio::test]
+async fn live_workflow_label_tracks_the_app_snapshot() {
+    let root = tempdir::TempDir::new("oven-ui-stage").unwrap();
+    let mut ui = test_ui(&root).await;
+    let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+    let (tx, rx) = tokio::sync::watch::channel(ui.app.state());
+    ui.state_rx = rx;
+    tx.send_modify(|s| s.plugin_status = Arc::new([("loop".into(), "Review 4".into())].into()));
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(row_containing(terminal.backend().buffer(), "loop · Review 4").is_some());
+    tx.send_modify(|s| s.plugin_status = Default::default());
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(row_containing(terminal.backend().buffer(), "Review 4").is_none());
 }

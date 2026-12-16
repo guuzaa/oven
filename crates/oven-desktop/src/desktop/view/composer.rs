@@ -1,0 +1,564 @@
+use super::*;
+
+pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
+    match mode {
+        AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
+        AgentMode::Plan => ("Plan".into(), Icon::Plan, Key::PlanHelp),
+        AgentMode::Custom(_) => (mode.label().to_owned(), Icon::Agent, Key::AgentHelp),
+        AgentMode::Ask => ("Ask".into(), Icon::Ask, Key::AskHelp),
+    }
+}
+
+impl Desktop {
+    pub(super) fn modes(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let session = self.active;
+        let mut rows = column()
+            .gap_1()
+            .p_2()
+            .bg(rgb(t.page))
+            .rounded(px(ui::PANEL_RADIUS))
+            .border_1()
+            .border_color(rgb(t.line));
+        for (i, mode) in c.frame.modes.iter().copied().enumerate() {
+            let (name, icon, help) = mode_info(mode);
+            let current = c.frame.levels.mode == mode;
+            let selected = c.mode_cursor == Some(i);
+            rows = rows.child(
+                bar()
+                    .id(("mode", i))
+                    .role(Role::Button)
+                    .aria_label(name.clone())
+                    .aria_description(self.t(help))
+                    .aria_selected(current)
+                    .rounded(px(ui::RADIUS))
+                    .px_3()
+                    .py_2()
+                    .gap_3()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when(current, |b| b.bg(rgb(t.selected)))
+                    .when(selected, |b| b.border_color(rgb(t.accent)))
+                    .when(!current, |b| b.hover(move |b| b.bg(rgb(t.hover))))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(34.))
+                            .rounded(px(ui::RADIUS))
+                            .bg(rgb(if current { t.primary } else { t.surface }))
+                            .child(icon.draw(19.).text_color(rgb(if current {
+                                t.page
+                            } else {
+                                t.muted
+                            }))),
+                    )
+                    .child(
+                        column()
+                            .flex_1()
+                            .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                            .child(
+                                t.muted(self.t(help))
+                                    .text_size(px(ui::LABEL))
+                                    .line_height(px(18.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(16.))
+                            .text_color(rgb(t.accent))
+                            .when(current, |b| {
+                                b.child(Icon::Check.draw(16.).text_color(rgb(t.accent)))
+                            }),
+                    )
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active != session {
+                            return;
+                        }
+                        let Some(i) = session else { return };
+                        s.chats.get_mut(&i).unwrap().select_mode(mode);
+                        s.refocus = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        rows
+    }
+
+    fn mention_list(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let id = self.active.unwrap();
+        let m = &c.composer.mentions;
+        let mut menu = column()
+            .p_1()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded(px(ui::RADIUS))
+            .shadow_sm();
+        if m.matches.is_empty() {
+            return menu.child(
+                t.muted(self.t(if m.loading {
+                    Key::FindingFiles
+                } else {
+                    Key::NoFiles
+                }))
+                .px_2()
+                .py_1(),
+            );
+        }
+        for (i, path) in m.matches.iter().enumerate() {
+            let chosen = path.clone();
+            let icon = if path.ends_with('/') {
+                Icon::Folder
+            } else {
+                Icon::Files
+            };
+            menu = menu.child(
+                t.nav(("mention", i), icon, path.clone())
+                    .when(m.selected == i, |row| {
+                        row.bg(rgb(t.bubble)).text_color(rgb(t.accent))
+                    })
+                    .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx))),
+            );
+        }
+        menu.child(t.muted(self.t(Key::MentionKeys)).px_2().py_1())
+    }
+
+    fn image_strip(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let id = self.active.unwrap();
+        bar().gap_2().children(
+            c.composer
+                .images
+                .iter()
+                .cloned()
+                .enumerate()
+                .map(|(i, image)| {
+                    let preview = image.clone();
+                    let tile = div()
+                        .id(("preview", i))
+                        .role(Role::Button)
+                        .aria_label(self.t(Key::Image))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active == Some(id) {
+                                s.preview = Some(preview.clone());
+                                cx.notify();
+                            }
+                        }))
+                        .child(images::picture(image, false, self.lang).size(px(64.)));
+                    let remove = self
+                        .theme
+                        .control(("remove-image", i))
+                        .aria_label(self.t(Key::RemoveImage))
+                        .tooltip(ui::hint(self.theme, self.t(Key::RemoveImage)))
+                        .px_2()
+                        .child(Icon::Close.draw(15.))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(chat) = s.chats.get_mut(&id)
+                                && i < chat.composer.images.len()
+                            {
+                                chat.composer.images.remove(i);
+                                cx.notify();
+                            }
+                        }));
+                    column().items_center().child(tile).child(remove)
+                }),
+        )
+    }
+
+    fn plugin_review(
+        &self,
+        footer: Div,
+        c: &Chat,
+        review: &oven_app::PluginReview,
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let mut buttons = bar().gap_2().child(self.action(
+            "plugins-close",
+            self.t(Key::Dismiss),
+            false,
+            cx,
+            |chat, _| {
+                chat.slash("plugins", "close".into());
+            },
+        ));
+        if let Some(action) = review.action.clone() {
+            let label = if action.starts_with("enable ") {
+                self.t(Key::EnablePlugin)
+            } else {
+                self.t(Key::DisablePlugin)
+            };
+            buttons =
+                buttons.child(
+                    self.action("plugins-confirm", label, true, cx, move |chat, _| {
+                        chat.slash("plugins", action.clone());
+                    }),
+                );
+        }
+        let mut panel = column()
+            .id("plugin-inspector")
+            .max_h(px(240.))
+            .overflow_y_scroll()
+            .gap_1()
+            .p_2()
+            .bg(rgb(t.page));
+        if review.action.is_none() {
+            for (i, plugin) in c.frame.plugins.iter().enumerate() {
+                let id = plugin.id.clone();
+                panel = panel.child(self.action(
+                    ("plugin-inspect", i),
+                    format!("{} {id}", self.t(Key::InspectPlugin)),
+                    false,
+                    cx,
+                    move |chat, _| {
+                        chat.slash("plugins", format!("inspect {id}"));
+                    },
+                ));
+            }
+        }
+        footer
+            .child(panel.child(div().text_sm().child(review.text.clone())))
+            .child(buttons)
+    }
+
+    fn composer_footer(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let pending = c.pending();
+        let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
+        if matches!(c.background_panel(), Panel::Files | Panel::Trace) {
+            return footer;
+        }
+        if !c.frame.plugin_status.is_empty() {
+            footer = footer.child(
+                div()
+                    .text_sm()
+                    .truncate()
+                    .child(oven_app::workflow_label(&c.frame.plugin_status)),
+            );
+        }
+        if pending.is_none()
+            && c.composer.images.is_empty()
+            && let Some(review) = &c.frame.plugin_review
+        {
+            footer = self.plugin_review(footer, c, review, cx);
+        }
+        let commands = c.command_suggestions(self.lang, cx);
+        if !commands.is_empty() {
+            let id = self.active.unwrap();
+            for (i, (name, hint)) in commands.into_iter().enumerate() {
+                let chosen = name.to_owned();
+                let selected = c.composer.command_cursor == Some(i);
+                footer = footer.child(
+                    t.button(("plugin-command", i), format!("/{name}"), false)
+                        .justify_start()
+                        .aria_selected(selected)
+                        .when(selected, |b| b.bg(rgb(t.selected)))
+                        .child(t.muted(hint.to_owned()).flex_1().min_w_0().truncate())
+                        .on_click(
+                            cx.listener(move |s, _, w, cx| s.fill_command(id, &chosen, w, cx)),
+                        ),
+                );
+            }
+            footer = footer.child(t.muted(self.t(Key::CommandKeys)));
+        }
+        if !c.list.is_following_tail()
+            && c.list.item_count() > 0
+            && !pending.is_some_and(|p| p.free)
+        {
+            footer = footer.child(
+                bar().justify_center().child(
+                    self.action("latest", self.t(Key::Latest), false, cx, |c, _| {
+                        c.list.set_follow_mode(FollowMode::Tail)
+                    })
+                    .bg(rgb(t.faint))
+                    .child(Icon::Down.draw(14.)),
+                ),
+            );
+        }
+        if pending.is_none() && c.composer.mentions.open() {
+            footer = footer.child(self.mention_list(c, cx));
+        }
+        if pending.is_none() && !c.composer.mentions.open() {
+            footer = footer.children(self.progress(c, cx));
+        }
+        footer
+    }
+    fn send_draft(chat: &mut Chat, cx: &mut App) {
+        if chat.pending().is_some() {
+            return;
+        }
+        if matches!(chat.panel(), Panel::Files | Panel::Trace) {
+            chat.switch_panel(Panel::Chat);
+        }
+        if chat.panel() == Panel::Chat {
+            chat.send(cx);
+        }
+    }
+
+    fn composer_action(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let session = self.active;
+        let stop = c.frame.levels.phase.is_active();
+        if !stop && c.frame.levels.provider.needs_setup() {
+            return self.action("send", self.t(Key::Providers), true, cx, Self::send_draft);
+        }
+        let enabled = stop || c.can_submit_message(cx);
+        let (id, label, hint, icon) = if stop {
+            ("cancel", Key::Stop, Key::Stop, Icon::Stop)
+        } else {
+            ("send", Key::Send, Key::Keys, Icon::Send)
+        };
+        let (background, hover) = if stop {
+            (t.primary, t.pressed)
+        } else if enabled {
+            (t.send, t.send_hover)
+        } else {
+            (t.selected, t.selected)
+        };
+        let button = t
+            .base_control(id, hover)
+            .size(px(32.))
+            .flex_shrink_0()
+            .rounded_full()
+            .aria_label(self.t(label))
+            .tooltip(ui::hint(t, self.t(hint)))
+            .bg(rgb(background))
+            .child(
+                icon.draw(18.)
+                    .text_color(rgb(if enabled { t.page } else { t.muted })),
+            );
+        if !enabled {
+            return button.cursor_default();
+        }
+        button.on_click(cx.listener(move |s, _, _, cx| {
+            if let Some(i) = session
+                && s.active == session
+            {
+                s.chat_action(i, cx, |chat, cx| {
+                    if stop {
+                        chat.cancel();
+                    } else {
+                        Self::send_draft(chat, cx);
+                    }
+                });
+                cx.notify();
+            }
+        }))
+    }
+    fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let session = self.active;
+        let levels = &c.frame.levels;
+        let phase = &levels.phase;
+        let pending = c.pending();
+        let (mode, _, help) = mode_info(c.frame.levels.mode);
+        let mut controls = bar().gap_1();
+        if pending.is_none() {
+            controls = controls.child(
+                t.control("add-image")
+                    .px_2()
+                    .aria_label(self.t(Key::AddImage))
+                    .tooltip(ui::hint(t, self.t(Key::AddImage)))
+                    .child(Icon::Plus.draw(18.).text_color(rgb(t.muted)))
+                    .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
+            );
+        }
+        if phase.is_idle() {
+            controls = controls
+                .child(
+                    t.control("mode")
+                        .aria_label(mode.clone())
+                        .tooltip(ui::hint(t, self.t(help)))
+                        .aria_expanded(c.mode_cursor.is_some())
+                        .px_2()
+                        .gap_1()
+                        .text_color(rgb(t.muted))
+                        .when(c.mode_cursor.is_some(), |b| b.bg(rgb(t.selected)))
+                        .child(mode)
+                        .child(
+                            if c.mode_cursor.is_some() {
+                                Icon::Up
+                            } else {
+                                Icon::Down
+                            }
+                            .draw(13.),
+                        )
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.active != session {
+                                return;
+                            }
+                            let Some(i) = session else { return };
+                            let c = s.chats.get_mut(&i).unwrap();
+                            if matches!(c.panel(), Panel::Files | Panel::Trace) {
+                                c.switch_panel(Panel::Chat);
+                            }
+                            c.mode_cursor = if c.mode_cursor.is_some() {
+                                None
+                            } else {
+                                c.frame.modes.iter().position(|m| m == &c.frame.levels.mode)
+                            };
+                            s.refocus = true;
+                            cx.notify()
+                        })),
+                )
+                .child(self.model_trigger(c, cx));
+        }
+        controls = controls.child(div().flex_1());
+        if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
+            controls = controls.child(
+                self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
+                    if c.panel() == Panel::Chat && c.pending().is_some_and(|p| p.id == request) {
+                        c.send(cx)
+                    }
+                })
+                .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
+            );
+        }
+        if phase.is_idle() || phase.is_active() {
+            controls = controls.child(self.composer_action(c, cx));
+        }
+        controls
+    }
+    // Without a project, mount no editable field, file drop target or send action.
+    pub(super) fn inactive_composer(&self) -> Div {
+        let t = self.theme;
+        column().px_6().pt_2().pb_3().child(
+            column()
+                .rounded(px(ui::PANEL_RADIUS))
+                .bg(rgb(t.faint))
+                .border_1()
+                .border_color(rgb(t.line))
+                .p_3()
+                .gap_2()
+                .child(
+                    div()
+                        .px_1()
+                        .min_h(px(44.))
+                        .text_color(rgb(t.muted))
+                        .child(self.t(Key::ProjectRequired)),
+                )
+                .child(
+                    bar().justify_end().child(
+                        bar()
+                            .size(px(32.))
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(t.selected))
+                            .child(Icon::Send.draw(18.).text_color(rgb(t.muted))),
+                    ),
+                ),
+        )
+    }
+
+    pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let levels = &c.frame.levels;
+        let pending = c.pending();
+        let footer = self.composer_footer(c, cx);
+        let controls = self.composer_controls(c, cx);
+        let input = if pending.is_some() {
+            &c.prompt.answer
+        } else {
+            &c.composer.draft
+        };
+        let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
+        let (context, usage) = self.lang.token_usage(
+            c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
+            levels.context_window,
+            c.frame.response.map_or(0, |r| r.provider_ms),
+        );
+        footer
+            .child(
+                column()
+                    .rounded(px(ui::PANEL_RADIUS))
+                    .bg(rgb(t.faint))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    // GPUI paints a parent's border last. Paint the outline behind the popover.
+                    .child(
+                        div()
+                            .absolute()
+                            .inset(px(-1.))
+                            .rounded(px(ui::PANEL_RADIUS))
+                            .border_1()
+                            .border_color(rgb(if focused { t.focus } else { t.line })),
+                    )
+                    .p_3()
+                    .pb_2()
+                    .gap_2()
+                    .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
+                    .id("image-drop")
+                    .when(pending.is_none(), |card| {
+                        card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
+                            s.attach_paths(paths.paths().to_vec(), cx)
+                        }))
+                        .when(c.composer.importing, |card| {
+                            card.child(self.t(Key::Importing))
+                        })
+                        .when(!c.composer.images.is_empty(), |card| {
+                            card.child(self.image_strip(c, cx))
+                        })
+                    })
+                    .when(pending.is_none_or(|p| p.free), |card| {
+                        card.child(
+                            div()
+                                .px_1()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|s, _, _, cx| {
+                                        let Some(i) = s.active else {
+                                            return;
+                                        };
+                                        let chat = s.chats.get_mut(&i).unwrap();
+                                        if matches!(chat.panel(), Panel::Files | Panel::Trace) {
+                                            s.open_panel(Panel::Chat, cx);
+                                        } else if chat.mode_cursor.take().is_some() {
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .child(input.clone()),
+                        )
+                    })
+                    .child(controls.when(c.model_menu, |bar| bar.child(self.model_menu(w, c, cx))))
+                    .when(c.mode_cursor.is_some(), |card| {
+                        let menu = self
+                            .modes(c, cx)
+                            .id("mode-list")
+                            .max_h(w.viewport_size().height * 0.4)
+                            .overflow_y_scroll()
+                            .shadow_sm()
+                            .occlude();
+                        card.child(
+                            div()
+                                .absolute()
+                                .bottom(relative(1.))
+                                .left_0()
+                                .right_0()
+                                .mb_2()
+                                .child(ui::reveal(menu, "mode-enter")),
+                        )
+                    }),
+            )
+            .child(
+                bar()
+                    .px_1()
+                    .gap_1()
+                    .when_some(self.git_branch.clone(), |b, branch| {
+                        b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
+                            .child(t.muted(branch).min_w_0().truncate())
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        t.muted(context)
+                            .id("context-usage")
+                            .flex_shrink_0()
+                            .tooltip(ui::hint(t, usage)),
+                    ),
+            )
+    }
+}

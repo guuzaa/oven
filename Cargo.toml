@@ -5,6 +5,8 @@ members = [
     "crates/oven-desktop",
     "crates/oven-host",
     "crates/oven-llm",
+    "crates/oven-lua",
+    "crates/oven-plugin",
     "crates/oven-mem",
     "crates/oven-proto",
     "crates/oven-tui",
@@ -15,6 +17,8 @@ default-members = [
     "crates/oven-app",
     "crates/oven-host",
     "crates/oven-llm",
+    "crates/oven-lua",
+    "crates/oven-plugin",
     "crates/oven-mem",
     "crates/oven-proto",
     "crates/oven-tui",
@@ -26,7 +30,16 @@ version = "0.2.0"
 edition = "2024"
 rust-version = "1.100.1"
 
+[workspace.lints.clippy]
+too_many_lines = "warn"
+excessive_nesting = "warn"
+too_many_arguments = "warn"
+type_complexity = "warn"
+
 [workspace.dependencies]
+oven-plugin = { path = "./crates/oven-plugin" }
+oven-lua = { path = "./crates/oven-lua" }
+mlua = { version = "0.12", features = ["lua54", "vendored", "async", "serde", "send"] }
 oven-app = { path = "./crates/oven-app" }
 oven-agent = { path = "./crates/oven-agent" }
 oven-host = { path = "./crates/oven-host" }
@@ -77,7 +90,6 @@ gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = "=0.3.0"
 unicode-segmentation = "1"
 globset = "0.4"
-htmd = "0.5"
 ignore = "0.4"
 libc = "0.2"
 regex = "1"
@@ -105,3 +117,13 @@ windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 [profile.release]
 opt-level = 2
 lto = "thin"
+
+# Keep the embedded interpreter small without changing agent or UI optimization.
+[profile.release.package.mlua]
+opt-level = "s"
+
+[profile.release.package.mlua-sys]
+opt-level = "s"
+
+[profile.release.package.oven-lua]
+opt-level = "s"

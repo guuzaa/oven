@@ -7,6 +7,9 @@ use std::{
 };
 use toml_edit::DocumentMut;
 
+// The numeric form, MCP editor and desktop preferences use separate worker tasks.
+static CONFIG_EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub const LABELS: [Key; 3] = [Key::Timeout, Key::Retries, Key::Iterations];
 const NAMES: [&str; 3] = ["request_timeout_secs", "max_retries", "max_iters"];
 pub type Values = [u64; 3];
@@ -52,6 +55,7 @@ pub fn save(old: Values, new: Values) -> Result<Values, Key> {
     update(&path()?, old, new)
 }
 fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
+    let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
     let path = &resolve(path)?;
     let source = read(path)?;
     if parse(&source)? != old {
@@ -97,6 +101,20 @@ fn persist(path: &Path, source: &str, text: &str) -> Result<(), Key> {
     Ok(())
 }
 
+pub(super) fn edit_desktop(edit: impl FnOnce(&mut dyn toml_edit::TableLike)) -> Result<(), Key> {
+    let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
+    let path = resolve(&path()?)?;
+    let source = read(&path)?;
+    let mut doc = source.parse::<DocumentMut>().map_err(|_| Key::BadConfig)?;
+    let section = doc.entry("desktop").or_insert_with(toml_edit::table);
+    edit(section.as_table_like_mut().ok_or(Key::BadConfig)?);
+    let text = doc.to_string();
+    if text != source {
+        persist(&path, &source, &text)?;
+    }
+    Ok(())
+}
+
 fn mcp_section(doc: &DocumentMut) -> String {
     let mut section = DocumentMut::new();
     if let Some(item) = doc.get("mcps") {
@@ -106,6 +124,7 @@ fn mcp_section(doc: &DocumentMut) -> String {
 }
 
 pub fn mcp_config(path: &Path, edits: Option<(String, String)>) -> Result<String, Key> {
+    let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
     let path = resolve(path)?;
     let source = read(&path)?;
     let mut doc = source.parse::<DocumentMut>().map_err(|_| Key::BadConfig)?;

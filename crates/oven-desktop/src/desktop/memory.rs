@@ -1,0 +1,441 @@
+use super::*;
+use oven_app::{AgentMode, memory::Evidence};
+use oven_mem::{Memory, MemoryKind, MemoryStore};
+use runtime::memory::{load, preview, save};
+#[derive(Default)]
+pub(super) struct Results {
+    pub current: Option<bool>,
+    pub query: String,
+    pub cursor: Option<usize>,
+    indices: Vec<usize>,
+}
+
+impl Results {
+    fn filtered(&self) -> bool {
+        self.current.is_some() || !self.query.is_empty()
+    }
+
+    fn rebuild(&mut self, rows: &[Memory]) {
+        self.cursor = None;
+        self.indices.clear();
+        if self.filtered() {
+            self.indices
+                .extend(rows.iter().enumerate().filter_map(|(i, row)| {
+                    (self
+                        .current
+                        .is_none_or(|current| row.metadata.current() == current)
+                        && matches(row, &self.query))
+                    .then_some(i)
+                }));
+        }
+    }
+    pub fn len(&self, total: usize) -> usize {
+        if !self.filtered() {
+            total
+        } else {
+            self.indices.len()
+        }
+    }
+    pub fn index(&self, position: usize) -> usize {
+        if !self.filtered() {
+            position
+        } else {
+            self.indices[position]
+        }
+    }
+}
+
+fn matches(note: &Memory, query: &str) -> bool {
+    [
+        note.id.as_str(),
+        &note.description,
+        &note.body,
+        note.source.as_deref().unwrap_or_default(),
+    ]
+    .iter()
+    .any(|s| query.is_empty() || s.to_lowercase().contains(query))
+}
+
+pub(super) struct Notes {
+    pub results: Results,
+    pub scroll: UniformListScrollHandle,
+    store: Arc<MemoryStore>,
+    pub rows: Vec<Memory>,
+    pub search: Entity<Field>,
+    pub description: Entity<Field>,
+    pub body: Entity<Field>,
+    pub selected: Option<usize>,
+    pub busy: bool,
+    pub(super) revision: Option<Key>,
+    pub editing: bool,
+    pub(super) confirm: bool,
+    pub(super) importing: bool,
+    pub(super) error: Option<Caption>,
+}
+
+impl Notes {
+    pub(super) fn new(store: Arc<MemoryStore>, cx: &mut Context<Desktop>) -> Self {
+        let search = Field::new(Key::NoteSearch, false, cx);
+        cx.observe(&search, |s, field, cx| {
+            if let Some(chat) = s.chats.values_mut().find(|c| c.notes.search == field) {
+                let query = field.read(cx).text.trim().to_lowercase();
+                if query != chat.notes.results.query {
+                    chat.notes.results.query = query;
+                    chat.notes.results.rebuild(&chat.notes.rows);
+                    chat.notes.scroll = UniformListScrollHandle::new();
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        Self {
+            store,
+            search,
+            rows: vec![],
+            results: Results::default(),
+            scroll: UniformListScrollHandle::new(),
+            selected: None,
+            busy: false,
+            revision: None,
+            editing: false,
+            confirm: false,
+            importing: false,
+            error: None,
+            description: Field::new(Key::NoteSummary, false, cx),
+            body: Field::new(Key::NoteBody, false, cx),
+        }
+    }
+
+    pub(super) fn focus(&self) -> Option<&Entity<Field>> {
+        if self.selected.is_none() {
+            Some(&self.search)
+        } else {
+            self.editing.then_some(&self.body)
+        }
+    }
+
+    pub(super) fn back(&mut self, cx: &mut App) -> bool {
+        let Some(index) = self.selected else {
+            return false;
+        };
+        if !self.busy {
+            let revision = self.revision;
+            if self.editing && !self.importing {
+                self.select(Some(index), cx);
+                self.revision = revision;
+            } else {
+                self.select(None, cx);
+            }
+        }
+        true
+    }
+
+    pub(super) fn select(&mut self, index: Option<usize>, cx: &mut App) {
+        if self.importing && index.is_none() {
+            self.rows.pop();
+            self.importing = false;
+        }
+        self.revision = None;
+        self.confirm = false;
+        self.error = None;
+        self.selected = index;
+        if self.importing {
+            self.edit(cx);
+        } else if self.editing {
+            self.editing = false;
+            self.description
+                .update(cx, |f, cx| f.set(String::new(), cx));
+            self.body.update(cx, |f, cx| f.set(String::new(), cx));
+        }
+    }
+
+    pub(super) fn filter(&mut self, current: Option<bool>) {
+        self.results.current = current;
+        self.results.rebuild(&self.rows);
+        self.scroll = UniformListScrollHandle::new();
+    }
+
+    pub(super) fn release_list(&mut self) {
+        // Reopening rescans the store. Keep any in-flight operation or draft.
+        if !self.busy && self.selected.is_none() {
+            self.rows = Vec::new();
+            self.results.cursor = None;
+            self.results.indices = Vec::new();
+            self.scroll = UniformListScrollHandle::new();
+        }
+    }
+
+    pub(super) fn copy(&self, cx: &mut App) {
+        if let Some(i) = self.selected {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.rows[i].body.clone()));
+        }
+    }
+
+    pub(super) fn edit(&mut self, cx: &mut App) {
+        let Some(i) = self.selected else { return };
+        self.editing = true;
+        let row = &self.rows[i];
+        self.description
+            .update(cx, |f, cx| f.set(row.description.clone(), cx));
+        self.body.update(cx, |f, cx| f.set(row.body.clone(), cx));
+    }
+}
+
+impl Desktop {
+    pub(super) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let chat = self.chats.get_mut(&id).unwrap();
+        let n = &mut chat.notes;
+        if n.busy || index >= n.rows.len() || n.selected.is_some() {
+            return;
+        }
+        n.select(Some(index), cx);
+        self.refocus = true;
+        cx.notify();
+        let Some(evidence) = Evidence::from_note(&n.rows[index]) else {
+            return;
+        };
+        let root = chat.root.clone();
+        let job = self.workers.rt.spawn(async move {
+            let status = match evidence.changed(&root).await {
+                Some(true) => Key::CodeChanged,
+                Some(false) => Key::CodeMatches,
+                None => Key::CodeUnknown,
+            };
+            (evidence, status)
+        });
+        cx.spawn(async move |view, cx| {
+            if let Ok((expected, status)) = job.await {
+                let _ = view.update(cx, |s, cx| {
+                    let Some(chat) = s.chats.get_mut(&id) else {
+                        return;
+                    };
+                    let n = &mut chat.notes;
+                    if n.selected == Some(index)
+                        && Evidence::from_note(&n.rows[index]) == Some(expected)
+                    {
+                        n.revision = Some(status);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn compact_notes(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let prompt = w.prompt(
+            PromptLevel::Warning,
+            self.lang.get(Key::CompactNotes),
+            Some(self.lang.get(Key::ConfirmCompact)),
+            &[
+                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
+                PromptButton::new(self.lang.get(Key::CompactNotes)),
+            ],
+            cx,
+        );
+        cx.spawn(async move |view, cx| {
+            if matches!(prompt.await, Ok(1)) {
+                let _ = view.update(cx, |s, cx| {
+                    if s.active != Some(id) {
+                        return;
+                    }
+                    let c = s.chats.get_mut(&id).unwrap();
+                    if c.panel() == Panel::Memory
+                        && c.idle()
+                        && c.frame.levels.mode == AgentMode::Agent
+                        && c.command(oven_app::Command::Submit {
+                            input: oven_app::Input::Slash {
+                                name: "compact".into(),
+                                args: String::new(),
+                            },
+                        })
+                    {
+                        c.switch_panel(Panel::Chat);
+                        s.refocus = true;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let chat = self.chats.get_mut(&id).unwrap();
+        if chat.notes.busy || chat.notes.selected.is_some() {
+            return;
+        }
+        let root = chat.root.clone();
+        let rt = self.workers.rt.handle().clone();
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        chat.notes.busy = true;
+        cx.notify();
+        let job = async move {
+            let Some(path) = picker.await??.and_then(|mut p| p.pop()) else {
+                return Ok::<_, anyhow::Error>(None);
+            };
+            rt.spawn_blocking(move || preview(&root, &path, kind))
+                .await?
+                .map(Some)
+        };
+        Self::on_task(job, cx, move |s, result, cx| {
+            let Some(chat) = s.chats.get_mut(&id) else {
+                return;
+            };
+            let n = &mut chat.notes;
+            n.busy = false;
+            match result {
+                Ok(Some(note)) => {
+                    n.rows.push(note);
+                    n.importing = true;
+                    n.select(Some(n.rows.len() - 1), cx);
+                }
+                Ok(None) => {}
+                Err(e) => n.error = Some(e.to_string().into()),
+            }
+            if s.active == Some(id) && chat.panel() == Panel::Memory {
+                s.refocus = true;
+            }
+        });
+    }
+
+    pub(super) fn reload_notes(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let chat = self.chats.get_mut(&id).unwrap();
+        if chat.notes.busy || chat.notes.selected.is_some() {
+            return;
+        }
+        chat.notes.busy = true;
+        chat.notes.error = None;
+        let job = self.workers.rt.spawn(load(chat.root.clone()));
+        Self::on_result(job, cx, move |s, result, _| {
+            let Some(chat) = s.chats.get_mut(&id) else {
+                return;
+            };
+            chat.notes.busy = false;
+            if chat.panel() != Panel::Memory {
+                chat.notes.release_list();
+                return;
+            }
+            match result {
+                Ok(rows) => {
+                    let n = &mut chat.notes;
+                    n.results.rebuild(&rows);
+                    n.rows = rows;
+                }
+                Err(e) => chat.notes.error = Some(e.to_string().into()),
+            }
+        });
+    }
+
+    pub(super) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.active else { return };
+        let n = &mut self.chats.get_mut(&id).unwrap().notes;
+        let Some(index) = n.selected else { return };
+        if n.busy || n.body.read(cx).composing() || n.description.read(cx).composing() {
+            return;
+        }
+        if expire && !n.confirm {
+            n.confirm = true;
+            cx.notify();
+            return;
+        }
+        n.busy = true;
+        n.error = None;
+        let old = n.rows[index].clone();
+        let importing = n.importing;
+        let store = n.store.clone();
+        let title = n.description.read(cx).text.clone();
+        let body = n.body.read(cx).text.clone();
+        let job = self
+            .workers
+            .background(save(store, old, importing, title, body, expire));
+        Self::on_result(job, cx, move |s, result, cx| {
+            let Some(chat) = s.chats.get_mut(&id) else {
+                return;
+            };
+            let n = &mut chat.notes;
+            n.busy = false;
+            match result {
+                Ok(Some(note)) => {
+                    if n.importing {
+                        n.results = Results::default();
+                        n.scroll = UniformListScrollHandle::new();
+                        n.search.update(cx, |f, cx| f.set(String::new(), cx));
+                        n.importing = false;
+                    }
+                    n.rows[index] = note;
+                    n.results.rebuild(&n.rows);
+                    n.select(None, cx);
+                    if chat.panel() != Panel::Memory {
+                        chat.notes.release_list();
+                    }
+                    if s.active == Some(id) && chat.panel() == Panel::Memory {
+                        s.refocus = true;
+                    }
+                }
+                Ok(None) => n.error = Some(Key::NoteChanged.into()),
+                Err(e) => n.error = Some(e.to_string().into()),
+            }
+        });
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn filters_workspace_notes_by_body_or_source() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(".oven/memory");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("test.md"),
+            "---\nkind: fact\ndescription: 约定\nsource: README.md\n---\n\n分支名称\n",
+        )
+        .unwrap();
+        let rows = load(root.path().into()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        for q in ["test", "分支", "readme", "约定"] {
+            assert!(matches(&rows[0], q));
+        }
+        assert!(!matches(&rows[0], "unknown"));
+        let mut rows = vec![rows[0].clone(), rows[0].clone()];
+        rows[1].body = "Rust".into();
+        let mut results = Results {
+            query: "rust".into(),
+            ..Default::default()
+        };
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 1);
+        assert_eq!(results.index(0), 1);
+        results.cursor = Some(0);
+        rows[1].metadata.status = Some("deprecated".into());
+        results.current = Some(true);
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 0);
+        assert_eq!(results.cursor, None);
+        results.current = Some(false);
+        results.rebuild(&rows);
+        assert_eq!(results.index(0), 1);
+        rows[1].body.clear();
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 0);
+        results.query.clear();
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 1);
+        results.current = None;
+        results.rebuild(&rows);
+        assert_eq!(results.len(rows.len()), 2);
+        assert_eq!(results.index(0), 0);
+    }
+}

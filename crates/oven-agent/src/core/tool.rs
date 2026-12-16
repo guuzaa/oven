@@ -26,6 +26,28 @@ pub trait Tool: Send + Sync {
     fn request_note(&self) -> Option<String> {
         None
     }
+    /// Declaration metadata and schemas are immutable until the registration
+    /// is replaced. Availability is checked on every request and before execution.
+    /// Built-in Lua tools have no external owner.
+    fn group(&self) -> String {
+        "builtin".into()
+    }
+    /// A newer, complete listing from the same owner, if one was published.
+    fn group_update(&self) -> Option<Vec<Arc<dyn Tool>>> {
+        None
+    }
+    fn revision(&self) -> &str {
+        ""
+    }
+    fn exposure(&self) -> &str {
+        "auto"
+    }
+    fn keywords(&self) -> &[String] {
+        &[]
+    }
+    fn available(&self) -> bool {
+        true
+    }
     fn name(&self) -> &str;
     fn description(&self) -> &str;
     /// The tool's JSON Schema. Shared, so a caller that keeps it does not
@@ -42,6 +64,14 @@ pub trait Tool: Send + Sync {
     /// `Ran ls -la`.
     fn request_view(&self, input: &Value) -> ToolView {
         self.view(input)
+    }
+    /// Explicit opt-in for bounded, read-only calls from an extension.
+    fn allow_plugin_read(&self) -> bool {
+        false
+    }
+    /// A multi-operation tool requests approval for each concrete operation.
+    fn approval_at_host(&self) -> bool {
+        false
     }
     fn caps(&self) -> ToolCaps {
         ToolCaps::default()

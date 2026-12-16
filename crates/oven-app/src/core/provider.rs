@@ -279,6 +279,38 @@ mod tests {
         assert!(info.capabilities.supports_tools);
     }
 
+    #[tokio::test]
+    async fn discovery_and_verification_report_their_own_deadlines() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+        let server = MockServer::start().await;
+        let provider = ProviderConfig {
+            name: Some("openai".into()),
+            api_key: Some("test".into()),
+            base_url: Some(server.uri()),
+            model: Some("gpt-4o".into()),
+            ..Default::default()
+        };
+        Mock::given(any()).respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"object":"list", "data":[{"id":"local-model","object":"model","created":1,"owned_by":"test"}]})
+        )).mount(&server).await;
+        let models = provider_models(&provider, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id.as_str(), "local-model");
+        server.reset().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .mount(&server)
+            .await;
+        assert!(
+            matches!(provider_models(&provider, Duration::ZERO).await, Err(AppError::Provider(e)) if e.contains("no model list"))
+        );
+        assert!(
+            matches!(verify(&provider, Duration::ZERO).await, Err(AppError::Provider(e)) if e.contains("no response"))
+        );
+    }
+
     #[test]
     fn provider_metadata_reaches_the_built_client() {
         let config: AppConfig = toml::from_str(

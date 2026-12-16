@@ -896,6 +896,7 @@ fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::StepFinished {
         index: 1,
         stop: StepStop::ToolUse,
+        sources: Vec::new(),
         provider_ms: 10,
     })));
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::StepStarted {
@@ -3237,8 +3238,11 @@ fn shell_turn_uses_shell_row_and_rewinds_with_bang_prefix() {
 #[test]
 fn rewind_uses_the_latest_user_or_shell_row() {
     let mut t = Transcript::new();
+    wide(&mut t);
     t.push_prompt(LineKind::User, "first");
-    t.push_row(LineKind::Text, "one");
+    t.start_shell_turn("pwd");
+    t.push_row(LineKind::Text, "/tmp");
+    assert_eq!(t.rewind_text(), Some("! pwd".into()));
     t.push_prompt(LineKind::User, "second");
     assert_eq!(t.rewind_text(), Some("second".into()));
 }
@@ -5765,4 +5769,25 @@ fn streaming_reuses_settled_lines_across_blanks_and_resizes() {
     let end = t.total_lines() - 1;
     select_rows(&mut t, start, end);
     assert_eq!(t.selected_text().as_deref(), Some(body.as_str()));
+}
+
+#[test]
+fn review_hook_separates_intermediate_and_discarded_answers() {
+    let mut t = Transcript::new();
+    let step = |index, stop| {
+        agent(AgentEvent::Turn(TurnEvent::StepFinished {
+            index,
+            stop,
+            sources: vec![],
+            provider_ms: 3,
+        }))
+    };
+    t.on_event(&text_delta("committed"));
+    t.on_event(&step(1, StepStop::ContinuationRequested));
+    t.on_event(&text_delta("discarded"));
+    t.on_event(&step(2, StepStop::CandidateDiscarded));
+    t.on_event(&failed("stopped", 1));
+    assert_eq!(t.rows[0].text, "committed");
+    assert!(!t.rows.iter().any(|r| r.text.contains("discarded")));
+    assert!(t.rows.iter().any(|r| r.text == "stopped"));
 }

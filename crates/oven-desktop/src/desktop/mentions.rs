@@ -79,11 +79,101 @@ impl Mentions {
     }
 }
 
+impl Chat {
+    pub(super) fn command_suggestions(&self, lang: Locale, cx: &App) -> Vec<(&str, &str)> {
+        let field = self.composer.draft.read(cx);
+        let Some(prefix) = field.text.strip_prefix('/') else {
+            return vec![];
+        };
+        if self.composer.commands_hidden
+            || !self.composer.images.is_empty()
+            || self.frame.plugin_review.is_some()
+            || self.composer.mentions.open()
+            || self.pending().is_some()
+            || field.caret() != Some(field.text.len())
+            || prefix.contains(char::is_whitespace)
+        {
+            return vec![];
+        }
+        let commands = self
+            .frame
+            .bundled_commands
+            .iter()
+            .chain(self.frame.plugins.iter().flat_map(|p| &p.commands))
+            .map(|(name, hint)| (name.as_str(), hint.as_str()));
+        std::iter::once(("plugins", lang.get(Key::ManagePlugins)))
+            .chain(commands)
+            .filter(|(name, _)| name.starts_with(prefix))
+            .take(5)
+            .collect()
+    }
+}
+
 impl Desktop {
+    pub(super) fn fill_command(
+        &mut self,
+        id: ChatId,
+        name: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = self.chats.get(&id) else { return };
+        if self.active != Some(id)
+            || c.panel() != Panel::Chat
+            || c.mode_cursor.is_some()
+            || !c
+                .command_suggestions(self.lang, cx)
+                .iter()
+                .any(|(n, _)| *n == name)
+        {
+            return;
+        }
+        c.composer.draft.update(cx, |field, cx| {
+            field.replace_bytes(0..field.text.len(), &format!("/{name} "), w, cx);
+            field.focus.focus(w, cx);
+        });
+    }
+
+    fn command_key(
+        &mut self,
+        id: ChatId,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let c = self.chats.get_mut(&id).unwrap();
+        let choices = c.command_suggestions(self.lang, cx);
+        let n = choices.len();
+        if n == 0 {
+            return;
+        }
+        let cursor = c.composer.command_cursor;
+        let key = e.keystroke.key.as_str();
+        match key {
+            "escape" => c.composer.commands_hidden = true,
+            "up" | "down" => {
+                c.composer.command_cursor = keyboard::next_index(n, cursor, key == "up")
+            }
+            "tab" | "enter" if key == "tab" || cursor.is_some() => {
+                if !e.is_held
+                    && let Some((name, _)) = choices.get(cursor.unwrap_or(0))
+                {
+                    let name = name.to_string();
+                    self.fill_command(id, &name, w, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     pub(super) fn refresh_mentions(&mut self, id: ChatId, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.get_mut(&id) else {
             return;
         };
+        chat.composer.command_cursor = None;
+        chat.composer.commands_hidden = false;
         let field = chat.composer.draft.read(cx);
         let token = field
             .caret()
@@ -149,6 +239,9 @@ impl Desktop {
         let Some(c) = self.chats.get_mut(&id) else {
             return;
         };
+        if c.mode_cursor.is_some() {
+            return;
+        }
         let m = &mut c.composer.mentions;
         let Some(token) = &m.token else { return };
         let draft = &c.composer.draft;
@@ -178,7 +271,7 @@ impl Desktop {
         let k = &e.keystroke;
         if self.preferences.open
             || self.menu.is_some()
-            || c.panel != Panel::Chat
+            || c.panel() != Panel::Chat
             || c.pending().is_some()
             || c.mode_cursor.is_some()
             || !field.focus.is_focused(w)
@@ -192,6 +285,7 @@ impl Desktop {
         }
         let m = &mut c.composer.mentions;
         if !m.open() {
+            self.command_key(id, e, w, cx);
             return;
         }
         let n = m.matches.len();

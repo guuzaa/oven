@@ -40,10 +40,27 @@ pub(super) fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelo
                 usage: *usage,
                 provider_ms: *provider_ms,
             },
+            TurnEvent::StepFinished {
+                index,
+                stop,
+                provider_ms,
+                sources,
+            } => TurnEvent::StepFinished {
+                index: *index,
+                stop: *stop,
+                provider_ms: *provider_ms,
+                sources: sources
+                    .iter()
+                    .map(|s| oven_proto::DecisionSource {
+                        plugin_id: s.plugin_id.clone(),
+                        reason: None,
+                    })
+                    .collect(),
+            },
             TurnEvent::Started
             | TurnEvent::Context { .. }
+            | TurnEvent::ToolDiscovery { .. }
             | TurnEvent::StepStarted { .. }
-            | TurnEvent::StepFinished { .. }
             | TurnEvent::ProviderRetried { .. }
             | TurnEvent::Completed { .. }
             | TurnEvent::Cancelled { .. }

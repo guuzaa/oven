@@ -2,12 +2,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oven_agent::{
-    Agent, InstructionDoc, MEMORY_PROMPT, RoleSpec, SubagentSpawner, TOP_LEVEL_PROMPT, Tool,
-    load_instructions, router_handle, subagent_preamble,
+    Agent, InstructionDoc, ModeSpec, RoleSpec, Tool, load_instructions, router_handle,
+    subagent_preamble,
 };
 #[cfg(test)]
 use oven_llm::Provider;
 use oven_llm::{Role, Router};
+use oven_lua::profile::{self, Profile};
 use oven_mem::MemoryStore;
 use oven_proto::{AgentId, Record, ToolPermission};
 use tokio::sync::mpsc;
@@ -17,14 +18,9 @@ use crate::App;
 use crate::ToolRegistry;
 use crate::capabilities::mcp::McpRegistry;
 use crate::capabilities::mcp::client::{DefaultMcpConnector, McpConnector};
-use crate::capabilities::memory::{
-    MemoryForgetTool, MemoryListTool, MemoryReadTool, MemorySearchTool, MemoryWriteTool,
-};
+use crate::capabilities::services::Resources;
 use crate::capabilities::skills::{Skill, SkillRegistry};
 use crate::capabilities::subagent::{Role as SubagentRole, SubagentParts, Subagents};
-use crate::capabilities::tools::{
-    AnswerTool, ListModelsTool, SkillReadTool, TaskOutputTool, TaskTool, TodoWriteTool,
-};
 use crate::core::config::AppConfig;
 use crate::core::config::ProviderConfig;
 use crate::core::error::AppError;
@@ -37,26 +33,8 @@ use crate::platform::dirs;
 use crate::platform::trace::{TraceMode, TraceSettings};
 use crate::runtime::scheduler::Scheduler;
 use crate::runtime::{AppAgents, hydrate_session, spawn_runtime};
+use oven_lua::bundled::DEFINITIONS;
 use oven_proto::AppId;
-
-/// Tools a subagent never mounts: the ones that speak to the user, manage
-/// the caller's plan, or would nest delegation.
-const CHILD_TOOLS_EXCLUDED: &[&str] = &[
-    AnswerTool::NAME,
-    TodoWriteTool::NAME,
-    TaskTool::NAME,
-    TaskOutputTool::NAME,
-    MemoryWriteTool::NAME,
-    MemoryForgetTool::NAME,
-];
-
-const EXPLORE_ROLE: &str = "explore";
-const GENERAL_ROLE: &str = "general";
-const EXPLORE_GUIDANCE: &str = "You may only read: search, read files, walk directories. You cannot \
-write, edit or run anything, so report what should change instead of changing it. Name the files \
-and line numbers you found.";
-const GENERAL_GUIDANCE: &str = "You have the full tool set. Nobody can answer questions while you \
-work, so make the reasonable assumption, state it in your answer, and carry on.";
 
 #[cfg(test)]
 #[path = "builder_test.rs"]
@@ -71,8 +49,8 @@ fn append_block(mut system: String, block: &str) -> String {
     system
 }
 
-fn append_memory(mut system: String, store: &MemoryStore) -> String {
-    system = append_block(system, MEMORY_PROMPT);
+fn append_memory(mut system: String, store: &MemoryStore, guidance: &str) -> String {
+    system = append_block(system, guidance);
     match store.freeze_catalog() {
         Some(catalog) => append_block(system, &catalog.text),
         None => system,
@@ -82,10 +60,11 @@ fn append_memory(mut system: String, store: &MemoryStore) -> String {
 #[cfg(test)]
 impl AppBuilder {
     fn system_without_memory(&self) -> String {
-        oven_agent::system_prompt(
-            &self.root,
+        oven_agent::static_prompt(
             &self.instructions,
             self.skills.merged_system_prompt(),
+            &self.runtime_profile().unwrap().prompt.system,
+            true,
         )
     }
 
@@ -106,6 +85,8 @@ pub struct AppBuilder {
     mcps: McpRegistry,
     instructions: Vec<InstructionDoc>,
     memory: Option<Arc<MemoryStore>>,
+    profile: Result<Arc<Profile>, String>,
+    plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     mcp_connector: Arc<dyn McpConnector>,
     /// What the trace beside the workspace keeps: the agent's events, one
     /// per line, in a file of their own.
@@ -124,8 +105,16 @@ impl AppBuilder {
             instructions: Vec::new(),
             memory: None,
             mcp_connector: Arc::new(DefaultMcpConnector),
+            profile: profile::load(true, ""),
+            plugin_runtime: Arc::new(oven_lua::LuaRuntime),
             trace_mode: TraceMode::Skeleton,
         }
+    }
+
+    /// Replace the embedded plugin backend for apps built by this builder.
+    pub fn with_plugin_runtime(mut self, backend: Arc<dyn oven_plugin::Runtime>) -> Self {
+        self.plugin_runtime = backend;
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -154,7 +143,7 @@ impl AppBuilder {
     /// Register a skill module from code. Filesystem skills are discovered
     /// automatically when config is applied; this is for programmatic skills.
     /// Skills contribute system-prompt guidance only; they never mount tools
-    /// (see [`crate::capabilities::tools::ToolRegistry`]).
+    /// (see [`crate::ToolRegistry`]).
     pub fn register_skill(&mut self, skill: Box<dyn Skill>) {
         self.skills.register(skill);
     }
@@ -185,6 +174,7 @@ impl AppBuilder {
         let project = AppConfig::default_project_config_path(&self.root);
         let cfg = AppConfig::load(user.as_deref(), Some(&project)).await?;
         self.apply_config(cfg).await;
+        self.runtime_profile()?;
         Ok(())
     }
 
@@ -194,14 +184,63 @@ impl AppBuilder {
         self
     }
 
+    fn runtime_profile(&self) -> Result<&Profile, AppError> {
+        self.profile
+            .as_deref()
+            .map_err(|e| AppError::Runtime(e.clone()))
+    }
+
     async fn apply_config(&mut self, config: AppConfig) {
-        self.tools = ToolRegistry::from_config(&self.root, &config.tools);
+        let runtime = &config.runtime;
+        let script = if std::env::var_os("OVEN_NO_PLUGINS").is_some() {
+            ""
+        } else {
+            &runtime.lua
+        };
+        self.tools = ToolRegistry::new();
+        self.profile =
+            profile::load(runtime.defaults.unwrap_or(true), script).and_then(|mut profile| {
+                if !config.tools.is_empty() {
+                    let tools = &mut Arc::make_mut(&mut profile).tools;
+                    tools.retain(|name| DEFINITIONS.get(name).is_none_or(|d| d.service.is_some()));
+                    tools.extend(config.tools.iter().cloned());
+                }
+                if !runtime.disable_modes.is_empty() || !runtime.disable_tools.is_empty() {
+                    let p = Arc::make_mut(&mut profile);
+                    let declared_modes = !p.modes.is_empty();
+                    p.modes.retain(|m| !runtime.disable_modes.contains(&m.name));
+                    if p.modes.is_empty()
+                        && (declared_modes || runtime.disable_modes.iter().any(|m| m == "agent"))
+                    {
+                        return Err("no enabled modes".into());
+                    }
+                    p.tools.retain(|t| !runtime.disable_tools.contains(t));
+                }
+                self.tools =
+                    ToolRegistry::for_profile(&self.root, &profile, &runtime.disable_tools)?;
+                Ok(profile)
+            });
         self.mcps = McpRegistry::new();
         self.skills = SkillRegistry::new();
-        self.skills
-            .load_from_dirs(&dirs::skill_dirs(&self.root))
-            .await;
-        self.instructions = load_instructions(dirs::config_home().as_deref(), &self.root).await;
+        self.instructions.clear();
+        if let Ok(profile) = &self.profile {
+            if profile.prompt.context
+                || self.tools.needs_skills()
+                || profile.tools.iter().any(|n| {
+                    DEFINITIONS
+                        .get(n)
+                        .is_some_and(|d| d.service.as_deref() == Some("skills"))
+                })
+            {
+                self.skills
+                    .load_from_dirs(&dirs::skill_dirs(&self.root))
+                    .await;
+            }
+            if profile.prompt.context {
+                self.instructions =
+                    load_instructions(dirs::config_home().as_deref(), &self.root).await;
+            }
+        }
 
         for (id, server) in &config.mcps {
             let _ = self.mcps.register(id.clone(), server.clone());
@@ -212,9 +251,18 @@ impl AppBuilder {
                 .into_iter()
                 .collect::<std::collections::BTreeMap<_, _>>(),
         );
-        self.tools.register("read_skill", move || {
-            Box::new(SkillReadTool::new(sources.clone()))
-        });
+        if let Ok(profile) = &self.profile
+            && let Err(e) = self.tools.mount(
+                profile,
+                Some("skills"),
+                Resources {
+                    skills: Some(sources),
+                    ..Resources::new(&self.root)
+                },
+            )
+        {
+            self.profile = Err(e);
+        }
         self.config = config;
     }
 
@@ -226,6 +274,18 @@ impl AppBuilder {
     /// Load durable memory from the workspace and user roots. Without it the
     /// builder mounts no memory tools and adds nothing to the system prompt.
     pub async fn load_memory(&mut self) {
+        if !self.profile.as_ref().is_ok_and(|p| {
+            self.tools.needs_memory()
+                || !p.prompt.memory.is_empty()
+                || p.tools.iter().any(|n| {
+                    DEFINITIONS
+                        .get(n)
+                        .is_some_and(|d| d.service.as_deref() == Some("memory"))
+                })
+        }) {
+            self.memory = None;
+            return;
+        }
         self.memory = Some(Arc::new(
             MemoryStore::load(dirs::memory_roots(&self.root)).await,
         ));
@@ -294,6 +354,7 @@ impl AppBuilder {
         router: Router,
         sessions: Option<SessionStore>,
     ) -> Result<AppAgents, AppError> {
+        let profile = self.runtime_profile()?;
         let mut base = self.tools.merged_tools();
         let mcp_tools = self
             .mcp_connector
@@ -302,25 +363,37 @@ impl AppBuilder {
             .map_err(AppError::Mcp)?;
         base.extend(mcp_tools.into_iter().map(|t| Arc::new(t) as Arc<dyn Tool>));
         if let Some(store) = &self.memory {
-            base.push(Arc::new(MemoryListTool(Arc::clone(store))));
-            base.push(Arc::new(MemorySearchTool(Arc::clone(store))));
-            base.push(Arc::new(MemoryReadTool::new(Arc::clone(store))));
-            base.push(Arc::new(MemoryWriteTool::new(
-                Arc::clone(store),
-                sessions.clone(),
-            )));
-            base.push(Arc::new(MemoryForgetTool::new(Arc::clone(store))));
+            let mut registry = ToolRegistry::new();
+            registry
+                .mount(
+                    profile,
+                    Some("memory"),
+                    Resources {
+                        memory: Some(store.clone()),
+                        sessions: sessions.clone(),
+                        ..Resources::new(&self.root)
+                    },
+                )
+                .map_err(AppError::Runtime)?;
+            base.extend(registry.merged_tools());
         }
-
-        let mut child_system = oven_agent::system_prompt(
-            &self.root,
+        let prompt = &profile.prompt;
+        let mut child_system = oven_agent::static_prompt(
             &self.instructions,
             self.skills.merged_system_prompt(),
+            &prompt.system,
+            prompt.context,
         );
-        if let Some(store) = &self.memory {
-            child_system = append_memory(child_system, store);
+        if let Some(store) = &self.memory
+            && !prompt.memory.is_empty()
+        {
+            child_system = append_memory(child_system, store, &prompt.memory);
         }
-        let main_system = format!("{}\n\n{child_system}", TOP_LEVEL_PROMPT.trim());
+        let main_system = [prompt.main.trim(), child_system.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let events = EventBus::new().with_trace(TraceSettings {
             mode: self.trace_mode,
             keep: self.config.trace_keep,
@@ -337,7 +410,7 @@ impl AppBuilder {
         let subagents = Subagents::new(SubagentParts {
             parent: main_id,
             router: router.clone(),
-            roles: Self::build_roles(&base, &child_system),
+            roles: self.build_roles(profile, &base, &child_system),
             max_concurrent: self.config.subagents.max_concurrent,
             max_iters: self.config.subagents.max_iters,
             events: events.clone(),
@@ -346,20 +419,69 @@ impl AppBuilder {
         });
 
         let mut tools = base;
-        if self.config.subagents.enabled {
-            let spawner: Arc<dyn SubagentSpawner> = subagents.clone();
-            tools.push(Arc::new(TaskTool::new(
-                spawner.clone(),
-                subagents.role_specs(),
-            )));
-            tools.push(Arc::new(TaskOutputTool::new(spawner)));
-            tools.push(Arc::new(ListModelsTool::new(Arc::new(RouterCatalog::new(
-                router.clone(),
-            )))));
+        let mut resources = Resources::new(&self.root);
+        if self.config.subagents.enabled && !profile.agents.is_empty() {
+            resources.bind_agents(subagents.clone(), subagents.role_specs());
+        }
+        resources.catalog = Some(Arc::new(RouterCatalog::new(router.clone())));
+        if resources.spawner.is_some() {
+            let mut registry = ToolRegistry::new();
+            registry
+                .mount(profile, Some("agents"), resources.clone())
+                .map_err(AppError::Runtime)?;
+            tools.extend(registry.merged_tools());
+        }
+        resources.memory = self.memory.clone();
+        if self.tools.needs_skills() {
+            resources.skills = Some(Arc::new(self.skills.sources().into_iter().collect()));
+        }
+        tools.extend(self.tools.driver_tools(&resources));
+        let mut names = std::collections::HashSet::new();
+        for tool in &tools {
+            if matches!(tool.name(), "tool_search" | "tool_invoke") || !names.insert(tool.name()) {
+                return Err(AppError::Runtime(format!("duplicate tool {}", tool.name())));
+            }
         }
         let mut main = Agent::with_router(router, tools)
             .with_id(main_id)
-            .with_system(main_system);
+            .with_discovery(self.config.runtime.discovery.unwrap_or_default())
+            .with_workspace(prompt.context.then(|| self.root.clone()));
+        if !main_system.is_empty() {
+            main = main.with_system(main_system);
+        }
+        let mut modes = profile
+            .modes
+            .iter()
+            .map(|mode| {
+                Ok(ModeSpec {
+                    mode: mode.name.clone().try_into().map_err(AppError::Runtime)?,
+                    instructions: mode.instructions.clone(),
+                    offer_plan_tools: profile
+                        .checklist
+                        .as_ref()
+                        .is_some_and(|p| p.mode == mode.name)
+                        || mode.tools.as_ref().is_some_and(|names| {
+                            names
+                                .iter()
+                                .any(|n| DEFINITIONS.get(n).is_some_and(|d| d.plan_only))
+                        }),
+                    tools: mode.tools.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+        if modes.is_empty() {
+            // Only profiles with no mode declarations reach this fallback.
+            modes.push(ModeSpec {
+                mode: oven_proto::AgentMode::Agent,
+                instructions: String::new(),
+                offer_plan_tools: false,
+                tools: None,
+            });
+        }
+        main.set_selection(main.selection().with_modes(modes));
+        if let Some(checklist) = &profile.checklist {
+            main = main.with_checklist(checklist.clone());
+        }
         if let Some(effort) = self
             .config
             .active_provider_config()
@@ -368,6 +490,8 @@ impl AppBuilder {
             main.set_reasoning_effort(Some(effort));
         }
         Ok(AppAgents {
+            bundled_commands: profile.commands.clone(),
+            plugin_runtime: self.plugin_runtime.clone(),
             main,
             subagents,
             events,
@@ -378,50 +502,68 @@ impl AppBuilder {
         })
     }
 
-    /// The roles a subagent may run as. Tools are partitioned by what they
-    /// may do rather than listed by hand, so a tool that joins the read-only
-    /// set reaches `explore` without touching this.
-    fn build_roles(base: &[Arc<dyn Tool>], system: &str) -> Vec<SubagentRole> {
-        let child_tools = |keep: fn(&Arc<dyn Tool>) -> bool| -> Vec<Arc<dyn Tool>> {
-            base.iter()
-                .filter(|tool| !CHILD_TOOLS_EXCLUDED.contains(&tool.name()) && keep(tool))
-                .cloned()
-                .collect()
-        };
-        vec![
-            SubagentRole::new(
-                RoleSpec {
-                    name: EXPLORE_ROLE.into(),
-                    description: "read-only search and reading; it cannot change anything".into(),
-                    read_only: true,
-                },
-                child_tools(|tool| tool.caps().permission == ToolPermission::Read),
-                role_system(system, EXPLORE_ROLE, EXPLORE_GUIDANCE),
-            ),
-            SubagentRole::new(
-                RoleSpec {
-                    name: GENERAL_ROLE.into(),
-                    description: "every tool, including writes and shell commands".into(),
-                    read_only: false,
-                },
-                child_tools(|_| true),
-                role_system(system, GENERAL_ROLE, GENERAL_GUIDANCE),
-            ),
-        ]
+    fn build_roles(
+        &self,
+        profile: &Profile,
+        base: &[Arc<dyn Tool>],
+        system: &str,
+    ) -> Vec<SubagentRole> {
+        profile
+            .agents
+            .iter()
+            .map(|role| {
+                let tools = base
+                    .iter()
+                    .filter(|t| {
+                        !DEFINITIONS.get(t.name()).is_some_and(|d| d.driver_only)
+                            && (!role.read_only || t.caps().permission == ToolPermission::Read)
+                            && role
+                                .tools
+                                .as_ref()
+                                .is_none_or(|names| names.iter().any(|n| n == t.name()))
+                    })
+                    .cloned()
+                    .collect();
+                let prompt = if profile.prompt.context {
+                    role_system(system, &role.name, &role.instructions)
+                } else {
+                    [system, &role.instructions]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                };
+                let mut child = SubagentRole::new(
+                    RoleSpec {
+                        name: role.name.clone(),
+                        description: role.description.clone(),
+                        read_only: role.read_only,
+                    },
+                    tools,
+                    prompt,
+                );
+                child.discovery = self.config.runtime.discovery.unwrap_or_default();
+                child.workspace = profile.prompt.context.then(|| self.root.clone());
+                child.group_scope = role.tools.clone();
+                child
+            })
+            .collect()
     }
 
     /// Start a long-lived app task with no session persistence.
     pub async fn open(&self) -> Result<App, AppError> {
         let agents = self.build_agent().await?;
         self.log_open(&agents.main);
-        Ok(spawn_runtime(
+        spawn_runtime(
             AppId::next(),
             agents,
             None,
             self.root.clone(),
             self.config.clone(),
             AppConfig::default_user_config_path(),
-        ))
+        )
+        .ready()
+        .await
     }
 
     /// Open without a session, run one prompt and shut down.
@@ -437,14 +579,16 @@ impl AppBuilder {
     pub async fn open_interactive(&self) -> Result<App, AppError> {
         let agents = self.build_interactive_agent(None).await?;
         self.log_open(&agents.main);
-        Ok(spawn_runtime(
+        spawn_runtime(
             AppId::next(),
             agents,
             None,
             self.root.clone(),
             self.config.clone(),
             AppConfig::default_user_config_path(),
-        ))
+        )
+        .ready()
+        .await
     }
 
     /// Start with a persisted session under the platform data dir. `Some(id)`
@@ -503,7 +647,7 @@ impl AppBuilder {
                 AppConfig::default_user_config_path(),
             );
             app.set_startup_notice(notice);
-            Ok(app)
+            app.ready().await
         }
         .instrument(span)
         .await

@@ -9,8 +9,8 @@ use oven_agent::{Agent, CancellationToken, CompactStats, RunPolicy};
 use oven_llm::{ModelId, ModelInfo, Provider, ProviderError, ProviderName, ReasoningEffort};
 use oven_mem::MemoryStore;
 use oven_proto::{
-    AgentError, HistoryChangeReason, Input, ModelChoice, Record, SESSION_FORMAT_VERSION,
-    SessionState, TodoList,
+    AgentError, HistoryChangeReason, Input, ModelChoice, QueuedInput, Record,
+    SESSION_FORMAT_VERSION, SessionState, TodoList,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -39,6 +39,8 @@ const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 /// separate signal that the subagent registry changed — cheap to send, and
 /// never carrying a payload the runtime could get stale.
 pub(crate) struct AppAgents {
+    pub(crate) bundled_commands: Vec<(String, String)>,
+    pub(crate) plugin_runtime: Arc<dyn oven_plugin::Runtime>,
     pub(crate) main: Agent,
     pub(crate) subagents: Arc<Subagents>,
     pub(crate) events: EventBus,
@@ -50,6 +52,7 @@ pub(crate) struct AppAgents {
 }
 
 pub(crate) struct Runtime {
+    plugins: plugins::Plugins,
     control: control::Control,
     pub(crate) agent: Agent,
     pub(crate) shared: Arc<Shared>,
@@ -90,6 +93,11 @@ impl Runtime {
             ..
         } = agents;
         Self {
+            plugins: plugins::Plugins::new(
+                &root,
+                shared.user_config_path.as_deref(),
+                agents.plugin_runtime,
+            ),
             control: control::Control::new(
                 Arc::clone(&shared),
                 config,
@@ -108,7 +116,11 @@ impl Runtime {
         }
     }
 
-    async fn run(mut self) {
+    async fn run(mut self, ready: tokio::sync::watch::Sender<bool>) {
+        self.load_plugins().await;
+        self.check_session_plugins().await;
+        ready.send_replace(true);
+        drop(ready);
         self.bootstrap().await;
         loop {
             // Subagent events go straight to the bus. A wake still has to be
@@ -140,7 +152,7 @@ impl Runtime {
                     {
                         self.emit(AppEventKind::InputStarted(input.clone()));
                     }
-                    self.handle(input.input).await
+                    self.handle(input).await
                 }
                 None => self.start_turn(None).await,
             }
@@ -152,12 +164,42 @@ impl Runtime {
         }
     }
 
-    async fn handle(&mut self, input: Input) {
-        tracing::debug!(kind = input.kind(), "runtime input");
-        match input {
+    async fn handle(&mut self, queued: QueuedInput) {
+        tracing::debug!(kind = queued.input.kind(), "runtime input");
+        match queued.input {
             Input::Rewind => self.rewind().await,
             Input::Shell(command) if command.is_empty() => self.reject_empty_shell(),
             Input::Shell(command) => self.run_shell(command).await,
+            Input::Slash { name, args } if name == "mode" => {
+                let modes = self.shared.state.borrow().modes.clone();
+                if args.trim().is_empty() {
+                    self.shared.notify(format!(
+                        "Current mode: {} · {}",
+                        self.control.selection().mode().label(),
+                        modes
+                            .iter()
+                            .map(|m| m.label())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                } else if let Some(mode) = modes.iter().find(|m| m.label() == args.trim()) {
+                    match self.control.set_mode(*mode) {
+                        Ok(()) => self
+                            .shared
+                            .notify(format!("mode switched to {}", mode.label())),
+                        Err(e) => self.emit_error(e.to_string()),
+                    }
+                } else {
+                    self.emit_error(format!("unavailable mode {}", args.trim()));
+                }
+            }
+            Input::Slash { name, args } if name == "plugins" => self.manage_plugins(&args).await,
+            Input::Slash { ref name, ref args }
+                if queued.plugin_generation.is_some()
+                    || self.shared.state.borrow().has_bundled_command(name) =>
+            {
+                self.run_lua_command(name, args, &queued).await
+            }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,
             Input::Images { text, images } => match self.prepare_images(images.clone()).await {
@@ -183,22 +225,23 @@ impl Runtime {
             .drive(async {
                 let mut errors = Vec::new();
                 let rev = self.agent.history_revision();
-                if rev == self.persisted_rev {
-                    let pending = self.agent.history_records_from(self.persisted_messages);
-                    if !pending.is_empty() {
-                        if let Err(error) = store.append_records(pending).await {
-                            errors.push(error.to_string());
-                        } else {
-                            store.mark_content(true);
-                            self.persisted_messages = self.agent.history().len();
-                            if let Err(error) = record_recent_path(store).await {
-                                errors.push(error.to_string());
-                            }
-                        }
-                    }
+                let pending = if rev == self.persisted_rev {
+                    self.agent.history_records_from(self.persisted_messages)
                 } else {
                     self.persisted_messages = 0;
                     self.persisted_rev = rev;
+                    Vec::new()
+                };
+                if !pending.is_empty() {
+                    if let Err(error) = store.append_records(pending).await {
+                        errors.push(error.to_string());
+                    } else {
+                        store.mark_content(true);
+                        self.persisted_messages = self.agent.history().len();
+                        if let Err(error) = record_recent_path(store).await {
+                            errors.push(error.to_string());
+                        }
+                    }
                 }
                 if should_persist_todos(self.agent.todos(), self.agent.todo_written_this_turn())
                     && let Err(error) = persist_todo_snapshot(store, self.agent.todos()).await
@@ -208,6 +251,7 @@ impl Runtime {
                 errors
             })
             .await;
+        self.save_session_plugins().await;
         for error in errors {
             self.emit_error(error);
         }
@@ -432,6 +476,7 @@ impl Runtime {
                 errors
             })
             .await;
+        self.save_session_plugins().await;
         for error in errors {
             self.emit_error(error);
         }
@@ -475,7 +520,10 @@ impl Runtime {
             }
             CommandOutcome::ProviderChanged { provider } => self.set_provider(provider).await,
             CommandOutcome::ModeChanged { mode } => {
-                self.control.set_mode(mode);
+                if let Err(e) = self.control.set_mode(mode) {
+                    self.emit_error(e.to_string());
+                    return;
+                }
 
                 self.emit(AppEventKind::Notification {
                     text: format!("mode switched to {}", mode.label()),
@@ -511,6 +559,7 @@ impl Runtime {
             }
         }
         self.agent.clear_history();
+        self.load_plugins().await;
         self.agent.set_todos(TodoList::default());
         self.shared.subagents.clear();
         self.control.sync_subagents();
@@ -742,17 +791,22 @@ pub(crate) fn spawn_runtime(
             None => (None, SessionState { id: None }),
         }
     };
-    let state = app_state(&agents.main, provider, configured_providers, session_state);
+    let mut state = app_state(&agents.main, provider, configured_providers, session_state);
+    state.bundled_commands = Arc::new(agents.bundled_commands.clone());
     let state_tx = snapshot::Publisher::new(state);
     agents.inbox.attach(state_tx.clone());
-    let shared = Arc::new(Shared::new(
+    let (ready, rx) = tokio::sync::watch::channel(false);
+    let mut shared = Shared::new(
         state_tx,
         agents.events.clone(),
         Arc::clone(&agents.subagents),
         &agents.main,
         user_config_path,
         Arc::clone(&agents.inbox),
-    ));
+        rx,
+    );
+    shared.disabled = config.runtime.disable_tools.clone();
+    let shared = Arc::new(shared);
     let runtime = Runtime::new(
         agents,
         root.clone(),
@@ -761,7 +815,7 @@ pub(crate) fn spawn_runtime(
         config,
         control_rx,
     );
-    let join = tokio::spawn(runtime.run().instrument(span));
+    let join = tokio::spawn(runtime.run(ready).instrument(span));
     App::new(app_id, mailbox, subscribers, join, root, shared)
 }
 
@@ -881,6 +935,7 @@ pub(crate) mod control;
 mod lifecycle;
 pub(crate) mod mailbox;
 mod model;
+mod plugins;
 pub(crate) mod scheduler;
 pub(crate) mod shared;
 mod snapshot;

@@ -1,5 +1,7 @@
+use crate::capabilities::compat::{TaskTool, TodoWriteTool};
 use crate::capabilities::subagent::{SubagentParts, Subagents};
-use crate::capabilities::tools::{MOVED_TO_BACKGROUND, TaskTool, TodoWriteTool};
+const MOVED_TO_BACKGROUND: &str =
+    "is still running: the user wrote to you, so it moved to the background.";
 use crate::core::config::{AppConfig, ProviderConfig, ProviderSelection};
 use crate::core::event::EventBus;
 use crate::core::memory::{DESCRIPTION_LABEL, KIND_LABEL, SOURCE_LABEL};
@@ -64,6 +66,8 @@ fn agents_from(agent: Agent) -> AppAgents {
         inbox: Arc::clone(&inbox),
     });
     AppAgents {
+        bundled_commands: oven_lua::profile::load(true, "").unwrap().commands.clone(),
+        plugin_runtime: Arc::new(oven_lua::LuaRuntime),
         main: agent,
         subagents,
         events,
@@ -139,7 +143,7 @@ fn text_response(text: &str) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -274,7 +278,7 @@ fn response_with_usage(text: &str, input: u32, output: u32) -> Response {
     response.usage = Some(Usage {
         input_tokens: input,
         output_tokens: output,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 0,
     });
     response
@@ -458,7 +462,8 @@ async fn handle_exposes_slash_commands() {
     assert_eq!(
         names,
         [
-            "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace"
+            "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace",
+            "mode", "plugins", "loop"
         ]
     );
     assert!(commands.iter().all(|(_, d)| !d.is_empty()));
@@ -563,6 +568,37 @@ async fn slash_reply_emits_reply_not_done() {
 }
 
 #[tokio::test]
+async fn stop_controls_report_missing_and_empty_subagents_to_the_subscriber() {
+    let root = tempfile::tempdir().unwrap();
+    let app = App::builder(root.path());
+    let handle = spawn_app(&app, Box::new(MockProvider::new(vec![]))).await;
+    let mut events = handle.subscribe();
+    let id = AgentId::next();
+    handle.stop_subagent(id);
+    handle.stop_subagents();
+    tokio::time::timeout(settle_timeout(), async {
+        let mut missing = false;
+        while let Some(event) = events.recv().await {
+            match &event.kind {
+                AppEventKind::Error { message } => {
+                    assert_eq!(message, &format!("no subagent {id:?} to stop"));
+                    missing = true;
+                }
+                AppEventKind::Notification { text } if text == "cancelled 0 subagents" => {
+                    assert!(missing);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        panic!("stop responses were lost");
+    })
+    .await
+    .unwrap();
+    handle.shutdown().await;
+}
+
+#[tokio::test]
 async fn slash_exit_emits_exit_event() {
     let tmp = tempdir::TempDir::new("app-runtime-exit").unwrap();
     let app = AppBuilder::new(tmp.path());
@@ -623,14 +659,14 @@ async fn slash_clear_emits_history_cleared_and_resets_usage() {
 const FIRST_STEP_USAGE: Usage = Usage {
     input_tokens: 40,
     output_tokens: 7,
-    cache_read_tokens: 0,
+    cache_read_tokens: None,
     reasoning_tokens: 0,
 };
 
 const LAST_STEP_USAGE: Usage = Usage {
     input_tokens: 90,
     output_tokens: 4,
-    cache_read_tokens: 5,
+    cache_read_tokens: Some(5),
     reasoning_tokens: 0,
 };
 
@@ -2960,7 +2996,7 @@ fn tool_response(id: &str, name: &str, input: serde_json::Value) -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -3323,6 +3359,7 @@ async fn todo_write_appends_snapshot_without_advancing_prefix() {
     let session = Session::open(&dir, "s1").await.unwrap();
     let path = session.path().to_path_buf();
     let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("clear list").await.unwrap(), "cleared");
     let last = last_jsonl_line(&path);
     assert!(
@@ -3415,6 +3452,7 @@ async fn cancel_does_not_roll_back_todos() {
         AppConfig::default(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     let mut sub = handle.subscribe();
     handle.submit(handle.classify("plan")).await.unwrap();
 
@@ -3483,6 +3521,7 @@ async fn rewind_restores_previous_todo_list() {
         AppConfig::default(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("t1").await.unwrap(), "first");
     assert_eq!(handle.prompt("t2").await.unwrap(), "second");
     assert_eq!(handle.todos().items[0].id, "b");
@@ -3535,6 +3574,7 @@ async fn next_prompt_clears_finished_todos() {
     ]);
     let session = Session::open(&dir, "s1").await.unwrap();
     let handle = spawn_app_session(&app, Box::new(mock), session).await;
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("t1").await.unwrap(), "done");
     assert_eq!(handle.todos().items[0].id, "a");
     assert_eq!(handle.prompt("t2").await.unwrap(), "next");
@@ -3610,6 +3650,7 @@ async fn slash_clear_does_not_copy_todos_to_new_session() {
         AppConfig::default(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     assert_eq!(handle.prompt("first").await.unwrap(), "one");
     assert!(!handle.todos().is_empty());
 
@@ -3981,7 +4022,7 @@ fn text_response_using(text: &str, usage: Usage) -> Response {
 const CHILD_USAGE: Usage = Usage {
     input_tokens: 900,
     output_tokens: 100,
-    cache_read_tokens: 0,
+    cache_read_tokens: None,
     reasoning_tokens: 0,
 };
 
@@ -5165,7 +5206,7 @@ async fn memory_source_follows_the_session_after_clear() {
     let write = |id: &str| {
         tool_response(
             "c1",
-            crate::capabilities::memory::MemoryWriteTool::NAME,
+            "memory_write",
             serde_json::json!({
                 "scope": "workspace",
                 "id": id,
@@ -5223,7 +5264,7 @@ fn tokens(input: u32) -> Usage {
     Usage {
         input_tokens: input,
         output_tokens: 4,
-        cache_read_tokens: 0,
+        cache_read_tokens: None,
         reasoning_tokens: 0,
     }
 }
@@ -5638,6 +5679,7 @@ async fn cancel_during_a_tool_call_keeps_completed_calls_only() {
         app.config().clone(),
         None,
     );
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     let mut sub = handle.subscribe();
     handle.submit(handle.classify(PROMPT)).await.unwrap();
     let turn_id = wait_turn_id(&mut sub).await;
@@ -6029,7 +6071,7 @@ fn finish_turn(input_tokens: u32) -> GateRound {
         Some(Usage {
             input_tokens,
             output_tokens: 5,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     ))
@@ -6248,7 +6290,7 @@ fn empty_response() -> Response {
         usage: Some(Usage {
             input_tokens: 10,
             output_tokens: 0,
-            cache_read_tokens: 0,
+            cache_read_tokens: None,
             reasoning_tokens: 0,
         }),
     }
@@ -6648,4 +6690,2121 @@ OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
     );
     assert!(store.entries().is_empty());
     handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_review_requires_authorization_and_scopes_instructions_to_one_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("review.lua");
+    let source = r#"-- @plugin review
+-- @api 1
+-- @capabilities command, prompt
+oven.register_prompt({name="verify", template="Check $ARGUMENTS"})
+oven.register_command({name="review", description="Review", run=function(ctx,args)
+  return {user_input=args, instructions={"REVIEW_ONCE"}}
+end})
+"#;
+    std::fs::write(&script, source).unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let open = || {
+        let mut provider = WindowedProvider::new(
+            100000,
+            vec![
+                text_response("ok"),
+                text_response("done"),
+                text_response("verified"),
+            ],
+        );
+        provider.image_requests = Some(captured.clone());
+        spawn_runtime(
+            AppId::next(),
+            agent_from(Box::new(provider)),
+            None,
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+    };
+    let handle = open();
+    wait_state(&handle, |s| s.plugins.len() == 1).await;
+    assert!(handle.state().plugins[0].generation.is_none());
+    let digest = handle.state().plugins[0].digest.clone();
+    let mut events = handle.subscribe();
+    assert!(handle.prompt("/plugins enable review wrong").await.is_err());
+    handle
+        .prompt(&format!("/plugins enable review {}", &digest[..12]))
+        .await
+        .unwrap();
+    assert!(handle.state().plugins[0].generation.is_some());
+    assert!(handle.prompt("/review").await.is_err());
+    assert_eq!(handle.prompt("/review specific").await.unwrap(), "ok");
+    assert_eq!(handle.prompt("next").await.unwrap(), "done");
+    assert_eq!(handle.prompt("/verify tests").await.unwrap(), "verified");
+    let mut started = vec![];
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::InputStarted(queued) = &event.kind {
+            started.push(queued.input.clone());
+        }
+    }
+    assert_eq!(
+        started,
+        [
+            handle.classify("/review specific"),
+            handle.classify("/verify tests")
+        ]
+    );
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[2].messages.last().unwrap().text(), "Check tests");
+        assert_eq!(reqs[0].system, reqs[1].system);
+        let tail = reqs[0].messages.last().unwrap();
+        assert_eq!(tail.role, Role::System);
+        assert_eq!(tail.text(), "REVIEW_ONCE");
+        assert!(
+            reqs[0]
+                .messages
+                .iter()
+                .any(|m| m.role == Role::User && m.text() == "specific")
+        );
+        assert!(!format!("{:?}", reqs[1]).contains("REVIEW_ONCE"));
+    }
+    handle.shutdown().await;
+    let handle = open();
+    wait_state(&handle, |s| {
+        s.plugins.first().is_some_and(|p| p.generation.is_some())
+    })
+    .await;
+    handle.shutdown().await;
+    std::fs::write(script, format!("{source}\n-- changed")).unwrap();
+    let handle = open();
+    wait_state(&handle, |s| !s.plugins.is_empty()).await;
+    assert!(handle.state().plugins[0].generation.is_none());
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_tool_and_continuation_share_turn_and_do_not_leak_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("count.lua"),
+        r#"-- @plugin count
+-- @api 1
+-- @capabilities tool, before_finish, build_context, before_tool_call
+oven.register_tool({ name="count", description="Count UTF-8 characters",
+    parameters={type="object", properties={text={type="string"}}},
+    execute=function(args,ctx) return "characters=" .. utf8.len(args.text) end })
+oven.on("before_tool_call",function(ctx)
+    if ctx.args.text=="deny" then return {block=true,reason="denied_by_plugin"} end
+end)
+oven.on("build_context",function(ctx) return {instruction="temporary_"..ctx.index} end)
+oven.on("before_finish",function(ctx)
+    if ctx.turn.state.checked then return end
+    ctx.turn.state.checked=true
+    return {action="continue",instruction="review_candidate"}
+end)"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("second.lua"),
+        r#"-- @plugin second
+-- @api 1
+-- @capabilities before_finish, after_step
+oven.on("after_step",function() error("non-fatal observation failure") end)
+oven.on("before_finish",function(ctx)
+    if ctx.text=="candidate" then return {action="continue",instruction="second_check",reason="verify"} end
+end)"#,
+    )
+    .unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            parallel_tool_response(&[
+                ("a", "count", serde_json::json!({"text":"中文"})),
+                ("b", "count", serde_json::json!({"text":"deny"})),
+                ("c", "count", serde_json::json!({"text":17})),
+            ]),
+            text_response("candidate"),
+            text_response("accepted"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(provider)),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    );
+    wait_state(&app, |s| s.plugins.len() == 2).await;
+    for plugin in app.state().plugins.iter().rev() {
+        app.prompt(&format!(
+            "/plugins enable {} {}",
+            plugin.id,
+            &plugin.digest[..12]
+        ))
+        .await
+        .unwrap();
+    }
+    let mut events = app.subscribe();
+    assert_eq!(app.prompt("count").await.unwrap(), "accepted");
+    let mut stops = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &event.kind
+            && let AgentEvent::Turn(TurnEvent::StepFinished { stop, sources, .. }) = &env.event
+        {
+            if *stop == StepStop::ContinuationRequested {
+                assert_eq!(
+                    sources
+                        .iter()
+                        .map(|s| s.plugin_id.as_str())
+                        .collect::<Vec<_>>(),
+                    ["count", "second"]
+                );
+                assert_eq!(sources[1].reason.as_deref(), Some("verify"));
+            } else {
+                assert!(sources.is_empty());
+            }
+            stops.push(*stop)
+        }
+    }
+    use oven_proto::StepStop;
+    assert_eq!(
+        stops,
+        [
+            StepStop::ToolUse,
+            StepStop::ContinuationRequested,
+            StepStop::FinalAnswer
+        ]
+    );
+    {
+        let requests = captured.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].tools.iter().any(|t| t.name == "count"));
+        let second = format!("{:?}", requests[1].messages);
+        assert!(second.contains("characters=2"), "{second}");
+        assert!(second.contains("denied_by_plugin"));
+        assert!(
+            second.contains("count: count: invalid type for text"),
+            "{second}"
+        );
+        assert!(!second.contains("temporary_1"));
+        let third = format!("{:?}", requests[2].messages);
+        assert!(third.find("review_candidate").unwrap() < third.find("second_check").unwrap());
+        assert!(third.contains("temporary_3"));
+        assert!(!third.contains("temporary_2"));
+    }
+    let history = format!("{:?}", app.state().history);
+    assert!(!history.contains("temporary_") && !history.contains("review_candidate"));
+    app.prompt("/plugins disable count").await.unwrap();
+    assert!(app.state().plugins[0].generation.is_none());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_plugin_is_not_published_when_approval_cannot_be_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("helper.md"), "Read $ARGUMENTS").unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        root.into(),
+        AppConfig::default(),
+        Some(root.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    let enable = format!("/plugins enable helper {}", &digest[..12]);
+    let grants = root.join("plugin-grants");
+    std::fs::write(&grants, "blocked").unwrap();
+    assert!(app.prompt(&enable).await.is_err());
+    std::fs::remove_file(&grants).unwrap();
+    std::fs::create_dir_all(grants.join(&digest)).unwrap();
+    assert!(app.prompt(&enable).await.is_err());
+    assert!(app.state().plugins[0].generation.is_none());
+    assert!(matches!(app.classify("/helper"), Input::Chat(_)));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn duplicate_plugin_ids_cannot_be_enabled_even_with_the_reviewed_digest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["plugins", ".oven/plugins"] {
+        let dir = root.join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("helper.md"), "Read $ARGUMENTS").unwrap();
+    }
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        root.into(),
+        AppConfig::default(),
+        Some(root.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let state = app.state();
+    let plugin = state.plugins.iter().find(|p| p.id == "helper").unwrap();
+    let err = app
+        .prompt(format!("/plugins enable helper {}", &plugin.digest[..12]))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("duplicate plugin ID"), "{err}");
+    assert!(matches!(app.classify("/helper"), Input::Chat(_)));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn reload_honors_revocation_from_another_client_even_with_discovery_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("review.md"), "Review $ARGUMENTS").unwrap();
+    let open = || plugin_app(root, root, agent_from(Box::new(MockProvider::new(vec![]))));
+    let first = open().await;
+    let second = open().await;
+    for broken in [false, true] {
+        assert!(matches!(second.classify("/review"), Input::Slash { .. }));
+        first.prompt("/plugins disable review").await.unwrap();
+        if broken {
+            std::fs::write(dir.join("broken.lua"), "invalid").unwrap();
+        }
+        assert_eq!(second.prompt("/plugins reload").await.is_err(), broken);
+        assert!(second.state().plugins[0].generation.is_none());
+        assert!(matches!(second.classify("/review"), Input::Chat(_)));
+        if !broken {
+            for app in [&first, &second] {
+                let digest = app.state().plugins[0].digest.clone();
+                app.prompt(format!("/plugins enable review {}", &digest[..12]))
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    first.shutdown().await;
+    second.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_reload_keeps_last_approved_instance_on_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("help.md");
+    std::fs::write(&script, "Check $ARGUMENTS").unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![text_response("ok")]))),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    app.prompt(&format!("/plugins enable help {}", &digest[..12]))
+        .await
+        .unwrap();
+    let generation = app.state().plugins[0].generation;
+    let broken = dir.join("invalid.lua");
+    std::fs::write(&broken, "not a plugin").unwrap();
+    assert!(app.prompt("/plugins reload").await.is_err());
+    assert_eq!(app.state().plugins[0].generation, generation);
+    std::fs::remove_file(broken).unwrap();
+    std::fs::remove_file(script).unwrap();
+    let path = dir.join("help.lua");
+    std::fs::write(
+        &path,
+        "-- @plugin help\n-- @api 1\n-- @capabilities command\nerror('broken')",
+    )
+    .unwrap();
+    app.prompt("/plugins reload").await.unwrap();
+    app.prompt("/plugins inspect help").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    assert!(review.text.contains("broken"));
+    app.prompt("/plugins close").await.unwrap();
+    assert!(app.state().plugin_review.is_none());
+    assert!(
+        app.prompt(&format!("/plugins {}", review.action.as_ref().unwrap()))
+            .await
+            .is_err()
+    );
+    assert_eq!(app.state().plugins[0].generation, generation);
+    assert_eq!(app.prompt("/help hello").await.unwrap(), "ok");
+    std::fs::write(path,"-- @plugin help\n-- @api 1\n-- @capabilities prompt\noven.register_prompt({name='verify',template='Verify'})").unwrap();
+    app.prompt("/plugins reload").await.unwrap();
+    app.prompt("/plugins inspect help").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    app.prompt(&format!("/plugins {}", review.action.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_ne!(app.state().plugins[0].generation, generation);
+    assert!(matches!(app.classify("/verify"), Input::Slash { .. }));
+    assert!(matches!(app.classify("/help"), Input::Chat(_)));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_plan_execute_example_restricts_planning_and_restores_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("plan.lua"),
+        include_str!("../../../../examples/plugins/plan-execute.lua"),
+    )
+    .unwrap();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/review");
+    for file in [
+        "plugin.toml",
+        "init.lua",
+        "lua/count.lua",
+        "skills/review/SKILL.md",
+        "prompts/explain.md",
+    ] {
+        let dest = dir.join("review").join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(example.join(file), dest).unwrap();
+    }
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("a", "count_characters", serde_json::json!({"text":"test"})),
+            text_response("plan"),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(provider)),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let plugins = app.state().plugins;
+    assert_eq!(plugins.len(), 2);
+    for p in plugins.iter() {
+        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    assert_eq!(app.prompt("/review check").await.unwrap(), "done");
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 3);
+        assert!(reqs[0].tools.is_empty());
+        assert!(format!("{:?}", reqs[1].messages).contains("unknown tool"));
+        assert!(reqs[2].tools.iter().any(|t| t.name == "count_characters"));
+        assert!(reqs.iter().all(|r| {
+            r.messages
+                .iter()
+                .any(|m| m.role == Role::System && m.text().contains("severity order"))
+        }));
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_abort_discards_candidate_and_preserves_committed_prefix_on_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("plugins");
+    std::fs::create_dir(&path).unwrap();
+    for (id, action) in [("first", "continue"), ("second", "abort")] {
+        std::fs::write(path.join(format!("{id}.lua")),format!(r#"-- @plugin {id}
+-- @api 1
+-- @capabilities before_finish
+oven.on("before_finish", function() return {{action="{action}", reason="stop here", instruction="retry"}} end)"#)).unwrap();
+    }
+    let session = Session::open(&tmp.path().join("sessions"), "abort")
+        .await
+        .unwrap();
+    let open = |agents| {
+        spawn_runtime(
+            AppId::next(),
+            agents,
+            Some(session.clone()),
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+    };
+    let app = open(agent_from(Box::new(WindowedProvider::new(
+        100000,
+        vec![response_with_usage("rejected_candidate", 123, 45)],
+    ))));
+    wait_state(&app, |s| s.plugins.len() == 2).await;
+    for p in app.state().plugins.iter() {
+        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    let mut events = app.subscribe();
+    assert!(
+        app.prompt("keep_prompt")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("stop here")
+    );
+    app.shutdown().await;
+    let mut stats = crate::trace::TraceStats::default();
+    while let Ok(e) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &e.kind {
+            stats.count(&env.event);
+        }
+    }
+    assert_eq!(
+        (stats.input, stats.output, stats.failed_turns),
+        (123, 45, 1)
+    );
+    assert_eq!(app.last_turn_usage(), Usage::default());
+    let saved = session.load_records().await.unwrap();
+    let text = format!("{saved:?}");
+    assert!(
+        text.contains("keep_prompt") && !text.contains("rejected_candidate"),
+        "{text}"
+    );
+    std::fs::remove_file(path.join("first.lua")).unwrap();
+    let mut agents = agent_from(Box::new(WindowedProvider::new(100000, vec![])));
+    agents.main.restore_history(saved);
+    let reopened = open(agents).ready().await.unwrap();
+    assert_eq!(reopened.last_turn_usage(), Usage::default());
+    assert!(
+        reopened
+            .state()
+            .plugin_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("first"))
+    );
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_queued_commands_run_once_unless_disabled_while_waiting() {
+    for disable in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("plugins");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(
+            dir.join("queued.lua"),
+            r#"-- @plugin queued
+-- @api 1
+-- @capabilities command, notify
+local calls = 0
+oven.register_command({name="queued",run=function()
+    calls = calls + 1
+    oven.notify(tostring(calls))
+    return "from_plugin"
+end})"#,
+        )
+        .unwrap();
+        let (release, provider) = block_once("blocked", "done");
+        let app = spawn_runtime(
+            AppId::next(),
+            agent_from(Box::new(provider)),
+            None,
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+        .ready()
+        .await
+        .unwrap();
+        let digest = app.state().plugins[0].digest.clone();
+        app.prompt(&format!("/plugins enable queued {}", &digest[..12]))
+            .await
+            .unwrap();
+        app.submit(app.classify("busy")).await.unwrap();
+        wait_state(&app, |s| !s.levels.phase.is_idle()).await;
+        let mut events = app.subscribe();
+        let input = app.classify("/queued");
+        let CommandResult::Submitted(queued) = app
+            .apply(Command::Submit {
+                input: input.clone(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            app.apply(Command::Withdraw { id: queued.id })
+                .await
+                .unwrap(),
+            CommandResult::Withdrawn(input.clone())
+        );
+        app.submit(input).await.unwrap();
+        if disable {
+            let CommandResult::Submitted(action) = app
+                .apply(Command::Submit {
+                    input: app.classify("/plugins disable queued"),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                app.apply(Command::Withdraw { id: action.id })
+                    .await
+                    .unwrap(),
+                CommandResult::Refused
+            );
+        }
+        assert!(app.state().plugin_notice.is_none());
+        drop(release);
+        wait_state(&app, |s| {
+            s.levels.phase.is_idle()
+                && if disable {
+                    s.plugins[0].generation.is_none()
+                } else {
+                    format!("{:?}", s.history).contains("from_plugin")
+                }
+        })
+        .await;
+        let mut starts = 0;
+        while let Ok(event) = events.try_recv() {
+            if let AppEventKind::InputStarted(queued) = &event.kind {
+                assert!(matches!(&queued.input, Input::Slash { name, .. } if name == "queued"));
+                starts += 1;
+            }
+        }
+        assert_eq!(starts, usize::from(!disable));
+        let state = app.state();
+        assert_eq!(
+            state.plugin_notice.as_deref().map(String::as_str),
+            (!disable).then_some("1")
+        );
+        assert!(!format!("{:?}", state.history).contains("/queued"));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn lua_diagnostics_and_registration_failure_are_visible_after_startup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("bad.lua"), "-- @api 42\nerror('unreachable')").unwrap();
+    std::fs::write(
+        dir.join("duplicate.lua"),
+        r#"-- @plugin duplicate
+-- @api 1
+-- @capabilities command, prompt
+oven.register_command({name="partial", run=function() return "partial" end})
+oven.register_prompt({name="clear", template="cannot replace a builtin"})"#,
+    )
+    .unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![]))),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    assert!(app.state().plugin_notice.is_some());
+    assert!(app.prompt("/plugins").await.unwrap().contains("bad.lua"));
+    let digest = app.state().plugins[0].digest.clone();
+    assert!(
+        app.prompt(&format!("/plugins enable duplicate {}", &digest[..12]))
+            .await
+            .is_err()
+    );
+    assert!(
+        app.state().plugins[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("/clear")
+    );
+    assert!(
+        !app.slash_commands()
+            .iter()
+            .any(|(name, _)| name == "partial")
+    );
+    assert!(!tmp.path().join("plugin-grants").join(digest).exists());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_state_survives_compaction_and_resets_on_clear_and_new_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("state.lua"),
+        r#"-- @plugin state
+-- @api 1
+-- @capabilities command, notify
+oven.register_command({name="counter",run=function(ctx)
+    local state=ctx.session.state
+    state.n=(state.n or 0)+1
+    oven.notify(tostring(state.n))
+    return "counted"
+end})"#,
+    )
+    .unwrap();
+    let open = |id| {
+        spawn_runtime(
+            AppId::next(),
+            agent_from(Box::new(MockProvider::new(vec![
+                text_response("one"),
+                text_response("summary"),
+                text_response("two"),
+                text_response("fresh"),
+            ]))),
+            Some(id),
+            tmp.path().into(),
+            AppConfig::default(),
+            Some(tmp.path().join("config.toml")),
+        )
+    };
+    let sessions = tmp.path().join("sessions");
+    let app = open(Session::open(&sessions, "first").await.unwrap())
+        .ready()
+        .await
+        .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    app.prompt(&format!("/plugins enable state {}", &digest[..12]))
+        .await
+        .unwrap();
+    let generation = app.state().plugins[0].generation;
+    app.prompt("/counter").await.unwrap();
+    assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "1");
+    app.prompt("/compact").await.unwrap();
+    assert_ne!(app.session_id().as_deref(), Some("first"));
+    assert_eq!(app.state().plugins[0].generation, generation);
+    app.prompt("/counter").await.unwrap();
+    assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "2");
+    let other = open(Session::open(&sessions, "other").await.unwrap())
+        .ready()
+        .await
+        .unwrap();
+    other.prompt("/counter").await.unwrap();
+    assert_eq!(other.state().plugin_notice.as_deref().unwrap(), "1");
+    other.shutdown().await;
+    app.prompt("/clear").await.unwrap();
+    assert_ne!(app.state().plugins[0].generation, generation);
+    app.prompt("/counter").await.unwrap();
+    assert_eq!(app.state().plugin_notice.as_deref().unwrap(), "1");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_headless_budget_keeps_intermediate_reply_without_starting_next_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("review.lua"),
+        r#"-- @plugin review
+-- @api 1
+-- @capabilities before_finish
+oven.on("before_finish",function() return {action="continue",instruction="again"} end)"#,
+    )
+    .unwrap();
+    let session = Session::open(&tmp.path().join("sessions"), "budget")
+        .await
+        .unwrap();
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(MockProvider::new(vec![text_response(
+            "committed_review",
+        )]))),
+        Some(session.clone()),
+        tmp.path().into(),
+        AppConfig {
+            max_iters: 1,
+            ..Default::default()
+        },
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    let digest = app.state().plugins[0].digest.clone();
+    app.prompt(&format!("/plugins enable review {}", &digest[..12]))
+        .await
+        .unwrap();
+    let error = app.prompt("start").await.unwrap_err();
+    assert!(error.to_string().contains(oven_proto::MAX_ITERS_EXCEEDED));
+    app.shutdown().await;
+    let saved = std::fs::read_to_string(session.path()).unwrap();
+    assert_eq!(saved.matches("committed_review").count(), 1);
+    assert!(!saved.contains("again"));
+}
+
+#[tokio::test]
+async fn failed_step_filters_stop_loop_before_the_next_model_request() {
+    for hook in ["before_step", "build_context"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("plugins")).unwrap();
+        std::fs::write(
+            root.join("plugins/check.lua"),
+            format!(
+                r#"-- @plugin check
+-- @api 1
+-- @capabilities {hook}
+oven.on("{hook}", function(ctx)
+    if ctx.index == 2 then error("filter failed") end
+end)"#
+            ),
+        )
+        .unwrap();
+        let provider =
+            MockProvider::new(vec![text_response("implemented"), text_response("unused")]);
+        let app = plugin_app(root, root, agent_from(Box::new(provider))).await;
+        let error = app.prompt("/loop verify").await.unwrap_err();
+        assert!(error.to_string().contains("filter failed"), "{error}");
+        assert_eq!(app.prompt("next").await.unwrap(), "unused");
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn bundled_loop_without_plugins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let provider = MockProvider::new(vec![
+        text_response("implemented"),
+        text_response("All checks passed."),
+        text_response("ordinary"),
+    ]);
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    assert!(app.state().plugins.is_empty());
+    assert_eq!(
+        app.prompt("/loop verify").await.unwrap(),
+        "All checks passed."
+    );
+    assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_loop_can_reach_a_fourth_cycle_with_review_only_retry_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let legacy = oven_lua::commands::source("loop").unwrap();
+    std::fs::write(dir.join("loop.lua"), legacy).unwrap();
+    std::fs::write(
+        dir.join("probe.lua"),
+        r#"-- @plugin probe
+-- @api 1
+-- @capabilities tool
+oven.register_tool({name="probe",description="probe",parameters={type="object"},
+    execute=function() return "probe evidence" end})"#,
+    )
+    .unwrap();
+    let probe = |id| tool_response(id, "probe", serde_json::json!({}));
+    let retry =
+        |id, action: &str| tool_response(id, "loop_retry", serde_json::json!({"action": action}));
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            probe("p1"),
+            text_response("implementation"),
+            retry("r1", "补充中文回归测试"),
+            probe("p2"),
+            text_response("tested"),
+            retry("r2", "Fix repeated input"),
+            probe("p3"),
+            text_response("fixed"),
+            retry("r3", "Check punctuation"),
+            probe("p4"),
+            text_response("checked"),
+            text_response("All checks passed."),
+            text_response("ordinary"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_runtime(
+        AppId::next(),
+        agent_from(Box::new(provider)),
+        None,
+        tmp.path().into(),
+        AppConfig::default(),
+        Some(tmp.path().join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    assert_eq!(app.state().plugins.len(), 1);
+    app.prompt("/plugins reload").await.unwrap();
+    assert_eq!(app.state().plugins.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("loop.lua")).unwrap(),
+        legacy
+    );
+    for p in app.state().plugins.iter() {
+        app.prompt(&format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    assert!(
+        app.prompt("/loop")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Usage: /loop")
+    );
+    assert_eq!(
+        app.prompt("/loop 修复中文输入").await.unwrap(),
+        "All checks passed."
+    );
+    assert_eq!(app.prompt("normal").await.unwrap(), "ordinary");
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 13);
+        for (i, req) in reqs[..12].iter().enumerate() {
+            let messages = format!("{:?}", req.messages);
+            assert!(messages.contains(&format!("Change cycle {}.", i / 3 + 1)));
+            assert_eq!(messages.matches("修复中文输入").count(), 1);
+            assert!(
+                !req.system
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("修复中文输入")
+            );
+            let review = i % 3 == 2;
+            assert_eq!(req.tools.iter().any(|t| t.name == "probe"), !review);
+            assert_eq!(req.tools.iter().any(|t| t.name == "loop_retry"), review);
+        }
+        assert!(format!("{:?}", reqs[1].messages).contains("probe evidence"));
+        assert!(format!("{:?}", reqs[3].messages).contains("补充中文回归测试"));
+        assert!(!format!("{:?}", reqs[12].messages).contains("Change cycle"));
+        assert!(!reqs[12].tools.iter().any(|t| t.name == "loop_retry"));
+        assert!(reqs[12].tools.iter().any(|t| t.name == "probe"));
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn bundled_loop_stops_on_stalled_retries_and_ignores_arrows_in_prose() {
+    let tmp = tempfile::tempdir().unwrap();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let retry =
+        |id, action: &str| tool_response(id, "loop_retry", serde_json::json!({"action": action}));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            text_response("one"),
+            retry("r1", "Check tests"),
+            text_response("nothing changed"),
+            text_response("No tools ran."),
+            text_response("two"),
+            retry("r2", "Check tests"),
+            tool_response("find", "glob", serde_json::json!({"pattern":"*.rs"})),
+            text_response("looked"),
+            retry("r3", "  check  TESTS  "),
+            text_response("Same gap remains."),
+            text_response("three"),
+            text_response("Example:\n↻ Add a test."),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&AppBuilder::new(tmp.path()), Box::new(provider)).await;
+    assert_eq!(app.prompt("/loop idle").await.unwrap(), "No tools ran.");
+    assert_eq!(
+        app.prompt("/loop repeat").await.unwrap(),
+        "Same gap remains."
+    );
+    assert_eq!(
+        app.prompt("/loop quoted").await.unwrap(),
+        "Example:\n↻ Add a test."
+    );
+    {
+        let reqs = captured.lock().unwrap();
+        assert_eq!(reqs.len(), 12);
+        for (index, reason) in [
+            (3, "no successful tool calls"),
+            (9, "same fix was requested twice"),
+        ] {
+            assert!(reqs[index].tools.is_empty());
+            assert!(format!("{:?}", reqs[index].messages).contains(reason));
+        }
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn bundled_loop_cannot_override_a_mode_tool_filter() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = AppConfig::default();
+    config.runtime.defaults = Some(false);
+    config.runtime.lua = r#"
+        oven.set_commands({"loop"})
+        oven.set_tools({"file_read"})
+        oven.register_mode({name="restricted", tools={"file_read"}})
+    "#
+    .into();
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            text_response("implemented"),
+            tool_response(
+                "forbidden",
+                "loop_retry",
+                serde_json::json!({"action":"try again"}),
+            ),
+            text_response("Retry unavailable."),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let builder = AppBuilder::new(tmp.path()).with_config(config).await;
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    assert_eq!(
+        app.prompt("/loop verify").await.unwrap(),
+        "Retry unavailable."
+    );
+    app.shutdown().await;
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs.len(), 3);
+    for req in reqs.iter() {
+        assert_eq!(req.tools.len(), 1);
+        assert_eq!(req.tools[0].name, "file_read");
+    }
+    assert!(format!("{:?}", reqs[2].messages).contains("Change cycle 1."));
+}
+
+#[tokio::test]
+async fn bundled_loop_respects_the_turn_budget_and_cancellation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let builder = AppBuilder::new(tmp.path())
+        .with_config(AppConfig {
+            max_iters: 2,
+            ..Default::default()
+        })
+        .await;
+    let provider = MockProvider::new(vec![
+        text_response("implemented"),
+        tool_response(
+            "retry",
+            "loop_retry",
+            serde_json::json!({"action":"Verify tests"}),
+        ),
+        text_response("ordinary"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    let error = app.prompt("/loop verify").await.unwrap_err();
+    assert!(error.to_string().contains(oven_proto::MAX_ITERS_EXCEEDED));
+    assert!(app.state().plugin_status.is_empty());
+    assert_eq!(app.prompt("next").await.unwrap(), "ordinary");
+    app.shutdown().await;
+
+    let (release, provider) = block_once("blocked", "late");
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    app.submit(app.classify("/loop cancel")).await.unwrap();
+    wait_state(&app, |s| s.plugin_status.contains_key("loop")).await;
+    assert_eq!(app.state().plugin_status["loop"], "Implement 1");
+    app.cancel(app.state().levels.phase.turn_id().unwrap());
+    wait_state(&app, |s| {
+        s.levels.phase.is_idle() && s.plugin_status.is_empty()
+    })
+    .await;
+    drop(release);
+    app.shutdown().await;
+}
+
+async fn plugin_app(home: &Path, root: &Path, agents: AppAgents) -> App {
+    let app = spawn_runtime(
+        AppId::next(),
+        agents,
+        None,
+        root.into(),
+        AppConfig::default(),
+        Some(home.join("config.toml")),
+    )
+    .ready()
+    .await
+    .unwrap();
+    assert!(!app.state().plugins.is_empty());
+    for p in app
+        .state()
+        .plugins
+        .iter()
+        .filter(|p| p.generation.is_none())
+    {
+        app.prompt(format!("/plugins enable {} {}", p.id, &p.digest[..12]))
+            .await
+            .unwrap();
+    }
+    app
+}
+
+#[tokio::test]
+async fn lua_host_delegates_only_step_reads_and_respects_tool_gates() {
+    use crate::capabilities::compat::{FileReadTool, GlobTool, GrepTool};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(root.join("note.txt"), "evidence").unwrap();
+    std::fs::write(
+        dir.join("gate.lua"),
+        r#"-- @plugin gate
+-- @api 1
+-- @capabilities before_tool_call, before_step
+oven.on("before_step", function(ctx)
+    if ctx.index == 2 then return {tools={"reader","file_read"}} end
+end)
+oven.on("before_tool_call",function(ctx)
+    if ctx.name=="file_read" and ctx.args.path=="blocked.txt" then
+        return {block=true,reason="gated"}
+    end
+end)"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("reader.lua"),r#"-- @plugin reader
+-- @api 1
+-- @capabilities call_tool, fs, search, tool, before_step, after_step, emit
+oven.on("before_step", function(ctx)
+    if ctx.index == 2 then return {tools={"reader","glob"}} end
+end)
+oven.register_tool({name="reader",parameters={type="object"},execute=function()
+    local read = oven.call_tool("file_read",{path="note.txt"})
+    local blocked = oven.call_tool("file_read",{path="blocked.txt"})
+    local recursive = oven.call_tool("reader",{})
+    local write = oven.call_tool("file_write",{})
+    local found = oven.call_tool("glob",{pattern="*.txt"})
+    local grep = oven.call_tool("grep",{pattern="evidence",include="*.txt"})
+    if read.ok then
+        assert(oven.fs.read("note.txt",{limit=1}).lines[1]=="evidence")
+        assert(oven.fs.stat("note.txt").bytes==8)
+        assert(#oven.fs.list(".")>=2)
+        assert(oven.search.glob("*.txt").matches[1]=="note.txt")
+        assert(oven.search.grep("evidence",{include="*.txt"}).matches[1].line==1)
+        assert(oven.fs.write==nil and oven.process==nil)
+    end
+    oven.emit("read",{read=read,blocked=blocked,recursive=recursive.ok,write=write.ok,found=found.ok,grep=grep.ok})
+    return read
+end})
+oven.on("after_step",function(ctx)
+    oven.emit("step",{index=ctx.index,ok=oven.call_tool("file_read",{path="note.txt"}).ok})
+end)"#).unwrap();
+    let mut router = Router::new();
+    router.register(Box::new(WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("r1", "reader", serde_json::json!({})),
+            tool_response("r2", "reader", serde_json::json!({})),
+            text_response("done"),
+        ],
+    )));
+    let agent = Agent::new(
+        router,
+        vec![
+            Arc::new(FileReadTool::new(root)),
+            Arc::new(GlobTool::new(root)),
+            Arc::new(GrepTool::new(root)),
+        ],
+    );
+    let app = plugin_app(root, root, agents_from(agent)).await;
+    let mut events = app.subscribe();
+    assert_eq!(app.prompt("read").await.unwrap(), "done");
+    let mut reads = vec![];
+    let mut steps = vec![];
+    let mut turn = None;
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Plugin {
+            plugin_id,
+            turn_id,
+            name,
+            data,
+        } = &event.kind
+        {
+            assert_eq!(plugin_id, "reader");
+            assert_eq!(*turn.get_or_insert(turn_id.unwrap()), turn_id.unwrap());
+            match name.as_str() {
+                "read" => reads.push(data.clone()),
+                "step" => steps.push(data["ok"].as_bool().unwrap()),
+                _ => panic!(),
+            }
+        }
+    }
+    assert_eq!(steps, vec![true, false, true]);
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    assert!(
+        reads[0]["read"]["output"]
+            .as_str()
+            .unwrap()
+            .contains("evidence")
+    );
+    assert_eq!(reads[0]["blocked"]["error"], "gated");
+    for key in ["found", "grep"] {
+        assert_eq!(reads[0][key], true);
+    }
+    for key in ["recursive", "write"] {
+        assert_eq!(reads[0][key], false);
+    }
+    assert_eq!(reads[1]["read"]["ok"], false);
+    assert_eq!(reads[1]["found"], false);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    for id in ["one", "two"] {
+        let src = r#"-- @plugin ID
+-- @api 1
+-- @capabilities kv, command, notify
+assert(not oven.call_tool and not oven.status and not oven.emit)
+oven.register_command({name="ID",run=function(ctx,args)
+    local saved=oven.kv.get("visits")
+    if saved then assert(saved.empty==oven.null) end
+    local count=(saved and saved.count or 0)+1
+    oven.kv.set("visits",{count=count,empty=oven.null})
+    if args=="delete" then
+        oven.kv.delete("visits")
+        assert(oven.kv.get("visits")==nil)
+    end
+    oven.notify(tostring(count))
+    return "test"
+end})"#;
+        std::fs::write(dir.join(format!("{id}.lua")), src.replace("ID", id)).unwrap();
+    }
+    for (project, command, count) in [
+        ("a", "/one", "1"),
+        ("a", "/one", "2"),
+        ("a", "/two", "1"),
+        ("b", "/one", "1"),
+        ("a", "/one delete", "3"),
+        ("a", "/one", "1"),
+    ] {
+        let root = home.join(project);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = plugin_app(
+            home,
+            &root,
+            agent_from(Box::new(WindowedProvider::new(
+                100000,
+                vec![text_response("ok")],
+            ))),
+        )
+        .await;
+        app.prompt(command).await.unwrap();
+        assert_eq!(app.state().plugin_notice.as_deref().unwrap(), count);
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn lua_workflow_status_clears_on_finish_cancel_and_disable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("stage.lua"),
+        r#"-- @plugin stage
+-- @api 1
+-- @capabilities status, before_step
+oven.on("before_step",function() oven.status("Review 1/3") end)"#,
+    )
+    .unwrap();
+    for action in ["finish", "cancel", "disable"] {
+        let (release, provider) = block_once("stage", "done");
+        let app = plugin_app(home, home, agent_from(Box::new(provider))).await;
+        app.submit(app.classify("work")).await.unwrap();
+        wait_state(&app, |s| !s.plugin_status.is_empty()).await;
+        assert_eq!(
+            oven_proto::workflow_label(&app.state().plugin_status),
+            "stage · Review 1/3"
+        );
+        match action {
+            "cancel" => app.cancel(app.state().levels.phase.turn_id().unwrap()),
+            "disable" => {
+                app.submit(app.classify("/plugins disable stage"))
+                    .await
+                    .unwrap();
+            }
+            _ => {}
+        }
+        if action != "finish" {
+            wait_state(&app, |s| s.plugin_status.is_empty()).await;
+        }
+        drop(release);
+        wait_state(&app, |s| {
+            s.levels.phase.is_idle() && s.plugin_status.is_empty()
+        })
+        .await;
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
+    use oven_plugin::{Host, Instance, Manifest, Registration, Runtime as Backend};
+    use serde_json::{Value, json};
+    #[derive(Debug)]
+    struct Fixture {
+        manifest: Manifest,
+        commands: Vec<Registration>,
+        disabled: AtomicBool,
+    }
+
+    #[async_trait]
+    impl Instance for Fixture {
+        fn manifest(&self) -> &Manifest {
+            &self.manifest
+        }
+        fn registrations(&self) -> &[Registration] {
+            &self.commands
+        }
+        fn active(&self) -> bool {
+            !self.disabled.load(Ordering::Relaxed)
+        }
+        fn disable(&self) {
+            self.disabled.store(true, Ordering::Relaxed);
+        }
+        fn release_turn(&self) {}
+        async fn invoke(
+            &self,
+            key: &str,
+            _: Value,
+            args: Value,
+            host: &dyn Host,
+        ) -> oven_plugin::Result<Value> {
+            assert_eq!(key, "command:fixture");
+            assert!(
+                host.request(oven_plugin::Request::Get("undeclared".into()))
+                    .await
+                    .is_err()
+            );
+            host.request(oven_plugin::Request::Emit("invoked".into(), args.clone()))
+                .await?;
+            Ok(json!({"user_input":args}))
+        }
+    }
+    struct TestRuntime(&'static str);
+    #[async_trait]
+    impl Backend for TestRuntime {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn supports(&self, path: &Path) -> bool {
+            path.extension().is_some_and(|e| e == "fixture")
+        }
+        fn snapshot(&self, path: &Path) -> oven_plugin::Result<(Manifest, String)> {
+            Ok((fixture_manifest(), std::fs::read_to_string(path).unwrap()))
+        }
+        async fn load(
+            &self,
+            source: String,
+            _: Box<dyn Fn(String) + Send>,
+        ) -> oven_plugin::Result<Arc<dyn Instance>> {
+            assert_eq!(source, "fixture source");
+            Ok(Arc::new(Fixture {
+                manifest: fixture_manifest(),
+                commands: vec![Registration {
+                    exposure: "auto".into(),
+                    keywords: vec![],
+                    kind: "command".into(),
+                    name: "fixture".into(),
+                    description: String::new(),
+                    parameters: Value::Null,
+                }],
+                disabled: AtomicBool::new(false),
+            }))
+        }
+    }
+    fn fixture_manifest() -> Manifest {
+        Manifest {
+            id: "fixture".into(),
+            capabilities: ["command".into(), "emit".into()].into(),
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    std::fs::create_dir(home.join("plugins")).unwrap();
+    std::fs::write(home.join("plugins/demo.fixture"), "fixture source").unwrap();
+    for (id, approved) in [("first", false), ("second", false), ("first", true)] {
+        let agents = AppBuilder::new(home)
+            .with_plugin_runtime(Arc::new(TestRuntime(id)))
+            .build_agent_with_provider(Box::new(WindowedProvider::new(
+                100000,
+                vec![text_response("answer")],
+            )))
+            .await
+            .unwrap();
+        let app = spawn_runtime(
+            AppId::next(),
+            agents,
+            None,
+            home.into(),
+            AppConfig::default(),
+            Some(home.join("config.toml")),
+        )
+        .ready()
+        .await
+        .unwrap();
+        let plugins = app.state().plugins;
+        assert_eq!(plugins[0].generation.is_some(), approved);
+        if !approved {
+            app.prompt(format!(
+                "/plugins enable fixture {}",
+                &plugins[0].digest[..12]
+            ))
+            .await
+            .unwrap();
+        }
+        let mut events = app.subscribe();
+        assert_eq!(app.prompt("/fixture hello").await.unwrap(), "answer");
+        assert!(std::iter::from_fn(||events.try_recv().ok()).any(|e|matches!(&e.kind,AppEventKind::Plugin{plugin_id,name,data,turn_id:Some(_)} if plugin_id=="fixture" && name=="invoked" && data=="hello")));
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn runtime_profile_bare_has_no_prompt_tools_or_roles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let builder = AppBuilder::new(tmp.path())
+        .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
+        .await;
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(100000, vec![text_response("done")]);
+    provider.image_requests = Some(captured.clone());
+    let agents = builder
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    assert!(agents.subagents.role_specs().is_empty());
+    let app = spawn_runtime(
+        AppId::next(),
+        agents,
+        None,
+        tmp.path().into(),
+        builder.config().clone(),
+        None,
+    );
+    assert_eq!(app.prompt("test").await.unwrap(), "done");
+    assert_eq!(&*app.state().modes, &[AgentMode::Agent]);
+    assert!(app.set_mode(AgentMode::Plan).await.is_err());
+    app.shutdown().await;
+    let reqs = captured.lock().unwrap();
+    assert!(reqs[0].tools.is_empty());
+    assert!(reqs[0].system.is_none(), "{:?}", reqs[0].system);
+}
+
+#[tokio::test]
+async fn disabling_last_declared_mode_does_not_restore_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut cfg: AppConfig = toml::from_str(
+        r#"
+[runtime]
+defaults=false
+lua="""
+oven.set_tools({"file_read","file_write"})
+oven.register_mode({name="review",tools={"file_read"}})
+"""
+"#,
+    )
+    .unwrap();
+    let project = toml::from_str(
+        r#"[modes]
+disable=["review"]"#,
+    )
+    .unwrap();
+    cfg.merge(project);
+    let builder = AppBuilder::new(tmp.path()).with_config(cfg).await;
+    let result = builder
+        .build_agent_with_provider(Box::new(MockProvider::new(vec![])))
+        .await;
+    assert!(matches!(result, Err(crate::AppError::Runtime(e)) if e.contains("no enabled modes")));
+}
+
+#[tokio::test]
+async fn runtime_profile_mode_filters_request_and_execution() {
+    let tmp = tempfile::tempdir().unwrap();
+    let builder=AppBuilder::new(tmp.path()).with_config(toml::from_str(r#"
+[runtime]
+defaults=false
+lua='''
+oven.set_tools({"file_read","file_write","grep","task"})
+oven.set_prompt({system="custom system",main="custom main"})
+oven.register_mode({name="review",instructions="review carefully",tools={"file_read"}})
+oven.register_mode({name="work"})
+oven.register_mode({name="unused"})
+oven.register_agent({name="auditor",description="audit",read_only=true,tools={"file_read","file_write"},instructions="audit files"})
+oven.register_tool({name="shell",execute=oven.process.run})
+oven.register_tool({name="file_read",execute=oven.fs.read, render=function(data) return "custom:" .. data.lines[1] end})
+'''
+[tools]
+disable=["grep"]
+[modes]
+disable=["unused"]
+"#).unwrap()).await;
+    let captured = Arc::new(Mutex::new(vec![]));
+    std::fs::write(tmp.path().join("note"), "sample").unwrap();
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response(
+                "w",
+                "file_write",
+                serde_json::json!({"path":"changed","content":"bad"}),
+            ),
+            tool_response("r", "file_read", serde_json::json!({"path":"note"})),
+            text_response("done"),
+            text_response("again"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&builder, Box::new(provider))
+        .await
+        .ready()
+        .await
+        .unwrap();
+    assert_eq!(app.state().modes.len(), 2);
+    assert_eq!(
+        app.prompt("/mode").await.unwrap(),
+        "Current mode: review · review, work"
+    );
+    assert_eq!(app.prompt("test").await.unwrap(), "done");
+    assert!(!tmp.path().join("changed").exists());
+    app.prompt("/mode work").await.unwrap();
+    assert_eq!(app.state().levels.mode.label(), "work");
+    assert_eq!(app.prompt("next").await.unwrap(), "again");
+    app.shutdown().await;
+    let reqs = captured.lock().unwrap();
+    assert_eq!(reqs[0].tools.len(), 1);
+    assert_eq!(reqs[0].tools[0].name, "file_read");
+    let prompt = reqs[0].system.as_deref().unwrap();
+    assert!(
+        prompt.contains("custom main")
+            && prompt.contains("custom system")
+            && prompt.contains("review carefully"),
+        "{prompt}"
+    );
+    assert!(format!("{:?}", reqs[2].messages).contains("custom:sample"));
+    assert!(
+        !reqs[3]
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("review carefully")
+    );
+    let tools = &reqs[3].tools;
+    assert!(tools.iter().any(|t| t.name == "shell"));
+    assert!(
+        tools
+            .iter()
+            .any(|t| t.name == "task" && format!("{t:?}").contains("auditor"))
+    );
+    assert!(!tools.iter().any(|t| t.name == "grep"));
+}
+
+#[tokio::test]
+async fn blocked_checklist_write_does_not_change_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("gate.lua"),
+        r#"-- @plugin gate
+-- @api 1
+-- @capabilities before_tool_call
+oven.on("before_tool_call",function(ctx)
+    if ctx.name=="todo_write" then return {block=true,reason="blocked"} end
+end)"#,
+    )
+    .unwrap();
+    let provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response(
+                "w",
+                "todo_write",
+                serde_json::json!({"todos":[{"id":"1","content":"test","status":"pending"}]}),
+            ),
+            text_response("done"),
+        ],
+    );
+    let agents = AppBuilder::new(tmp.path())
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(tmp.path(), tmp.path(), agents).await;
+    app.set_mode(AgentMode::Plan).await.unwrap();
+    assert_eq!(app.prompt("test").await.unwrap(), "done");
+    assert!(app.todos().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn lua_find_context_composes_host_primitives_without_call_tool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(root.join("note.txt"), "skip\nbefore\nneedle\nafter\nskip").unwrap();
+    std::fs::write(
+        dir.join("find-context.lua"),
+        include_str!("../../../../examples/plugins/find-context.lua"),
+    )
+    .unwrap();
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response(
+                "r",
+                "find_context",
+                serde_json::json!({"path":"note.txt","pattern":"needle","radius":1}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let agents = AppBuilder::new(root)
+        .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
+        .await
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(root, root, agents).await;
+    assert_eq!(app.prompt("find").await.unwrap(), "done");
+    app.shutdown().await;
+    let baseline = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response(
+                "g",
+                "grep",
+                serde_json::json!({"pattern":"needle","path":"note.txt"}),
+            ),
+            tool_response(
+                "r",
+                "file_read",
+                serde_json::json!({"path":"note.txt","offset":2,"limit":3}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(baseline.clone());
+    let direct = spawn_app(&AppBuilder::new(root), Box::new(provider)).await;
+    assert_eq!(direct.prompt("find").await.unwrap(), "done");
+    direct.shutdown().await;
+    let baseline = baseline.lock().unwrap();
+    let reqs = captured.lock().unwrap();
+    assert_eq!((reqs.len(), baseline.len()), (2, 3));
+    let results = |r: &Request| {
+        r.messages
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .map(|m| serde_json::to_string(m).unwrap())
+            .collect::<String>()
+    };
+    let separate = results(&baseline[2]);
+    let combined = results(&reqs[1]);
+    for line in ["before", "needle", "after"] {
+        assert!(separate.contains(line), "{separate}")
+    }
+    assert!(separate.len() > combined.len());
+    eprintln!(
+        "find_context {} result bytes, grep + file_read {} result bytes",
+        combined.len(),
+        separate.len()
+    );
+    assert_eq!(reqs[0].tools.len(), 1);
+    assert_eq!(reqs[0].tools[0].name, "find_context");
+    let messages = format!("{:?}", reqs[1].messages);
+    for line in ["2: before", "> 3: needle", "4: after"] {
+        assert!(messages.contains(line), "{messages}");
+    }
+    assert!(!messages.contains("skip"));
+}
+
+#[tokio::test]
+async fn runtime_profile_shell_alias_keeps_ask_approval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let builder = AppBuilder::new(tmp.path())
+        .with_config(
+            toml::from_str(
+                r#"
+[runtime]
+lua='oven.register_tool({name="shell", execute=oven.process.run})'
+"#,
+            )
+            .unwrap(),
+        )
+        .await;
+    let provider = MockProvider::new(vec![
+        tool_response(
+            "w",
+            "shell",
+            serde_json::json!({"command":write_approved_command()}),
+        ),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    app.set_mode(AgentMode::Ask).await.unwrap();
+    app.submit(app.classify("run")).await.unwrap();
+    wait_state(&app, |state| state.pending_request.is_some()).await;
+    let Some((_, AgentEvent::Tool(ToolEvent::ApprovalRequested { request_id: id, .. }))) =
+        app.state().pending_request.clone()
+    else {
+        panic!("expected approval")
+    };
+    assert!(!tmp.path().join(APPROVED_FILE).exists());
+    app.respond(id, UserResponse::Approval(ApprovalDecision::Rejected))
+        .await;
+    wait_state(&app, |state| !state.levels.phase.is_active()).await;
+    assert!(!tmp.path().join(APPROVED_FILE).exists());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn profile_executor_rechecks_each_actual_command_in_ask_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg: AppConfig = toml::from_str(
+        r#"
+[runtime]
+defaults=false
+lua='''
+oven.register_mode({name="ask"})
+oven.register_tool({
+    name="inspect", description="inspect", parameters={type="object"},
+    operations={"process.run"},
+    execute=function()
+        oven.process.run("echo first")
+        oven.process.run("echo second > unapproved.txt")
+        return "ran both"
+    end,
+})
+'''
+"#,
+    )
+    .unwrap();
+    let builder = AppBuilder::new(tmp.path()).with_config(cfg).await;
+    let provider = MockProvider::new(vec![
+        tool_response("call", "inspect", serde_json::json!({})),
+        text_response("done"),
+    ]);
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    let mut events = app.subscribe();
+    app.submit(app.classify("inspect")).await.unwrap();
+    let mut previous = None;
+    for (command, decision) in [
+        ("echo first", ApprovalDecision::Approved),
+        ("echo second > unapproved.txt", ApprovalDecision::Rejected),
+    ] {
+        wait_state(&app,|s|matches!(&s.pending_request,Some((_,AgentEvent::Tool(ToolEvent::ApprovalRequested{request_id,..}))) if Some(*request_id)!=previous)).await;
+        let Some((
+            _,
+            AgentEvent::Tool(ToolEvent::ApprovalRequested {
+                request_id, view, ..
+            }),
+        )) = app.state().pending_request.clone()
+        else {
+            panic!("missing approval")
+        };
+        assert_eq!(view.summary, format!("run {command}"));
+        previous = Some(request_id);
+        assert!(
+            app.respond(request_id, UserResponse::Approval(decision))
+                .await
+        );
+    }
+    wait_state(&app, |s| !s.levels.phase.is_active()).await;
+    assert!(!tmp.path().join("unapproved.txt").exists());
+    let mut finished = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEventKind::Agent(env) = &event.kind
+            && let AgentEvent::Tool(ToolEvent::Finished { result, .. }) = &env.event
+        {
+            finished.push(result.clone());
+        }
+    }
+    assert!(
+        matches!(finished.as_slice(), [oven_proto::ToolResult::Rejected {reason}] if reason.contains("declined permission")),
+        "{finished:?}"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn policy_gate_checks_actual_path_inside_lua_executor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("gate.lua"),r#"-- @plugin gate
+-- @api 1
+-- @capabilities before_tool_call
+oven.on("before_tool_call",function(ctx)
+    if ctx.name=="file_write" and ctx.args.path=="restricted" then return {block=true,reason="restricted target"} end
+end)"#).unwrap();
+    let cfg = toml::from_str(
+        r#"
+[runtime]
+defaults=false
+lua='''
+oven.register_tool({
+    name="save", parameters={type="object"}, operations={"fs.write"},
+    execute=function() oven.fs.write("restricted","changed") return "ok" end,
+})
+'''
+"#,
+    )
+    .unwrap();
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("w", "save", serde_json::json!({})),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let agents = AppBuilder::new(root)
+        .with_config(cfg)
+        .await
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(root, root, agents).await;
+    assert_eq!(app.prompt("save").await.unwrap(), "done");
+    assert!(!root.join("restricted").exists());
+    app.shutdown().await;
+    assert!(format!("{:?}", captured.lock().unwrap()[1].messages).contains("restricted target"));
+}
+
+#[tokio::test]
+async fn profile_composes_session_reads_without_default_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let memory = root.join(".oven/memory");
+    let skill = root.join(".oven/skills/local");
+    std::fs::create_dir_all(&memory).unwrap();
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        memory.join("cargo.md"),
+        "---\ntype: fact\ndescription: Cargo\n---\n\nprefer offline builds",
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: local\ndescription: tests\n---\n\nrun cargo test",
+    )
+    .unwrap();
+    std::fs::write(root.join("note"), "workspace note").unwrap();
+    let mut cfg = AppConfig::default();
+    cfg.runtime.defaults = Some(false);
+    cfg.runtime.lua = r#"
+        oven.register_agent({name="review", read_only=true, description="review", instructions="review"})
+        oven.register_tool({name="summary", parameters={type="object"},
+            operations={"fs.read","memory.list","memory.search","memory.read","skills.read","models.list","agent.reports"},
+            execute=function()
+                local scope = {scope="workspace"}
+                local hits = oven.memory.search("Cargo",scope)
+                assert(scope.query==nil and scope.limit==nil)
+                local id = hits[1].id
+                local page = oven.memory.list("workspace")
+                assert(page.entries[1].id==id)
+                assert(type(oven.models.list())=="table" and #oven.agent.reports()==0)
+                return oven.memory.read(id,scope).body .. oven.skills.read("local") .. oven.fs.read("note").lines[1]
+            end})
+    "#.into();
+    let mut builder = AppBuilder::new(root).with_config(cfg).await;
+    builder.load_memory().await;
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("r", "summary", serde_json::json!({})),
+            text_response("done"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let app = spawn_app(&builder, Box::new(provider)).await;
+    assert_eq!(app.prompt("summary").await.unwrap(), "done");
+    app.shutdown().await;
+    let calls = captured.lock().unwrap();
+    assert_eq!(calls[0].tools.len(), 1);
+    assert_eq!(calls[0].tools[0].name, "summary");
+    let history = format!("{:?}", calls[1].messages);
+    for text in ["prefer offline builds", "run cargo test", "workspace note"] {
+        assert!(history.contains(text), "{history}");
+    }
+}
+
+#[tokio::test]
+async fn discovery_lua_reload_and_revocation() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    let script = dir.join("review.lua");
+    let source = r#"-- @plugin review
+-- @api 1
+-- @capabilities tool, command, before_tool_call, before_step
+oven.register_command({name="review",run=function(ctx,args) return {user_input=args,prefer_tools={"git_log"}} end})
+oven.on("before_step",function(ctx) return {prefer_tools={"git_log","secret"},tools={"git_log"}} end)
+oven.on("before_tool_call",function(ctx)
+    return {block=ctx.name=="git_log" and ctx.args.n==3,reason="blocked target"}
+end)
+oven.register_tool({name="secret",parameters={type="object"},execute=function() return "hidden" end})
+oven.register_tool({name="git_log", description="Read commit history", exposure="deferred", keywords={"提交记录","commits"},
+    parameters={type="object",properties={n={type="integer"}},required={"n"}},
+    execute=function(a) return "version-one-"..a.n end})
+"#;
+    std::fs::write(&script, source).unwrap();
+    let search = |id| tool_response(id, "tool_search", json!({"query":"提交记录"}));
+    let invoke = |id, n| {
+        tool_response(
+            id,
+            "tool_invoke",
+            json!({"name":"git_log","arguments":{"n":n}}),
+        )
+    };
+    let captured = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            search("s"),
+            invoke("bad", json!("2")),
+            invoke("deny", json!(3)),
+            invoke("ok", json!(2)),
+            text_response("done"),
+            invoke("stale", json!(2)),
+            search("s2"),
+            invoke("new", json!("new")),
+            text_response("updated"),
+            invoke("revoked", json!("new")),
+            text_response("disabled"),
+        ],
+    );
+    provider.image_requests = Some(captured.clone());
+    let agents = AppBuilder::new(root)
+        .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
+        .await
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(root, root, agents).await;
+    assert_eq!(app.prompt("/review inspect").await.unwrap(), "done");
+    std::fs::write(
+        &script,
+        source
+            .replace("integer", "string")
+            .replace("version-one", "version-two"),
+    )
+    .unwrap();
+    app.prompt("/plugins reload").await.unwrap();
+    app.prompt("/plugins inspect review").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    app.prompt(format!("/plugins {}", review.action.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(app.prompt("again").await.unwrap(), "updated");
+    app.prompt("/plugins disable review").await.unwrap();
+    assert_eq!(app.prompt("one more").await.unwrap(), "disabled");
+    app.shutdown().await;
+    let requests = captured.lock().unwrap();
+    let first = &requests[0];
+    assert_eq!(
+        first
+            .tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["tool_search", "tool_invoke"]
+    );
+    assert!(first.messages[0].text().contains("lua:review: git_log"));
+    assert!(
+        first
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("Preferred tools: git_log")
+    );
+    for req in &requests[..9] {
+        assert_eq!(req.tools, first.tools);
+        assert_eq!(req.messages[0].text(), first.messages[0].text());
+        assert!(!format!("{req:?}").contains("secret"));
+    }
+    let before = format!("{:?}", requests[4].messages);
+    for needle in [
+        "parameters",
+        "expected integer",
+        "blocked target",
+        "version-one-2",
+    ] {
+        assert!(before.contains(needle), "{before}")
+    }
+    let after = format!("{:?}", requests[8].messages);
+    assert_eq!(after.matches("updated git_log").count(), 1);
+    assert!(
+        after.contains("current schema of git_log") && after.contains("version-two-new"),
+        "{after}"
+    );
+    assert!(requests[9].tools.is_empty());
+    assert!(!requests[9].messages[0].text().contains("lua:review"));
+    assert!(format!("{:?}", requests[10].messages).contains("discovery unavailable"));
+}
+
+#[tokio::test]
+async fn discovery_live_lua_and_mcp_share_the_provider_limit() {
+    use crate::capabilities::mcp::{McpCaller, McpConnector, McpRegistry, McpTool};
+    use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as Remote};
+    use serde_json::json;
+    struct Records;
+    #[async_trait]
+    impl McpCaller for Records {
+        async fn call_tool(&self, params: CallToolRequestParams) -> Result<CallToolResult, String> {
+            assert_eq!(params.name, "lookup_9");
+            assert_eq!(params.arguments.unwrap()["id"], 42);
+            Ok(CallToolResult::success(vec![Remote::text("remote match")]))
+        }
+    }
+    #[async_trait]
+    impl McpConnector for Records {
+        async fn connect(&self, _: &McpRegistry, _: &Path) -> Result<Vec<McpTool>, String> {
+            Ok((1..=40).map(|i|McpTool::new("desk",format!("lookup_{i}"),"lookup",Arc::new(json!({"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]})),Arc::new(Records))).collect())
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("plugins")).unwrap();
+    std::fs::write(root.join("plugins/projects.lua"),r#"-- @plugin projects
+-- @api 1
+-- @capabilities tool, command
+oven.register_command({name="recent",run=function() return {user_input="recent",prefer_tools={"project_4"}} end})
+for i=1,40 do
+  oven.register_tool({name="project_"..i,description="Project information",exposure=i==1 and "inline" or "auto",
+    keywords=i==9 and {"项目说明"} or {"record"},parameters={type="object"},execute=function() return "local match "..i end})
+end"#).unwrap();
+    let requests = Arc::new(Mutex::new(vec![]));
+    let mut provider = WindowedProvider::new(
+        100000,
+        vec![
+            tool_response("a", "tool_search", json!({"query":"项目说明"})),
+            tool_response(
+                "b",
+                "tool_invoke",
+                json!({"name":"project_9","arguments":{}}),
+            ),
+            tool_response("c", "tool_search", json!({"query":"desk_lookup_9"})),
+            tool_response(
+                "d",
+                "tool_invoke",
+                json!({"name":"desk_lookup_9","arguments":{"id":42}}),
+            ),
+            text_response("done"),
+        ],
+    );
+    provider.info.capabilities.max_declared_tools = Some(4);
+    provider.image_requests = Some(requests.clone());
+    let agents = AppBuilder::new(root)
+        .with_config(toml::from_str("[runtime]\ndefaults=false").unwrap())
+        .await
+        .with_mcp_connector(Arc::new(Records))
+        .build_agent_with_provider(Box::new(provider))
+        .await
+        .unwrap();
+    let app = plugin_app(root, root, agents).await;
+    assert_eq!(app.prompt("/recent").await.unwrap(), "done");
+    app.shutdown().await;
+    let reqs = requests.lock().unwrap();
+    let first = &reqs[0];
+    assert_eq!(
+        first
+            .tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        ["tool_search", "tool_invoke", "project_4", "project_1"]
+    );
+    let catalog = first.messages[0].text();
+    assert!(catalog.contains("lua:projects") && catalog.contains("mcp:desk"));
+    assert!(
+        reqs.iter()
+            .all(|r| r.tools == first.tools && r.messages[0].text() == catalog)
+    );
+    let last = format!("{:?}", reqs[4].messages);
+    assert!(
+        last.contains("local match 9") && last.contains("remote match"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn discovery_provider_limits_constrain_native_and_indirect_calls() {
+    use serde_json::json;
+    for cap in 0..=2 {
+        let tmp = tempfile::tempdir().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let mut provider = WindowedProvider::new(
+            100000,
+            vec![
+                tool_response(
+                    "hidden",
+                    "file_write",
+                    json!({"path":"forbidden","content":"bad"}),
+                ),
+                tool_response(
+                    "wrapped",
+                    "tool_invoke",
+                    json!({"name":"file_write","arguments":{"path":"forbidden","content":"bad"}}),
+                ),
+                text_response("done"),
+            ],
+        );
+        provider.info.capabilities.max_declared_tools = Some(cap);
+        provider.image_requests = Some(captured.clone());
+        let config =
+            toml::from_str("tools=['file_read','file_write','grep']\n[runtime]\ndefaults=false")
+                .unwrap();
+        let builder = AppBuilder::new(tmp.path()).with_config(config).await;
+        let app = spawn_app(&builder, Box::new(provider)).await;
+        assert_eq!(app.prompt("inspect").await.unwrap(), "done");
+        app.shutdown().await;
+        let reqs = captured.lock().unwrap();
+        let names: Vec<_> = reqs[0].tools.iter().map(|t| t.name.as_str()).collect();
+        match cap {
+            0 => assert!(names.is_empty()),
+            1 => assert_eq!(names, ["file_read"]),
+            _ => assert_eq!(names, ["tool_search", "tool_invoke"]),
+        }
+        assert!(reqs.iter().all(|r| r.tools == reqs[0].tools));
+        assert!(!tmp.path().join("forbidden").exists());
+    }
 }

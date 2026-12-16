@@ -3,34 +3,78 @@ use std::path::Path;
 
 use super::instructions::InstructionDoc;
 
-const BASE_PROMPT: &str = include_str!("system_prompt.md");
-pub const MEMORY_PROMPT: &str = include_str!("memory.md");
+const BASE_PROMPT: &str = include_str!("../../../../../runtime/prompts/system_prompt.md");
+pub const MEMORY_PROMPT: &str = include_str!("../../../../../runtime/prompts/memory.md");
+
+/// Section identifiers stay in the host. Preserve the original prompt bytes.
+pub(crate) fn append_section(out: &mut String, id: &str, body: std::fmt::Arguments<'_>) {
+    tracing::trace!(section = id, "system prompt section");
+    if !out.is_empty() {
+        out.push_str("\n\n");
+    }
+    out.write_fmt(body).expect("writing to a string");
+}
 
 pub fn system_prompt(
     root: &Path,
     instructions: &[InstructionDoc],
     skills: Option<String>,
 ) -> String {
-    let mut out = BASE_PROMPT.trim().to_string();
-    out.push_str("\n\n");
-    out.push_str(&env_block(root));
+    compose_prompt(root, instructions, skills, BASE_PROMPT, true)
+}
+
+pub fn compose_prompt(
+    root: &Path,
+    instructions: &[InstructionDoc],
+    skills: Option<String>,
+    base: &str,
+    context: bool,
+) -> String {
+    if !context {
+        return base.trim().to_owned();
+    }
+    let mut out = base.trim().to_owned();
+    append_section(&mut out, "environment", format_args!("{}", env_block(root)));
+    static_prompt(instructions, skills, &out, context)
+}
+
+pub fn static_prompt(
+    instructions: &[InstructionDoc],
+    skills: Option<String>,
+    base: &str,
+    context: bool,
+) -> String {
+    let mut out = base.trim().to_owned();
+    if !context {
+        return out;
+    }
     for doc in instructions {
-        let _ = write!(
-            out,
-            "\n\n## {} Instructions (from {})\n\n{}\n\n",
-            doc.scope,
-            doc.path.display(),
-            doc.content
+        let id = match doc.scope {
+            super::InstructionScope::Global => "instructions.global",
+            super::InstructionScope::Project => "instructions.project",
+        };
+        append_section(
+            &mut out,
+            id,
+            format_args!(
+                "## {} Instructions (from {})\n\n{}\n\n",
+                doc.scope,
+                doc.path.display(),
+                doc.content
+            ),
         );
     }
     if let Some(extra) = skills {
-        out.push_str("\n\n## Available Skills\n\n");
-        out.push_str(&extra);
+        append_section(
+            &mut out,
+            "skills",
+            format_args!("## Available Skills\n\n{extra}"),
+        );
     }
     out
 }
 
-fn env_block(root: &Path) -> String {
+pub(crate) fn env_block(root: &Path) -> String {
     let workspace = canonical_root(root);
     let git = if is_git_repo(root) { "yes" } else { "no" };
     format!(

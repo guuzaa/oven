@@ -1,11 +1,13 @@
 """Exercise a development bundle in a temporary home on a disposable CI runner."""
 import argparse
+import hashlib
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 import time
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +32,92 @@ def seed_session(settings, project):
     return path, data
 
 
+REVIEW_NOTE = "Check correctness and test coverage. Cite file and line numbers."
+
+
+def review_fixture(project):
+    path = project / ".oven" / "plugins" / "review.lua"
+    path.parent.mkdir(parents=True)
+    source = Path(__file__).resolve().parents[3] / "examples/plugins/review.lua"
+    path.write_bytes(source.read_bytes())
+    return path
+
+
+def check_cli(executable, home):
+    project = home / "命令 插件"
+    plugin = review_fixture(project)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        server.turns = 0
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                   NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        (home / ".oven").mkdir()
+        (home / ".oven/config.toml").write_text(
+            'active = "fixture"\n[providers.fixture]\nmodel = "second"\napi_key = "corrected"\n'
+            f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
+            '[providers.fixture.models.second]\nmax_output_tokens = 8192\n', encoding="utf-8")
+        env.pop("OVEN_NO_PLUGINS", None)
+        env.pop("OVEN_SESSION", None)
+
+        def query(text):
+            return subprocess.check_output([executable, "-Q", text], cwd=project, env=env,
+                                           timeout=30, encoding="utf-8").strip()
+
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            review = query("/plugins inspect review")
+            approval = review.splitlines()[-1]
+            if REVIEW_NOTE not in review or not approval.startswith("/plugins enable review "):
+                raise RuntimeError("Missing plugin review")
+            if "review [enabled]" not in query(approval):
+                raise RuntimeError("Failed to enable review")
+            skipped = subprocess.run([executable, "-Q", "/plugins"], cwd=project,
+                                     env=dict(env, OVEN_NO_PLUGINS="1"),
+                                     capture_output=True, encoding="utf-8", timeout=30)
+            if not skipped.returncode or "plugins disabled" not in skipped.stderr:
+                raise RuntimeError("The safe startup switch did not skip plugins")
+            if "流式回复" not in query("/review 首次对话测试") or server.turns != 1:
+                raise RuntimeError("Review did not run exactly once")
+            changed = home / "other project"
+            review_fixture(changed)
+            other = subprocess.check_output([executable, "-Q", "/plugins"], cwd=changed,
+                                            env=env, timeout=30, encoding="utf-8")
+            if "review [disabled]" not in other:
+                raise RuntimeError("Approval escaped the reviewed project")
+            original = plugin.read_bytes()
+            plugin.write_bytes(original + b"\n-- edited\n")
+            if "review [disabled]" not in query("/plugins"):
+                raise RuntimeError("Changed plugin was started without approval")
+            plugin.write_bytes(original)
+            if "review [disabled]" not in query("/plugins disable review"):
+                raise RuntimeError("Failed to disable review")
+            if "review [disabled]" not in query("/plugins"):
+                raise RuntimeError("Review unexpectedly reactivated")
+
+            plugin.unlink()
+            package = plugin.with_suffix("")
+            shutil.copytree(Path(__file__).resolve().parents[3] / "examples/plugins/review", package)
+            inspection = query("/plugins inspect review")
+            action = inspection.splitlines()[-1]
+            if not action.startswith("/plugins enable review ") or action == approval:
+                raise RuntimeError("Directory package needs a separate approval")
+            active = query(action)
+            if not all(s in active for s in ("review [enabled]", "Tools: count_characters",
+                                             "Hooks: session_start")):
+                raise RuntimeError("Directory package registrations are incomplete")
+            module = package / "lua/count.lua"
+            original = module.read_bytes()
+            module.write_bytes(original + b"\n-- changed dependency\n")
+            if "review [disabled]" not in query("/plugins"):
+                raise RuntimeError("Changed Lua module was trusted without review")
+            module.write_bytes(original)
+            if "review [disabled]" not in query("/plugins disable review") or server.turns != 1:
+                raise RuntimeError("Package management failed or contacted the model")
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 class Model(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -47,9 +135,17 @@ class Model(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # Per-turn instructions follow the user message as a system suffix.
+        messages = body["messages"]
+        users = [m for m in messages if m["role"] == "user"]
         if (self.path != "/v1/chat/completions" or body.get("model") != "second"
                 or not body.get("stream") or self.headers.get("Authorization") != "Bearer corrected"
-                or "首次对话测试" not in str(body["messages"][-1])):
+                or str(messages).count("首次对话测试") != 1
+                or "/review 首次对话测试" in str(messages)
+                or len(users) != 1 or "首次对话测试" not in str(users[0]["content"])
+                or str(messages).count(REVIEW_NOTE) != 1
+                or messages[-1]["role"] != "system"
+                or REVIEW_NOTE not in str(messages[-1]["content"])):
             return self.send_error(400)
         self.server.turns += 1
         self.send_response(200)
@@ -70,6 +166,15 @@ def check_first_chat(executable, env):
         (home / ".package-test").touch()
         project = home / "首次 对话"
         project.mkdir()
+        # Preapprove only the captured example in this disposable home.
+        plugin = review_fixture(project)
+        origin = str(plugin.resolve())
+        if sys.platform == "win32":
+            origin = "\\\\?\\" + origin
+        digest = hashlib.sha256(origin.encode() + b"\0" + plugin.read_bytes()).hexdigest()
+        grants = home / ".oven" / "plugin-grants"
+        grants.mkdir(parents=True)
+        (grants / digest).write_text("approved\n", encoding="utf-8")
         with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
             server.rejected = server.turns = 0
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -77,6 +182,7 @@ def check_first_chat(executable, env):
             try:
                 isolated = dict(env, HOME=folder, USERPROFILE=folder, NO_PROXY="127.0.0.1",
                                 no_proxy="127.0.0.1", OVEN_TEST_PORT=str(server.server_port))
+                isolated.pop("OVEN_NO_PLUGINS", None)
                 subprocess.run([executable, "--window-check", project, "--first-chat"],
                                env=isolated, cwd=project, check=True, timeout=40)
             finally:
@@ -85,7 +191,10 @@ def check_first_chat(executable, env):
             if (server.rejected, server.turns) != (1, 1):
                 raise RuntimeError("Expected one rejected configuration and one message")
         sessions = list((home / ".oven" / "sessions").glob("*.jsonl"))
-        if not any("流式回复" in f.read_text(encoding="utf-8") for f in sessions):
+        records = [f.read_text(encoding="utf-8") for f in sessions]
+        if any(REVIEW_NOTE in data or "/review 首次对话测试" in data for data in records):
+            raise RuntimeError("Temporary plugin instructions leaked into history")
+        if not any("流式回复" in data and "首次对话测试" in data for data in records):
             raise RuntimeError("First reply was not saved")
 
 
@@ -196,7 +305,12 @@ if __name__ == "__main__":
     parser.add_argument("release", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--windows-install", action="store_true")
+    mode.add_argument("--cli-only", action="store_true")
     mode.add_argument("--binary-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="oven-package-") as tmp:
-        check_package(args.release.resolve(), Path(tmp), args.windows_install, args.binary_only)
+        if args.cli_only:
+            binary = "oven.exe" if sys.platform == "win32" else "oven"
+            check_cli(args.release.resolve() / binary, Path(tmp))
+        else:
+            check_package(args.release.resolve(), Path(tmp), args.windows_install, args.binary_only)

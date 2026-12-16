@@ -510,6 +510,125 @@ mod tests {
         .await
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn indexed_note_replaced_by_a_symlink_cannot_be_opened_or_refreshed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let workspace = root.join("workspace");
+        write_memory(
+            &workspace,
+            PROXY_ID,
+            MemoryKind::Fact,
+            PROXY_DESCRIPTION,
+            PROXY_BODY,
+            None,
+            0,
+        );
+        let store = loaded(&workspace, &root.join("user")).await;
+        let path = file_path(&store, PROXY_ID).await.unwrap();
+        let other = root.join("other");
+        std::fs::write(&other, "private").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(other, path).unwrap();
+        assert!(file_path(&store, PROXY_ID).await.is_err());
+        assert!(index_after_edit(&store, PROXY_ID).await.is_err());
+        let result = show(&store, PROXY_ID).await.unwrap();
+        assert!(!result.contains("private"));
+    }
+
+    #[tokio::test]
+    async fn blocked_index_and_pin_writes_do_not_change_the_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let blocked = root.join(".oven");
+        std::fs::write(&blocked, "keep").unwrap();
+        assert!(index_bundle(root, "workspace").await.is_err());
+        let workspace = root.join("workspace");
+        write_memory(
+            &workspace,
+            PROXY_ID,
+            MemoryKind::Fact,
+            PROXY_DESCRIPTION,
+            PROXY_BODY,
+            None,
+            0,
+        );
+        let store = loaded(&workspace, &blocked).await;
+        assert!(pin(&store, PROXY_ID, true).await.is_err());
+        assert!(stats(&store).contains("pinned=false"));
+        assert_eq!(std::fs::read_to_string(blocked).unwrap(), "keep");
+    }
+
+    #[tokio::test]
+    async fn editing_and_superseding_workspace_memories_updates_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let workspace = crate::dirs::memory_roots(root).workspace;
+        for key in [OLDER_ID, PROXY_ID] {
+            write_memory(
+                &workspace,
+                key,
+                MemoryKind::Fact,
+                OLDER_DESCRIPTION,
+                PROXY_BODY,
+                None,
+                10,
+            );
+        }
+        assert_eq!(
+            index_bundle(root, "workspace").await.unwrap(),
+            "indexed 2 memories in workspace/index.md"
+        );
+        assert!(
+            open(root)
+                .await
+                .contains(MemoryScope::Workspace, &id(PROXY_ID))
+        );
+        let store = loaded(&workspace, &root.join("user")).await;
+        let current = format!("workspace/{PROXY_ID}");
+        let old = format!("workspace/{OLDER_ID}");
+        write_memory(
+            &workspace,
+            PROXY_ID,
+            MemoryKind::Fact,
+            PROXY_DESCRIPTION,
+            "[see earlier](older-fact.md)",
+            None,
+            0,
+        );
+        index_after_edit(&store, &current).await.unwrap();
+        assert!(list(&store).await.contains(PROXY_DESCRIPTION));
+        assert!(
+            show(&store, &current)
+                .await
+                .unwrap()
+                .contains("related: workspace/older-fact")
+        );
+        assert!(deprecate(&store, &old, Some(&old)).await.is_err());
+        assert!(deprecate(&store, &old, Some("user/other")).await.is_err());
+        assert_eq!(
+            deprecate(&store, &old, Some(&current)).await.unwrap(),
+            format!("deprecated {old}")
+        );
+        let memory = store
+            .read(MemoryScope::Workspace, &id(OLDER_ID))
+            .await
+            .unwrap();
+        assert_eq!(
+            memory.metadata.superseded_by,
+            Some(format!("/{PROXY_ID}.md"))
+        );
+        store
+            .record_read(MemoryScope::Workspace, &id(PROXY_ID))
+            .await;
+        assert!(
+            stats(&store)
+                .lines()
+                .any(|line| line.starts_with(&current) && line.contains("last_read=0d ago"))
+        );
+    }
+
     #[tokio::test]
     async fn list_groups_the_scopes_and_is_empty_when_none() {
         let tmp = tempdir::TempDir::new("memory-list").unwrap();
