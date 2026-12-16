@@ -1,5 +1,9 @@
 name: Desktop build environment
 description: Install Rust, restore the desktop cache and locate the Windows SDK shader compiler.
+inputs:
+  cache-prefix:
+    description: Separate build artifacts compiled with different release profile settings.
+    default: desktop
 runs:
   using: composite
   steps:
@@ -17,9 +21,9 @@ runs:
           target/desktop/release/build
           target/desktop/release/deps
           target/desktop/release/.fingerprint
-        key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+        key: ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
         restore-keys: |
-          desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
     - name: Locate Windows SDK shader compiler
       if: runner.os == 'Windows'
       shell: pwsh

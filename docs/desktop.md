@@ -419,6 +419,9 @@ both platforms using the package checker’s `--binary-only` mode.
 Both platforms also build and test the same preview packages used by Release CI.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
+Desktop smoke uses a separate cache and builds with optimization level 1
+and LTO disabled to shorten test and executable builds. Release CI keeps
+the workspace release profile, including ThinLTO.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
 packages on version tags. It uploads each package as a workflow artifact

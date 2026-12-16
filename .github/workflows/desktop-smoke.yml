@@ -42,9 +42,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
+      # Keep release semantics and package paths, but skip expensive ThinLTO links.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/desktop-setup
+        with:
+          cache-prefix: desktop-smoke-opt1-no-lto
       - name: Lint Windows desktop code and tests
         if: runner.os == 'Windows'
         run: cargo clippy --release --locked -p oven-desktop --all-targets -- -D warnings
