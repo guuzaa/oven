@@ -32,6 +32,7 @@ impl RenderCheck {
 pub(crate) enum WindowCheck {
     #[default]
     Open,
+    ModeMenu(gpui::Bounds<gpui::Pixels>),
     Mode(AgentMode),
     Streaming,
     Folded,
@@ -139,9 +140,12 @@ impl WindowCheck {
             | Self::EditInput
             | Self::FieldMenu
             | Self::DraftBranch => self.branching(desktop, w, cx),
-            Self::Open | Self::Mode(_) | Self::Streaming | Self::Folded | Self::Expanded => {
-                self.conversation(desktop, w, cx)
-            }
+            Self::Open
+            | Self::ModeMenu(_)
+            | Self::Mode(_)
+            | Self::Streaming
+            | Self::Folded
+            | Self::Expanded => self.conversation(desktop, w, cx),
             Self::Question | Self::Diagnostic | Self::Away(_) | Self::Returned(_) => {
                 self.questions(desktop, w, cx)
             }

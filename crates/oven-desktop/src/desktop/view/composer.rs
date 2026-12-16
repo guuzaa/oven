@@ -279,13 +279,10 @@ impl Desktop {
                 ),
             );
         }
-        if pending.is_none() && c.mode_cursor.is_none() && c.composer.mentions.open() {
+        if pending.is_none() && c.composer.mentions.open() {
             footer = footer.child(self.mention_list(c, cx));
         }
-        if c.mode_cursor.is_some() {
-            footer = footer.child(ui::reveal(self.modes(c, cx).shadow_sm(), "mode-enter"));
-        }
-        if pending.is_none() && c.mode_cursor.is_none() && !c.composer.mentions.open() {
+        if pending.is_none() && !c.composer.mentions.open() {
             footer = footer.children(self.progress(c, cx));
         }
         footer
@@ -501,7 +498,25 @@ impl Desktop {
                                 .child(input.clone()),
                         )
                     })
-                    .child(controls),
+                    .child(controls)
+                    .when(c.mode_cursor.is_some(), |card| {
+                        let menu = self
+                            .modes(c, cx)
+                            .id("mode-list")
+                            .max_h(w.viewport_size().height * 0.4)
+                            .overflow_y_scroll()
+                            .shadow_sm()
+                            .occlude();
+                        card.child(
+                            div()
+                                .absolute()
+                                .bottom(relative(1.))
+                                .left_0()
+                                .right_0()
+                                .mb_2()
+                                .child(ui::reveal(menu, "mode-enter")),
+                        )
+                    }),
             )
             .child(
                 bar()

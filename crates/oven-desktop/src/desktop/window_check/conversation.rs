@@ -27,6 +27,20 @@ impl WindowCheck {
                 if chat.frame.levels.mode != mode {
                     return None;
                 }
+                let bounds = chat.composer.draft.read(cx).bounds();
+                if bounds.size.height <= px(0.) {
+                    return None;
+                }
+                chat.mode_cursor = Some(0);
+                desktop.refocus = true;
+                Self::ModeMenu(bounds)
+            }
+            Self::ModeMenu(bounds) => {
+                if chat.composer.draft.read(cx).bounds() != bounds {
+                    return Some(false);
+                }
+                chat.mode_cursor = None;
+                chat.composer.draft.read(cx).focus.clone().focus(w, cx);
                 if !check_commands(desktop, active, w, cx) {
                     return Some(false);
                 }

@@ -81,8 +81,7 @@ impl Desktop {
             .flex_1()
             .child(div().flex_1())
             .when(
-                chat.mode_cursor.is_none()
-                    && chat.composer.images.is_empty()
+                chat.composer.images.is_empty()
                     && !chat.composer.mentions.open()
                     && chat.frame.plugin_review.is_none()
                     && chat.command_suggestions(self.lang, cx).is_empty(),

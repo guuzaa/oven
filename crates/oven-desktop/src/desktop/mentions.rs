@@ -88,7 +88,6 @@ impl Chat {
         if self.composer.commands_hidden
             || !self.composer.images.is_empty()
             || self.frame.plugin_review.is_some()
-            || self.mode_cursor.is_some()
             || self.composer.mentions.open()
             || self.pending().is_some()
             || field.caret() != Some(field.text.len())
@@ -121,6 +120,7 @@ impl Desktop {
         let Some(c) = self.chats.get(&id) else { return };
         if self.active != Some(id)
             || c.panel() != Panel::Chat
+            || c.mode_cursor.is_some()
             || !c
                 .command_suggestions(self.lang, cx)
                 .iter()
@@ -239,6 +239,9 @@ impl Desktop {
         let Some(c) = self.chats.get_mut(&id) else {
             return;
         };
+        if c.mode_cursor.is_some() {
+            return;
+        }
         let m = &mut c.composer.mentions;
         let Some(token) = &m.token else { return };
         let draft = &c.composer.draft;
