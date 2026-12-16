@@ -10,7 +10,12 @@ use std::collections::BTreeSet;
 
 #[test]
 fn declarations_cover_the_installed_operations_and_their_fields() {
-    let declarations = include_str!("../../../runtime/types/oven.lua");
+    let lf = include_str!("../../../runtime/types/oven.lua").replace("\r\n", "\n");
+    check_declarations(&lf);
+    check_declarations(&lf.replace('\n', "\r\n"));
+}
+
+fn check_declarations(declarations: &str) {
     let lua = mlua::Lua::new();
     lua.load(declarations).into_function().unwrap();
     let (api, _) = host::executor_api(&lua, "bundled").unwrap();
@@ -24,23 +29,22 @@ fn declarations_cover_the_installed_operations_and_their_fields() {
         let mlua::Value::Table(methods) = value else {
             continue;
         };
+        let prefix = format!("---@field {group} Oven");
         let class = declarations
             .lines()
-            .find_map(|l| l.strip_prefix(&format!("---@field {group} Oven")))
-            .unwrap();
-        let fields = declarations
-            .split_once(&format!("---@class Oven{class}\n"))
-            .unwrap()
-            .1
-            .split("\n\n")
-            .next()
-            .unwrap();
+            .find_map(|line| line.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("missing declaration for oven.{group}"));
+        let header = format!("---@class Oven{class}");
+        let mut lines = declarations.lines();
+        assert!(lines.any(|line| line == header), "missing {header}");
+        let fields = lines
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| line.strip_prefix("---@field ")?.split_once(" fun("))
+            .map(|(name, _)| name)
+            .collect::<BTreeSet<_>>();
         for method in methods.pairs::<String, mlua::Function>() {
             let (name, _) = method.unwrap();
-            assert!(
-                fields.contains(&format!("---@field {name} fun(")),
-                "{group}.{name}"
-            );
+            assert!(fields.contains(name.as_str()), "{group}.{name}");
             installed.insert(format!("{group}.{name}"));
         }
     }
