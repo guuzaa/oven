@@ -1,8 +1,16 @@
 ---
 import {
   FolderOpen,
-  PanelLeftClose,
-  PanelLeftOpen,
+  PanelLeft,
+  Folder,
+  Plus,
+  SquarePen,
+  Search,
+  FolderPlus,
+  SlidersHorizontal,
+  Ellipsis,
+  Copy,
+  GitFork,
   MessageSquare,
   FileCode,
   Activity,
@@ -15,7 +23,7 @@ import {
 const views = [
   ["Conversation", MessageSquare],
   ["Changes", FileCode],
-  ["Timeline", Activity],
+  ["Trace", Activity],
 ] as const;
 const sessions = [
   {
@@ -24,14 +32,23 @@ const sessions = [
     prompt: "Add a --json flag to tiny ls and run the tests.",
     plan: "I’ll keep the default output and add JSON as an option.",
     changes: [
-      ["src/cli.rs", "+ #[arg(long)]\n+ json: bool,"],
-      ["tests/ls.rs", "+ assert!(json.is_array());"],
+      {
+        file: "src/cli.rs",
+        code: "+ #[arg(long)]\n+ json: bool,",
+        note: "Added an optional flag and kept the default output unchanged.",
+      },
+      {
+        file: "tests/ls.rs",
+        code: "+ assert!(json.is_array());",
+        note: "Verified that JSON output parses as an array.",
+      },
     ],
     stats: [18, 2],
     command: "cargo test",
     result: "All 24 tests passed.",
-    summary: "Try tiny ls --json to list files as JSON. Without the flag, the output stays the same.",
+    summary: "Try tiny ls --json to list files as JSON.",
     seconds: 8,
+    output: '$ tiny ls --json\n["Cargo.toml", "src", "tests"]',
   },
   {
     project: "tiny-cli",
@@ -39,8 +56,16 @@ const sessions = [
     prompt: "Make tiny ls handle folder names with spaces.",
     plan: "I’ll pass the path directly instead of splitting it on spaces.",
     changes: [
-      ["src/ls.rs", "+ let entries = fs::read_dir(path)?;"],
-      ["tests/ls.rs", '+ assert!(list("my files").is_ok());'],
+      {
+        file: "src/ls.rs",
+        code: "+ let entries = fs::read_dir(path)?;",
+        note: "Passed the full path to the directory reader.",
+      },
+      {
+        file: "tests/ls.rs",
+        code: '+ assert!(list("my files").is_ok());',
+        note: "Covered a folder name containing spaces.",
+      },
     ],
     stats: [9, 4],
     command: "cargo test",
@@ -53,7 +78,13 @@ const sessions = [
     title: "Update README",
     prompt: "Show how to install and run tiny-cli in the README.",
     plan: "I’ll check the binary name and add a quickstart.",
-    changes: [["README.md", "+ ## Quickstart\n+ cargo install --path .\n+ tiny ls"]],
+    changes: [
+      {
+        file: "README.md",
+        code: "+ ## Quickstart\n+ cargo install --path .\n+ tiny ls",
+        note: "Added a quickstart with installation and usage examples.",
+      },
+    ],
     stats: [3, 0],
     command: "cargo run -- ls",
     result: "The example listed the project files successfully.",
@@ -66,10 +97,11 @@ const sessions = [
     prompt: "Create a Lua command that reviews my changes.",
     plan: "I’ll add a project plugin that asks for a review with file and line references.",
     changes: [
-      [
-        ".oven/plugins/review.lua",
-        '+ local prompt = "Review the diff for bugs. Cite file and line numbers."',
-      ],
+      {
+        file: ".oven/plugins/review.lua",
+        code: '+ local prompt = "Review the diff for bugs. Cite file and line numbers."',
+        note: "Added a review prompt for changes in this project.",
+      },
     ],
     stats: [14, 0],
     command: "luac -p review.lua",
@@ -82,7 +114,13 @@ const sessions = [
     title: "Document memory",
     prompt: "Explain how to start Oven without saved memories.",
     plan: "I’ll check the CLI help and add an example to the usage guide.",
-    changes: [["README.md", "+ # Start without project memory\n+ oven --amnesia"]],
+    changes: [
+      {
+        file: "README.md",
+        code: "+ # Start without project memory\n+ oven --amnesia",
+        note: "Added a command for starting a session without memory.",
+      },
+    ],
     stats: [2, 0],
     command: "oven --help",
     result: "Confirmed the flag in the CLI help.",
@@ -100,27 +138,50 @@ const codeParts = (text: string) =>
 <figure
   id="preview"
   aria-label="Interactive desktop example"
-  class="relative mx-auto mt-8 w-[94%] max-w-[1040px] sm:mt-12"
+  class="relative mx-auto mt-8 w-[94%] max-w-[1080px] sm:mt-12"
 >
-  <div class="flex overflow-hidden rounded-2xl bg-[#202022] text-left text-[13px] text-zinc-200 shadow-[0_24px_64px_-20px_#58270860,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
-    <div hidden id="preview-sidebar" class="w-[23%] shrink-0 bg-[#19191b] p-4 text-zinc-400 max-lg:hidden">
-      <div class="mb-7 flex items-center gap-2" aria-hidden="true">
-        <i class="size-3 rounded-full bg-[#fa605a]"></i>
-        <i class="size-3 rounded-full bg-[#f7bd49]"></i>
-        <i class="size-3 rounded-full bg-[#56c451]"></i>
+  <div class="window relative flex overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10 lg:min-h-[min(66vw,760px)]">
+    <button
+      hidden
+      aria-controls="preview-sidebar"
+      aria-expanded="true"
+      aria-label="Toggle project sidebar"
+      class="toggle absolute top-1.5 left-2 grid size-11 place-items-center rounded-lg max-lg:hidden"
+    >
+      <PanelLeft size={17} />
+    </button>
+    <div
+      hidden
+      id="preview-sidebar"
+      class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3 max-lg:hidden"
+    >
+      <div class="flex h-14 items-center gap-2" aria-hidden="true">
+        {Array.from({ length: 3 }, () => (
+          <i class="size-3.5 rounded-full border border-black/10 bg-linear-to-b from-zinc-200 to-zinc-100 dark:from-zinc-600 dark:to-zinc-500"></i>
+        ))}
       </div>
-      <p class="mb-2 px-2 text-xs font-medium">Projects</p>
+      <div class="nav-row" aria-hidden="true">
+        <SquarePen size={16} /> New chat <kbd>⌘ N</kbd>
+      </div>
+      <div class="nav-row text-(--muted)" aria-hidden="true">
+        <Search size={16} /> Search <kbd>⌘ F</kbd>
+      </div>
+      <p class="nav-row text-(--muted)">
+        Projects <FolderPlus class="ml-auto" size={16} />
+      </p>
       {projects.map((project) => (
-        <div class="mb-3">
+        <div class="mb-1">
           <button
             data-project={project}
             aria-controls={"chats-" + project}
             aria-expanded={project === first.project}
-            class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 font-medium text-zinc-200 hover:bg-white/5 aria-expanded:[&>svg:last-child]:rotate-0"
+            class="nav-row group w-full rounded-lg"
           >
-            <FolderOpen size={16} />
+            <FolderOpen class="group-aria-[expanded=false]:hidden" size={16} />
+            <Folder class="group-aria-expanded:hidden" size={16} />
             {project}
-            <ChevronDown size={15} class="ml-auto -rotate-90" />
+            <Ellipsis size={14} class="ml-auto text-(--muted)" />
+            <Plus size={15} />
           </button>
           <div id={"chats-" + project} hidden={project !== first.project}>
             {sessions.map(
@@ -129,19 +190,23 @@ const codeParts = (text: string) =>
                   <button
                     data-chat={i}
                     aria-pressed={i === 0}
-                    class="min-h-11 w-full rounded-lg px-4 text-left hover:bg-white/5 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white"
+                    class="nav-row group w-full rounded-lg pl-4! text-left text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--ink)"
                   >
-                    {s.title}
+                    <span class="truncate">{s.title}</span>
+                    <Ellipsis size={14} class="ml-auto hidden shrink-0 group-aria-pressed:block" />
                   </button>
                 ),
             )}
           </div>
         </div>
       ))}
+      <div aria-hidden="true" class="nav-row mt-auto">
+        <SlidersHorizontal size={16} /> Settings <kbd>⌘ ,</kbd>
+      </div>
     </div>
-    <div class="min-w-0 flex-1">
-      <div hidden data-mobile class="border-b border-white/8 px-4 lg:hidden">
-        <select aria-label="Project and conversation" class="min-h-11 w-full bg-[#202022] text-base">
+    <div class="flex min-w-0 flex-1 flex-col">
+      <div hidden data-mobile class="border-b border-(--line) px-4 lg:hidden">
+        <select aria-label="Project and conversation" class="min-h-11 w-full bg-(--page) text-base">
           {projects.map((project) => (
             <optgroup label={project}>
               {sessions.map(
@@ -157,21 +222,11 @@ const codeParts = (text: string) =>
         </select>
       </div>
       <div
-        class="flex min-h-14 items-center justify-center gap-1 border-b border-white/8 px-2 sm:px-5"
+        class="flex min-h-14 items-center justify-center gap-1 border-b border-(--line) px-2 sm:px-5"
         role="group"
         aria-label="Example views"
       >
-        <button
-          hidden
-          aria-controls="preview-sidebar"
-          aria-expanded="true"
-          aria-label="Toggle project sidebar"
-          class="group grid size-11 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white max-lg:hidden"
-        >
-          <PanelLeftClose size={18} class="group-aria-[expanded=false]:hidden" />
-          <PanelLeftOpen size={18} class="group-aria-expanded:hidden" />
-        </button>
-        <span data-title class="font-medium text-zinc-100 lg:mr-auto">
+        <span data-title class="mr-auto truncate pl-1">
           {first.title}
         </span>
         {views.map(([label, Icon], i) => (
@@ -180,51 +235,60 @@ const codeParts = (text: string) =>
             data-view
             aria-pressed={i === 0}
             aria-controls={"scene" + i}
-            class="flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-orange-300 max-[380px]:[&>svg]:hidden sm:px-3"
+            class="flex min-h-[34px] items-center gap-1.5 rounded-lg px-2 text-xs text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--code) pointer-coarse:min-h-11 max-[380px]:[&>svg]:hidden sm:px-3"
           >
             <Icon size={14} />
             {label}
           </button>
         ))}
       </div>
-      <div class="mx-auto max-w-4xl p-4 sm:px-9 sm:py-6">
-        <div class="grid grid-cols-1 [&>div]:col-start-1 [&>div]:row-start-1">
+      <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-4 pt-5 sm:px-10 sm:pt-8 lg:px-14">
+        <div class="grid grid-cols-1 pb-6 [&>div]:col-start-1 [&>div]:row-start-1">
           <div id="scene0">
             {sessions.map((s, i) => (
-              <div data-thread hidden={i !== 0}>
+              <div data-thread class="text-sm leading-[1.65] font-normal sm:text-[15px]" hidden={i !== 0}>
                 <p class="bubble">
                   {codeParts(s.prompt).map((part, i) =>
-                    i % 2 ? <code class="text-orange-200">{part}</code> : part,
+                    i % 2 ? <code class="inline-code">{part}</code> : part,
                   )}
                 </p>
-                <div class="mt-5 flex gap-3">
-                  <img src="/icon.svg" alt="Oven" class="size-6" />
-                  <div class="min-w-0 flex-1">
-                    <p class="mb-3 leading-6">{s.plan}</p>
-                    {[
-                      "Read " + s.changes[0][0],
-                      "Edited " + s.changes.map((c) => c[0]).join(" and "),
-                      "Ran " + s.command,
-                    ].map((task, j) => (
-                      <div class="flex items-start gap-2 py-1.5 text-zinc-400">
-                        <Check size={14} class="mt-0.5 shrink-0 text-green-300" />
-                        <span class="[overflow-wrap:anywhere]">
-                          {task}
-                          {j === 1 && (
-                            <span class="ml-2 whitespace-nowrap font-mono text-green-300">
-                              +{s.stats[0]}{" "}
-                              {s.stats[1] > 0 && <span class="text-red-300">−{s.stats[1]}</span>}
-                            </span>
-                          )}
-                        </span>
-                      </div>
+                <div class="mt-6 sm:pl-9">
+                  <p class="mb-3 leading-6">{s.plan}</p>
+                  {[
+                    "Read " + s.changes[0].file,
+                    "Edited " + s.changes.map((c) => c.file).join(" and "),
+                    "Ran " + s.command,
+                  ].map((task, j) => (
+                    <div class="flex items-start gap-2 py-1 text-[13px] text-(--muted)">
+                      <Check size={14} class="mt-0.5 shrink-0 text-(--good)" />
+                      <span class="[overflow-wrap:anywhere]">
+                        {task}
+                        {j === 1 && (
+                          <span class="ml-2 whitespace-nowrap font-mono text-(--good)">
+                            +{s.stats[0]} {s.stats[1] > 0 && <span class="text-(--bad)">−{s.stats[1]}</span>}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                  <h3 class="mt-5 mb-2 text-lg font-bold">{s.title}</h3>
+                  <ul class="ml-4 list-disc space-y-1">
+                    {s.changes.map(({ file, note }) => (
+                      <li>
+                        <code class="inline-code">{file}</code> — {note}
+                      </li>
                     ))}
-                    <p class="mt-3 leading-6">
-                      {s.result}{" "}
-                      {codeParts(s.summary).map((part, i) =>
-                        i % 2 ? <code class="text-orange-200">{part}</code> : part,
-                      )}
-                    </p>
+                  </ul>
+                  <p class="mt-4">
+                    <strong>{s.result}</strong>{" "}
+                    {codeParts(s.summary).map((part, i) =>
+                      i % 2 ? <code class="inline-code">{part}</code> : part,
+                    )}
+                  </p>
+                  {s.output && <pre class="mt-4 whitespace-pre-wrap rounded-lg bg-(--faint) px-4 py-3 font-mono text-[13px] leading-6">{s.output}</pre>}
+                  <div class="mt-4 flex gap-4 text-(--muted)" aria-hidden="true">
+                    <GitFork size={14} />
+                    <Copy size={14} />
                   </div>
                 </div>
               </div>
@@ -236,10 +300,10 @@ const codeParts = (text: string) =>
                 <p class="mb-5">
                   Change excerpts · {s.changes.length} {s.changes.length === 1 ? "file" : "files"}
                 </p>
-                {s.changes.map(([file, code]) => (
-                  <div class="mb-4 overflow-hidden rounded-lg border border-white/10 font-mono text-xs">
-                    <div class="bg-white/5 px-4 py-2">{file}</div>
-                    <pre class="whitespace-pre-wrap break-all bg-green-400/10 px-3 py-2 text-green-200">{code}</pre>
+                {s.changes.map(({ file, code }) => (
+                  <div class="mb-4 overflow-hidden rounded-lg border border-(--line) font-mono text-xs">
+                    <div class="bg-(--faint) px-4 py-2">{file}</div>
+                    <pre class="whitespace-pre-wrap break-all bg-(--added) px-3 py-2 text-(--good)">{code}</pre>
                   </div>
                 ))}
               </div>
@@ -252,10 +316,10 @@ const codeParts = (text: string) =>
                 {["Model request", "Read file", "Model request", "Edit files", s.command].map((step, j) => {
                   const width = start[j + 1] - start[j];
                   return (
-                    <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-white/10 py-3 font-mono text-xs text-zinc-400">
+                    <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-(--line) py-3 font-mono text-xs text-(--muted)">
                       {step}
                       <span
-                        class="h-3 rounded bg-orange-300"
+                        class="h-3 rounded bg-(--code)"
                         style={{ marginLeft: start[j] + "%", width: width + "%" }}
                       ></span>
                       <span class="text-right">{((width * s.seconds) / 100).toFixed(1)}s</span>
@@ -266,16 +330,28 @@ const codeParts = (text: string) =>
             ))}
           </div>
         </div>
-        <div
-          aria-hidden="true"
-          class="mt-5 select-none rounded-2xl border border-white/15 bg-white/4 px-4 py-3 text-zinc-400"
-        >
-          <p class="text-sm">Ask Oven anything…</p>
-          <div class="mt-4 flex items-center gap-2 text-xs">
-            <GitBranch size={14} /> main
-            <span class="ml-auto grid size-8 place-items-center rounded-full bg-white/10">
-              <ArrowUp size={17} />
-            </span>
+        <div aria-hidden="true" class="mt-auto select-none text-(--muted)">
+          <div class="rounded-xl border border-(--line) bg-(--faint) px-3 pt-3 pb-2">
+            <p class="px-1 text-sm font-normal sm:text-[15px]">
+              Describe a task or type @ to mention a project file…
+            </p>
+            <div class="mt-2 flex items-center gap-2 sm:gap-5">
+              <Plus size={18} class="shrink-0" />
+              <span class="flex items-center gap-1">
+                Agent <ChevronDown size={12} />
+              </span>
+              <span class="flex min-w-0 items-center gap-1">
+                <span class="truncate">mimo/mimo-v2.6-flash</span>
+                <ChevronDown class="shrink-0" size={12} />
+              </span>
+              <span class="ml-auto grid size-8 shrink-0 place-items-center rounded-full bg-(--selected)">
+                <ArrowUp size={18} />
+              </span>
+            </div>
+          </div>
+          <div class="flex h-10 items-center gap-1 px-1 text-xs">
+            <GitBranch size={13} /> <span data-branch>main</span>
+            <span class="ml-auto">Context 1%</span>
           </div>
         </div>
       </div>
@@ -283,11 +359,87 @@ const codeParts = (text: string) =>
   </div>
 </figure>
 <style>
+  /* Keep the example in sync with oven-desktop/src/ui/theme.rs. */
+  .window {
+    --page: #fff;
+    --panel: #f7f7f7;
+    --faint: #f5f5f5;
+    --line: #e8e8e8;
+    --ink: #171717;
+    --muted: #606060;
+    --hover: #efefef;
+    --selected: #e9e9e9;
+    --bubble: #f3f3f3;
+    --code: #943900;
+    --good: #14633c;
+    --bad: #982139;
+    --added: #e4f7ee;
+    background: var(--page);
+    color: var(--ink);
+  }
+  @media (prefers-color-scheme: dark) {
+    .window {
+      --page: #202022;
+      --panel: #19191b;
+      --faint: #272729;
+      --line: #343436;
+      --ink: #e4e4e7;
+      --muted: #a9a9b0;
+      --hover: #303033;
+      --selected: #37373a;
+      --bubble: #343437;
+      --code: #fdba74;
+      --good: #86efac;
+      --bad: #fca5a5;
+      --added: #18372a;
+    }
+  }
+  .nav-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 34px;
+    padding-inline: 8px;
+  }
+  @media (pointer: coarse) {
+    button.nav-row {
+      min-height: 44px;
+    }
+  }
+  kbd {
+    margin-left: auto;
+    padding: 0 4px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  button:hover:not([aria-pressed="true"]) {
+    background: var(--hover);
+  }
+  .toggle {
+    color: var(--muted);
+  }
+  .toggle[aria-expanded="true"] {
+    left: calc(23% - 53px);
+  }
+  .toggle[aria-expanded="false"] ~ div [data-title] {
+    padding-left: 40px;
+  }
+  .inline-code {
+    background: var(--faint);
+    color: var(--code);
+    padding: 2px;
+    overflow-wrap: anywhere;
+    font: inherit;
+    font-weight: 500;
+  }
   .bubble {
     margin-left: auto;
     width: fit-content;
     border-radius: 1rem 1rem 0.25rem 1rem;
-    background: #343437;
+    background: var(--bubble);
     padding: 0.75rem 1rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -316,12 +468,17 @@ const codeParts = (text: string) =>
     picker.value = String(index);
     const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
     title.textContent = selected.textContent;
+
     chats.forEach((chat) => chat.setAttribute("aria-pressed", String(chat === selected)));
     projects.forEach((project) => {
       const list = document.getElementById(project.getAttribute("aria-controls")!)!;
       list.hidden = !list.contains(selected);
       project.setAttribute("aria-expanded", String(!list.hidden));
-      if (!list.hidden) lastChat.set(project.dataset.project!, index);
+      if (!list.hidden) {
+        lastChat.set(project.dataset.project!, index);
+        root.querySelector("[data-branch]")!.textContent =
+          project.dataset.project === "oven" ? "plugin" : "main";
+      }
     });
     for (const selector of ["[data-thread]", "[data-diff]", "[data-time]"]) {
       root.querySelectorAll<HTMLElement>(selector).forEach((item, i) => (item.hidden = i !== index));
