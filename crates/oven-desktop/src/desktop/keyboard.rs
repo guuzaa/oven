@@ -260,7 +260,7 @@ impl Desktop {
         let sections = Section::available(self.active.is_some());
         let choices = match p.section {
             None => sections.len(),
-            Some(Section::Language) => Locale::ALL.len(),
+            Some(Section::General) => Locale::ALL.len(),
             _ => 0,
         };
         match k.key.as_str() {

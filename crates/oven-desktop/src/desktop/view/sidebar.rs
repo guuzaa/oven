@@ -26,50 +26,6 @@ fn visible_sessions<T>(
 }
 
 impl Desktop {
-    pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        column().flex_1().items_center().justify_center().child(
-            column()
-                .w(px(380.))
-                .items_center()
-                .gap_4()
-                .child(
-                    div()
-                        .size(px(72.))
-                        .rounded(px(16.))
-                        .bg(rgb(t.selected))
-                        .text_color(rgb(t.accent))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::FolderOpen.draw(34.).text_color(rgb(t.accent))),
-                )
-                .child(heading(self.t(Key::Choose)))
-                .child(
-                    div()
-                        .text_center()
-                        .text_color(rgb(t.muted))
-                        .line_height(px(23.))
-                        .child(self.t(Key::ChooseHint)),
-                )
-                .child(
-                    t.button("welcome-open", self.t(Key::Open), true)
-                        .h(px(39.))
-                        .px_5()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .child(if cfg!(target_os = "macos") {
-                                    "⌘ O"
-                                } else {
-                                    "Ctrl O"
-                                }),
-                        )
-                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                ),
-        )
-    }
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()

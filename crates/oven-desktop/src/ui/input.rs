@@ -517,7 +517,7 @@ impl EntityInputHandler for Field {
 }
 impl Render for Field {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::new(_w.appearance());
+        let theme = Theme::current(_w, cx);
         let focus = self.focus.clone();
         let entity = cx.entity();
         let empty = self.text.is_empty();

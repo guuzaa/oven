@@ -50,16 +50,18 @@ fn main() -> anyhow::Result<()> {
         !window_check || project.is_some(),
         "--window-check requires a project directory"
     );
+    let project = project.or_else(|| rt.block_on(runtime::startup_project()));
     let checked = Rc::new(Cell::new(false));
     let passed = checked.clone();
     let quit_status = checked.clone();
-    let lang = runtime::preferences::load();
+    let (lang, general) = runtime::preferences::load();
     let workers = Arc::new(Workers::new(rt));
     let owner = workers.clone();
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             cx.set_global(lang);
+            cx.set_global(general);
             let shutdown = owner.clone();
             cx.on_app_quit(move |_| {
                 shutdown.shutdown();

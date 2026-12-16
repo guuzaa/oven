@@ -102,3 +102,13 @@ pub async fn recent() -> Vec<PathBuf> {
     roots.truncate(12);
     roots
 }
+
+// CLI history is for browsing only. Only reopen folders used by the desktop.
+pub async fn startup_project() -> Option<PathBuf> {
+    for root in desktop_roots().await {
+        if root.is_absolute() && tokio::fs::metadata(&root).await.is_ok_and(|m| m.is_dir()) {
+            return Some(root);
+        }
+    }
+    None
+}

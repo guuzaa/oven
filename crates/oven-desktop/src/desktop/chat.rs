@@ -94,18 +94,13 @@ impl Chat {
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
-        let activity = Activity::new(&frame);
+        let activity = Activity::new(&frame, cx.global());
         let list = ListState::new(activity.len(&frame), ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
-        let panel = if frame.levels.provider.needs_setup() {
-            Panel::Providers
-        } else {
-            Panel::Chat
-        };
         let model = Field::new(Key::FilterModels, false, cx);
         cx.observe(&model, |s, field, cx| {
             if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
@@ -128,7 +123,7 @@ impl Chat {
             frame,
             list,
             activity,
-            panels: PanelNavigation::new(panel),
+            panels: PanelNavigation::new(Panel::Chat),
             model,
             provider_cursor: None,
             provider_scroll: ScrollHandle::new(),
@@ -219,6 +214,13 @@ impl Chat {
             && (self.frame.history.rows.is_empty() || self.frame.levels.session.id.is_some())
             && self.idle()
     }
+    // Waiting for a mode or model command does not start a conversation.
+    pub(super) fn show_empty_chat(&self) -> bool {
+        self.list.item_count() == 0
+            && self.frame.levels.phase.is_idle()
+            && self.frame.pending.is_none()
+    }
+
     pub(super) fn idle(&self) -> bool {
         self.tx.is_closed()
             || (self.frame.levels.phase.is_idle()

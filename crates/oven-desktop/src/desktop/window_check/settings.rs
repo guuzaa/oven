@@ -16,7 +16,7 @@ impl WindowCheck {
                 Self::Languages
             }
             Self::Languages => {
-                if desktop.preferences.section != Some(Section::Language) {
+                if desktop.preferences.section != Some(Section::General) {
                     return Some(false);
                 }
                 desktop.key(&key("down"), w, cx);

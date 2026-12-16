@@ -25,12 +25,18 @@ pub(super) enum Item {
 pub(super) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
-    open: HashSet<usize>,
+    toggled: HashSet<usize>,
+    expand_steps: bool,
+    all_replies: bool,
 }
 
 impl Activity {
-    pub fn new(frame: &Frame) -> Self {
-        let mut activity = Self::default();
+    pub fn new(frame: &Frame, general: &crate::runtime::preferences::General) -> Self {
+        let mut activity = Self {
+            expand_steps: general.expand_steps,
+            all_replies: general.all_replies,
+            ..Default::default()
+        };
         activity.rebuild(&frame.history.rows);
         activity
     }
@@ -46,12 +52,13 @@ impl Activity {
                 .iter()
                 .rposition(|r| matches!(r.kind, RowKind::Assistant | RowKind::Stopped));
             let visible = |i: usize| {
-                answer.is_some_and(|last| {
-                    i == last
-                        || (turn[i].kind == RowKind::Assistant
-                            && turn[i].message_index.is_some()
-                            && turn[i].message_index == turn[last].message_index)
-                })
+                (self.all_replies && turn[i].kind == RowKind::Assistant)
+                    || answer.is_some_and(|last| {
+                        i == last
+                            || (turn[i].kind == RowKind::Assistant
+                                && turn[i].message_index.is_some()
+                                && turn[i].message_index == turn[last].message_index)
+                    })
             };
             if first == 1 {
                 self.items.push(Item::Row(start));
@@ -83,7 +90,7 @@ impl Activity {
                 } else {
                     None
                 };
-                open = self.open.contains(&(start + index));
+                open = self.expand_steps ^ self.toggled.contains(&(start + index));
                 self.items.push(Item::Summary {
                     first: start + index,
                     duration_ms,
@@ -104,9 +111,28 @@ impl Activity {
     }
 
     pub fn toggle(&mut self, first: usize, rows: &[Arc<Row>], list: &ListState) {
-        if !self.open.remove(&first) {
-            self.open.insert(first);
+        if !self.toggled.remove(&first) {
+            self.toggled.insert(first);
         }
+        self.refresh(rows, list);
+    }
+
+    pub fn display(
+        &mut self,
+        general: &crate::runtime::preferences::General,
+        rows: &[Arc<Row>],
+        list: &ListState,
+    ) {
+        if self.expand_steps == general.expand_steps && self.all_replies == general.all_replies {
+            return;
+        }
+        self.expand_steps = general.expand_steps;
+        self.all_replies = general.all_replies;
+        self.toggled.clear();
+        self.refresh(rows, list);
+    }
+
+    fn refresh(&mut self, rows: &[Arc<Row>], list: &ListState) {
         let old = std::mem::take(&mut self.items);
         self.rebuild(rows);
         let prefix = old
@@ -200,7 +226,7 @@ impl Activity {
             self.items.len() + shared
         } else {
             let shared = shared_prefix(&previous.history.rows, &f.history.rows);
-            self.open.retain(|&i| i < shared);
+            self.toggled.retain(|&i| i < shared);
             self.rebuild(&f.history.rows);
             self.items
                 .iter()
@@ -232,6 +258,34 @@ fn shared_prefix(a: &[Arc<Row>], b: &[Arc<Row>]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn step_preferences_rebuild_existing_turns_and_keep_live_tail() {
+        use crate::runtime::preferences::General;
+        use RowKind::*;
+        let rows = [User, Assistant, Tool("read".into()), Assistant]
+            .map(|kind| Arc::new(Row::new(kind, "text")));
+        let mut activity = Activity::default();
+        activity.rebuild(&rows);
+        let list = ListState::new(
+            activity.items.len() + 1,
+            gpui::ListAlignment::Top,
+            gpui::px(100.),
+        );
+        let mut settings = General {
+            all_replies: true,
+            ..Default::default()
+        };
+        activity.display(&settings, &rows, &list);
+        assert!(activity.items.contains(&Item::Row(1)));
+        assert!(!activity.items.contains(&Item::Row(2)));
+        settings.expand_steps = true;
+        activity.display(&settings, &rows, &list);
+        assert!(activity.items.contains(&Item::Row(2)));
+        activity.toggle(2, &rows, &list);
+        assert!(!activity.items.contains(&Item::Row(2)));
+        assert_eq!(list.item_count(), activity.items.len() + 1);
+    }
+
     #[test]
     fn keeps_all_final_text_blocks_visible_with_trailing_activity() {
         use RowKind::*;

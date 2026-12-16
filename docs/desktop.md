@@ -45,7 +45,11 @@ onboarding still need release acceptance.
 cargo run --locked -p oven-desktop
 ```
 
-Choose **Open project** (打开项目) and select a trusted project directory. Oven loads
+Oven starts a new chat in the folder supplied on the command line or the
+most recent available desktop project. When no project is selected, the
+chat stays visible with typing, attachments and sending disabled. Use the
+folder button above the draft or **Open project** (打开项目) to select a
+trusted directory. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
 integrations.
 If prompted, choose a provider and enter an API key. Review the model ID
@@ -145,9 +149,25 @@ and unsent input.
 
 ## Desktop controls
 
-Oven follows the system appearance. It matches the system language to
-Simplified Chinese, English, Japanese or Korean and defaults to English
-for other languages. Use **Settings → Language** to switch immediately. Oven stores the choice in `~/.oven/desktop-language`.
+**Settings → General** controls the mode for new chats, light, dark or
+system appearance, message font size and how completed work steps and
+intermediate replies appear. Oven saves these preferences and the interface
+language in `~/.oven/config.toml`. On the first launch without a `[desktop]`
+section it imports existing `desktop-settings.json` and `desktop-language`
+preferences. The old files are no longer updated.
+
+```toml
+[desktop]
+language = "zh-CN"   # zh-CN, en, ja, ko. Omit to use the system language.
+appearance = "light" # light, dark, system
+font_size = 15       # 12–22 px
+expand_steps = false
+all_replies = false
+# mode = "ask"       # ask, plan, agent. Omit for the default mode.
+```
+
+Only the user config controls these preferences. A project's `.oven.toml`
+cannot override them. Use **Settings → General → Language** to switch immediately.
 Messages, tool output and backend diagnostics keep their original text.
 
 Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode

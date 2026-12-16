@@ -1,6 +1,6 @@
 use super::*;
 
-fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
+pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
         AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
         AgentMode::Plan => ("Plan".into(), Icon::Plan, Key::PlanHelp),
@@ -299,42 +299,55 @@ impl Desktop {
         }
     }
 
-    fn send_button(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+    fn composer_action(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
-        let setup = c.frame.levels.provider.needs_setup();
-        let label = self.t(if setup { Key::Providers } else { Key::Send });
-        if setup {
-            self.action("send", label, true, cx, Self::send_draft)
-        } else {
-            let enabled = c.can_submit_message(cx);
-            let button = t
-                .base_control("send", if enabled { t.brand } else { t.selected })
-                .w(px(32.))
-                .h(px(32.))
-                .rounded_full()
-                .aria_label(label)
-                .tooltip(ui::hint(t, self.t(Key::Keys)))
-                .child(Icon::Send.draw(18.).text_color(rgb(if enabled {
-                    t.page
-                } else {
-                    t.muted
-                })));
-            if enabled {
-                button
-                    .bg(rgb(t.send))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        if let Some(i) = session
-                            && s.active == session
-                        {
-                            s.chat_action(i, cx, Self::send_draft);
-                            cx.notify();
-                        }
-                    }))
-            } else {
-                button.cursor_default().bg(rgb(t.selected))
-            }
+        let stop = c.frame.levels.phase.is_active();
+        if !stop && c.frame.levels.provider.needs_setup() {
+            return self.action("send", self.t(Key::Providers), true, cx, Self::send_draft);
         }
+        let enabled = stop || c.can_submit_message(cx);
+        let (id, label, hint, icon) = if stop {
+            ("cancel", Key::Stop, Key::Stop, Icon::Stop)
+        } else {
+            ("send", Key::Send, Key::Keys, Icon::Send)
+        };
+        let (background, hover) = if stop {
+            (t.primary, t.pressed)
+        } else if enabled {
+            (t.send, t.send_hover)
+        } else {
+            (t.selected, t.selected)
+        };
+        let button = t
+            .base_control(id, hover)
+            .size(px(32.))
+            .flex_shrink_0()
+            .rounded_full()
+            .aria_label(self.t(label))
+            .tooltip(ui::hint(t, self.t(hint)))
+            .bg(rgb(background))
+            .child(
+                icon.draw(18.)
+                    .text_color(rgb(if enabled { t.page } else { t.muted })),
+            );
+        if !enabled {
+            return button.cursor_default();
+        }
+        button.on_click(cx.listener(move |s, _, _, cx| {
+            if let Some(i) = session
+                && s.active == session
+            {
+                s.chat_action(i, cx, |chat, cx| {
+                    if stop {
+                        chat.cancel();
+                    } else {
+                        Self::send_draft(chat, cx);
+                    }
+                });
+                cx.notify();
+            }
+        }))
     }
     fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -405,21 +418,42 @@ impl Desktop {
                 .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
-        // Keep the primary action at the trailing edge.
-        if phase.is_idle() {
-            let send = self.send_button(c, cx);
-            controls = controls.child(send);
-        } else if phase.is_active() {
-            controls = controls.child(
-                self.action("cancel", self.t(Key::Stop), false, cx, |c, _| c.cancel())
-                    .w(px(88.))
-                    .bg(rgb(t.removed))
-                    .text_color(rgb(t.bad))
-                    .child(Icon::Stop.draw(16.).text_color(rgb(t.bad))),
-            );
+        if phase.is_idle() || phase.is_active() {
+            controls = controls.child(self.composer_action(c, cx));
         }
         controls
     }
+    // Without a project, mount no editable field, file drop target or send action.
+    pub(super) fn inactive_composer(&self) -> Div {
+        let t = self.theme;
+        column().px_6().pt_2().pb_3().child(
+            column()
+                .rounded(px(ui::PANEL_RADIUS))
+                .bg(rgb(t.faint))
+                .border_1()
+                .border_color(rgb(t.line))
+                .p_3()
+                .gap_2()
+                .child(
+                    div()
+                        .px_1()
+                        .min_h(px(44.))
+                        .text_color(rgb(t.muted))
+                        .child(self.t(Key::ProjectRequired)),
+                )
+                .child(
+                    bar().justify_end().child(
+                        bar()
+                            .size(px(32.))
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(t.selected))
+                            .child(Icon::Send.draw(18.).text_color(rgb(t.muted))),
+                    ),
+                ),
+        )
+    }
+
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let levels = &c.frame.levels;

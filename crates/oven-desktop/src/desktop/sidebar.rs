@@ -35,7 +35,7 @@ pub(super) struct Sidebar {
     pub search: Entity<Field>,
     pub open: bool,
 }
-fn name(path: &Path) -> String {
+pub(super) fn name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()

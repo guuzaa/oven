@@ -4468,6 +4468,7 @@ dependencies = [
  "oven-llm",
  "oven-mem",
  "pulldown-cmark",
+ "serde",
  "serde_json",
  "tempdir",
  "tempfile",

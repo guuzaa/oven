@@ -2,6 +2,7 @@ use gpui::WindowAppearance;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
+    pub chat_size: f32,
     pub page: u32,
     pub surface: u32,
     pub faint: u32,
@@ -15,9 +16,9 @@ pub struct Theme {
     pub pressed: u32,
     pub bubble: u32,
     pub highlight: u32,
-    // Warm highlights from the landing preview are reserved for workspace navigation and send.
     pub brand: u32,
     pub send: u32,
+    pub send_hover: u32,
     pub focus: u32,
     pub good: u32,
     pub bad: u32,
@@ -25,10 +26,23 @@ pub struct Theme {
     pub removed: u32,
 }
 impl Theme {
+    pub fn current(w: &gpui::Window, cx: &gpui::App) -> Self {
+        use crate::runtime::preferences::{Appearance, General};
+        let general = cx.global::<General>();
+        let mut theme = Self::new(match general.appearance {
+            Appearance::System => w.appearance(),
+            Appearance::Light => WindowAppearance::Light,
+            Appearance::Dark => WindowAppearance::Dark,
+        });
+        theme.chat_size = general.font_size as f32;
+        theme
+    }
+
     pub fn new(appearance: WindowAppearance) -> Self {
         use WindowAppearance::*;
         match appearance {
             Dark | VibrantDark => Self {
+                chat_size: super::BODY,
                 page: 0x202022,
                 surface: 0x19191b,
                 faint: 0x272729,
@@ -43,7 +57,8 @@ impl Theme {
                 bubble: 0x343437,
                 highlight: 0x49494e,
                 brand: 0xfdba74,
-                send: 0xfb923c,
+                send: 0x93b9ff,
+                send_hover: 0xaccaff,
                 focus: 0x858589,
                 good: 0x86efac,
                 bad: 0xfca5a5,
@@ -51,6 +66,7 @@ impl Theme {
                 removed: 0x42282b,
             },
             Light | VibrantLight => Self {
+                chat_size: super::BODY,
                 page: 0xffffff,
                 surface: 0xf7f7f7,
                 faint: 0xf5f5f5,
@@ -65,7 +81,8 @@ impl Theme {
                 bubble: 0xf3f3f3,
                 highlight: 0xdadada,
                 brand: 0x943900,
-                send: 0xb4430a,
+                send: 0x3066e8,
+                send_hover: 0x2457d1,
                 focus: 0x777777,
                 good: 0x14633c,
                 bad: 0x982139,
@@ -112,6 +129,7 @@ mod tests {
                 }
             }
             check(t.page, t.send);
+            check(t.page, t.send_hover);
             check(t.page, t.primary);
             check(t.page, t.pressed);
             check(t.bad, t.removed);

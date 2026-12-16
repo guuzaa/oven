@@ -157,8 +157,8 @@ impl Reading {
         let bubble = div()
             .max_w(relative(1.0))
             .min_w_0()
-            .text_size(px(ui::BODY))
-            .line_height(px(24.))
+            .text_size(px(t.chat_size))
+            .line_height(px(t.chat_size + 9.))
             .bg(rgb(t.bubble))
             .rounded(px(16.))
             .rounded_br(px(4.))
@@ -239,8 +239,8 @@ impl Reading {
         for block in markdown(&row.body, t) {
             let mut container = column()
                 .w_full()
-                .text_size(px(ui::BODY))
-                .line_height(px(25.));
+                .text_size(px(t.chat_size))
+                .line_height(px(t.chat_size + 10.));
             let (language, block) = match block {
                 Block::Text(text) => (None, text),
                 Block::Heading(level, text) => {
@@ -251,8 +251,8 @@ impl Reading {
                         _ => 17.,
                     };
                     container = container
-                        .text_size(px(size))
-                        .line_height(px(size + 8.))
+                        .text_size(px(size + t.chat_size - ui::BODY))
+                        .line_height(px(size + t.chat_size - ui::BODY + 8.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when(part > 0, |b| b.mt_2());
                     (None, text)

@@ -8,6 +8,7 @@ use tokio::{
 };
 
 pub enum Preference {
+    General(preferences::General),
     Language(Locale),
     Project(PathBuf),
     Forget(PathBuf),
@@ -28,7 +29,8 @@ impl Workers {
         let writer = rt.spawn(async move {
             while let Some(Some((change, result))) = rx.recv().await {
                 let saved = match change {
-                    Preference::Language(lang) => preferences::save(lang).await,
+                    Preference::General(general) => preferences::save(None, Some(general)).await,
+                    Preference::Language(lang) => preferences::save(Some(lang), None).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
                     Preference::Project(root) => super::projects::update_recent(root, true).await,
                     Preference::Forget(root) => super::projects::update_recent(root, false).await,

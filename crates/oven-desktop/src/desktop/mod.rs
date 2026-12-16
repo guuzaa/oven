@@ -74,7 +74,7 @@ impl Desktop {
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let mut desktop = Desktop {
-            theme: crate::ui::Theme::new(w.appearance()),
+            theme: crate::ui::Theme::current(w, cx),
             lang: *cx.global::<Locale>(),
             preferences: preferences::Preferences::new(cx),
             failed_open: None,

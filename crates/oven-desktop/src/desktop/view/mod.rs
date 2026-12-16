@@ -319,11 +319,7 @@ impl Desktop {
                         .child(self.patch_button(self.t(Key::GitDiff), cx)),
                 )
                 .child(self.messages(chat, cx)),
-            Panel::Chat
-                if chat.list.item_count() == 0 && chat.idle() && chat.pending().is_none() =>
-            {
-                self.empty_chat(w, chat, cx)
-            }
+            Panel::Chat if chat.show_empty_chat() => self.empty_chat(w, Some(chat), cx),
             Panel::Chat => column()
                 .flex_1()
                 .child(self.messages(chat, cx))
@@ -401,7 +397,7 @@ impl Render for Desktop {
             .and_then(|check| check.stage)
             .map(|stage| (stage, std::time::Instant::now()));
         self.restore_focus(w, cx);
-        self.theme = Theme::new(w.appearance());
+        self.theme = Theme::current(w, cx);
         let t = self.theme;
         let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
         if self.navigation.loading() || self.branching {
@@ -454,7 +450,12 @@ impl Render for Desktop {
             }
             main = main.child(self.workspace(w, chat, cx));
         } else {
-            main = main.child(self.welcome(cx))
+            main = main.child(
+                column()
+                    .flex_1()
+                    .items_center()
+                    .child(self.empty_chat(w, None, cx).w_full().max_w(px(ui::CONTENT))),
+            )
         }
         div()
             .size_full()

@@ -95,6 +95,14 @@ impl Desktop {
             i,
             Chat::new(root, modified, frame, conn.send, conn.memory, done, cx),
         );
+        if id.is_none()
+            && let Some(mode) = cx.global::<runtime::preferences::General>().mode
+        {
+            let chat = self.chats.get_mut(&i).unwrap();
+            if chat.frame.modes.contains(&mode) {
+                chat.select_mode(mode);
+            }
+        }
         self.observe_composer(i, cx);
         if let Some(branch::Draft { text, images }) = draft {
             self.chats.get_mut(&i).unwrap().composer.images = images;

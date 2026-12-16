@@ -35,6 +35,95 @@ fn isolated(test: &str, run: impl Future<Output = ()>) {
 }
 
 #[test]
+fn desktop_defaults() {
+    isolated("runtime::tests::desktop_defaults", async {
+        use preferences::{Appearance, General};
+        let home = oven_app::dirs::config_home().unwrap();
+        assert_eq!(startup_project().await, None);
+        assert!(!home.join("Workspace").exists());
+        let missing = home.join("missing");
+        projects::update_recent(missing.clone(), true)
+            .await
+            .unwrap();
+        assert_eq!(startup_project().await, None);
+        assert!(!missing.exists());
+        let project = std::env::current_dir().unwrap().join("recent");
+        std::fs::create_dir(&project).unwrap();
+        projects::update_recent(project.clone(), true)
+            .await
+            .unwrap();
+        projects::update_recent(missing, true).await.unwrap();
+        assert_eq!(startup_project().await, Some(project));
+        let settings = General {
+            mode: Some(AgentMode::Ask),
+            appearance: Appearance::Dark,
+            font_size: 18,
+            all_replies: true,
+            expand_steps: true,
+        };
+        preferences::save(None, Some(settings)).await.unwrap();
+        assert_eq!(preferences::load().1, settings);
+    });
+}
+
+#[test]
+fn desktop_preferences_migrate_once_and_preserve_config() {
+    isolated(
+        "runtime::tests::desktop_preferences_migrate_once_and_preserve_config",
+        async {
+            use crate::i18n::Locale;
+            use preferences::{Appearance, General};
+            let dir = dirs::config_home().unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("config.toml");
+            let original = "max_iters = 17 # keep\n[providers.example]\napi_key = 'fixture'\n";
+            std::fs::write(&path, original).unwrap();
+            let legacy = dir.join("desktop-settings.json");
+            let language = dir.join("desktop-language");
+            std::fs::write(
+                &legacy,
+                r#"{"mode":"ask","appearance":"Light","font_size":17}"#,
+            )
+            .unwrap();
+            std::fs::write(&language, "zh-CN").unwrap();
+            let (lang, general) = preferences::load();
+            assert_eq!(lang, Locale::Zh);
+            assert_eq!(general.appearance, Appearance::Light);
+            assert_eq!(general.mode, Some(AgentMode::Ask));
+            assert_eq!(general.font_size, 17);
+            let source = std::fs::read_to_string(&path).unwrap();
+            assert!(source.starts_with(original));
+            assert!(source.contains("[desktop]"));
+            assert!(source.contains("language = \"zh-CN\""));
+            assert!(source.contains("appearance = \"light\""));
+            let source = source.replace("font_size = 17", "font_size = 16 # size");
+            std::fs::write(&path, format!("{source}future_option = true\n")).unwrap();
+            assert_eq!(preferences::load().1.font_size, 16);
+            let next = General {
+                font_size: 19,
+                ..General::default()
+            };
+            preferences::save(None, Some(next)).await.unwrap();
+            preferences::save(Some(Locale::Ko), None).await.unwrap();
+            let saved = std::fs::read_to_string(&path).unwrap();
+            assert!(saved.starts_with(original));
+            assert!(saved.contains("font_size = 19 # size"));
+            assert!(saved.contains("future_option = true"));
+            assert!(!saved.contains("mode ="));
+            assert_eq!(preferences::load(), (Locale::Ko, next));
+            assert_eq!(std::fs::read_to_string(&language).unwrap(), "zh-CN");
+            assert_eq!(
+                serde_json::from_slice::<General>(&std::fs::read(legacy).unwrap()).unwrap(),
+                general
+            );
+            std::fs::write(&path, "[desktop").unwrap();
+            assert!(preferences::save(Some(lang), None).await.is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "[desktop");
+        },
+    );
+}
+
+#[test]
 fn startup() {
     isolated("runtime::tests::startup", async {
         let app = AppBuilder::new(std::env::current_dir().unwrap())

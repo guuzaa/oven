@@ -10,15 +10,7 @@ impl WindowCheck {
         let chat = desktop.chats.get_mut(&active)?;
         *self = match *self {
             Self::Open => {
-                // Only the package checker creates this empty, isolated test home.
-                let home = std::env::home_dir()?;
-                if chat.panel() != Panel::Providers
-                    || !home.file_name()?.to_str()?.starts_with("oven-chat-")
-                    || !home.join(".package-test").is_file()
-                    || !chat.frame.levels.provider.needs_setup()
-                    || chat.root.canonicalize().ok()?
-                        != home.join("首次 对话").canonicalize().ok()?
-                {
+                if !open_first_setup(chat, cx)? {
                     return Some(false);
                 }
                 chat.select_mode(AgentMode::Ask);
@@ -156,6 +148,28 @@ impl WindowCheck {
     }
 }
 
+fn open_first_setup(chat: &mut crate::desktop::Chat, cx: &mut Context<Desktop>) -> Option<bool> {
+    // Only the package checker creates this empty, isolated test home.
+    let home = std::env::home_dir()?;
+    if chat.panel() != Panel::Chat
+        || !home.file_name()?.to_str()?.starts_with("oven-chat-")
+        || !home.join(".package-test").is_file()
+        || !chat.frame.levels.provider.needs_setup()
+        || chat.root.canonicalize().ok()? != home.join("首次 对话").canonicalize().ok()?
+    {
+        return Some(false);
+    }
+    let bounds = chat.composer.draft.read(cx).bounds();
+    if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+        return None;
+    }
+    if !chat.can_submit_message(cx) {
+        return None;
+    }
+    chat.send(cx);
+    Some(chat.panel() == Panel::Providers)
+}
+
 fn select_second_model(
     desktop: &mut Desktop,
     active: ChatId,
@@ -171,7 +185,7 @@ fn select_second_model(
         return false;
     }
     desktop.key(&key("enter"), w, cx);
-    true
+    desktop.chats[&active].show_empty_chat()
 }
 
 fn check_search(

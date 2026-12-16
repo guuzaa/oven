@@ -3,7 +3,7 @@ use runtime::settings::{self, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
-    Language,
+    General,
     Models,
     Config,
     Environment,
@@ -14,7 +14,7 @@ pub(crate) enum Section {
 
 impl Section {
     const ALL: [Self; 7] = [
-        Self::Language,
+        Self::General,
         Self::Models,
         Self::Config,
         Self::Environment,
@@ -33,7 +33,7 @@ impl Section {
 
     pub fn title(self) -> Key {
         match self {
-            Self::Language => Key::Language,
+            Self::General => Key::General,
             Self::Models => Key::Settings,
             Self::Config => Key::UserConfig,
             Self::Mcp => Key::Mcp,
@@ -73,6 +73,28 @@ impl Preferences {
     }
 }
 impl Desktop {
+    pub(super) fn apply_general(
+        &mut self,
+        general: runtime::preferences::General,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = *cx.global::<runtime::preferences::General>();
+        if previous == general {
+            return;
+        }
+        cx.set_global(general);
+        for chat in self.chats.values_mut() {
+            chat.activity
+                .display(&general, &chat.frame.history.rows, &chat.list);
+            if previous.font_size != general.font_size {
+                chat.list.remeasure();
+            }
+        }
+        self.persist(runtime::Preference::General(general), Key::SaveFailed, cx);
+        cx.refresh_windows();
+        cx.notify();
+    }
+
     pub(super) fn in_settings(&self) -> bool {
         self.preferences.open || self.active.is_some_and(|i| self.chats[&i].in_settings())
     }
@@ -95,6 +117,10 @@ impl Desktop {
             self.reload_notes(cx);
             return;
         }
+        if self.preferences.section == Some(section) {
+            return;
+        }
+        self.preferences.extension = None;
         self.preferences.section = Some(section);
         if matches!(section, Section::Mcp | Section::Skills) {
             self.load_extensions(section, cx);

@@ -10,17 +10,9 @@ impl WindowCheck {
         let chat = desktop.chats.get_mut(&active)?;
         *self = match *self {
             Self::Open => {
-                let next = if chat.frame.levels.mode == AgentMode::Plan {
-                    AgentMode::Agent
-                } else {
-                    AgentMode::Plan
+                let Some(next) = switch_empty_chat_mode(desktop, active, cx) else {
+                    return Some(false);
                 };
-                chat.switch_panel(Panel::Chat);
-                chat.composer
-                    .draft
-                    .update(cx, |f, cx| f.set("/plug".into(), cx));
-                desktop.refocus = true;
-                chat.select_mode(next);
                 Self::Mode(next)
             }
             Self::Mode(mode) => {
@@ -156,6 +148,26 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn switch_empty_chat_mode(
+    desktop: &mut Desktop,
+    active: ChatId,
+    cx: &mut Context<Desktop>,
+) -> Option<AgentMode> {
+    let chat = desktop.chats.get_mut(&active)?;
+    let next = if chat.frame.levels.mode == AgentMode::Plan {
+        AgentMode::Agent
+    } else {
+        AgentMode::Plan
+    };
+    chat.switch_panel(Panel::Chat);
+    chat.composer
+        .draft
+        .update(cx, |f, cx| f.set("/plug".into(), cx));
+    desktop.refocus = true;
+    chat.select_mode(next);
+    chat.show_empty_chat().then_some(next)
 }
 
 fn check_model_menu(

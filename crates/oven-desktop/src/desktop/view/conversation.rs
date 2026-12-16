@@ -68,26 +68,55 @@ impl Render for Transcript {
 }
 
 impl Desktop {
-    pub(super) fn empty_chat(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn empty_chat(&self, w: &Window, chat: Option<&Chat>, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let (project, hint) = match chat {
+            Some(c) => (
+                crate::desktop::sidebar::name(&c.root),
+                c.root.display().to_string(),
+            ),
+            None => (
+                self.t(Key::Choose).to_owned(),
+                self.t(Key::ChooseHint).to_owned(),
+            ),
+        };
         let intro = column()
             .items_center()
             .gap_2()
             .pb_4()
             .child(Icon::Oven.draw(32.).text_color(rgb(t.ink)))
             .child(heading(self.t(Key::Start)))
-            .child(t.muted(self.t(Key::StartHint)));
+            .when(chat.is_some(), |b| b.child(t.muted(self.t(Key::StartHint))));
         column()
             .flex_1()
             .child(div().flex_1())
             .when(
-                chat.composer.images.is_empty()
-                    && !chat.composer.mentions.open()
-                    && chat.frame.plugin_review.is_none()
-                    && chat.command_suggestions(self.lang, cx).is_empty(),
+                chat.is_none_or(|c| {
+                    c.composer.images.is_empty()
+                        && !c.composer.mentions.open()
+                        && c.frame.plugin_review.is_none()
+                        && c.command_suggestions(self.lang, cx).is_empty()
+                }),
                 |b| b.child(ui::reveal(intro, "intro")),
             )
-            .child(self.composer(w, chat, cx))
+            .child(
+                bar().px_6().child(
+                    t.control("chat-project")
+                        .aria_label(format!("{} · {project}", self.t(Key::Open)))
+                        .px_2()
+                        .max_w(relative(0.9))
+                        .text_size(px(14.))
+                        .tooltip(ui::hint(t, hint))
+                        .child(Icon::FolderOpen.draw(17.))
+                        .child(div().min_w_0().truncate().child(project))
+                        .child(Icon::Down.draw(14.))
+                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+                ),
+            )
+            .child(match chat {
+                Some(c) => self.composer(w, c, cx),
+                None => self.inactive_composer(),
+            })
             .child(div().flex_1())
     }
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
