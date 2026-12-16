@@ -1,6 +1,8 @@
 ---
 import {
   FolderOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
   MessageSquare,
   FileCode,
   Activity,
@@ -101,7 +103,7 @@ const codeParts = (text: string) =>
   class="relative mx-auto mt-8 w-[94%] max-w-[1040px] sm:mt-12"
 >
   <div class="flex overflow-hidden rounded-2xl bg-[#202022] text-left text-[13px] text-zinc-200 shadow-[0_24px_64px_-20px_#58270860,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
-    <div hidden data-sidebar class="w-[23%] shrink-0 bg-[#19191b] p-4 text-zinc-400 max-lg:hidden">
+    <div hidden id="preview-sidebar" class="w-[23%] shrink-0 bg-[#19191b] p-4 text-zinc-400 max-lg:hidden">
       <div class="mb-7 flex items-center gap-2" aria-hidden="true">
         <i class="size-3 rounded-full bg-[#fa605a]"></i>
         <i class="size-3 rounded-full bg-[#f7bd49]"></i>
@@ -159,6 +161,16 @@ const codeParts = (text: string) =>
         role="group"
         aria-label="Example views"
       >
+        <button
+          hidden
+          aria-controls="preview-sidebar"
+          aria-expanded="true"
+          aria-label="Toggle project sidebar"
+          class="group grid size-11 place-items-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-white max-lg:hidden"
+        >
+          <PanelLeftClose size={18} class="group-aria-[expanded=false]:hidden" />
+          <PanelLeftOpen size={18} class="group-aria-expanded:hidden" />
+        </button>
         <span data-title class="font-medium text-zinc-100 lg:mr-auto">
           {first.title}
         </span>
@@ -175,11 +187,11 @@ const codeParts = (text: string) =>
           </button>
         ))}
       </div>
-      <div class="mx-auto max-w-3xl p-4 sm:px-9 sm:py-6">
+      <div class="mx-auto max-w-4xl p-4 sm:px-9 sm:py-6">
         <div class="grid grid-cols-1 [&>div]:col-start-1 [&>div]:row-start-1">
-          <div id="scene0" class="max-h-[25rem] overflow-y-auto sm:max-h-[18rem]">
+          <div id="scene0">
             {sessions.map((s, i) => (
-              <div data-thread data-files={s.changes.map(([path]) => path).join(" and ")} hidden={i !== 0}>
+              <div data-thread hidden={i !== 0}>
                 <p class="bubble">
                   {codeParts(s.prompt).map((part, i) =>
                     i % 2 ? <code class="text-orange-200">{part}</code> : part,
@@ -208,16 +220,13 @@ const codeParts = (text: string) =>
                       </div>
                     ))}
                     <p class="mt-3 leading-6">
-                      <span data-result>{s.result}</span>{" "}
-                      <span data-summary>
-                        {codeParts(s.summary).map((part, i) =>
-                          i % 2 ? <code class="text-orange-200">{part}</code> : part,
-                        )}
-                      </span>
+                      {s.result}{" "}
+                      {codeParts(s.summary).map((part, i) =>
+                        i % 2 ? <code class="text-orange-200">{part}</code> : part,
+                      )}
                     </p>
                   </div>
                 </div>
-                <div role="log" aria-label="Example replies"></div>
               </div>
             ))}
           </div>
@@ -257,29 +266,18 @@ const codeParts = (text: string) =>
             ))}
           </div>
         </div>
-        <form
-          hidden
-          class="mt-5 rounded-2xl border border-white/15 bg-white/4 px-3 py-2 focus-within:border-orange-300"
+        <div
+          aria-hidden="true"
+          class="mt-5 select-none rounded-2xl border border-white/15 bg-white/4 px-4 py-3 text-zinc-400"
         >
-          <textarea
-            rows="2"
-            maxlength="500"
-            aria-label="Ask about this example"
-            placeholder="Ask about changes or tests…"
-            class="block w-full resize-none px-1 py-1 text-base text-white outline-none placeholder:text-zinc-400 sm:text-sm"
-          ></textarea>
-          <div class="flex items-center gap-2 pl-1 text-xs text-zinc-400">
+          <p class="text-sm">Ask Oven anything…</p>
+          <div class="mt-4 flex items-center gap-2 text-xs">
             <GitBranch size={14} /> main
-            <span class="ml-auto">Local demo</span>
-            <button
-              disabled
-              aria-label="Send demo message"
-              class="grid size-11 place-items-center rounded-full bg-orange-400 text-black hover:bg-orange-300 disabled:cursor-default disabled:bg-white/10 disabled:text-zinc-400"
-            >
-              <ArrowUp size={19} />
-            </button>
+            <span class="ml-auto grid size-8 place-items-center rounded-full bg-white/10">
+              <ArrowUp size={17} />
+            </span>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   </div>
@@ -300,15 +298,10 @@ const codeParts = (text: string) =>
   const views = root.querySelectorAll<HTMLButtonElement>("[data-view]");
   const chats = root.querySelectorAll<HTMLButtonElement>("[data-chat]");
   const projects = root.querySelectorAll<HTMLButtonElement>("[data-project]");
-  const threads = root.querySelectorAll<HTMLElement>("[data-thread]");
   const picker = root.querySelector("select")!;
   const title = root.querySelector<HTMLElement>("[data-title]")!;
-  const conversation = root.querySelector<HTMLElement>("#scene0")!;
-  const form = root.querySelector("form")!;
-  const input = form.querySelector("textarea")!;
-  const send = form.querySelector("button")!;
-  let active = 0;
-  const drafts = new Map<number, string>();
+  const sidebar = root.querySelector<HTMLElement>("#preview-sidebar")!;
+  const toggle = root.querySelector<HTMLButtonElement>('[aria-controls="preview-sidebar"]')!;
   const lastChat = new Map<string, number>();
 
   function showView(index: number) {
@@ -320,10 +313,6 @@ const codeParts = (text: string) =>
     });
   }
   function openChat(index: number) {
-    drafts.set(active, input.value);
-    active = index;
-    input.value = drafts.get(index) ?? "";
-    send.disabled = !input.value.trim();
     picker.value = String(index);
     const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
     title.textContent = selected.textContent;
@@ -338,9 +327,6 @@ const codeParts = (text: string) =>
       root.querySelectorAll<HTMLElement>(selector).forEach((item, i) => (item.hidden = i !== index));
     }
     showView(0);
-    conversation.scrollTop = threads[active].querySelector("[role=log]")!.childElementCount
-      ? conversation.scrollHeight
-      : 0;
   }
   projects.forEach((project) => {
     const list = document.getElementById(project.getAttribute("aria-controls")!)!;
@@ -364,42 +350,11 @@ const codeParts = (text: string) =>
   });
   title.classList.add("max-lg:hidden");
   root.querySelector<HTMLElement>("[data-mobile]")!.hidden = false;
-  root.querySelector<HTMLElement>("[data-sidebar]")!.hidden = false;
-  form.hidden = false;
+  sidebar.hidden = false;
+  toggle.hidden = false;
+  toggle.onclick = () => {
+    sidebar.hidden = !sidebar.hidden;
+    toggle.setAttribute("aria-expanded", String(!sidebar.hidden));
+  };
   openChat(0);
-  input.oninput = () => (send.disabled = !input.value.trim());
-  input.onkeydown = (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      form.requestSubmit();
-    }
-  };
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const question = input.value.trim();
-    if (!question) return;
-    showView(0);
-    const thread = threads[active];
-    const log = thread.querySelector('[role="log"]')!;
-    const message = thread.querySelector("p")!.cloneNode(false) as HTMLElement;
-    message.textContent = question;
-    message.classList.add("mt-4");
-    const reply = document.createElement("p");
-    reply.className = "mt-3 leading-6";
-    const summary = thread.querySelector("[data-summary]")!.textContent;
-    const result = thread.querySelector("[data-result]")!.textContent;
-    const files = thread.dataset.files;
-    reply.textContent = /test|check|verify|测试|验证/i.test(question)
-      ? result
-      : /file|change|diff|文件|改动|修改/i.test(question)
-        ? "Edited " + files + ". Open Changes to see the diff."
-        : /how|use|run|如何|怎么/i.test(question)
-          ? summary
-          : "This local demo can answer questions about changes, tests and usage. Try “Which files changed?”";
-    log.append(message, reply);
-    input.value = "";
-    send.disabled = true;
-    input.focus({ preventScroll: true });
-    conversation.scrollTop = conversation.scrollHeight;
-  };
 </script>
