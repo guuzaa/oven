@@ -19,7 +19,7 @@ fn isolated(test: &str, run: impl Future<Output = ()>) {
         return;
     }
     let home = tempdir::TempDir::new("oven-desktop").unwrap();
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture"])
         .env_remove("OVEN_API_KEY")
         .env_remove("OVEN_MODEL")
@@ -29,9 +29,15 @@ fn isolated(test: &str, run: impl Future<Output = ()>) {
         .env("USERPROFILE", home.path())
         .env("NO_PROXY", "127.0.0.1")
         .current_dir(home.path())
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success())
+    assert!(
+        output.status.success(),
+        "{test} child exited with {}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -49,11 +55,14 @@ fn desktop_defaults() {
         assert!(!missing.exists());
         let project = std::env::current_dir().unwrap().join("recent");
         std::fs::create_dir(&project).unwrap();
-        projects::update_recent(project.clone(), true)
-            .await
-            .unwrap();
+        // Exercise normalization on every platform, including verbatim Windows paths.
+        let alias = project.join("..").join("recent");
+        projects::update_recent(alias, true).await.unwrap();
         projects::update_recent(missing, true).await.unwrap();
-        assert_eq!(startup_project().await, Some(project));
+        assert_eq!(
+            startup_project().await,
+            Some(project.canonicalize().unwrap())
+        );
         let settings = General {
             mode: Some(AgentMode::Ask),
             appearance: Appearance::Dark,
