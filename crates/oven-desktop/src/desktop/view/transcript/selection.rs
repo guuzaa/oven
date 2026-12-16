@@ -17,7 +17,7 @@ pub(super) fn selection_styles(
 }
 
 impl Reading {
-    pub(super) fn contains(&self, index: (usize, usize), pos: Option<usize>) -> bool {
+    pub(super) fn contains(&self, index: BlockId, pos: Option<usize>) -> bool {
         self.selection.as_ref().is_some_and(|(part, a, b, _)| {
             *part == index && pos.is_some_and(|p| (*a.min(b)..=*a.max(b)).contains(&p))
         })
@@ -27,7 +27,7 @@ impl Reading {
         self.selection = None;
     }
     pub fn selected(&self, index: usize) -> Option<&str> {
-        let ((row, _), a, b, s) = self.selection.as_ref()?;
+        let ((row, _, _), a, b, s) = self.selection.as_ref()?;
         (*row == index && a != b).then(|| &s[*a.min(b)..*a.max(b)])
     }
     pub fn copy(&self, cx: &mut App) {
@@ -41,13 +41,27 @@ impl Reading {
     }
     pub(in crate::desktop::view) fn text(
         &self,
-        index: (usize, usize),
+        index: BlockId,
+        body: String,
+        styles: Styles,
+        presentation: (TranscriptContext, bool),
+        block: Div,
+        view: WeakEntity<crate::Desktop>,
+    ) -> AnyElement {
+        block
+            .child(self.selectable(index, body, styles, presentation, div(), view))
+            .into_any_element()
+    }
+
+    pub(super) fn selectable(
+        &self,
+        index: BlockId,
         body: String,
         mut styles: Styles,
         presentation: (TranscriptContext, bool),
         block: Div,
         view: WeakEntity<crate::Desktop>,
-    ) -> AnyElement {
+    ) -> Div {
         let body = SharedString::from(body);
         let (style, tool) = presentation;
         let t = style.theme;
@@ -65,80 +79,73 @@ impl Reading {
         let drag = layout.clone();
         let weak = view.clone();
         block
-            .child(
-                div()
-                    .cursor_text()
-                    .text_color(rgb(t.ink))
-                    .when(tool, |d| {
-                        d.bg(rgb(t.faint))
-                            .rounded_md()
-                            .p_3()
-                            .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
-                            .text_size(px(13.))
-                            .line_height(px(21.))
-                    })
-                    .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                        if style.panel != crate::desktop::Panel::Chat {
-                            return;
-                        }
-                        let _ = context_view.update(cx, |app, cx| {
-                            let Some(chat) = style.current(app) else {
-                                return;
-                            };
-                            let pos = context_layout.index_for_position(e.position).ok();
-                            if !chat.reading.contains(index, pos) {
-                                chat.reading.clear_selection();
-                            }
-                            app.show_menu(
-                                e.position,
-                                crate::desktop::menu::Subject::Message(index.0),
-                            );
-                            cx.stop_propagation();
-                            cx.notify();
-                        });
-                    })
-                    .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                        let pos = body.floor_char_boundary(
-                            layout.index_for_position(e.position).unwrap_or_else(|i| i),
-                        );
-                        let _ = weak.update(cx, |app, cx| {
-                            if style.current(app).is_none() {
-                                return;
-                            }
-                            app.focus.focus(w, cx);
-                            let reading = app.reading_mut();
-                            reading.revision += 1;
-                            reading.selection = Some((index, pos, pos, body.clone()));
-                            cx.notify();
-                        });
-                    })
-                    .on_mouse_move(move |e, _, cx| {
-                        if !e.dragging() {
-                            return;
-                        }
-                        let _ = view.update(cx, |app, cx| {
-                            if style.current(app).is_none() {
-                                return;
-                            }
-                            let reading = app.reading_mut();
-                            let Some((id, _, end, text)) = &mut reading.selection else {
-                                return;
-                            };
-                            if *id != index {
-                                return;
-                            }
-                            let next = text.floor_char_boundary(
-                                drag.index_for_position(e.position).unwrap_or_else(|i| i),
-                            );
-                            if next != *end {
-                                *end = next;
-                                reading.revision += 1;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .child(styled),
-            )
-            .into_any_element()
+            .cursor_text()
+            .text_color(rgb(t.ink))
+            .when(tool, |d| {
+                d.bg(rgb(t.faint))
+                    .rounded_md()
+                    .p_3()
+                    .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
+                    .text_size(px(13.))
+                    .line_height(px(21.))
+            })
+            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                if style.panel != crate::desktop::Panel::Chat {
+                    return;
+                }
+                let _ = context_view.update(cx, |app, cx| {
+                    let Some(chat) = style.current(app) else {
+                        return;
+                    };
+                    let pos = context_layout.index_for_position(e.position).ok();
+                    if !chat.reading.contains(index, pos) {
+                        chat.reading.clear_selection();
+                    }
+                    app.show_menu(e.position, crate::desktop::menu::Subject::Message(index.0));
+                    cx.stop_propagation();
+                    cx.notify();
+                });
+            })
+            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                let pos = body.floor_char_boundary(
+                    layout.index_for_position(e.position).unwrap_or_else(|i| i),
+                );
+                let _ = weak.update(cx, |app, cx| {
+                    if style.current(app).is_none() {
+                        return;
+                    }
+                    app.focus.focus(w, cx);
+                    let reading = app.reading_mut();
+                    reading.revision += 1;
+                    reading.selection = Some((index, pos, pos, body.clone()));
+                    cx.notify();
+                });
+            })
+            .on_mouse_move(move |e, _, cx| {
+                if !e.dragging() {
+                    return;
+                }
+                let _ = view.update(cx, |app, cx| {
+                    if style.current(app).is_none() {
+                        return;
+                    }
+                    let reading = app.reading_mut();
+                    let Some((id, _, end, text)) = &mut reading.selection else {
+                        return;
+                    };
+                    if *id != index {
+                        return;
+                    }
+                    let next = text.floor_char_boundary(
+                        drag.index_for_position(e.position).unwrap_or_else(|i| i),
+                    );
+                    if next != *end {
+                        *end = next;
+                        reading.revision += 1;
+                        cx.notify();
+                    }
+                });
+            })
+            .child(styled)
     }
 }

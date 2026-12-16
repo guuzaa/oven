@@ -1,21 +1,20 @@
 use oven_mem::{Memory, MemoryId, MemoryKind, MemoryScope, MemoryStore, PutOutcome};
 use std::path::{Path, PathBuf};
+pub async fn editor_store(root: &Path) -> std::sync::Arc<MemoryStore> {
+    let workspace = oven_app::dirs::memory_roots(root).workspace;
+    std::sync::Arc::new(
+        MemoryStore::load(oven_mem::MemoryRoots {
+            workspace,
+            user: None,
+        })
+        .await,
+    )
+}
+
 pub async fn load(root: PathBuf) -> anyhow::Result<Vec<Memory>> {
     // Re-scan on open to pick up other sessions' edits and newly added notes.
-    let store = MemoryStore::load(oven_mem::MemoryRoots {
-        workspace: oven_app::dirs::memory_roots(&root).workspace,
-        user: None,
-    })
-    .await;
-    let mut rows = vec![];
-    for entry in store
-        .entries()
-        .into_iter()
-        .filter(|e| e.scope == MemoryScope::Workspace)
-    {
-        rows.push(store.read(entry.scope, &entry.id).await?);
-    }
-    Ok(rows)
+    let workspace = oven_app::dirs::memory_roots(&root).workspace;
+    Ok(MemoryStore::workspace_notes(workspace).await?)
 }
 
 pub fn preview(root: &Path, path: &Path, kind: MemoryKind) -> anyhow::Result<Memory> {

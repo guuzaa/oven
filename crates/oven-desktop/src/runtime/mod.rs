@@ -7,13 +7,13 @@ pub mod settings;
 mod workers;
 use crate::{i18n::Key, model::*};
 use oven_app::*;
-pub use projects::{ProjectHistory, SavedChat, recent, saved, startup_project};
+pub use projects::{ChatHistory, ProjectHistory, SavedChat, recent, saved, startup_project};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{
     broadcast::{Receiver, error::TryRecvError},
     mpsc, watch,
 };
-pub use workers::{Preference, Workers};
+pub use workers::{Opening, Preference, Startup, Workers};
 
 #[derive(Debug)]
 pub struct OpenError(pub Key);
@@ -25,7 +25,7 @@ impl std::fmt::Display for OpenError {
 impl std::error::Error for OpenError {}
 
 pub struct Connection {
-    pub memory: std::sync::Arc<oven_mem::MemoryStore>,
+    pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
     pub send: mpsc::UnboundedSender<Command>,
     pub frames: watch::Receiver<Frame>,
 }
@@ -41,7 +41,7 @@ pub async fn connect(
         let mut builder = AppBuilder::new(root);
         builder.load_config().await?;
         builder.load_memory().await;
-        let memory = builder.memory_store().expect("memory loaded");
+        let memory = builder.memory_store();
         Ok((builder.open_session(id.as_deref()).await?, memory))
     }
     .await;
@@ -63,30 +63,52 @@ pub async fn connect(
         frames,
         memory,
     }));
+    // Publish the first change after an idle period immediately. During a
+    // burst the watch receiver and bounded event queue coalesce the rest.
+    // Commands and shutdown must stay responsive even with a frame pending.
+    let mut next_frame = tokio::time::Instant::now();
+    let mut pending = false;
     loop {
         tokio::select! {
-            _=quit.changed()=>break,
-            _=tx.closed()=>break,
-            command=commands.recv()=>{
-                let Some(command)=command else{break};
-                let command=match command{
-                    Command::Submit {input:Input::Chat(text)} if text.trim_start().starts_with('/')=>Command::Submit{input:app.classify(&text)},
-                    other=>other,
+            _ = quit.changed() => break,
+            _ = tx.closed() => break,
+            command = commands.recv() => {
+                let Some(command) = command else { break };
+                let command = match command {
+                    Command::Submit { input: Input::Chat(text) } if text.trim_start().starts_with('/') => {
+                        Command::Submit { input: app.classify(&text) }
+                    }
+                    other => other,
                 };
                 projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
+                pending = false;
             }
-            result=state.changed()=>if result.is_err(){break},
-            event=events.recv()=>match event{
-                Ok(e)=>projection.event(&e.kind),
-                Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
-                Err(_)=>{events=events.resubscribe();projection.lagged()}
+            _ = tokio::time::sleep_until(next_frame), if pending => {}
+            result = state.changed(), if !pending => {
+                if result.is_err() { break }
+                pending = true;
+            }
+            event = events.recv(), if !pending => {
+                match event {
+                    Ok(e) => projection.event(&e.kind),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(_) => {
+                        events = events.resubscribe();
+                        projection.lagged();
+                    }
+                }
+                pending = true;
             }
         }
-        tokio::time::sleep(Duration::from_millis(16)).await;
+        if pending && tokio::time::Instant::now() < next_frame {
+            continue;
+        }
         drain_events(&mut events, &mut projection);
         let current = state.borrow_and_update().clone();
         projection.reconcile(&current);
         tx.send_replace(projection.snapshot());
+        next_frame = tokio::time::Instant::now() + Duration::from_millis(16);
+        pending = false;
     }
     app.shutdown().await;
 }

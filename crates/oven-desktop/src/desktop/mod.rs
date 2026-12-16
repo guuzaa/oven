@@ -35,7 +35,7 @@ use preferences::{Dropdown, MODES, Section};
 use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
-pub(crate) use window_check::WindowCheck;
+pub(crate) use window_check::{RenderCheck, WindowCheck};
 
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
 
@@ -49,9 +49,7 @@ pub struct Desktop {
     branch_revision: u64,
     navigation: Navigation,
     pub(crate) render_check: Option<window_check::RenderCheck>,
-    tick_pending: std::cell::Cell<bool>,
-    dot: usize,
-    transcript: Entity<view::conversation::Transcript>,
+    regions: view::Regions,
     sidebar: sidebar::Sidebar,
     chat_layout: view::layout::ChatLayout,
     deleting: Option<PathBuf>,
@@ -69,7 +67,8 @@ pub struct Desktop {
 impl Desktop {
     pub fn new(
         owner: Arc<Workers>,
-        project: Option<PathBuf>,
+        startup: runtime::Startup,
+        pins: std::collections::BTreeSet<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -78,7 +77,7 @@ impl Desktop {
         let mut desktop = Desktop {
             theme: crate::ui::Theme::current(w, cx),
             lang: *cx.global::<Locale>(),
-            preferences: preferences::Preferences::new(cx),
+            preferences: Default::default(),
             failed_open: None,
             workers: owner,
             focus,
@@ -88,10 +87,8 @@ impl Desktop {
             branch_revision: 0,
             navigation: Default::default(),
             render_check: None,
-            tick_pending: Default::default(),
-            dot: 0,
-            transcript: view::conversation::Transcript::new(cx),
-            sidebar: sidebar::Sidebar::new(cx),
+            regions: view::Regions::new(cx),
+            sidebar: sidebar::Sidebar::new(pins, cx),
             chat_layout: Default::default(),
             deleting: None,
             branching: false,
@@ -110,6 +107,7 @@ impl Desktop {
                 if view
                     .update(cx, |s, cx| {
                         if s.sidebar.timestamps_visible() {
+                            s.sidebar.revision += 1;
                             cx.notify()
                         }
                     })
@@ -120,22 +118,54 @@ impl Desktop {
             }
         })
         .detach();
-        let task = desktop.workers.rt.spawn(runtime::recent());
-        cx.spawn(async move |view, cx| {
-            if let Ok(recent) = task.await {
-                let _ = view.update(cx, |s, cx| {
-                    let roots = s.sidebar.merge_recent(recent);
-                    s.load_history(roots, cx);
-                    cx.notify()
-                });
+        let runtime::Startup {
+            mut opening,
+            mut recent,
+            mut history,
+        } = startup;
+        // When the project is ready, paint it in the first frame. Slow
+        // lookups remain cancellable through the normal navigation path.
+        if let Ok(project) = opening.try_recv() {
+            if let Some(project) = project {
+                let id = desktop.navigation.begin(None).unwrap();
+                desktop.resume_open(id, project, cx);
             }
-        })
-        .detach();
-        if let Some(project) = project {
-            desktop.switch_project(project, cx);
+        } else {
+            let id = desktop.navigation.begin(None).unwrap();
+            Self::on_task(opening, cx, move |s, result, cx| {
+                if let Ok(Some(project)) = result {
+                    s.resume_open(id, project, cx);
+                } else {
+                    s.navigation.finish(id, None);
+                }
+            });
         }
 
+        if let Ok(roots) = recent.try_recv() {
+            desktop.sidebar.merge_recent(roots);
+        } else {
+            Self::on_task(recent, cx, |s, result, _| {
+                s.sidebar.merge_recent(result.unwrap_or_default());
+            });
+        }
+        if let Ok(result) = history.try_recv() {
+            desktop.finish_startup_history(result, cx);
+        } else {
+            Self::on_result(history, cx, Self::finish_startup_history);
+        }
         desktop
+    }
+
+    fn finish_startup_history(
+        &mut self,
+        result: anyhow::Result<runtime::ProjectHistory>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.sidebar.finish_startup_history(result) {
+            Ok(missing) if !missing.is_empty() => self.load_history(missing, cx),
+            Ok(_) => {}
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
     }
 
     fn switch_language(&mut self, lang: Locale, cx: &mut Context<Self>) {

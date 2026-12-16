@@ -1,15 +1,15 @@
 //! User preferences in the shared config.toml. Session pins are separate state.
 use crate::i18n::Locale;
-use std::{env, path::PathBuf};
+use std::path::PathBuf;
 
 fn system() -> Option<String> {
     #[cfg(target_os = "macos")]
-    if let Ok(out) = std::process::Command::new("/usr/bin/defaults")
-        .args(["read", "-g", "AppleLocale"])
-        .output()
-        && out.status.success()
     {
-        return String::from_utf8(out.stdout).ok();
+        Some(
+            objc2_foundation::NSLocale::currentLocale()
+                .localeIdentifier()
+                .to_string(),
+        )
     }
     #[cfg(windows)]
     {
@@ -25,7 +25,8 @@ fn system() -> Option<String> {
             return String::from_utf16(&buf[..len as usize - 1]).ok();
         }
     }
-    env::var("LANG").ok()
+    #[cfg(not(target_os = "macos"))]
+    std::env::var("LANG").ok()
 }
 fn pins_path() -> std::io::Result<PathBuf> {
     oven_app::dirs::config_home()

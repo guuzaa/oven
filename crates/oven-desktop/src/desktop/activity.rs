@@ -1,14 +1,17 @@
 //! Desktop transcript layout and status for one published frame.
+mod pages;
 use crate::{
     i18n::{Caption, Key, Locale},
     model::{Frame, Row, RowKind},
 };
 use gpui::ListState;
+pub(super) use pages::Page;
 use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Item {
     Row(usize),
+    Page(usize, Page),
     Summary {
         first: usize,
         duration_ms: Option<u64>,
@@ -32,6 +35,9 @@ pub(super) struct Turn {
 pub(super) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
+    live: Vec<Item>,
+    // Retain byte ranges only, never copies of history text.
+    pages: std::collections::HashMap<usize, Vec<Item>>,
     pub turns: Vec<Turn>,
     toggled: HashSet<usize>,
     expand_steps: bool,
@@ -46,6 +52,7 @@ impl Activity {
             ..Default::default()
         };
         activity.rebuild(&frame.history.rows);
+        activity.update_live(frame, 0, None);
         activity
     }
 
@@ -115,11 +122,18 @@ impl Activity {
                     open,
                 });
             }
-            self.items.extend(
-                (first..turn.len())
-                    .filter(|&i| open || visible(i))
-                    .map(|i| Item::Row(start + i)),
-            );
+            for i in (first..turn.len()).filter(|&i| open || visible(i)) {
+                let index = start + i;
+                if pages::candidate(&turn[i]) {
+                    let parts = self
+                        .pages
+                        .entry(index)
+                        .or_insert_with(|| pages::split(index, &turn[i].body));
+                    self.items.extend_from_slice(parts);
+                } else {
+                    self.items.push(Item::Row(index));
+                }
+            }
             start += turn.len();
         }
     }
@@ -166,14 +180,49 @@ impl Activity {
         );
     }
 
-    pub fn len(&self, f: &Frame) -> usize {
-        self.items.len() + f.live.len()
+    pub fn len(&self) -> usize {
+        self.items.len() + self.live.len()
     }
-    pub fn item(&self, f: &Frame, position: usize) -> Item {
+
+    pub fn item(&self, position: usize) -> Item {
         self.items
             .get(position)
             .copied()
-            .unwrap_or_else(|| Item::Row(f.history.rows.len() + (position - self.items.len())))
+            .unwrap_or_else(|| self.live[position - self.items.len()])
+    }
+
+    fn update_live(&mut self, f: &Frame, shared: usize, previous: Option<&Row>) -> usize {
+        let base = f.history.rows.len();
+        let prefix = self.live.partition_point(|item| match item {
+            Item::Row(i) | Item::Page(i, _) => *i < base + shared,
+            Item::Summary { .. } => unreachable!(),
+        });
+        let mut preserved = prefix;
+        let mut changed = f.live.iter().enumerate().skip(shared).peekable();
+        if let Some(&(i, row)) = changed.peek()
+            && pages::candidate(row)
+        {
+            changed.next();
+            preserved = pages::update(
+                &mut self.live,
+                prefix,
+                base + i,
+                &row.body,
+                previous
+                    .filter(|old| old.kind == row.kind)
+                    .map(|old| old.body.as_str()),
+            );
+        } else {
+            self.live.truncate(prefix);
+        }
+        for (i, row) in changed {
+            if pages::candidate(row) {
+                self.live.extend(pages::split(base + i, &row.body));
+            } else {
+                self.live.push(Item::Row(base + i));
+            }
+        }
+        preserved
     }
 
     pub fn row(f: &Frame, index: usize) -> Option<&Row> {
@@ -230,35 +279,40 @@ impl Activity {
         }
     }
 
-    pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) {
+    // Return the first list item whose contents or measurement may have changed.
+    pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) -> Option<usize> {
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             let shared = shared_prefix(&previous.live, &f.live);
             if shared == f.live.len() && shared == previous.live.len() {
-                return;
+                return None;
             }
-            self.revision += 1;
-            self.items.len() + shared
+            self.items.len()
+                + self.update_live(f, shared, previous.live.get(shared).map(Arc::as_ref))
         } else {
             let shared = shared_prefix(&previous.history.rows, &f.history.rows);
             self.toggled.retain(|&i| i < shared);
+            self.pages.retain(|&i, _| i < shared);
             self.rebuild(&f.history.rows);
+            self.live.clear();
+            self.update_live(f, 0, None);
             self.items
                 .iter()
                 .take_while(|item| match item {
-                    Item::Row(i) => *i < shared,
+                    Item::Row(i) | Item::Page(i, _) => *i < shared,
                     Item::Summary { first, .. } => *first < shared,
                 })
                 .count()
         };
-        let len = self.len(f);
+        let len = self.len();
         let old = list.item_count();
         if len != old {
             list.splice(old.min(len)..old, len.saturating_sub(old));
         }
-        if len == 0 {
-            return;
+        let changed = prefix.min(old.min(len).saturating_sub(1));
+        if len > 0 {
+            list.remeasure_items(changed..len);
         }
-        list.remeasure_items(prefix.min(old.min(len).saturating_sub(1))..len);
+        Some(changed)
     }
 }
 
@@ -272,6 +326,30 @@ fn shared_prefix(a: &[Arc<Row>], b: &[Arc<Row>]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_reply_pages_preserve_raw_message_and_outline_indices() {
+        let rows = [
+            Arc::new(Row::new(RowKind::User, "question")),
+            Arc::new(Row::new(
+                RowKind::Assistant,
+                "A long response with **formatting**.\n\n".repeat(64),
+            )),
+            Arc::new(Row::new(RowKind::User, "follow up")),
+        ];
+        let mut activity = Activity::default();
+        activity.rebuild(&rows);
+        assert_eq!(activity.turns[0].reply, Some(1));
+        assert_eq!(activity.turns[1].user, 2);
+        let next = activity.turns[1].item;
+        assert!(next > 2);
+        assert!(
+            activity.items[1..next]
+                .iter()
+                .all(|item| matches!(item, Item::Page(1, _)))
+        );
+        assert_eq!(activity.item(next), Item::Row(2));
+    }
+
     #[test]
     fn step_preferences_rebuild_existing_turns_and_keep_live_tail() {
         use crate::runtime::preferences::General;

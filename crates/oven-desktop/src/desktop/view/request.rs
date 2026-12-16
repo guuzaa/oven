@@ -92,7 +92,7 @@ impl Desktop {
                         .child(c.reading.row(
                             c.frame.history.rows.len() + c.frame.live.len(),
                             &row,
-                            c.list.item_count(),
+                            (c.list.item_count(), activity::Page::whole(&row)),
                             cx.weak_entity(),
                             style,
                             false,

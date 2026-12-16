@@ -1,0 +1,359 @@
+//! Cache fixed-layout siblings independently. GPUI tracks bounds, hover,
+//! opacity and child notifications. Keys cover data read from the controller.
+//! Cached roots lay out independently. Give them explicit full dimensions
+//! on axes where an ordinary flex child would stretch to fill its parent.
+use super::*;
+
+pub(in crate::desktop) struct Regions {
+    pub(super) project: Region<ProjectKey>,
+    pub(super) usage: Region<UsageKey>,
+    pub(super) controls: Region<ControlsKey>,
+    pub(super) modes: Region<ModesKey>,
+    pub(super) sidebar: Region<SidebarKey>,
+    pub(super) header: Region<HeaderKey>,
+    pub(super) general: Region<GeneralKey>,
+    pub(super) outline: Region<OutlineKey>,
+    pub(super) notes: Region<NotesKey>,
+}
+
+impl Regions {
+    pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Self {
+        Self {
+            modes: Region::new(cx, |s, w, cx| {
+                s.modes(w, &s.chats[&s.active.unwrap()], cx)
+                    .into_any_element()
+            }),
+            project: Region::new(cx, |s, _, cx| s.project_picker(cx).into_any_element()),
+            usage: Region::new(cx, |s, _, _| s.usage_bar().into_any_element()),
+            controls: Region::new(cx, |s, _, cx| {
+                s.composer_controls(&s.chats[&s.active.unwrap()], cx)
+                    .into_any_element()
+            }),
+            sidebar: Region::new(cx, |s, w, cx| s.sidebar(w, cx).into_any_element()),
+            header: Region::new(cx, |s, w, cx| {
+                s.header(w, &s.chats[&s.active.unwrap()], cx)
+                    .into_any_element()
+            }),
+            general: Region::new(cx, |s, w, cx| s.preferences_view(w, cx).into_any_element()),
+            outline: Region::new(cx, |s, _, cx| s.turn_rail(cx).into_any_element()),
+            notes: Region::new(cx, |s, w, cx| s.preferences_view(w, cx).into_any_element()),
+        }
+    }
+}
+
+pub(super) trait Snapshot: PartialEq + 'static {
+    fn capture(s: &Desktop, w: &Window, _: &App) -> Self;
+}
+
+#[derive(PartialEq)]
+pub(super) struct ProjectKey {
+    chat: Option<ChatId>,
+    theme: Theme,
+    lang: Locale,
+}
+
+impl Snapshot for ProjectKey {
+    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+        Self {
+            chat: s.active,
+            theme: s.theme,
+            lang: s.lang,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct UsageKey {
+    theme: Theme,
+    lang: Locale,
+    branch: Option<String>,
+    usage: oven_llm::Usage,
+    window: Option<u32>,
+    provider_ms: u64,
+}
+
+impl Snapshot for UsageKey {
+    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+        let frame = &s.chats[&s.active.unwrap()].frame;
+        Self {
+            theme: s.theme,
+            lang: s.lang,
+            branch: s.git_branch.clone(),
+            usage: frame
+                .response
+                .map_or(frame.levels.last_turn_usage, |r| r.usage),
+            window: frame.levels.context_window,
+            provider_ms: frame.response.map_or(0, |r| r.provider_ms),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct ModesKey {
+    chat: ChatId,
+    theme: Theme,
+    lang: Locale,
+    modes: Arc<Vec<AgentMode>>,
+    current: AgentMode,
+    cursor: Option<usize>,
+    width: Pixels,
+    height: Pixels,
+    offset: Point<Pixels>,
+}
+
+impl Snapshot for ModesKey {
+    fn capture(s: &Desktop, w: &Window, _: &App) -> Self {
+        let chat = s.active.unwrap();
+        let c = &s.chats[&chat];
+        Self {
+            chat,
+            theme: s.theme,
+            lang: s.lang,
+            modes: c.frame.modes.clone(),
+            current: c.frame.levels.mode,
+            cursor: c.mode_cursor,
+            width: s.chat_width(w),
+            height: w.viewport_size().height,
+            offset: c.mode_scroll.offset(),
+        }
+    }
+}
+
+impl Region<ModesKey> {
+    pub(super) fn menu(
+        &self,
+        s: &Desktop,
+        w: &Window,
+        cx: &App,
+        scroll: &ScrollHandle,
+    ) -> AnyElement {
+        // Descriptions can wrap. Measure naturally on open, then reuse the
+        // measured height while the viewport, content and scroll stay fixed.
+        let height = scroll.bounds().size.height;
+        if height <= px(0.) || self.0.read(cx).last.is_none() {
+            return self.0.clone().into_any_element();
+        }
+        self.element(s, w, cx, div().w_full().h(height))
+    }
+}
+
+// The model picker and pending prompts are rendered outside this cache.
+// Keep the editable field independent so IME and caret updates stay live.
+#[derive(PartialEq)]
+pub(super) struct ControlsKey {
+    chat: ChatId,
+    theme: Theme,
+    lang: Locale,
+    phase: oven_app::AppPhase,
+    setup: bool,
+    enabled: bool,
+    mode: AgentMode,
+    expanded: bool,
+    model: String,
+}
+
+impl Snapshot for ControlsKey {
+    fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
+        let chat = s.active.unwrap();
+        let c = &s.chats[&chat];
+        let levels = &c.frame.levels;
+        Self {
+            chat,
+            theme: s.theme,
+            lang: s.lang,
+            phase: levels.phase.clone(),
+            setup: levels.provider.needs_setup(),
+            enabled: c.can_submit_message(cx),
+            mode: levels.mode,
+            expanded: c.mode_cursor.is_some(),
+            model: levels.model.clone(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct SidebarKey {
+    revision: u64,
+    active: Option<ChatId>,
+    settings: bool,
+    theme: Theme,
+    lang: Locale,
+    status: Vec<(ChatId, bool, bool)>,
+    offset: Point<Pixels>,
+}
+
+impl Snapshot for SidebarKey {
+    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+        Self {
+            revision: s.sidebar.revision,
+            active: s.active,
+            settings: s.in_settings(),
+            theme: s.theme,
+            lang: s.lang,
+            status: s
+                .chats
+                .iter()
+                .map(|(&id, c)| (id, c.pending().is_some(), c.frame.levels.phase.is_active()))
+                .collect(),
+            offset: s.sidebar.tree_scroll.offset(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct HeaderKey {
+    style: TranscriptContext,
+    sidebar: bool,
+    settings: bool,
+    width: Pixels,
+    title: String,
+    notice: Option<String>,
+    files: usize,
+}
+
+impl Snapshot for HeaderKey {
+    fn capture(s: &Desktop, w: &Window, _: &App) -> Self {
+        let chat = s.active.unwrap();
+        let c = &s.chats[&chat];
+        Self {
+            style: TranscriptContext {
+                chat,
+                panel: c.background_panel(),
+                theme: s.theme,
+                lang: s.lang,
+            },
+            sidebar: s.sidebar.open,
+            settings: s.in_settings(),
+            width: w.viewport_size().width,
+            title: c.title(s.lang),
+            notice: c.notice().map(str::to_owned),
+            files: c.frame.history.files.len(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct NotesKey {
+    chat: ChatId,
+    search_focused: bool,
+    can_compact: bool,
+    rows: usize,
+    theme: Theme,
+    lang: Locale,
+    revision: u64,
+    cursor: Option<usize>,
+    offset: Point<Pixels>,
+}
+
+impl Snapshot for NotesKey {
+    fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
+        let chat = s.active.unwrap();
+        let c = &s.chats[&chat];
+        let n = &c.notes;
+        Self {
+            chat,
+            search_focused: n.search.read(cx).focus.is_focused(w),
+            can_compact: c.can_compact_notes(),
+            rows: n.rows.len(),
+            theme: s.theme,
+            lang: s.lang,
+            revision: n.results.revision,
+            cursor: n.results.cursor,
+            offset: n.scroll.0.borrow().base_handle.offset(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct GeneralKey {
+    theme: Theme,
+    lang: Locale,
+    settings: runtime::preferences::General,
+    has_project: bool,
+    section: Option<Section>,
+    cursor: Option<usize>,
+}
+
+impl Snapshot for GeneralKey {
+    fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
+        Self {
+            theme: s.theme,
+            lang: s.lang,
+            settings: *cx.global(),
+            has_project: s.active.is_some(),
+            section: s.preferences.section,
+            cursor: s.preferences.cursor,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct OutlineKey {
+    theme: Theme,
+    lang: Locale,
+    current: Option<(ChatId, usize)>,
+    count: usize,
+    offset: Point<Pixels>,
+}
+
+impl Snapshot for OutlineKey {
+    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+        Self {
+            theme: s.theme,
+            lang: s.lang,
+            current: s.chat_layout.current.get(),
+            count: s.chats[&s.active.unwrap()].activity.turns.len(),
+            offset: s.chat_layout.scroll.0.borrow().base_handle.offset(),
+        }
+    }
+}
+
+type Draw = fn(&Desktop, &Window, &Context<Desktop>) -> AnyElement;
+
+pub(super) struct Region<K: 'static>(Entity<RegionView<K>>);
+struct RegionView<K> {
+    owner: WeakEntity<Desktop>,
+    draw: Draw,
+    last: Option<K>,
+}
+
+impl<K: Snapshot> Region<K> {
+    fn new(cx: &mut Context<Desktop>, draw: Draw) -> Self {
+        let owner = cx.weak_entity();
+        Self(cx.new(|_| RegionView {
+            owner,
+            draw,
+            last: None,
+        }))
+    }
+
+    pub(super) fn element(&self, s: &Desktop, w: &Window, cx: &App, mut layout: Div) -> AnyElement {
+        // A fresh region has no stale paint commands. Populate its cache on
+        // the first frame so that the next animation frame can reuse it.
+        if self
+            .0
+            .read(cx)
+            .last
+            .as_ref()
+            .is_none_or(|last| *last == K::capture(s, w, cx))
+        {
+            self.0
+                .clone()
+                .cached(layout.style().clone())
+                .into_any_element()
+        } else {
+            self.0.clone().into_any_element()
+        }
+    }
+}
+
+impl<K: Snapshot> Render for RegionView<K> {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.owner
+            .update(cx, |s, cx| {
+                self.last = Some(K::capture(s, w, cx));
+                (self.draw)(s, w, cx)
+            })
+            .unwrap()
+    }
+}

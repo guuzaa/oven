@@ -9,11 +9,37 @@ impl Desktop {
             .map(|i| &self.chats[&i])
             .filter(|c| c.in_settings());
         let (title, content) = match nested {
-            None => (Key::Preferences, self.preferences_view(w, cx)),
+            None if matches!(self.preferences.section, None | Some(Section::General))
+                && self.preferences.dropdown.is_none() =>
+            {
+                (
+                    Key::Preferences,
+                    self.regions
+                        .general
+                        .element(self, w, cx, div().flex_1().min_h_0()),
+                )
+            }
+            None if self.preferences.section == Some(Section::Memory)
+                && self.active.is_some_and(|id| {
+                    let n = &self.chats[&id].notes;
+                    n.selected.is_none() && !n.busy && n.error.is_none()
+                }) =>
+            {
+                (
+                    Key::Preferences,
+                    self.regions
+                        .notes
+                        .element(self, w, cx, div().flex_1().min_h_0()),
+                )
+            }
+            None => (
+                Key::Preferences,
+                self.preferences_view(w, cx).into_any_element(),
+            ),
             Some(c) => match c.panel() {
-                Panel::Providers => (Key::Providers, self.providers(c, cx)),
-                Panel::Models => (Key::Models, self.models(w, c, cx)),
-                Panel::Setup => (Key::Configure, self.setup(w, c, cx)),
+                Panel::Providers => (Key::Providers, self.providers(c, cx).into_any_element()),
+                Panel::Models => (Key::Models, self.models(w, c, cx).into_any_element()),
+                Panel::Setup => (Key::Configure, self.setup(w, c, cx).into_any_element()),
                 _ => unreachable!("unexpected settings panel"),
             },
         };
@@ -68,7 +94,13 @@ impl Desktop {
                     .overflow_hidden()
                     .child(header)
                     .children(nested.and_then(|c| self.alert(c, cx)))
-                    .child(ui::reveal(content, "settings-enter")),
+                    .child(
+                        column()
+                            .relative()
+                            .flex_1()
+                            .child(content)
+                            .child(ui::fade_overlay("settings-enter", t.page, 0.)),
+                    ),
             )
     }
 
@@ -103,7 +135,7 @@ impl Desktop {
                     .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
             );
         }
-        let page = div().flex().flex_1().min_h_0().child(menu);
+        let page = div().flex().size_full().flex_1().min_h_0().child(menu);
         let content = match p.section {
             None | Some(Section::General) => self.general_preferences(cx),
             // The virtualized list and note detail own their scroll view.
@@ -438,8 +470,10 @@ impl Desktop {
                 ),
             )
             .child(t.muted(self.t(Key::ConfigHint)));
-        if p.initial.is_some() && !p.busy {
-            for (name, field) in runtime::settings::LABELS.iter().zip(&p.fields) {
+        if let Some(form) = &p.config
+            && !p.busy
+        {
+            for (name, field) in runtime::settings::LABELS.iter().zip(&form.fields) {
                 config = config.child(
                     bar()
                         .child(div().flex_1().child(self.t(*name)))
@@ -460,7 +494,7 @@ impl Desktop {
             config = config.child(
                 bar()
                     .mt_1()
-                    .when(p.initial.is_some(), |b| {
+                    .when(p.config.is_some(), |b| {
                         b.child(
                             t.button("save-config", self.t(Key::Save), true)
                                 .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx))),

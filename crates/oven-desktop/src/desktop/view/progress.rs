@@ -60,7 +60,7 @@ impl Desktop {
             _ => status,
         };
         if running {
-            summary = summary.child(self.answer_dots(cx));
+            summary = summary.child(self.answer_dots());
         }
         summary = summary.child(t.muted(text).flex_1().min_w_0().truncate());
         let mut progress = column().gap_1().child(summary);

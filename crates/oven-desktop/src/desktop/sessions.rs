@@ -139,8 +139,8 @@ impl Desktop {
             {
                 self.sidebar.remember(
                     chat.root.clone(),
+                    key.clone(),
                     runtime::SavedChat {
-                        id: key.clone(),
                         modified,
                         title: chat.title(self.lang),
                     },

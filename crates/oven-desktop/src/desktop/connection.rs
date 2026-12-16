@@ -47,7 +47,41 @@ impl Desktop {
         };
         let prior = self.navigation.take_shutdown(id.as_deref());
         let (rx, done) = self.workers.open(root.clone(), id.clone(), prior);
-        Self::on_result(rx, cx, move |s, result, cx| {
+        self.wait_for_open(i, OpenRequest { root, id, draft }, rx, done, cx);
+    }
+
+    pub(super) fn resume_open(
+        &mut self,
+        i: ChatId,
+        project: runtime::Opening,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime::Opening { root, ready, done } = project;
+        self.wait_for_open(
+            i,
+            OpenRequest {
+                root,
+                id: None,
+                draft: None,
+            },
+            ready,
+            done,
+            cx,
+        );
+    }
+
+    fn wait_for_open(
+        &mut self,
+        i: ChatId,
+        request: OpenRequest,
+        mut rx: oneshot::Receiver<anyhow::Result<runtime::Connection>>,
+        done: oneshot::Receiver<()>,
+        cx: &mut Context<Self>,
+    ) {
+        let apply = move |s: &mut Self,
+                          result: anyhow::Result<runtime::Connection>,
+                          cx: &mut Context<Self>| {
+            let OpenRequest { root, id, draft } = request;
             if !s.navigation.finish(i, id.as_deref()) {
                 if result.is_ok() {
                     drop(result);
@@ -69,7 +103,12 @@ impl Desktop {
             };
 
             s.attach_chat(i, OpenRequest { root, id, draft }, conn, done, cx);
-        });
+        };
+        if let Ok(result) = rx.try_recv() {
+            apply(self, result, cx);
+        } else {
+            Self::on_result(rx, cx, apply);
+        }
     }
     fn attach_chat(
         &mut self,
@@ -86,7 +125,7 @@ impl Desktop {
             Some(id) => self
                 .sidebar
                 .history(&root)
-                .and_then(|entries| entries.iter().find(|item| &item.id == id))
+                .and_then(|entries| entries.get(id))
                 .map(|item| item.modified)
                 .or_else(|| Some(std::time::SystemTime::now())),
         };
@@ -149,6 +188,8 @@ impl Desktop {
         let Some(chat) = self.chats.get_mut(&i) else {
             return;
         };
+        let sidebar_revision = self.sidebar.revision;
+        let was_running = chat.frame.levels.phase.is_active();
         let old = chat.panel();
         let pending = chat.pending().map(|p| p.id);
         let notify = frame.notice != chat.frame.notice;
@@ -157,8 +198,10 @@ impl Desktop {
         {
             self.sidebar.invalidate();
         }
-        let finished = chat.frame.levels.phase.is_active() && frame.levels.phase.is_idle();
+        let finished = was_running && frame.levels.phase.is_idle();
         chat.update(frame, cx);
+        let status_changed = was_running != chat.frame.levels.phase.is_active()
+            || pending != chat.pending().map(|p| p.id);
         if self.active == Some(i)
             && !self.preferences.open
             && !self.sidebar.filtering
@@ -174,10 +217,18 @@ impl Desktop {
         if notify {
             cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(NOTICE_DURATION).await;
-                let _ = view.update(cx, |_, cx| cx.notify());
+                let _ = view.update(cx, |s, cx| {
+                    if s.active == Some(i) {
+                        cx.notify();
+                    }
+                });
             })
             .detach()
         }
-        cx.notify();
+        // Background token deltas change no visible rows. Keep processing
+        // their snapshots, but repaint only on a sidebar or active chat change.
+        if self.active == Some(i) || status_changed || self.sidebar.revision != sidebar_revision {
+            cx.notify();
+        }
     }
 }

@@ -171,38 +171,29 @@ impl Desktop {
             return;
         }
         use sidebar::SearchTarget;
-        let mut results = Vec::new();
-        let mut row = 0;
-        for group in self.groups(cx) {
-            // The empty project's New chat action is inside its folder row.
-            if group.chats.is_empty() {
-                results.push((row, &group.root, None));
+        let groups = self.groups(cx);
+        let mut current = None;
+        let mut count = 0;
+        for group in groups {
+            if current.is_none()
+                && let Some(target) = &self.sidebar.search_target
+            {
+                current = group.result_position(target).map(|i| count + i);
             }
-            row += 1;
-            for item in &group.chats {
-                results.push((row, &group.root, Some(item)));
-                row += 1;
-            }
+            count += group.result_count();
         }
-        let current =
-            results.iter().position(
-                |(_, root, item)| match (&self.sidebar.search_target, item) {
-                    (Some(SearchTarget::NewChat(path)), None) => path == *root,
-                    (Some(target), Some(item)) => target.matches(&item.target),
-                    _ => false,
-                },
-            );
-        let confirm = k.key == "enter" || k.key == "f10";
-        let index = if confirm {
+        let index = if matches!(k.key.as_str(), "enter" | "f10") {
             current.unwrap_or(0)
-        } else if let Some(i) = next_index(results.len(), current, k.key == "up") {
-            i
+        } else if let Some(next) = next_index(count, current, k.key == "up") {
+            next
         } else {
             return;
         };
-        let Some(&(row, root, item)) = results.get(index) else {
+        let Some((row, group, index)) = sidebar::result_at(groups, index) else {
             return;
         };
+        let root = &group.root;
+        let item = group.chats.get(index);
         match k.key.as_str() {
             "enter" => match item {
                 Some(item) => self.select_session(item.target.clone(), cx),
@@ -216,7 +207,9 @@ impl Desktop {
                 self.show_menu(self.sidebar.search.read(cx).bounds().bottom_left(), subject);
             }
             _ => {
-                self.sidebar.tree_scroll.scroll_to_item(row);
+                self.sidebar
+                    .result_scroll
+                    .scroll_to_item(row, ScrollStrategy::Nearest);
                 self.sidebar.search_target = Some(match item {
                     Some(item) => SearchTarget::Chat(item.target.clone()),
                     None => SearchTarget::NewChat(root.clone()),
@@ -257,11 +250,15 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        let fields = &self.preferences.fields;
-        if fields.iter().any(|f| f.read(cx).composing()) {
+        let p = &self.preferences;
+        let fields = p
+            .config
+            .as_ref()
+            .filter(|_| p.section == Some(Section::Config) && !p.busy)
+            .map(|form| &form.fields);
+        if fields.is_some_and(|fields| fields.iter().any(|f| f.read(cx).composing())) {
             return;
         }
-        let p = &self.preferences;
         let sections = Section::available(self.active.is_some());
         let choices = match p.section {
             None => sections.len(),
@@ -295,10 +292,15 @@ impl Desktop {
             }
             _ if p.section != Some(Section::Config) => return,
             "s" if cmd => self.config_task(true, cx),
-            "enter" if fields.iter().any(|f| f.read(cx).focus.is_focused(w)) => {
+            "enter"
+                if fields.is_some_and(|fields| {
+                    fields.iter().any(|f| f.read(cx).focus.is_focused(w))
+                }) =>
+            {
                 self.config_task(true, cx)
             }
-            "tab" if self.preferences.initial.is_some() && !self.preferences.busy => {
+            "tab" => {
+                let Some(fields) = fields else { return };
                 cycle_focus(&fields.each_ref(), k.modifiers.shift, w, cx);
             }
             _ => return,
@@ -333,7 +335,10 @@ impl Desktop {
             match k.key.as_str() {
                 "escape" => c.mode_cursor = None,
                 "up" | "down" => {
-                    c.mode_cursor = next_index(c.frame.modes.len(), Some(index), k.key == "up")
+                    c.mode_cursor = next_index(c.frame.modes.len(), Some(index), k.key == "up");
+                    if let Some(next) = c.mode_cursor {
+                        c.mode_scroll.scroll_to_item(next);
+                    }
                 }
                 "enter" => {
                     if let Some(&mode) = c.frame.modes.get(index) {

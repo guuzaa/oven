@@ -57,6 +57,12 @@ pub(super) const MODES: [Option<oven_app::AgentMode>; 4] = [
     Some(oven_app::AgentMode::Agent),
 ];
 
+pub(super) struct ConfigForm {
+    pub fields: [Entity<Field>; 3],
+    initial: Values,
+}
+
+#[derive(Default)]
 pub(super) struct Preferences {
     pub extension: Option<super::extensions::Extensions>,
     pub section: Option<Section>,
@@ -64,26 +70,9 @@ pub(super) struct Preferences {
     pub dropdown: Option<Dropdown>,
     pub open: bool,
     pub expanded_provider: Option<String>,
-    pub fields: [Entity<Field>; 3],
-    pub initial: Option<Values>,
+    pub config: Option<ConfigForm>,
     pub status: Option<Key>,
     pub busy: bool,
-}
-impl Preferences {
-    pub fn new(cx: &mut App) -> Self {
-        Self {
-            extension: None,
-            section: None,
-            cursor: None,
-            dropdown: None,
-            open: false,
-            expanded_provider: None,
-            fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
-            initial: None,
-            status: None,
-            busy: false,
-        }
-    }
 }
 impl Desktop {
     pub(super) fn open_dropdown(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
@@ -182,6 +171,7 @@ impl Desktop {
         match section {
             Section::Mcp | Section::Skills => self.load_extensions(section, cx),
             Section::Memory => self.reload_notes(cx),
+            Section::Config if self.preferences.config.is_none() => self.config_task(false, cx),
             _ => {}
         }
         self.preferences.cursor = None;
@@ -241,7 +231,12 @@ impl Desktop {
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().close_pickers()
         }
-        self.config_task(false, cx);
+        // A new dialog reads fresh values on first use. Section changes
+        // within this dialog keep the same fields and any unsaved edits.
+        if !self.preferences.busy {
+            self.preferences.config = None;
+            self.preferences.status = None;
+        }
         cx.notify()
     }
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
@@ -261,8 +256,9 @@ impl Desktop {
             return;
         }
         let job = if save {
-            let Some(old) = prefs.initial else { return };
-            let inputs = prefs.fields.each_ref().map(|f| f.read(cx).text.as_str());
+            let Some(form) = &prefs.config else { return };
+            let old = form.initial;
+            let inputs = form.fields.each_ref().map(|f| f.read(cx).text.as_str());
             let Ok(new) = settings::validate(inputs) else {
                 prefs.status = Some(Key::BadNumbers);
                 cx.notify();
@@ -274,7 +270,7 @@ impl Desktop {
                     .unwrap_or(Err(Key::ConfigFailed))
             })
         } else {
-            prefs.initial = None;
+            prefs.config = None;
             self.workers.read(async {
                 tokio::task::spawn_blocking(settings::load)
                     .await
@@ -289,8 +285,12 @@ impl Desktop {
             p.busy = false;
             match result {
                 Ok(values) => {
-                    p.initial = Some(values);
-                    for (field, value) in p.fields.iter().zip(values) {
+                    let form = p.config.get_or_insert_with(|| ConfigForm {
+                        fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
+                        initial: values,
+                    });
+                    form.initial = values;
+                    for (field, value) in form.fields.iter().zip(values) {
                         field.update(cx, |f, cx| f.set(value.to_string(), cx))
                     }
                     p.status = save.then_some(Key::ConfigSaved);

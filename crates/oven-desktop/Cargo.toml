@@ -16,6 +16,7 @@ oven-llm = { workspace = true }
 anyhow = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }
+indexmap = "2.15"
 pulldown-cmark = { workspace = true }
 toml = { workspace = true }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
@@ -28,6 +29,8 @@ url = "2"
 uuid = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSString"] }
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(windows)'.dependencies]

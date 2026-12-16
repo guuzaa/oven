@@ -6,22 +6,120 @@ use crate::{
 };
 use gpui::{Context, EntityInputHandler, KeyDownEvent, Keystroke, Window, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 // Enabled only by the isolated --window-check render benchmark.
 #[derive(Default)]
 pub(crate) struct RenderCheck {
-    pub stage: Option<&'static str>,
+    update: Option<(Instant, Duration)>,
+    stage: Option<&'static str>,
     ticks: usize,
+    redraw_pending: bool,
+    mode_change: Option<(AgentMode, Instant)>,
+    notes_open: Option<Instant>,
+    startup: Option<Instant>,
+    project: Option<Instant>,
 }
 
 impl RenderCheck {
+    pub fn new(start: Instant) -> Self {
+        Self {
+            startup: Some(start),
+            project: Some(start),
+            ..Self::default()
+        }
+    }
+
+    // Allow the 140 ms transition to finish without forcing extra redraws.
+    fn settling(&mut self) -> bool {
+        if self.ticks < 2 {
+            self.ticks += 1;
+            return true;
+        }
+        self.stage = None;
+        self.ticks = 0;
+        false
+    }
+
+    pub(super) fn paint_probe(
+        &mut self,
+        chat: Option<&super::Chat>,
+    ) -> Option<impl gpui::IntoElement + use<>> {
+        use gpui::Styled;
+        let startup = self.startup.take();
+        let project = chat.and_then(|_| self.project.take());
+        let notes_ready = chat
+            .filter(|c| !c.notes.busy && c.notes.error.is_none())
+            .and_then(|_| self.notes_open.take());
+        let mode = chat.map(|c| c.frame.levels.mode);
+        let mode_changed = self
+            .mode_change
+            .filter(|(target, _)| Some(*target) == mode)
+            .map(|(_, sent)| sent);
+        if mode_changed.is_some() {
+            self.mode_change = None;
+        }
+        if project.is_some() {
+            self.stage = Some("intro");
+        }
+        let stage = self.stage;
+        let update = self.update.take();
+        if stage.is_none()
+            && startup.is_none()
+            && project.is_none()
+            && mode_changed.is_none()
+            && notes_ready.is_none()
+            || stage == Some("stream") && update.is_none()
+        {
+            return None;
+        }
+        self.redraw_pending = false;
+        let start = Instant::now();
+        Some(
+            gpui::canvas(
+                |_, _, _| Instant::now(),
+                move |_, laid_out, _, _| {
+                    let end = Instant::now();
+                    let elapsed = end - start;
+                    for (label, instant) in [
+                        ("startup", startup),
+                        ("project", project),
+                        ("mode-change", mode_changed),
+                        ("notes-open", notes_ready),
+                    ] {
+                        if let Some(begin) = instant {
+                            eprintln!("render {label} {}", (end - begin).as_micros());
+                        }
+                    }
+                    if let Some((sent, processing)) = update {
+                        eprintln!("render stream-latency {}", (end - sent).as_micros());
+                        eprintln!("render stream-work {}", (processing + elapsed).as_micros());
+                    }
+                    if let Some(stage) = stage {
+                        eprintln!("render {stage} {}", elapsed.as_micros());
+                        eprintln!(
+                            "phases {stage} {} {}",
+                            (laid_out - start).as_micros(),
+                            (end - laid_out).as_micros()
+                        );
+                    }
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+    }
+
     fn sample(&mut self, stage: &'static str, cx: &mut Context<Desktop>) -> bool {
         if self.ticks == 24 {
             *self = Self::default();
             return false;
         }
         self.stage = Some(stage);
+        self.redraw_pending = true;
         self.ticks += 1;
         cx.notify();
         true
@@ -32,7 +130,9 @@ impl RenderCheck {
 pub(crate) enum WindowCheck {
     #[default]
     Open,
+    LongDraft,
     ModeMenu(gpui::Bounds<gpui::Pixels>),
+    ModeMoved(gpui::Bounds<gpui::Pixels>),
     ModelMenu(gpui::Bounds<gpui::Pixels>),
     Mode(AgentMode),
     Streaming,
@@ -48,9 +148,13 @@ pub(crate) enum WindowCheck {
     DragStart(gpui::Point<gpui::Pixels>, gpui::Pixels),
     DragEnd(gpui::Pixels),
     Latest,
+    AppendReply,
+    ReadPage(usize),
+    CheckPage(usize),
     Files,
     Patch,
     Timeline,
+    CachedTimeline,
     ChatTab,
     FilesTab,
     TraceTab,
@@ -84,11 +188,13 @@ pub(crate) enum WindowCheck {
     SettingsClosed,
     Restored,
     Notes,
+    NotesEnd,
     NotePreview,
     NoteEditor,
     MemoryAway,
     MemoryReturn,
     Handoff,
+    HistorySearch,
     FirstChat,
     Refused,
     Configured,
@@ -113,11 +219,28 @@ impl WindowCheck {
         w: &mut Window,
         cx: &mut Context<Desktop>,
     ) -> Option<bool> {
+        // A timer tick can run before the window gets a frame. Never
+        // overwrite a pending update or count it as another sample.
+        if desktop
+            .render_check
+            .as_ref()
+            .is_some_and(|check| check.redraw_pending)
+        {
+            return None;
+        }
         if desktop.navigation.loading() || desktop.branching {
             return None;
         }
         if desktop.error.is_some() || desktop.chats.is_empty() {
             return Some(false);
+        }
+        if matches!(self, Self::Open | Self::ModeMenu(_) | Self::Settings)
+            && desktop
+                .render_check
+                .as_mut()
+                .is_some_and(RenderCheck::settling)
+        {
+            return None;
         }
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -153,7 +276,9 @@ impl WindowCheck {
             | Self::FieldMenu
             | Self::DraftBranch => self.branching(desktop, w, cx),
             Self::Open
+            | Self::LongDraft
             | Self::ModeMenu(_)
+            | Self::ModeMoved(_)
             | Self::ModelMenu(_)
             | Self::Mode(_)
             | Self::Streaming
@@ -168,12 +293,16 @@ impl WindowCheck {
             Self::Reading
             | Self::Updated
             | Self::Latest
-            | Self::Files
+            | Self::AppendReply
+            | Self::ReadPage(_)
+            | Self::CheckPage(_) => self.reading(desktop, w, cx),
+            Self::Files
             | Self::Patch
             | Self::Timeline
+            | Self::CachedTimeline
             | Self::ChatTab
             | Self::FilesTab
-            | Self::TraceTab => self.reading(desktop, w, cx),
+            | Self::TraceTab => self.file_tabs(desktop, w, cx),
             Self::Providers
             | Self::Preset
             | Self::Custom
@@ -202,8 +331,10 @@ impl WindowCheck {
             | Self::BackFromSettings
             | Self::CloseSettingsDialog
             | Self::SettingsClosed => self.navigation(desktop, w, cx),
+            Self::HistorySearch => search::advance(desktop, w, cx),
             Self::Restored
             | Self::Notes
+            | Self::NotesEnd
             | Self::NotePreview
             | Self::NoteEditor
             | Self::MemoryAway
@@ -221,6 +352,7 @@ mod navigation;
 mod providers;
 mod questions;
 mod reading;
+mod search;
 mod settings;
 
 fn left_click(position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut Context<Desktop>) {

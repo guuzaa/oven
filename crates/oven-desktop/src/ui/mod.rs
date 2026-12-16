@@ -8,7 +8,7 @@ mod overlay;
 mod theme;
 pub use form::labeled_field;
 use gpui::{prelude::*, *};
-pub use icon::Icon;
+pub use icon::{Icon, Icons};
 pub use list::panel_error;
 pub use overlay::{backdrop, overlay, popup};
 pub use theme::Theme;
@@ -21,12 +21,48 @@ pub const BODY: f32 = 15.;
 pub const RADIUS: f32 = 8.;
 pub const PANEL_RADIUS: f32 = 12.;
 
+// Run alongside native window creation. Resolving the default family
+// doesn't populate the platform's shaping and fallback caches for CJK.
+pub fn prewarm_text(text: &TextSystem, lang: crate::i18n::Locale) {
+    use crate::i18n::Key;
+    let normal = TextStyle::default().font();
+    let fonts = [FontWeight::NORMAL, FontWeight::MEDIUM, FontWeight::SEMIBOLD].map(|weight| Font {
+        weight,
+        ..normal.clone()
+    });
+    text.prewarm_fonts(&fonts);
+    let samples = [
+        (Key::StartHint, 12.),
+        (Key::Preferences, 14.),
+        (Key::Start, 20.),
+    ];
+    for (font, (label, size)) in fonts.iter().zip(samples) {
+        if let Some(ch) = lang.get(label).chars().next() {
+            text.layout_width(text.resolve_font(font), px(size), ch);
+        }
+    }
+}
+
 pub fn reveal<E: Styled + IntoElement + 'static>(element: E, id: &'static str) -> impl IntoElement {
     element.with_animation(
         id,
         Animation::new(std::time::Duration::from_millis(140)),
         |el, delta| el.opacity(0.65 + 0.35 * delta),
     )
+}
+
+// Keep the content at constant opacity so GPUI can replay its layout
+// and paint commands throughout the transition.
+pub fn fade_overlay(id: &'static str, color: u32, radius: f32) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .rounded(px(radius))
+        .with_animation(
+            id,
+            Animation::new(std::time::Duration::from_millis(140)),
+            move |el, delta| el.bg(rgb(color).opacity(0.35 * (1. - delta))),
+        )
 }
 
 struct Hint(Theme, SharedString);

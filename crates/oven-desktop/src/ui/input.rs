@@ -8,7 +8,17 @@ use unicode_segmentation::UnicodeSegmentation;
 pub struct PasteImage(pub Vec<u8>);
 impl EventEmitter<PasteImage> for Field {}
 
+#[derive(Clone, Copy, PartialEq)]
+struct DraftLayout {
+    width: Pixels,
+    lang: Locale,
+    theme: Theme,
+    focused: bool,
+    offset: Point<Pixels>,
+}
+
 pub struct Field {
+    draft_layout: std::cell::Cell<Option<DraftLayout>>,
     menu: Option<Point<Pixels>>,
     pub focus: FocusHandle,
     pub text: String,
@@ -70,12 +80,51 @@ fn word_boundary(text: &str, caret: usize, forward: bool) -> usize {
 }
 
 impl Field {
+    // GPUI can replay the text, caret and platform input handler between
+    // edits. Let the field measure itself again whenever wrapping may change.
+    pub fn composer_input(
+        field: &Entity<Self>,
+        chat_width: Option<Pixels>,
+        w: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let state = field.read(cx);
+        let Some(width) = chat_width else {
+            // A review panel can reflow the same draft at a different width.
+            state.draft_layout.take();
+            return field.clone().into_any_element();
+        };
+        let key = DraftLayout {
+            width,
+            lang: *cx.global(),
+            theme: Theme::current(w, cx),
+            focused: state.focus.is_focused(w),
+            offset: state.scroll.offset(),
+        };
+        if state.draft_layout.replace(Some(key)) == Some(key)
+            && !state.reveal
+            && state.menu.is_none()
+            && !state.composing()
+            && state.layout.is_some()
+        {
+            let height = state.bounds().size.height;
+            if height > px(0.) {
+                return field
+                    .clone()
+                    .cached(div().w_full().h(height).style().clone())
+                    .into_any_element();
+            }
+        }
+        field.clone().into_any_element()
+    }
+
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
     }
 
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
+            draft_layout: Default::default(),
             menu: None,
             focus: cx.focus_handle(),
             text: String::new(),

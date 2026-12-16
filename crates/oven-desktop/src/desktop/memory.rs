@@ -4,6 +4,7 @@ use oven_mem::{Memory, MemoryKind, MemoryStore};
 use runtime::memory::{load, preview, save};
 #[derive(Default)]
 pub(super) struct Results {
+    pub revision: u64,
     pub current: Option<bool>,
     pub query: String,
     pub cursor: Option<usize>,
@@ -16,6 +17,7 @@ impl Results {
     }
 
     fn rebuild(&mut self, rows: &[Memory]) {
+        self.revision += 1;
         self.cursor = None;
         self.indices.clear();
         if self.filtered() {
@@ -59,7 +61,7 @@ fn matches(note: &Memory, query: &str) -> bool {
 pub(super) struct Notes {
     pub results: Results,
     pub scroll: UniformListScrollHandle,
-    store: Arc<MemoryStore>,
+    store: Option<Arc<MemoryStore>>,
     pub rows: Vec<Memory>,
     pub search: Entity<Field>,
     pub description: Entity<Field>,
@@ -74,7 +76,7 @@ pub(super) struct Notes {
 }
 
 impl Notes {
-    pub(super) fn new(store: Arc<MemoryStore>, cx: &mut Context<Desktop>) -> Self {
+    pub(super) fn new(store: Option<Arc<MemoryStore>>, cx: &mut Context<Desktop>) -> Self {
         let search = Field::new(Key::NoteSearch, false, cx);
         cx.observe(&search, |s, field, cx| {
             if let Some(chat) = s.chats.values_mut().find(|c| c.notes.search == field) {
@@ -337,7 +339,8 @@ impl Desktop {
 
     pub(super) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let n = &mut self.chats.get_mut(&id).unwrap().notes;
+        let chat = self.chats.get_mut(&id).unwrap();
+        let n = &mut chat.notes;
         let Some(index) = n.selected else { return };
         if n.busy || n.body.read(cx).composing() || n.description.read(cx).composing() {
             return;
@@ -352,11 +355,19 @@ impl Desktop {
         let old = n.rows[index].clone();
         let importing = n.importing;
         let store = n.store.clone();
+        let root = chat.root.clone();
         let title = n.description.read(cx).text.clone();
         let body = n.body.read(cx).text.clone();
-        let job = self
-            .workers
-            .background(save(store, old, importing, title, body, expire));
+        let job = self.workers.background(async move {
+            // A minimal runtime profile can omit memory entirely. Build an
+            // editor-only index on the first write in that case.
+            let store = match store {
+                Some(store) => store,
+                None => runtime::memory::editor_store(&root).await,
+            };
+            let saved = save(store.clone(), old, importing, title, body, expire).await?;
+            Ok::<_, oven_mem::MemoryError>((store, saved))
+        });
         Self::on_result(job, cx, move |s, result, cx| {
             let visible = s.memory_chat() == Some(id);
             let Some(chat) = s.chats.get_mut(&id) else {
@@ -365,7 +376,8 @@ impl Desktop {
             let n = &mut chat.notes;
             n.busy = false;
             match result {
-                Ok(Some(note)) => {
+                Ok((store, Some(note))) => {
+                    n.store = Some(store);
                     if n.importing {
                         n.results = Results::default();
                         n.scroll = UniformListScrollHandle::new();
@@ -381,7 +393,7 @@ impl Desktop {
                         n.release_list();
                     }
                 }
-                Ok(None) => n.error = Some(Key::NoteChanged.into()),
+                Ok((_, None)) => n.error = Some(Key::NoteChanged.into()),
                 Err(e) => n.error = Some(e.to_string().into()),
             }
         });

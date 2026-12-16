@@ -11,6 +11,7 @@ use runtime::Workers;
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use tokio::runtime::Runtime;
 fn main() -> anyhow::Result<()> {
+    let started = std::time::Instant::now();
     // Finder doesn't inherit the terminal's PATH. Set it before starting threads.
     #[cfg(target_os = "macos")]
     {
@@ -40,26 +41,52 @@ fn main() -> anyhow::Result<()> {
     let window_check = std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--window-check");
+    let measure = window_check
+        && std::env::args_os()
+            .nth(4)
+            .is_some_and(|a| a == "--measure-render");
     let project = std::env::args_os()
         .nth(if window_check { 2 } else { 1 })
         .map(PathBuf::from)
-        .filter(|p| p.is_dir())
+        .filter(|p| !window_check || p.is_dir())
         .map(std::path::absolute)
         .transpose()?;
     anyhow::ensure!(
         !window_check || project.is_some(),
         "--window-check requires a project directory"
     );
-    let project = project.or_else(|| rt.block_on(runtime::startup_project()));
+    // Overlap disk reads with platform and window initialization.
+    let (configured, ready) = tokio::sync::oneshot::channel();
+    let preferences = rt.spawn_blocking(move || {
+        let settings = runtime::preferences::load();
+        let _ = configured.send(());
+        (settings, runtime::preferences::pins())
+    });
+    // GPUI enumerates Metal devices when it opens the first native window.
+    // Start driver discovery alongside AppKit initialization, without picking
+    // a device or changing GPUI's preference for low-power GPUs.
+    #[cfg(target_os = "macos")]
+    rt.spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
+    let workers = Arc::new(Workers::new(rt));
+    let startup = workers.startup(project, ready);
     let checked = Rc::new(Cell::new(false));
     let passed = checked.clone();
     let quit_status = checked.clone();
-    let (lang, general) = runtime::preferences::load();
-    let workers = Arc::new(Workers::new(rt));
     let owner = workers.clone();
+    let platform_start = started.elapsed();
     gpui_platform::application()
+        .with_assets(ui::Icons)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
+            let app_ready = started.elapsed();
+            let ((lang, general), pins) = owner
+                .rt
+                .block_on(preferences)
+                .expect("load desktop preferences");
+            let text = cx.text_system().clone();
+            owner
+                .rt
+                .spawn_blocking(move || ui::prewarm_text(&text, lang));
             cx.set_global(lang);
             cx.set_global(general);
             let shutdown = owner.clone();
@@ -83,6 +110,7 @@ fn main() -> anyhow::Result<()> {
                 size(px(1080.), px(760.))
             };
             let bounds = Bounds::centered(None, initial, cx);
+            let window_start = started.elapsed();
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -96,11 +124,22 @@ fn main() -> anyhow::Result<()> {
                     ..Default::default()
                 },
                 move |w, cx| {
+                    let window_ready = started.elapsed();
                     w.set_window_title("Oven");
                     cx.new(move |cx| {
-                        let desktop = Desktop::new(owner, project, w, cx);
+                        let mut desktop = Desktop::new(owner, startup, pins, w, cx);
                         if window_check {
-                            run_window_check(passed, cx);
+                            if measure {
+                                eprintln!(
+                                    "launch {} {} {} {}",
+                                    platform_start.as_micros(),
+                                    (app_ready - platform_start).as_micros(),
+                                    (window_start - app_ready).as_micros(),
+                                    (window_ready - window_start).as_micros()
+                                );
+                                desktop.render_check = Some(desktop::RenderCheck::new(started));
+                            }
+                            run_window_check(passed, measure, cx);
                         }
                         desktop
                     })
@@ -116,16 +155,10 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
-    let measure = std::env::args_os()
-        .nth(4)
-        .is_some_and(|a| a == "--measure-render");
+fn run_window_check(passed: Rc<Cell<bool>>, measure: bool, cx: &mut Context<Desktop>) {
     cx.spawn(async move |view, cx| {
-        if measure {
-            let _ = view.update(cx, |s, _| s.render_check = Some(Default::default()));
-        }
         let mut check = desktop::WindowCheck::default();
-        let limit = if measure { 160 } else { 100 };
+        let limit = if measure { 300 } else { 100 };
         for _ in 0..limit {
             cx.background_executor()
                 .timer(Duration::from_millis(100))

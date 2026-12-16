@@ -224,8 +224,15 @@ impl AppBuilder {
         self.skills = SkillRegistry::new();
         self.instructions.clear();
         if let Ok(profile) = &self.profile {
-            if profile.prompt.context
-                || self.tools.needs_skills()
+            if profile.prompt.context {
+                let dirs = dirs::skill_dirs(&self.root);
+                let home = dirs::config_home();
+                let (_, instructions) = tokio::join!(
+                    self.skills.load_from_dirs(&dirs),
+                    load_instructions(home.as_deref(), &self.root),
+                );
+                self.instructions = instructions;
+            } else if self.tools.needs_skills()
                 || profile.tools.iter().any(|n| {
                     DEFINITIONS
                         .get(n)
@@ -235,10 +242,6 @@ impl AppBuilder {
                 self.skills
                     .load_from_dirs(&dirs::skill_dirs(&self.root))
                     .await;
-            }
-            if profile.prompt.context {
-                self.instructions =
-                    load_instructions(dirs::config_home().as_deref(), &self.root).await;
             }
         }
 

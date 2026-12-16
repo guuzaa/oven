@@ -7,7 +7,7 @@ const MARK: f32 = 12.;
 pub(in crate::desktop) struct ChatLayout {
     width: Option<Pixels>,
     drag: Option<Drag>,
-    current: std::cell::Cell<Option<(ChatId, usize)>>,
+    pub(super) current: std::cell::Cell<Option<(ChatId, usize)>>,
     pub(in crate::desktop) scroll: UniformListScrollHandle,
 }
 
@@ -45,6 +45,13 @@ impl Desktop {
             }
     }
 
+    pub(super) fn chat_width(&self, w: &Window) -> Pixels {
+        constrain(
+            self.chat_layout.width.unwrap_or(px(ui::CONTENT)),
+            self.available_width(w),
+        )
+    }
+
     pub(super) fn chat_workspace(
         &self,
         w: &Window,
@@ -52,10 +59,7 @@ impl Desktop {
         content: Div,
         cx: &Context<Self>,
     ) -> Div {
-        let width = constrain(
-            self.chat_layout.width.unwrap_or(px(ui::CONTENT)),
-            self.available_width(w),
-        );
+        let width = self.chat_width(w);
         let mut body = content.w_full().max_w(width).relative();
         for right in [false, true] {
             let t = self.theme;
@@ -101,7 +105,7 @@ impl Desktop {
             .flex_1()
             .items_center()
             .child(body)
-            .children(self.outline(chat, cx))
+            .children(self.outline(w, chat, cx))
     }
 
     pub(super) fn resize_layer(&self, cx: &Context<Self>) -> Option<Div> {
@@ -136,7 +140,7 @@ impl Desktop {
         )
     }
 
-    fn outline(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
+    fn outline(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Option<Div> {
         let id = self.active?;
         let turns = &c.activity.turns;
         let count = turns.len();
@@ -157,23 +161,11 @@ impl Desktop {
                 .scroll
                 .scroll_to_item(current, ScrollStrategy::Center);
         }
-        let weak = cx.weak_entity();
-        let rail = uniform_list("conversation-turns", count, move |range, _, cx| {
-            let Some(owner) = weak.upgrade() else {
-                return vec![];
-            };
-            let s = owner.read(cx);
-            let Some(c) = s.chats.get(&id) else {
-                return vec![];
-            };
-            range
-                .map(|i| s.turn_marker(c, id, i, current, weak.clone()))
-                .collect()
-        })
-        .track_scroll(&layout.scroll)
-        .w_full()
-        .h(px(count as f32 * MARK))
-        .max_h(relative(0.65));
+        let rail = div()
+            .w_full()
+            .h(px(count as f32 * MARK))
+            .max_h(relative(0.65))
+            .child(self.regions.outline.element(self, w, cx, div().size_full()));
         Some(
             column()
                 .absolute()
@@ -185,32 +177,34 @@ impl Desktop {
                 .child(rail),
         )
     }
+
+    pub(super) fn turn_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let layout = &self.chat_layout;
+        let (id, current) = layout.current.get().unwrap();
+        let count = self.chats[&id].activity.turns.len();
+        let weak = cx.weak_entity();
+        uniform_list("conversation-turns", count, move |range, _, cx| {
+            let Some(owner) = weak.upgrade() else {
+                return vec![];
+            };
+            let s = owner.read(cx);
+            range
+                .map(|i| s.turn_marker(id, i, current, weak.clone()))
+                .collect()
+        })
+        .track_scroll(&layout.scroll)
+        .size_full()
+    }
+
     fn turn_marker(
         &self,
-        c: &Chat,
         id: ChatId,
         i: usize,
         current: usize,
         view: WeakEntity<Self>,
     ) -> Stateful<Div> {
         let t = self.theme;
-        let turn = c.activity.turns[i];
-        let rows = &c.frame.history.rows;
-        let user = rows[turn.user].clone();
-        let reply = turn.reply.map(|index| rows[index].clone()).or_else(|| {
-            (i + 1 == c.activity.turns.len())
-                .then(|| {
-                    c.frame
-                        .live
-                        .iter()
-                        .rev()
-                        .find(|r| r.kind == RowKind::Assistant)
-                        .cloned()
-                })
-                .flatten()
-        });
-        let lang = self.lang;
-
+        let preview = view.clone();
         bar()
             .id(("turn", i))
             .h(px(MARK))
@@ -230,13 +224,13 @@ impl Desktop {
                     .group_hover("turn-marker", move |b| b.opacity(1.).bg(rgb(t.focus))),
             )
             .tooltip(move |_, cx| {
-                cx.new(|_| TurnPreview {
-                    t,
-                    lang,
-                    user: user.clone(),
-                    reply: reply.clone(),
-                })
-                .into()
+                let Some(owner) = preview.upgrade() else {
+                    return cx.new(|_| EmptyView).into();
+                };
+                let Some(snapshot) = TurnPreview::new(owner.read(cx), id, i) else {
+                    return cx.new(|_| EmptyView).into();
+                };
+                cx.new(|_| snapshot).into()
             })
             .on_click(move |_, _, cx| {
                 let _ = view.update(cx, |s, cx| {
@@ -261,6 +255,33 @@ struct TurnPreview {
     lang: Locale,
     user: Arc<Row>,
     reply: Option<Arc<Row>>,
+}
+
+impl TurnPreview {
+    // Keep cached markers independent of token updates. Take a snapshot
+    // only when the user actually opens the tooltip.
+    fn new(desktop: &Desktop, id: ChatId, index: usize) -> Option<Self> {
+        let chat = desktop.chats.get(&id)?;
+        let turn = chat.activity.turns.get(index)?;
+        let rows = &chat.frame.history.rows;
+        let reply = turn.reply.map(|i| rows[i].clone()).or_else(|| {
+            if index + 1 != chat.activity.turns.len() {
+                return None;
+            }
+            chat.frame
+                .live
+                .iter()
+                .rev()
+                .find(|r| r.kind == RowKind::Assistant)
+                .cloned()
+        });
+        Some(Self {
+            t: desktop.theme,
+            lang: desktop.lang,
+            user: rows[turn.user].clone(),
+            reply,
+        })
+    }
 }
 
 impl Render for TurnPreview {

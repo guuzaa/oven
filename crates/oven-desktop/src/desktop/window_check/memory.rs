@@ -21,6 +21,9 @@ impl WindowCheck {
                     return Some(false);
                 }
                 desktop.show_settings(cx);
+                if let Some(check) = &mut desktop.render_check {
+                    check.notes_open = Some(Instant::now());
+                }
                 desktop.show_section(Section::Memory, cx);
                 Self::Notes
             }
@@ -35,27 +38,29 @@ impl WindowCheck {
                 {
                     return None;
                 }
-                let expected = if desktop.render_check.is_some() {
-                    1000
-                } else {
-                    1
-                };
-                if !desktop.preferences.open
-                    || desktop.preferences.section != Some(Section::Memory)
-                    || chat.panel() != Panel::Chat
-                    || chat.in_settings()
-                    || !chat.notes.search.read(cx).focus.is_focused(w)
-                    || chat.notes.search.read(cx).bounds().left() < px(182.)
-                    || chat.notes.rows.len() != expected
-                    || chat.notes.rows[0].source.as_deref() != Some("fixture")
+                if !notes_loaded(desktop, active, w, cx) {
+                    return Some(false);
+                }
+                // Navigate with the list already cached, then verify the actual
+                // viewport on the next frame before resetting the filters.
+                desktop.key(&key("up"), w, cx);
+                Self::NotesEnd
+            }
+            Self::NotesEnd => {
+                if chat
+                    .notes
+                    .scroll
+                    .0
+                    .borrow()
+                    .deferred_scroll_to_item
+                    .is_some()
                 {
+                    return None;
+                }
+                let expected = chat.notes.rows.len();
+                if !check_note_list(&mut chat.notes) {
                     return Some(false);
                 }
-                chat.notes.filter(Some(false));
-                if chat.notes.results.len(chat.notes.rows.len()) != 0 {
-                    return Some(false);
-                }
-                chat.notes.filter(None);
                 desktop.key(&key("up"), w, cx);
                 if desktop.chats[&active].notes.results.cursor != Some(expected - 1) {
                     return Some(false);
@@ -137,20 +142,60 @@ impl WindowCheck {
             }
             Self::Handoff => {
                 let draft = &chat.composer.draft.read(cx).text;
-                return Some(
-                    chat.frame.levels.session.id.is_none()
-                        && draft.contains("升级前的问题")
-                        && draft.contains("保留的回答")
-                        && draft.contains("upgrade-fixture")
-                        && chat.frame.history.rows.is_empty()
-                        && chat.frame.levels.phase.is_idle(),
-                );
+                let valid = chat.frame.levels.session.id.is_none()
+                    && draft.contains("升级前的问题")
+                    && draft.contains("保留的回答")
+                    && draft.contains("upgrade-fixture")
+                    && chat.frame.history.rows.is_empty()
+                    && chat.frame.levels.phase.is_idle();
+                if !valid || desktop.render_check.is_none() {
+                    return Some(valid);
+                }
+                search::begin(desktop, w, cx);
+                Self::HistorySearch
             }
             _ => unreachable!("unexpected window check step {self:?}"),
         };
         cx.notify();
         None
     }
+}
+
+fn notes_loaded(desktop: &Desktop, active: ChatId, w: &Window, cx: &Context<Desktop>) -> bool {
+    let chat = &desktop.chats[&active];
+    let expected = if desktop.render_check.is_some() {
+        1000
+    } else {
+        1
+    };
+    let search = chat.notes.search.read(cx);
+    desktop.preferences.open
+        && desktop.preferences.section == Some(Section::Memory)
+        && chat.panel() == Panel::Chat
+        && !chat.in_settings()
+        && search.focus.is_focused(w)
+        && search.bounds().left() >= px(182.)
+        && chat.notes.rows.len() == expected
+        && chat.notes.rows[0].source.as_deref() == Some("fixture")
+}
+
+fn check_note_list(notes: &mut crate::desktop::memory::Notes) -> bool {
+    let count = notes.rows.len();
+    if count == 0 || notes.results.cursor != Some(count - 1) {
+        return false;
+    }
+    if count > 1 {
+        let scroll = notes.scroll.0.borrow();
+        let handle = &scroll.base_handle;
+        if handle.offset().y >= px(0.) || (handle.offset().y + handle.max_offset().y).abs() > px(1.)
+        {
+            return false;
+        }
+    }
+    notes.filter(Some(false));
+    let empty = notes.results.len(count) == 0;
+    notes.filter(None);
+    empty
 }
 
 fn click_section(

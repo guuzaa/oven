@@ -1,18 +1,34 @@
 use oven_app::{dirs, session};
 use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 pub struct SavedChat {
-    pub id: String,
     pub title: String,
     pub modified: SystemTime,
 }
-pub type ProjectHistory = HashMap<PathBuf, Vec<SavedChat>>;
+impl SavedChat {
+    // Match the sidebar's tie breaker when a live chat replaces its saved row.
+    pub fn newest_first<K: Ord>(
+        id: &K,
+        row: &Self,
+        other_id: &K,
+        other: &Self,
+    ) -> std::cmp::Ordering {
+        other
+            .modified
+            .cmp(&row.modified)
+            .then_with(|| id.cmp(other_id))
+    }
+}
+// Insertion order is display order. The ID index also lets the sidebar
+// locate a handful of old pins without scanning every project's history.
+pub type ChatHistory = indexmap::IndexMap<String, SavedChat>;
+pub type ProjectHistory = HashMap<PathBuf, ChatHistory>;
 
 // Scan the shared sessions directory once for the entire tree, without opening
 // a project or starting any of its integrations.
 pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
     let mut found: ProjectHistory = roots
         .iter()
-        .map(|root| (root.clone(), Vec::new()))
+        .map(|root| (root.clone(), ChatHistory::new()))
         .collect();
     let Some(dir) = dirs::sessions_dir() else {
         return Ok(found);
@@ -33,13 +49,18 @@ pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
     for summary in session::summaries(&dir, &keys).await? {
         if let Some(aliases) = groups.get_mut(&summary.root) {
             for entries in aliases {
-                entries.push(SavedChat {
-                    id: summary.id.clone(),
-                    title: crate::model::chat_title(&summary.first_user_text),
-                    modified: summary.modified,
-                });
+                entries.insert(
+                    summary.id.clone(),
+                    SavedChat {
+                        title: crate::model::chat_title(&summary.first_user_text),
+                        modified: summary.modified,
+                    },
+                );
             }
         }
+    }
+    for entries in found.values_mut() {
+        entries.sort_unstable_by(SavedChat::newest_first);
     }
     Ok(found)
 }
@@ -53,17 +74,21 @@ async fn session_roots() -> Vec<std::path::PathBuf> {
     let Ok(index) = session::load_recent(&dir).await else {
         return vec![];
     };
-    let mut paths = vec![];
-    for (root, id) in index {
-        let Ok(session) = session::Session::open(&dir, &id).await else {
-            continue;
-        };
-        if let Ok(meta) = tokio::fs::metadata(session.path()).await {
-            paths.push((meta.modified().ok(), std::path::PathBuf::from(root)));
+    tokio::task::spawn_blocking(move || {
+        let mut paths = vec![];
+        for (root, id) in index {
+            let Ok(path) = session::Session::file_path(&dir, &id) else {
+                continue;
+            };
+            if let Ok(meta) = path.metadata() {
+                paths.push((meta.modified().ok(), PathBuf::from(root)));
+            }
         }
-    }
-    paths.sort_by_key(|a| std::cmp::Reverse(a.0));
-    paths.into_iter().take(6).map(|(_, root)| root).collect()
+        paths.sort_by_key(|a| std::cmp::Reverse(a.0));
+        paths.into_iter().take(6).map(|(_, root)| root).collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 fn index_path() -> std::io::Result<PathBuf> {
@@ -94,6 +119,11 @@ pub async fn update_recent(root: PathBuf, remember: bool) -> std::io::Result<()>
 
 pub async fn recent() -> Vec<PathBuf> {
     let mut roots = desktop_roots().await;
+    // Desktop projects have priority and fill the sidebar before CLI entries.
+    if roots.len() >= 12 {
+        roots.truncate(12);
+        return roots;
+    }
     for root in session_roots().await {
         if !roots.contains(&root) {
             roots.push(root)
@@ -107,7 +137,7 @@ pub async fn recent() -> Vec<PathBuf> {
 pub async fn startup_project() -> Option<PathBuf> {
     for root in desktop_roots().await {
         if root.is_absolute() && tokio::fs::metadata(&root).await.is_ok_and(|m| m.is_dir()) {
-            return Some(root);
+            return Some(tokio::fs::canonicalize(&root).await.unwrap_or(root));
         }
     }
     None

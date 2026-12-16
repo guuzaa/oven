@@ -24,11 +24,12 @@
 
 mod branch;
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::fs;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 
 use oven_llm::Usage;
 use oven_proto::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
@@ -116,17 +117,24 @@ pub struct Session {
 }
 
 impl Session {
+    /// Resolve a session ID for a read-only metadata lookup, without creating
+    /// the directory or taking a writer lock.
+    pub fn file_path(dir: &Path, id: &str) -> Result<PathBuf, SessionError> {
+        validate_id(id)?;
+        Ok(dir.join(format!("{id}.jsonl")))
+    }
+
     /// Open (or create) the session file for `id`. The file is created lazily
     /// on the first append.
     pub async fn open(dir: &Path, id: &str) -> Result<Self, SessionError> {
-        validate_id(id)?;
+        let path = Self::file_path(dir, id)?;
         fs::create_dir_all(dir)
             .await
             .map_err(|e| SessionError::Io(dir.to_path_buf(), e))?;
         Ok(Self {
             writer: None,
             id: id.to_string(),
-            path: dir.join(format!("{id}.jsonl")),
+            path,
         })
     }
 
@@ -217,36 +225,45 @@ impl Session {
     /// comes first: the file is refused when its meta is read, before the
     /// records behind it are read at all.
     pub async fn load_records(&self) -> Result<Vec<Record>, SessionError> {
-        let mut out = Vec::new();
-        self.read_until(|mut record| {
-            if let Record::Message { message, .. } = &mut record {
-                crate::images::bind(&self.path, &mut message.content);
-            }
-            out.push(record);
-            false
+        let session = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            session.read_until(|mut record| {
+                if let Record::Message { message, .. } = &mut record {
+                    crate::images::bind(&session.path, &mut message.content);
+                }
+                out.push(record);
+                false
+            })?;
+            Ok(out)
         })
-        .await?;
-        Ok(out)
+        .await
+        .map_err(|e| SessionError::Io(self.path.clone(), e.into()))?
     }
 
     // Use the same version checks and legacy decoding for previews and resume.
-    async fn read_until(&self, mut stop: impl FnMut(Record) -> bool) -> Result<(), SessionError> {
-        let file = match fs::File::open(&self.path).await {
+    fn read_until(&self, mut stop: impl FnMut(Record) -> bool) -> Result<(), SessionError> {
+        let file = match std::fs::File::open(&self.path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(SessionError::Io(self.path.clone(), e)),
         };
-        let mut lines = BufReader::new(file).lines();
+        let mut reader = BufReader::new(file);
+        let mut line = String::new();
         let mut first = true;
         let mut line_no = 0usize;
         // Same rule as `session_format_version`: the first record names the
         // file's format.
         let mut version = SESSION_FORMAT_WITHOUT_VERSION;
-        while let Some(line) = lines
-            .next_line()
-            .await
-            .map_err(|e| SessionError::Io(self.path.clone(), e))?
-        {
+        loop {
+            line.clear();
+            if reader
+                .read_line(&mut line)
+                .map_err(|e| SessionError::Io(self.path.clone(), e))?
+                == 0
+            {
+                break;
+            }
             line_no += 1;
             if line.trim().is_empty() {
                 continue;
@@ -445,25 +462,36 @@ async fn scan(
     roots: &[PathBuf],
     for_deletion: bool,
 ) -> Result<Vec<SessionSummary>, SessionError> {
-    let mut summaries = Vec::new();
     if roots.is_empty() {
-        return Ok(summaries);
+        return Ok(Vec::new());
     }
-    let mut entries = match fs::read_dir(dir).await {
+    // Preview discovery reads only the first records of most files. Keep
+    // traversal, decoding and metadata together on the blocking pool.
+    let directory = dir.to_owned();
+    let roots = roots.to_owned();
+    tokio::task::spawn_blocking(move || scan_directory(&directory, &roots, for_deletion))
+        .await
+        .map_err(|e| SessionError::Io(dir.to_owned(), e.into()))?
+}
+
+fn scan_directory(
+    dir: &Path,
+    roots: &[PathBuf],
+    for_deletion: bool,
+) -> Result<Vec<SessionSummary>, SessionError> {
+    let mut summaries = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(summaries),
         Err(e) => return Err(SessionError::Io(dir.to_owned(), e)),
     };
-    while let Some(entry) = entries
-        .next_entry()
-        .await
-        .map_err(|e| SessionError::Io(dir.to_owned(), e))?
-    {
+    for entry in entries {
+        let entry = entry.map_err(|e| SessionError::Io(dir.to_owned(), e))?;
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "jsonl") {
             continue;
         }
-        match entry.file_type().await {
+        match entry.file_type() {
             Ok(kind) if kind.is_file() => {}
             Err(e) if for_deletion => return Err(SessionError::Io(path, e)),
             _ => continue,
@@ -485,36 +513,34 @@ async fn scan(
         };
         let mut root = None;
         let mut text = None;
-        let result = session
-            .read_until(|record| match record {
-                Record::SessionMeta(meta) => {
-                    // Legacy metadata can carry only the original project root.
-                    root = meta
-                        .working_dir
-                        .or_else(|| for_deletion.then_some(meta.root))
-                        .filter(|path| !path.is_empty())
-                        .map(PathBuf::from);
-                    for_deletion || root.as_ref().is_none_or(|path| !roots.contains(path))
-                }
-                Record::Message { message, .. } if message.role == oven_llm::Role::User => {
-                    let caption = message.text();
-                    text = Some(
-                        if caption.is_empty()
-                            && message
-                                .content
-                                .iter()
-                                .any(|b| matches!(b, oven_llm::ContentBlock::Image { .. }))
-                        {
-                            "[Image]".into()
-                        } else {
-                            caption
-                        },
-                    );
-                    true
-                }
-                _ => root.is_none(),
-            })
-            .await;
+        let result = session.read_until(|record| match record {
+            Record::SessionMeta(meta) => {
+                // Legacy metadata can carry only the original project root.
+                root = meta
+                    .working_dir
+                    .or_else(|| for_deletion.then_some(meta.root))
+                    .filter(|path| !path.is_empty())
+                    .map(PathBuf::from);
+                for_deletion || root.as_ref().is_none_or(|path| !roots.contains(path))
+            }
+            Record::Message { message, .. } if message.role == oven_llm::Role::User => {
+                let caption = message.text();
+                text = Some(
+                    if caption.is_empty()
+                        && message
+                            .content
+                            .iter()
+                            .any(|b| matches!(b, oven_llm::ContentBlock::Image { .. }))
+                    {
+                        "[Image]".into()
+                    } else {
+                        caption
+                    },
+                );
+                true
+            }
+            _ => root.is_none(),
+        });
         if let Err(error) = result {
             if for_deletion {
                 return Err(error);
@@ -535,7 +561,6 @@ async fn scan(
             } else {
                 entry
                     .metadata()
-                    .await
                     .and_then(|m| m.modified())
                     .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
             };
@@ -1105,6 +1130,18 @@ mod tests {
         assert!(
             matches!(&loaded[2], Record::Message { timestamp: 0, message } if message.role == oven_llm::Role::User)
         );
+    }
+
+    #[test]
+    fn session_path_lookup_validates_ids_without_creating_storage() {
+        let tmp = tmp();
+        let dir = tmp.path().join("missing");
+        assert_eq!(
+            Session::file_path(&dir, "chat").unwrap(),
+            dir.join("chat.jsonl")
+        );
+        assert!(Session::file_path(&dir, "../escape").is_err());
+        assert!(!dir.exists());
     }
 
     #[tokio::test]

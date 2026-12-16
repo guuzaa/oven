@@ -103,10 +103,10 @@ repeatable tasks and batch cost report.
 
 Open **Settings → Project memory** to search the active project's notes
 by ID, summary, content or source. Combine search with **All**, **Current**
-or **Deprecated**. The counter shows matches and the total number of notes.
+or **Outdated**. The counter shows matches and the total number of notes.
 Select a note to inspect its location
 and source, edit the summary and text, then choose **Save** or press ⌘S
-on macOS or Ctrl+S on Windows. **Mark deprecated** requires a second
+on macOS or Ctrl+S on Windows. **Mark as outdated** requires a second
 click and keeps the file. **Cancel** discards the edit. Leaving the panel
 retains the editor in that chat until you return or close the window.
 
@@ -121,7 +121,9 @@ untouched.
 
 **Reload** scans `.oven/memory` again. Saving checks the note against
 the version that opened in the editor. If it has changed, copy your edits,
-cancel and reload. The editor only lists workspace notes.
+cancel and reload. The editor only lists workspace notes. When the runtime
+profile omits memory, the editor builds its own workspace index on the
+first save. Editing a note leaves the runtime profile unchanged.
 
 When an Agent chat is idle, **Summarize and extract notes** asks for
 confirmation before calling the current model. This can incur costs.
@@ -211,6 +213,11 @@ once. Click a chat to resume it, or hover over a folder and click the new
 chat icon. Running chats and pending questions show their status beside
 the title. Other chats show the time since their last activity.
 
+Each folder starts with six chats, with pinned chats first. The selected
+chat, running chats and chats awaiting a reply stay visible even if this
+takes more than six rows. Choose **More** to see the next six. Searching
+includes chats you haven't expanded with **More**.
+
 Use the filter icon to search projects and conversation titles, including
 collapsed folders. Type a query, use ↑/↓ to select a chat and press Enter
 to open it. Enter defaults to the first match. Shift+F10 opens the selected
@@ -224,10 +231,11 @@ Follow-up prompts send the images still in context to the selected model.
 For backup, keep the [attachment directory](image-input.md) with the JSONL file.
 
 The folder-plus icon opens a directory picker. The desktop remembers up
-to 12 recent projects in `~/.oven/desktop-projects.json` and also looks up
-saved CLI projects. Switching between live chats retains their drafts.
+to 12 recent projects in `~/.oven/desktop-projects.json`. If there is room,
+the sidebar also lists up to six recent CLI projects. Switching between
+live chats retains their drafts.
 
-Choose **⋯ → Delete project** beside a project to remove all its chats, branches,
+Choose **⋯ → Delete all project chats** beside a project to remove all its chats, branches,
 drafts and chat attachments after confirmation. This includes saved chats
 hidden by the filter. Project files and project memory stay in place.
 Wait for active turns to finish and close other clients using these chats.
@@ -284,14 +292,12 @@ Older sessions without working directory metadata remain available via CLI.
 
 ## Settings
 
-Open **Settings** in the sidebar or chat header. Select **Language**,
-**Model settings**, **User configuration** or **Environment**. On the
-settings home and language pages, use ↑/↓ or Tab to move and Enter to
-select. Esc goes back one level. The close button dismisses the dialog
+Open **Settings** in the sidebar or chat header. To change the language,
+choose **General → Language**. On the settings home and General pages,
+use ↑/↓ or Tab to move and Enter to select. Esc goes back one level. The close button dismisses the dialog
 from any page.
 
-Choose a language even
-before opening a project. With a project open, expand a provider under
+You can change the language before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.
 **Select a model** searches across providers and accepts a full model ID.
 
@@ -303,7 +309,9 @@ and supply the API key, model ID and base URL. Optional context and output
 limits apply to this model only. Esc returns to the provider list.
 
 Under **User configuration**, edit the request timeout in seconds, retry
-count and step limit per turn. Save to apply these defaults to new chats.
+count and step limit per turn. The form loads when you first open this page.
+Switching sections keeps your edits while the dialog stays open. Save to
+apply these defaults to new chats.
 Project overrides in `.oven.toml` still apply. The form preserves comments
 and unrelated settings. If the same values changed on disk, use **Reload**
 to discard the form edits and read the current file.
@@ -317,13 +325,16 @@ contain API keys.
 
 - `src/main.rs` starts GPUI and arranges shutdown.
 - `src/runtime/` owns Tokio workers, project lookup and preference storage.
-  Each worker coalesces events into the latest snapshot for its chat.
+  Each worker publishes command results and the first update after an idle
+  period immediately. During a burst it batches subsequent events until
+  16 ms after the previous snapshot. Commands and shutdown can interrupt
+  this wait.
 - `src/model/` projects events and saved history into messages, file
   changes and requests without GPUI dependencies.
 - `src/desktop/` manages focus, navigation, per-chat state and commands.
   Its `view/` modules render the sidebar, conversation, settings and diffs.
 - `src/ui/` provides shared input, icons and theme primitives.
-  Add both translations for each UI label in `src/i18n.rs`.
+  Add Chinese, English, Japanese and Korean labels in `src/i18n.rs`.
 
 ## Build and test
 
@@ -359,19 +370,77 @@ python3 -B crates/oven-desktop/package/render_check.py target/release/oven-deskt
 ```
 
 The script creates a temporary home and project. It requests 24 redraws
-100 ms apart for each scene, first a 500-paragraph answer after 1,000 messages,
-then a list of 1,000 workspace notes. Keep the window visible and avoid mouse
-movement during the run. The timer spans desktop render through the final
-GPUI paint callback, excluding GPU presentation. Median and p95 skip the first
-two frames. Total time includes every frame, including extra animation
-redraws. macOS also reports peak RSS for the entire window check.
+100 ms apart for each scene. The `draft` scene keeps a 500-line multilingual
+draft in the input and checks that the caret stays visible at the end.
+In `reading`, a reply grows by 20 paragraphs
+per update while the viewport stays at message index 400 of 1,000. The
+check then jumps to the end of the 500-paragraph reply for `chat`, appends
+one paragraph per update for `stream`, and opens 1,000 workspace notes for
+`notes`. Between these last two measurements, it scrolls up within the live
+reply, appends 16 more paragraphs and checks that the reader stays on the
+same page. The final `search` scene switches between the first and last of
+5,000 matching chats. It verifies both the selection and the scroll position.
+These chats exist only in the test window. Keep the window visible and avoid
+mouse movement during the run.
+
+Startup timings run from entry to Rust `main` to
+the first GPUI paint and the first paint with an active project. They can
+coincide when the session loads while the native window is being created.
+The fixture supplies an explicit project and a saved UI language. Use
+`--language en`, `--language ja` or `--language ko` to change the default
+`zh-CN`. The message and note data stay the same across languages. The launch
+breakdown separates setup, GPUI platform initialization, waiting for
+preferences and setting bounds, and native window creation. Background
+work overlaps these intervals. This includes font resolution and, on macOS,
+Metal device discovery. The desktop loads recent projects and scans saved
+chat titles during window creation. The project list can appear before the
+titles finish loading.
+
+Frame timings run from desktop render through the final GPUI paint callback,
+excluding GPU presentation. The layout measurement includes view construction,
+layout and prepaint up to the probe. Paint covers the remaining time through
+the probe’s paint callback. Each phase has its own median. The mode command
+timer starts when the fixture requests a new mode and ends when a frame
+with that mode reaches the paint callback, including the worker round trip.
+The notes opening timer starts when the fixture selects Project memory
+and stops at the first paint after the scan succeeds. This includes loading
+the 1,000 files, unlike the subsequent steady-state `notes` redraws.
+
+For each incremental update, `stream` measures
+the redraw, `stream-work` adds the time to apply the update to the chat, and
+`stream-latency` includes the wait for the next frame. For all six scenes,
+the median and p95 skip the first two frames. Total time includes every redraw.
+
+To measure just the CPU cost of paginating a growing Markdown reply, run
+the following test. It works without a visible window.
+
+```sh
+cargo test --locked --release -p oven-desktop measure_streaming_pages -- --ignored --nocapture
+```
+
+The test compares parsing the entire reply with updating the existing pages
+after each character. It reports the mean per append for three starting sizes.
+When a blank line separates the last two pages from earlier blocks, the
+update can resume there. An edit to earlier text or a new reference definition
+triggers a full parse. These timings exclude text layout, painting and display.
+
+The initial project view (`intro`), mode menu (`mode-enter`) and settings
+panel (`settings-enter`) run without forced redraws. Each sample window
+includes the transition and two additional 100 ms checks to let it settle.
+The script reports the first frame, median and total rendering time,
+including incidental redraws. The first project frame can also be the
+first window frame and include one-time setup. These measurements exclude
+scene-only sprite updates.
+macOS also reports peak RSS for the entire window check.
 Pass multiple instrumented binaries to run them sequentially.
 
 The standalone window check requires a directory and uses the minimum window size
 of 780 × 580. It checks that long errors and notices leave room for answers,
 expands a file with a failed edit between two successful edits, and tests
 Esc with a search, an open panel and a running turn. It opens the project, changes mode
-and waits for the worker update. It then renders an in-memory conversation in the native window,
+and waits for the worker update. It verifies that opening the mode menu leaves
+the input in place and pressing ↑ on the first mode brings the last mode into view.
+It then renders an in-memory conversation in the native window,
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. It verifies separate scrolling
 for a long question and its answer choices. It switches between two chats,
@@ -380,7 +449,9 @@ checks undo, redo and reverse selection after multiline paste. It supplies
 paste text directly to leave the system clipboard untouched. It checks single submission
 and explicit approval, and verifies the reading position during an update
 to a 1,000-message conversation. It also opens a 5,760-line simulated patch
-and displays the trace panel. It checks multilingual message wrapping,
+and displays the trace panel. At minimum width, it redraws the header
+before clicking the chat, files and trace tabs to verify their positions
+after GPUI caches the layout. It checks multilingual message wrapping,
 keyboard navigation through each settings category and focus restoration
 when the dialog closes. The setup check captures form
 submissions locally, simulates a rejected key and a successful retry, and

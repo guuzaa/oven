@@ -10,6 +10,8 @@ mod model_picker;
 mod patch;
 mod preferences;
 mod progress;
+mod regions;
+pub(super) use regions::Regions;
 mod request;
 mod settings;
 mod sidebar;
@@ -29,34 +31,34 @@ struct TranscriptContext {
     theme: Theme,
 }
 impl Desktop {
-    // Share one timer across all visible indicators. When no indicator is
-    // rendered, the last tick expires without scheduling another wakeup.
-    fn answer_dots(&self, cx: &Context<Self>) -> Stateful<Div> {
-        if !self.tick_pending.replace(true) {
-            cx.spawn(async move |view, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(250))
-                    .await;
-                let _ = view.update(cx, |s, cx| {
-                    s.tick_pending.set(false);
-                    s.dot = (s.dot + 1) % 3;
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+    // GPUI updates only the sprite between presents. All visible indicators
+    // share the scene clock and respect the system's reduced-motion setting.
+    fn answer_dots(&self) -> Stateful<Div> {
         bar()
             .id("answer-dots")
             .aria_label(self.t(Key::Running))
             .gap(px(3.))
             .flex_shrink_0()
-            .children((0..3).map(|i| {
+            .children((0..3).map(|_| {
                 div()
                     .size(px(5.))
                     .rounded_full()
                     .bg(rgb(self.theme.accent))
-                    .opacity(if i == self.dot { 1. } else { 0.35 })
+                    .opacity(0.35)
             }))
+            .child(
+                Icon::Dot
+                    .draw(5.)
+                    .absolute()
+                    .left_0()
+                    .text_color(rgb(self.theme.accent))
+                    .with_timed_transformation(
+                        TimedTransformation::new(Duration::from_millis(1000))
+                            .to(Transformation::translate(point(px(16.), px(0.))))
+                            .alternate()
+                            .with_max_fps(4.),
+                    ),
+            )
     }
 }
 
@@ -117,6 +119,7 @@ impl Desktop {
     fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut head = bar()
+            .w_full()
             .h(px(ui::HEADER))
             .px_4()
             .gap_1()
@@ -398,11 +401,10 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let sample = self
+        let probe = self
             .render_check
-            .as_ref()
-            .and_then(|check| check.stage)
-            .map(|stage| (stage, std::time::Instant::now()));
+            .as_mut()
+            .and_then(|check| check.paint_probe(self.active.map(|id| &self.chats[&id])));
         self.restore_focus(w, cx);
         self.theme = Theme::current(w, cx);
         let t = self.theme;
@@ -448,7 +450,12 @@ impl Render for Desktop {
         }
         let active = self.active.map(|i| &self.chats[&i]);
         if let Some(chat) = active {
-            main = main.child(self.header(w, chat, cx));
+            main = main.child(self.regions.header.element(
+                self,
+                w,
+                cx,
+                div().h(px(ui::HEADER)).flex_shrink_0(),
+            ));
             if !chat.in_settings() {
                 main = main.children(self.alert(chat, cx));
             }
@@ -474,7 +481,16 @@ impl Render for Desktop {
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
             .when(self.sidebar.open || self.active.is_none(), |root| {
-                root.child(self.sidebar(w, cx))
+                if self.sidebar.filtering {
+                    root.child(self.sidebar(w, cx))
+                } else {
+                    root.child(self.regions.sidebar.element(
+                        self,
+                        w,
+                        cx,
+                        div().w(sidebar::width(w)).flex_shrink_0(),
+                    ))
+                }
             })
             .child(main)
             .children(self.resize_layer(cx))
@@ -483,18 +499,7 @@ impl Render for Desktop {
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))
             })
-            .when_some(sample, |root, (stage, start)| {
-                root.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, _, _| {
-                            eprintln!("render {stage} {}", start.elapsed().as_micros());
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-            })
+            .children(probe)
             .when_some(self.preview.clone(), |root, image| {
                 root.child(
                     ui::backdrop(0x000000dd)

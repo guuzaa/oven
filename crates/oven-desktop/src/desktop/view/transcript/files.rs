@@ -79,7 +79,7 @@ impl FileList {
                 diff(&chunk.body, t)
             };
             return reading.text(
-                (index, 0),
+                (index, 0, 0),
                 chunk.body.to_string(),
                 highlights,
                 (style, true),

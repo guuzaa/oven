@@ -67,6 +67,31 @@ fn desktop_defaults() {
 }
 
 #[test]
+fn recent_sessions_skip_missing_and_invalid_ids() {
+    isolated(
+        "runtime::tests::recent_sessions_skip_missing_and_invalid_ids",
+        async {
+            let dir = dirs::sessions_dir().unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("valid.jsonl"), "").unwrap();
+            std::fs::write(dir.parent().unwrap().join("other.jsonl"), "").unwrap();
+            let index = json!({"project": "valid", "gone": "missing", "invalid": "../other"});
+            std::fs::write(dir.join("cwd_latest.json"), index.to_string()).unwrap();
+            assert_eq!(recent().await, vec![PathBuf::from("project")]);
+            for i in 0..12 {
+                projects::update_recent(PathBuf::from(format!("desktop-{i}")), true)
+                    .await
+                    .unwrap();
+            }
+            let roots = recent().await;
+            assert_eq!(roots.len(), 12);
+            assert_eq!(roots[0], PathBuf::from("desktop-11"));
+            assert_eq!(roots[11], PathBuf::from("desktop-0"));
+        },
+    );
+}
+
+#[test]
 fn desktop_preferences_migrate_once_and_preserve_config() {
     isolated(
         "runtime::tests::desktop_preferences_migrate_once_and_preserve_config",
@@ -121,6 +146,78 @@ fn desktop_preferences_migrate_once_and_preserve_config() {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "[desktop");
         },
     );
+}
+
+#[test]
+fn restore_project_during_window_creation() {
+    isolated(
+        "runtime::tests::restore_project_during_window_creation",
+        async {
+            let project = std::env::current_dir().unwrap();
+            projects::update_recent(project.clone(), true)
+                .await
+                .unwrap();
+            tokio::task::spawn_blocking(move || {
+                let workers = Workers::new(tokio::runtime::Runtime::new().unwrap());
+                let (configured, signal) = tokio::sync::oneshot::channel();
+                let startup = workers.startup(None, signal);
+                // Sidebar reads can finish even while config migration holds the session.
+                assert_eq!(
+                    startup.recent.blocking_recv().unwrap(),
+                    std::slice::from_ref(&project)
+                );
+                let history = startup.history.blocking_recv().unwrap().unwrap();
+                assert!(history.contains_key(&project));
+                configured.send(()).unwrap();
+                let opening = startup.opening.blocking_recv().unwrap().unwrap();
+                assert_eq!(opening.root, project.canonicalize().unwrap());
+                let connection = opening.ready.blocking_recv().unwrap().unwrap();
+                drop(connection);
+                opening.done.blocking_recv().unwrap();
+                workers.shutdown();
+            })
+            .await
+            .unwrap();
+        },
+    );
+}
+
+#[test]
+fn startup_without_memory_tools() {
+    isolated("runtime::tests::startup_without_memory_tools", async {
+        let root = std::env::current_dir().unwrap().join("project");
+        let home = dirs::config_home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "tools = ['file_read']\n[runtime]\ndefaults = false\n",
+        )
+        .unwrap();
+        let (ready, rx) = tokio::sync::oneshot::channel();
+        let (_quit, stop) = tokio::sync::watch::channel(false);
+        let worker = tokio::spawn(connect(root.clone(), None, stop, ready));
+        let connection = rx.await.unwrap().unwrap();
+        assert!(connection.memory.is_none());
+        let path = root.join("instructions.md");
+        std::fs::write(&path, "Run the tests").unwrap();
+        let note = memory::preview(&root, &path, oven_mem::MemoryKind::Preference).unwrap();
+        let store = memory::editor_store(&root).await;
+        let saved = memory::save(
+            store,
+            note,
+            true,
+            "Tests".into(),
+            "Run the tests".into(),
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(memory::load(root).await.unwrap()[0].id, saved.id);
+        drop(connection);
+        worker.await.unwrap();
+    });
 }
 
 #[test]

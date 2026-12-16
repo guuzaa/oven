@@ -2,15 +2,16 @@ use super::*;
 
 // A composer edit, blinking caret or settings change need not lay out the
 // conversation again. GPUI also invalidates cached views on bounds and hover
-// changes. Keep only the last visible transcript, never a second chat history.
+// changes. Each chat retains only the key for its last rendered transcript.
 #[derive(PartialEq)]
 struct Snapshot {
     style: TranscriptContext,
     activity: u64,
     reading: u64,
     idle: bool,
-    offset: ListOffset,
-    following: bool,
+    // While following, the top offset is an output of layout. Comparing it
+    // with the previous frame forces a second layout after every append.
+    offset: Option<ListOffset>,
 }
 
 impl Snapshot {
@@ -25,8 +26,7 @@ impl Snapshot {
             activity: c.activity.revision,
             reading: c.reading.revision,
             idle: c.idle() && !desktop.branching,
-            offset: c.list.logical_scroll_top(),
-            following: c.list.is_following_tail(),
+            offset: (!c.list.is_following_tail()).then(|| c.list.logical_scroll_top()),
         }
     }
 }
@@ -40,6 +40,36 @@ impl Transcript {
     pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Entity<Self> {
         let owner = cx.weak_entity();
         cx.new(|_| Self { owner, last: None })
+    }
+
+    pub(in crate::desktop) fn refresh_from(
+        &mut self,
+        first_changed: usize,
+        list: &ListState,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(last) = &self.last else { return };
+        // Earlier pages of a live reply can be replayed just like history.
+        // Only trust contiguous measurements from the last rendered offset.
+        if !list.is_following_tail()
+            && let Some(offset) = last.offset
+            && offset == list.logical_scroll_top()
+        {
+            let bottom = list.viewport_bounds().bottom();
+            for i in offset.item_ix..first_changed {
+                let Some(bounds) = list.bounds_for_item(i) else {
+                    break;
+                };
+                if bounds.bottom() >= bottom {
+                    return;
+                }
+            }
+        }
+
+        // Invalidate before layout so the new frame also populates the
+        // cache. An uncached draw would require a second draw to fill it.
+        self.last = None;
+        cx.notify();
     }
 }
 
@@ -68,8 +98,9 @@ impl Render for Transcript {
 }
 
 impl Desktop {
-    pub(super) fn empty_chat(&self, w: &Window, chat: Option<&Chat>, cx: &Context<Self>) -> Div {
+    pub(super) fn project_picker(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let chat = self.active.map(|id| &self.chats[&id]);
         let (project, hint) = match chat {
             Some(c) => (
                 crate::desktop::sidebar::name(&c.root),
@@ -80,6 +111,22 @@ impl Desktop {
                 self.t(Key::ChooseHint).to_owned(),
             ),
         };
+        bar().w_full().px_6().child(
+            t.control("chat-project")
+                .aria_label(format!("{} · {project}", self.t(Key::Open)))
+                .px_2()
+                .max_w(relative(0.9))
+                .text_size(px(14.))
+                .tooltip(ui::hint(t, hint))
+                .child(Icon::FolderOpen.draw(17.))
+                .child(div().min_w_0().truncate().child(project))
+                .child(Icon::Down.draw(14.))
+                .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+        )
+    }
+
+    pub(super) fn empty_chat(&self, w: &Window, chat: Option<&Chat>, cx: &Context<Self>) -> Div {
+        let t = self.theme;
         let intro = column()
             .items_center()
             .gap_2()
@@ -99,20 +146,12 @@ impl Desktop {
                 }),
                 |b| b.child(ui::reveal(intro, "intro")),
             )
-            .child(
-                bar().px_6().child(
-                    t.control("chat-project")
-                        .aria_label(format!("{} · {project}", self.t(Key::Open)))
-                        .px_2()
-                        .max_w(relative(0.9))
-                        .text_size(px(14.))
-                        .tooltip(ui::hint(t, hint))
-                        .child(Icon::FolderOpen.draw(17.))
-                        .child(div().min_w_0().truncate().child(project))
-                        .child(Icon::Down.draw(14.))
-                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-                ),
-            )
+            .child(self.regions.project.element(
+                self,
+                w,
+                cx,
+                div().h(px(ui::CONTROL)).flex_shrink_0(),
+            ))
             .child(match chat {
                 Some(c) => self.composer(w, c, cx),
                 None => self.inactive_composer(),
@@ -139,8 +178,13 @@ impl Desktop {
                 .into_any_element();
         }
         if !files {
-            let transcript = self.transcript.clone();
-            if transcript.read(cx).last.as_ref() == Some(&Snapshot::new(self, c)) {
+            let transcript = c.transcript.clone();
+            if transcript
+                .read(cx)
+                .last
+                .as_ref()
+                .is_none_or(|last| *last == Snapshot::new(self, c))
+            {
                 return transcript
                     .cached(StyleRefinement {
                         flex_grow: Some(1.),
@@ -189,16 +233,22 @@ fn transcript_item(
     idle: bool,
 ) -> AnyElement {
     let t = style.theme;
-    match c.activity.item(&c.frame, index) {
-        Item::Row(raw) => {
+    let item = c.activity.item(index);
+    match item {
+        Item::Row(raw) | Item::Page(raw, _) => {
             let Some(row) = Activity::row(&c.frame, raw) else {
                 return div().into_any_element();
             };
             if row.running && matches!(row.kind, RowKind::Thinking(_)) {
                 return transcript::thinking_preview(&row.body, style);
             }
+            let page = match item {
+                Item::Page(_, page) => page,
+                _ => activity::Page::whole(row),
+            };
             let target = view.clone();
             div()
+                .id(("reply-page", index))
                 .w_full()
                 .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
                     let _ = target.update(cx, |s, cx| {
@@ -208,7 +258,10 @@ fn transcript_item(
                         cx.notify();
                     });
                 })
-                .child(c.reading.row(raw, row, index, view.clone(), style, idle))
+                .child(
+                    c.reading
+                        .row(raw, row, (index, page), view.clone(), style, idle),
+                )
                 .into_any_element()
         }
         Item::Summary {

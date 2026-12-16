@@ -16,6 +16,18 @@ pub enum Preference {
 }
 type Save = (Preference, oneshot::Sender<std::io::Result<()>>);
 
+pub struct Startup {
+    pub opening: oneshot::Receiver<Option<Opening>>,
+    pub recent: oneshot::Receiver<Vec<PathBuf>>,
+    pub history: oneshot::Receiver<anyhow::Result<super::ProjectHistory>>,
+}
+
+pub struct Opening {
+    pub root: PathBuf,
+    pub ready: oneshot::Receiver<anyhow::Result<Connection>>,
+    pub done: oneshot::Receiver<()>,
+}
+
 pub struct Workers {
     pub rt: Runtime,
     quit: watch::Sender<bool>,
@@ -50,6 +62,69 @@ impl Workers {
         let _ = self.settings.send(Some((change, tx)));
         rx
     }
+    // Start the initial session while the platform prepares the native
+    // window. Config migration must finish before the session reads it.
+    pub fn startup(&self, project: Option<PathBuf>, configured: oneshot::Receiver<()>) -> Startup {
+        // Publish the folder list independently. A directory with thousands
+        // of session files should delay neither the folders nor the chat.
+        let (folders, recent) = oneshot::channel();
+        let (resolved, initial) = oneshot::channel::<Option<PathBuf>>();
+        let history = self.read(async move {
+            let mut roots = super::recent().await;
+            let _ = folders.send(roots.clone());
+            if let Ok(Some(root)) = initial.await
+                && !roots.contains(&root)
+            {
+                roots.push(root);
+            }
+            super::saved(&roots).await
+        });
+        let (send, opening) = oneshot::channel();
+        let mut quit = self.quit.subscribe();
+        let job = self.rt.spawn(async move {
+            let resolve = async {
+                match project {
+                    Some(path) if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) => {
+                        Some(tokio::fs::canonicalize(&path).await.unwrap_or(path))
+                    }
+                    _ => super::startup_project().await,
+                }
+            };
+            let root = tokio::select! {
+                _ = quit.changed() => return,
+                root = resolve => root,
+            };
+            let _ = resolved.send(root.clone());
+            let Some(root) = root else {
+                let _ = send.send(None);
+                return;
+            };
+            tokio::select! {
+                _ = quit.changed() => return,
+                result = configured => if result.is_err() { return; },
+            }
+            let (tx, ready) = oneshot::channel();
+            let (finished, done) = oneshot::channel();
+            if send
+                .send(Some(Opening {
+                    root: root.clone(),
+                    ready,
+                    done,
+                }))
+                .is_ok()
+            {
+                connect(root, None, quit, tx).await;
+                let _ = finished.send(());
+            }
+        });
+        self.tasks.lock().unwrap().push(job);
+        Startup {
+            opening,
+            recent,
+            history,
+        }
+    }
+
     pub fn open(
         &self,
         root: PathBuf,
@@ -151,6 +226,18 @@ impl Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_cancels_startup_waiting_for_preferences() {
+        let workers = Workers::new(Runtime::new().unwrap());
+        let (_configured, ready) = oneshot::channel();
+        let mut startup = workers.startup(Some(std::env::current_dir().unwrap()), ready);
+        workers.shutdown();
+        assert!(matches!(
+            startup.opening.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+    }
 
     #[test]
     fn shutdown_drains_writes_after_the_window_is_gone() {

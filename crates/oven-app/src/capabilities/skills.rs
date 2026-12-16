@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::string::String;
 
+use futures::{StreamExt, stream};
 use oven_host::split_frontmatter;
-use tokio::fs;
 
 /// Canonical filename of the guidance document inside a skill directory.
 pub const SKILL_FILE: &str = "SKILL.md";
@@ -92,48 +92,51 @@ impl SkillRegistry {
     /// directories override earlier ones; missing or unreadable entries are
     /// skipped.
     pub async fn load_from_dirs(&mut self, dirs: &[PathBuf]) {
-        for dir in dirs {
-            self.load_from_dir(dir).await;
+        if dirs.is_empty() {
+            return;
         }
-    }
-
-    async fn load_from_dir(&mut self, dir: &Path) {
-        let mut entries = match fs::read_dir(dir).await {
-            Ok(entries) => entries,
-            Err(_) => return,
-        };
-        loop {
-            let entry = match entries.next_entry().await {
-                Ok(Some(entry)) => entry,
-                Ok(None) => break,
-                Err(_) => continue,
-            };
-            let dir_path = entry.path();
-            let Ok(meta) = fs::metadata(&dir_path).await else {
-                continue;
-            };
-            if !meta.is_dir() {
-                continue;
+        // Batch filesystem work instead of dispatching each stat and read
+        // separately. Preserve directory precedence even when later batches
+        // finish first, and bound the number of simultaneous file reads.
+        let dirs = dirs.to_vec();
+        let paths = tokio::task::spawn_blocking(move || {
+            let mut paths = Vec::new();
+            for dir in dirs {
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    paths.extend(entries.flatten().map(|entry| entry.path()));
+                }
             }
-            let Some(id) = dir_path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let Some(file) = find_skill_file(&dir_path).await else {
-                continue;
-            };
-            let Ok(raw) = fs::read_to_string(&file).await else {
-                continue;
-            };
-            let Some(description) = parse_description(&raw) else {
-                continue;
-            };
-            self.register(Box::new(FileSkill {
-                id: id.to_string(),
-                description,
-                path: file,
-            }));
+            paths
+        })
+        .await
+        .expect("skill directory scan failed");
+        let mut batches = stream::iter(paths)
+            .chunks(32)
+            .map(|batch| {
+                tokio::task::spawn_blocking(move || {
+                    batch.into_iter().filter_map(read_skill).collect::<Vec<_>>()
+                })
+            })
+            .buffered(4);
+        while let Some(result) = batches.next().await {
+            for skill in result.expect("skill scan worker failed") {
+                self.register(Box::new(skill));
+            }
         }
     }
+}
+
+fn read_skill(dir: PathBuf) -> Option<FileSkill> {
+    let path = dir.join(SKILL_FILE);
+    if !path.is_file() {
+        return None;
+    }
+    let raw = std::fs::read_to_string(&path).ok()?;
+    Some(FileSkill {
+        id: dir.file_name()?.to_str()?.to_string(),
+        description: parse_description(&raw)?,
+        path,
+    })
 }
 
 struct FileSkill {
@@ -154,18 +157,6 @@ impl Skill for FileSkill {
     fn source(&self) -> Option<&Path> {
         Some(&self.path)
     }
-}
-
-async fn find_skill_file(dir: &Path) -> Option<PathBuf> {
-    for name in [SKILL_FILE] {
-        let path = dir.join(name);
-        if let Ok(meta) = fs::metadata(&path).await
-            && meta.is_file()
-        {
-            return Some(path);
-        }
-    }
-    None
 }
 
 fn parse_description(raw: &str) -> Option<String> {
@@ -228,6 +219,13 @@ mod tests {
         let tmp = tempdir::TempDir::new("skill-override").unwrap();
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
+        // Place the overrides in separate batches. Completion order must not
+        // affect precedence, or discard previously registered skills.
+        for i in 0..64 {
+            let dir = a.join(format!("skill-{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(SKILL_FILE), "---\ndescription: test\n---\n").unwrap();
+        }
         for dir in [&a, &b] {
             std::fs::create_dir_all(dir.join("s")).unwrap();
         }
@@ -243,7 +241,14 @@ mod tests {
         .unwrap();
 
         let mut reg = SkillRegistry::new();
-        reg.load_from_dirs(&[a, b]).await;
+        reg.register(Box::new(HelperSkill));
+        reg.load_from_dirs(&[a, b.clone()]).await;
+        assert_eq!(reg.ids().len(), 66);
+        assert!(reg.contains("helper"));
+        assert_eq!(
+            reg.skills["s"].source(),
+            Some(b.join("s").join(SKILL_FILE).as_path())
+        );
         let p = reg.merged_system_prompt().unwrap();
         assert!(p.contains("second"));
         assert!(!p.contains("first"));

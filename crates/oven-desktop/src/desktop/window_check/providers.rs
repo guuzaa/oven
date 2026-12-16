@@ -111,6 +111,9 @@ impl WindowCheck {
                 Self::Models
             }
             Self::Models => {
+                if let Some(check) = &mut desktop.render_check {
+                    check.stage = Some("settings-enter");
+                }
                 desktop.show_settings(cx);
                 Self::Settings
             }

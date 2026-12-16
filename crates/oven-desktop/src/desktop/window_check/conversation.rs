@@ -9,7 +9,27 @@ impl WindowCheck {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
         *self = match *self {
-            Self::Open => {
+            Self::Open if desktop.render_check.is_some() => {
+                chat.switch_panel(Panel::Chat);
+                chat.composer.draft.update(cx, |f, cx| {
+                    f.set(
+                        "检查这段代码。日本語 한국어 Cafe 🦀 A message from the user.\n"
+                            .repeat(500),
+                        cx,
+                    );
+                });
+                desktop.refocus = true;
+                Self::LongDraft
+            }
+            Self::Open | Self::LongDraft => {
+                if let Some(check) = &mut desktop.render_check {
+                    if check.sample("draft", cx) {
+                        return None;
+                    }
+                    if !draft_end_visible(chat, w, cx) {
+                        return Some(false);
+                    }
+                }
                 let Some(next) = switch_empty_chat_mode(desktop, active, cx) else {
                     return Some(false);
                 };
@@ -20,8 +40,11 @@ impl WindowCheck {
                     return None;
                 }
                 let bounds = chat.composer.draft.read(cx).bounds();
-                if bounds.size.height <= px(0.) {
+                if bounds.size.height <= px(0.) || bounds.size.height >= px(112.) {
                     return None;
+                }
+                if let Some(check) = &mut desktop.render_check {
+                    check.stage = Some("mode-enter");
                 }
                 chat.mode_cursor = Some(0);
                 desktop.refocus = true;
@@ -29,6 +52,22 @@ impl WindowCheck {
             }
             Self::ModeMenu(bounds) => {
                 if chat.composer.draft.read(cx).bounds() != bounds {
+                    return Some(false);
+                }
+                let menu = chat.mode_scroll.bounds();
+                if menu.size.height <= px(0.) || menu.top() < px(0.) || menu.bottom() > bounds.top()
+                {
+                    return Some(false);
+                }
+                desktop.key(&key("up"), w, cx);
+                Self::ModeMoved(bounds)
+            }
+            Self::ModeMoved(bounds) => {
+                let last = chat.frame.modes.len().checked_sub(1)?;
+                if chat.mode_cursor != Some(last)
+                    || chat.mode_scroll.bottom_item() != last
+                    || chat.composer.draft.read(cx).bounds() != bounds
+                {
                     return Some(false);
                 }
                 chat.open_model_menu(cx);
@@ -42,25 +81,7 @@ impl WindowCheck {
                     return Some(false);
                 }
                 let chat = desktop.chats.get_mut(&active)?;
-                let mut frame = chat.frame.clone();
-                frame.levels.phase = AppPhase::Running {
-                    turn_id: TurnId::next(),
-                };
-                frame.step = Some(1);
-                frame.levels.todos.items = vec![oven_app::TodoItem {
-                    id: "review".into(),
-                    content: "检查项目".into(),
-                    status: oven_app::TodoStatus::InProgress,
-                }];
-                chat.todos_open = true;
-                Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(
-                    RowKind::User,
-                    "检查项目 日本語 한국어 Oven ".repeat(5),
-                ))];
-                let mut thought = Row::new(RowKind::Thinking(None), "检查输入\n读取文件");
-                thought.running = true;
-                frame.live = vec![Arc::new(thought)];
-                chat.update(frame, cx);
+                start_streaming(chat, cx);
                 Self::Streaming
             }
             Self::Streaming => {
@@ -98,7 +119,7 @@ impl WindowCheck {
                     tools: 1,
                     open: false,
                     ..
-                } = chat.activity.item(&chat.frame, 1)
+                } = chat.activity.item(1)
                 else {
                     return Some(false);
                 };
@@ -115,32 +136,11 @@ impl WindowCheck {
             Self::Expanded => {
                 chat.list.bounds_for_item(4)?;
                 if chat.list.item_count() != 5
-                    || !matches!(
-                        chat.activity.item(&chat.frame, 1),
-                        Item::Summary { open: true, .. }
-                    )
+                    || !matches!(chat.activity.item(1), Item::Summary { open: true, .. })
                 {
                     return Some(false);
                 }
-                let mut frame = chat.frame.clone();
-                frame.levels.phase = AppPhase::Awaiting {
-                    turn_id: TurnId::next(),
-                };
-                frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
-                    oven_app::ToolEvent::QuestionAsked {
-                        request_id: oven_app::UserRequestId::next(),
-                        question: oven_app::Question {
-                            question: "选择 **项目** 中的文件。\n\n".repeat(40),
-                            options: (0..20)
-                                .map(|i| oven_app::QuestionOption {
-                                    label: format!("选项 {i}"),
-                                    description: Some("包含空格的路径 ".repeat(8)),
-                                })
-                                .collect(),
-                        },
-                    },
-                ));
-                chat.update(frame, cx);
+                ask_question(chat, cx);
                 Self::Question
             }
             _ => unreachable!("unexpected window check step {self:?}"),
@@ -148,6 +148,62 @@ impl WindowCheck {
         cx.notify();
         None
     }
+}
+
+fn ask_question(chat: &mut super::super::Chat, cx: &mut Context<Desktop>) {
+    let mut frame = chat.frame.clone();
+    frame.levels.phase = AppPhase::Awaiting {
+        turn_id: TurnId::next(),
+    };
+    frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
+        oven_app::ToolEvent::QuestionAsked {
+            request_id: oven_app::UserRequestId::next(),
+            question: oven_app::Question {
+                question: "选择 **项目** 中的文件。\n\n".repeat(40),
+                options: (0..20)
+                    .map(|i| oven_app::QuestionOption {
+                        label: format!("选项 {i}"),
+                        description: Some("包含空格的路径 ".repeat(8)),
+                    })
+                    .collect(),
+            },
+        },
+    ));
+    chat.update(frame, cx);
+}
+
+fn draft_end_visible(chat: &super::super::Chat, w: &mut Window, cx: &mut Context<Desktop>) -> bool {
+    chat.composer.draft.update(cx, |f, cx| {
+        let end = f.text.encode_utf16().count();
+        let bounds = f.bounds();
+        bounds.size.height == px(112.)
+            && f.bounds_for_range(end..end, bounds, w, cx)
+                .is_some_and(|caret| {
+                    caret.top() >= bounds.top() && caret.bottom() <= bounds.bottom() + px(1.)
+                })
+    })
+}
+
+fn start_streaming(chat: &mut super::super::Chat, cx: &mut Context<Desktop>) {
+    let mut frame = chat.frame.clone();
+    frame.levels.phase = AppPhase::Running {
+        turn_id: TurnId::next(),
+    };
+    frame.step = Some(1);
+    frame.levels.todos.items = vec![oven_app::TodoItem {
+        id: "review".into(),
+        content: "检查项目".into(),
+        status: oven_app::TodoStatus::InProgress,
+    }];
+    chat.todos_open = true;
+    Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(
+        RowKind::User,
+        "检查项目 日本語 한국어 Oven ".repeat(5),
+    ))];
+    let mut thought = Row::new(RowKind::Thinking(None), "检查输入\n读取文件");
+    thought.running = true;
+    frame.live = vec![Arc::new(thought)];
+    chat.update(frame, cx);
 }
 
 fn switch_empty_chat_mode(
@@ -166,6 +222,9 @@ fn switch_empty_chat_mode(
         .draft
         .update(cx, |f, cx| f.set("/plug".into(), cx));
     desktop.refocus = true;
+    if let Some(check) = &mut desktop.render_check {
+        check.mode_change = Some((next, Instant::now()));
+    }
     chat.select_mode(next);
     chat.show_empty_chat().then_some(next)
 }

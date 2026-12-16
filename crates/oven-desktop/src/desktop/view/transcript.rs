@@ -1,6 +1,6 @@
 use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
-use crate::ui;
+use crate::{desktop::activity::Page, ui};
 mod files;
 mod selection;
 pub use files::FileList;
@@ -58,11 +58,14 @@ pub(super) fn diff(source: &str, t: Theme) -> Styles {
         .collect()
 }
 
+// Logical message, source page offset and block (or table cell) within the page.
+type BlockId = (usize, usize, usize);
+
 #[derive(Default)]
 pub struct Reading {
     pub(super) revision: u64,
     expanded: HashSet<usize>,
-    selection: Option<((usize, usize), usize, usize, SharedString)>,
+    selection: Option<(BlockId, usize, usize, SharedString)>,
 }
 impl Reading {
     pub fn end_turn(&mut self, start: usize) {
@@ -74,12 +77,15 @@ impl Reading {
         &self,
         index: usize,
         row: &Row,
-        position: usize,
+        (position, page): (usize, Page),
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         idle: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
+        if page.end < row.body.len() {
+            return self.assistant_message(index, row, page, view, style, None);
+        }
         let mut actions = bar()
             .gap_0()
             .opacity(0.6)
@@ -132,7 +138,7 @@ impl Reading {
                 self.user_message(index, row, view, style, actions.child(copy))
             }
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
-                self.assistant_message(index, row, view, style, actions.child(copy))
+                self.assistant_message(index, row, page, view, style, Some(actions.child(copy)))
             }
             RowKind::Thinking(_) | RowKind::Tool(_) => {
                 self.activity_row(index, row, position, view, style, copy)
@@ -186,7 +192,7 @@ impl Reading {
                     }))
                     .when(!row.body.is_empty(), |b| {
                         b.child(self.text(
-                            (index, 0),
+                            (index, 0, 0),
                             row.body.clone(),
                             vec![],
                             (style, false),
@@ -201,29 +207,30 @@ impl Reading {
         &self,
         index: usize,
         row: &Row,
+        page: Page,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
-        actions: Div,
+        actions: Option<Div>,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
-        let header = bar()
-            .gap_2()
-            .when(matches!(row.kind, RowKind::Question(_)), |b| {
-                b.child(t.muted(lang.get(Key::Question)))
-            })
-            .when(row.kind == RowKind::Stopped, |b| {
-                b.child(t.muted(lang.get(Key::Stopped)))
-            });
-        let mut message = column()
-            .id(("message", index))
-            .w_full()
-            .flex_1()
-            .gap_3()
-            .when(row.kind != RowKind::Assistant, |b| b.child(header));
+        let first = page.start == 0;
+        let last = actions.is_some();
+        let mut message = column().id(("message", index)).w_full().flex_1().gap_3();
+        if first && row.kind != RowKind::Assistant {
+            let header = bar()
+                .gap_2()
+                .when(matches!(row.kind, RowKind::Question(_)), |b| {
+                    b.child(t.muted(lang.get(Key::Question)))
+                })
+                .when(row.kind == RowKind::Stopped, |b| {
+                    b.child(t.muted(lang.get(Key::Stopped)))
+                });
+            message = message.child(header);
+        }
         // Allocate one selection ID per text block or table cell.
         let mut part = 0;
-        for block in markdown(&row.body, t) {
-            let mut container = column()
+        for block in markdown(&row.body[page.start..page.end], t) {
+            let mut container = div()
                 .w_full()
                 .text_size(px(t.chat_size))
                 .line_height(px(t.chat_size + 10.));
@@ -239,42 +246,61 @@ impl Reading {
                         - ui::BODY;
                     container = markdown::heading(container, size)
                         .line_height(px(size + 8.))
-                        .when(part > 0, |b| b.mt_2());
+                        .when(!first || part > 0, |b| b.mt_2());
                     (None, text)
                 }
                 Block::Code(language, text) => (Some(language), text),
                 Block::Table(table) => {
                     let count = table.rows.len() * table.columns.len();
-                    message = message.child(self.table((index, part), table, style, view.clone()));
+                    message = message.child(self.table(
+                        (index, page.start, part),
+                        table,
+                        style,
+                        view.clone(),
+                    ));
                     part += count;
                     continue;
                 }
             };
-            let code = language.is_some();
+            let id = (index, page.start, part);
             if let Some(language) = language {
                 let source = block.text.clone();
-                container = markdown::code_block(container, t).child(
-                    bar()
-                        .pl_3()
-                        .pr_1()
-                        .child(t.muted(language).flex_1().truncate())
-                        .child(
-                            t.button(("copy-code", part), lang.get(Key::Copy), false)
-                                .child(Icon::Copy.draw(14.))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(source.clone()))
-                                }),
-                        ),
-                );
+                container =
+                    markdown::code_block(container.flex().flex_col().min_h_0().min_w_0(), t).child(
+                        bar()
+                            .pl_3()
+                            .pr_1()
+                            .child(t.muted(language).flex_1().truncate())
+                            .child(
+                                t.button(("copy-code", part), lang.get(Key::Copy), false)
+                                    .child(Icon::Copy.draw(14.))
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            source.clone(),
+                                        ))
+                                    }),
+                            ),
+                    );
+                message = message.child(self.text(
+                    id,
+                    block.text,
+                    block.styles,
+                    (style, true),
+                    container,
+                    view.clone(),
+                ));
+            } else {
+                // Ordinary paragraphs and headings need just one layout node
+                // for both typography and selection. Code keeps its toolbar.
+                message = message.child(self.selectable(
+                    id,
+                    block.text,
+                    block.styles,
+                    (style, false),
+                    container,
+                    view.clone(),
+                ));
             }
-            message = message.child(self.text(
-                (index, part),
-                block.text,
-                block.styles,
-                (style, code),
-                container,
-                view.clone(),
-            ));
             part += 1;
         }
         if let RowKind::Question(options) = &row.kind {
@@ -299,10 +325,14 @@ impl Reading {
             .w_full()
             .items_start()
             .px_6()
-            .py_2()
+            .when(first, |b| b.pt_2())
+            .when(!first, |b| b.pt_3())
+            .when(last, |b| b.pb_2())
             .gap_3()
-            .child(Icon::Oven.draw(24.).text_color(rgb(t.ink)))
-            .child(message.child(actions))
+            .child(div().w(px(24.)).flex_shrink_0().when(first, |b| {
+                b.child(Icon::Oven.draw(24.).text_color(rgb(t.ink)))
+            }))
+            .child(message.children(actions))
             .into_any_element()
     }
     fn activity_row(
@@ -394,7 +424,7 @@ impl Reading {
             return content
                 .child(
                     self.text(
-                        (index, 0),
+                        (index, 0, 0),
                         row.body.clone(),
                         vec![(
                             0..row.body.len(),
@@ -422,7 +452,7 @@ impl Reading {
         }
         if let Some(detail) = &row.detail {
             content = content.child(self.text(
-                (index, 1),
+                (index, 0, 1),
                 detail.clone(),
                 diff(detail, t),
                 (style, true),
@@ -434,7 +464,7 @@ impl Reading {
             content = content
                 .child(t.muted(lang.get(Key::Tool)).px_2().pt_1())
                 .child(self.text(
-                    (index, 0),
+                    (index, 0, 0),
                     row.body.clone(),
                     vec![],
                     (style, true),
@@ -446,7 +476,7 @@ impl Reading {
     }
     fn table(
         &self,
-        (index, first): (usize, usize),
+        (index, page, first): (usize, usize, usize),
         table: Table,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
@@ -481,7 +511,7 @@ impl Reading {
                     Alignment::None | Alignment::Left => TextAlign::Left,
                 });
                 row = row.child(slot.child(self.text(
-                    (index, first + r * columns + c),
+                    (index, page, first + r * columns + c),
                     cell.text,
                     cell.styles,
                     (style, false),
@@ -510,14 +540,15 @@ mod tests {
     #[test]
     fn right_click_selection_stays_in_its_message_and_block() {
         let reading = super::Reading {
-            selection: Some(((4, 1), 7, 1, "a中文b".into())),
+            selection: Some(((4, 0, 1), 7, 1, "a中文b".into())),
             ..Default::default()
         };
         assert_eq!(reading.selected(4), Some("中文"));
         assert_eq!(reading.selected(3), None);
-        assert!(reading.contains((4, 1), Some(4)));
-        assert!(!reading.contains((4, 2), Some(4)));
-        assert!(!reading.contains((4, 1), Some(0)));
+        assert!(reading.contains((4, 0, 1), Some(4)));
+        assert!(!reading.contains((4, 0, 2), Some(4)));
+        assert!(!reading.contains((4, 425, 1), Some(4)));
+        assert!(!reading.contains((4, 0, 1), Some(0)));
     }
 
     #[test]

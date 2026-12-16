@@ -8,13 +8,6 @@ pub(in crate::desktop) struct Pins {
 }
 
 impl Pins {
-    pub fn load() -> Self {
-        Self {
-            saved: runtime::preferences::pins(),
-            ..Self::default()
-        }
-    }
-
     // A newly created chat gets its persistent ID on the first saved turn.
     pub(in crate::desktop) fn promote(&mut self, chat: ChatId, saved: Option<&str>) -> bool {
         if let Some(id) = saved
@@ -226,8 +219,8 @@ impl Desktop {
             self.active = self.navigation.most_recent(|_| true);
             self.refocus = true;
         }
-        for item in self.sidebar.history(&root).into_iter().flatten() {
-            if let Some(done) = self.navigation.take_shutdown(Some(&item.id)) {
+        for (id, _) in self.sidebar.history(&root).into_iter().flatten() {
+            if let Some(done) = self.navigation.take_shutdown(Some(id)) {
                 shutdown.push(done);
             }
         }

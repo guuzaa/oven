@@ -1,11 +1,9 @@
 use super::*;
 
 use super::super::{
-    sessions::{Item, Target},
+    sessions::{Group, Item, Target},
     sidebar::SearchTarget,
 };
-
-const SESSION_PAGE: usize = 6;
 
 fn visible_sessions<T>(
     items: &[T],
@@ -33,6 +31,7 @@ impl Desktop {
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
+            .h_full()
             .w(width(w))
             .flex_shrink_0()
             .px_4()
@@ -168,7 +167,127 @@ impl Desktop {
             .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)))
     }
 
-    fn project_tree(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn project_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let path = group.root.clone();
+        let toggle = path.clone();
+        let delete = path.clone();
+        let icon = if group.expanded {
+            Icon::FolderOpen
+        } else {
+            Icon::Folder
+        };
+        let current = self.active.is_some_and(|j| self.chats[&j].root == path);
+        column().id(("project", i)).flex_shrink_0().child(
+            bar()
+                .gap_0()
+                .h(px(ui::CONTROL))
+                .rounded(px(ui::RADIUS))
+                .hover(move |b| b.bg(rgb(t.hover)))
+                .child(
+                    bar()
+                        .id("toggle")
+                        .role(Role::Button)
+                        .aria_label(group.name.clone())
+                        .tooltip(ui::hint(t, group.root.display().to_string()))
+                        .aria_expanded(group.expanded)
+                        .flex_1()
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .h_full()
+                        .px_2()
+                        .gap_2()
+                        .cursor_pointer()
+                        .text_size(px(ui::LABEL))
+                        .when(current, |b| b.font_weight(FontWeight::MEDIUM))
+                        .child(icon.draw(17.).text_color(rgb(if current {
+                            t.accent
+                        } else {
+                            t.muted
+                        })))
+                        .child(div().flex_1().truncate().child(group.name.clone()))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            let searching = !s.sidebar.search.read(cx).text.trim().is_empty();
+                            s.clear_search(cx);
+                            if s.sidebar.toggle_folder(&toggle, searching) {
+                                s.load_history(vec![toggle.clone()], cx);
+                            }
+                            s.refocus = true;
+                            cx.notify()
+                        })),
+                )
+                .child(
+                    t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
+                        .w(px(28.))
+                        .h(px(28.))
+                        .text_color(rgb(t.muted))
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.show_menu(w.mouse_position(), menu::Subject::Project(delete.clone()));
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    t.icon_button(
+                        "new-chat",
+                        self.t(Key::New),
+                        Icon::Plus.draw(16.).text_color(rgb(if current {
+                            t.accent
+                        } else {
+                            t.muted
+                        })),
+                    )
+                    .w(px(28.))
+                    .h(px(28.))
+                    .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
+                ),
+        )
+    }
+
+    fn search_results(&self, groups: &[Group], cx: &Context<Self>) -> impl IntoElement + use<> {
+        let count = groups.iter().map(|group| 1 + group.result_count()).sum();
+        uniform_list(
+            "project-results",
+            count,
+            cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                let groups = s.groups(cx);
+                let mut rows = Vec::with_capacity(range.len());
+                let mut start = 0;
+                for (i, group) in groups.iter().enumerate() {
+                    if start >= range.end {
+                        break;
+                    }
+                    let end = start + 1 + group.result_count();
+                    for row in start.max(range.start)..end.min(range.end) {
+                        let content = if row == start {
+                            s.project_folder(i, group, cx)
+                        } else if let Some(item) = group.chats.get(row - start - 1) {
+                            s.session_row(row, item.clone(), cx)
+                        } else {
+                            s.new_project_chat(group.root.clone(), cx)
+                        };
+                        rows.push(
+                            column()
+                                .id(("result", row))
+                                .w_full()
+                                .h(px(ui::CONTROL + 2.))
+                                .child(content),
+                        );
+                    }
+                    start = end;
+                }
+                rows
+            }),
+        )
+        .track_scroll(&self.sidebar.result_scroll)
+        .flex_1()
+        .w_full()
+    }
+
+    fn project_tree(&self, cx: &Context<Self>) -> AnyElement {
+        let groups = self.groups(cx);
+        if !groups.is_empty() && !self.sidebar.search.read(cx).text.trim().is_empty() {
+            return self.search_results(groups, cx).into_any_element();
+        }
         let t = self.theme;
         let mut tree = column()
             .id("project-tree")
@@ -176,107 +295,17 @@ impl Desktop {
             .flex_1()
             .overflow_y_scroll()
             .gap(px(2.));
-        let groups = self.groups(cx);
         if groups.is_empty() && self.sidebar.filtering {
             tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
         }
-        let searching = !self.sidebar.search.read(cx).text.trim().is_empty();
-        let mut result = 0;
+
         for (i, group) in groups.iter().enumerate() {
-            let path = group.root.clone();
-            let toggle = path.clone();
-            let delete = path.clone();
-            let icon = if group.expanded {
-                Icon::FolderOpen
-            } else {
-                Icon::Folder
-            };
-            let current = self.active.is_some_and(|j| self.chats[&j].root == path);
-            let mut folder = column().id(("project", i)).flex_shrink_0().child(
-                bar()
-                    .gap_0()
-                    .h(px(ui::CONTROL))
-                    .rounded(px(ui::RADIUS))
-                    .hover(move |b| b.bg(rgb(t.hover)))
-                    .child(
-                        bar()
-                            .id("toggle")
-                            .role(Role::Button)
-                            .aria_label(group.name.clone())
-                            .tooltip(ui::hint(t, group.root.display().to_string()))
-                            .aria_expanded(group.expanded)
-                            .flex_1()
-                            .flex_shrink(1.)
-                            .min_w_0()
-                            .h_full()
-                            .px_2()
-                            .gap_2()
-                            .cursor_pointer()
-                            .text_size(px(ui::LABEL))
-                            .when(current, |b| b.font_weight(FontWeight::MEDIUM))
-                            .child(icon.draw(17.).text_color(rgb(if current {
-                                t.accent
-                            } else {
-                                t.muted
-                            })))
-                            .child(div().flex_1().truncate().child(group.name.clone()))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                let searching = !s.sidebar.search.read(cx).text.trim().is_empty();
-                                s.clear_search(cx);
-                                if s.sidebar.toggle_folder(&toggle, searching) {
-                                    s.load_history(vec![toggle.clone()], cx);
-                                }
-                                s.refocus = true;
-                                cx.notify()
-                            })),
-                    )
-                    .child(
-                        t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
-                            .w(px(28.))
-                            .h(px(28.))
-                            .text_color(rgb(t.muted))
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.show_menu(
-                                    w.mouse_position(),
-                                    menu::Subject::Project(delete.clone()),
-                                );
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        t.icon_button(
-                            "new-chat",
-                            self.t(Key::New),
-                            Icon::Plus.draw(16.).text_color(rgb(if current {
-                                t.accent
-                            } else {
-                                t.muted
-                            })),
-                        )
-                        .w(px(28.))
-                        .h(px(28.))
-                        .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
-                    ),
-            );
+            let mut folder = self.project_folder(i, group, cx);
             if group.expanded {
                 if group.chats.is_empty() {
                     folder = folder.child(self.new_project_chat(group.root.clone(), cx));
                 }
-                // Search results are direct children so the scroll handle can reveal the cursor.
-                if searching {
-                    tree = tree.child(folder);
-                    for item in &group.chats {
-                        tree = tree.child(self.session_row(result, item.clone(), cx));
-                        result += 1;
-                    }
-                    continue;
-                }
-                let limit = self
-                    .sidebar
-                    .session_limits
-                    .get(&group.root)
-                    .copied()
-                    .unwrap_or(SESSION_PAGE);
+                let limit = self.sidebar.session_limit(&group.root);
                 let mut shown = 0;
                 for (j, item) in visible_sessions(&group.chats, limit, |item| {
                     matches!(item.target, Target::Live(id) if self.active == Some(id)
@@ -297,9 +326,7 @@ impl Desktop {
                             .child(Icon::Down.draw(17.))
                             .child(self.t(Key::More))
                             .on_click(cx.listener(move |s, _, _, cx| {
-                                s.sidebar
-                                    .session_limits
-                                    .insert(root.clone(), shown + SESSION_PAGE);
+                                s.sidebar.show_more(root.clone(), shown);
                                 cx.notify();
                             })),
                     );
@@ -308,7 +335,7 @@ impl Desktop {
             }
             tree = tree.child(folder);
         }
-        tree
+        tree.into_any_element()
     }
 
     fn session_row(
@@ -378,7 +405,7 @@ impl Desktop {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
             })
             .when(matches!(status, Some(Key::Running)), |b| {
-                b.child(self.answer_dots(cx))
+                b.child(self.answer_dots())
             })
             .when_some(
                 caption.filter(|_| !matches!(status, Some(Key::Running))),
@@ -412,7 +439,8 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{SESSION_PAGE, visible_sessions};
+    use super::visible_sessions;
+    use crate::desktop::sidebar::SESSION_PAGE;
 
     #[test]
     fn recent_sessions_reserve_space_for_active_chats_in_sorted_order() {

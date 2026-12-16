@@ -74,6 +74,7 @@ pub(super) struct Chat {
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
+    pub(super) transcript: Entity<super::view::conversation::Transcript>,
     pub(super) activity: Activity,
     pub(super) patch: super::patch::Patch,
     pub(super) files: FileList,
@@ -83,6 +84,7 @@ pub(super) struct Chat {
     panels: PanelNavigation,
     pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
+    pub(super) mode_scroll: ScrollHandle,
 }
 impl Chat {
     pub(super) fn new(
@@ -90,12 +92,12 @@ impl Chat {
         modified: Option<std::time::SystemTime>,
         frame: Frame,
         tx: mpsc::UnboundedSender<Command>,
-        memory: Arc<oven_mem::MemoryStore>,
+        memory: Option<Arc<oven_mem::MemoryStore>>,
         done: tokio::sync::oneshot::Receiver<()>,
         cx: &mut gpui::Context<super::Desktop>,
     ) -> Self {
         let activity = Activity::new(&frame, cx.global());
-        let list = ListState::new(activity.len(&frame), ListAlignment::Top, px(300.));
+        let list = ListState::new(activity.len(), ListAlignment::Top, px(300.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {
@@ -122,6 +124,7 @@ impl Chat {
             files: FileList::new(&frame.history.files),
             frame,
             list,
+            transcript: super::view::conversation::Transcript::new(cx),
             activity,
             panels: PanelNavigation::new(Panel::Chat),
             model,
@@ -133,6 +136,7 @@ impl Chat {
             expanded_provider: None,
             todos_open: false,
             mode_cursor: None,
+            mode_scroll: ScrollHandle::new(),
             feedback: Default::default(),
             commands_sent: 0,
             reading: Reading::default(),
@@ -305,7 +309,10 @@ impl Chat {
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.rows.len());
         }
-        self.activity.update_list(&frame, &self.list, &self.frame);
+        if let Some(first) = self.activity.update_list(&frame, &self.list, &self.frame) {
+            self.transcript
+                .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
+        }
         if self.frame.levels.session.id != frame.levels.session.id {
             self.trace = Default::default();
         }

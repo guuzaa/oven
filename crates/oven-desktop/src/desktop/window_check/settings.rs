@@ -1,5 +1,24 @@
 use super::*;
 use crate::desktop::Dropdown;
+fn check_config_draft(desktop: &mut Desktop, cx: &mut Context<Desktop>) -> bool {
+    let Some(form) = &desktop.preferences.config else {
+        return false;
+    };
+    let field = form.fields[0].clone();
+    let original = field.read(cx).text.clone();
+    field.update(cx, |f, cx| f.set("42".into(), cx));
+    desktop.show_section(Section::General, cx);
+    desktop.show_section(Section::Config, cx);
+    let kept = !desktop.preferences.busy
+        && desktop
+            .preferences
+            .config
+            .as_ref()
+            .is_some_and(|form| form.fields[0] == field && field.read(cx).text == "42");
+    field.update(cx, |f, cx| f.set(original, cx));
+    kept
+}
+
 impl WindowCheck {
     pub(super) fn settings(
         &mut self,
@@ -9,7 +28,11 @@ impl WindowCheck {
     ) -> Option<bool> {
         *self = match *self {
             Self::Settings => {
-                if !desktop.preferences.open || desktop.preferences.section.is_some() {
+                if !desktop.preferences.open
+                    || desktop.preferences.section.is_some()
+                    || desktop.preferences.config.is_some()
+                    || desktop.preferences.busy
+                {
                     return Some(false);
                 }
                 desktop.key(&key("down"), w, cx);
@@ -84,7 +107,12 @@ impl WindowCheck {
                 Self::Config
             }
             Self::Config => {
-                if desktop.preferences.section != Some(Section::Config) {
+                if desktop.preferences.busy {
+                    return None;
+                }
+                if desktop.preferences.section != Some(Section::Config)
+                    || !check_config_draft(desktop, cx)
+                {
                     return Some(false);
                 }
                 desktop.key(&key("escape"), w, cx);

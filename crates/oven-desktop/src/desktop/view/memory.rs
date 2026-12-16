@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::memory::Notes;
 use oven_app::memory::Evidence;
 use oven_mem::{Memory, MemoryKind};
 fn excerpt(body: &str, query: &str) -> String {
@@ -8,10 +9,14 @@ fn excerpt(body: &str, query: &str) -> String {
             !line.trim().is_empty() && (query.is_empty() || line.to_lowercase().contains(query))
         })
         .unwrap_or(body);
-    let lower = line.to_lowercase();
-    let start = lower.find(query).map_or(0, |offset| {
-        lower[..offset].chars().count().saturating_sub(18)
-    });
+    let start = if query.is_empty() {
+        0
+    } else {
+        let lower = line.to_lowercase();
+        lower.find(query).map_or(0, |offset| {
+            lower[..offset].chars().count().saturating_sub(18)
+        })
+    };
     let mut snippet = line
         .chars()
         .skip(start)
@@ -60,6 +65,14 @@ fn preview_body(text: &str, t: Theme) -> Div {
     content
 }
 
+impl Chat {
+    pub(super) fn can_compact_notes(&self) -> bool {
+        self.idle()
+            && self.frame.levels.mode == AgentMode::Agent
+            && !self.frame.history.rows.is_empty()
+    }
+}
+
 impl Desktop {
     pub(super) fn notes_panel(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -89,30 +102,6 @@ impl Desktop {
             return self.note_detail(panel, chat, i, w, cx);
         }
         let count = n.results.len(n.rows.len());
-        let id = self.active.unwrap();
-        let list = uniform_list(
-            "notes",
-            count,
-            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                let n = &s.chats[&id].notes;
-                range
-                    .map(|position| {
-                        let index = n.results.index(position);
-                        div().h(px(98.)).child(s.note_card(
-                            id,
-                            index,
-                            &n.rows[index],
-                            &n.results.query,
-                            n.results.cursor == Some(position),
-                            cx,
-                        ))
-                    })
-                    .collect()
-            }),
-        )
-        .track_scroll(&n.scroll)
-        .flex_1()
-        .w_full();
         panel
             .child(
                 bar()
@@ -145,18 +134,13 @@ impl Desktop {
                             .on_click(cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Fact, cx))),
                     )
                     .child(div().flex_1())
-                    .when(
-                        chat.idle()
-                            && chat.frame.levels.mode == AgentMode::Agent
-                            && !chat.frame.history.rows.is_empty(),
-                        |d| {
-                            d.child(
-                                t.button("compact-notes", self.t(Key::CompactNotes), false)
-                                    .text_color(rgb(t.accent))
-                                    .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx))),
-                            )
-                        },
-                    ),
+                    .when(chat.can_compact_notes(), |d| {
+                        d.child(
+                            t.button("compact-notes", self.t(Key::CompactNotes), false)
+                                .text_color(rgb(t.accent))
+                                .on_click(cx.listener(|s, _, w, cx| s.compact_notes(w, cx))),
+                        )
+                    }),
             )
             .child(
                 bar().gap_1().children(
@@ -189,7 +173,33 @@ impl Desktop {
                 };
                 d.child(t.empty_state(icon.draw(22.).text_color(rgb(t.muted)), self.t(key)))
             })
-            .when(count > 0, |d| d.child(list))
+            .when(count > 0, |d| d.child(self.note_list(n, count, cx)))
+    }
+    fn note_list(&self, n: &Notes, count: usize, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let id = self.active.unwrap();
+        uniform_list(
+            "notes",
+            count,
+            cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
+                let n = &s.chats[&id].notes;
+                range
+                    .map(|position| {
+                        let index = n.results.index(position);
+                        div().h(px(98.)).child(s.note_card(
+                            id,
+                            index,
+                            &n.rows[index],
+                            &n.results.query,
+                            n.results.cursor == Some(position),
+                            cx,
+                        ))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&n.scroll)
+        .flex_1()
+        .w_full()
     }
     fn note_card(
         &self,

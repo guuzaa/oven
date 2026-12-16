@@ -5,7 +5,7 @@ use tokio::fs;
 use tracing::warn;
 
 // Keep personal ranking data out of a shared repository when a home exists.
-pub(super) fn stats_paths(roots: &MemoryRoots, scope: MemoryScope, id: &MemoryId) -> [PathBuf; 2] {
+fn stats_dirs(roots: &MemoryRoots, scope: MemoryScope) -> [PathBuf; 2] {
     let root = roots.user.as_ref().unwrap_or(&roots.workspace);
     let mut dir = PathBuf::new();
     if scope == MemoryScope::Workspace {
@@ -13,14 +13,51 @@ pub(super) fn stats_paths(roots: &MemoryRoots, scope: MemoryScope, id: &MemoryId
         roots.workspace.hash(&mut hash);
         dir.push(format!("{:016x}", hash.finish()));
     }
-    // '+' cannot occur in a slug. Keep existing flat stats paths unchanged.
-    let file = dir.join(format!("{}.reads", id.as_str().replace('/', "+")));
     let runtime = if root.ends_with("memory") {
         root.with_file_name("memory-stats")
     } else {
         root.join(".runtime-stats")
     };
-    [runtime.join(&file), root.join(".stats").join(file)]
+    [runtime.join(&dir), root.join(".stats").join(dir)]
+}
+
+fn file_name(id: &MemoryId) -> String {
+    // '+' cannot occur in a slug. Keep existing flat stats paths unchanged.
+    format!("{}.reads", id.as_str().replace('/', "+"))
+}
+
+pub(super) fn stats_paths(roots: &MemoryRoots, scope: MemoryScope, id: &MemoryId) -> [PathBuf; 2] {
+    let name = file_name(id);
+    stats_dirs(roots, scope).map(|dir| dir.join(&name))
+}
+
+// Usually no usage files exist. Check each stats directory once per scan
+// and keep the current path ahead of the legacy path when both exist.
+pub(super) fn load_stats(
+    roots: &MemoryRoots,
+    scope: MemoryScope,
+) -> impl Fn(&mut super::IndexEntry) + use<> {
+    let dirs: Vec<_> = stats_dirs(roots, scope)
+        .into_iter()
+        .filter(|dir| dir.try_exists().unwrap_or(true))
+        .collect();
+    move |entry| {
+        if dirs.is_empty() {
+            return;
+        }
+        let name = file_name(&entry.id);
+        let paths: Vec<_> = dirs.iter().map(|dir| dir.join(&name)).collect();
+        entry.pinned = pinned(&paths).unwrap_or(false);
+        for path in paths {
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                entry.reads = raw.trim().parse().unwrap_or(0);
+                entry.last_read = std::fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.modified().ok());
+                break;
+            }
+        }
+    }
 }
 
 pub(super) async fn is_pinned(
@@ -28,8 +65,13 @@ pub(super) async fn is_pinned(
     scope: MemoryScope,
     id: &MemoryId,
 ) -> io::Result<bool> {
-    for path in stats_paths(roots, scope, id) {
-        if fs::try_exists(path.with_extension("pin")).await? {
+    let paths = stats_paths(roots, scope, id);
+    tokio::task::spawn_blocking(move || pinned(&paths)).await?
+}
+
+fn pinned(paths: &[PathBuf]) -> io::Result<bool> {
+    for path in paths {
+        if path.with_extension("pin").try_exists()? {
             return Ok(true);
         }
     }

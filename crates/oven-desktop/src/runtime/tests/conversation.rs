@@ -219,7 +219,7 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
     for path in [&root, &alias] {
         let entries = &groups[path];
         assert_eq!(entries.len(), 1, "expected one saved chat for {path:?}");
-        assert_eq!(entries[0].id, id);
+        assert_eq!(entries.get_index(0).unwrap().0, &id);
         assert_eq!(entries[0].title, "开始");
     }
     assert_eq!(recent().await, vec![root.canonicalize().unwrap()]);

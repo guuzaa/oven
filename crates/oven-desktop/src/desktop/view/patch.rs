@@ -57,7 +57,7 @@ impl Desktop {
                         {
                             let text = chunk.strip_suffix('\n').unwrap_or(chunk);
                             return chat.patch.reading.text(
-                                (i, 0),
+                                (i, 0, 0),
                                 text.to_owned(),
                                 transcript::diff(text, t),
                                 (style, true),

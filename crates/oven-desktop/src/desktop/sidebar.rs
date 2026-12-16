@@ -8,6 +8,35 @@ use std::{
     path::Path,
 };
 
+pub(super) const SESSION_PAGE: usize = 6;
+
+// History arrives newest first. Include one extra saved row for “Show more”
+// and keep all live rows so running and selected chats are always reachable.
+// Search must still visit every match, even beyond the current page.
+fn saved_rows<'a>(
+    history: &'a runtime::ChatHistory,
+    pins: &'a Pins,
+    live: &'a HashSet<&str>,
+    removed: &'a HashSet<String>,
+    limit: Option<usize>,
+) -> impl Iterator<Item = (&'a String, &'a runtime::SavedChat)> {
+    let mut pinned = Vec::new();
+    if limit.is_some() {
+        pinned.extend(pins.saved.iter().filter_map(|id| history.get_index_of(id)));
+        pinned.sort_unstable();
+    }
+    pinned
+        .into_iter()
+        .filter_map(|i| history.get_index(i))
+        .chain(
+            history
+                .iter()
+                .filter(move |(id, _)| limit.is_none() || !pins.saved.contains(*id)),
+        )
+        .filter(move |(id, _)| !live.contains(id.as_str()) && !removed.contains(*id))
+        .take(limit.map_or(usize::MAX, |n| n.saturating_add(1)))
+}
+
 #[derive(PartialEq, Eq)]
 pub(super) enum SearchTarget {
     Chat(Target),
@@ -20,16 +49,50 @@ impl SearchTarget {
     }
 }
 
+impl Group {
+    // Search shows one header followed by matches or a New chat action.
+    pub fn result_count(&self) -> usize {
+        self.chats.len().max(1)
+    }
+
+    pub fn result_position(&self, target: &SearchTarget) -> Option<usize> {
+        match target {
+            SearchTarget::NewChat(path) => {
+                (self.chats.is_empty() && path == &self.root).then_some(0)
+            }
+            SearchTarget::Chat(_) => self
+                .chats
+                .iter()
+                .position(|item| target.matches(&item.target)),
+        }
+    }
+}
+
+// Keyboard navigation skips folder headers. Scrolling counts them.
+pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group, usize)> {
+    let mut local = index;
+    for (folder, group) in groups.iter().enumerate() {
+        if local < group.result_count() {
+            return Some((index + folder + 1, group, local));
+        }
+        local -= group.result_count();
+    }
+    None
+}
+
 pub(super) struct Sidebar {
+    pub revision: u64,
     saved: runtime::ProjectHistory,
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
     recent: Vec<PathBuf>,
+    loading_history: bool,
     expanded: HashSet<PathBuf>,
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
-    pub session_limits: HashMap<PathBuf, usize>,
+    session_limits: HashMap<PathBuf, usize>,
     pub search_target: Option<SearchTarget>,
+    pub result_scroll: UniformListScrollHandle,
     pub tree_scroll: ScrollHandle,
     pub filtering: bool,
     pub search: Entity<Field>,
@@ -43,44 +106,65 @@ pub(super) fn name(path: &Path) -> String {
 }
 
 impl Sidebar {
-    pub fn new(cx: &mut Context<Desktop>) -> Self {
+    pub fn new(saved: std::collections::BTreeSet<String>, cx: &mut Context<Desktop>) -> Self {
         let search = Field::new(Key::Search, false, cx);
         cx.observe(&search, |s, _, cx| {
             s.sidebar.invalidate();
             s.sidebar.search_target = None;
+            s.sidebar.result_scroll = UniformListScrollHandle::new();
             s.sidebar.tree_scroll.set_offset(Point::default());
             cx.notify()
         })
         .detach();
         Self {
+            revision: 0,
             search,
             open: true,
             filtering: false,
             recent: vec![],
+            loading_history: true,
             saved: Default::default(),
             removed: Default::default(),
             expanded: Default::default(),
-            pins: Pins::load(),
+            pins: Pins {
+                saved,
+                ..Default::default()
+            },
             groups: Default::default(),
             session_limits: Default::default(),
             search_target: None,
+            result_scroll: UniformListScrollHandle::new(),
             tree_scroll: ScrollHandle::new(),
         }
     }
     pub fn invalidate(&mut self) {
+        self.revision += 1;
         self.groups.take();
     }
     pub fn timestamps_visible(&self) -> bool {
         self.open && (!self.expanded.is_empty() || self.filtering)
     }
-    pub fn merge_recent(&mut self, roots: Vec<PathBuf>) -> Vec<PathBuf> {
+    pub fn merge_recent(&mut self, roots: Vec<PathBuf>) {
         self.invalidate();
         for root in roots {
             if !self.recent.contains(&root) {
                 self.recent.push(root)
             }
         }
-        self.recent.clone()
+    }
+    pub fn finish_startup_history(
+        &mut self,
+        result: anyhow::Result<runtime::ProjectHistory>,
+    ) -> anyhow::Result<Vec<PathBuf>> {
+        self.loading_history = false;
+        self.update_history(result?);
+        // A different project may have been opened while the scan was running.
+        Ok(self
+            .recent
+            .iter()
+            .filter(|root| !self.saved.contains_key(*root))
+            .cloned()
+            .collect())
     }
     pub fn activate(&mut self, root: &PathBuf) -> bool {
         self.invalidate();
@@ -89,7 +173,8 @@ impl Sidebar {
             return false;
         }
         self.recent.insert(0, root.clone());
-        true
+        // The startup scan also covers an explicit command-line project.
+        !self.loading_history && !self.saved.contains_key(root)
     }
     pub fn contains(&self, root: &PathBuf) -> bool {
         self.recent.contains(root)
@@ -104,18 +189,28 @@ impl Sidebar {
             false
         }
     }
-    pub fn history(&self, root: &Path) -> Option<&Vec<runtime::SavedChat>> {
+    pub fn show_more(&mut self, root: PathBuf, shown: usize) {
+        self.invalidate();
+        self.session_limits.insert(root, shown + SESSION_PAGE);
+    }
+    pub fn session_limit(&self, root: &Path) -> usize {
+        self.session_limits
+            .get(root)
+            .copied()
+            .unwrap_or(SESSION_PAGE)
+    }
+    pub fn history(&self, root: &Path) -> Option<&runtime::ChatHistory> {
         self.saved.get(root)
     }
     pub fn update_history(&mut self, entries: runtime::ProjectHistory) {
         self.invalidate();
         self.saved.extend(entries);
     }
-    pub fn remember(&mut self, root: PathBuf, item: runtime::SavedChat) {
+    pub fn remember(&mut self, root: PathBuf, id: String, item: runtime::SavedChat) {
         self.invalidate();
         let entries = self.saved.entry(root).or_default();
-        entries.retain(|entry| entry.id != item.id);
-        entries.push(item);
+        entries.shift_remove(&id);
+        entries.insert_sorted_by(id, item, runtime::SavedChat::newest_first);
     }
     pub fn removed(&self, id: &str) -> bool {
         self.removed.contains(id)
@@ -131,7 +226,7 @@ impl Sidebar {
     pub fn forget(&mut self, root: &Path, id: &str) -> bool {
         self.invalidate();
         if let Some(entries) = self.saved.get_mut(root) {
-            entries.retain(|e| e.id != id);
+            entries.shift_remove(id);
         }
         self.pins.saved.remove(id)
     }
@@ -230,14 +325,15 @@ impl Sidebar {
                             }))
                         }
                     }
-                    for item in self.saved.get(root).into_iter().flatten() {
-                        if !live_ids.contains(item.id.as_str())
-                            && !self.removed.contains(&item.id)
-                            && (folder_match || item.title.to_lowercase().contains(&query))
-                        {
+                    let limit = query.is_empty().then(|| self.session_limit(root));
+                    let saved = self.saved.get(root).into_iter().flat_map(|history| {
+                        saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
+                    });
+                    for (id, item) in saved {
+                        if folder_match || item.title.to_lowercase().contains(&query) {
                             chats.push(std::rc::Rc::new(Item {
-                                target: Target::Saved(root.clone(), item.id.clone()),
-                                pinned: self.pins.saved.contains(&item.id),
+                                target: Target::Saved(root.clone(), id.clone()),
+                                pinned: self.pins.saved.contains(id),
                                 title: item.title.clone().into(),
                                 modified: Some(item.modified),
                             }))
@@ -258,5 +354,83 @@ impl Sidebar {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Group, Item, Pins, SearchTarget, Target, result_at, runtime, saved_rows};
+    use std::collections::HashSet;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn search_scroll_counts_headers_and_empty_project_actions() {
+        let folder = |name: &'static str, ids: &[&'static str]| Group {
+            name: name.into(),
+            root: name.into(),
+            expanded: true,
+            chats: ids
+                .iter()
+                .map(|&id| {
+                    std::rc::Rc::new(Item {
+                        target: Target::Saved(name.into(), id.into()),
+                        title: id.into(),
+                        pinned: false,
+                        modified: None,
+                    })
+                })
+                .collect(),
+        };
+        let groups = [
+            folder("first", &["a", "b"]),
+            folder("empty", &[]),
+            folder("last", &["c"]),
+        ];
+        for (index, expected) in [1, 2, 4, 6].into_iter().enumerate() {
+            let (row, group, local) = result_at(&groups, index).unwrap();
+            assert_eq!(row, expected);
+            let target = match group.chats.get(local) {
+                Some(item) => SearchTarget::Chat(item.target.clone()),
+                None => SearchTarget::NewChat("empty".into()),
+            };
+            assert_eq!(group.result_position(&target), Some(local));
+        }
+        assert!(result_at(&groups, 4).is_none());
+    }
+
+    #[test]
+    fn history_pages_keep_pins_and_skip_live_and_deleted_rows_before_counting() {
+        let mut history =
+            runtime::ChatHistory::from(["b", "c", "a", "d", "e", "f", "g", "h"].map(|id| {
+                (
+                    id.into(),
+                    runtime::SavedChat {
+                        title: id.into(),
+                        modified: SystemTime::UNIX_EPOCH
+                            + Duration::from_secs(u64::from(id == "c")),
+                    },
+                )
+            }));
+        history.sort_unstable_by(runtime::SavedChat::newest_first);
+        let live = HashSet::from(["a"]);
+        let removed = HashSet::from(["b".to_owned()]);
+        let mut pins = Pins::default();
+        pins.saved.extend(["a".into(), "h".into()]);
+        let ids = |pins: &Pins, limit| {
+            saved_rows(&history, pins, &live, &removed, limit)
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        };
+        // Two visible rows plus a lookahead for the next page.
+        assert_eq!(ids(&pins, Some(2)), ["h", "c", "d"]);
+        assert_eq!(ids(&pins, Some(4)), ["h", "c", "d", "e", "f"]);
+        assert_eq!(ids(&Pins::default(), Some(2)), ["c", "d", "e"]);
+        // Search sees every candidate. It sorts the matches with live rows.
+        assert_eq!(ids(&pins, None), ["c", "d", "e", "f", "g", "h"]);
+        // Pin order follows history, including timestamp ties. Pins from
+        // other projects and deleted sessions never consume page slots.
+        pins.saved
+            .extend(["e".into(), "b".into(), "c".into(), "other".into()]);
+        assert_eq!(ids(&pins, Some(3)), ["c", "e", "h", "d"]);
     }
 }

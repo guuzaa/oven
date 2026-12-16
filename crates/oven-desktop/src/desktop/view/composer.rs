@@ -10,7 +10,7 @@ pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
 }
 
 impl Desktop {
-    pub(super) fn modes(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn modes(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
         let mut rows = column()
@@ -84,7 +84,13 @@ impl Desktop {
                     })),
             );
         }
-        rows
+        rows.id("mode-list")
+            .w_full()
+            .max_h(w.viewport_size().height * 0.4)
+            .overflow_y_scroll()
+            .track_scroll(&c.mode_scroll)
+            .shadow_sm()
+            .occlude()
     }
 
     fn mention_list(&self, c: &Chat, cx: &Context<Self>) -> Div {
@@ -342,14 +348,14 @@ impl Desktop {
             }
         }))
     }
-    fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
         let levels = &c.frame.levels;
         let phase = &levels.phase;
         let pending = c.pending();
         let (mode, _, help) = mode_info(c.frame.levels.mode);
-        let mut controls = bar().gap_1();
+        let mut controls = bar().w_full().gap_1();
         if pending.is_none() {
             controls = controls.child(
                 t.icon_button(
@@ -393,7 +399,13 @@ impl Desktop {
                             c.mode_cursor = if c.mode_cursor.is_some() {
                                 None
                             } else {
-                                c.frame.modes.iter().position(|m| m == &c.frame.levels.mode)
+                                c.mode_scroll = ScrollHandle::new();
+                                let index =
+                                    c.frame.modes.iter().position(|m| m == &c.frame.levels.mode);
+                                if let Some(index) = index {
+                                    c.mode_scroll.scroll_to_item(index);
+                                }
+                                index
                             };
                             s.refocus = true;
                             cx.notify()
@@ -450,21 +462,23 @@ impl Desktop {
 
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let levels = &c.frame.levels;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
-        let controls = self.composer_controls(c, cx);
+        let controls = if c.model_menu || pending.is_some() {
+            self.composer_controls(c, cx)
+                .when(c.model_menu, |bar| bar.child(self.model_menu(w, c, cx)))
+                .into_any_element()
+        } else {
+            self.regions
+                .controls
+                .element(self, w, cx, div().h(px(ui::CONTROL)).flex_shrink_0())
+        };
         let input = if pending.is_some() {
             &c.prompt.answer
         } else {
             &c.composer.draft
         };
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
-        let (context, usage) = self.lang.token_usage(
-            c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
-            levels.context_window,
-            c.frame.response.map_or(0, |r| r.provider_ms),
-        );
         footer
             .child(
                 column()
@@ -515,18 +529,18 @@ impl Desktop {
                                         }
                                     }),
                                 )
-                                .child(input.clone()),
+                                .child(Field::composer_input(
+                                    input,
+                                    (pending.is_none() && c.background_panel() == Panel::Chat)
+                                        .then(|| self.chat_width(w)),
+                                    w,
+                                    cx,
+                                )),
                         )
                     })
-                    .child(controls.when(c.model_menu, |bar| bar.child(self.model_menu(w, c, cx))))
+                    .child(controls)
                     .when(c.mode_cursor.is_some(), |card| {
-                        let menu = self
-                            .modes(c, cx)
-                            .id("mode-list")
-                            .max_h(w.viewport_size().height * 0.4)
-                            .overflow_y_scroll()
-                            .shadow_sm()
-                            .occlude();
+                        let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
                         card.child(
                             div()
                                 .absolute()
@@ -534,25 +548,41 @@ impl Desktop {
                                 .left_0()
                                 .right_0()
                                 .mb_2()
-                                .child(ui::reveal(menu, "mode-enter")),
+                                .child(menu)
+                                .child(ui::fade_overlay("mode-enter", t.page, ui::PANEL_RADIUS)),
                         )
                     }),
             )
             .child(
-                bar()
-                    .px_1()
-                    .gap_1()
-                    .when_some(self.git_branch.clone(), |b, branch| {
-                        b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
-                            .child(t.muted(branch).min_w_0().truncate())
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        t.muted(context)
-                            .id("context-usage")
-                            .flex_shrink_0()
-                            .tooltip(ui::hint(t, usage)),
-                    ),
+                self.regions
+                    .usage
+                    .element(self, w, cx, div().h(px(21.)).flex_shrink_0()),
+            )
+    }
+
+    pub(super) fn usage_bar(&self) -> Div {
+        let t = self.theme;
+        let c = &self.chats[&self.active.unwrap()];
+        let levels = &c.frame.levels;
+        let (context, usage) = self.lang.token_usage(
+            c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
+            levels.context_window,
+            c.frame.response.map_or(0, |r| r.provider_ms),
+        );
+        bar()
+            .w_full()
+            .px_1()
+            .gap_1()
+            .when_some(self.git_branch.clone(), |b, branch| {
+                b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
+                    .child(t.muted(branch).min_w_0().truncate())
+            })
+            .child(div().flex_1())
+            .child(
+                t.muted(context)
+                    .id("context-usage")
+                    .flex_shrink_0()
+                    .tooltip(ui::hint(t, usage)),
             )
     }
 }

@@ -44,27 +44,49 @@ pub struct MemoryStore {
 
 impl MemoryStore {
     pub async fn load(roots: MemoryRoots) -> Self {
+        // Keep the filesystem traversal off the async executor without
+        // dispatching a blocking task for every stat, read and pin lookup.
+        tokio::task::spawn_blocking(move || Self::load_from_disk(roots))
+            .await
+            .expect("memory scan worker failed")
+    }
+
+    fn load_from_disk(roots: MemoryRoots) -> Self {
         let mut index = Index::default();
-        load_root(&mut index, &roots.workspace, MemoryScope::Workspace).await;
-        if let Some(user) = &roots.user {
-            load_root(&mut index, user, MemoryScope::User).await;
-        }
-        for entry in index.notes.values_mut() {
-            entry.pinned = is_pinned(&roots, entry.scope, &entry.id)
-                .await
-                .unwrap_or(false);
-            for path in stats_paths(&roots, entry.scope, &entry.id) {
-                if let Ok(raw) = fs::read_to_string(&path).await {
-                    entry.reads = raw.trim().parse().unwrap_or(0);
-                    entry.last_read = fs::metadata(&path)
-                        .await
-                        .ok()
-                        .and_then(|m| m.modified().ok());
-                    break;
+        let mut load = |dir: &Path, scope| {
+            let load_stats = usage::load_stats(&roots, scope);
+            scan_root(dir, scope, index_entry, |prefix, entries| {
+                index.ensure_folder(scope, prefix);
+                for mut entry in entries {
+                    load_stats(&mut entry);
+                    index.insert(entry);
                 }
-            }
+            });
+        };
+        load(&roots.workspace, MemoryScope::Workspace);
+        if let Some(user) = &roots.user {
+            load(user, MemoryScope::User);
         }
         Self::from_index(roots, index)
+    }
+
+    /// Read workspace notes for an editor in ID order. This uses the same
+    /// validation as the index, without loading usage statistics or opening
+    /// each file a second time to retrieve its body.
+    pub async fn workspace_notes(root: PathBuf) -> io::Result<Vec<Memory>> {
+        tokio::task::spawn_blocking(move || {
+            let mut rows = Vec::new();
+            scan_root(
+                &root,
+                MemoryScope::Workspace,
+                |memory, _| memory,
+                |_, notes| rows.extend(notes),
+            );
+            rows.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+            rows
+        })
+        .await
+        .map_err(io::Error::other)
     }
 
     fn from_index(roots: MemoryRoots, index: Index) -> Self {
@@ -408,15 +430,17 @@ impl MemoryStore {
     }
 }
 
-async fn load_root(index: &mut Index, dir: &Path, scope: MemoryScope) {
+fn scan_root<T>(
+    dir: &Path,
+    scope: MemoryScope,
+    convert: fn(Memory, SystemTime) -> T,
+    mut visit: impl FnMut(&str, Vec<T>),
+) {
     let mut pending = vec![String::new()];
     while let Some(prefix) = pending.pop() {
-        match scan_directory(dir, &prefix, scope).await {
+        match scan_folder(dir, &prefix, scope, convert) {
             Ok(folder) => {
-                index.ensure_folder(scope, &prefix);
-                for entry in folder.notes {
-                    index.insert(entry);
-                }
+                visit(&prefix, folder.notes);
                 pending.extend(folder.children);
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -427,24 +451,63 @@ async fn load_root(index: &mut Index, dir: &Path, scope: MemoryScope) {
     }
 }
 
-#[derive(Default)]
-struct Directory {
+struct Directory<T = IndexEntry> {
     children: Vec<String>,
-    notes: Vec<IndexEntry>,
+    notes: Vec<T>,
+}
+
+impl<T> Default for Directory<T> {
+    fn default() -> Self {
+        Self {
+            children: vec![],
+            notes: vec![],
+        }
+    }
+}
+
+fn index_entry(memory: Memory, modified: SystemTime) -> IndexEntry {
+    IndexEntry {
+        scope: memory.scope,
+        id: memory.id,
+        kind: memory.kind,
+        description: memory.description,
+        modified,
+        metadata: memory.metadata.indexed(),
+        pinned: false,
+        reads: 0,
+        last_read: None,
+    }
 }
 
 async fn scan_directory(root: &Path, prefix: &str, scope: MemoryScope) -> io::Result<Directory> {
+    let root = root.to_owned();
+    let prefix = prefix.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut folder = scan_folder(&root, &prefix, scope, index_entry)?;
+        folder.notes.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(folder)
+    })
+    .await?
+}
+
+fn scan_folder<T>(
+    root: &Path,
+    prefix: &str,
+    scope: MemoryScope,
+    convert: fn(Memory, SystemTime) -> T,
+) -> io::Result<Directory<T>> {
+    use std::fs;
     let mut folder = Directory::default();
     let dir = if prefix.is_empty() {
         root.to_owned()
     } else {
         root.join(prefix)
     };
-    if fs::symlink_metadata(&dir).await?.file_type().is_symlink() {
+    if fs::symlink_metadata(&dir)?.file_type().is_symlink() {
         return Err(io::Error::other("expected memory directory, found symlink"));
     }
-    let mut entries = fs::read_dir(&dir).await?;
-    while let Some(entry) = entries.next_entry().await? {
+    for entry in fs::read_dir(&dir)? {
+        let entry = entry?;
         let path = entry.path();
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -454,7 +517,7 @@ async fn scan_directory(root: &Path, prefix: &str, scope: MemoryScope) -> io::Re
         } else {
             format!("{prefix}/{name}")
         };
-        let ty = match entry.file_type().await {
+        let ty = match entry.file_type() {
             Ok(ty) => ty,
             Err(error) => {
                 warn!(path=%path.display(),%error,"unreadable memory entry");
@@ -482,7 +545,7 @@ async fn scan_directory(root: &Path, prefix: &str, scope: MemoryScope) -> io::Re
                 continue;
             }
         };
-        let meta = match fs::metadata(&path).await {
+        let meta = match fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_file() => meta,
             Ok(_) => continue,
             Err(err) => {
@@ -490,7 +553,7 @@ async fn scan_directory(root: &Path, prefix: &str, scope: MemoryScope) -> io::Re
                 continue;
             }
         };
-        let raw = match fs::read_to_string(&path).await {
+        let raw = match fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(err) => {
                 warn!(path = %path.display(), error = %err, "skipping unreadable memory file");
@@ -505,20 +568,9 @@ async fn scan_directory(root: &Path, prefix: &str, scope: MemoryScope) -> io::Re
             }
         };
         let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-        folder.notes.push(IndexEntry {
-            scope,
-            id: memory.id,
-            kind: memory.kind,
-            description: memory.description,
-            modified,
-            metadata: memory.metadata.indexed(),
-            pinned: false,
-            reads: 0,
-            last_read: None,
-        });
+        folder.notes.push(convert(memory, modified));
     }
     folder.children.sort();
-    folder.notes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(folder)
 }
 
@@ -611,6 +663,45 @@ mod tests {
         let path = dir.join(format!("{id}.md"));
         std::fs::write(&path, memory_file(kind, description)).unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn editor_scan_matches_index_and_rereads_bodies_in_id_order() {
+        let tmp = tempdir::TempDir::new("editor-scan").unwrap();
+        let workspace = tmp.path().join("workspace");
+        let user = tmp.path().join("user");
+        let changed = write_memory(&workspace, "z", MemoryKind::Fact, "last");
+        write_memory(
+            &workspace.join("a"),
+            "nested",
+            MemoryKind::Preference,
+            "first",
+        );
+        write_memory(&workspace, "index", MemoryKind::Fact, "reserved");
+        write_memory(&user, "outside", MemoryKind::Fact, "other scope");
+        std::fs::write(workspace.join("bad.md"), [0xff]).unwrap();
+        let store = MemoryStore::load(MemoryRoots {
+            workspace: workspace.clone(),
+            user: Some(user),
+        })
+        .await;
+        let mut expected = Vec::new();
+        for entry in store
+            .entries()
+            .into_iter()
+            .filter(|e| e.scope == MemoryScope::Workspace)
+        {
+            expected.push(store.read(entry.scope, &entry.id).await.unwrap());
+        }
+        let rows = MemoryStore::workspace_notes(workspace.clone())
+            .await
+            .unwrap();
+        assert_eq!(rows, expected);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id.as_str(), "a/nested");
+        std::fs::write(changed, memory_file(MemoryKind::Fact, "updated")).unwrap();
+        let rows = MemoryStore::workspace_notes(workspace).await.unwrap();
+        assert_eq!(rows[1].description, "updated");
     }
 
     #[tokio::test]
@@ -1387,6 +1478,13 @@ mod tests {
         write_memory(&other, "build", MemoryKind::Fact, "outside");
         std::fs::create_dir_all(&root).unwrap();
         std::os::unix::fs::symlink(&other, root.join("topic")).unwrap();
+        std::os::unix::fs::symlink(other.join("build.md"), root.join("link.md")).unwrap();
+        assert!(
+            MemoryStore::workspace_notes(root.clone())
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             store
                 .put(sample("topic/build", "new", "x", None))
