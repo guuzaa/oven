@@ -1,168 +1,405 @@
 ---
 import {
-  PanelLeft,
   FolderOpen,
-  SquarePen,
-  Settings,
   MessageSquare,
   FileCode,
   Activity,
   Check,
-  Plus,
+  ArrowUp,
   GitBranch,
-  Terminal,
+  ChevronDown,
 } from "@lucide/astro";
+
 const views = [
   ["Conversation", MessageSquare],
   ["Changes", FileCode],
   ["Timeline", Activity],
 ] as const;
-const timeline = [
-  ["Model request", 0, 24],
-  ["Read src/cli.rs", 24, 7],
-  ["Model request", 31, 33],
-  ["Edit files", 64, 9],
-  ["cargo test", 73, 27],
-] as const;
+const sessions = [
+  {
+    project: "tiny-cli",
+    title: "Add JSON output",
+    prompt: "Add a --json flag to tiny ls and run the tests.",
+    plan: "I’ll keep the default output and add JSON as an option.",
+    changes: [
+      ["src/cli.rs", "+ #[arg(long)]\n+ json: bool,"],
+      ["tests/ls.rs", "+ assert!(json.is_array());"],
+    ],
+    stats: [18, 2],
+    command: "cargo test",
+    result: "All 24 tests passed.",
+    summary: "Try tiny ls --json to list files as JSON. Without the flag, the output stays the same.",
+    seconds: 8,
+  },
+  {
+    project: "tiny-cli",
+    title: "Fix path handling",
+    prompt: "Make tiny ls handle folder names with spaces.",
+    plan: "I’ll pass the path directly instead of splitting it on spaces.",
+    changes: [
+      ["src/ls.rs", "+ let entries = fs::read_dir(path)?;"],
+      ["tests/ls.rs", '+ assert!(list("my files").is_ok());'],
+    ],
+    stats: [9, 4],
+    command: "cargo test",
+    result: "All 23 tests passed, including the new path test.",
+    summary: 'Use tiny ls "my files" to list a folder with spaces in its name.',
+    seconds: 6,
+  },
+  {
+    project: "tiny-cli",
+    title: "Update README",
+    prompt: "Show how to install and run tiny-cli in the README.",
+    plan: "I’ll check the binary name and add a quickstart.",
+    changes: [["README.md", "+ ## Quickstart\n+ cargo install --path .\n+ tiny ls"]],
+    stats: [3, 0],
+    command: "cargo run -- ls",
+    result: "The example listed the project files successfully.",
+    summary: "Run cargo install --path . from the repository root, then use tiny ls.",
+    seconds: 5,
+  },
+  {
+    project: "oven",
+    title: "Add a review command",
+    prompt: "Create a Lua command that reviews my changes.",
+    plan: "I’ll add a project plugin that asks for a review with file and line references.",
+    changes: [
+      [
+        ".oven/plugins/review.lua",
+        '+ local prompt = "Review the diff for bugs. Cite file and line numbers."',
+      ],
+    ],
+    stats: [14, 0],
+    command: "luac -p review.lua",
+    result: "The Lua syntax check passed.",
+    summary: "In a plugin build, inspect and enable the plugin, then type /review.",
+    seconds: 7,
+  },
+  {
+    project: "oven",
+    title: "Document memory",
+    prompt: "Explain how to start Oven without saved memories.",
+    plan: "I’ll check the CLI help and add an example to the usage guide.",
+    changes: [["README.md", "+ # Start without project memory\n+ oven --amnesia"]],
+    stats: [2, 0],
+    command: "oven --help",
+    result: "Confirmed the flag in the CLI help.",
+    summary: "Run oven --amnesia to skip memory recall and disable memory tools for this session.",
+    seconds: 4,
+  },
+];
+const projects = [...new Set(sessions.map((s) => s.project))];
+const first = sessions[0];
+const start = [0, 24, 31, 64, 73, 100];
+const codeParts = (text: string) =>
+  text.split(/(tiny ls --json|tiny ls|--json|oven --amnesia|cargo install --path \.|\/review)/);
 ---
 
 <figure
   id="preview"
-  aria-label="Illustrative desktop session"
-  class="relative mx-auto mt-8 sm:mt-12 w-[94%] max-w-[1040px]"
+  aria-label="Interactive desktop example"
+  class="relative mx-auto mt-8 w-[94%] max-w-[1040px] sm:mt-12"
 >
-  <figcaption class="mb-3 text-center text-sm font-medium">Desktop demo · Add JSON output</figcaption>
-  <div class="overflow-hidden rounded-2xl bg-[#202022] text-left text-[13px] text-zinc-200 shadow-[0_24px_64px_-20px_#58270860,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
-    <div class="flex">
-      <div class="hidden w-[23%] flex-col gap-1 bg-[#19191b] p-4 text-zinc-400 lg:flex">
-        <div class="mb-6 flex items-center gap-2">
-          <i class="size-3 rounded-full bg-[#fa605a]"></i>
-          <i class="size-3 rounded-full bg-[#f7bd49]"></i>
-          <i class="size-3 rounded-full bg-[#56c451]"></i>
-          <PanelLeft class="ml-auto" size={16} />
-        </div>
-        <div class="mb-5 flex items-center gap-2 px-2 text-zinc-200">
-          <SquarePen size={15} />
-          New chat
-        </div>
-        <div class="mb-1 flex items-center gap-2 px-2 font-medium text-zinc-200">
-          <FolderOpen size={16} />
-          tiny-cli <Plus class="ml-auto" size={15} />
-        </div>
-        {["Add JSON output", "Fix path handling", "Update README"].map((s, i) => (
-          <div class:list={["rounded-lg px-4 py-2", !i && "bg-white/8 text-white"]}>{s}</div>
-        ))}
-        <div class="mt-4 flex items-center gap-2 px-2">
-          <FolderOpen size={16} />
-          oven
-        </div>
-        <span class="mt-auto flex items-center gap-2 px-2">
-          <Settings size={15} />
-          Settings
-        </span>
+  <div class="flex overflow-hidden rounded-2xl bg-[#202022] text-left text-[13px] text-zinc-200 shadow-[0_24px_64px_-20px_#58270860,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
+    <div hidden data-sidebar class="w-[23%] shrink-0 bg-[#19191b] p-4 text-zinc-400 max-lg:hidden">
+      <div class="mb-7 flex items-center gap-2" aria-hidden="true">
+        <i class="size-3 rounded-full bg-[#fa605a]"></i>
+        <i class="size-3 rounded-full bg-[#f7bd49]"></i>
+        <i class="size-3 rounded-full bg-[#56c451]"></i>
       </div>
-      <div class="flex min-w-0 flex-1 flex-col">
-        <div
-          class="flex min-h-14 items-center justify-center gap-1 border-b border-white/8 px-2 sm:px-5"
-          role="group"
-          aria-label="Example views"
-        >
-          <span class="mr-auto hidden items-center gap-2 font-medium text-zinc-100 sm:flex">
-            Add JSON output
-          </span>
-          <span data-fallback class="text-zinc-300">
-            Conversation
-          </span>
-          {views.map(([label, Icon], i) => (
-            <button
-              hidden
-              aria-pressed={i === 0}
-              aria-controls={"scene" + i}
-              class="flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-2 max-[380px]:[&>svg]:hidden text-xs text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-orange-300 sm:px-3"
-            >
-              <Icon size={14} />
-              {label}
-            </button>
+      <p class="mb-2 px-2 text-xs font-medium">Projects</p>
+      {projects.map((project) => (
+        <div class="mb-3">
+          <button
+            data-project={project}
+            aria-controls={"chats-" + project}
+            aria-expanded={project === first.project}
+            class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 font-medium text-zinc-200 hover:bg-white/5 aria-expanded:[&>svg:last-child]:rotate-0"
+          >
+            <FolderOpen size={16} />
+            {project}
+            <ChevronDown size={15} class="ml-auto -rotate-90" />
+          </button>
+          <div id={"chats-" + project} hidden={project !== first.project}>
+            {sessions.map(
+              (s, i) =>
+                s.project === project && (
+                  <button
+                    data-chat={i}
+                    aria-pressed={i === 0}
+                    class="min-h-11 w-full rounded-lg px-4 text-left hover:bg-white/5 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white"
+                  >
+                    {s.title}
+                  </button>
+                ),
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+    <div class="min-w-0 flex-1">
+      <div hidden data-mobile class="border-b border-white/8 px-4 lg:hidden">
+        <select aria-label="Project and conversation" class="min-h-11 w-full bg-[#202022] text-base">
+          {projects.map((project) => (
+            <optgroup label={project}>
+              {sessions.map(
+                (s, i) =>
+                  s.project === project && (
+                    <option value={i}>
+                      {project} · {s.title}
+                    </option>
+                  ),
+              )}
+            </optgroup>
           ))}
-        </div>
-        <div class="mx-auto flex min-h-[360px] w-full max-w-3xl flex-col p-4 sm:px-9 sm:py-7">
-          <div class="grid grid-cols-1 pb-5 [&>div]:col-start-1 [&>div]:row-start-1">
-            <div id="scene0">
-              <p class="ml-auto w-fit rounded-2xl rounded-br-sm bg-[#343437] px-4 py-3">
-                Add a <code class="text-orange-200">--json</code> flag to <code>tiny ls</code> and run the
-                tests.
-              </p>
-              <div class="mt-6 flex gap-3">
-                <img src="/icon.svg" alt="Oven" class="size-6" />
-                <div class="min-w-0 flex-1">
-                  <p class="mb-4 leading-6">I’ll keep the default output and add JSON as an option.</p>
-                  {["Read src/cli.rs", "Edited src/cli.rs and tests/ls.rs", "Ran cargo test"].map(
-                    (task, i) => (
-                      <div class="flex flex-wrap items-center gap-2 py-1.5 text-zinc-400">
-                        <Check size={14} class="text-green-300" />
-                        {task}
-                        {i === 1 && (
-                          <span class="font-mono text-green-300">
-                            +18 <span class="text-red-300">−2</span>
-                          </span>
-                        )}
-                      </div>
-                    ),
+        </select>
+      </div>
+      <div
+        class="flex min-h-14 items-center justify-center gap-1 border-b border-white/8 px-2 sm:px-5"
+        role="group"
+        aria-label="Example views"
+      >
+        <span data-title class="font-medium text-zinc-100 lg:mr-auto">
+          {first.title}
+        </span>
+        {views.map(([label, Icon], i) => (
+          <button
+            hidden
+            data-view
+            aria-pressed={i === 0}
+            aria-controls={"scene" + i}
+            class="flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-orange-300 max-[380px]:[&>svg]:hidden sm:px-3"
+          >
+            <Icon size={14} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div class="mx-auto max-w-3xl p-4 sm:px-9 sm:py-6">
+        <div class="grid grid-cols-1 [&>div]:col-start-1 [&>div]:row-start-1">
+          <div id="scene0" class="max-h-[25rem] overflow-y-auto sm:max-h-[18rem]">
+            {sessions.map((s, i) => (
+              <div data-thread data-files={s.changes.map(([path]) => path).join(" and ")} hidden={i !== 0}>
+                <p class="bubble">
+                  {codeParts(s.prompt).map((part, i) =>
+                    i % 2 ? <code class="text-orange-200">{part}</code> : part,
                   )}
-                  <p class="mt-4 leading-6">
-                    All 24 tests passed. Try{" "}
-                    <code class="rounded bg-white/8 px-1.5 py-0.5 text-orange-200">tiny ls --json</code> to
-                    list files as JSON.
-                  </p>
+                </p>
+                <div class="mt-5 flex gap-3">
+                  <img src="/icon.svg" alt="Oven" class="size-6" />
+                  <div class="min-w-0 flex-1">
+                    <p class="mb-3 leading-6">{s.plan}</p>
+                    {[
+                      "Read " + s.changes[0][0],
+                      "Edited " + s.changes.map((c) => c[0]).join(" and "),
+                      "Ran " + s.command,
+                    ].map((task, j) => (
+                      <div class="flex items-start gap-2 py-1.5 text-zinc-400">
+                        <Check size={14} class="mt-0.5 shrink-0 text-green-300" />
+                        <span class="[overflow-wrap:anywhere]">
+                          {task}
+                          {j === 1 && (
+                            <span class="ml-2 whitespace-nowrap font-mono text-green-300">
+                              +{s.stats[0]}{" "}
+                              {s.stats[1] > 0 && <span class="text-red-300">−{s.stats[1]}</span>}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    ))}
+                    <p class="mt-3 leading-6">
+                      <span data-result>{s.result}</span>{" "}
+                      <span data-summary>
+                        {codeParts(s.summary).map((part, i) =>
+                          i % 2 ? <code class="text-orange-200">{part}</code> : part,
+                        )}
+                      </span>
+                    </p>
+                  </div>
                 </div>
+                <div role="log" aria-label="Example replies"></div>
               </div>
-            </div>
-            <div inert class="invisible" id="scene1">
-              <p class="mb-5">
-                Excerpts from 2 changed files <span class="text-green-300">+18</span>{" "}
-                <span class="text-red-300">−2</span>
-              </p>
-              {["src/cli.rs", "tests/ls.rs"].map((file, i) => (
-                <div class="mb-4 overflow-hidden rounded-lg border border-white/10 font-mono text-xs">
-                  <div class="bg-white/5 px-4 py-2">{file}</div>
-                  <pre class="whitespace-pre-wrap break-all bg-green-400/10 px-3 py-2 text-green-200">{i?'+ assert!(json.is_array());':'+ #[arg(long)]\n+ json: bool,'}</pre>
-                </div>
-              ))}
-            </div>
-            <div inert class="invisible" id="scene2">
-              <p class="mb-6">Execution timeline · 8 seconds</p>
-              {timeline.map(([name, start, width]) => (
-                <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-white/10 py-3 font-mono text-xs text-zinc-400">
-                  {name}
-                  <span
-                    class="h-3 rounded bg-orange-300"
-                    style={{ marginLeft: start + "%", width: width + "%" }}
-                  ></span>
-                  <span class="text-right">{(width * 0.08).toFixed(1)}s</span>
-                </div>
-              ))}
-            </div>
+            ))}
           </div>
-          <div class="mt-auto flex items-center gap-2 border-t border-white/10 pt-4 font-mono text-xs text-zinc-400">
-            <GitBranch size={13} /> main <Terminal class="ml-auto" size={13} /> DeepSeek
+          <div inert class="invisible" id="scene1">
+            {sessions.map((s, i) => (
+              <div data-diff hidden={i !== 0}>
+                <p class="mb-5">
+                  Change excerpts · {s.changes.length} {s.changes.length === 1 ? "file" : "files"}
+                </p>
+                {s.changes.map(([file, code]) => (
+                  <div class="mb-4 overflow-hidden rounded-lg border border-white/10 font-mono text-xs">
+                    <div class="bg-white/5 px-4 py-2">{file}</div>
+                    <pre class="whitespace-pre-wrap break-all bg-green-400/10 px-3 py-2 text-green-200">{code}</pre>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div inert class="invisible" id="scene2">
+            {sessions.map((s, i) => (
+              <div data-time hidden={i !== 0}>
+                <p class="mb-4">Execution timeline · {s.seconds} seconds</p>
+                {["Model request", "Read file", "Model request", "Edit files", s.command].map((step, j) => {
+                  const width = start[j + 1] - start[j];
+                  return (
+                    <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-white/10 py-3 font-mono text-xs text-zinc-400">
+                      {step}
+                      <span
+                        class="h-3 rounded bg-orange-300"
+                        style={{ marginLeft: start[j] + "%", width: width + "%" }}
+                      ></span>
+                      <span class="text-right">{((width * s.seconds) / 100).toFixed(1)}s</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
+        <form
+          hidden
+          class="mt-5 rounded-2xl border border-white/15 bg-white/4 px-3 py-2 focus-within:border-orange-300"
+        >
+          <textarea
+            rows="2"
+            maxlength="500"
+            aria-label="Ask about this example"
+            placeholder="Ask about changes or tests…"
+            class="block w-full resize-none px-1 py-1 text-base text-white outline-none placeholder:text-zinc-400 sm:text-sm"
+          ></textarea>
+          <div class="flex items-center gap-2 pl-1 text-xs text-zinc-400">
+            <GitBranch size={14} /> main
+            <span class="ml-auto">Local demo</span>
+            <button
+              disabled
+              aria-label="Send demo message"
+              class="grid size-11 place-items-center rounded-full bg-orange-400 text-black hover:bg-orange-300 disabled:cursor-default disabled:bg-white/10 disabled:text-zinc-400"
+            >
+              <ArrowUp size={19} />
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>
 </figure>
+<style>
+  .bubble {
+    margin-left: auto;
+    width: fit-content;
+    border-radius: 1rem 1rem 0.25rem 1rem;
+    background: #343437;
+    padding: 0.75rem 1rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+</style>
 <script>
-  const buttons = document.querySelectorAll<HTMLButtonElement>("#preview button");
-  document.querySelector<HTMLElement>("#preview [data-fallback]")!.hidden = true;
-  buttons.forEach((button) => {
-    button.hidden = false;
-    button.onclick = () => {
-      buttons.forEach((item) => {
-        const panel = document.getElementById(item.getAttribute("aria-controls")!)!;
-        item.setAttribute("aria-pressed", String(item === button));
-        panel.inert = item !== button;
-        panel.classList.toggle("invisible", item !== button);
-      });
+  const root = document.querySelector("#preview")!;
+  const views = root.querySelectorAll<HTMLButtonElement>("[data-view]");
+  const chats = root.querySelectorAll<HTMLButtonElement>("[data-chat]");
+  const projects = root.querySelectorAll<HTMLButtonElement>("[data-project]");
+  const threads = root.querySelectorAll<HTMLElement>("[data-thread]");
+  const picker = root.querySelector("select")!;
+  const title = root.querySelector<HTMLElement>("[data-title]")!;
+  const conversation = root.querySelector<HTMLElement>("#scene0")!;
+  const form = root.querySelector("form")!;
+  const input = form.querySelector("textarea")!;
+  const send = form.querySelector("button")!;
+  let active = 0;
+  const drafts = new Map<number, string>();
+  const lastChat = new Map<string, number>();
+
+  function showView(index: number) {
+    views.forEach((button, i) => {
+      const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
+      button.setAttribute("aria-pressed", String(i === index));
+      panel.inert = i !== index;
+      panel.classList.toggle("invisible", i !== index);
+    });
+  }
+  function openChat(index: number) {
+    drafts.set(active, input.value);
+    active = index;
+    input.value = drafts.get(index) ?? "";
+    send.disabled = !input.value.trim();
+    picker.value = String(index);
+    const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
+    title.textContent = selected.textContent;
+    chats.forEach((chat) => chat.setAttribute("aria-pressed", String(chat === selected)));
+    projects.forEach((project) => {
+      const list = document.getElementById(project.getAttribute("aria-controls")!)!;
+      list.hidden = !list.contains(selected);
+      project.setAttribute("aria-expanded", String(!list.hidden));
+      if (!list.hidden) lastChat.set(project.dataset.project!, index);
+    });
+    for (const selector of ["[data-thread]", "[data-diff]", "[data-time]"]) {
+      root.querySelectorAll<HTMLElement>(selector).forEach((item, i) => (item.hidden = i !== index));
+    }
+    showView(0);
+    conversation.scrollTop = threads[active].querySelector("[role=log]")!.childElementCount
+      ? conversation.scrollHeight
+      : 0;
+  }
+  projects.forEach((project) => {
+    const list = document.getElementById(project.getAttribute("aria-controls")!)!;
+    project.onclick = () => {
+      if (!list.hidden) {
+        list.hidden = true;
+        project.setAttribute("aria-expanded", "false");
+      } else {
+        openChat(
+          lastChat.get(project.dataset.project!) ??
+            Number(list.querySelector<HTMLElement>("[data-chat]")!.dataset.chat),
+        );
+      }
     };
   });
+  chats.forEach((chat) => (chat.onclick = () => openChat(Number(chat.dataset.chat))));
+  picker.onchange = () => openChat(Number(picker.value));
+  views.forEach((button, i) => {
+    button.hidden = false;
+    button.onclick = () => showView(i);
+  });
+  title.classList.add("max-lg:hidden");
+  root.querySelector<HTMLElement>("[data-mobile]")!.hidden = false;
+  root.querySelector<HTMLElement>("[data-sidebar]")!.hidden = false;
+  form.hidden = false;
+  openChat(0);
+  input.oninput = () => (send.disabled = !input.value.trim());
+  input.onkeydown = (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const question = input.value.trim();
+    if (!question) return;
+    showView(0);
+    const thread = threads[active];
+    const log = thread.querySelector('[role="log"]')!;
+    const message = thread.querySelector("p")!.cloneNode(false) as HTMLElement;
+    message.textContent = question;
+    message.classList.add("mt-4");
+    const reply = document.createElement("p");
+    reply.className = "mt-3 leading-6";
+    const summary = thread.querySelector("[data-summary]")!.textContent;
+    const result = thread.querySelector("[data-result]")!.textContent;
+    const files = thread.dataset.files;
+    reply.textContent = /test|check|verify|测试|验证/i.test(question)
+      ? result
+      : /file|change|diff|文件|改动|修改/i.test(question)
+        ? "Edited " + files + ". Open Changes to see the diff."
+        : /how|use|run|如何|怎么/i.test(question)
+          ? summary
+          : "This local demo can answer questions about changes, tests and usage. Try “Which files changed?”";
+    log.append(message, reply);
+    input.value = "";
+    send.disabled = true;
+    input.focus({ preventScroll: true });
+    conversation.scrollTop = conversation.scrollHeight;
+  };
 </script>
