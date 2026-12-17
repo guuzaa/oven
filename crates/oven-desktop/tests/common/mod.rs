@@ -132,15 +132,21 @@ impl Fixture {
             .await
             .context("invalid project")?;
         check_recent(&self.home, &self.project)?;
-        let mut count = 0;
-        for path in records(&self.project.join(".oven/trace"))? {
+        ensure!(
+            !self.project.join(".oven/trace").exists(),
+            "project trace created"
+        );
+        // Opening a window without a turn creates no history.
+        let traces = self.home.join(".oven/traces");
+        if !traces.exists() {
+            return Ok(());
+        }
+        for path in records(&traces)? {
             for line in fs::read_to_string(&path)?.lines() {
                 serde_json::from_str::<Value>(line)
                     .with_context(|| format!("invalid trace {path:?}"))?;
-                count += 1;
             }
         }
-        ensure!(count > 0, "empty workspace trace");
         Ok(())
     }
 

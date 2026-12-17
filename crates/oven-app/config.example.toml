@@ -21,7 +21,7 @@ compact_threshold = 0.8
 # going. Bounds what a single request can spend.
 max_iters = 200
 
-# Keep the newest closed runs. Zero disables all automatic cleanup.
+# Keep the newest temporary runs. Zero disables all automatic cleanup.
 trace_keep = 20
 # Soft limit in MiB. Zero disables the size limit. The newest run always stays.
 trace_max_mb = 128

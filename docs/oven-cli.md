@@ -11,10 +11,7 @@ For interactive sessions it opens an `App` and passes it to [oven-tui](oven-tui.
 subcommand), `--session/-s` and `--continue/-c` (mutually exclusive session
 selection; an explicit id wins, otherwise the newest session for this root),
 `--query/-Q`, `--amnesia` (skip loading durable memory for this run, in
-both interactive and headless modes; `oven mem` is unaffected), and `--trace
-MODE` (what the trace of the run keeps: `full` writes every word of it,
-`quiet` writes no trace at all; without the flag the trace keeps the shape of
-the run).
+both interactive and headless modes; `oven mem` is unaffected).
 
 `Cli::run` dispatches to one of four modes:
 
@@ -32,8 +29,8 @@ startup. On interactive exit the resolved session id is printed as
 ## `oven trace`
 
 Use `/trace` during a turn to see the run ID and live counts. On the command
-line, `oven trace ls` lists runs by last write and shows their initial session.
-`oven trace show` opens the most recently written run. Pass a run ID or unique
+line, `oven trace ls` lists runs by start time and shows their session.
+`oven trace show` opens the most recently started run. Pass a run ID or unique
 prefix to select another. `oven trace stats` summarizes all retained runs.
 `oven trace show --failed` keeps failures, rejections, cancellations and
 their ancestors. Children appear under the tool that spawned them when
@@ -49,20 +46,22 @@ data. A tail can omit starts and model information.
 `oven trace ls --session <id>` lists matching runs and
 `oven trace show --session <id>` shows matching turns, oldest run first.
 `oven trace rm <id>` removes one closed run. Use `oven trace prune --keep N`
-or `oven trace prune --older-than DAYS` to remove older runs.
+or `oven trace prune --older-than DAYS` to remove older temporary runs.
 
-Each run writes one JSONL file under `.oven/trace/` unless you pass
-`--trace quiet`. The default stores identifiers, model and tool names, usage,
-timings and outcomes. It omits prompts, reasoning, replies, tool summaries,
-tool output, error messages, questions and todo text. `--trace full` keeps
-the original event bodies, which may contain sensitive information.
-Session persistence and logging operate independently.
+Oven appends execution history to `~/.oven/traces/<session-id>.jsonl`.
+Resuming a session adds a run to the same file. Deleting the session removes
+its history. Session history has no automatic count or size limit. The first
+read in the desktop timeline or a new turn imports matching records from
+the project's legacy `.oven/trace/` directory if present. Original files
+stay in place because one run may contain turns from several sessions.
 
-By default, automatic cleanup keeps up to 20 closed runs within 128 MiB.
-The newest run stays even if it exceeds the budget. Set `trace_max_mb = 0`
-to disable the size limit or `trace_keep = 0` to disable automatic cleanup.
-Active writers hold a file lock. Pruning skips them and explicit removal
-reports that the run is active.
+New records contain identifiers, model and tool names, usage, timings and
+outcomes. They omit prompts, reasoning, responses and tool output. Older
+full traces may contain sensitive text.
+
+Temporary runs without a session use `~/.oven/traces/runs/`. Only these
+runs are subject to `trace_keep` (20 by default), `trace_max_mb` (128 MiB)
+and `oven trace prune`. The newest temporary run survives the size limit.
 
 Use `oven trace show --text` to include recorded text and reasoning from
 a full trace. It cannot recover omitted text.

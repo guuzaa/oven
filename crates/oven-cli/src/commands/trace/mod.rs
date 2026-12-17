@@ -1,4 +1,4 @@
-//! `oven trace`: the runs of this workspace, and what one of them did.
+//! `oven trace`: saved runs, and what one of them did.
 
 pub(crate) mod render;
 
@@ -22,7 +22,7 @@ pub(crate) struct Args {
 
 #[derive(Debug, Subcommand)]
 enum TraceCommand {
-    /// List the runs of this workspace, newest first
+    /// List saved runs, newest first
     Ls(LsArgs),
     /// Show what one run did, as a tree of agents, turns and steps
     Show(ShowArgs),
@@ -30,7 +30,7 @@ enum TraceCommand {
     Stats,
     /// Remove the trace of one run
     Rm(RmArgs),
-    /// Remove the traces that are not worth keeping
+    /// Prune temporary runs without sessions
     Prune(PruneArgs),
 }
 
@@ -43,7 +43,7 @@ struct LsArgs {
 
 #[derive(Debug, ClapArgs)]
 struct ShowArgs {
-    /// The run ID. Defaults to the most recently written run.
+    /// The run ID. Defaults to the most recently started run.
     #[arg(value_name = "ID", conflicts_with = "session")]
     id: Option<String>,
     /// Every run of this session, oldest first
@@ -82,49 +82,63 @@ pub(crate) async fn run(args: &Args, root: &Path) -> ExitCode {
 }
 
 async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
+    let dir = oven_app::dirs::traces_dir()
+        .ok_or_else(|| AppError::Runtime("cannot locate Oven home".into()))?;
+    let temporary = dir.join("runs");
+    let session = match &args.command {
+        TraceCommand::Ls(ls) => ls.session.as_deref(),
+        TraceCommand::Show(show) => show.session.as_deref(),
+        _ => None,
+    };
+    if let Some(id) = session
+        && let Some(sessions) = oven_app::dirs::sessions_dir()
+        && oven_app::session::Session::file_path(&sessions, id)?.is_file()
+    {
+        trace::migrate_session(&dir, root, id).await?;
+    }
     match &args.command {
-        TraceCommand::Stats => {
-            let mut rows = Vec::new();
-            for summary in trace::list_traces(root).await? {
-                let row = match trace::read_trace(root, &summary.id, None).await {
-                    Ok(trace) if trace.damaged > 0 => {
-                        format!("{} · {} damaged", render::summary(&trace), trace.damaged)
-                    }
-                    Ok(trace) => render::summary(&trace),
-                    Err(err) => err.to_string(),
-                };
-                rows.push(format!("{} · {row}", summary.id));
-            }
-            Ok(if rows.is_empty() {
-                "no traces".into()
-            } else {
-                rows.join("\n")
-            })
-        }
-        TraceCommand::Ls(ls) => {
-            let traces = match &ls.session {
-                Some(session) => trace::traces_of_session(root, session).await?,
-                None => trace::list_traces(root).await?,
-            };
+        TraceCommand::Stats => stats(&dir, &temporary).await,
+        TraceCommand::Ls(_) => {
+            let traces = trace::catalog(&dir, session).await?;
             Ok(render::list(&traces))
         }
         TraceCommand::Show(show) => {
-            if let Some(session) = &show.session {
-                let traces = trace::read_session(root, session, show.tail).await?;
+            if let Some(id) = session
+                && trace::trace_path(&dir, id).is_file()
+            {
+                let traces = trace::read_session(&dir, id, show.tail).await?;
                 return Ok(render::session(&traces, show.text, show.failed));
             }
-            let id = match &show.id {
-                Some(id) => id.clone(),
-                None => match trace::list_traces(root).await?.into_iter().next() {
-                    Some(latest) => latest.id,
+            let rows = trace::catalog(&dir, session).await?;
+            if session.is_some() {
+                let traces = match rows.first().and_then(|r| r.session_id.as_deref()) {
+                    Some(id) => trace::read_session(&dir, id, show.tail).await?,
+                    None => vec![],
+                };
+                return Ok(render::session(&traces, show.text, show.failed));
+            }
+            let selected = match show.id.as_deref() {
+                Some(id) => select(&rows, id)?,
+                None => match rows.first() {
+                    Some(row) => vec![row],
                     None => return Ok("no traces".into()),
                 },
             };
-            let trace = trace::read_trace(root, &id, show.tail).await?;
-            Ok(render::tree_filtered(&trace, show.text, show.failed))
+            let mut output = Vec::new();
+            for row in selected {
+                let trace = load(&dir, row, show.tail).await?;
+                output.push(render::tree_filtered(&trace, show.text, show.failed));
+            }
+            Ok(output.join("\n"))
         }
         TraceCommand::Rm(rm) => {
-            trace::remove_trace(root, &rm.id).await?;
+            let rows = trace::catalog(&dir, None).await?;
+            for row in select(&rows, &rm.id)? {
+                match &row.session_id {
+                    Some(id) => trace::remove_history_run(&dir, id, &row.id).await?,
+                    None => trace::remove_trace(&temporary, &row.id).await?,
+                }
+            }
             Ok(format!("removed the trace of {}", rm.id))
         }
         TraceCommand::Prune(prune) => {
@@ -143,11 +157,95 @@ async fn execute(args: &Args, root: &Path) -> Result<String, AppError> {
             let older_than = prune
                 .older_than
                 .map(|days| Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY)));
-            let removed = trace::prune_traces(root, prune.keep, older_than).await?;
+            let removed = trace::prune_traces(&temporary, prune.keep, older_than).await?;
             let plural = if removed == 1 { "trace" } else { "traces" };
             Ok(format!("removed {removed} {plural}"))
         }
     }
+}
+
+async fn stats(dir: &Path, temporary: &Path) -> Result<String, AppError> {
+    // Read each session once, even if it contains many resumed runs.
+    let mut rows = Vec::new();
+    for folder in [dir, temporary] {
+        for file in trace::list_traces(folder).await? {
+            let result = if folder == dir {
+                trace::read_session(folder, &file.id, None).await
+            } else {
+                trace::read_trace(folder, &file.id, None)
+                    .await
+                    .map(|t| vec![t])
+            };
+            match result {
+                Ok(traces) => {
+                    for trace in traces {
+                        let id = trace
+                            .run
+                            .as_ref()
+                            .map_or(file.id.as_str(), trace::TraceRun::id);
+                        let at = trace.run.as_ref().map(trace::TraceRun::started_at);
+                        let mut row = format!("{id} · {}", render::summary(&trace));
+                        if trace.damaged > 0 {
+                            row.push_str(&format!(" · {} damaged", trace.damaged));
+                        }
+                        rows.push((at, row));
+                    }
+                }
+                Err(error) => rows.push((file.started_at, format!("{} · {error}", file.id))),
+            }
+        }
+    }
+    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    Ok(if rows.is_empty() {
+        "no traces".into()
+    } else {
+        rows.into_iter()
+            .map(|(_, row)| row)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+async fn load(
+    dir: &Path,
+    row: &trace::TraceSummary,
+    tail: Option<usize>,
+) -> Result<trace::Trace, trace::TraceError> {
+    match &row.session_id {
+        Some(id) => trace::history_run(dir, id, &row.id, tail).await,
+        None => trace::read_trace(&dir.join("runs"), &row.id, tail).await,
+    }
+}
+
+fn select<'a>(
+    rows: &'a [trace::TraceSummary],
+    id: &str,
+) -> Result<Vec<&'a trace::TraceSummary>, trace::TraceError> {
+    let exact = rows.iter().any(|r| r.id == id);
+    let found: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            if exact {
+                r.id == id
+            } else {
+                !id.is_empty() && r.id.starts_with(id)
+            }
+        })
+        .collect();
+    let Some(first) = found.first() else {
+        return Err(trace::TraceError::NoSuchTrace { id: id.into() });
+    };
+    if found.iter().any(|r| r.id != first.id) {
+        return Err(trace::TraceError::AmbiguousTrace {
+            id: id.into(),
+            candidates: found
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        });
+    }
+    Ok(found)
 }
 
 #[cfg(test)]

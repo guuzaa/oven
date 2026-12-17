@@ -257,7 +257,14 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
         (recorded.stats.input, recorded.stats.output)
     );
     assert_eq!(task.cost(), None); // Loopback provider has no catalog price.
-    let traces = std::fs::read_dir(trace::trace_dir(&root))
+    assert!(!root.join(".oven/trace").exists());
+    assert!(
+        oven_app::dirs::traces_dir()
+            .unwrap()
+            .join(format!("{id}.jsonl"))
+            .is_file()
+    );
+    let traces = std::fs::read_dir(oven_app::dirs::traces_dir().unwrap())
         .unwrap()
         .flatten()
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))

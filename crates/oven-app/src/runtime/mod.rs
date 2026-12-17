@@ -764,10 +764,19 @@ pub(crate) fn spawn_runtime(
         .map(SessionStore::current_id)
         .or_else(|| session.as_ref().map(|open| open.id().to_string()));
     let span = current_or_session_span(span_id.as_deref());
-    // The trace of the run: the agent's events, one per line, in a file of
-    // their own beside the workspace. Every run writes one, so a run that
-    // went wrong can be read back after it happened.
-    agents.events.start_trace(&root, span_id.as_deref());
+    let sessions = attached
+        .as_ref()
+        .map(|s| s.dir.as_path())
+        .or_else(|| session.as_ref()?.path().parent());
+    let traces = sessions.map(crate::dirs::traces_for_sessions).or_else(|| {
+        #[cfg(test)]
+        return Some(root.join("traces"));
+        #[cfg(not(test))]
+        crate::dirs::traces_dir()
+    });
+    if let Some(dir) = traces {
+        agents.events.start_trace(&dir, &root, span_id.as_deref());
+    }
     let (session_store, session_state) = if let Some(store) = attached {
         let has_content = agents.main.history().len() != 0;
         store.mark_content(has_content);

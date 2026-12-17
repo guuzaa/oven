@@ -20,7 +20,7 @@ pub(crate) enum Command {
     Model(model::Args),
     /// List, show, remove and edit saved memories
     Mem(mem::Args),
-    /// List the runs of this workspace and show what one of them did
+    /// Inspect saved execution history
     Trace(trace::Args),
 }
 

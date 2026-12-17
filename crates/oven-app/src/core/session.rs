@@ -660,6 +660,12 @@ async fn delete_locked(dir: &Path, session: Session) -> Result<(), SessionError>
     }
     match fs::remove_file(session.path()).await {
         Ok(()) => {
+            let history = crate::dirs::traces_for_sessions(dir).join(format!("{id}.jsonl"));
+            if let Err(e) = fs::remove_file(&history).await
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(SessionError::Io(history, e));
+            }
             let dir = session.path().with_extension("assets");
             match fs::remove_dir_all(&dir).await {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(SessionError::Io(dir, e)),

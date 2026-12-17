@@ -34,7 +34,11 @@ pub enum Kind {
 }
 
 pub async fn load(root: &Path, session: &str) -> Result<Vec<Run>, trace::TraceError> {
-    Ok(trace::read_session(root, session, None)
+    let Some(dir) = oven_app::dirs::traces_dir() else {
+        return Ok(vec![]);
+    };
+    trace::migrate_session(&dir, root, session).await?;
+    Ok(trace::read_session(&dir, session, None)
         .await?
         .into_iter()
         .filter(|t| {
@@ -148,12 +152,14 @@ fn project(trace: trace::Trace) -> Run {
 
 /// Only reload the selected run. An event index is relative to the filtered session.
 pub async fn detail(
-    root: &Path,
     session: &str,
     id: &str,
     index: usize,
 ) -> Result<Option<String>, trace::TraceError> {
-    let trace = trace::read_session_trace(root, id, session).await?;
+    let Some(dir) = oven_app::dirs::traces_dir() else {
+        return Ok(None);
+    };
+    let trace = trace::history_run(&dir, session, id, None).await?;
     Ok(describe(&trace.events, index))
 }
 

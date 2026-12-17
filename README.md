@@ -174,7 +174,7 @@ compact_threshold = 0.8
 # Provider round trips one turn may take before the loop asks to continue.
 max_iters = 200
 
-# Keep the newest closed runs. Zero disables all automatic cleanup.
+# Keep the newest temporary runs. Zero disables all automatic cleanup.
 trace_keep = 20
 # Soft limit in MiB. Zero disables the size limit. The newest run always stays.
 trace_max_mb = 128
@@ -224,9 +224,9 @@ reasoning_effort = "low"
 - `max_iters` — provider round trips one turn may take before the loop asks
   whether to continue; `[subagents]` tunes delegation (`enabled`,
   `max_concurrent`, and the subagents' own `max_iters`).
-- `trace_keep` — how many traces a workspace keeps; the newest ones stay and
+- `trace_keep` — how many temporary runs Oven keeps; the newest ones stay and
   the older ones go, and `0` disables automatic cleanup.
-- `trace_max_mb` sets the soft size limit for closed runs. The newest stays
+- `trace_max_mb` sets the soft size limit for closed temporary runs. The newest stays
   even when it exceeds the limit. Set `0` for count-only retention.
 - `active` — the canonical vendor slug in use; aliases are accepted on read
   (`grok` → `xai`, `kimi` → `moonshot`, `glm` → `zhipu`). A known vendor needs
@@ -273,14 +273,23 @@ rewinds the last exchange when idle. `Shift+Tab` cycles through Agent, Plan and 
 
 ## Traces
 
-Each run writes a JSONL file in `.oven/trace/`. The default records model
-and tool names, IDs, timings, usage and outcomes. Free text, tool details
-and output are omitted. Use `oven --trace full` to retain event bodies,
-including potentially sensitive content. Use `oven --trace quiet` to skip the
-trace file. Logging and session persistence have separate settings.
+Oven appends execution history to `~/.oven/traces/<session-id>.jsonl`.
+Resuming a session adds a run to the same file. Deleting the session removes
+its history. Session history has no automatic count or size limit. The first
+read in the desktop timeline or a new turn imports matching records from
+the project's legacy `.oven/trace/` directory if present. Original files
+stay in place because one run may contain turns from several sessions.
+
+New records contain identifiers, model and tool names, usage, timings and
+outcomes. They omit prompts, reasoning, responses and tool output. Older
+full traces may contain sensitive text.
+
+Temporary runs without a session use `~/.oven/traces/runs/`. Only these
+runs are subject to `trace_keep` (20 by default), `trace_max_mb` (128 MiB)
+and `oven trace prune`. The newest temporary run survives the size limit.
 
 ```sh
-oven trace show                # Most recently written run
+oven trace show                # Most recently started run
 oven trace show --failed       # Failures and their parent calls
 oven trace stats               # Summaries of retained runs
 oven trace ls --session <id>   # Runs containing this session

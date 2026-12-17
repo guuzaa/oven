@@ -97,7 +97,7 @@ pub(super) async fn cleanup_guard(root: &Path) -> std::io::Result<std::fs::File>
         .truncate(false)
         .read(true)
         .write(true)
-        .open(super::trace_dir(root).join(".prune.lock"))
+        .open(root.join(".prune.lock"))
         .await?
         .into_std()
         .await;

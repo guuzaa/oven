@@ -1,4 +1,4 @@
-use super::{TRACE_FORMAT_VERSION, TraceError, TraceRun, io, trace_dir, trace_path};
+use super::{TRACE_FORMAT_VERSION, TraceError, TraceRun, io, trace_path};
 use crate::platform::id;
 use oven_proto::{AgentEvent, AgentEventEnvelope, TurnEvent};
 use std::collections::VecDeque;
@@ -9,7 +9,7 @@ use tokio::{
     io::{AsyncBufReadExt, BufReader},
 };
 
-/// One trace of a workspace.
+/// Metadata for a run or a stored trace file.
 #[derive(Debug, Clone)]
 pub struct TraceSummary {
     /// The run that wrote the trace.
@@ -24,9 +24,9 @@ pub struct TraceSummary {
     pub modified: Option<SystemTime>,
 }
 
-/// The traces of a workspace, newest first.
+/// List files in a trace directory, newest first.
 pub async fn list_traces(root: &Path) -> Result<Vec<TraceSummary>, TraceError> {
-    let dir = trace_dir(root);
+    let dir = root.to_path_buf();
     let mut entries = match fs::read_dir(&dir).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -42,7 +42,7 @@ pub async fn list_traces(root: &Path) -> Result<Vec<TraceSummary>, TraceError> {
             continue;
         };
         let metadata = match entry.metadata().await {
-            Ok(metadata) if metadata.is_file() => metadata,
+            Ok(metadata) if metadata.is_file() && !path.is_symlink() => metadata,
             Ok(_) => continue,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(io(&path, e)),
@@ -62,7 +62,7 @@ pub async fn list_traces(root: &Path) -> Result<Vec<TraceSummary>, TraceError> {
     Ok(traces)
 }
 
-/// The runs of one session, oldest first.
+/// Legacy run files for one session, oldest first.
 ///
 /// A session that is resumed writes a run of its own, so the runs of a
 /// session are the traces that name it. The ones that were pruned are
@@ -133,7 +133,7 @@ pub async fn traces_of_session(
 }
 
 /// The traces of the runs of one session, oldest first.
-pub async fn read_session(
+pub(super) async fn read_session(
     root: &Path,
     session: &str,
     tail: Option<usize>,
@@ -144,12 +144,6 @@ pub async fn read_session(
         traces.push(read_file(&path, tail, summary.session_id.as_deref()).await?);
     }
     Ok(traces)
-}
-
-/// Read one run using the same turn boundaries as the session timeline.
-pub async fn read_session_trace(root: &Path, id: &str, session: &str) -> Result<Trace, TraceError> {
-    let path = find_trace(root, id).await?;
-    read_file(&path, None, Some(session)).await
 }
 
 /// Whether a query names a session id.
@@ -203,7 +197,7 @@ pub(super) async fn find_trace(root: &Path, id: &str) -> Result<PathBuf, TraceEr
     if fs::try_exists(&exact).await.map_err(|e| io(&exact, e))? {
         return Ok(exact);
     }
-    let dir = trace_dir(root);
+    let dir = root.to_path_buf();
     let mut entries = match fs::read_dir(&dir).await {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

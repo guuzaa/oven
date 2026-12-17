@@ -608,10 +608,9 @@ pub struct AppConfig {
     /// Provider round trips one turn may take before the loop asks whether to
     /// keep going. Bounds what a single user request can spend.
     pub max_iters: usize,
-    /// How many traces a workspace keeps: the newest ones, the older ones
-    /// go. Zero keeps them all.
+    /// Maximum number of temporary runs without a session. Zero disables cleanup.
     pub trace_keep: usize,
-    /// Soft size limit for retained traces in MiB. Zero disables the size limit.
+    /// Soft size limit for temporary runs in MiB. Zero disables the size limit.
     pub trace_max_mb: u64,
     /// Tools to mount, by name (`file_read`, `file_write`, `bash`). Empty
     /// means the built-in default set.

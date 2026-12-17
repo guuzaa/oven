@@ -138,17 +138,21 @@ impl EventBus {
     /// The trace travels the same bus the frontend watches, so the file
     /// holds what the frontend saw, in the order it saw it. A run that was
     /// asked to be quiet has no writer, so it leaves no file behind.
-    pub(crate) fn start_trace(&self, root: &Path, session_id: Option<&str>) {
+    pub(crate) fn start_trace(&self, dir: &Path, root: &Path, session_id: Option<&str>) {
         self.origin_ms.get_or_init(oven_host::monotonic_ms);
         let run = trace::start(session_id);
         let id = run.id().to_owned();
-        let path = trace::trace_path(root, run.id());
+        let path = if session_id.is_some() {
+            dir.to_owned()
+        } else {
+            dir.join("runs")
+        };
         let (sender, events) = mpsc::unbounded_channel();
-        let Some(writer) = TraceWriter::new(root.to_path_buf(), run, events, self.settings) else {
+        let Some(writer) = TraceWriter::new(path.clone(), run, events, self.settings) else {
             return;
         };
         tracing::info!(path = %path.display(), "the run writes its trace");
-        let join = tokio::spawn(writer.run());
+        let join = tokio::spawn(writer.run(root.to_owned()));
         self.subscribers.lock().trace = Some(TraceTask {
             id,
             mode: self.settings.mode,
@@ -394,7 +398,7 @@ mod tests {
                     keep: 0,
                     ..Default::default()
                 });
-                bus.start_trace(root.path(), None);
+                bus.start_trace(root.path(), root.path(), None);
                 let mut rx = bus.subscribers.subscribe();
                 let start = std::time::Instant::now();
                 for _ in 0..25_000 {

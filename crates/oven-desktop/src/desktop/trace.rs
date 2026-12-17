@@ -206,7 +206,6 @@ impl Desktop {
         let Some(session) = chat.frame.levels.session.id.clone() else {
             return;
         };
-        let root = chat.root.clone();
         let events = run.spans.clone();
         let event = span.event;
         let run_id = run.id.clone();
@@ -215,7 +214,7 @@ impl Desktop {
         let job = self
             .workers
             .rt
-            .spawn(async move { timeline::detail(&root, &session, &run_id, event).await });
+            .spawn(async move { timeline::detail(&session, &run_id, event).await });
         Self::on_result(job, cx, move |s, result, _| {
             let Some(chat) = s.chats.get_mut(&id) else {
                 return;

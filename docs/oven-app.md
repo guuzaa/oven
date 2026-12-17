@@ -324,20 +324,23 @@ question with one read.
 
 ## The trace of a run
 
-Each run writes one JSONL file under `.oven/trace/` unless you pass
-`--trace quiet`. The default stores identifiers, model and tool names, usage,
-timings and outcomes. It omits prompts, reasoning, replies, tool summaries,
-tool output, error messages, questions and todo text. `--trace full` keeps
-the original event bodies, which may contain sensitive information.
-Session persistence and logging operate independently.
+Oven appends execution history to `~/.oven/traces/<session-id>.jsonl`.
+Resuming a session adds a run to the same file. Deleting the session removes
+its history. Session history has no automatic count or size limit. The first
+read in the desktop timeline or a new turn imports matching records from
+the project's legacy `.oven/trace/` directory if present. Original files
+stay in place because one run may contain turns from several sessions.
 
-By default, automatic cleanup keeps up to 20 closed runs within 128 MiB.
-The newest run stays even if it exceeds the budget. Set `trace_max_mb = 0`
-to disable the size limit or `trace_keep = 0` to disable automatic cleanup.
-Active writers hold a file lock. Pruning skips them and explicit removal
-reports that the run is active.
+New records contain identifiers, model and tool names, usage, timings and
+outcomes. They omit prompts, reasoning, responses and tool output. Older
+full traces may contain sensitive text.
 
-The version 2 header records the initial session. Each turn records its
+Temporary runs without a session use `~/.oven/traces/runs/`. Only these
+runs are subject to `trace_keep` (20 by default), `trace_max_mb` (128 MiB)
+and `oven trace prune`. The newest temporary run survives the size limit.
+
+Each appended block starts with a version 2 run header. Readers group
+blocks by run ID within the session. Each turn records its
 session, starting model and any parent agent and tool call IDs in a
 `context` event. This lets a single run span `/clear` or compaction.
 Session queries select matching turns before applying `--tail`. Older

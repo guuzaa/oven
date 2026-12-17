@@ -22,6 +22,21 @@ pub fn sessions_dir() -> Option<PathBuf> {
     oven_home().map(|d| d.join("sessions"))
 }
 
+/// `~/.oven/traces`, alongside session files.
+pub fn traces_dir() -> Option<PathBuf> {
+    oven_home().map(|d| d.join("traces"))
+}
+
+/// Custom session stores may use an arbitrary directory, including a
+/// temporary root. Keep their histories inside that root.
+pub(crate) fn traces_for_sessions(dir: &Path) -> PathBuf {
+    if dir.file_name().is_some_and(|name| name == "sessions") {
+        dir.with_file_name("traces")
+    } else {
+        dir.join("traces")
+    }
+}
+
 /// `~/.oven/logs`.
 #[inline]
 pub fn logs_dir() -> Option<PathBuf> {

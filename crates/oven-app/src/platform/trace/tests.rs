@@ -113,7 +113,7 @@ async fn write_trace_at(dir: &Path, settings: TraceSettings) -> PathBuf {
     let (sender, events) = mpsc::unbounded_channel();
     let writer =
         TraceWriter::new(dir.to_path_buf(), run, events, settings).expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     for index in 1..=2 {
         sender.send(Arc::new(event(index))).unwrap();
     }
@@ -135,7 +135,7 @@ async fn the_trace_is_on_the_disk_at_the_end_of_a_turn() {
         TraceSettings::default(),
     )
     .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
 
     sender.send(Arc::new(event(1))).unwrap();
     sender.send(Arc::new(completed())).unwrap();
@@ -220,8 +220,8 @@ async fn the_trace_holds_the_events_in_order() {
     let path = write_trace(dir.path()).await;
     assert_eq!(
         path.parent(),
-        Some(dir.path().join(".oven").join("trace").as_path()),
-        "the trace sits beside the workspace"
+        Some(dir.path()),
+        "the writer uses the supplied directory"
     );
 
     let written = std::fs::read_to_string(&path).unwrap();
@@ -269,7 +269,7 @@ async fn a_run_without_events_is_still_a_run() {
         TraceSettings::default(),
     )
     .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     drop(sender);
     task.await.unwrap();
 
@@ -460,7 +460,7 @@ async fn a_tail_still_says_where_the_run_started() {
         TraceSettings::default(),
     )
     .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     for (index, elapsed_ms) in [(1, 100), (2, 200), (3, 300)] {
         sender.send(Arc::new(timed(index, elapsed_ms))).unwrap();
     }
@@ -568,7 +568,7 @@ async fn write_event(dir: &Path, settings: TraceSettings, event: AppEvent) -> Pa
     let (sender, events) = mpsc::unbounded_channel();
     let writer =
         TraceWriter::new(dir.to_path_buf(), run, events, settings).expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     sender.send(Arc::new(event)).unwrap();
     drop(sender);
     task.await.expect("the writer finishes when the bus stops");
@@ -597,21 +597,6 @@ fn printed(output: &str) -> AppEvent {
             duration_ms: 42,
         },
     ))))
-}
-
-#[tokio::test]
-async fn the_trace_directory_ignores_itself() {
-    let dir = tempdir::TempDir::new("oven-trace-gitignore").unwrap();
-    let path = write_trace(dir.path()).await;
-
-    let ignore = path.parent().unwrap().join(".gitignore");
-    let written = std::fs::read_to_string(&ignore).unwrap();
-    assert_eq!(written, "*\n", "{written}");
-    assert!(
-        !written.contains("!.gitignore"),
-        "the rule ignores the directory itself, so git does not report the workspace \
-             as changed: {written}"
-    );
 }
 
 #[tokio::test]
@@ -706,7 +691,7 @@ async fn active_trace_allows_data_io_and_recovers_an_abandoned_lock() {
         ..Default::default()
     };
     let writer = TraceWriter::new(dir.path().into(), run, rx, settings).unwrap();
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     tx.send(Arc::new(completed())).unwrap();
     wait_for(&path, "completed").await;
     assert!(marker.exists());
@@ -759,7 +744,7 @@ async fn trace_pruning_skips_active_writers() {
         ..Default::default()
     };
     let writer = TraceWriter::new(dir.path().into(), run, rx, settings).unwrap();
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     wait_for(&path, "run").await;
     for _ in 0..2 {
         write_trace_at(dir.path(), settings).await;
@@ -819,7 +804,7 @@ async fn write_run(dir: &Path, run: TraceRun) -> PathBuf {
         },
     )
     .expect("the run keeps a trace");
-    let task = tokio::spawn(writer.run());
+    let task = tokio::spawn(writer.run_temporary());
     sender.send(Arc::new(event(1))).unwrap();
     drop(sender);
     task.await.expect("the writer finishes when the bus stops");
@@ -897,7 +882,9 @@ async fn the_runs_of_a_session_are_the_traces_that_name_it() {
     write_run(dir.path(), run_of("run-2", "session-2", 300)).await;
     write_run(dir.path(), run_of("run-3", "session-1", 100)).await;
 
-    let runs = traces_of_session(dir.path(), "session-1").await.unwrap();
+    let runs = reader::traces_of_session(dir.path(), "session-1")
+        .await
+        .unwrap();
 
     assert_eq!(runs.len(), 2, "the runs of the session: {runs:?}");
     assert_eq!(runs[0].id, "run-3", "the oldest run comes first");
@@ -911,7 +898,9 @@ async fn the_runs_of_a_session_are_read_back_together() {
     write_run(dir.path(), run_of("run-1", "session-1", 200)).await;
     write_run(dir.path(), run_of("run-2", "session-1", 100)).await;
 
-    let traces = read_session(dir.path(), "session-1", None).await.unwrap();
+    let traces = reader::read_session(dir.path(), "session-1", None)
+        .await
+        .unwrap();
 
     assert_eq!(traces.len(), 2);
     assert_eq!(traces[0].events.len(), 1);
@@ -949,7 +938,7 @@ async fn ambiguous_trace_session_prefix_is_rejected() {
     write_run(dir.path(), run_of("run-1", "session-one", 100)).await;
     write_run(dir.path(), run_of("run-2", "session-two", 200)).await;
     assert!(matches!(
-        read_session(dir.path(), "session", None).await,
+        reader::read_session(dir.path(), "session", None).await,
         Err(TraceError::AmbiguousSession { .. })
     ));
 }
@@ -999,4 +988,109 @@ fn skeleton_omits_user_and_tool_text() {
         assert!(!serde_json::to_string(&redacted).unwrap().contains(secret));
         assert!(serde_json::to_string(&event).unwrap().contains(secret));
     }
+}
+
+#[tokio::test]
+async fn migration_splits_shared_runs_and_never_reimports_removed_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let legacy = tmp.path().join(".oven/trace");
+    let dir = tmp.path().join("traces");
+    let shared = start(Some("a"));
+    std::fs::create_dir_all(&legacy).unwrap();
+    let mut lines = vec![serde_json::to_string(&shared).unwrap()];
+    for session in ["a", "b"] {
+        let context = envelope(AgentEvent::Turn(TurnEvent::Context {
+            session_id: Some(session.into()),
+            model: session.into(),
+            parent: None,
+        }));
+        lines.push(serde_json::to_string(&context).unwrap());
+        lines.push(serde_json::to_string(&envelope(AgentEvent::Turn(TurnEvent::Started))).unwrap());
+    }
+    let original = trace_path(&legacy, shared.id());
+    std::fs::write(&original, lines.join("\n")).unwrap();
+    write_run(&legacy, run_of("first", "a", 1)).await;
+    for id in ["a", "b", "a"] {
+        migrate_session(&dir, tmp.path(), id).await.unwrap();
+    }
+    assert_eq!(read_session(&dir, "a", None).await.unwrap().len(), 2);
+    assert_eq!(read_session(&dir, "b", None).await.unwrap().len(), 1);
+    for id in ["a", "b"] {
+        let trace = history_run(&dir, id, shared.id(), None).await.unwrap();
+        assert_eq!(trace.events.len(), 2);
+        assert!(
+            matches!(&trace.events[0].event,AgentEvent::Turn(TurnEvent::Context{model,..}) if model==id)
+        );
+    }
+    remove_history_run(&dir, "a", shared.id()).await.unwrap();
+    remove_history_run(&dir, "b", shared.id()).await.unwrap();
+    migrate_session(&dir, tmp.path(), "b").await.unwrap();
+    assert!(read_session(&dir, "b", None).await.unwrap().is_empty());
+    assert_eq!(catalog(&dir, None).await.unwrap()[0].id, "first");
+    assert_eq!(std::fs::read_to_string(original).unwrap(), lines.join("\n"));
+}
+
+#[tokio::test]
+async fn concurrent_history_chunks_keep_their_run_and_recover_after_a_partial_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let a = start(Some("chat"));
+    let b = start(Some("chat"));
+    let mut line = serde_json::to_vec(&envelope(AgentEvent::Turn(TurnEvent::Started))).unwrap();
+    line.push(b'\n');
+    let (one, two) = tokio::join!(
+        history::append(dir, "chat", &a, &line),
+        history::append(dir, "chat", &b, &line)
+    );
+    one.unwrap();
+    two.unwrap();
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("chat.jsonl"))
+        .unwrap()
+        .write_all(b"{")
+        .unwrap();
+    history::append(dir, "chat", &a, &line).await.unwrap();
+    let runs = read_session(dir, "chat", None).await.unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.iter().map(|r| r.damaged).sum::<usize>(), 1);
+    assert_eq!(
+        history_run(dir, "chat", a.id(), None)
+            .await
+            .unwrap()
+            .events
+            .len(),
+        2
+    );
+    assert_eq!(
+        history_run(dir, "chat", a.id(), Some(1))
+            .await
+            .unwrap()
+            .events
+            .len(),
+        1
+    );
+    assert!(read_session(dir, "../outside", None).await.is_err());
+}
+
+#[tokio::test]
+async fn session_history_rejects_removing_a_live_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let run = start(Some("chat"));
+    let id = run.id().to_owned();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let writer = TraceWriter::new(dir.to_owned(), run, rx, TraceSettings::default()).unwrap();
+    let task = tokio::spawn(writer.run(dir.to_owned()));
+    tx.send(Arc::new(event(1))).unwrap();
+    tx.send(Arc::new(completed())).unwrap();
+    wait_for(&trace_path(dir, "chat"), "completed").await;
+    assert!(matches!(
+        remove_history_run(dir, "chat", &id).await,
+        Err(TraceError::Active { .. })
+    ));
+    drop(tx);
+    task.await.unwrap();
+    remove_history_run(dir, "chat", &id).await.unwrap();
 }

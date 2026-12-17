@@ -1622,16 +1622,17 @@ async fn slash_clear_starts_new_session() {
     assert!(uuid::Uuid::parse_str(&sid_after_clear).is_ok());
     handle.shutdown().await;
 
-    let old_trace = crate::trace::read_session(tmp.path(), "s1", None)
+    let old_trace = crate::trace::read_session(&tmp.path().join("traces"), "s1", None)
         .await
         .unwrap();
-    let new_trace = crate::trace::read_session(tmp.path(), &sid_after_clear, None)
+    let new_trace = crate::trace::read_session(&tmp.path().join("traces"), &sid_after_clear, None)
         .await
         .unwrap();
-    let single = crate::trace::read_session_trace(
-        tmp.path(),
-        new_trace[0].run.as_ref().unwrap().id(),
+    let single = crate::trace::history_run(
+        &tmp.path().join("traces"),
         &sid_after_clear,
+        new_trace[0].run.as_ref().unwrap().id(),
+        None,
     )
     .await
     .unwrap();
@@ -4104,8 +4105,10 @@ async fn task_runs_a_subagent_and_returns_its_report() {
     let status = handle.prompt("/trace").await.unwrap();
     assert!(status.contains("oven trace show"), "{status}");
     handle.shutdown().await;
-    let runs = crate::trace::list_traces(tmp.path()).await.unwrap();
-    let trace = crate::trace::read_trace(tmp.path(), &runs[0].id, None)
+    let runs = crate::trace::list_traces(&tmp.path().join("traces/runs"))
+        .await
+        .unwrap();
+    let trace = crate::trace::read_trace(&tmp.path().join("traces/runs"), &runs[0].id, None)
         .await
         .unwrap();
     let call = trace
@@ -4120,8 +4123,11 @@ async fn task_runs_a_subagent_and_returns_its_report() {
         .unwrap();
     assert!(trace.events.iter().any(|e| e.agent_id == child_ids[0] &&
         matches!(e.event, AgentEvent::Turn(TurnEvent::Context {parent:Some(pair), ..}) if pair == (main_id,call))));
-    let stored =
-        std::fs::read_to_string(crate::trace::trace_path(tmp.path(), &runs[0].id)).unwrap();
+    let stored = std::fs::read_to_string(crate::trace::trace_path(
+        &tmp.path().join("traces/runs"),
+        &runs[0].id,
+    ))
+    .unwrap();
     assert!(!stored.contains("note.txt") && !stored.contains("the file says hello"));
 }
 
@@ -6378,7 +6384,7 @@ async fn a_run_with_a_session_writes_its_trace() {
     assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
     handle.shutdown().await;
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces");
     let written = wait_for_trace(&traces).await;
     assert!(written.contains("\"kind\":\"completed\""), "{written}");
     assert!(
@@ -6392,7 +6398,7 @@ async fn a_run_with_a_session_writes_its_trace() {
 }
 
 #[tokio::test]
-async fn every_run_writes_a_trace_of_its_own() {
+async fn resuming_appends_a_second_run_to_the_same_history() {
     let tmp = tempdir::TempDir::new("app-runtime-trace-runs").unwrap();
     let app = AppBuilder::new(tmp.path());
     let dir = tmp.path().join("sessions");
@@ -6410,13 +6416,19 @@ async fn every_run_writes_a_trace_of_its_own() {
     assert_eq!(handle.prompt("hi again").await.unwrap(), "hello again");
     handle.shutdown().await;
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces");
     wait_for_trace(&traces).await;
+    assert_eq!(trace_files(&traces).len(), 1,);
     assert_eq!(
-        trace_files(&traces).len(),
-        2,
-        "a resumed session writes a second trace, not a longer one"
+        crate::trace::read_session(&traces, "s1", None)
+            .await
+            .unwrap()
+            .len(),
+        2
     );
+    assert!(!tmp.path().join(".oven/trace").exists());
+    crate::session::delete(&dir, "s1").await.unwrap();
+    assert!(!traces.join("s1.jsonl").exists());
 }
 
 #[tokio::test]
@@ -6432,7 +6444,7 @@ async fn a_run_that_was_not_asked_to_trace_writes_one_anyway() {
     assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
     handle.shutdown().await;
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces");
     let written = wait_for_trace(&traces).await;
     assert!(
         written.contains("\"kind\":\"completed\""),
@@ -6450,7 +6462,7 @@ async fn a_run_without_a_session_writes_its_trace() {
     assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
     handle.shutdown().await;
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces/runs");
     let written = wait_for_trace(&traces).await;
     assert!(written.contains("\"kind\":\"completed\""), "{written}");
     assert!(
@@ -6472,7 +6484,7 @@ async fn a_run_asked_to_be_quiet_writes_no_trace() {
     assert_eq!(handle.prompt("hi").await.unwrap(), "hello");
     handle.shutdown().await;
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces");
     assert!(
         trace_files(&traces).is_empty(),
         "the run was asked to be quiet: {traces:?}"
@@ -6480,7 +6492,7 @@ async fn a_run_asked_to_be_quiet_writes_no_trace() {
 }
 
 #[tokio::test]
-async fn a_workspace_keeps_as_many_traces_as_the_config_says() {
+async fn temporary_run_limits_do_not_prune_session_history() {
     let tmp = tempdir::TempDir::new("app-runtime-trace-keep").unwrap();
     let config = AppConfig {
         trace_keep: 1,
@@ -6498,13 +6510,16 @@ async fn a_workspace_keeps_as_many_traces_as_the_config_says() {
         handle.shutdown().await;
     }
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces");
     wait_for_trace(&traces).await;
     wait_for_trace_count(&traces, 1).await;
+    assert_eq!(trace_files(&traces).len(), 1, "one file per session");
     assert_eq!(
-        trace_files(&traces).len(),
-        1,
-        "the config says how many traces stay"
+        crate::trace::read_session(&traces, "s1", None)
+            .await
+            .unwrap()
+            .len(),
+        2
     );
 }
 
@@ -6523,7 +6538,7 @@ async fn the_trace_of_a_run_is_whole_when_the_app_leaves() {
     assert_eq!(app.prompt("hi").await.unwrap(), "hello");
     app.shutdown().await;
 
-    let traces = tmp.path().join(".oven").join("trace");
+    let traces = tmp.path().join("traces/runs");
     let names = trace_files(&traces);
     assert_eq!(names.len(), 1, "the run left one trace behind");
     let written = std::fs::read_to_string(traces.join(&names[0])).unwrap();

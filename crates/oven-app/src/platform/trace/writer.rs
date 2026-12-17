@@ -15,13 +15,6 @@ use tokio::{
 
 /// How much of the trace is held in memory before it reaches the disk.
 const WRITE_BUFFER_BYTES: usize = 64 * 1024;
-/// What the trace directory tells git, so a trace never lands in a commit
-/// with the workspace it belongs to.
-///
-/// The rule ignores the directory itself, so git does not report the
-/// workspace as changed because a run wrote a trace into it.
-const GITIGNORE: &str = "*\n";
-
 /// What the trace file keeps of the run.
 ///
 /// A quiet run keeps no trace at all, so it has no writer: this is what a
@@ -36,10 +29,6 @@ enum Kept {
 
 /// Records the agent's events into a trace file, one per line.
 ///
-/// The file is the run as it happened: the events, in the order they
-/// happened, with the moment each one landed. It sits beside the
-/// workspace rather than in the session file, because the session file is
-/// the conversation and has to stay resumable.
 pub struct TraceWriter {
     root: PathBuf,
     run: TraceRun,
@@ -82,6 +71,90 @@ impl TraceWriter {
         })
     }
 
+    /// Route by turn, since child turns can overlap a change of session.
+    pub async fn run(mut self, workspace: PathBuf) {
+        let Some(initial) = self.run.session_id().map(str::to_owned) else {
+            self.run_temporary().await;
+            return;
+        };
+        let mut sessions = std::collections::HashMap::new();
+        let marker = match super::history::active_path(&self.root, self.run.id()) {
+            Ok(path) => path,
+            Err(error) => {
+                tracing::warn!(%error, "invalid trace identifier");
+                return;
+            }
+        };
+        let mut active = None;
+        let mut migrated = std::collections::HashSet::from([initial.clone()]);
+        if let Err(error) = super::migrate_session(&self.root, &workspace, &initial).await {
+            tracing::warn!(%error, "could not import legacy trace");
+        }
+        let mut target = initial.clone();
+        let mut buffer = Vec::new();
+        loop {
+            let event = self.events.recv().await;
+            let Some(event) = event else {
+                self.write_chunk(&target, &mut buffer).await;
+                break;
+            };
+            let AppEventKind::Agent(envelope) = &event.kind else {
+                continue;
+            };
+            if active.is_none() {
+                let lock = async {
+                    fs::create_dir_all(&self.root).await?;
+                    ActiveRun::acquire(&marker).await
+                }
+                .await;
+                match lock {
+                    Ok(guard) => active = Some(guard),
+                    Err(error) => {
+                        tracing::warn!(%error, "cannot lock session trace");
+                        return;
+                    }
+                }
+            }
+            let key = (envelope.agent_id, envelope.turn_id);
+            if let AgentEvent::Turn(TurnEvent::Context {
+                session_id: Some(id),
+                ..
+            }) = &envelope.event
+            {
+                sessions.insert(key, id.clone());
+            }
+            let session = sessions.get(&key).unwrap_or(&initial);
+            if session != &target {
+                self.write_chunk(&target, &mut buffer).await;
+                target = session.clone();
+                if migrated.insert(target.clone())
+                    && let Err(error) =
+                        super::migrate_session(&self.root, &workspace, &target).await
+                {
+                    tracing::warn!(%error, "could not import legacy trace");
+                }
+            }
+            match self.line(envelope) {
+                Ok(Some(line)) => buffer.extend_from_slice(line.as_bytes()),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(%error, "could not encode trace event"),
+            }
+            if ends_turn(envelope) || buffer.len() >= WRITE_BUFFER_BYTES {
+                self.write_chunk(&target, &mut buffer).await;
+            }
+        }
+    }
+
+    async fn write_chunk(&self, session: &str, buffer: &mut Vec<u8>) {
+        if buffer.is_empty() {
+            return;
+        }
+        if let Err(error) = super::history::append(&self.root, session, &self.run, buffer).await {
+            tracing::warn!(%error, "could not append session trace");
+        }
+        buffer.clear();
+    }
+
     /// The file the run's trace lives in.
     fn path(&self) -> PathBuf {
         trace_path(&self.root, self.run.id())
@@ -92,7 +165,7 @@ impl TraceWriter {
     /// A write that fails does not end the trace: the event is lost, the
     /// rest of the run is still worth having, and the loss is reported when
     /// the run ends.
-    pub async fn run(mut self) {
+    pub(super) async fn run_temporary(mut self) {
         let active = match self.open().await {
             Ok(active) => active,
             Err(error) => {
@@ -137,7 +210,7 @@ impl TraceWriter {
         let _guard = match super::retention::cleanup_guard(&self.root).await {
             Ok(guard) => guard,
             Err(error) => {
-                tracing::warn!(%error,"skipping trace cleanup");
+                tracing::warn!(%error, "skipping trace cleanup");
                 return;
             }
         };
@@ -145,7 +218,7 @@ impl TraceWriter {
         self.prune().await;
     }
 
-    /// Keeps the newest traces of the workspace and drops the older ones,
+    /// Keeps the newest temporary traces and drops the older ones,
     /// so the space they take is bounded.
     async fn prune(&self) {
         if let Err(error) = prune_closed(
@@ -172,19 +245,6 @@ impl TraceWriter {
         let path = self.path();
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).await?;
-            match fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(dir.join(".gitignore"))
-                .await
-            {
-                Ok(mut file) => {
-                    file.write_all(GITIGNORE.as_bytes()).await?;
-                    file.flush().await?;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
         }
         let active = ActiveRun::acquire(&path).await?;
         let pending = path.with_extension("pending");

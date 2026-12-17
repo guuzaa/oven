@@ -1,6 +1,7 @@
-//! Run traces share the application event stream. Each run owns one JSONL
+//! Session histories share the application event stream. Each session owns one JSONL
 //! file. The writer flushes at turn boundaries and on orderly shutdown.
 //! A turn context records session changes and links children to their calls.
+mod history;
 mod projection;
 mod reader;
 mod retention;
@@ -10,11 +11,9 @@ mod stats;
 mod tests;
 mod writer;
 
+pub use history::{catalog, history_run, migrate_session, read_session, remove_history_run};
 pub use projection::project;
-pub use reader::{
-    Trace, TraceSummary, list_traces, read_session, read_session_trace, read_trace,
-    session_matches, traces_of_session,
-};
+pub use reader::{Trace, TraceSummary, list_traces, read_trace, session_matches};
 pub use retention::{prune_traces, remove_trace};
 pub use stats::TraceStats;
 pub use writer::TraceWriter;
@@ -29,7 +28,7 @@ const RUN_ID_LEN: usize = 12;
 /// Which shape of the trace file this build writes, and the newest one it
 /// reads.
 pub const TRACE_FORMAT_VERSION: u32 = 2;
-/// How many traces a workspace keeps: the newest ones, the older ones go.
+/// Default retention for temporary runs without sessions.
 pub const DEFAULT_KEEP: usize = 20;
 /// Soft limit on closed files. Always keep the most recent run.
 pub const DEFAULT_MAX_MB: u64 = 128;
@@ -85,14 +84,14 @@ pub enum TraceMode {
     Full,
 }
 
-/// How a workspace keeps its traces.
+/// Execution history settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TraceSettings {
     /// What the trace of a run keeps.
     pub mode: TraceMode,
-    /// How many traces a workspace keeps. Zero keeps them all.
+    /// Temporary runs to keep. Zero disables automatic cleanup.
     pub keep: usize,
-    /// Soft size limit in MiB. Zero disables the size limit.
+    /// Soft size limit for temporary runs in MiB. Zero disables the size limit.
     pub max_mb: u64,
 }
 
@@ -106,20 +105,14 @@ impl Default for TraceSettings {
     }
 }
 
-/// Where the traces of a workspace live.
-pub fn trace_dir(root: &Path) -> PathBuf {
-    root.join(".oven").join("trace")
-}
-
-/// Where the trace of one run lives.
+/// Path to a session history or a temporary run within its directory.
 pub fn trace_path(root: &Path, id: &str) -> PathBuf {
-    trace_dir(root).join(format!("{id}.jsonl"))
+    root.join(format!("{id}.jsonl"))
 }
 
 /// A run of the agent, and the trace it writes.
 ///
-/// It is the first line of the trace file, so a file read on its own says
-/// which run it belongs to.
+/// Each block begins with this header to identify its run and session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TraceRun {
@@ -131,7 +124,7 @@ pub enum TraceRun {
         /// rather than misread.
         #[serde(default)]
         version: u32,
-        /// The id of the run: the name of its file.
+        /// Run identifier within the history.
         id: String,
         /// The session the run belonged to, when it belonged to one.
         session_id: Option<String>,

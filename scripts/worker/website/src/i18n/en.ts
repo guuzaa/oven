@@ -312,7 +312,7 @@ export default {
     traceCmd:
       "Type `/trace` for live counts. After the turn, use the CLI to inspect tool calls, retries, tokens and timing.",
     privacy:
-      "Default traces in `.oven/trace/` omit free text. Start Oven with `--trace full` to keep event bodies that may contain sensitive information, or `--trace quiet` to skip writing a trace. Session history and memory are separate.",
+      "Execution history in `~/.oven/traces/` shares the session filename and omits free text by default. Deleting a session removes its history.",
     workspace: "For this project, like a test environment variable.",
     user: "Across projects, like your preferred commit format.",
     send: "send the prompt",
