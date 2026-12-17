@@ -23,6 +23,17 @@ pub struct Totals {
 }
 
 impl Totals {
+    pub fn merge(&mut self, other: &Self) {
+        self.retries += other.retries;
+        self.waited_ms += other.waited_ms;
+        self.input += other.input;
+        self.output += other.output;
+        self.steps += other.steps;
+        self.reports += other.reports;
+        self.estimate += other.estimate;
+        self.unpriced |= other.unpriced || other.steps != other.reports;
+    }
+
     fn add(&mut self, event: &AgentEvent, price: Option<Pricing>) {
         match event {
             AgentEvent::Turn(TurnEvent::ProviderRetried { waited_ms, .. }) => {

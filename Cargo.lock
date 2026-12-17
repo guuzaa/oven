@@ -4479,6 +4479,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "embed-resource",
  "futures",
  "gpui",

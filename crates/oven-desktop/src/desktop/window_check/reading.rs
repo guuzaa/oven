@@ -225,6 +225,9 @@ impl WindowCheck {
                 use crate::model::timeline::{Kind, Run, Span};
                 chat.trace = crate::desktop::trace::TracePanel::from_runs(vec![Run {
                     id: "window-check".into(),
+                    at: 0,
+                    total: Default::default(),
+                    models: Default::default(),
                     stats: oven_app::trace::TraceStats {
                         elapsed_ms: 250,
                         steps: 1,
@@ -233,6 +236,7 @@ impl WindowCheck {
                     damaged: 0,
                     tasks: Arc::new(vec![Default::default()]),
                     spans: Arc::new(vec![Span {
+                        event: 0,
                         task: 0,
                         kind: Kind::Step(1),
                         start_ms: 10,

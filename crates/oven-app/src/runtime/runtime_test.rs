@@ -1628,6 +1628,14 @@ async fn slash_clear_starts_new_session() {
     let new_trace = crate::trace::read_session(tmp.path(), &sid_after_clear, None)
         .await
         .unwrap();
+    let single = crate::trace::read_session_trace(
+        tmp.path(),
+        new_trace[0].run.as_ref().unwrap().id(),
+        &sid_after_clear,
+    )
+    .await
+    .unwrap();
+    assert_eq!(single.events, new_trace[0].events);
     for traces in [&old_trace, &new_trace] {
         assert_eq!(traces.len(), 1);
         assert_eq!(

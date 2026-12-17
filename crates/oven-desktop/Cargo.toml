@@ -19,6 +19,7 @@ sha2 = { version = "0.11", optional = true }
 oven-app = { workspace = true }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }
+chrono = { workspace = true }
 anyhow = { workspace = true }
 gpui = { workspace = true }
 gpui_platform = { workspace = true }

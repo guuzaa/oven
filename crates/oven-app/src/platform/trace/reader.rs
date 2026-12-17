@@ -146,6 +146,12 @@ pub async fn read_session(
     Ok(traces)
 }
 
+/// Read one run using the same turn boundaries as the session timeline.
+pub async fn read_session_trace(root: &Path, id: &str, session: &str) -> Result<Trace, TraceError> {
+    let path = find_trace(root, id).await?;
+    read_file(&path, None, Some(session)).await
+}
+
 /// Whether a query names a session id.
 ///
 /// The query may be the whole id, a prefix of it, or the short form a

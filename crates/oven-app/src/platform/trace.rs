@@ -12,7 +12,8 @@ mod writer;
 
 pub use projection::project;
 pub use reader::{
-    Trace, TraceSummary, list_traces, read_session, read_trace, session_matches, traces_of_session,
+    Trace, TraceSummary, list_traces, read_session, read_session_trace, read_trace,
+    session_matches, traces_of_session,
 };
 pub use retention::{prune_traces, remove_trace};
 pub use stats::TraceStats;
