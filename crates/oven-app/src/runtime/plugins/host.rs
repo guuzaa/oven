@@ -2,6 +2,7 @@
 //! while the application is awaiting a callback.
 use super::super::shared::Shared;
 use async_trait::async_trait;
+use futures::FutureExt;
 use oven_agent::TurnContext;
 use oven_plugin::{Host, Instance, Request, Result, valid_name};
 use oven_proto::{AppEventKind, TurnId};
@@ -11,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Weak,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -19,6 +20,7 @@ use std::{
 pub(in crate::runtime) struct Active {
     instance: Arc<dyn Instance>,
     shared: Weak<Shared>,
+    disabled: AtomicBool,
     storage: Option<PathBuf>,
     workspace: oven_host::Workspace,
 }
@@ -52,6 +54,7 @@ impl Active {
         Arc::new(Self {
             instance,
             shared: Arc::downgrade(shared),
+            disabled: AtomicBool::new(false),
             workspace: oven_host::Workspace::new(root),
             storage: Some(home.join("plugin-data").join(format!("{digest:x}.json"))),
         })
@@ -65,9 +68,23 @@ impl Active {
         Arc::new(Self {
             instance,
             shared: Arc::downgrade(shared),
+            disabled: AtomicBool::new(false),
             workspace: oven_host::Workspace::new(root),
             storage: None,
         })
+    }
+
+    pub(in crate::runtime) fn disable(&self) {
+        self.disabled.store(true, Ordering::Release);
+        self.instance.disable();
+    }
+
+    pub(super) fn disabled_by_user(&self) -> bool {
+        self.disabled.load(Ordering::Acquire)
+    }
+
+    pub(super) fn stopped(&self) -> bool {
+        !self.active() && !self.disabled_by_user()
     }
 
     pub(super) async fn call(
@@ -85,7 +102,19 @@ impl Active {
                 || matches!(key, "after_tool_call" | "after_step" | "before_finish"),
             requests: AtomicUsize::new(0),
         };
-        self.invoke(key, ctx, args, &host).await
+        match std::panic::AssertUnwindSafe(self.invoke(key, ctx, args, &host))
+            .catch_unwind()
+            .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.instance.disable();
+                Err(format!(
+                    "plugin {} panicked during {key}",
+                    self.manifest().id
+                ))
+            }
+        }
     }
 }
 

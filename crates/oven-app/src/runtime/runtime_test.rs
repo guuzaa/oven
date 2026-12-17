@@ -7025,6 +7025,44 @@ async fn reload_honors_revocation_from_another_client_even_with_discovery_errors
 }
 
 #[tokio::test]
+async fn stopped_plugin_releases_commands_and_can_be_enabled_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("plugins")).unwrap();
+    std::fs::write(
+        root.join("plugins/check.js"),
+        r#"// @plugin check
+// @api 1
+// @capabilities command
+oven.registerCommand({ name: "check", run(_, arg) {
+    if (arg === "hang") while (true) {}
+    return {user_input: arg};
+}});"#,
+    )
+    .unwrap();
+    let provider = MockProvider::new(vec![
+        text_response("still running"),
+        text_response("recovered"),
+    ]);
+    let app = plugin_app(root, root, agent_from(Box::new(provider))).await;
+    let original = app.state().plugins[0].generation;
+    let error = app.prompt("/check hang").await.unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error}");
+    assert!(app.state().plugins[0].generation.is_none());
+    assert!(matches!(app.classify("/check hello"), Input::Chat(_)));
+    assert_eq!(app.prompt("hello").await.unwrap(), "still running");
+    app.prompt("/plugins inspect check").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    assert!(review.text.contains("worker stopped"));
+    app.prompt(format!("/plugins {}", review.action.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_ne!(app.state().plugins[0].generation, original);
+    assert_eq!(app.prompt("/check again").await.unwrap(), "recovered");
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn js_reload_keeps_last_approved_instance_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
@@ -8029,6 +8067,9 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
             host: &dyn Host,
         ) -> oven_plugin::Result<Value> {
             assert_eq!(key, "command:fixture");
+            if args == "panic" {
+                panic!("fixture worker failed");
+            }
             assert!(
                 host.request(oven_plugin::Request::Get("undeclared".into()))
                     .await
@@ -8086,7 +8127,7 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
             .with_plugin_runtime(Arc::new(TestRuntime(id)))
             .build_agent_with_provider(Box::new(WindowedProvider::new(
                 100000,
-                vec![text_response("answer")],
+                vec![text_response("answer"), text_response("still running")],
             )))
             .await
             .unwrap();
@@ -8114,6 +8155,10 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
         let mut events = app.subscribe();
         assert_eq!(app.prompt("/fixture hello").await.unwrap(), "answer");
         assert!(std::iter::from_fn(||events.try_recv().ok()).any(|e|matches!(&e.kind,AppEventKind::Plugin{plugin_id,name,data,turn_id:Some(_)} if plugin_id=="fixture" && name=="invoked" && data=="hello")));
+        let error = app.prompt("/fixture panic").await.unwrap_err();
+        assert!(error.to_string().contains("panicked"), "{error}");
+        assert!(app.state().plugins[0].generation.is_none());
+        assert_eq!(app.prompt("hello").await.unwrap(), "still running");
         app.shutdown().await;
     }
 }

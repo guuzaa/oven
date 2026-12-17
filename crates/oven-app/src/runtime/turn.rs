@@ -173,6 +173,7 @@ impl Runtime {
         if has_command {
             self.agent.set_extension_tools(self.plugins.tools(None));
         }
+        self.retire_stopped_plugins();
         self.plugins.release_turn();
         self.shared.state.send_if_modified(|s| {
             if s.plugin_status.is_empty() {

@@ -43,6 +43,7 @@ pub use core::provider::{provider_catalog, provider_models, verify};
 pub use core::session;
 pub use core::{complete, config};
 pub use oven_agent::{CancellationToken, NOTICE_MARK, RoleSpec};
+pub use oven_js::init_plugin_processes;
 pub use oven_plugin as plugin;
 pub use oven_proto::{
     AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse, AppEvent,

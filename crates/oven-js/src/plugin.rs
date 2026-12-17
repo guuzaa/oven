@@ -14,6 +14,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use crate::{Budget, LIMIT, TIMEOUT, engine, envelope, err, initialize, package};
+mod process;
+pub use process::init_plugin_processes;
+
 pub struct JsRuntime;
 type Bridge = mpsc::Sender<(Request, oneshot::Sender<Result<Value>>)>;
 struct Call {
@@ -63,17 +66,21 @@ impl Runtime for JsRuntime {
         let stop = CancellationToken::new();
         let guard = stop.clone().drop_guard();
         let token = stop.clone();
-        std::thread::Builder::new()
-            .name(format!("oven-js-{}", manifest.id))
-            .spawn(move || {
-                let _exit = token.clone().drop_guard();
-                worker(source, caps, token, notify, rx, tx);
-            })
-            .map_err(err)?;
+        if process::enabled() {
+            tokio::spawn(process::supervise(source, token, notify, rx, tx));
+        } else {
+            std::thread::Builder::new()
+                .name(format!("oven-js-{}", manifest.id))
+                .spawn(move || {
+                    let _exit = token.clone().drop_guard();
+                    worker(source, caps, token, notify, rx, tx);
+                })
+                .map_err(err)?;
+        }
         let entries = tokio::time::timeout(TIMEOUT, ready)
             .await
-            .map_err(err)?
-            .map_err(err)??;
+            .map_err(|_| "plugin initialization timed out")?
+            .map_err(|_| "plugin worker exited during initialization")??;
         guard.disarm();
         Ok(Arc::new(Plugin {
             manifest,
@@ -137,10 +144,17 @@ impl Instance for Plugin {
             std::future::pending::<()>().await
         };
         tokio::select! {
-        biased;
-        r=tokio::time::timeout(TIMEOUT,result)=>r.map_err(|_|"plugin timed out")?.map_err(err)?,
-        _=self.stop.cancelled()=>Err("plugin disabled".into()),
-        ()=serve=>unreachable!()
+            biased;
+            result = tokio::time::timeout(TIMEOUT, result) => match result {
+                Ok(Ok(value)) => value,
+                Ok(Err(_)) => Err("plugin worker exited unexpectedly".into()),
+                Err(_) => {
+                    self.disable();
+                    Err("plugin timed out".into())
+                }
+            },
+            _ = self.stop.cancelled() => Err("plugin worker stopped".into()),
+            () = serve => unreachable!(),
         }
     }
 }
@@ -333,8 +347,14 @@ fn worker(
             Ok(value)
         });
         bridge.borrow_mut().take();
-        if rt.is_job_pending() {
-            let _ = job.reply.send(Err("detached JS jobs disabled".into()));
+        if budget.borrow().expired() || rt.is_job_pending() {
+            let error = if budget.borrow().expired() {
+                "plugin timed out or cancelled"
+            } else {
+                "detached JS jobs disabled"
+            };
+            rx.close();
+            let _ = job.reply.send(Err(error.into()));
             break;
         }
         let _ = job.reply.send(result);

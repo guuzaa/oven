@@ -18,7 +18,7 @@ pub mod profile;
 pub mod tools;
 
 pub use commands::command_source;
-pub use plugin::JsRuntime;
+pub use plugin::{JsRuntime, init_plugin_processes};
 const LIMIT: usize = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(2);
 fn err(e: impl std::fmt::Display) -> String {

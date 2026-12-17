@@ -13,6 +13,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Runtime;
 fn main() -> anyhow::Result<()> {
+    oven_app::init_plugin_processes();
     #[cfg(feature = "e2e")]
     let started = std::time::Instant::now();
     // Finder doesn't inherit the terminal's PATH. Set it before starting threads.

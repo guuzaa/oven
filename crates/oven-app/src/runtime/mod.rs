@@ -142,6 +142,7 @@ impl Runtime {
                     continue;
                 }
             };
+            self.retire_stopped_plugins();
             match input {
                 Some((input, deferred)) => {
                     if deferred

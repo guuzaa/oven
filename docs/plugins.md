@@ -19,7 +19,13 @@ cargo run --locked -p oven-js --example js_test -- examples/js-tests/commands.js
 
 Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins and the user profile JavaScript script. The bundled `/loop` remains available with the default profile. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Run `/plugins reload` in other open clients to apply revocations. A reload checks existing approvals even if another plugin fails discovery.
 
-Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Resource limits and separate JavaScript states do not provide OS-level isolation. The host exposes no general file, shell or network library to JavaScript. Agent tools still use Oven’s normal permissions.
+Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Each plugin worker runs with the same OS privileges as Oven. Process separation limits the impact of crashes but provides no permission sandbox. The host exposes no general file, shell or network library to JavaScript. Agent tools still use Oven’s normal permissions.
+
+## Recover from a stopped plugin
+
+The CLI and desktop client start a separate process for each enabled JavaScript plugin. If a worker exits or a callback exceeds two seconds, Oven ends outstanding calls to that worker. A failed request hook stops the current turn. A failed tool gate rejects that call. Other plugins and the conversation remain available. A normal JavaScript exception can fail a callback while leaving its worker running.
+
+When Oven detects a stopped worker, it removes the plugin’s commands, tools and hooks at the next input or turn boundary. Check `/plugins` for **worker stopped**. Run `/plugins inspect <id>` and enable the reviewed version to start a fresh instance. If you edited the files, run `/plugins reload` first. Oven keeps the existing approval across restarts unless you run `/plugins disable <id>`.
 
 ## Loop over a change goal
 

@@ -3,6 +3,7 @@ mod adapters;
 mod host;
 mod storage;
 use super::Runtime;
+use futures::FutureExt;
 pub(super) use host::Active;
 use oven_plugin::Runtime as PluginRuntime;
 use oven_proto::{AppEventKind, Input, PluginInfo, QueuedInput, TurnId};
@@ -171,6 +172,31 @@ impl Candidate {
 }
 
 impl Runtime {
+    pub(super) fn retire_stopped_plugins(&mut self) {
+        let mut stopped = Vec::new();
+        for (id, candidate) in &mut self.plugins.entries {
+            if candidate.handle.as_ref().is_some_and(|h| h.stopped()) {
+                candidate.deactivate();
+                candidate.info.error = Some("worker stopped".into());
+                stopped.push(id.clone());
+            }
+        }
+        if stopped.is_empty() {
+            return;
+        }
+        self.publish_plugins();
+        self.shared.state.send_modify(|state| {
+            for id in &stopped {
+                Arc::make_mut(&mut state.plugin_status).remove(id);
+            }
+            state.plugin_notice = Some(Arc::new(format!(
+                "Plugin stopped: {}. To review and re-enable, run /plugins inspect {}.",
+                stopped.join(", "),
+                stopped[0]
+            )));
+        });
+    }
+
     fn publish_plugins(&mut self) {
         self.agent.set_extension_tools(self.plugins.tools(None));
         *self
@@ -302,13 +328,15 @@ impl Runtime {
             return Ok(());
         }
         let state = self.shared.state.clone();
+        let load = self.plugins.backend.load(
+            p.source.clone(),
+            Box::new(move |text| state.send_modify(|s| s.plugin_notice = Some(Arc::new(text)))),
+        );
         let handle = self
             .control
-            .drive(self.plugins.backend.load(
-                p.source.clone(),
-                Box::new(move |text| state.send_modify(|s| s.plugin_notice = Some(Arc::new(text)))),
-            ))
-            .await?;
+            .drive(std::panic::AssertUnwindSafe(load).catch_unwind())
+            .await
+            .map_err(|_| format!("plugin {id} panicked during initialization"))??;
         if handle.manifest().id != p.info.id
             || !handle
                 .manifest()
@@ -701,10 +729,11 @@ impl Runtime {
             .control
             .drive(plugin.call(&key, json!({"turn":{"id":turn_id.0}}), json!(args), None))
             .await;
+        self.retire_stopped_plugins();
         let output = match result {
             Ok(v) => v,
             Err(e) => {
-                self.emit_error(e);
+                self.emit_error(format!("plugin {}: {e}", plugin.manifest().id));
                 return;
             }
         };

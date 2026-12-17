@@ -10,7 +10,7 @@ pub const MAX_HOST_REQUESTS: usize = 32;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Registration {
     pub exposure: String,
     pub keywords: Vec<String>,
@@ -20,7 +20,7 @@ pub struct Registration {
     pub parameters: Value,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
     Get(String),
     Set(String, Value),

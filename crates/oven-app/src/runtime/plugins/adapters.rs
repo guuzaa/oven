@@ -214,7 +214,8 @@ impl Hooks {
             .active
             .iter()
             .filter(|p: &&Arc<Active>| {
-                p.active()
+                // A dead worker must still fail this turn's request/tool gates.
+                !p.disabled_by_user()
                     && p.registrations()
                         .iter()
                         .any(|r| r.kind == "hook" && r.name == name)
@@ -234,7 +235,7 @@ impl Hooks {
                 .await;
             let id = plugin.manifest().id.as_str();
             let command = owner == Some(id);
-            if !plugin.active() && !command {
+            if plugin.disabled_by_user() && !command {
                 continue;
             }
             match result {
@@ -255,7 +256,8 @@ impl Hooks {
             }
         }
         Ok(results.into_iter()
-            .filter(|(p,_)| p.active())
+            // A later worker exit must not discard an already returned restriction.
+            .filter(|(p,_)| !p.disabled_by_user())
             .map(|(p,value)| {
                 if value.get("instruction").is_some() {
                     tracing::debug!(section=%format_args!("{}.{}",p.manifest().id,name),"plugin instruction");
@@ -427,6 +429,70 @@ impl TurnHooks for Hooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn gate_decision_survives_worker_exit_during_next_hook() {
+        use crate::capabilities::subagent::Subagents;
+        use crate::core::{event::EventBus, state::app_state};
+        use crate::runtime::{scheduler::Scheduler, shared::Shared, snapshot::Publisher};
+        use oven_plugin::Runtime;
+
+        let agent = oven_agent::Agent::new(oven_llm::Router::new(), vec![]);
+        let shared = Arc::new(Shared::new(
+            Publisher::new(app_state(
+                &agent,
+                Default::default(),
+                vec![],
+                Default::default(),
+            )),
+            EventBus::new(),
+            Subagents::bare(agent.id(), agent.router_handle()),
+            &agent,
+            None,
+            Arc::new(Scheduler::default()),
+            tokio::sync::watch::channel(true).1,
+        ));
+        let ctx = TurnContext::new(
+            oven_proto::TurnId::next(),
+            Default::default(),
+            agent.selection(),
+        );
+        let gate = oven_js::JsRuntime
+            .load(
+                r#"// @plugin gate
+// @api 1
+// @capabilities before_tool_call
+oven.on("before_tool_call", () => ({block:true, reason:"denied"}));"#
+                    .into(),
+                Box::new(|_| {}),
+            )
+            .await
+            .unwrap();
+        let worker = gate.clone();
+        let next = oven_js::JsRuntime
+            .load(
+                r#"// @plugin next
+// @api 1
+// @capabilities before_tool_call, notify
+oven.on("before_tool_call", () => { oven.notify("stop"); return {block:false} });"#
+                    .into(),
+                // Stop the instance without marking it as disabled by the user.
+                Box::new(move |_| worker.disable()),
+            )
+            .await
+            .unwrap();
+        let hooks = Hooks {
+            active: [gate, next]
+                .into_iter()
+                .map(|p| Active::bundled_command(p, &shared, std::path::Path::new(".")))
+                .collect(),
+            command_defaults: None,
+            aborted: Default::default(),
+        };
+        let result = hooks.before_tool(&ctx, "bash", &json!({})).await;
+        assert!(hooks.active[0].stopped());
+        assert_eq!(result, Err("denied".into()));
+    }
 
     #[test]
     fn checks_tool_arguments_before_js_runs() {
