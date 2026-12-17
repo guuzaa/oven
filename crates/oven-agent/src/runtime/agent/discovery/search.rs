@@ -25,7 +25,7 @@ pub(super) fn gateways() -> [Declaration; 2] {
     [
         Declaration{
             name:SEARCH.into(),
-            description:Some("Find tools by exact name, keywords or group (lua:id, mcp:server). Empty query browses all. Pages start at 1. Use tool_invoke with the returned schema.".into()),
+            description:Some("Find tools by exact name, keywords or group (js:id, mcp:server). Empty query browses all. Pages start at 1. Use tool_invoke with the returned schema.".into()),
             input_schema:Arc::new(search)
         },
         Declaration{

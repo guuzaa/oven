@@ -34,8 +34,8 @@ export default {
     plugins: "플러그인",
     pluginsTitle: "검토 목록을\n 명령 하나로 만드세요.",
     pluginsBody:
-      "Lua 파일 하나로 두 앱에 /review를 추가합니다. 활성화 전에 코드와 권한을 검토하세요. 미리 보려면 plugin 브랜치에서 직접 빌드해야 합니다.",
-    pluginsLink: "Lua 플러그인 사용 및 작성",
+      "JavaScript 파일 하나로 두 앱에 /review를 추가합니다. 활성화 전에 코드와 권한을 검토하세요. 미리 보려면 plugin 브랜치에서 직접 빌드해야 합니다.",
+    pluginsLink: "JavaScript 플러그인 사용 및 작성",
     source: "· 소스 미리 보기",
     example: "예시",
     compatible: "OpenAI 호환",
@@ -63,13 +63,13 @@ export default {
   roadmap: {
     title: "로드맵",
     description:
-      "네이티브 데스크톱 앱부터 Lua 플러그인, 프로젝트 지식, 작업 복구까지 Oven의 향후 계획을 살펴보세요.",
+      "네이티브 데스크톱 앱부터 JavaScript 플러그인, 프로젝트 지식, 작업 복구까지 Oven의 향후 계획을 살펴보세요.",
     desktop: "네이티브 데스크톱 앱",
     desktopBody:
       "macOS나 Windows에서 프로젝트를 열고 작업을 승인하고 파일 변경을 확인하고 대화를 재개합니다.",
-    plugins: "Lua 플러그인",
+    plugins: "JavaScript 플러그인",
     pluginsBody:
-      "Lua 파일로 /review 명령을 추가하고 작업에 맞게 프롬프트를 조정하거나 도구를 등록합니다. 터미널과 데스크톱 앱에서 권한을 검토하고 플러그인을 관리합니다.",
+      "JavaScript 파일로 /review 명령을 추가하고 작업에 맞게 프롬프트를 조정하거나 도구를 등록합니다. 터미널과 데스크톱 앱에서 권한을 검토하고 플러그인을 관리합니다.",
     knowledge: "프로젝트 지식",
     knowledgeBody:
       "모델과 대화가 바뀌어도 결정 사항을 유지합니다. 메모리 출처를 확인하고 오래된 지침을 표시합니다.",
@@ -83,7 +83,7 @@ export default {
     planned: "계획 중",
     preview: "미리 보기",
     intro: "계획은 바뀔 수 있습니다. 현재 제공되는 기능은 [릴리스 노트](/releases)를 확인하세요.",
-    tryPlugins: "Lua 미리 보기 체험",
+    tryPlugins: "JavaScript 미리 보기 체험",
   },
   install: {
     os: "운영 체제",
@@ -165,10 +165,10 @@ export default {
     readmeResult: "예시 실행으로 프로젝트 파일 목록을 확인했습니다.",
     readmeSummary: "저장소 루트에서 cargo install --path . 실행 후 tiny ls를 사용하세요.",
     review: "검토 명령 추가",
-    reviewPrompt: "변경 사항을 검토하는 Lua 명령을 만들어 줘.",
+    reviewPrompt: "변경 사항을 검토하는 JavaScript 명령을 만들어 줘.",
     reviewPlan: "검토 시 파일과 줄 번호를 표시하도록 프로젝트 플러그인을 추가하겠습니다.",
     reviewNote: "프로젝트 변경 검토용 프롬프트를 추가했습니다.",
-    reviewResult: "Lua 구문 검사를 통과했습니다.",
+    reviewResult: "JavaScript 구문 검사를 통과했습니다.",
     reviewSummary: "플러그인 지원 빌드에서 플러그인을 검토하고 활성화한 뒤 /review를 입력하세요.",
     memory: "메모리 사용법 문서화",
     memoryPrompt: "저장된 메모리 없이 Oven을 시작하는 방법을 설명해 줘.",
@@ -229,7 +229,7 @@ export default {
     subagents: "하위 에이전트",
     memory: "메모리",
     ending: "턴 종료",
-    plugins: "Lua 플러그인",
+    plugins: "JavaScript 플러그인",
     use: "플러그인 사용",
     write: "플러그인 작성",
     hooks: "훅 실행 시점",
@@ -272,13 +272,13 @@ export default {
     ask: "입력창 아래 모드 메뉴에서 **Ask**를 선택하고 다음 질문을 보내세요.",
     traceIntro:
       "다른 프로그램에서도 `tiny ls`의 출력값을 읽을 수 있도록 Plan 모드로 `--json` 옵션을 추가하는 예시입니다. 재생 버튼을 누르거나 좌우 방향키로 한 장면씩 넘겨 보세요.",
-    pluginHost: "앱은 oven-plugin으로 플러그인 인터페이스를 정의하고 oven-lua로 Lua 콜백을 실행합니다.",
+    pluginHost: "앱은 oven-plugin으로 플러그인 인터페이스를 정의하고 oven-js로 JavaScript 콜백을 실행합니다.",
     effort:
       "처음에는 모델 기본값으로 시작하세요. 까다로운 버그를 더 깊이 분석하고 싶다면 제공업체를 골라 모델별로 어떤 설정을 지원하는지 확인하세요.",
     toolsIntro:
       "아래 목록에서 파일을 읽고 수정하거나 테스트를 실행할 때 쓰는 도구를 확인할 수 있습니다. 모드를 바꾸면 어떤 작업에 승인이 필요한지 알 수 있습니다.",
     discovery:
-      '런타임은 큰 Lua 및 MCP 도구 모음을 첫 요청에서 제외할 수 있습니다. 모델은 `tool_search`로 스키마를 찾고 `tool_invoke`로 호출합니다. 모드 제한, 플러그인 필터와 승인은 계속 적용됩니다. `~/.oven/config.toml`의 `[runtime]`에서 `discovery`를 `"auto"`(기본), `"always"` 또는 `"off"`(직접 호출만 허용)로 설정하세요.',
+      '런타임은 큰 JavaScript 및 MCP 도구 모음을 첫 요청에서 제외할 수 있습니다. 모델은 `tool_search`로 스키마를 찾고 `tool_invoke`로 호출합니다. 모드 제한, 플러그인 필터와 승인은 계속 적용됩니다. `~/.oven/config.toml`의 `[runtime]`에서 `discovery`를 `"auto"`(기본), `"always"` 또는 `"off"`(직접 호출만 허용)로 설정하세요.',
     parallel:
       "파일 두 개는 차례로 수정합니다. 그동안 검색과 검사는 동시에 진행할 수 있습니다. 예시를 실행해 작업이 끝난 순서와 대화에 기록된 순서를 비교해 보세요.",
     planIntro:
@@ -422,7 +422,7 @@ export default {
     intro:
       "코드 변경 사항과 빠진 테스트를 자주 확인한다면 `/review` 명령으로 저장해 두세요. **v0.2.0 배포판**은 플러그인을 지원하지 않습니다. [Oven 소스 코드](https://github.com/guuzaa/oven)를 내려받고 저장소 최상위 폴더에서 아래 명령 중 하나를 실행하세요.",
     installBody:
-      "[review.lua](#write-plugins)를 프로젝트용 `.oven/plugins/` 또는 공통 `~/.oven/plugins/`에 저장하세요. 필요하면 폴더를 만드세요. `/plugins reload` 후 `/plugins`로 인식 여부를 확인하세요.",
+      "[review.js](#write-plugins)를 프로젝트용 `.oven/plugins/` 또는 공통 `~/.oven/plugins/`에 저장하세요. 필요하면 폴더를 만드세요. `/plugins reload` 후 `/plugins`로 인식 여부를 확인하세요.",
     inspect:
       "`/plugins inspect review`로 경로, 소스와 기능(`command`, `prompt`)을 확인하세요. 신뢰하는 코드만 승인하세요. 훅은 도구 인수와 답변 초안을 볼 수 있습니다.",
     approveBody:
@@ -432,24 +432,24 @@ export default {
     updateBody:
       "편집 후 `/plugins reload`를 실행해 차이를 검토하고 새 스냅샷을 승인하세요. 승인은 경로별로 적용됩니다. 업데이트 실패 시 `/plugins`로 활성 버전을 확인하세요.",
     remove:
-      "`/plugins disable review`로 승인을 취소합니다. 제거하려면 파일을 삭제하고 다시 로드하세요. 열려 있는 다른 클라이언트도 다시 로드해야 합니다. `OVEN_NO_PLUGINS=1`로 시작하면 외부 플러그인과 사용자 프로필 Lua를 건너뜁니다.",
+      "`/plugins disable review`로 승인을 취소합니다. 제거하려면 파일을 삭제하고 다시 로드하세요. 열려 있는 다른 클라이언트도 다시 로드해야 합니다. `OVEN_NO_PLUGINS=1`로 시작하면 외부 플러그인과 사용자 프로필 JavaScript를 건너뜁니다.",
     builtIn:
       "외부 플러그인을 꺼도 기본 프로필에 `/loop`가 있습니다. 목표와 반복 가능한 검증 방법을 지정하세요.",
     retry:
       "같은 모델이 구현, 테스트, 검토를 수행합니다. `loop_retry`만 다음 반복을 요청합니다. 일반 답변, 재시도 정체 또는 예산 소진 시 종료합니다.",
-    save: "[review.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.lua)를 저장하고 [승인](#plugins)하면 `/review`가 추가됩니다.",
+    save: "[review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js)를 저장하고 [승인](#plugins)하면 `/review`가 추가됩니다.",
     header:
       '헤더가 ID, API, 기능을 설정합니다. `/review`는 기본값을 사용합니다. `/review tests`에서 `args`는 `"tests"`입니다. `instructions` 추가에는 `prompt`가 필요합니다.',
     cases:
-      "저장소 루트에서 [두 테스트](https://github.com/guuzaa/oven/blob/master/examples/lua-tests/commands.json)를 실행하세요. API 키는 필요 없습니다.",
+      "저장소 루트에서 [두 테스트](https://github.com/guuzaa/oven/blob/master/examples/js-tests/commands.json)를 실행하세요. API 키는 필요 없습니다.",
     testBody:
-      "`examples/plugins/review.lua`의 기본값을 바꾸고 두 번째 테스트의 `expect.user_input`을 갱신합니다. 다시 실행하고 복사한 뒤 다시 로드하고 승인하세요.",
+      "`examples/plugins/review.js`의 기본값을 바꾸고 두 번째 테스트의 `expect.user_input`을 갱신합니다. 다시 실행하고 복사한 뒤 다시 로드하고 승인하세요.",
     package:
-      "함께 배포하려면 [review 패키지](https://github.com/guuzaa/oven/tree/master/examples/plugins/review)를 참고하세요. `plugin.toml`에서 ID, 버전, API, 기능을 선언합니다. `init.lua`은 `lua/`의 로컬 모듈과 패키지 프롬프트 및 스킬을 로드합니다. 두 예시의 ID가 같으므로 하나만 설치하세요.",
+      "함께 배포하려면 [review 패키지](https://github.com/guuzaa/oven/tree/master/examples/plugins/review)를 참고하세요. `plugin.toml`에서 ID, 버전, API, 기능을 선언합니다. `init.js`은 `js/`의 로컬 모듈과 패키지 프롬프트 및 스킬을 로드합니다. 두 예시의 ID가 같으므로 하나만 설치하세요.",
     permissions:
-      "플러그인은 권한 검사를 거치는 호스트 API를 사용합니다. Lua에는 일반 셸, 네트워크, 파일 시스템 접근 권한이 없습니다. 훅 결과, 저장소, 상태 레이블, 제한은 [API 참조](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1)를 보세요. 내장 도구, 역할, 모드는 [런타임 프로필](https://github.com/guuzaa/oven/blob/master/docs/runtime.md)을 수정한 뒤 새 세션을 시작하세요.",
+      "플러그인은 권한 검사를 거치는 호스트 API를 사용합니다. JavaScript에는 일반 셸, 네트워크, 파일 시스템 접근 권한이 없습니다. 훅 결과, 저장소, 상태 레이블, 제한은 [API 참조](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1)를 보세요. 내장 도구, 역할, 모드는 [런타임 프로필](https://github.com/guuzaa/oven/blob/master/docs/runtime.md)을 수정한 뒤 새 세션을 시작하세요.",
     toolBody:
-      "`tool`을 선언하고 이름, 설명, `parameters`의 객체 스키마와 `execute(args, ctx)` 콜백으로 `oven.register_tool`을 호출합니다. 텍스트나 JSON 호환 값을 반환합니다. [find-context.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.lua)는 일치하는 행 주변을 읽기 위해 `fs`와 `search`도 선언합니다.",
+      "`tool`을 선언하고 이름, 설명, `parameters`의 객체 스키마와 `execute(args, ctx)` 콜백으로 `oven.registerTool`을 호출합니다. 텍스트나 JSON 호환 값을 반환합니다. [find-context.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.js)는 일치하는 행 주변을 읽기 위해 `fs`와 `search`도 선언합니다.",
     hookBody:
       "훅 이름을 선언하고 `oven.on`으로 등록하세요. [도구 차단](#5-before_tool_call) 또는 [초안 한 번 검토](#8-before_finish)를 시도하세요.",
     templateBody:
@@ -457,8 +457,8 @@ export default {
     tool: "도구",
     hook: "훅",
     template: "템플릿",
-    use: "Lua 플러그인 사용",
-    write: "Lua 플러그인 작성",
+    use: "JavaScript 플러그인 사용",
+    write: "JavaScript 플러그인 작성",
     tryReview: "프로젝트에서 /review 사용",
     install: "파일 설치",
     approve: "검토 및 승인",

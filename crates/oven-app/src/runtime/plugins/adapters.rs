@@ -67,7 +67,7 @@ impl Tool for ExtensionTool {
         &self.revision
     }
     fn group(&self) -> String {
-        format!("lua:{}", self.handle.manifest().id)
+        format!("js:{}", self.handle.manifest().id)
     }
     fn available(&self) -> bool {
         self.handle.active()
@@ -429,7 +429,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checks_tool_arguments_before_lua_runs() {
+    fn checks_tool_arguments_before_js_runs() {
         let schema = json!({"required":["n"],"properties":{"n":{"type":"integer"}},"additionalProperties":false});
         for args in [
             json!(false),

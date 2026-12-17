@@ -189,8 +189,16 @@ async fn task_propagates_spawn_failure_and_lost_outcome() {
     let task = tool(spawner.clone());
     let call = task.run(&args, &ctx);
     tokio::pin!(call);
-    assert!(futures::poll!(&mut call).is_pending());
     let running = spawner.running.as_ref().unwrap();
+    let started = async {
+        while running.outcome.lock().unwrap().is_none() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        result=&mut call=>panic!("task ended before spawn: {result:?}"),
+        ()=started=>{}
+    }
     drop(running.outcome.lock().unwrap().take().unwrap());
     let err = call.await.unwrap_err();
     assert!(
@@ -451,7 +459,7 @@ async fn task_output_names_itself_in_an_error() {
 #[test]
 fn description_lists_every_role() {
     let roles = serde_json::json!([{"name":"explore","description":"explore things"},{"name":"general","description":"general things"}]);
-    let text = oven_lua::bundled::configure("task", &roles)
+    let text = oven_js::bundled::configure("task", &roles)
         .unwrap()
         .description;
     assert!(text.contains("`explore` — explore things"), "{text}");

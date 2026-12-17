@@ -5,7 +5,7 @@ use oven_proto::ToolView;
 use serde_json::Value;
 
 pub fn present_tool(name: &str, input: &Value) -> ToolView {
-    super::lua::present(name, input, false)
+    super::js::present(name, input, false)
 }
 
 #[cfg(test)]

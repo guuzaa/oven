@@ -1,27 +1,28 @@
 # Place this section in ~/.oven/config.toml. Start a new session to load it.
 [runtime]
 defaults = false
-lua = '''
-oven.register_tool({
-    name = "append",
-    description = "Append text to an existing workspace file.",
-    parameters = {
-        type = "object",
-        required = { "path", "text" },
-        properties = {
-            path = { type = "string" },
-            text = { type = "string" },
+js='''
+oven.registerTool({
+    name: "append",
+    description: "Append text to an existing workspace file.",
+    parameters: {
+        type: "object",
+        required: [ "path", "text" ],
+        properties: {
+            path: { type: "string" },
+            text: { type: "string" },
         },
     },
-    operations = { "fs.snapshot", "fs.write" },
-    execute = function(args)
-        assert(type(args.text) == "string", "expected text")
-        local file = oven.fs.snapshot(args.path)
-        oven.fs.write(args.path, {
-            content = file.content .. args.text,
-            expected_version = file.version,
+    operations: [ "fs.snapshot", "fs.write" ],
+    execute: async function(args) {
+        if(typeof args.text !== "string") throw Error("expected text");
+        let file = (await oven.fs.snapshot(args.path))
+        await oven.fs.write(args.path, {
+            content: file.content + args.text,
+            expected_version: file.version,
         })
-        return "Appended " .. #args.text .. " bytes"
-    end,
+        return "Appended " + encodeURIComponent(args.text).replace(/%../g,"x").length + " bytes"
+    },
 })
+
 '''

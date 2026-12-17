@@ -10,7 +10,7 @@ workspace = true
 
 [dependencies]
 oven-plugin.workspace = true
-oven-lua.workspace = true
+oven-js.workspace = true
 similar.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sha2 = "0.10"
@@ -51,7 +51,7 @@ axum = { workspace = true, default-features = false, features = ["http1", "tokio
 rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
 
 [[bench]]
-name = "profile_lua"
+name = "profile_js"
 harness = false
 
 [[bench]]

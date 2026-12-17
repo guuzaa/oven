@@ -75,19 +75,30 @@ async fn bash_timeout_secs_argument_overrides_default() {
     assert!(err.message.contains("timed out"), "{}", err.message);
 }
 
-#[test]
-fn bash_timeout_defaults_to_300_seconds() {
+#[tokio::test]
+async fn bash_timeout_defaults_to_300_seconds() {
     for (args, expected) in [
         (json!({"command":"echo ok"}), 300000),
         (json!({"command":"echo ok","timeout_secs":42}), 42000),
     ] {
-        let (_, step) =
-            oven_lua::bundled::Execution::start("bash", &args, &json!({}), false).unwrap();
-        let oven_lua::bundled::Step::Request(op, input) = step else {
-            panic!("expected host request")
-        };
-        assert_eq!(op, "process.run");
-        assert_eq!(input["timeout_ms"], expected);
+        oven_js::tools::Tool {
+            profile: &Default::default(),
+            name: "bash",
+            source: "bash",
+            render: false,
+        }
+        .execute(
+            &args,
+            &json!({}),
+            &Default::default(),
+            |op, input| async move {
+                assert_eq!(op, "process.run");
+                assert_eq!(input["timeout_ms"], expected);
+                Ok(json!({"stdout":"","stderr":"","code":0}))
+            },
+        )
+        .await
+        .unwrap();
     }
 }
 

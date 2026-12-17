@@ -177,8 +177,7 @@ impl Host for Invocation<'_> {
                         return Err("expected a read request".into());
                     }
                     if matches!(op, Glob | Grep) {
-                        let spec =
-                            oven_lua::bundled::definition(oven_lua::bundled::gate(op.name()));
+                        let spec = oven_js::bundled::definition(oven_js::bundled::gate(op.name()));
                         let default = spec.limit.ok_or("missing search limit")? as u64;
                         input["limit"] =
                             json!(input["limit"].as_u64().unwrap_or(default).min(65536));
@@ -223,7 +222,7 @@ impl oven_host::Services for Invocation<'_> {
         if !matches!(op, Read | Stat | List | Glob | Grep) {
             return Err("operation unavailable to plugin".into());
         }
-        let name = oven_lua::bundled::gate(op.name());
+        let name = oven_js::bundled::gate(op.name());
         if self
             .owner
             .shared

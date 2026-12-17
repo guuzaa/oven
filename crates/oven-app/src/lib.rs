@@ -31,7 +31,7 @@ pub use capabilities::compat::{
     GlobTool, GrepTool, ListModelsTool, SkillReadTool, TaskOutputTool, TaskTool, TodoWriteTool,
     WebFetchTool,
 };
-pub use capabilities::lua::ToolRegistry;
+pub use capabilities::js::ToolRegistry;
 pub use capabilities::mcp;
 pub use capabilities::skills::{SKILL_FILE, Skill, SkillRegistry};
 pub use capabilities::view::present_tool;

@@ -31,7 +31,7 @@ impl Manifest {
         let mut api = None;
         let mut caps = None;
         for line in source.lines().map(str::trim).filter(|s| !s.is_empty()) {
-            let Some(comment) = line.strip_prefix("--") else {
+            let Some(comment) = line.strip_prefix("//") else {
                 break;
             };
             let Some(field) = comment.trim_start().strip_prefix('@') else {
@@ -96,18 +96,18 @@ mod tests {
 
     #[test]
     fn declarations_end_before_code() {
-        let header = "-- @plugin review\n-- @api 1\n-- @capabilities command, prompt";
+        let header = "// @plugin review\n// @api 1\n// @capabilities command, prompt";
         assert_eq!(
-            Manifest::parse(&format!("{header}\nerror('oops')\n-- @plugin bad"))
+            Manifest::parse(&format!("{header}\nerror('oops')\n// @plugin bad"))
                 .unwrap()
                 .id,
             "review"
         );
         for invalid in [
-            "-- @api 2",
-            "-- @capabilities fs",
-            "-- @plugin other",
-            "-- @unknown a",
+            "// @api 2",
+            "// @capabilities fs",
+            "// @plugin other",
+            "// @unknown a",
         ] {
             assert!(Manifest::parse(&format!("{header}\n{invalid}")).is_err());
         }

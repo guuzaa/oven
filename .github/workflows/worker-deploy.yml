@@ -6,7 +6,7 @@ on:
     paths:
       - "scripts/worker/**"
       - "CHANGELOG.md"
-      - "examples/plugins/review.lua"
+      - "examples/plugins/review.js"
       - "docs/hooks.md"
       - "docs/logo/01-prompt.svg"
       - ".github/workflows/worker-deploy.yml"

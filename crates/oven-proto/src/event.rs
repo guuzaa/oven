@@ -65,7 +65,7 @@ pub enum TurnEvent {
         history_messages: usize,
         /// [count, estimated tokens] before deferral.
         builtin: [usize; 2],
-        lua: [usize; 2],
+        js: [usize; 2],
         mcp: [usize; 2],
         declared: [usize; 2],
         catalog_tokens: usize,

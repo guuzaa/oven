@@ -8,7 +8,7 @@ and owns persistence.
 [oven-cli](oven-cli.md) opens the session and calls the library’s only public
 function, `oven_tui::run(app)`, to start the terminal event loop.
 
-## Lua commands and plugins
+## JavaScript commands and plugins
 
 Use `/plugins` to list installed plugins and `/plugins inspect <id>` to review the source or diff and requested capabilities. With an empty composer, Ctrl+Y fills in the action for the displayed snapshot. Check the command and press Enter to submit it. Use `/plugins close` to dismiss the review.
 

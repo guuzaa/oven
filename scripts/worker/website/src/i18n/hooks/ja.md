@@ -46,7 +46,7 @@
 
 <h3 id="try-a-hook">フックを試す</h3>
 
-例を `.oven/plugins/<plugin-id>.lua` に保存し、`/plugins reload` を実行して確認・承認します。各フックは一度だけ宣言します。ターン内で `ctx.turn.id`、`ctx.mode` とプラグイン固有の `ctx.turn.state` を共有します。
+例を `.oven/plugins/<plugin-id>.js` に保存し、`/plugins reload` を実行して確認・承認します。各フックは一度だけ宣言します。ターン内で `ctx.turn.id`、`ctx.mode` とプラグイン固有の `ctx.turn.state` を共有します。
 
 ### 1. session_start
 
@@ -74,7 +74,7 @@
 
 ### 5. before_tool_call
 
-**各呼び出しを解決した後**、権限確認と承認の前です。Lua の条件で名前と引数を照合します。
+**各呼び出しを解決した後**、権限確認と承認の前です。JavaScript の条件で名前と引数を照合します。
 
 <pre data-example="before_tool_call"></pre>
 
@@ -82,7 +82,7 @@
 - `file_write` で `path = "README.md"` ならブロック。
 - `file_write` で `path = "./README.md"` の場合や `file_edit` は通常の確認に進みます。文字列が完全一致する場合のみ対象です。
 
-`nil` または `{block = false}` を返すと確認を続けます。どのプラグインも拒否できます。不正な JSON や不明なツールはフックの前に失敗する場合があります。
+`null` または `{block = false}` を返すと確認を続けます。どのプラグインも拒否できます。不正な JSON や不明なツールはフックの前に失敗する場合があります。
 
 ### 6. after_tool_call
 
@@ -102,7 +102,7 @@
 
 <pre data-example="before_finish"></pre>
 
-- `nil` で**採用**。
+- `null` で**採用**。
 - **続行**には次回の空でない指示が必要です。複数の要求は予算内で 1 ステップにまとめます。
 - `{action = "abort", reason = "Missing evidence"}` で**中止**します。続行より優先し、下書きを破棄します。
 

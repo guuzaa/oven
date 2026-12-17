@@ -10,7 +10,7 @@ pub const MAX_HOST_REQUESTS: usize = 32;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct Registration {
     pub exposure: String,
     pub keywords: Vec<String>,
@@ -49,7 +49,7 @@ pub trait Instance: Send + Sync + std::fmt::Debug {
 
 #[async_trait]
 pub trait Runtime: Send + Sync {
-    /// Stable namespace for approvals and stored data. The built-in runtime owns "lua".
+    /// Stable namespace for approvals and stored data. The built-in runtime owns "js".
     fn id(&self) -> &'static str;
     /// Discovery may read source files, but must never execute plugin code.
     fn supports(&self, path: &std::path::Path) -> bool;

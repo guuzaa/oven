@@ -102,13 +102,13 @@ const sessions = [
     plan: m.reviewPlan(),
     changes: [
       {
-        file: ".oven/plugins/review.lua",
-        code: '+ local prompt = "Review the diff for bugs. Cite file and line numbers."',
+        file: ".oven/plugins/review.js",
+        code: '+ const prompt = "Review the diff for bugs. Cite file and line numbers."',
         note: m.reviewNote(),
       },
     ],
     stats: [14, 0],
-    command: "luac -p review.lua",
+    command: "node --check review.js",
     result: m.reviewResult(),
     summary: m.reviewSummary(),
     seconds: 7,

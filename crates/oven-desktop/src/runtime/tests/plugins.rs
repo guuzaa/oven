@@ -10,8 +10,8 @@ fn plugin_inspection_and_activation_without_a_provider() {
                 .join("../../examples/plugins/review");
             for file in [
                 "plugin.toml",
-                "init.lua",
-                "lua/count.lua",
+                "init.js",
+                "js/count.js",
                 "prompts/explain.md",
                 "skills/review/SKILL.md",
             ] {
@@ -40,7 +40,7 @@ fn plugin_inspection_and_activation_without_a_provider() {
                 .plugin_review
                 .clone()
                 .unwrap();
-            assert!(review.text.contains("register_command"));
+            assert!(review.text.contains("registerCommand"));
             send(review.action.clone().unwrap());
             conn.frames
                 .wait_for(|f| f.plugins[0].generation.is_some())

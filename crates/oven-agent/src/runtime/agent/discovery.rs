@@ -176,7 +176,7 @@ fn measure(entries: &[Entry]) -> (Registry, [[usize; 2]; 3]) {
     for e in entries {
         let row = &mut stats[if e.group.starts_with("mcp:") {
             2
-        } else if e.group.starts_with("lua:") {
+        } else if e.group.starts_with("js:") {
             1
         } else {
             0
@@ -417,8 +417,8 @@ impl Agent {
             }
             for (name, old) in &state.last {
                 if !registry.contains_key(name) {
-                    // Removed Lua registrations can represent a revoked grant.
-                    if (old.version.0.starts_with("lua:")
+                    // Removed QuickJS registrations can represent a revoked grant.
+                    if (old.version.0.starts_with("js:")
                         && !registry.values().any(|s| s.version.0 == old.version.0))
                         || self.tools.iter().any(|t| {
                             t.name() == name
@@ -534,7 +534,7 @@ impl Agent {
             tail_hash: hash(encoded(&&req.messages[history_len..])),
             history_messages: history_len,
             builtin: stats[0],
-            lua: stats[1],
+            js: stats[1],
             mcp: stats[2],
             declared: [req.tools.len(), tool_tokens],
             catalog_tokens,
@@ -633,7 +633,7 @@ impl Agent {
         let w = self.discovery.window.as_mut().unwrap();
         w.tools.retain(|t| t.name != INVOKE);
         if let Some(search) = w.tools.iter_mut().find(|t| t.name == SEARCH) {
-            search.description=Some("Find tools by exact name, keywords or group (lua:id, mcp:server). Returned tools become callable directly on the next step.".into());
+            search.description=Some("Find tools by exact name, keywords or group (js:id, mcp:server). Returned tools become callable directly on the next step.".into());
         }
         for e in entries {
             if !w.inline(&e.tool.name) && w.seen.lock().unwrap().contains_key(&e.tool.name) {

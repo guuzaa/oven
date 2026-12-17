@@ -121,14 +121,10 @@ impl Candidate {
         if !oven_plugin::valid_name(backend.id()) || !oven_plugin::valid_name(&manifest.id) {
             return Err("invalid runtime or plugin name".into());
         }
-        // Keep the pre-existing Lua digest. Other runtimes have separate grants
-        // even for a byte-identical snapshot at the same origin.
         let mut hasher = Sha256::new();
-        if backend.id() != "lua" {
-            hasher.update([0]);
-            hasher.update(backend.id());
-            hasher.update([0]);
-        }
+        hasher.update([0]);
+        hasher.update(backend.id());
+        hasher.update([0]);
         let digest = format!(
             "{:x}",
             hasher
@@ -197,24 +193,16 @@ impl Runtime {
         self.shared.state.send_modify(|s| s.plugins = plugins);
     }
 
-    // Recognize the original installable example even as the built-in evolves.
-    // Keep edited copies visible for inspection. Never alter the user's files.
+    // Hide exact copies of enabled commands, but keep edited copies visible.
     fn skip_bundled_copies(&self, entries: &mut BTreeMap<String, Candidate>) {
-        if self.plugins.backend.id() != "lua" {
-            return;
+        if self.plugins.backend.id() == "js" {
+            let state = self.shared.state.borrow();
+            entries.retain(|id, candidate| {
+                candidate.info.error.is_some()
+                    || !state.has_bundled_command(id)
+                    || oven_js::command_source(id) != Some(candidate.source.as_str())
+            });
         }
-        const LEGACY_LOOP_SHA256: &str =
-            "4c882907f20fd148695eb2c5dcfa7357f1f10d5a644f5d5b769e3cfac5332da5";
-        let state = self.shared.state.borrow();
-        entries.retain(|id, candidate| {
-            if !state.has_bundled_command(id) || candidate.info.error.is_some() {
-                return true;
-            }
-            let source = candidate.source.as_str();
-            let legacy =
-                id == "loop" && format!("{:x}", Sha256::digest(source)) == LEGACY_LOOP_SHA256;
-            !legacy && oven_lua::commands::source(id) != Some(source)
-        });
     }
 
     pub(super) async fn load_plugins(&mut self) {
@@ -651,7 +639,12 @@ impl Runtime {
         Ok(self.plugins.entries[id].summary())
     }
 
-    pub(super) async fn run_lua_command(&mut self, name: &str, args: &str, queued: &QueuedInput) {
+    pub(super) async fn run_plugin_command(
+        &mut self,
+        name: &str,
+        args: &str,
+        queued: &QueuedInput,
+    ) {
         let generation = queued.plugin_generation;
         // A bundled command is instantiated only on dequeue. It never joins the
         // installed plugin registry or receives callbacks on other turns.
@@ -668,13 +661,14 @@ impl Runtime {
             };
             handle
         } else {
-            let Some(source) = oven_lua::commands::source(name) else {
+            let Some(source) = oven_js::command_source(name) else {
                 self.emit_error(format!("Unknown bundled command /{name}"));
                 return;
             };
+            let backend = oven_js::JsRuntime;
             match self
                 .control
-                .drive(oven_lua::PluginHandle::load(source.into(), |_| {}))
+                .drive(backend.load(source.into(), Box::new(|_| {})))
                 .await
             {
                 Ok(handle) => Active::bundled_command(handle, &self.shared, &self.root),

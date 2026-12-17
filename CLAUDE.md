@@ -1,6 +1,6 @@
 # Code guidelines
 
-Oven is a lightweight agent harness. Before making a technical decision, record the alternatives and their expected effects on startup time, memory use, artifact size and ease of use. Verify the trade-offs with measurements and a walkthrough of the user steps. See the [Lua plugin decision record](docs/plugin-decisions.md).
+Oven is a lightweight agent harness. Before making a technical decision, record the alternatives and their expected effects on startup time, memory use, artifact size and ease of use. Verify the trade-offs with measurements and a walkthrough of the user steps. See the [JavaScript plugin decision record](docs/plugin-decisions.md).
 
 - Don't write too much code in `lib.rs`/`mod.rs`. Keep it as small as possible.
 - No trivial comments

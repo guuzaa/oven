@@ -58,7 +58,7 @@ fn pick<T: Clone>(slot: &mut Option<T>, incoming: &Option<T>, prefer: Prefer) {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("runtime.lua is only allowed in the user config, found in {0}")]
+    #[error("runtime.js is only allowed in the user config, found in {0}")]
     ProjectScript(PathBuf),
     #[error("read config {0}: {1}")]
     Read(PathBuf, #[source] io::Error),
@@ -572,7 +572,8 @@ fn is_custom_vendor_name(name: Option<&str>) -> bool {
 pub struct RuntimeConfig {
     pub discovery: Option<oven_agent::DiscoveryMode>,
     pub defaults: Option<bool>,
-    pub lua: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub js: Option<String>,
     pub disable_tools: Vec<String>,
     pub disable_modes: Vec<String>,
 }
@@ -942,8 +943,8 @@ impl AppConfig {
         if let Some(value) = overlay.runtime.defaults {
             self.runtime.defaults = Some(value);
         }
-        if !overlay.runtime.lua.is_empty() {
-            self.runtime.lua = overlay.runtime.lua;
+        if overlay.runtime.js.is_some() {
+            self.runtime.js = overlay.runtime.js;
         }
         self.runtime
             .disable_modes
@@ -1043,7 +1044,7 @@ impl AppConfig {
         if let Some(path) = project_config
             && let Some(mut project) = Self::load_file(path).await?
         {
-            if !project.runtime.lua.is_empty() {
+            if project.runtime.js.is_some() {
                 return Err(ConfigError::ProjectScript(path.into()));
             }
             if cfg.runtime.defaults == Some(false) {
@@ -1247,7 +1248,7 @@ mod tests {
             r#"
 [runtime]
 defaults=false
-lua='oven.set_tools({"file_read"})'
+js='oven.setTools(["file_read"])'
 [tools]
 disable=["bash"]
 [modes]
@@ -1265,6 +1266,19 @@ disable=["ask"]
         assert_eq!(saved.runtime, cfg.runtime);
         assert!(matches!(
             AppConfig::load(None, Some(&user)).await,
+            Err(ConfigError::ProjectScript(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn empty_script_is_also_user_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "[runtime]\njs=''").unwrap();
+        let config = AppConfig::load(Some(&path), None).await.unwrap();
+        assert_eq!(config.runtime.js.as_deref(), Some(""));
+        assert!(matches!(
+            AppConfig::load(None, Some(&path)).await,
             Err(ConfigError::ProjectScript(_))
         ));
     }

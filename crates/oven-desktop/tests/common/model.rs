@@ -104,11 +104,12 @@ pub async fn first_chat(exe: &Path) -> Result<()> {
     let home = dir.path();
     fs::write(home.join(".package-test"), "")?;
     let project = home.join("首次 对话");
-    let plugin = project.join(".oven/plugins/review.lua");
+    let plugin = project.join(".oven/plugins/review.js");
     fs::create_dir_all(plugin.parent().unwrap())?;
-    let source = include_bytes!("../../../../examples/plugins/review.lua");
+    let source = include_bytes!("../../../../examples/plugins/review.js");
     fs::write(&plugin, source)?;
     let digest = Sha256::new()
+        .chain_update(b"\0js\0")
         .chain_update(plugin.canonicalize()?.to_string_lossy().as_bytes())
         .chain_update([0])
         .chain_update(source)

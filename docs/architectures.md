@@ -2,11 +2,11 @@
 
 Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform.
 
-The [Lua plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded Lua for built-in tools and commands. See the [measurements](plugin-work-report.md).
+The [JavaScript plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded JavaScript for built-in tools and commands. See the [measurements](plugin-work-report.md).
 
-The [oven-plugin contract](../crates/oven-plugin/src/lib.rs) separates source discovery and loading (`Runtime`), callback execution and lifecycle (`Instance`), and services scoped to one invocation (`Host`). The app selects one backend per builder with `AppBuilder::with_plugin_runtime`. The default is `oven_lua::LuaRuntime`. Embedders can implement `oven_app::plugin::Runtime` with a distinct stable ID. Its snapshot must include every executable resource. Discovery runs before consent and must only read metadata and source. The app validates registrations and dispatches requests using the same grant and turn lifecycle across backends.
+The [oven-plugin contract](../crates/oven-plugin/src/lib.rs) separates source discovery and loading (`Runtime`), callback execution and lifecycle (`Instance`), and services scoped to one invocation (`Host`). The app selects one backend per builder with `AppBuilder::with_plugin_runtime`. The default is `oven_js::JsRuntime`. Embedders can implement `oven_app::plugin::Runtime` with a distinct stable ID. Its snapshot must include every executable resource. Discovery runs before consent and must only read metadata and source. The app validates registrations and dispatches requests using the same grant and turn lifecycle across backends.
 
-The Lua worker sends owned requests through a bounded channel. The waiting app future handles I/O and reads on the app runtime. The agent supplies explicitly opted-in read tools after step filters have been applied. The callback can only use that step's tools while the app is awaiting it.
+The JavaScript worker sends owned requests through a bounded channel. The waiting app future handles I/O and reads on the app runtime. The agent supplies explicitly opted-in read tools after step filters have been applied. The callback can only use that step's tools while the app is awaiting it.
 
 Oven splits four concepts:
 
@@ -60,7 +60,7 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | `oven-host` | Workspace filesystem access, path confinement, process execution, command-output decoding, directory walking, size-based log rotation, line diffs |
 | `oven-mem` | Durable memory: `Memory`, limits, id validation, file format, `MemoryStore`, catalog rendering |
 | `oven-plugin` | Plugin runtime, instance and host contracts |
-| `oven-lua` | Embedded Lua 5.4, source snapshots, profiles and callback execution |
+| `oven-js` | Embedded QuickJS, source snapshots, profiles and callback execution |
 | `oven-desktop` | Native macOS and Windows UI, project navigation and plugin reviews |
 | `oven-app` | Plugin approvals, registration and host services, `App`, `AppBuilder`, the app runtime actor, session persistence, local-shell orchestration, subagent supervision, memory tools, `/memory`, tracing subscriber install, the tracing projection of the agent event stream |
 | [`oven-cli`](oven-cli.md) | Build the `oven` executable, select the run mode, open sessions and handle `oven model`, `oven mem` and `oven trace` |

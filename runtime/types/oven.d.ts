@@ -1,0 +1,85 @@
+/** Oven API 1. Only declared capabilities are present in external plugins. */
+type OvenJson = null | boolean | string | number | OvenJson[] | { [k: string]: OvenJson };
+type OvenInput = Record<string, OvenJson>;
+type OvenResult<T> = T | Promise<T>;
+interface OvenScope {
+  id?: string | number;
+  state: Record<string, unknown>;
+}
+interface OvenContext {
+  session: OvenScope;
+  turn: OvenScope;
+  agent: OvenScope;
+  outcome?: string;
+  [key: string]: unknown;
+}
+interface OvenRead {
+  read(
+    path: string | OvenInput,
+    options?: OvenInput,
+  ): Promise<{
+    path: string;
+    lines: string[];
+    offset: number;
+    truncated?: boolean;
+  }>;
+  stat(path: string | OvenInput): Promise<{ is_file: boolean; is_dir: boolean; bytes: number }>;
+  list(path: string | OvenInput, options?: OvenInput): Promise<string[]>;
+}
+interface OvenSearch {
+  glob(pattern: string | OvenInput, options?: OvenInput): Promise<{ matches: string[]; limit: number }>;
+  grep(
+    pattern: string | OvenInput,
+    options?: OvenInput,
+  ): Promise<{
+    matches: { path: string; line: number; text: string }[];
+    limit: number;
+  }>;
+}
+interface OvenTool {
+  name: string;
+  description?: string;
+  keywords?: string[];
+  exposure?: "inline" | "auto" | "deferred";
+  parameters: { type: "object"; [key: string]: OvenJson };
+}
+type OvenHook =
+  | "session_start"
+  | "before_turn"
+  | "build_context"
+  | "before_tool_call"
+  | "after_tool_call"
+  | "before_step"
+  | "after_step"
+  | "before_finish";
+interface OvenPlugin {
+  registerTool<T = OvenInput>(
+    spec: OvenTool & {
+      execute(args: T, ctx: OvenContext): OvenResult<OvenJson>;
+    },
+  ): void;
+  registerPrompt(spec: { name: string; description?: string; template: string }): void;
+  registerCommand(spec: {
+    name: string;
+    description?: string;
+    run(ctx: OvenContext, args: string): OvenResult<OvenJson | void>;
+  }): void;
+  on(hook: OvenHook, fn: (ctx: OvenContext, args: OvenJson) => OvenResult<OvenJson | void>): void;
+  notify(message: string): void;
+  status(message: string | null): Promise<void>;
+  emit(event: string, data: OvenJson): Promise<void>;
+  /** Available during tool execution, after_tool_call, after_step and before_finish. */
+  callTool(name: string, args: OvenInput): Promise<{ ok: boolean; output?: string; error?: string }>;
+  kv: {
+    get(key: string): Promise<OvenJson>;
+    set(key: string, value: OvenJson): Promise<void>;
+    delete(key: string): Promise<void>;
+  };
+  /** Read APIs require the matching capability and a read-enabled callback phase. */
+  fs: OvenRead;
+  search: OvenSearch;
+  /** Markdown included in this directory package. */
+  skills: Record<string, string>;
+}
+declare function require(name: string): unknown;
+declare const oven: OvenPlugin;

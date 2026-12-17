@@ -5,10 +5,10 @@ use oven_agent::{
     Agent, InstructionDoc, ModeSpec, RoleSpec, Tool, load_instructions, router_handle,
     subagent_preamble,
 };
+use oven_js::profile::{self, Profile};
 #[cfg(test)]
 use oven_llm::Provider;
 use oven_llm::{Role, Router};
-use oven_lua::profile::{self, Profile};
 use oven_mem::MemoryStore;
 use oven_proto::{AgentId, Record, ToolPermission};
 use tokio::sync::mpsc;
@@ -33,7 +33,7 @@ use crate::platform::dirs;
 use crate::platform::trace::{TraceMode, TraceSettings};
 use crate::runtime::scheduler::Scheduler;
 use crate::runtime::{AppAgents, hydrate_session, spawn_runtime};
-use oven_lua::bundled::DEFINITIONS;
+use oven_js::bundled::DEFINITIONS;
 use oven_proto::AppId;
 
 #[cfg(test)]
@@ -105,7 +105,7 @@ impl AppBuilder {
             memory: None,
             mcp_connector: Arc::new(DefaultMcpConnector),
             profile: profile::load(true, ""),
-            plugin_runtime: Arc::new(oven_lua::LuaRuntime),
+            plugin_runtime: Arc::new(oven_js::JsRuntime),
             trace_mode: TraceMode::Skeleton,
         }
     }
@@ -186,34 +186,37 @@ impl AppBuilder {
 
     async fn apply_config(&mut self, config: AppConfig) {
         let runtime = &config.runtime;
-        let script = if std::env::var_os("OVEN_NO_PLUGINS").is_some() {
-            ""
-        } else {
-            &runtime.lua
-        };
+        let disabled = std::env::var_os("OVEN_NO_PLUGINS").is_some();
+        let defaults = runtime.defaults.unwrap_or(true);
         self.tools = ToolRegistry::new();
-        self.profile =
-            profile::load(runtime.defaults.unwrap_or(true), script).and_then(|mut profile| {
-                if !config.tools.is_empty() {
-                    let tools = &mut Arc::make_mut(&mut profile).tools;
-                    tools.retain(|name| DEFINITIONS.get(name).is_none_or(|d| d.service.is_some()));
-                    tools.extend(config.tools.iter().cloned());
+        let source = if disabled {
+            String::new()
+        } else {
+            runtime.js.clone().unwrap_or_default()
+        };
+        let loaded = tokio::task::spawn_blocking(move || profile::load(defaults, &source))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        self.profile = loaded.and_then(|mut profile| {
+            if !config.tools.is_empty() {
+                let tools = &mut Arc::make_mut(&mut profile).tools;
+                tools.retain(|name| DEFINITIONS.get(name).is_none_or(|d| d.service.is_some()));
+                tools.extend(config.tools.iter().cloned());
+            }
+            if !runtime.disable_modes.is_empty() || !runtime.disable_tools.is_empty() {
+                let p = Arc::make_mut(&mut profile);
+                let declared_modes = !p.modes.is_empty();
+                p.modes.retain(|m| !runtime.disable_modes.contains(&m.name));
+                if p.modes.is_empty()
+                    && (declared_modes || runtime.disable_modes.iter().any(|m| m == "agent"))
+                {
+                    return Err("no enabled modes".into());
                 }
-                if !runtime.disable_modes.is_empty() || !runtime.disable_tools.is_empty() {
-                    let p = Arc::make_mut(&mut profile);
-                    let declared_modes = !p.modes.is_empty();
-                    p.modes.retain(|m| !runtime.disable_modes.contains(&m.name));
-                    if p.modes.is_empty()
-                        && (declared_modes || runtime.disable_modes.iter().any(|m| m == "agent"))
-                    {
-                        return Err("no enabled modes".into());
-                    }
-                    p.tools.retain(|t| !runtime.disable_tools.contains(t));
-                }
-                self.tools =
-                    ToolRegistry::for_profile(&self.root, &profile, &runtime.disable_tools)?;
-                Ok(profile)
-            });
+                p.tools.retain(|t| !runtime.disable_tools.contains(t));
+            }
+            self.tools = ToolRegistry::for_profile(&self.root, &profile, &runtime.disable_tools)?;
+            Ok(profile)
+        });
         self.mcps = McpRegistry::new();
         self.skills = SkillRegistry::new();
         self.instructions.clear();

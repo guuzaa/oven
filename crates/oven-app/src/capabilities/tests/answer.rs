@@ -115,7 +115,7 @@ fn blank_description_becomes_none() {
 async fn malformed_question_is_rejected_before_contacting_the_user() {
     use crate::capabilities::services::Invocation;
     use oven_host::{Operation, Services};
-    let tool = LuaTool::bundled("answer", Resources::new("."));
+    let tool = JsTool::bundled("answer", Resources::new("."));
     let cx = test_context();
     let host = Invocation {
         tool: &tool,

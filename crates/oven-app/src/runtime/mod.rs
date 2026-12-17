@@ -198,7 +198,7 @@ impl Runtime {
                 if queued.plugin_generation.is_some()
                     || self.shared.state.borrow().has_bundled_command(name) =>
             {
-                self.run_lua_command(name, args, &queued).await
+                self.run_plugin_command(name, args, &queued).await
             }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,

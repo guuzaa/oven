@@ -57,12 +57,12 @@ def seed(home, enabled, count=1):
         (dest / "plugin-grants").mkdir()
     for index in range(count):
         name = f"review{index}" if index else "review"
-        path = dest / "plugins" / f"{name}.lua"
-        code = (f"-- @plugin {name}\n-- @api 1\n-- @capabilities command\n"
-                f'oven.register_command({{name="{name}", run=function() return "review" end}})').encode()
+        path = dest / "plugins" / f"{name}.js"
+        code = (f"// @plugin {name}\n// @api 1\n// @capabilities command\n"
+                f'oven.registerCommand({{name:"{name}", run:()=>"review"}})').encode()
         path.write_bytes(code)
         if enabled:
-            digest = hashlib.sha256(os.fsencode(path) + b"\0" + code).hexdigest()
+            digest = hashlib.sha256(b"\0js\0" + os.fsencode(path) + b"\0" + code).hexdigest()
             (dest / "plugin-grants" / digest).write_text("approved\n")
     return home
 

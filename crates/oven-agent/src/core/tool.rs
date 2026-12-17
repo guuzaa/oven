@@ -28,7 +28,7 @@ pub trait Tool: Send + Sync {
     }
     /// Declaration metadata and schemas are immutable until the registration
     /// is replaced. Availability is checked on every request and before execution.
-    /// Built-in Lua tools have no external owner.
+    /// Built-in QuickJS tools have no external owner.
     fn group(&self) -> String {
         "builtin".into()
     }

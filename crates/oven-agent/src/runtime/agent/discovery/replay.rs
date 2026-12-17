@@ -42,7 +42,7 @@ fn fixture(n: usize) -> Fixture {
     Fixture {
         name: format!("record_{n}"),
         group: if n.is_multiple_of(2) {
-            "lua:projects"
+            "js:projects"
         } else {
             "mcp:tickets"
         }
@@ -311,11 +311,11 @@ async fn approval_and_trace_use_the_target() {
             AgentEvent::Turn(TurnEvent::ToolDiscovery {
                 cache_hit_bps,
                 builtin,
-                lua,
+                js,
                 mcp,
                 ..
             }) => {
-                assert_eq!((builtin[0], lua[0], mcp[0]), (1, 50, 50));
+                assert_eq!((builtin[0], js[0], mcp[0]), (1, 50, 50));
                 Some(*cache_hit_bps)
             }
             _ => None,

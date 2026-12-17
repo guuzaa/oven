@@ -21,7 +21,7 @@ pub struct HistoryEntry {
     pub thinking_ms: Option<u64>,
 }
 
-/// Metadata only. A client never needs a Lua handle or plugin source to render a list.
+/// Metadata only. A client never needs a QuickJS handle or plugin source to render a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInfo {
     pub id: String,

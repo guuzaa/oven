@@ -16,9 +16,9 @@ REVIEW_NOTE = "Check correctness and test coverage. Cite file and line numbers."
 
 
 def review_fixture(project):
-    path = project / ".oven" / "plugins" / "review.lua"
+    path = project / ".oven" / "plugins" / "review.js"
     path.parent.mkdir(parents=True)
-    source = Path(__file__).resolve().parents[3] / "examples/plugins/review.lua"
+    source = Path(__file__).resolve().parents[3] / "examples/plugins/review.js"
     path.write_bytes(source.read_bytes())
     return path
 
@@ -85,11 +85,11 @@ def check_cli(executable, home):
             if not all(s in active for s in ("review [enabled]", "Tools: count_characters",
                                              "Hooks: session_start")):
                 raise RuntimeError("Directory package registrations are incomplete")
-            module = package / "lua/count.lua"
+            module = package / "js/count.js"
             original = module.read_bytes()
-            module.write_bytes(original + b"\n-- changed dependency\n")
+            module.write_bytes(original + b"\n// changed dependency\n")
             if "review [disabled]" not in query("/plugins"):
-                raise RuntimeError("Changed Lua module was trusted without review")
+                raise RuntimeError("Changed QuickJS module was trusted without review")
             module.write_bytes(original)
             if "review [disabled]" not in query("/plugins disable review") or server.turns != 1:
                 raise RuntimeError("Package management failed or contacted the model")

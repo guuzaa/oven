@@ -6,7 +6,7 @@ members = [
     "crates/oven-desktop",
     "crates/oven-host",
     "crates/oven-llm",
-    "crates/oven-lua",
+    "crates/oven-js",
     "crates/oven-plugin",
     "crates/oven-mem",
     "crates/oven-proto",
@@ -19,7 +19,7 @@ default-members = [
     "crates/oven-cli",
     "crates/oven-host",
     "crates/oven-llm",
-    "crates/oven-lua",
+    "crates/oven-js",
     "crates/oven-plugin",
     "crates/oven-mem",
     "crates/oven-proto",
@@ -40,8 +40,7 @@ type_complexity = "warn"
 
 [workspace.dependencies]
 oven-plugin = { path = "./crates/oven-plugin" }
-oven-lua = { path = "./crates/oven-lua" }
-mlua = { version = "0.12", features = ["lua54", "vendored", "async", "serde", "send"] }
+oven-js = { path = "./crates/oven-js" }
 oven-tui = { path = "./crates/oven-tui" }
 oven-app = { path = "./crates/oven-app" }
 oven-agent = { path = "./crates/oven-agent" }
@@ -51,6 +50,7 @@ oven-proto = { path = "./crates/oven-proto" }
 oven-llm = { path = "./crates/oven-llm" }
 
 # External dependencies
+rquickjs = "0.15.0"
 aho-corasick = "1"
 anyhow = "1"
 ansi-to-tui = "8"
@@ -120,13 +120,3 @@ windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 [profile.release]
 opt-level = 2
 lto = "thin"
-
-# Keep the embedded interpreter small without changing agent or UI optimization.
-[profile.release.package.mlua]
-opt-level = "s"
-
-[profile.release.package.mlua-sys]
-opt-level = "s"
-
-[profile.release.package.oven-lua]
-opt-level = "s"

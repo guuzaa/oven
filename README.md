@@ -8,7 +8,7 @@
 
 Oven is a lightweight, open-source coding agent. Small binaries. Fast startup. Low memory usage.
 
-Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions. Extend the terminal and desktop app with Lua commands, tools and hooks.
+Oven reads and edits your files, runs shell commands, delegates to subagents and remembers your project between sessions. Extend the terminal and desktop app with JavaScript commands, tools and hooks.
 
 <p>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-ff8550" alt="Platform: macOS, Linux, Windows" />
@@ -18,7 +18,7 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 </p>
 
 [Desktop preview](docs/desktop.md) · [Install](#install) · [Usage](#usage) · [Configuration](#configuration) ·
-[Lua plugins](#lua-plugins) · [Interactive mode](#interactive-mode) · [Build from source](#build-from-source) ·
+[JavaScript plugins](#javascript-plugins) · [Interactive mode](#interactive-mode) · [Build from source](#build-from-source) ·
 [License](#license)
 
 </div>
@@ -26,15 +26,17 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 > [!WARNING]
 > **Status: not production-ready.**
 
-## Lua plugins
+## JavaScript plugins
 
-The `plugin` branch embeds Lua 5.4 in both clients. [Build from source](#build-from-source)
+[QuickJS integration](docs/quickjs.md)
+
+The `plugin` branch embeds QuickJS in both clients. [Build from source](#build-from-source)
 to try it. The v0.2.0 downloads predate plugin support.
 
 ### Try a code review
 
 1. Create `.oven/plugins/` in your project or `~/.oven/plugins/` for all projects.
-   Copy [review.lua](examples/plugins/review.lua) there. If Oven is open, run `/plugins reload`.
+   Copy [review.js](examples/plugins/review.js) there. If Oven is open, run `/plugins reload`.
 2. Run `/plugins inspect review`. Check the path, source and requested capabilities.
    Only approve code you trust. Plugins can influence model requests and tool choices.
 3. On desktop choose **Approve and enable**. In the TUI, press **Ctrl+Y** in an
@@ -43,17 +45,17 @@ to try it. The v0.2.0 downloads predate plugin support.
    Run `/plugins disable review` to revoke approval.
 
 After editing a plugin, reload, inspect the diff and approve the new version.
-Set `OVEN_NO_PLUGINS=1` before launch to skip external plugins and user profile Lua.
+Set `OVEN_NO_PLUGINS=1` before launch to skip external plugins and user profile scripts.
 The default profile still provides [`/loop <goal>`](docs/plugins.md#loop-over-a-change-goal)
 to implement, verify and review a change in one turn.
 
 ### Write a plugin
 
-Start with the [API 1 guide](docs/plugins.md#api-1), [hook timing](docs/hooks.md) and [offline tests](docs/runtime.md#test-lua-tools).
+Start with the [API 1 guide](docs/plugins.md#api-1), [hook timing](docs/hooks.md) and [offline tests](docs/runtime.md#test-javascript-tools).
 The [review package](examples/plugins/review/) adds a tool, template, module and skill.
 Install it **instead of** the single file because both use the same ID.
-See [find-context.lua](examples/plugins/find-context.lua) for workspace reads and
-[plan-execute.lua](examples/plugins/plan-execute.lua) for a two-stage workflow.
+See [find-context.js](examples/plugins/find-context.js) for workspace reads and
+[plan-execute.js](examples/plugins/plan-execute.js) for a two-stage workflow.
 The [plugin work report](docs/plugin-work-report.md) covers design choices and measurements.
 
 ## Install
@@ -128,8 +130,8 @@ run shell commands, and delegate jobs to subagents
 Oven loads `~/.oven/config.toml` (created from a template on first run), then
 merges project settings from `.oven.toml`. Provider settings fall back to
 `OVEN_MODEL`, `OVEN_API_KEY` and `OVEN_BASE_URL` when the corresponding fields
-are unset. Keep `runtime.lua` in the user config. For project-specific Lua,
-use [reviewable plugins](#lua-plugins) under `.oven/plugins/`.
+are unset. Keep `runtime.js` in the user config. For project-specific JavaScript,
+use [reviewable plugins](#javascript-plugins) under `.oven/plugins/`.
 
 `oven model` manages that file without starting the TUI:
 

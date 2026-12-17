@@ -1,0 +1,279 @@
+{
+  "file_read": [
+    [
+      "file: x\nlines: 1-2\n\n1:one\n2:中",
+      null
+    ],
+    [
+      [
+        "fs.read",
+        {
+          "allow_partial": true,
+          "limit": 0,
+          "offset": 1,
+          "path": "x"
+        }
+      ]
+    ]
+  ],
+  "file_write": [
+    [
+      "wrote 3 bytes to x",
+      null
+    ],
+    [
+      [
+        "fs.write",
+        {
+          "content": "一",
+          "path": "x"
+        }
+      ]
+    ]
+  ],
+  "file_edit": [
+    [
+      "edited x: 1 edit(s), 5 bytes -> 6 bytes",
+      "- 2:一\n+ 2:😀"
+    ],
+    [
+      [
+        "fs.snapshot",
+        {
+          "path": "x"
+        }
+      ],
+      [
+        "fs.write",
+        {
+          "content": "a\n😀",
+          "expected_version": "v1",
+          "path": "x"
+        }
+      ]
+    ]
+  ],
+  "glob": [
+    [
+      "a\nb\n[truncated at 2 results]",
+      null
+    ],
+    [
+      [
+        "search.glob",
+        {
+          "limit": 100,
+          "pattern": "*"
+        }
+      ]
+    ]
+  ],
+  "grep": [
+    [
+      "x:1:foo",
+      null
+    ],
+    [
+      [
+        "search.grep",
+        {
+          "limit": 200,
+          "line_bytes": 200,
+          "pattern": "x"
+        }
+      ]
+    ]
+  ],
+  "bash": [
+    [
+      "ok\n--- stderr ---\nwarn\n[exit code: 1]",
+      null
+    ],
+    [
+      [
+        "process.run",
+        {
+          "command": "test",
+          "timeout_ms": 300000
+        }
+      ]
+    ]
+  ],
+  "web_fetch": [
+    [
+      "# test\n\nA & B\n",
+      null
+    ],
+    [
+      [
+        "http.get",
+        {
+          "url": "https://example.org"
+        }
+      ]
+    ]
+  ],
+  "answer": [
+    [
+      "the user answered: ok",
+      "ok"
+    ],
+    [
+      [
+        "ui.ask",
+        {
+          "options": [],
+          "question": "Q"
+        }
+      ]
+    ]
+  ],
+  "todo_write": [
+    [
+      "1 todos (0 in_progress, 1 completed)",
+      null
+    ],
+    [
+      [
+        "todo.replace",
+        {
+          "todos": []
+        }
+      ]
+    ]
+  ],
+  "skill_read": [
+    [
+      "test",
+      null
+    ],
+    [
+      [
+        "skills.read",
+        {
+          "id": "x"
+        }
+      ]
+    ]
+  ],
+  "memory_list": [
+    [
+      "- user/x/ (2 memories)",
+      null
+    ],
+    [
+      [
+        "memory.list",
+        {
+          "limit": 20,
+          "offset": 0,
+          "scope": "user"
+        }
+      ]
+    ]
+  ],
+  "memory_search": [
+    [
+      "No matching memories",
+      null
+    ],
+    [
+      [
+        "memory.search",
+        {
+          "limit": 5,
+          "query": "x"
+        }
+      ]
+    ]
+  ],
+  "memory_read": [
+    [
+      "kind: fact\ntags: one\n\nx",
+      null
+    ],
+    [
+      [
+        "memory.read",
+        {
+          "id": "x",
+          "scope": "user"
+        }
+      ]
+    ]
+  ],
+  "memory_write": [
+    [
+      "created memory user/x",
+      null
+    ],
+    [
+      [
+        "memory.put",
+        {
+          "body": "y",
+          "description": "x",
+          "id": "x",
+          "kind": "fact",
+          "scope": "user"
+        }
+      ]
+    ]
+  ],
+  "memory_forget": [
+    [
+      "forgot memory user/x",
+      null
+    ],
+    [
+      [
+        "memory.forget",
+        {
+          "id": "x",
+          "scope": "user"
+        }
+      ]
+    ]
+  ],
+  "task": [
+    [
+      "[t done]\n\nok",
+      null
+    ],
+    [
+      [
+        "agent.spawn",
+        {
+          "background": false,
+          "label": "test",
+          "prompt": "review",
+          "role": "general"
+        }
+      ]
+    ]
+  ],
+  "task_output": [
+    [
+      "t · done\n  ok",
+      null
+    ],
+    [
+      [
+        "agent.reports",
+        {}
+      ]
+    ]
+  ],
+  "list_models": [
+    [
+      "m — context 100, max output unknown",
+      null
+    ],
+    [
+      [
+        "models.list",
+        {}
+      ]
+    ]
+  ]
+}

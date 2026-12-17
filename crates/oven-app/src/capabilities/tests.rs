@@ -1,8 +1,8 @@
-//! End-to-end behavior of the embedded Lua tools using the public compatibility
+//! End-to-end behavior of the embedded QuickJS tools using the public compatibility
 //! constructors as well as the session adapters.
 use super::{
     compat::*,
-    lua::{LuaTool, ToolRegistry},
+    js::{JsTool, ToolRegistry},
     report::MAX_REPORT_BYTES,
     services::Resources,
 };
@@ -17,8 +17,8 @@ use oven_mem::MemoryStore;
 use oven_proto::{AgentError, AgentMode, AnswerResponse, Question, ToolPermission, TurnId};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-fn notes(name: &str, store: Arc<MemoryStore>, sessions: Option<SessionStore>) -> LuaTool {
-    LuaTool::bundled(
+fn notes(name: &str, store: Arc<MemoryStore>, sessions: Option<SessionStore>) -> JsTool {
+    JsTool::bundled(
         name,
         Resources {
             memory: Some(store),
@@ -27,7 +27,7 @@ fn notes(name: &str, store: Arc<MemoryStore>, sessions: Option<SessionStore>) ->
         },
     )
 }
-fn note(name: &str, store: Arc<MemoryStore>) -> LuaTool {
+fn note(name: &str, store: Arc<MemoryStore>) -> JsTool {
     notes(name, store, None)
 }
 fn test_context() -> TurnContext {

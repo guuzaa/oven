@@ -1,7 +1,7 @@
 //! Adapt session-owned resources to the host. Only the driver owns approval
 //! channels, model routing, user questions and child lifetimes.
 use super::{
-    lua::{LuaTool, permission},
+    js::{JsTool, permission},
     report::{MAX_REPORT_BYTES, clamp, one_line},
 };
 use crate::core::session::SessionStore;
@@ -53,7 +53,7 @@ impl Resources {
 }
 
 pub(super) struct Invocation<'a> {
-    pub tool: &'a LuaTool,
+    pub tool: &'a JsTool,
     pub cx: &'a TurnContext,
 }
 
@@ -73,7 +73,7 @@ impl Services for Invocation<'_> {
             && let Some(hooks) = &cx.hooks
         {
             let gate = if self.tool.scripted() {
-                oven_lua::bundled::gate(op.name())
+                oven_js::bundled::gate(op.name())
             } else {
                 &self.tool.source
             };
