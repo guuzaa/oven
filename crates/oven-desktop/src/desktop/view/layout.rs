@@ -1,8 +1,8 @@
 use super::*;
 use std::time::Instant;
 
-const RAIL: f32 = 20.;
-const MARK: f32 = 12.;
+const RAIL: f32 = 28.;
+const MARK: f32 = 16.;
 
 #[derive(Default)]
 pub(in crate::desktop) struct ChatLayout {
@@ -246,6 +246,7 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.theme;
         let preview = view.clone();
+        let selected = i == current;
         bar()
             .id(("turn", i))
             .h(px(MARK))
@@ -257,12 +258,22 @@ impl Desktop {
             .group("turn-marker")
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded_full()
-                    .h(px(2.))
-                    .w(px(if i == current { 16. } else { 10. }))
-                    .bg(rgb(if i == current { t.ink } else { t.muted }))
-                    .opacity(if i == current { 1. } else { 0.45 })
-                    .group_hover("turn-marker", move |b| b.opacity(1.).bg(rgb(t.focus))),
+                    .w(px(26.))
+                    .h(px(5.))
+                    .group_hover("turn-marker", move |b| b.bg(rgb(t.focus)))
+                    .child(
+                        div()
+                            .rounded_full()
+                            .h(px(if selected { 4. } else { 3. }))
+                            .w(px(if selected { 24. } else { 14. }))
+                            .bg(rgb(if selected { t.ink } else { t.muted }))
+                            .opacity(if selected { 1. } else { 0.5 })
+                            .group_hover("turn-marker", |b| b.opacity(0.)),
+                    ),
             )
             .tooltip(move |_, cx| {
                 let Some(owner) = preview.upgrade() else {
@@ -372,7 +383,7 @@ impl Render for TurnPreview {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drag, px};
+    use super::{Drag, RAIL, px};
     #[test]
     fn drag_tracks_both_edges_and_fits_small_windows() {
         for right in [false, true] {
@@ -384,9 +395,12 @@ mod tests {
             let sign = if right { 1. } else { -1. };
             assert_eq!(drag.resized(px(400. + 50. * sign), px(1200.)), px(868.));
             assert_eq!(drag.resized(px(400. - 50. * sign), px(1200.)), px(668.));
-            assert_eq!(drag.resized(px(400. + 500. * sign), px(900.)), px(860.));
+            assert_eq!(
+                drag.resized(px(400. + 500. * sign), px(900.)),
+                px(900. - 2. * RAIL)
+            );
             assert_eq!(drag.resized(px(400. - 500. * sign), px(900.)), px(480.));
-            assert_eq!(drag.resized(px(400.), px(360.)), px(320.));
+            assert_eq!(drag.resized(px(400.), px(360.)), px(360. - 2. * RAIL));
         }
     }
 }

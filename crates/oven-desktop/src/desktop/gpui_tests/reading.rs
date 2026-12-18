@@ -43,7 +43,9 @@ fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppCon
     let button = gpui::MouseButton::Left;
     ui.cx
         .simulate_mouse_down(position, button, Default::default());
-    position.x += px(12.);
+    // Stay above the minimum chat width even with the outline and sidebar visible.
+    let inset = px(8.);
+    position.x += inset;
     ui.cx
         .simulate_mouse_move(position, button, Default::default());
     ui.cx
@@ -52,7 +54,7 @@ fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppCon
     // Then both margins grow equally and tail following can resume.
     ui.chat(|chat, w, _| {
         let bounds = chat.list.viewport_bounds();
-        assert_eq!(bounds.size.width, width - px(24.));
+        assert_eq!(bounds.size.width, width - inset * 2.);
         assert!(bounds.right() <= w.viewport_size().width);
         chat.list.set_follow_mode(gpui::FollowMode::Tail);
     });
