@@ -1,4 +1,4 @@
-//! Native smoke check. Only the isolated first-chat fixture submits a prompt.
+//! Shared headless and native smoke check. Only the isolated first-chat fixture submits a prompt.
 use super::{ChatId, Desktop, Item, Panel, Section};
 use crate::{
     i18n::Key,

@@ -1,7 +1,7 @@
 //! Exercise the packaging scripts without replacing the release artifacts.
 use super::{
     EXE,
-    common::{Fixture, first_chat, run},
+    common::{Driver, Fixture, first_chat, run},
 };
 use anyhow::{Result, ensure};
 use std::{fs, path::Path};
@@ -78,8 +78,8 @@ async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
     );
     check_recent(&home, &project)?;
     let exe = bundle.join("Contents/MacOS/Oven");
-    first_chat(&exe).await?;
-    fixture.check(&exe, true).await
+    first_chat(Driver::Native, &exe).await?;
+    fixture.check(Driver::Native, &exe, true).await
 }
 
 #[cfg(windows)]
@@ -112,9 +112,9 @@ async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
         )
         .await?;
         if upgrade {
-            first_chat(&exe).await?;
+            first_chat(Driver::Native, &exe).await?;
         }
-        fixture.check(&exe, upgrade).await?;
+        fixture.check(Driver::Native, &exe, upgrade).await?;
     }
     let mut uninstallers = Vec::new();
     for entry in fs::read_dir(&dest)? {

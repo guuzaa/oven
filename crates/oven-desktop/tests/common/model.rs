@@ -78,7 +78,7 @@ async fn reply(
     }
     model.turns.fetch_add(1, Relaxed);
     let chunks = stream::iter(["流式", "回复", "", "[DONE]"]).then(|part| async move {
-        // Leave time for the native driver to observe an incomplete response.
+        // Leave time for the driver to observe an incomplete response.
         if part == "回复" {
             tokio::time::sleep(Duration::from_millis(800)).await;
         }
@@ -99,7 +99,7 @@ async fn reply(
     Ok(Sse::new(chunks))
 }
 
-pub async fn first_chat(exe: &Path) -> Result<()> {
+pub async fn first_chat(driver: super::Driver, exe: &Path) -> Result<()> {
     let dir = tempfile::Builder::new().prefix("oven-chat-").tempdir()?;
     let home = dir.path();
     fs::write(home.join(".package-test"), "")?;
@@ -131,7 +131,7 @@ pub async fn first_chat(exe: &Path) -> Result<()> {
     let port = listener.local_addr()?.port();
     let server = tokio::spawn(axum::serve(listener, router).into_future());
     let result = run(
-        window(exe, home, &project)
+        window(driver, exe, home, &project)
             .arg("--first-chat")
             .env("OVEN_TEST_PORT", port.to_string()),
         40,

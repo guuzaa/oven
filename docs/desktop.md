@@ -355,10 +355,17 @@ working model intact. It also closes a worker during a streaming response, check
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The [native test](../crates/oven-desktop/tests/window.rs) requires a visible desktop.
-The opt-in `e2e` feature compiles the GPUI driver and enables `--window-check`.
-The test launches a separate first-chat window in a
-temporary home against a local HTTP fixture. It rejects the first setup,
+The [window tests](../crates/oven-desktop/tests/window.rs) use GPUI's
+`HeadlessAppContext` and require no visible desktop. The opt-in `e2e` feature
+enables `--headless-check` and the native `--window-check` driver. Both run
+the same interaction checks. The headless driver advances GPUI timers and
+frame callbacks while Tokio handles real disk and loopback I/O. It uses
+Apple text shaping on macOS and GPUI's synthetic font metrics elsewhere.
+Native font rendering, OS input and the GPU remain outside these tests.
+
+Run either scenario alone by appending `headless_first_chat` or
+`headless_project` to the second command above. Each uses a separate process
+and temporary home. The first-chat test uses a local HTTP fixture. It rejects the first setup,
 accepts the correction, advertises a second model and verifies the request
 uses that model. The check requires an intermediate streamed fragment,
 one message submission and a saved final reply. It uses dummy credentials.
@@ -442,7 +449,7 @@ expands a file with a failed edit between two successful edits, and tests
 Esc with a search, an open panel and a running turn. It opens the project, changes mode
 and waits for the worker update. It verifies that opening the mode menu leaves
 the input in place and pressing ↑ on the first mode brings the last mode into view.
-It then renders an in-memory conversation in the native window,
+It then renders an in-memory conversation in the GPUI window,
 checks the height of the single-line reasoning preview and expands a folded
 group containing reasoning and a tool call. It verifies separate scrolling
 for a long question and its answer choices. It switches between two chats,
@@ -487,8 +494,10 @@ timestamps and expected signer. Keep the private key in the signing environment.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
-It also builds the release executable and runs the native window check on
-both platforms using the Cargo `window` integration test.
+It also builds the release executable and runs the headless Cargo `window`
+tests on both platforms. Pushes and pull requests build packages without
+launching them. Manual Desktop smoke runs and Release CI additionally
+launch the native packaged app.
 Both workflows build the preview artifacts without the test driver. The
 [package test](../crates/oven-desktop/tests/package/mod.rs) runs the same packaging
 scripts in a temporary directory with the driver enabled. It exercises that

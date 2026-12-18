@@ -55,8 +55,10 @@ jobs:
         run: cargo clippy --release --locked -p oven-desktop --features e2e --all-targets -- -D warnings
       - name: Exercise desktop and model encoders with GPUI features
         run: cargo test --release --locked -p oven-desktop -p oven-llm
-      - name: Check native window, project startup and shutdown
+      - name: Check first chat and project startup in headless GPUI
         run: cargo test --release --locked -p oven-desktop --features e2e --test window
       - name: Build the native release executable
         run: cargo build --release --locked -p oven-desktop
       - uses: ./.github/actions/desktop-package
+        with:
+          native-check: ${{ github.event_name == 'workflow_dispatch' }}

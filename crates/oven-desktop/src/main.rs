@@ -42,7 +42,8 @@ fn main() -> anyhow::Result<()> {
         unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
     }
     let rt = Runtime::new()?;
-    let (project, window_check) = startup_project()?;
+    let (project, mode) = startup_project()?;
+    let window_check = mode != Launch::App;
     #[cfg(feature = "e2e")]
     let measure = window_check
         && std::env::args_os()
@@ -59,9 +60,22 @@ fn main() -> anyhow::Result<()> {
     // Start driver discovery alongside AppKit initialization, without picking
     // a device or changing GPUI's preference for low-power GPUs.
     #[cfg(target_os = "macos")]
-    rt.spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
+    if mode != Launch::Headless {
+        rt.spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
+    }
     let workers = Arc::new(Workers::new(rt));
     let startup = workers.startup(project, ready);
+    #[cfg(feature = "e2e")]
+    if mode == Launch::Headless {
+        let ((lang, general), pins) = workers.rt.block_on(preferences)?;
+        let result = headless_check(|w, cx| {
+            cx.set_global(lang);
+            cx.set_global(general);
+            cx.new(|cx| Desktop::new(workers.clone(), startup, pins, w, cx))
+        });
+        workers.shutdown();
+        return result;
+    }
     #[cfg(feature = "e2e")]
     let checked = Rc::new(Cell::new(false));
     #[cfg(feature = "e2e")]
@@ -102,53 +116,34 @@ fn main() -> anyhow::Result<()> {
                 async {}
             })
             .detach();
-            let minimum = size(px(780.), px(580.));
-            let initial = if window_check {
-                minimum
-            } else {
-                size(px(1080.), px(760.))
-            };
-            let bounds = Bounds::centered(None, initial, cx);
+            let options = window_options(window_check, cx);
             #[cfg(feature = "e2e")]
             let window_start = started.elapsed();
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    #[cfg(target_os = "macos")]
-                    titlebar: Some(TitlebarOptions {
-                        appears_transparent: true,
-                        traffic_light_position: Some(point(px(16.), px(21.))),
-                        ..Default::default()
-                    }),
-                    window_min_size: Some(minimum),
-                    ..Default::default()
-                },
-                move |w, cx| {
+            cx.open_window(options, move |w, cx| {
+                #[cfg(feature = "e2e")]
+                let window_ready = started.elapsed();
+                w.set_window_title("Oven");
+                cx.new(move |cx| {
+                    let desktop = Desktop::new(owner, startup, pins, w, cx);
                     #[cfg(feature = "e2e")]
-                    let window_ready = started.elapsed();
-                    w.set_window_title("Oven");
-                    cx.new(move |cx| {
-                        let desktop = Desktop::new(owner, startup, pins, w, cx);
-                        #[cfg(feature = "e2e")]
-                        let mut desktop = desktop;
-                        #[cfg(feature = "e2e")]
-                        if window_check {
-                            if measure {
-                                eprintln!(
-                                    "launch {} {} {} {}",
-                                    platform_start.as_micros(),
-                                    (app_ready - platform_start).as_micros(),
-                                    (window_start - app_ready).as_micros(),
-                                    (window_ready - window_start).as_micros()
-                                );
-                                desktop.render_check = Some(desktop::RenderCheck::new(started));
-                            }
-                            run_window_check(passed, cx);
+                    let mut desktop = desktop;
+                    #[cfg(feature = "e2e")]
+                    if window_check {
+                        if measure {
+                            eprintln!(
+                                "launch {} {} {} {}",
+                                platform_start.as_micros(),
+                                (app_ready - platform_start).as_micros(),
+                                (window_start - app_ready).as_micros(),
+                                (window_ready - window_start).as_micros()
+                            );
+                            desktop.render_check = Some(desktop::RenderCheck::new(started));
                         }
-                        desktop
-                    })
-                },
-            )
+                        run_window_check(passed, cx);
+                    }
+                    desktop
+                })
+            })
             .detach_and_log_err(cx);
             cx.activate(true);
         });
@@ -158,6 +153,31 @@ fn main() -> anyhow::Result<()> {
         anyhow::ensure!(checked.get(), "desktop window check failed");
     }
     Ok(())
+}
+
+fn minimum_size() -> Size<Pixels> {
+    size(px(780.), px(580.))
+}
+
+fn window_options(window_check: bool, cx: &App) -> WindowOptions {
+    let minimum = minimum_size();
+    let initial = if window_check {
+        minimum
+    } else {
+        size(px(1080.), px(760.))
+    };
+    let bounds = Bounds::centered(None, initial, cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        #[cfg(target_os = "macos")]
+        titlebar: Some(TitlebarOptions {
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.), px(21.))),
+            ..Default::default()
+        }),
+        window_min_size: Some(minimum),
+        ..Default::default()
+    }
 }
 
 #[cfg(feature = "e2e")]
@@ -195,25 +215,68 @@ fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
     .detach();
 }
 
-fn startup_project() -> anyhow::Result<(Option<PathBuf>, bool)> {
+#[derive(PartialEq)]
+enum Launch {
+    App,
+    NativeCheck,
+    Headless,
+}
+
+fn startup_project() -> anyhow::Result<(Option<PathBuf>, Launch)> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let window_check = first.as_ref().is_some_and(|s| s == "--window-check");
-    anyhow::ensure!(
-        !window_check || cfg!(feature = "e2e"),
-        "--window-check requires the e2e feature"
-    );
-    let project = if window_check {
-        let path = args.next().map(PathBuf::from).filter(|p| p.is_dir());
+    let mode = match first.as_deref().and_then(|arg| arg.to_str()) {
+        Some("--window-check") => Launch::NativeCheck,
+        Some("--headless-check") => Launch::Headless,
+        _ => Launch::App,
+    };
+    let project = if mode != Launch::App {
         anyhow::ensure!(
-            path.is_some(),
-            "--window-check requires a project directory"
+            cfg!(feature = "e2e"),
+            "desktop check requires the e2e feature"
         );
+        let path = args.next().map(PathBuf::from).filter(|p| p.is_dir());
+        anyhow::ensure!(path.is_some(), "desktop check requires a project directory");
         path
     } else {
         first.map(PathBuf::from)
     }
     .map(std::path::absolute)
     .transpose()?;
-    Ok((project, window_check))
+    Ok((project, mode))
+}
+
+#[cfg(feature = "e2e")]
+fn headless_check(
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<Desktop>,
+) -> anyhow::Result<()> {
+    // Construct the text system directly so no native platform or event loop starts.
+    #[cfg(target_os = "macos")]
+    let text = Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    #[cfg(not(target_os = "macos"))]
+    let text = Arc::new(NoopTextSystem::new());
+    let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(ui::Icons));
+    let window = app.open_window(minimum_size(), build)?;
+    let mut check = desktop::WindowCheck::default();
+    let started = std::time::Instant::now();
+    loop {
+        app.advance_clock(Duration::from_millis(100));
+        app.run_until_parked();
+        // Deliver deferred layout work such as scrolling a validation error into view.
+        app.update_window(window.into(), |_, w, cx| w.simulate_next_frame(cx))?;
+        anyhow::ensure!(
+            started.elapsed() < Duration::from_secs(30),
+            "timeout at {check:?}"
+        );
+        let stage = std::mem::discriminant(&check);
+        match window.update(&mut app, |view, w, cx| check.advance(view, w, cx))? {
+            Some(true) => return Ok(()),
+            Some(false) => anyhow::bail!("unexpected state at {check:?}"),
+            // Tokio and the loopback model run outside GPUI's virtual clock.
+            None if stage == std::mem::discriminant(&check) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            None => {}
+        }
+    }
 }
