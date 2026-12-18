@@ -168,7 +168,7 @@ impl Desktop {
         )
     }
 
-    pub(super) fn plugin_review(
+    fn plugin_review(
         &self,
         footer: Div,
         c: &Chat,
@@ -200,6 +200,7 @@ impl Desktop {
         }
         let mut panel = column()
             .id("plugin-inspector")
+            .debug_selector(|| "plugin-inspector".into())
             .max_h(px(240.))
             .overflow_y_scroll()
             .gap_1()
@@ -239,7 +240,8 @@ impl Desktop {
                     .child(oven_app::workflow_label(&c.frame.plugin_status)),
             );
         }
-        if pending.is_none()
+        if !self.in_settings()
+            && pending.is_none()
             && c.composer.images.is_empty()
             && let Some(review) = &c.frame.plugin_review
         {

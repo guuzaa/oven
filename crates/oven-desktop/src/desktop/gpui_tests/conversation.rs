@@ -219,3 +219,103 @@ fn long_multilingual_draft_reveals_its_last_line(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[cfg(debug_assertions)]
+fn forge_plugin() -> oven_app::PluginInfo {
+    oven_app::PluginInfo {
+        id: "forge".into(),
+        description: "Plan and verify a goal".into(),
+        origin: "/plugins/forge".into(),
+        digest: "0123456789abcdef".into(),
+        capabilities: vec!["command".into()],
+        generation: Some(1),
+        commands: vec![("forge".into(), "Plan and verify a goal".into())],
+        subcommands: vec![],
+        tools: vec![],
+        hooks: vec![],
+        error: None,
+    }
+}
+
+// GPUI records debug selectors only in debug builds.
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn plugin_settings_show_summary_without_chat_inspector(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.plugins = Arc::new(vec![forge_plugin()]);
+        frame.plugin_review = Some(Arc::new(oven_app::PluginReview {
+            display_only: false,
+            text: "const manifest = {};\n".repeat(100),
+            action: Some("disable forge".into()),
+        }));
+        chat.update(frame, cx);
+    });
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Plugins, cx);
+    });
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("plugin-description").is_some());
+    assert!(ui.cx.debug_bounds("plugin-inspector").is_none());
+
+    // An inspection explicitly requested in chat still belongs to chat.
+    ui.step(|d, _, cx| d.close_settings(cx));
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("plugin-inspector").is_some());
+    assert!(ui.cx.debug_bounds("plugin-description").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn plugin_settings_only_confirm_disable(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, _| chat.tx = tx);
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Plugins, cx);
+    });
+    for (enabled, selector, expected) in [
+        (false, "plugin-on", "enable forge 0123456789ab"),
+        (true, "plugin-off", "disable forge"),
+    ] {
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            let mut plugin = forge_plugin();
+            if !enabled {
+                plugin.generation = None;
+                plugin.commands.clear();
+            }
+            frame.plugins = Arc::new(vec![plugin]);
+            chat.update(frame, cx);
+        });
+        ui.step(|_, _, _| {});
+        assert!(ui.cx.debug_bounds("plugin-description").is_some());
+        let button = ui.cx.debug_bounds(selector).unwrap();
+        if enabled {
+            ui.cx.simulate_click(button.center(), Default::default());
+            assert!(cx.has_pending_prompt());
+            cx.simulate_prompt_answer("Cancel");
+            ui.cx.run_until_parked();
+            assert!(rx.try_recv().is_err());
+        }
+        ui.cx.simulate_click(button.center(), Default::default());
+        if enabled {
+            assert!(rx.try_recv().is_err());
+            cx.simulate_prompt_answer("Disable");
+            ui.cx.run_until_parked();
+        }
+        let Command::Submit {
+            input: oven_app::Input::Slash { name, args },
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected plugin command");
+        };
+        assert_eq!(name, "plugins");
+        assert_eq!(args, expected);
+        assert!(!cx.has_pending_prompt());
+        assert!(ui.cx.debug_bounds("plugin-inspector").is_none());
+    }
+}

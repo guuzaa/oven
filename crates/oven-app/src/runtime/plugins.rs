@@ -83,13 +83,16 @@ impl Plugins {
                 if path.is_symlink() || !backend.supports(&path) {
                     continue;
                 }
-                let candidate = match Candidate::read(backend, &path) {
+                let mut candidate = match Candidate::read(backend, &path) {
                     Ok(candidate) => candidate,
                     Err(e) => {
                         errors.push(format!("{}: {e}", path.display()));
                         continue;
                     }
                 };
+                // Never execute a disabled plugin just to populate its list entry.
+                candidate.info.description =
+                    std::fs::read_to_string(candidate.description_path(home)).unwrap_or_default();
                 let id = candidate.info.id.clone();
                 if let Some(first) = entries.get_mut(&id) {
                     if first.info.origin != candidate.info.origin {
@@ -146,6 +149,9 @@ impl Candidate {
             source,
             handle: None,
         })
+    }
+    fn description_path(&self, home: &Path) -> PathBuf {
+        home.join("plugin-descriptions").join(&self.info.digest)
     }
     fn grant(&self, home: &Path) -> PathBuf {
         home.join("plugin-grants").join(&self.info.digest)
@@ -461,6 +467,12 @@ impl Runtime {
         self.plugins.generation += 1;
         let p = self.plugins.entries.get_mut(id).unwrap();
         p.info.generation = Some(self.plugins.generation);
+        p.info.description = commands
+            .iter()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .min_by_key(|(name, _)| name != id)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
         p.info.commands = commands;
         p.info.subcommands = subcommands;
         p.info.tools = tools;
@@ -688,12 +700,22 @@ impl Runtime {
             }
             "disable" => {
                 let grant = p.grant(&home);
+                let path = p.description_path(&home);
+                let description = p.info.description.clone();
                 p.deactivate();
                 self.publish_plugins();
                 if let Err(e) = tokio::fs::remove_file(grant).await
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
                     return Err(e.to_string());
+                }
+                // Cache only display text, separately from approvals and keyed by snapshot.
+                if !description.is_empty()
+                    && tokio::fs::create_dir_all(path.parent().unwrap())
+                        .await
+                        .is_ok()
+                {
+                    let _ = tokio::fs::write(path, description).await;
                 }
             }
             _ => return Err("Expected list, inspect, storage, enable or disable".into()),

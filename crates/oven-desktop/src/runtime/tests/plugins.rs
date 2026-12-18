@@ -60,9 +60,36 @@ fn plugin_inspection_and_activation_without_a_provider() {
                 .wait_for(|f| f.plugins[0].generation.is_none())
                 .await
                 .unwrap();
+            assert_eq!(
+                conn.frames.borrow().plugins[0].description,
+                "Review current changes"
+            );
             assert!(conn.frames.borrow().plugins[0].commands.is_empty());
             assert!(conn.frames.borrow().plugins[0].tools.is_empty());
             assert!(conn.frames.borrow().plugins[0].hooks.is_empty());
+            send("reload".into());
+            conn.frames
+                .wait_for(|f| f.commands_processed >= 4)
+                .await
+                .unwrap();
+            {
+                let state = conn.frames.borrow();
+                let plugin = &state.plugins[0];
+                assert_eq!(plugin.description, "Review current changes");
+                assert!(plugin.generation.is_none());
+                assert!(plugin.commands.is_empty());
+            }
+            // An edited, unapproved snapshot must not inherit the previous description.
+            let entry = package.join("init.js");
+            let source = std::fs::read_to_string(&entry).unwrap();
+            std::fs::write(entry, format!("{source}\n// edit")).unwrap();
+            let digest = conn.frames.borrow().plugins[0].digest.clone();
+            send("reload".into());
+            conn.frames
+                .wait_for(|f| f.plugins[0].digest != digest)
+                .await
+                .unwrap();
+            assert!(conn.frames.borrow().plugins[0].description.is_empty());
             shutdown.send(true).unwrap();
             task.await.unwrap();
         },

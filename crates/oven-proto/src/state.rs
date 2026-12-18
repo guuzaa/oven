@@ -25,6 +25,9 @@ pub struct HistoryEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInfo {
     pub id: String,
+    /// Display metadata retained when the plugin's commands are unregistered.
+    #[serde(default)]
+    pub description: String,
     pub origin: String,
     pub digest: String,
     pub capabilities: Vec<String>,
