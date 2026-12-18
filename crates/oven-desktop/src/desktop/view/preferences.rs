@@ -490,19 +490,20 @@ impl Desktop {
         );
         let args = format!("disable {name}");
         cx.spawn(async move |view, cx| {
-            if matches!(answer.await, Ok(1)) {
-                let _ = view.update(cx, |s, cx| {
-                    if s.active == Some(id)
-                        && s.preferences.open
-                        && s.preferences.section == Some(Section::Plugins)
-                    {
-                        s.chat_action(id, cx, |chat, _| {
-                            chat.slash("plugins", args);
-                        });
-                        cx.notify();
-                    }
-                });
+            if !matches!(answer.await, Ok(1)) {
+                return;
             }
+            let _ = view.update(cx, |s, cx| {
+                if s.active == Some(id)
+                    && s.preferences.open
+                    && s.preferences.section == Some(Section::Plugins)
+                {
+                    s.chat_action(id, cx, |chat, _| {
+                        chat.slash("plugins", args);
+                    });
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }

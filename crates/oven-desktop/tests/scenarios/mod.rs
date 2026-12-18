@@ -1,75 +1,109 @@
-//! In-process side of the isolated E2E child. Only retry while awaiting a worker or layout.
+//! Each GPUI test runs with a temporary HOME, isolated from parallel tests.
+//! Only retry while awaiting a worker or layout.
 use super::{ChatId, Desktop, Panel, Section};
 use crate::{i18n::Key, model::RowKind};
-use gpui::{Context, HeadlessAppContext, KeyDownEvent, Keystroke, Window, WindowHandle, px};
+use gpui::{
+    Context, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext, Window, WindowHandle, px,
+};
 use oven_app::AgentMode;
 use std::time::{Duration, Instant};
 
 mod branching;
 mod first_chat;
+mod image_review;
+mod language;
 mod memory;
+mod projects;
 mod settings;
 
-pub(crate) fn run(
-    build: impl FnOnce(&mut Window, &mut gpui::App) -> gpui::Entity<Desktop>,
-) -> anyhow::Result<()> {
-    #[cfg(target_os = "macos")]
-    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
-    #[cfg(not(target_os = "macos"))]
-    let text = std::sync::Arc::new(gpui::NoopTextSystem::new());
-    let mut app =
-        HeadlessAppContext::with_asset_source(text, std::sync::Arc::new(crate::ui::Icons));
-    #[cfg(feature = "render-bench")]
-    if std::env::args_os()
-        .nth(3)
-        .is_some_and(|a| a == "--bench-scenes")
-    {
-        // Validate the benchmark driver in a virtual window. Only native runs report timings.
-        let started = Instant::now();
-        let window = app.open_window(crate::minimum_size(), |w, cx| {
-            let view = build(w, cx);
-            view.update(cx, |d, _| {
-                let mut probe = super::render_bench::RenderCheck::new(started);
-                probe.validate_only = true;
-                d.render_check = Some(probe);
-            });
-            view
+#[path = "../common/mod.rs"]
+mod common;
+
+// Relaunch this exact GPUI test because HOME and the working directory are
+// process-wide. Only the parent provisions the fixture and owns the HTTP server.
+fn isolated(
+    cx: &mut TestAppContext,
+    module: &str,
+    prepare: impl AsyncFnOnce(&str) -> anyhow::Result<()>,
+    steps: impl FnOnce(&mut Scenario) -> anyhow::Result<()>,
+) {
+    let Some(home) = std::env::var_os("OVEN_SCENARIO_HOME") else {
+        let module = module.split_once("::").unwrap().1;
+        let name = format!("{module}::{}", cx.test_function_name().unwrap());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(prepare(&name))
+            .unwrap();
+        return;
+    };
+    let home = std::path::PathBuf::from(home);
+    assert_eq!(std::env::home_dir().as_ref(), Some(&home));
+    assert!(home.join(".settings-test").is_file() || home.join(".first-chat-test").is_file());
+    let project = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert_eq!(
+        project.parent(),
+        Some(home.canonicalize().unwrap().as_path())
+    );
+    // The tests use real Tokio workers for filesystem and loopback I/O.
+    cx.dispatcher.allow_parking();
+    let workers = std::sync::Arc::new(crate::runtime::Workers::new(
+        tokio::runtime::Runtime::new().unwrap(),
+    ));
+    let (lang, general) = crate::runtime::preferences::load();
+    let pins = crate::runtime::preferences::pins();
+    let (configured, ready) = tokio::sync::oneshot::channel();
+    configured.send(()).unwrap();
+    let startup = workers.startup(Some(project), ready);
+    cx.set_global(lang);
+    cx.set_global(general);
+    let window = cx.open_window(crate::minimum_size(), |w, cx| {
+        Desktop::new(workers.clone(), startup, pins, w, cx)
+    });
+    let mut run = Scenario {
+        app: VisualTestContext::from_window(window.into(), cx),
+        window,
+        started: Instant::now(),
+    };
+    let result = steps(&mut run);
+    workers.shutdown();
+    result.unwrap();
+    std::fs::write(home.join(common::receipt(restarted())), "").unwrap();
+}
+
+fn restarted() -> bool {
+    std::env::var_os("OVEN_SCENARIO_RESTART").is_some()
+}
+
+#[gpui::test]
+fn benchmark_scenes_complete_without_native_rendering(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::benchmark, |run| {
+        run.window.update(&mut run.app, |d, _, cx| {
+            let mut probe = super::render_bench::RenderCheck::new(run.started);
+            probe.validate_only = true;
+            d.render_check = Some(probe);
+            cx.notify();
         })?;
-        let mut run = Scenario {
-            app,
-            window,
-            started,
-        };
         anyhow::ensure!(
             run.step("benchmark scenes", super::render_bench::advance)?,
             "benchmark scene failed"
         );
-        return Ok(());
-    }
-    let window = app.open_window(crate::minimum_size(), build)?;
-    let mut run = Scenario {
-        app,
-        window,
-        started: Instant::now(),
-    };
-    match std::env::args_os()
-        .nth(3)
-        .as_deref()
-        .and_then(|a| a.to_str())
-    {
-        Some("--first-chat") => {
-            first_chat::first_chat(&mut run)?;
-            branching::branch(&mut run)
-        }
-        Some("--settings") => settings::preferences(&mut run),
-        Some("--check-upgrade") => memory::restore(&mut run),
-        None => run.step("Open project", |_, _, _| Some(())),
-        _ => anyhow::bail!("unknown desktop test scenario"),
-    }
+        Ok(())
+    });
+}
+
+fn fixture_home(marker: &str) -> anyhow::Result<std::path::PathBuf> {
+    let home = std::env::home_dir().ok_or_else(|| anyhow::anyhow!("missing test home"))?;
+    anyhow::ensure!(
+        home.join(marker).is_file(),
+        "scenario requires an isolated home"
+    );
+    Ok(home)
 }
 
 struct Scenario {
-    app: HeadlessAppContext,
+    app: VisualTestContext,
     window: WindowHandle<Desktop>,
     started: Instant,
 }
@@ -80,29 +114,41 @@ impl Scenario {
         name: &str,
         mut action: impl FnMut(&mut Desktop, &mut Window, &mut Context<Desktop>) -> Option<T>,
     ) -> anyhow::Result<T> {
+        self.wait(name, |d, w, cx| {
+            assert!(
+                d.error.is_none() && d.active.is_some(),
+                "project unavailable at {name}: {:?}",
+                d.error
+            );
+            action(d, w, cx)
+        })
+    }
+
+    fn wait<T>(
+        &mut self,
+        name: &str,
+        mut action: impl FnMut(&mut Desktop, &mut Window, &mut Context<Desktop>) -> Option<T>,
+    ) -> anyhow::Result<T> {
         loop {
             anyhow::ensure!(
                 self.started.elapsed() < Duration::from_secs(30),
                 "timeout at {name}"
             );
-            self.app.advance_clock(Duration::from_millis(100));
-            self.app.run_until_parked();
             self.app
-                .update_window(self.window.into(), |_, w, cx| w.simulate_next_frame(cx))?;
+                .executor()
+                .advance_clock(Duration::from_millis(100));
+            self.app.run_until_parked();
+            self.app.update(|w, cx| w.simulate_next_frame(cx));
             let result = self.window.update(&mut self.app, |d, w, cx| {
                 if d.refocus || d.navigation.loading() || d.branching {
-                    return Ok(None);
+                    return None;
                 }
-                anyhow::ensure!(
-                    d.error.is_none() && d.active.is_some(),
-                    "project unavailable at {name}"
-                );
                 let result = action(d, w, cx);
                 if result.is_some() {
                     cx.notify();
                 }
-                Ok(result)
-            })??;
+                result
+            })?;
             if let Some(value) = result {
                 return Ok(value);
             }
@@ -110,43 +156,6 @@ impl Scenario {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-}
-
-fn left_click(position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut Context<Desktop>) {
-    w.defer(cx, move |w, cx| {
-        w.dispatch_event(
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                position,
-                button: gpui::MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-        w.dispatch_event(
-            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                position,
-                button: gpui::MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-    });
-}
-
-fn right_click(position: gpui::Point<gpui::Pixels>, w: &mut Window, cx: &mut Context<Desktop>) {
-    w.defer(cx, move |w, cx| {
-        w.dispatch_event(
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                position,
-                button: gpui::MouseButton::Right,
-                click_count: 1,
-                ..Default::default()
-            }),
-            cx,
-        );
-    });
 }
 
 fn key(name: &'static str) -> KeyDownEvent {

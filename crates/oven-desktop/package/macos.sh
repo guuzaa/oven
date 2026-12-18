@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 target="${CARGO_TARGET_DIR:-target}"
 case "${1:-}" in
-    --e2e)
+    --smoke-test)
         # The Rust package test stages its own binary in a disposable directory.
         target="${2:?expected temporary target directory}"
         : "${3:?expected test executable}"
@@ -22,7 +22,7 @@ case "${1:-}" in
     "") ;;
     *) echo "Usage: $0 [--distribution]" >&2; exit 2 ;;
 esac
-if [[ "${1:-}" != "--e2e" ]]; then
+if [[ "${1:-}" != "--smoke-test" ]]; then
     cargo build -p oven-desktop --release --locked --target-dir "$target"
 fi
 # Stage from scratch so local files cannot leak into a signed bundle.

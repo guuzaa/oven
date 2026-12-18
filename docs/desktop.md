@@ -340,13 +340,13 @@ contain API keys.
 
 ```sh
 cargo test --locked -p oven-desktop
-cargo test --locked -p oven-desktop --features e2e --test window
+cargo test --locked -p oven-desktop scenarios::
 ```
 
 Run `cargo test --locked -p oven-desktop gpui_tests` for the independent
 `#[gpui::test]` cases. They use virtual windows and a simulated clipboard to
 exercise menu navigation, settings, text editing and scrolling. They also
-run in the default test suite without the `e2e` feature. Set `ITERATIONS=20`
+run in the default test suite. Set `ITERATIONS=20`
 to repeat them with different GPUI scheduler seeds.
 
 The `runtime::tests::startup` integration test opens an isolated workspace,
@@ -361,34 +361,40 @@ working model intact. It also closes a worker during a streaming response, check
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The [window tests](../crates/oven-desktop/tests/window.rs) launch isolated
-child processes with temporary homes. The [E2E scenarios](../crates/oven-desktop/tests/scenarios/mod.rs)
-use GPUI's `HeadlessAppContext` to drive timers and frame callbacks while
-Tokio handles disk and loopback I/O. They use Apple text shaping on macOS
-and synthetic font metrics elsewhere. Append a test name to the second
-command above to run one scenario.
+The [desktop scenarios](../crates/oven-desktop/tests/scenarios/mod.rs) use
+`#[gpui::test]` and `TestAppContext`. Each test launches its own copy of the
+Rust test executable with an exact test filter, a temporary home and an
+isolated working directory. This lets real Tokio workers use the filesystem
+and loopback HTTP without changing the environment of other tests.
+Restart scenarios launch the same test twice with the same temporary home.
+Run one scenario with `cargo test -p oven-desktop scenarios::language`.
 
 | Test | What it verifies |
 | --- | --- |
 | `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history and branching |
 | `restore_session_memory_and_handoff` | Loading a format-2 conversation, retaining unsaved note edits across sections and opening a handoff draft |
 | `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |
-| `invalid_project_fails_to_open` | An invalid project configuration produces a failed exit |
+| `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a chat |
+| `review_a_fix_after_discussing_an_image` | Image history, a follow-up, model switching and a plugin review that reads the edited CSS |
+| `remove_an_old_project_without_deleting_source_files` | Cancel and confirm deletion, preserving project files and unrelated conversations |
+| `default_mode_applies_to_new_chats_after_restart` | A new chat uses the saved default mode |
+| `switch_interface_languages_without_translating_user_content` | Switching languages preserves a draft, cancellation and restart preserve the selected language |
 
 The first-chat server listens on loopback and uses dummy credentials.
 The native `--window-check` entry point only verifies that a packaged app
 opens its project and shuts down its workers.
 
-Run `cargo test --locked -p oven-desktop --all-features --test window benchmark_scenes`
-to exercise the [render benchmark](../crates/oven-desktop/benches/render/mod.rs)
-in a virtual window without publishing timing data.
+Run `cargo test --locked -p oven-desktop benchmark_scenes` to exercise the
+[render benchmark](../crates/oven-desktop/benches/render/mod.rs) in a
+virtual window without publishing timing data.
 
-For a native redraw benchmark, run the following from the repository root
-with a visible desktop. On Windows add `.exe` to the binary path.
+The standalone native benchmark requires Python 3 and a visible desktop.
+Cargo builds the benchmark executable, which invokes the Python sampler.
+The sampler starts a fresh process of that executable for the measurement.
 
 ```sh
-cargo build --release --locked -p oven-desktop --features render-bench
-python3 -B crates/oven-desktop/benches/render/render_check.py target/release/oven-desktop
+cargo bench --locked -p oven-desktop --bench render
+cargo bench --locked -p oven-desktop --bench render -- --language ja
 ```
 
 The script creates a temporary home and project. It requests 24 redraws
@@ -489,14 +495,13 @@ timestamps and expected signer. Keep the private key in the signing environment.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
-It also builds the release executable and runs the headless Cargo `window`
-tests on both platforms. Pushes and pull requests build packages without
-launching them. Manual Desktop smoke runs and Release CI additionally
-launch the native packaged app.
-Both workflows build the preview artifacts without the test driver. The
-[package test](../crates/oven-desktop/tests/package/mod.rs) runs the same packaging
-scripts in a temporary directory with the driver enabled. It exercises that
-separate build, so the uploaded archive and installer contain no test driver.
+It runs the GPUI scenarios as part of the default test suite and compiles
+the standalone render benchmark on both platforms. Pushes and pull requests
+build packages without launching them. Manual Desktop smoke runs and
+Release CI also run the [package test](../crates/oven-desktop/tests/package/mod.rs).
+It stages the regular executable in a temporary directory and starts the
+packaged application with `--window-check` to verify startup and shutdown.
+The application excludes the GPUI test harness and benchmark scenes.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
 Desktop smoke uses a separate cache and builds with optimization level 1
@@ -519,7 +524,7 @@ characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
 On hosted Windows runners it installs and upgrades the package, launches
 it once and runs the uninstaller. For a local macOS package check, run
-`cargo test --release --locked -p oven-desktop --features e2e --test window -- --ignored packaged_window`.
+`cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window`.
 
 Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input

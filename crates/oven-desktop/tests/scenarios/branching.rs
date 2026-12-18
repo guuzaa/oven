@@ -1,16 +1,17 @@
 use super::*;
 
 pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
-    run.step("Given a completed assistant reply", |desktop, w, cx| {
+    let answer = run.step("Given a completed assistant reply", |desktop, _, _| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
         let position = chat
             .list
             .bounds_for_item(chat.list.item_count().checked_sub(1)?)?
             .center();
-        right_click(position, w, cx);
-        Some(())
+        Some(position)
     })?;
+    run.app
+        .simulate_mouse_down(answer, gpui::MouseButton::Right, Default::default());
     run.step("Then its menu offers Copy", |desktop, w, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -24,7 +25,7 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
         assert!(desktop.menu.is_none());
         Some(())
     })?;
-    let original = run.step("When the footer creates a branch", |desktop, w, cx| {
+    let (original, button) = run.step("When the footer creates a branch", |desktop, _, _| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
         let bounds = chat
@@ -36,9 +37,9 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
             bounds.bottom() - px(25.),
         );
         let original = chat.frame.levels.session.id.clone()?;
-        left_click(position, w, cx);
-        Some(original)
+        Some((original, position))
     })?;
+    run.app.simulate_click(button, Default::default());
     run.step(
         "Then the new session retains the reply",
         |desktop, w, cx| {
@@ -57,7 +58,7 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step(
+    let selection = run.step(
         "When the user selects the original prompt",
         |desktop, w, cx| {
             let editor = desktop.editor.as_ref()?;
@@ -78,10 +79,11 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
                     cx,
                 )
             });
-            right_click(bounds.origin + gpui::point(px(5.), px(6.)), w, cx);
-            Some(())
+            Some(bounds.origin + gpui::point(px(5.), px(6.)))
         },
     )?;
+    run.app
+        .simulate_mouse_down(selection, gpui::MouseButton::Right, Default::default());
     run.step("When the edited prompt is branched", |desktop, w, cx| {
         let editor = desktop.editor.as_ref()?;
         assert_eq!(

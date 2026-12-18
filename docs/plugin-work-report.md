@@ -75,7 +75,7 @@ done
 python3 scripts/profile-plugins.py "$base/target/release" target/release
 cargo run --release --locked -p oven-lua --example profile -- 32
 python3 crates/oven-desktop/package/package_check.py target/release --cli-only
-cargo test --release --locked -p oven-desktop --features e2e --test window
+cargo test --release --locked -p oven-desktop scenarios::
 ```
 
 ## 验证与发布边界

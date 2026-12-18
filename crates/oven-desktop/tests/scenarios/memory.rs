@@ -1,6 +1,11 @@
 use super::*;
 
-pub(super) fn restore(run: &mut Scenario) -> anyhow::Result<()> {
+#[gpui::test]
+fn restore_session_memory_and_handoff(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, restore);
+}
+
+fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     run.step("Given a saved format-2 session", |desktop, _, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -92,19 +97,19 @@ pub(super) fn restore(run: &mut Scenario) -> anyhow::Result<()> {
             chat.notes
                 .body
                 .update(cx, |f, cx| f.set("未保存的编辑".into(), cx));
-            click_section(Section::General, desktop, w, cx);
             Some(())
         },
     )?;
-    run.step("When returning from General", |desktop, w, cx| {
+    click_section(run, Section::General);
+    run.step("When returning from General", |desktop, _, _| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
         assert!(desktop.preferences.open);
         assert_eq!(desktop.preferences.section, Some(Section::General));
         assert_eq!(chat.panel(), Panel::Chat);
-        click_section(Section::Memory, desktop, w, cx);
         Some(())
     })?;
+    click_section(run, Section::Memory);
     run.step("Then the draft and focus survive", |desktop, w, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -181,19 +186,13 @@ fn check_note_list(notes: &mut crate::desktop::memory::Notes) -> bool {
     empty
 }
 
-fn click_section(
-    section: Section,
-    desktop: &mut Desktop,
-    w: &mut Window,
-    cx: &mut Context<Desktop>,
-) {
-    if w.viewport_size() == gpui::size(px(780.), px(580.)) {
-        let index = Section::available(true)
-            .iter()
-            .position(|&item| item == section)
-            .unwrap();
-        left_click(gpui::point(px(100.), px(110. + 46. * index as f32)), w, cx);
-    } else {
-        desktop.show_section(section, cx);
-    }
+fn click_section(run: &mut Scenario, section: Section) {
+    let index = Section::available(true)
+        .iter()
+        .position(|&item| item == section)
+        .unwrap();
+    run.app.simulate_click(
+        gpui::point(px(100.), px(110. + 46. * index as f32)),
+        Default::default(),
+    );
 }

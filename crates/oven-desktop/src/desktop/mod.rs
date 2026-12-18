@@ -16,15 +16,15 @@ mod mentions;
 mod menu;
 mod preferences;
 mod provider;
-#[cfg(feature = "render-bench")]
+#[cfg(test)]
 #[path = "../../benches/render/mod.rs"]
 pub(crate) mod render_bench;
-#[cfg(any(test, feature = "render-bench"))]
+#[cfg(test)]
 #[path = "../../tests/common/sample_history.rs"]
 mod sample_history;
-#[cfg(feature = "e2e")]
+#[cfg(test)]
 #[path = "../../tests/scenarios/mod.rs"]
-pub(crate) mod scenarios;
+mod scenarios;
 mod sessions;
 mod sidebar;
 mod tasks;
@@ -57,7 +57,7 @@ pub struct Desktop {
     git_branch: Option<String>,
     branch_revision: u64,
     navigation: Navigation,
-    #[cfg(feature = "render-bench")]
+    #[cfg(test)]
     pub(crate) render_check: Option<render_bench::RenderCheck>,
     regions: view::Regions,
     sidebar: sidebar::Sidebar,
@@ -75,7 +75,6 @@ pub struct Desktop {
     preview: Option<oven_llm::ImageRef>,
 }
 impl Desktop {
-    #[cfg(any(feature = "e2e", feature = "render-bench"))]
     pub(crate) fn project_ready(&self) -> Option<bool> {
         if self.navigation.loading() || self.refocus {
             return None;
@@ -109,7 +108,7 @@ impl Desktop {
             git_branch: None,
             branch_revision: 0,
             navigation: Default::default(),
-            #[cfg(feature = "render-bench")]
+            #[cfg(test)]
             render_check: None,
             regions: view::Regions::new(cx),
             sidebar: sidebar::Sidebar::new(pins, cx),

@@ -4570,7 +4570,6 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
- "gpui_platform_apple",
  "indexmap",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",

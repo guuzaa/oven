@@ -1,7 +1,7 @@
 //! Exercise the packaging scripts without replacing the release artifacts.
 use super::{
     EXE,
-    common::{check_recent, run},
+    process::{check_recent, run},
 };
 use anyhow::{Result, ensure};
 use std::{fs, path::Path};
@@ -18,7 +18,7 @@ async fn packaged_window() -> Result<()> {
 async fn platform(root: &Path) -> Result<()> {
     run(
         Command::new("bash")
-            .args(["package/macos.sh", "--e2e"])
+            .args(["package/macos.sh", "--smoke-test"])
             .arg(root)
             .arg(EXE),
         60,

@@ -1,11 +1,23 @@
 use super::*;
 
-pub(super) fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
+#[gpui::test]
+fn headless_first_chat(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::first_chat, |run| {
+        first_chat(run)?;
+        branching::branch(run)
+    });
+}
+
+fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
+    let project = fixture_home(".first-chat-test")?
+        .join("首次 对话")
+        .canonicalize()?;
     run.step(
         "Given an empty home and local provider",
         |desktop, _, cx| {
             let active = desktop.active?;
             let chat = desktop.chats.get_mut(&active)?;
+            assert_eq!(chat.root.canonicalize().unwrap(), project);
             assert!(open_first_setup(chat, cx)?);
             chat.select_mode(AgentMode::Ask);
             Some(())
@@ -151,14 +163,7 @@ pub(super) fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
 }
 
 fn open_first_setup(chat: &mut crate::desktop::Chat, cx: &mut Context<Desktop>) -> Option<bool> {
-    // Only the first-chat fixture creates this empty, isolated test home.
-    let home = std::env::home_dir()?;
-    if chat.panel() != Panel::Chat
-        || !home.file_name()?.to_str()?.starts_with("oven-chat-")
-        || !home.join(".first-chat-test").is_file()
-        || !chat.frame.levels.provider.needs_setup()
-        || chat.root.canonicalize().ok()? != home.join("首次 对话").canonicalize().ok()?
-    {
+    if chat.panel() != Panel::Chat || !chat.frame.levels.provider.needs_setup() {
         return Some(false);
     }
     let bounds = chat.composer.draft.read(cx).bounds();

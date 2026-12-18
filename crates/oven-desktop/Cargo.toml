@@ -9,14 +9,11 @@ publish = false
 [lints]
 workspace = true
 
-[features]
-render-bench = []
-e2e = ["gpui/test-support", "dep:gpui_platform_apple", "dep:axum", "dep:futures", "dep:sha2"]
+[[bench]]
+name = "render"
+harness = false
 
 [dependencies]
-axum = { workspace = true, optional = true }
-futures = { workspace = true, optional = true }
-sha2 = { version = "0.11", optional = true }
 oven-app = { workspace = true }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }
@@ -37,7 +34,6 @@ url = "2"
 uuid = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-gpui_platform_apple = { version = "=0.3.0", optional = true, features = ["font-kit"] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSString"] }
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
@@ -52,7 +48,6 @@ embed-resource = "3"
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempdir = { workspace = true }
-
-[[test]]
-name = "window"
-required-features = ["e2e"]
+axum = { workspace = true }
+futures = { workspace = true }
+sha2 = "0.11"
