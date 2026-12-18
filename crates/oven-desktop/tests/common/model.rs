@@ -99,10 +99,11 @@ async fn reply(
     Ok(Sse::new(chunks))
 }
 
-pub async fn first_chat(driver: super::Driver, exe: &Path) -> Result<()> {
+pub async fn first_chat(exe: &Path) -> Result<()> {
+    // Given an approved review plugin and a loopback model.
     let dir = tempfile::Builder::new().prefix("oven-chat-").tempdir()?;
     let home = dir.path();
-    fs::write(home.join(".package-test"), "")?;
+    fs::write(home.join(".first-chat-test"), "")?;
     let project = home.join("首次 对话");
     let plugin = project.join(".oven/plugins/review.js");
     fs::create_dir_all(plugin.parent().unwrap())?;
@@ -130,8 +131,10 @@ pub async fn first_chat(driver: super::Driver, exe: &Path) -> Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let server = tokio::spawn(axum::serve(listener, router).into_future());
+
+    // When the user configures the provider, sends a prompt and branches.
     let result = run(
-        window(driver, exe, home, &project)
+        window(exe, home, &project)
             .arg("--first-chat")
             .env("OVEN_TEST_PORT", port.to_string()),
         40,
@@ -140,6 +143,8 @@ pub async fn first_chat(driver: super::Driver, exe: &Path) -> Result<()> {
     .await;
     server.abort();
     result?;
+
+    // Then there is one turn and only the user-visible prompt is saved.
     ensure!(
         model.rejected.load(Relaxed) == 1 && model.turns.load(Relaxed) == 1,
         "expected one rejection and one reply"

@@ -30,21 +30,10 @@ pub async fn run(cmd: &mut Command, seconds: u64, expected: i32) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-pub enum Driver {
-    Headless,
-    #[cfg(any(target_os = "macos", windows))]
-    Native,
-}
-
-fn window(driver: Driver, exe: &Path, home: &Path, project: &Path) -> Command {
+fn window(exe: &Path, home: &Path, project: &Path) -> Command {
     let mut cmd = Command::new(exe);
     cmd.current_dir(project)
-        .arg(match driver {
-            Driver::Headless => "--headless-check",
-            #[cfg(any(target_os = "macos", windows))]
-            Driver::Native => "--window-check",
-        })
+        .arg("--headless-check")
         .arg(project)
         .env("HOME", home)
         .env("USERPROFILE", home)
@@ -102,6 +91,7 @@ impl Fixture {
         let project = root.path().join("示例 项目");
         let settings = home.join(".oven");
         fs::create_dir_all(settings.join("sessions"))?;
+        fs::write(home.join(".settings-test"), "")?;
         fs::write(settings.join("desktop-language"), "zh-CN")?;
         fs::create_dir_all(project.join(".oven/memory"))?;
         fs::write(
@@ -129,20 +119,10 @@ impl Fixture {
         })
     }
 
-    pub async fn check(&self, driver: Driver, exe: &Path, upgrade: bool) -> Result<()> {
-        let mut cmd = window(driver, exe, &self.home, &self.project);
-        if upgrade {
-            cmd.arg("--check-upgrade");
-        }
+    pub async fn check(&self, exe: &Path, scenario: &str) -> Result<()> {
+        let mut cmd = window(exe, &self.home, &self.project);
+        cmd.arg(scenario);
         run(&mut cmd, 40, 0).await.context("open project")?;
-        // AppKit can terminate before main returns. Require a nonzero exit on failure.
-        let broken = self.root.path().join("broken");
-        fs::create_dir_all(&broken)?;
-        fs::write(broken.join(".oven.toml"), "[broken")?;
-        // The malformed project intentionally emits a startup error.
-        let mut invalid = window(driver, exe, &self.home, &broken);
-        invalid.stderr(std::process::Stdio::null());
-        run(&mut invalid, 40, 1).await.context("invalid project")?;
         check_recent(&self.home, &self.project)?;
         ensure!(
             !self.project.join(".oven/trace").exists(),
@@ -159,6 +139,29 @@ impl Fixture {
                     .with_context(|| format!("invalid trace {path:?}"))?;
             }
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "render-bench")]
+    pub fn seed_benchmark_notes(&self) -> Result<()> {
+        let folder = self.project.join(".oven/memory");
+        for i in 1..1000 {
+            fs::copy(
+                folder.join("upgrade.md"),
+                folder.join(format!("note-{i:04}.md")),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub async fn reject_invalid(&self, exe: &Path) -> Result<()> {
+        let broken = self.root.path().join("broken");
+        fs::create_dir_all(&broken)?;
+        fs::write(broken.join(".oven.toml"), "[broken")?;
+        // The malformed project intentionally emits a startup error.
+        let mut invalid = window(exe, &self.home, &broken);
+        invalid.stderr(std::process::Stdio::null());
+        run(&mut invalid, 40, 1).await.context("invalid project")?;
         Ok(())
     }
 

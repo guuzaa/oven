@@ -5,6 +5,8 @@ mod chat;
 mod connection;
 use connection::OpenRequest;
 mod extensions;
+#[cfg(test)]
+mod gpui_tests;
 mod handoff;
 mod images;
 mod keyboard;
@@ -14,12 +16,19 @@ mod mentions;
 mod menu;
 mod preferences;
 mod provider;
+#[cfg(feature = "render-bench")]
+#[path = "../../benches/render/mod.rs"]
+pub(crate) mod render_bench;
+#[cfg(any(test, feature = "render-bench"))]
+#[path = "../../tests/common/sample_history.rs"]
+mod sample_history;
+#[cfg(feature = "e2e")]
+#[path = "../../tests/scenarios/mod.rs"]
+pub(crate) mod scenarios;
 mod sessions;
 mod sidebar;
 mod tasks;
 mod view;
-#[cfg(feature = "e2e")]
-mod window_check;
 use crate::{
     i18n::{Caption, Key, Locale},
     runtime::{self, Workers},
@@ -36,8 +45,6 @@ use preferences::{Dropdown, MODES, Section};
 use sessions::{ChatId, Navigation};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
-#[cfg(feature = "e2e")]
-pub(crate) use window_check::{RenderCheck, WindowCheck};
 
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
 
@@ -50,8 +57,8 @@ pub struct Desktop {
     git_branch: Option<String>,
     branch_revision: u64,
     navigation: Navigation,
-    #[cfg(feature = "e2e")]
-    pub(crate) render_check: Option<window_check::RenderCheck>,
+    #[cfg(feature = "render-bench")]
+    pub(crate) render_check: Option<render_bench::RenderCheck>,
     regions: view::Regions,
     sidebar: sidebar::Sidebar,
     chat_layout: view::layout::ChatLayout,
@@ -68,6 +75,19 @@ pub struct Desktop {
     preview: Option<oven_llm::ImageRef>,
 }
 impl Desktop {
+    #[cfg(any(feature = "e2e", feature = "render-bench"))]
+    pub(crate) fn project_ready(&self) -> Option<bool> {
+        if self.navigation.loading() || self.refocus {
+            return None;
+        }
+        Some(
+            self.error.is_none()
+                && self
+                    .active
+                    .is_some_and(|id| self.chats[&id].error().is_none()),
+        )
+    }
+
     pub fn new(
         owner: Arc<Workers>,
         startup: runtime::Startup,
@@ -89,7 +109,7 @@ impl Desktop {
             git_branch: None,
             branch_revision: 0,
             navigation: Default::default(),
-            #[cfg(feature = "e2e")]
+            #[cfg(feature = "render-bench")]
             render_check: None,
             regions: view::Regions::new(cx),
             sidebar: sidebar::Sidebar::new(pins, cx),

@@ -8,13 +8,13 @@ mod ui;
 use desktop::Desktop;
 use gpui::{prelude::*, *};
 use runtime::Workers;
-#[cfg(feature = "e2e")]
+#[cfg(any(feature = "e2e", feature = "render-bench"))]
 use std::{cell::Cell, rc::Rc, time::Duration};
 use std::{path::PathBuf, sync::Arc};
 use tokio::runtime::Runtime;
 fn main() -> anyhow::Result<()> {
     oven_app::init_plugin_processes();
-    #[cfg(feature = "e2e")]
+    #[cfg(feature = "render-bench")]
     let started = std::time::Instant::now();
     // Finder doesn't inherit the terminal's PATH. Set it before starting threads.
     #[cfg(target_os = "macos")]
@@ -43,12 +43,7 @@ fn main() -> anyhow::Result<()> {
     }
     let rt = Runtime::new()?;
     let (project, mode) = startup_project()?;
-    let window_check = mode != Launch::App;
-    #[cfg(feature = "e2e")]
-    let measure = window_check
-        && std::env::args_os()
-            .nth(4)
-            .is_some_and(|a| a == "--measure-render");
+    let is_check = mode != Launch::App;
     // Overlap disk reads with platform and window initialization.
     let (configured, ready) = tokio::sync::oneshot::channel();
     let preferences = rt.spawn_blocking(move || {
@@ -68,7 +63,7 @@ fn main() -> anyhow::Result<()> {
     #[cfg(feature = "e2e")]
     if mode == Launch::Headless {
         let ((lang, general), pins) = workers.rt.block_on(preferences)?;
-        let result = headless_check(|w, cx| {
+        let result = desktop::scenarios::run(|w, cx| {
             cx.set_global(lang);
             cx.set_global(general);
             cx.new(|cx| Desktop::new(workers.clone(), startup, pins, w, cx))
@@ -76,20 +71,20 @@ fn main() -> anyhow::Result<()> {
         workers.shutdown();
         return result;
     }
-    #[cfg(feature = "e2e")]
+    #[cfg(any(feature = "e2e", feature = "render-bench"))]
     let checked = Rc::new(Cell::new(false));
-    #[cfg(feature = "e2e")]
+    #[cfg(any(feature = "e2e", feature = "render-bench"))]
     let passed = checked.clone();
-    #[cfg(feature = "e2e")]
+    #[cfg(any(feature = "e2e", feature = "render-bench"))]
     let quit_status = checked.clone();
     let owner = workers.clone();
-    #[cfg(feature = "e2e")]
+    #[cfg(feature = "render-bench")]
     let platform_start = started.elapsed();
     gpui_platform::application()
         .with_assets(ui::Icons)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
-            #[cfg(feature = "e2e")]
+            #[cfg(feature = "render-bench")]
             let app_ready = started.elapsed();
             let ((lang, general), pins) = owner
                 .rt
@@ -105,31 +100,32 @@ fn main() -> anyhow::Result<()> {
             cx.on_app_quit(move |_| {
                 shutdown.shutdown();
                 // AppKit may terminate directly, without returning from Application::run.
-                #[cfg(feature = "e2e")]
-                if window_check {
+                #[cfg(any(feature = "e2e", feature = "render-bench"))]
+                if is_check {
                     if !quit_status.get() {
                         eprintln!("Desktop window check failed");
                         std::process::exit(1);
                     }
-                    println!("Oven window, project, mode update and conversation verified");
+                    println!("Oven project opened and workers stopped");
                 }
                 async {}
             })
             .detach();
-            let options = window_options(window_check, cx);
-            #[cfg(feature = "e2e")]
+            let options = window_options(is_check, cx);
+            #[cfg(feature = "render-bench")]
             let window_start = started.elapsed();
             cx.open_window(options, move |w, cx| {
-                #[cfg(feature = "e2e")]
+                #[cfg(feature = "render-bench")]
                 let window_ready = started.elapsed();
                 w.set_window_title("Oven");
                 cx.new(move |cx| {
                     let desktop = Desktop::new(owner, startup, pins, w, cx);
-                    #[cfg(feature = "e2e")]
+                    #[cfg(feature = "render-bench")]
                     let mut desktop = desktop;
-                    #[cfg(feature = "e2e")]
-                    if window_check {
-                        if measure {
+                    #[cfg(any(feature = "e2e", feature = "render-bench"))]
+                    if is_check {
+                        #[cfg(feature = "render-bench")]
+                        if mode == Launch::Benchmark {
                             eprintln!(
                                 "launch {} {} {} {}",
                                 platform_start.as_micros(),
@@ -137,9 +133,10 @@ fn main() -> anyhow::Result<()> {
                                 (window_start - app_ready).as_micros(),
                                 (window_ready - window_start).as_micros()
                             );
-                            desktop.render_check = Some(desktop::RenderCheck::new(started));
+                            desktop.render_check =
+                                Some(desktop::render_bench::RenderCheck::new(started));
                         }
-                        run_window_check(passed, cx);
+                        verify_native_startup(passed, cx);
                     }
                     desktop
                 })
@@ -148,8 +145,8 @@ fn main() -> anyhow::Result<()> {
             cx.activate(true);
         });
     workers.shutdown();
-    #[cfg(feature = "e2e")]
-    if window_check {
+    #[cfg(any(feature = "e2e", feature = "render-bench"))]
+    if is_check {
         anyhow::ensure!(checked.get(), "desktop window check failed");
     }
     Ok(())
@@ -159,9 +156,9 @@ fn minimum_size() -> Size<Pixels> {
     size(px(780.), px(580.))
 }
 
-fn window_options(window_check: bool, cx: &App) -> WindowOptions {
+fn window_options(is_check: bool, cx: &App) -> WindowOptions {
     let minimum = minimum_size();
-    let initial = if window_check {
+    let initial = if is_check {
         minimum
     } else {
         size(px(1080.), px(760.))
@@ -180,12 +177,9 @@ fn window_options(window_check: bool, cx: &App) -> WindowOptions {
     }
 }
 
-#[cfg(feature = "e2e")]
-fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
+#[cfg(any(feature = "e2e", feature = "render-bench"))]
+fn verify_native_startup(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
     cx.spawn(async move |view, cx| {
-        let mut check = desktop::WindowCheck::default();
-        // The upgrade path takes dozens of frames. Leave headroom for slow CI
-        // renders and still report the last stage before the harness kills the app.
         let started = std::time::Instant::now();
         let failure = loop {
             if started.elapsed() >= Duration::from_secs(30) {
@@ -194,7 +188,13 @@ fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
             cx.background_executor()
                 .timer(Duration::from_millis(100))
                 .await;
-            match view.update_in(cx, |s, w, cx| check.advance(s, w, cx)) {
+            match view.update_in(cx, |s, _w, _cx| {
+                #[cfg(feature = "render-bench")]
+                if s.render_check.is_some() {
+                    return desktop::render_bench::advance(s, _w, _cx);
+                }
+                s.project_ready()
+            }) {
                 Ok(Some(true)) => {
                     passed.set(true);
                     break None;
@@ -206,7 +206,7 @@ fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
         };
         if let Some(failure) = failure {
             eprintln!(
-                "Window check stopped at {check:?} after {:?}: {failure}",
+                "Native check stopped after {:?}: {failure}",
                 started.elapsed()
             );
         }
@@ -215,10 +215,11 @@ fn run_window_check(passed: Rc<Cell<bool>>, cx: &mut Context<Desktop>) {
     .detach();
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Launch {
     App,
     NativeCheck,
+    Benchmark,
     Headless,
 }
 
@@ -226,15 +227,23 @@ fn startup_project() -> anyhow::Result<(Option<PathBuf>, Launch)> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     let mode = match first.as_deref().and_then(|arg| arg.to_str()) {
+        Some("--render-bench") => Launch::Benchmark,
         Some("--window-check") => Launch::NativeCheck,
         Some("--headless-check") => Launch::Headless,
         _ => Launch::App,
     };
     let project = if mode != Launch::App {
-        anyhow::ensure!(
-            cfg!(feature = "e2e"),
-            "desktop check requires the e2e feature"
-        );
+        if mode == Launch::Benchmark {
+            anyhow::ensure!(
+                cfg!(feature = "render-bench"),
+                "benchmark requires render-bench"
+            );
+        } else {
+            anyhow::ensure!(
+                cfg!(feature = "e2e"),
+                "desktop check requires the e2e feature"
+            );
+        }
         let path = args.next().map(PathBuf::from).filter(|p| p.is_dir());
         anyhow::ensure!(path.is_some(), "desktop check requires a project directory");
         path
@@ -244,39 +253,4 @@ fn startup_project() -> anyhow::Result<(Option<PathBuf>, Launch)> {
     .map(std::path::absolute)
     .transpose()?;
     Ok((project, mode))
-}
-
-#[cfg(feature = "e2e")]
-fn headless_check(
-    build: impl FnOnce(&mut Window, &mut App) -> Entity<Desktop>,
-) -> anyhow::Result<()> {
-    // Construct the text system directly so no native platform or event loop starts.
-    #[cfg(target_os = "macos")]
-    let text = Arc::new(gpui_platform_apple::AppleTextSystem::new());
-    #[cfg(not(target_os = "macos"))]
-    let text = Arc::new(NoopTextSystem::new());
-    let mut app = HeadlessAppContext::with_asset_source(text, Arc::new(ui::Icons));
-    let window = app.open_window(minimum_size(), build)?;
-    let mut check = desktop::WindowCheck::default();
-    let started = std::time::Instant::now();
-    loop {
-        app.advance_clock(Duration::from_millis(100));
-        app.run_until_parked();
-        // Deliver deferred layout work such as scrolling a validation error into view.
-        app.update_window(window.into(), |_, w, cx| w.simulate_next_frame(cx))?;
-        anyhow::ensure!(
-            started.elapsed() < Duration::from_secs(30),
-            "timeout at {check:?}"
-        );
-        let stage = std::mem::discriminant(&check);
-        match window.update(&mut app, |view, w, cx| check.advance(view, w, cx))? {
-            Some(true) => return Ok(()),
-            Some(false) => anyhow::bail!("unexpected state at {check:?}"),
-            // Tokio and the loopback model run outside GPUI's virtual clock.
-            None if stage == std::mem::discriminant(&check) => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            None => {}
-        }
-    }
 }

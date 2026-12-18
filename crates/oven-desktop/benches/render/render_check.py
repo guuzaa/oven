@@ -48,14 +48,14 @@ def measure(binary, language):
         env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
         for key in ("OVEN_API_KEY", "OVEN_BASE_URL", "OVEN_MODEL"):
             env.pop(key, None)
-        cmd = [binary.resolve(), "--window-check", project, "--check-upgrade", "--measure-render"]
+        cmd = [binary.resolve(), "--render-bench", project]
         if sys.platform == "darwin":
             cmd = ["/usr/bin/time", "-l", *cmd]
         run = subprocess.run(cmd, cwd=project, env=env, timeout=45,
                              stderr=subprocess.PIPE, encoding="utf-8")
         if run.returncode:
             raise RuntimeError(run.stderr)
-        samples = {"chat": [], "notes": []}
+        samples = {}
         phases = {}
         for line in run.stderr.splitlines():
             if line.startswith("render "):
@@ -70,10 +70,13 @@ def measure(binary, language):
                 print("  ".join(f"{name} {ms:.3f} ms" for name, ms in zip(names, values)))
             elif "maximum resident set size" in line:
                 print(f"Peak RSS {int(line.split()[0]) / 2**20:.1f} MiB")
-        if "startup" in samples and not {"project", "settings-enter"} <= samples.keys():
-            raise RuntimeError("Incomplete startup or animation measurement")
-        if "intro" in samples and not {"mode-enter", "reading", "stream", "stream-work", "stream-latency"} <= samples.keys():
-            raise RuntimeError("Incomplete transitions or streaming measurement")
+        required = {
+            *TRANSITIONS, "startup", "project", "mode-change", "draft", "reading",
+            "chat", "stream", "stream-work", "stream-latency", "notes-open", "notes", "search",
+        }
+        missing = required - samples.keys()
+        if missing:
+            raise RuntimeError(f"Missing measurements: {sorted(missing)}")
         for stage, times in samples.items():
             if stage == "notes-open":
                 print(f"notes open to paint {times[0]:.3f} ms")

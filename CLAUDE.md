@@ -35,7 +35,7 @@ Oven is a lightweight agent harness. Before making a technical decision, record 
 - Keep Conversation, Changes and Trace in a stable header. At narrow widths, collapse tab labels to icons with tooltips and accessible names. Preserve native window controls and dragging on macOS.
 - Center the composer in an empty chat and dock it below an active conversation. Keep attachments, mode, model and send on one row. Keep tool summaries compact and expandable, with failures and pending requests clearly visible.
 - Preserve keyboard navigation, visible focus, localized labels and reduced-motion behavior. Keep animations brief and avoid moving controls while a user is responding to a request.
-- For visual changes, compare both themes with the preview at the minimum window size (780 × 580) and the default size (1080 × 760). Check long titles, empty and active chats, Changes, Trace and Settings. Extend the native window checks when interactions change.
+- For visual changes, compare both themes with the preview at the minimum window size (780 × 580) and the default size (1080 × 760). Check long titles, empty and active chats, Changes, Trace and Settings. Extend the headless GPUI tests when interactions change.
 
 # Commands
 - `cargo run -r` to build in release mode 

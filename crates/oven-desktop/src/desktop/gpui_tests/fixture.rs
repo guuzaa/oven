@@ -1,0 +1,87 @@
+use super::*;
+
+use crate::model::Projection;
+use oven_app::{AgentId, AgentMode, AppLevels, AppPhase, AppState};
+
+fn state() -> AppState {
+    AppState {
+        modes: Arc::new(vec![AgentMode::Agent, AgentMode::Ask, AgentMode::Plan]),
+        plugins: Default::default(),
+        bundled_commands: Default::default(),
+        plugin_review: None,
+        plugin_notice: None,
+        plugin_status: Default::default(),
+        revision: 0,
+        pending_request: None,
+        queued_inputs: Default::default(),
+        levels: AppLevels {
+            phase: AppPhase::Idle,
+            agent_id: AgentId(1),
+            subagents: Arc::default(),
+            mode: AgentMode::Agent,
+            model: "openai/example".into(),
+            reasoning_effort: None,
+            provider: Default::default(),
+            configured_providers: vec![],
+            todos: Default::default(),
+            last_turn_usage: Default::default(),
+            context_tokens: 0,
+            context_window: None,
+            session: Default::default(),
+            models: vec![],
+        },
+        history: Arc::default(),
+    }
+}
+
+pub(super) fn add_chat(d: &mut Desktop, cx: &mut Context<Desktop>) -> ChatId {
+    let id = d.navigation.begin(None).unwrap();
+    assert!(d.navigation.finish(id, None));
+    let root = std::path::PathBuf::from("fixture");
+    d.sidebar.merge_recent(vec![root.clone()]);
+    let frame = Projection::new(state(), None).snapshot();
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+    let chat = Chat::new(root, None, frame, tx, None, ready(()), cx);
+    d.chats.insert(id, chat);
+    d.active = Some(id);
+    d.navigation.touch(id);
+    d.refocus = true;
+    cx.notify();
+    id
+}
+
+pub(super) struct Ui {
+    view: Entity<Desktop>,
+    pub cx: VisualTestContext,
+}
+impl Ui {
+    pub fn new(cx: &mut TestAppContext) -> Self {
+        let (view, mut cx) = desktop(cx);
+        view.update(&mut cx, add_chat);
+        Self { view, cx }
+    }
+
+    pub fn chat<R>(
+        &mut self,
+        f: impl FnOnce(&mut Chat, &mut Window, &mut Context<Desktop>) -> R,
+    ) -> R {
+        self.step(|d, w, cx| {
+            let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
+            f(chat, w, cx)
+        })
+    }
+
+    pub fn step<R>(
+        &mut self,
+        f: impl FnOnce(&mut Desktop, &mut Window, &mut Context<Desktop>) -> R,
+    ) -> R {
+        self.cx.update(|w, cx| w.simulate_next_frame(cx));
+        self.cx.update(|w, cx| {
+            self.view.update(cx, |d, cx| {
+                let value = f(d, w, cx);
+                cx.notify();
+                value
+            })
+        })
+    }
+}

@@ -1,30 +1,8 @@
-//! Exercise virtualized history after the last persistence check. All rows
+//! Exercise virtualized history after measuring the notes list. All rows
 //! live in the benchmark window only and never enter the session store.
+use super::sample_history::COUNT;
 use super::*;
 use crate::desktop::{sessions::Target, sidebar::SearchTarget};
-use crate::runtime::SavedChat;
-
-const COUNT: usize = 5000;
-const QUERY: &str = "oven-sidebar-fixture";
-
-pub(super) fn begin(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>) {
-    let root = desktop.chats[&desktop.active.unwrap()].root.clone();
-    let rows = (0..COUNT)
-        .map(|i| {
-            let row = SavedChat {
-                title: format!("{QUERY} 对话 {i}"),
-                modified: std::time::SystemTime::UNIX_EPOCH,
-            };
-            (format!("fixture-{i:04}"), row)
-        })
-        .collect();
-    desktop.sidebar.update_history([(root, rows)].into());
-    desktop.show_search(w, cx);
-    desktop
-        .sidebar
-        .search
-        .update(cx, |f, cx| f.set(QUERY.into(), cx));
-}
 
 pub(super) fn advance(
     desktop: &mut Desktop,

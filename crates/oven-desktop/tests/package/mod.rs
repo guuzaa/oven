@@ -1,7 +1,7 @@
 //! Exercise the packaging scripts without replacing the release artifacts.
 use super::{
     EXE,
-    common::{Driver, Fixture, first_chat, run},
+    common::{check_recent, run},
 };
 use anyhow::{Result, ensure};
 use std::{fs, path::Path};
@@ -11,14 +11,11 @@ use tokio::process::Command;
 #[ignore = "requires native packaging tools and a disposable Windows runner"]
 async fn packaged_window() -> Result<()> {
     let root = tempfile::tempdir()?;
-    let fixture = Fixture::new()?;
-    platform(root.path(), &fixture).await?;
-    fixture.verify()
+    platform(root.path()).await
 }
 
 #[cfg(target_os = "macos")]
-async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
-    use super::common::check_recent;
+async fn platform(root: &Path) -> Result<()> {
     run(
         Command::new("bash")
             .args(["package/macos.sh", "--e2e"])
@@ -73,17 +70,14 @@ async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
     )
     .await?;
     ensure!(
-        fs::read_to_string(log)?.contains("mode update and conversation verified"),
+        fs::read_to_string(log)?.contains("Oven project opened and workers stopped"),
         "Launch Services check incomplete"
     );
-    check_recent(&home, &project)?;
-    let exe = bundle.join("Contents/MacOS/Oven");
-    first_chat(Driver::Native, &exe).await?;
-    fixture.check(Driver::Native, &exe, true).await
+    check_recent(&home, &project)
 }
 
 #[cfg(windows)]
-async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
+async fn platform(root: &Path) -> Result<()> {
     // Inno registers an uninstaller for the current Windows user.
     ensure!(
         std::env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted"),
@@ -101,7 +95,12 @@ async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
     let dest = root.join("Oven install");
     let exe = dest.join("Oven.exe");
     let flags = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
-    for upgrade in [false, true] {
+    let home = root.join("启动 用户");
+    let project = root.join("启动 项目");
+    fs::create_dir(&home)?;
+    fs::create_dir(&project)?;
+    // Exercise both installation and upgrade before the single launch.
+    for _ in 0..2 {
         run(
             Command::new(root.join("Oven-Windows-x64.exe"))
                 .args(flags)
@@ -111,11 +110,18 @@ async fn platform(root: &Path, fixture: &Fixture) -> Result<()> {
             0,
         )
         .await?;
-        if upgrade {
-            first_chat(Driver::Native, &exe).await?;
-        }
-        fixture.check(Driver::Native, &exe, upgrade).await?;
     }
+    run(
+        Command::new(&exe)
+            .arg("--window-check")
+            .arg(&project)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home),
+        45,
+        0,
+    )
+    .await?;
+    check_recent(&home, &project)?;
     let mut uninstallers = Vec::new();
     for entry in fs::read_dir(&dest)? {
         let path = entry?.path();

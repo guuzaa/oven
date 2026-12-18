@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [features]
+render-bench = []
 e2e = ["gpui/test-support", "dep:gpui_platform_apple", "dep:axum", "dep:futures", "dep:sha2"]
 
 [dependencies]
@@ -49,6 +50,7 @@ gpui = { workspace = true, features = ["windows-manifest"] }
 embed-resource = "3"
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 tempdir = { workspace = true }
 
 [[test]]
