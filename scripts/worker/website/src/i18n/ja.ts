@@ -34,7 +34,7 @@ export default {
     plugins: "プラグイン",
     pluginsTitle: "レビュー項目を\nコマンドに。",
     pluginsBody:
-      "JavaScript ファイル一つで両方のアプリに /review を追加できます。有効化の前にコードと権限を確認してください。プレビューには plugin ブランチのビルドが必要です。",
+      "JavaScript ファイル一つでターミナルとデスクトップアプリに /review を追加できます。どちらも QuickJS を内蔵しているため、Node.js は不要です。プレビューはソースからビルドしてお試しください。",
     pluginsLink: "JavaScript プラグインの使い方と作り方",
     source: "· ソース版プレビュー",
     example: "例",
@@ -69,7 +69,7 @@ export default {
       "macOS と Windows でプロジェクトを開き、操作の承認、ファイル変更の確認、会話の再開ができます。",
     plugins: "JavaScript プラグイン",
     pluginsBody:
-      "JavaScript で /review コマンドの追加、タスク別のプロンプト調整、ツール登録ができます。ターミナルとデスクトップで権限の確認やプラグイン管理ができます。",
+      "JavaScript でコマンドやツールを追加し、フックでツールの呼び出し前や最終回答の送信前にチェックを実行できます。どちらのアプリでも有効化の前にコードと権限を確認できます。",
     knowledge: "プロジェクトの知識",
     knowledgeBody: "モデルや会話をまたいで決定事項を引き継ぎ、メモの出典を調べ、古い指針に印を付けます。",
     roles: "モデルの役割と予算",
@@ -81,7 +81,7 @@ export default {
     planned: "計画中",
     preview: "プレビュー",
     intro: "予定は変更される場合があります。現在の機能は[リリースノート](/releases)をご覧ください。",
-    tryPlugins: "JavaScript プレビューを試す",
+    tryPlugins: "JavaScript プラグインを試す",
   },
   install: {
     os: "OS",
@@ -167,7 +167,7 @@ export default {
     reviewPlan: "レビュー時にファイル名と行番号を示すよう指示するプラグインを追加します。",
     reviewNote: "このプロジェクトの変更をレビューするプロンプトを追加しました。",
     reviewResult: "JavaScript の構文チェックに合格しました。",
-    reviewSummary: "プラグイン対応版で内容を確認し、有効にしてから /review を入力します。",
+    reviewSummary: "/plugins reload を実行し、review を確認して有効にしてから /review を入力します。",
     memory: "メモリの使い方を記載",
     memoryPrompt: "保存したメモリを使わずに Oven を起動する方法を説明して。",
     memoryPlan: "CLI のヘルプを確認し、ガイドに使用例を追加します。",
@@ -271,7 +271,8 @@ export default {
     ask: "入力欄の下にあるモードメニューで **Ask** を選び、次の質問を送ります。",
     traceIntro:
       "`tiny ls` の出力を別のプログラムで読み込めるように、Plan モードで `--json` オプションを追加します。再生ボタンで一連の流れを、左右の矢印キーで一場面ずつ確認できます。",
-    pluginHost: "プラグインの仕様は oven-plugin で定義し、JavaScript コールバックは oven-js で実行します。",
+    pluginHost:
+      "両クライアントとも QuickJS で既定のプロファイル、組み込みツール、コマンド、プラグインを実行します。oven-plugin がプラグイン API を定義し、oven-js が JavaScript コールバックを実行します。",
     effort:
       "最初はモデルの既定値で十分です。難しいバグでもっと時間をかけて考えてほしいときは、プロバイダーを選んで調整できる範囲を確認しましょう。",
     toolsIntro:
@@ -436,7 +437,11 @@ export default {
       "外部プラグインを無効にしても既定の設定には `/loop` があります。目標と繰り返せる確認方法を指定します。",
     retry:
       "同じモデルが実装、テスト、レビューを行います。次のサイクルを要求するのは `loop_retry` だけです。通常の回答、再試行の停滞、予算切れで終了します。",
+    forge:
+      "複数のターンにわたる作業には [Forge](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge) をインストールします。`/forge <目標>` で開始し、`/forge status` で進捗を確認します。`/forge resume` で保存済みのチェックポイントから再開できます。",
     save: "[review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js) を保存して[承認](#plugins)すると `/review` が追加されます。",
+    profileBody:
+      "プラグインは既定の設定で使えます。プロファイルを変更するには、`~/.oven/config.toml` の `[runtime]` に `js` を設定し、新しいセッションを開始します。プロジェクトの `.oven.toml` に JavaScript は記述できません。スクリプトを共有する場合は `.oven/plugins/` に置き、各自で確認して承認します。",
     header:
       'ヘッダーで ID、API、機能を設定します。`/review` は既定値を使います。`/review tests` では `args` が `"tests"` になります。`instructions` の追加には `prompt` が必要です。',
     cases:

@@ -34,7 +34,7 @@ export default {
     plugins: "플러그인",
     pluginsTitle: "검토 목록을\n 명령 하나로 만드세요.",
     pluginsBody:
-      "JavaScript 파일 하나로 두 앱에 /review를 추가합니다. 활성화 전에 코드와 권한을 검토하세요. 미리 보려면 plugin 브랜치에서 직접 빌드해야 합니다.",
+      "JavaScript 파일 하나로 터미널과 데스크톱 앱에 /review를 추가하세요. 두 앱 모두 QuickJS를 내장해 Node.js를 설치할 필요가 없습니다. 미리 보려면 소스에서 빌드하세요.",
     pluginsLink: "JavaScript 플러그인 사용 및 작성",
     source: "· 소스 미리 보기",
     example: "예시",
@@ -69,7 +69,7 @@ export default {
       "macOS나 Windows에서 프로젝트를 열고 작업을 승인하고 파일 변경을 확인하고 대화를 재개합니다.",
     plugins: "JavaScript 플러그인",
     pluginsBody:
-      "JavaScript 파일로 /review 명령을 추가하고 작업에 맞게 프롬프트를 조정하거나 도구를 등록합니다. 터미널과 데스크톱 앱에서 권한을 검토하고 플러그인을 관리합니다.",
+      "JavaScript로 명령과 도구를 추가하고 훅으로 도구 호출이나 최종 답변 전송 전에 검사를 실행하세요. 두 앱 모두 플러그인을 활성화하기 전에 코드와 권한을 확인할 수 있습니다.",
     knowledge: "프로젝트 지식",
     knowledgeBody:
       "모델과 대화가 바뀌어도 결정 사항을 유지합니다. 메모리 출처를 확인하고 오래된 지침을 표시합니다.",
@@ -83,7 +83,7 @@ export default {
     planned: "계획 중",
     preview: "미리 보기",
     intro: "계획은 바뀔 수 있습니다. 현재 제공되는 기능은 [릴리스 노트](/releases)를 확인하세요.",
-    tryPlugins: "JavaScript 미리 보기 체험",
+    tryPlugins: "JavaScript 플러그인 사용해 보기",
   },
   install: {
     os: "운영 체제",
@@ -169,7 +169,7 @@ export default {
     reviewPlan: "검토 시 파일과 줄 번호를 표시하도록 프로젝트 플러그인을 추가하겠습니다.",
     reviewNote: "프로젝트 변경 검토용 프롬프트를 추가했습니다.",
     reviewResult: "JavaScript 구문 검사를 통과했습니다.",
-    reviewSummary: "플러그인 지원 빌드에서 플러그인을 검토하고 활성화한 뒤 /review를 입력하세요.",
+    reviewSummary: "/plugins reload를 실행하고 review 플러그인을 검토한 뒤 활성화하고 /review를 입력하세요.",
     memory: "메모리 사용법 문서화",
     memoryPrompt: "저장된 메모리 없이 Oven을 시작하는 방법을 설명해 줘.",
     memoryPlan: "CLI 도움말을 확인하고 가이드에 예시를 추가하겠습니다.",
@@ -272,7 +272,8 @@ export default {
     ask: "입력창 아래 모드 메뉴에서 **Ask**를 선택하고 다음 질문을 보내세요.",
     traceIntro:
       "다른 프로그램에서도 `tiny ls`의 출력값을 읽을 수 있도록 Plan 모드로 `--json` 옵션을 추가하는 예시입니다. 재생 버튼을 누르거나 좌우 방향키로 한 장면씩 넘겨 보세요.",
-    pluginHost: "앱은 oven-plugin으로 플러그인 인터페이스를 정의하고 oven-js로 JavaScript 콜백을 실행합니다.",
+    pluginHost:
+      "두 앱 모두 QuickJS로 기본 프로필, 내장 도구, 명령과 플러그인을 실행합니다. oven-plugin은 플러그인 API를 정의하고 oven-js는 JavaScript 콜백을 실행합니다.",
     effort:
       "처음에는 모델 기본값으로 시작하세요. 까다로운 버그를 더 깊이 분석하고 싶다면 제공업체를 골라 모델별로 어떤 설정을 지원하는지 확인하세요.",
     toolsIntro:
@@ -437,7 +438,11 @@ export default {
       "외부 플러그인을 꺼도 기본 프로필에 `/loop`가 있습니다. 목표와 반복 가능한 검증 방법을 지정하세요.",
     retry:
       "같은 모델이 구현, 테스트, 검토를 수행합니다. `loop_retry`만 다음 반복을 요청합니다. 일반 답변, 재시도 정체 또는 예산 소진 시 종료합니다.",
+    forge:
+      "여러 턴에 걸친 작업에는 [Forge](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge)를 설치하세요. `/forge <목표>`로 시작하고 `/forge status`로 진행 상황을 확인하세요. `/forge resume`으로 저장된 체크포인트에서 이어갈 수 있습니다.",
     save: "[review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js)를 저장하고 [승인](#plugins)하면 `/review`가 추가됩니다.",
+    profileBody:
+      "기본 설정으로 플러그인을 사용할 수 있습니다. 프로필을 바꾸려면 `~/.oven/config.toml`의 `[runtime]`에 `js`를 설정하고 새 세션을 시작하세요. 프로젝트의 `.oven.toml`에는 JavaScript를 넣을 수 없습니다. 스크립트를 공유하려면 `.oven/plugins/`에 넣고 팀원 각자가 검토하고 승인하세요.",
     header:
       '헤더가 ID, API, 기능을 설정합니다. `/review`는 기본값을 사용합니다. `/review tests`에서 `args`는 `"tests"`입니다. `instructions` 추가에는 `prompt`가 필요합니다.',
     cases:

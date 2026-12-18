@@ -34,7 +34,7 @@ export default {
     plugins: "Your plugins",
     pluginsTitle: "Turn a review checklist into a command.",
     pluginsBody:
-      "One JavaScript file adds /review to both apps. Check its code and permissions before enabling it. The preview requires building the plugin branch from source.",
+      "Add /review to the terminal and desktop app with one JavaScript file. Both embed QuickJS, so plugins run without Node.js. Build from source to try the preview.",
     pluginsLink: "Use and write JavaScript plugins",
     source: "· Source preview",
     example: "Example",
@@ -69,7 +69,7 @@ export default {
       "Open a project, approve actions, inspect file changes and resume a chat on macOS or Windows.",
     plugins: "JavaScript plugins",
     pluginsBody:
-      "Write a JavaScript file to add a /review command, tailor the prompt for a task or register a tool. Review permissions and manage plugins in the terminal and desktop app.",
+      "Use JavaScript to add commands, register tools and run checks before a tool call or a final answer. Inspect the code and permissions in either app before enabling a plugin.",
     knowledge: "Project knowledge",
     knowledgeBody:
       "Carry decisions between models and conversations. Inspect where a memory came from and flag outdated guidance.",
@@ -83,7 +83,7 @@ export default {
     planned: "Planned",
     preview: "Preview",
     intro: "See [release notes](/releases) for what’s available today. Our plans may change.",
-    tryPlugins: "Try the JavaScript preview",
+    tryPlugins: "Try JavaScript plugins",
   },
   install: {
     os: "Operating system",
@@ -169,7 +169,7 @@ export default {
     reviewPlan: "I’ll add a project plugin that asks for a review with file and line references.",
     reviewNote: "Added a review prompt for changes in this project.",
     reviewResult: "The JavaScript syntax check passed.",
-    reviewSummary: "In a plugin build, inspect and enable the plugin, then type /review.",
+    reviewSummary: "Run /plugins reload, inspect and enable review, then type /review.",
     memory: "Document memory",
     memoryPrompt: "Explain how to start Oven without saved memories.",
     memoryPlan: "I’ll check the CLI help and add an example to the usage guide.",
@@ -273,7 +273,8 @@ export default {
     ask: "Choose **Ask** from the mode menu below the input and send this question.",
     traceIntro:
       "How could another program read the file list from `tiny ls`? Play this Plan mode example to see Oven add a `--json` flag. Use the left and right arrow keys to go at your own pace.",
-    pluginHost: "The app uses oven-plugin for the plugin contract and oven-js to run JavaScript callbacks.",
+    pluginHost:
+      "Both clients use QuickJS to run the default profile, built-in tools, commands and plugins. oven-plugin defines the plugin API and oven-js runs JavaScript callbacks.",
     effort:
       "Start with the model’s default. For a tricky bug, you might want the model to spend more time reasoning. Pick a provider to see which settings its models support.",
     toolsIntro:
@@ -439,7 +440,11 @@ export default {
       "The default profile includes `/loop` even with external plugins disabled. Give it a goal and a check you can repeat.",
     retry:
       "The same model implements, tests and reviews the change. Only `loop_retry` requests another cycle. A plain answer, stalled retries or an exhausted budget end the loop.",
+    forge:
+      "For work that spans several turns, install [Forge](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge). Start with `/forge <goal>`, check progress with `/forge status` and continue from a saved checkpoint with `/forge resume`.",
     save: "Save [review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js) and [approve it](#plugins) to add `/review`.",
+    profileBody:
+      "Plugins work with the default profile. To customize it, set `js` under `[runtime]` in `~/.oven/config.toml` and start a new session. Project configuration (`.oven.toml`) cannot supply JavaScript. Share scripts through `.oven/plugins/` so each person can inspect and approve them.",
     header:
       'The header sets the ID, API and capabilities. `/review` uses the fallback. With `/review tests`, `args` is `"tests"`. Adding `instructions` requires `prompt`.',
     cases:

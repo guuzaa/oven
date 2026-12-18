@@ -103,12 +103,12 @@ const sessions = [
     changes: [
       {
         file: ".oven/plugins/review.js",
-        code: '+ const prompt = "Review the diff for bugs. Cite file and line numbers."',
+        code: '+ instructions: ["Check correctness and test coverage. Cite file and line numbers."],',
         note: m.reviewNote(),
       },
     ],
-    stats: [14, 0],
-    command: "node --check review.js",
+    stats: [13, 0],
+    command: "node --check .oven/plugins/review.js",
     result: m.reviewResult(),
     summary: m.reviewSummary(),
     seconds: 7,
@@ -440,7 +440,7 @@ const codeParts = (text: string) =>
       if (!list.hidden) {
         lastChat.set(project.dataset.project!, index);
         root.querySelector("[data-branch]")!.textContent =
-          project.dataset.project === "oven" ? "plugin" : "main";
+          project.dataset.project === "oven" ? "plugin-js" : "main";
       }
     });
     for (const selector of ["[data-thread]", "[data-diff]", "[data-time]"]) {

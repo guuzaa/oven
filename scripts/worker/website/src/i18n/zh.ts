@@ -30,7 +30,7 @@ export default {
     plugins: "插件",
     pluginsTitle: "用一条命令\n执行审查清单。",
     pluginsBody:
-      "一个 JavaScript 文件就能为两个客户端添加 /review。启用前请检查代码和权限。预览版需要从 plugin 分支构建。",
+      "用一个 JavaScript 文件就能给终端和桌面版添加 /review 命令。两个客户端都内置 QuickJS，无需安装 Node.js。请从源码构建以试用插件。",
     pluginsLink: "使用和编写 JavaScript 插件",
     source: "· 源码预览",
     example: "示例",
@@ -63,7 +63,7 @@ export default {
     desktopBody: "在 macOS 或 Windows 上打开项目、批准操作、检查文件改动并继续对话。",
     plugins: "JavaScript 插件",
     pluginsBody:
-      "编写 JavaScript 文件来添加 /review 命令、定制任务提示词或注册工具。在终端和桌面应用中检查权限并管理插件。",
+      "用 JavaScript 添加命令、注册工具，或通过钩子在调用工具和输出最终回答前执行检查。在终端或桌面版中查看源码和权限后再启用插件。",
     knowledge: "项目知识",
     knowledgeBody: "跨模型和对话保留决策。查看记忆来源，标记过时的指导。",
     roles: "模型角色和预算",
@@ -75,7 +75,7 @@ export default {
     planned: "计划中",
     preview: "预览版",
     intro: "计划可能调整。已上线的功能请查看[更新日志](/releases)。",
-    tryPlugins: "试用 JavaScript 预览版",
+    tryPlugins: "试用 JavaScript 插件",
   },
   install: {
     os: "操作系统",
@@ -161,7 +161,7 @@ export default {
     reviewPlan: "我会添加项目插件，要求审查时注明文件和行号。",
     reviewNote: "添加了用于审查本项目改动的提示词。",
     reviewResult: "JavaScript 语法检查通过。",
-    reviewSummary: "在支持插件的构建中检查并启用插件，再输入 /review。",
+    reviewSummary: "运行 /plugins reload，检查并启用 review 插件，再输入 /review。",
     memory: "编写记忆说明",
     memoryPrompt: "说明如何在不使用已有记忆的情况下启动 Oven。",
     memoryPlan: "我会查看 CLI 帮助并在指南中添加示例。",
@@ -262,7 +262,8 @@ export default {
     ask: "在输入框下方选 **Ask**，把下面这句话发给 Oven。",
     traceIntro:
       "想把 `tiny ls` 列出的文件交给另一个程序处理？点播放，看看 Oven 怎样在 Plan 模式下加上 `--json` 选项。也可以用左右方向键一步步看。",
-    pluginHost: "应用通过 oven-plugin 定义插件接口，通过 oven-js 运行 JavaScript 回调。",
+    pluginHost:
+      "终端和桌面版都用 QuickJS 运行默认配置脚本、内置工具、命令和插件。oven-plugin 定义插件接口，oven-js 执行 JavaScript 回调。",
     effort:
       "先用默认设置。碰到难查的错误，可以试着调高推理强度，让模型多想一会儿。选一个服务商，看看它支持哪些设置。",
     toolsIntro: "Oven 读文件、改代码、跑测试，各用什么工具？展开清单，切换模式，就能看到哪些操作需要你同意。",
@@ -411,7 +412,11 @@ export default {
     builtIn: "即使禁用外部插件，默认配置仍提供 `/loop`。给它一个目标和可重复的检查方法。",
     retry:
       "同一模型负责实现、测试和审查。只有 `loop_retry` 会请求下一轮循环。普通回答、重试无进展或预算耗尽都会结束循环。",
+    forge:
+      "跨多轮的任务可以使用 [Forge 插件](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge)。安装后用 `/forge <目标>` 开始任务，用 `/forge status` 查看进度，用 `/forge resume` 从已保存的检查点继续。",
     save: "保存 [review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js) 并[批准插件](#plugins) 即可添加 `/review`。",
+    profileBody:
+      "使用插件无需修改默认配置。如需自定义运行时，请在 `~/.oven/config.toml` 的 `[runtime]` 下设置 `js`，然后新建会话。项目配置 `.oven.toml` 不允许写入 JavaScript。要与团队共享脚本，请将它放入 `.oven/plugins/`，由每位成员检查并批准。",
     header:
       '文件头设置 ID、API 和能力。`/review` 使用默认内容。运行 `/review tests` 时，`args` 为 `"tests"`。添加 `instructions` 需要 `prompt`。',
     cases:
