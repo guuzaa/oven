@@ -49,6 +49,10 @@ Set `OVEN_NO_PLUGINS=1` before launch to skip external plugins and user profile 
 The default profile still provides [`/loop <goal>`](docs/plugins.md#loop-over-a-change-goal)
 to implement, verify and review a change in one turn.
 
+For a multi-step change, install [Forge](examples/plugins/forge/README.md).
+Start with `/forge <goal>`, check `/forge status` locally, and use `/forge resume`
+to continue from a saved workspace checkpoint.
+
 ### Write a plugin
 
 Start with the [API 1 guide](docs/plugins.md#api-1), [hook timing](docs/hooks.md) and [offline tests](docs/runtime.md#test-javascript-tools).

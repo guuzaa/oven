@@ -8174,6 +8174,8 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
             Ok(Arc::new(Fixture {
                 manifest: fixture_manifest(),
                 commands: vec![Registration {
+                    subcommands: vec![],
+                    command_only: false,
                     exposure: "auto".into(),
                     keywords: vec![],
                     kind: "command".into(),
@@ -8990,3 +8992,6 @@ async fn quickjs_is_the_default_for_plugins_and_bundled_loop() {
     assert_eq!(app.prompt("/loop verify").await.unwrap(), "verified");
     app.shutdown().await;
 }
+
+#[path = "forge_test.rs"]
+mod forge;

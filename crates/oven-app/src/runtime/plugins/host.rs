@@ -52,6 +52,10 @@ impl Active {
         })
     }
 
+    pub(super) fn is_bundled(&self) -> bool {
+        self.storage.is_none()
+    }
+
     pub(super) fn bundled_command(
         instance: Arc<dyn Instance>,
         shared: &Arc<Shared>,

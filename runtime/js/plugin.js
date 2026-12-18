@@ -20,6 +20,10 @@
       exposure,
       keywords,
       parameters: kind === "tool" ? spec.parameters : null,
+      command_only: kind === "tool" && (spec.commandOnly ?? false),
+      subcommands: kind === "command"
+        ? (spec.subcommands ?? []).map(({name, description = ""}) => [name, description])
+        : [],
     });
   }
   if (has("notify")) oven.notify = notify;

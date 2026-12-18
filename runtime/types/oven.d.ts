@@ -46,6 +46,8 @@ interface OvenSearch {
   }>;
 }
 interface OvenTool {
+  /** Only expose this tool on turns started by this plugin's commands. */
+  commandOnly?: boolean;
   name: string;
   description?: string;
   keywords?: string[];
@@ -68,7 +70,9 @@ interface OvenPlugin {
     },
   ): void;
   registerPrompt(spec: { name: string; description?: string; template: string }): void;
+  /** Return {type:"display", content} for local output without a model turn. */
   registerCommand(spec: {
+    subcommands?: { name: string; description?: string }[];
     name: string;
     description?: string;
     run(ctx: OvenContext, args: string): OvenResult<OvenJson | void>;

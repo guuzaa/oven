@@ -110,6 +110,7 @@ impl Candidate {
             h.disable()
         }
         self.info.commands.clear();
+        self.info.subcommands.clear();
         self.info.tools.clear();
         self.info.hooks.clear();
         self.info.generation = None;
@@ -310,6 +311,42 @@ impl Runtime {
         Ok(())
     }
 
+    fn reserved_command_names(&self) -> std::collections::HashSet<String> {
+        let mut names = self
+            .shared
+            .slash
+            .commands()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<std::collections::HashSet<_>>();
+        names.extend(
+            [
+                "plugins",
+                "mode",
+                "preview",
+                "attach",
+                "detach",
+                "paste-image",
+            ]
+            .map(String::from),
+        );
+        names.extend(
+            self.plugins
+                .entries
+                .values()
+                .flat_map(|p| p.info.commands.iter().map(|(n, _)| n.clone())),
+        );
+        names.extend(
+            self.shared
+                .state
+                .borrow()
+                .bundled_commands
+                .iter()
+                .map(|(name, _)| name.clone()),
+        );
+        names
+    }
+
     async fn activate(&mut self, id: &str, save: bool) -> Result<(), String> {
         if self.shared.state.borrow().has_bundled_command(id) {
             return Err(format!(
@@ -354,39 +391,9 @@ impl Runtime {
             &p.info.origin,
             self.plugins.backend.id(),
         );
-        let mut names = self
-            .shared
-            .slash
-            .commands()
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect::<std::collections::HashSet<_>>();
-        names.extend(
-            [
-                "plugins",
-                "mode",
-                "preview",
-                "attach",
-                "detach",
-                "paste-image",
-            ]
-            .map(String::from),
-        );
-        names.extend(
-            self.plugins
-                .entries
-                .values()
-                .flat_map(|p| p.info.commands.iter().map(|(n, _)| n.clone())),
-        );
-        names.extend(
-            self.shared
-                .state
-                .borrow()
-                .bundled_commands
-                .iter()
-                .map(|(name, _)| name.clone()),
-        );
+        let mut names = self.reserved_command_names();
         let mut commands = vec![];
+        let mut subcommands = vec![];
         let mut tools = vec![];
         let mut seen = std::collections::HashSet::new();
         for r in handle.registrations() {
@@ -397,6 +404,8 @@ impl Runtime {
             };
             if !handle.manifest().capabilities.contains(cap)
                 || !oven_plugin::valid_name(&r.name)
+                || (r.command_only
+                    && (r.kind != "tool" || !handle.manifest().capabilities.contains("command")))
                 || !seen.insert((&r.kind, &r.name))
             {
                 return Err(format!("invalid registration {} {}", r.kind, r.name));
@@ -405,6 +414,19 @@ impl Runtime {
                 "command" | "prompt" => {
                     if !names.insert(r.name.clone()) {
                         return Err(format!("command already registered: /{}", r.name));
+                    }
+                    let mut children = std::collections::HashSet::new();
+                    for (name, hint) in &r.subcommands {
+                        if r.kind != "command"
+                            || !oven_plugin::valid_name(name)
+                            || !children.insert(name)
+                        {
+                            return Err(format!(
+                                "invalid or duplicate subcommand /{} {name}",
+                                r.name
+                            ));
+                        }
+                        subcommands.push((format!("{} {name}", r.name), hint.clone()));
                     }
                     commands.push((r.name.clone(), r.description.clone()));
                 }
@@ -440,6 +462,7 @@ impl Runtime {
         let p = self.plugins.entries.get_mut(id).unwrap();
         p.info.generation = Some(self.plugins.generation);
         p.info.commands = commands;
+        p.info.subcommands = subcommands;
         p.info.tools = tools;
         p.info.hooks = handle
             .registrations()
@@ -489,6 +512,7 @@ impl Runtime {
                 self.shared.state.send_modify(|s| {
                     s.plugin_review = show.then(|| {
                         Arc::new(oven_proto::PluginReview {
+                            display_only: action == "storage",
                             text: message.clone(),
                             action: button,
                         })
@@ -748,6 +772,25 @@ impl Runtime {
                 return;
             }
         };
+        if reg.kind == "command" && output["type"] == "display" {
+            plugin.release_turn();
+            let Some(content) = output["content"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
+            else {
+                self.emit_error("Expected nonempty display content up to 64 KiB");
+                return;
+            };
+            self.shared.state.send_modify(|state| {
+                state.plugin_review = Some(Arc::new(oven_proto::PluginReview {
+                    display_only: true,
+                    text: format!("/{name}\n{content}"),
+                    action: None,
+                }));
+            });
+            self.shared.notify(content.to_owned());
+            return;
+        }
         let input = output.as_str().or_else(|| output["user_input"].as_str());
         let Some(input) = input.filter(|s| !s.trim().is_empty() && s.len() <= 65536) else {
             self.emit_error("Expected a nonempty plugin prompt up to 64 KiB");
@@ -776,7 +819,8 @@ impl Runtime {
             instructions,
             serde_json::from_value(output.get("prefer_tools").cloned().unwrap_or_default())
                 .unwrap_or_default(),
-            generation.is_none().then_some(plugin),
+            (generation.is_none() || plugin.registrations().iter().any(|r| r.command_only))
+                .then_some(plugin),
         )
         .await;
     }

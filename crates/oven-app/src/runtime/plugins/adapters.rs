@@ -127,9 +127,14 @@ impl Plugins {
             .entries
             .values()
             .filter_map(|p| p.handle.as_ref())
-            .chain(command)
+            .chain(command.filter(|c| c.is_bundled()))
         {
-            for r in h.registrations().iter().filter(|r| r.kind == "tool") {
+            let owner = command.is_some_and(|c| Arc::ptr_eq(c, h));
+            for r in h
+                .registrations()
+                .iter()
+                .filter(|r| r.kind == "tool" && (!r.command_only || owner))
+            {
                 tools.push(Arc::new(ExtensionTool {
                     revision: self
                         .entries
@@ -149,9 +154,14 @@ impl Plugins {
     }
     pub(in crate::runtime) fn prepare_turn(
         &self,
-        bundled_command: Option<Arc<Active>>,
+        command: Option<Arc<Active>>,
         agent: &mut oven_agent::Agent,
     ) -> Option<Arc<Hooks>> {
+        if let Some(owner) = &command {
+            agent.set_extension_tools(self.tools(Some(owner)));
+        }
+        // Installed plugins already participate in hook ordering.
+        let bundled_command = command.filter(|owner| owner.is_bundled());
         let command_defaults = bundled_command.as_ref().map(|command| {
             let names = agent
                 .builtin_names()
@@ -162,7 +172,6 @@ impl Plugins {
                         .flat_map(|p| p.info.tools.iter().cloned()),
                 )
                 .collect();
-            agent.set_extension_tools(self.tools(Some(command)));
             (command.manifest().id.clone(), names)
         });
         let extensions = self

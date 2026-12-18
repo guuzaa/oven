@@ -43,6 +43,10 @@ There is no fixed cycle count. If a retry has no successful tool calls or two co
 
 Cancel the current turn to interrupt execution. Ordinary prompts never start this workflow. Use the [runtime profile](runtime.md#bundled-commands) to disable the command or manage an older copy.
 
+## Forge
+
+[Forge](../examples/plugins/forge/README.md) is an installable example package for planning, implementing, verifying and reviewing multi-step changes. It registers a single `/forge` command. Use `/forge help` to discover its local and model-backed actions.
+
 ## API 1
 
 A single JavaScript file begins with three comment lines. Names use letters, digits, hyphens and underscores.
@@ -75,6 +79,28 @@ Each declared capability enables the matching API. Register callbacks at load ti
 | Hook name | Declare each hook separately and use `oven.on(name, callback)` once per hook. |
 
 Register synchronously. Await all host operations except synchronous notifications. Use JSON-compatible objects, arrays and null. Tool output follows the standard host truncation policy.
+
+### Command completion and local output
+
+A command can declare completion hints. The terminal and desktop show them after the command name and a space. The plugin receives the original argument string and decides how to parse it. Each subcommand name must be unique within its command and follow the same naming rules.
+
+```js
+// @plugin notes
+// @api 1
+// @capabilities command
+oven.registerCommand({
+  name: "notes",
+  description: "Review your notes",
+  subcommands: [{name: "help", description: "Show usage"}],
+  run(ctx, args) {
+    if (!args || args === "help")
+      return {type: "display", content: "Use /notes <topic> to review a topic."};
+    return {user_input: "Review notes about " + args};
+  }
+});
+```
+
+A `display` result needs nonblank text up to 64 KiB. Oven shows it locally and returns it to headless callers without making a model request or appending chat history. A plugin tool with `commandOnly: true` is mounted only for turns started by that plugin’s commands. Mode restrictions and tool gates still apply. Hooks still run on ordinary prompts, so guard any workflow logic with `ctx.turn.state`.
 
 ### Tool discovery
 

@@ -30,6 +30,9 @@ pub struct PluginInfo {
     pub capabilities: Vec<String>,
     pub generation: Option<u64>,
     pub commands: Vec<(String, String)>,
+    /// Completion-only entries, stored as "command subcommand" and description.
+    #[serde(default)]
+    pub subcommands: Vec<(String, String)>,
     pub tools: Vec<String>,
     #[serde(default)]
     pub hooks: Vec<String>,
@@ -38,6 +41,8 @@ pub struct PluginInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginReview {
+    #[serde(default)]
+    pub display_only: bool,
     pub text: String,
     pub action: Option<String>,
 }

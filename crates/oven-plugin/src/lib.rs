@@ -18,6 +18,10 @@ pub struct Registration {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    #[serde(default)]
+    pub subcommands: Vec<(String, String)>,
+    #[serde(default)]
+    pub command_only: bool,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

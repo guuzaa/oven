@@ -205,7 +205,7 @@ impl Desktop {
             .gap_1()
             .p_2()
             .bg(rgb(t.page));
-        if review.action.is_none() {
+        if !review.display_only && review.action.is_none() {
             for (i, plugin) in c.frame.plugins.iter().enumerate() {
                 let id = plugin.id.clone();
                 panel = panel.child(self.action(

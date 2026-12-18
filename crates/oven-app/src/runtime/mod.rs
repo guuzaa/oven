@@ -143,6 +143,17 @@ impl Runtime {
                 }
             };
             self.retire_stopped_plugins();
+            self.shared.state.send_if_modified(|s| {
+                if s.plugin_review
+                    .as_ref()
+                    .is_some_and(|review| review.display_only)
+                {
+                    s.plugin_review = None;
+                    true
+                } else {
+                    false
+                }
+            });
             match input {
                 Some((input, deferred)) => {
                     if deferred

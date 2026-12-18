@@ -87,11 +87,14 @@ impl Chat {
         };
         if self.composer.commands_hidden
             || !self.composer.images.is_empty()
-            || self.frame.plugin_review.is_some()
+            || self
+                .frame
+                .plugin_review
+                .as_ref()
+                .is_some_and(|review| !review.display_only)
             || self.composer.mentions.open()
             || self.pending().is_some()
             || field.caret() != Some(field.text.len())
-            || prefix.contains(char::is_whitespace)
         {
             return vec![];
         }
@@ -99,11 +102,16 @@ impl Chat {
             .frame
             .bundled_commands
             .iter()
-            .chain(self.frame.plugins.iter().flat_map(|p| &p.commands))
+            .chain(
+                self.frame
+                    .plugins
+                    .iter()
+                    .flat_map(|p| p.commands.iter().chain(&p.subcommands)),
+            )
             .map(|(name, hint)| (name.as_str(), hint.as_str()));
         std::iter::once(("plugins", lang.get(Key::ManagePlugins)))
             .chain(commands)
-            .filter(|(name, _)| name.starts_with(prefix))
+            .filter(|(name, _)| oven_app::complete::slash_matches(name, prefix))
             .take(5)
             .collect()
     }

@@ -1,0 +1,1 @@
+Inspect the relevant files first. Use forge_plan once to submit 1–8 small tasks covering the user's goal. Give each a stable ID, a concrete title, an observable acceptance check and prerequisite IDs. Prefer one task for a small change. Do not edit yet.

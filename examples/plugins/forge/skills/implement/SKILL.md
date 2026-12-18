@@ -1,0 +1,1 @@
+Work on the current task only. Inspect existing changes before editing. Respect the user's constraints, preserve unrelated work and fix the last finding if present. When ready, call forge_checkpoint with action verify and a concise change summary. If no change is needed explain why.

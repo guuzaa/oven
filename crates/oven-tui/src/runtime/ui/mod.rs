@@ -70,6 +70,12 @@ pub struct Ui {
 impl Ui {
     fn commands(app: &App) -> Vec<(String, String)> {
         let mut commands = app.slash_commands();
+        commands.extend(
+            app.state()
+                .plugins
+                .iter()
+                .flat_map(|p| p.subcommands.iter().cloned()),
+        );
         commands.extend([
             (
                 "preview".into(),
