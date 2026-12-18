@@ -1,15 +1,15 @@
 //! Services are scoped to one approved instance. The runtime only borrows a host
 //! while the application is awaiting a callback.
 use super::super::shared::Shared;
+use super::storage::Storage;
 use async_trait::async_trait;
 use futures::FutureExt;
 use oven_agent::TurnContext;
 use oven_plugin::{Host, Instance, Request, Result, valid_name};
 use oven_proto::{AppEventKind, TurnId};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -21,7 +21,7 @@ pub(in crate::runtime) struct Active {
     instance: Arc<dyn Instance>,
     shared: Weak<Shared>,
     disabled: AtomicBool,
-    storage: Option<PathBuf>,
+    storage: Option<Storage>,
     workspace: oven_host::Workspace,
 }
 
@@ -42,21 +42,13 @@ impl Active {
         runtime_id: &str,
     ) -> Arc<Self> {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-        let digest = Sha256::new()
-            .chain_update(runtime_id)
-            .chain_update([0])
-            .chain_update(root.as_os_str().as_encoded_bytes())
-            .chain_update([0])
-            .chain_update(origin)
-            .chain_update([0])
-            .chain_update(&instance.manifest().id)
-            .finalize();
+        let storage = Storage::new(home, &root, origin, runtime_id, &instance.manifest().id);
         Arc::new(Self {
             instance,
             shared: Arc::downgrade(shared),
             disabled: AtomicBool::new(false),
             workspace: oven_host::Workspace::new(root),
-            storage: Some(home.join("plugin-data").join(format!("{digest:x}.json"))),
+            storage: Some(storage),
         })
     }
 
@@ -131,7 +123,13 @@ impl Host for Invocation<'_> {
     async fn request(&self, request: Request) -> Result<Value> {
         use oven_host::Operation::*;
         let (cap, read) = match &request {
-            Request::Get(_) | Request::Set(..) | Request::Delete(_) => ("kv", None),
+            Request::Get(_)
+            | Request::Set(..)
+            | Request::Delete(_)
+            | Request::Increment(..)
+            | Request::Keys
+            | Request::Clear => ("kv", None),
+            Request::GlobalKv(_) => ("kv_global", None),
             Request::Emit(..) => ("emit", None),
             Request::Status(_) => ("status", None),
             Request::Tool(..) => ("call_tool", None),
@@ -230,14 +228,16 @@ impl Host for Invocation<'_> {
                 });
             }
             request => {
-                let path = self
+                let storage = self
                     .owner
                     .storage
-                    .clone()
+                    .as_ref()
                     .ok_or("bundled command has no plugin storage")?;
-                return tokio::task::spawn_blocking(move || super::storage::store(&path, request))
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let cancel = self.step.map_or_else(
+                    || shared.shutdown.child_token(),
+                    |step| step.cancellation.child_token(),
+                );
+                return storage.request(request, cancel).await;
             }
         }
         Ok(Value::Null)

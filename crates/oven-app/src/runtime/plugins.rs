@@ -485,7 +485,7 @@ impl Runtime {
                 } else {
                     None
                 };
-                let show = matches!(action, "list" | "inspect");
+                let show = matches!(action, "list" | "inspect" | "storage");
                 self.shared.state.send_modify(|s| {
                     s.plugin_review = show.then(|| {
                         Arc::new(oven_proto::PluginReview {
@@ -591,10 +591,21 @@ impl Runtime {
                 .collect::<Vec<_>>()
                 .join("\n");
             return Ok(format!(
-                "{list}\n/plugins inspect <id> · /plugins disable <id>"
+                "{list}\n/plugins inspect <id> · /plugins disable <id> · /plugins storage <id> [global] [clear]"
             ));
         }
         let id = words.next().ok_or("expected plugin ID")?;
+        if action == "storage" {
+            let candidate = self.plugins.entries.get(id).ok_or("unknown plugin")?;
+            let storage = storage::Storage::new(
+                &home,
+                &self.plugins.root,
+                &candidate.info.origin,
+                self.plugins.backend.id(),
+                id,
+            );
+            return storage.manage(id, &words.collect::<Vec<_>>()).await;
+        }
         if action == "enable"
             && let Some(candidate) = self.plugins.pending.remove(id)
         {
@@ -661,7 +672,7 @@ impl Runtime {
                     return Err(e.to_string());
                 }
             }
-            _ => return Err("Expected list, inspect, enable or disable".into()),
+            _ => return Err("Expected list, inspect, storage, enable or disable".into()),
         }
         self.publish_plugins();
         Ok(self.plugins.entries[id].summary())

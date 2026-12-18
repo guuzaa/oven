@@ -49,8 +49,13 @@ struct TestHost;
 #[async_trait::async_trait]
 impl Host for TestHost {
     async fn request(&self, request: Request) -> Result<Value> {
-        assert!(matches!(request, Request::Get(ref key) if key == "key"));
-        Ok(json!({"value": 42}))
+        match request {
+            Request::Get(key) if key == "key" => Ok(json!({"value": 42})),
+            Request::Keys => Ok(json!(["key"])),
+            Request::Clear => Ok(Value::Null),
+            Request::GlobalKv(oven_plugin::Kv::Increment(k, -2)) if k == "count" => Ok(json!(3)),
+            other => panic!("unexpected request {other:?}"),
+        }
     }
 }
 
@@ -58,8 +63,9 @@ impl Host for TestHost {
 async fn check(dir: PathBuf) {
     let source = r#"// @plugin check
 // @api 1
-// @capabilities before_step, kv, notify
+// @capabilities before_step, kv, kv_global, notify
 oven.on("before_step", async (ctx, arg) => {
+  if (arg === "storage") return [await oven.kv.keys(), await oven.kv.clear(), await oven.kv.global.increment("count", -2)];
   if (arg === "hang") while (true) {}
   if (arg === "exit") { oven.notify("exit"); while (true) {} }
   if (arg === "throw") throw Error("bad input");
@@ -104,6 +110,7 @@ oven.on("before_step", async (ctx, arg) => {
         .await
         .unwrap();
     let call = |arg| healthy.invoke("before_step", json!({}), json!(arg), &TestHost);
+    assert_eq!(call("storage").await.unwrap(), json!([["key"], null, 3]));
     assert!(call("throw").await.unwrap_err().contains("bad input"));
     assert_eq!(call("first").await.unwrap(), json!([1, 42]));
     assert_eq!(call("second").await.unwrap(), json!([2, 42]));

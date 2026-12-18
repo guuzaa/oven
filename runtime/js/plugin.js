@@ -42,12 +42,18 @@
     if (error !== null) throw Error(error);
     return value;
   }
-  if (has("kv"))
-    oven.kv = {
-      get: async (k) => (await request("kv.get", k))?.value ?? null,
-      set: (k, v) => request("kv.set", k, v),
-      delete: (k) => request("kv.delete", k),
+  function storage(scope) {
+    return {
+      get: async (k) => (await request(scope + ".get", k))?.value ?? null,
+      set: (k, v) => request(scope + ".set", k, v),
+      delete: (k) => request(scope + ".delete", k),
+      increment: (k, delta = 1) => request(scope + ".increment", k, delta),
+      keys: () => request(scope + ".keys", ""),
+      clear: () => request(scope + ".clear", ""),
     };
+  }
+  if (has("kv")) oven.kv = storage("kv");
+  if (has("kv_global")) (oven.kv ??= {}).global = storage("kv_global");
   if (has("emit")) oven.emit = (k, v) => request("emit", k, v);
   if (has("status")) oven.status = (text) => request("status", "", text);
   if (has("call_tool")) oven.callTool = (k, v) => request("call_tool", k, v);

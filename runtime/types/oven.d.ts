@@ -2,6 +2,15 @@
 type OvenJson = null | boolean | string | number | OvenJson[] | { [k: string]: OvenJson };
 type OvenInput = Record<string, OvenJson>;
 type OvenResult<T> = T | Promise<T>;
+interface OvenKv {
+  get(key: string): Promise<OvenJson>;
+  set(key: string, value: OvenJson): Promise<void>;
+  delete(key: string): Promise<void>;
+  /** Atomically add a safe integer (default 1) and return the new value. */
+  increment(key: string, delta?: number): Promise<number>;
+  keys(): Promise<string[]>;
+  clear(): Promise<void>;
+}
 interface OvenScope {
   id?: string | number;
   state: Record<string, unknown>;
@@ -70,11 +79,8 @@ interface OvenPlugin {
   emit(event: string, data: OvenJson): Promise<void>;
   /** Available during tool execution, after_tool_call, after_step and before_finish. */
   callTool(name: string, args: OvenInput): Promise<{ ok: boolean; output?: string; error?: string }>;
-  kv: {
-    get(key: string): Promise<OvenJson>;
-    set(key: string, value: OvenJson): Promise<void>;
-    delete(key: string): Promise<void>;
-  };
+  /** Workspace methods require kv. Cross-workspace methods require kv_global. */
+  kv: OvenKv & { global: OvenKv };
   /** Read APIs require the matching capability and a read-enabled callback phase. */
   fs: OvenRead;
   search: OvenSearch;

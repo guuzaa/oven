@@ -166,11 +166,26 @@ fn request(m: &Manifest, op: &str, key: String, data: String) -> Result<Request>
     {
         return Err("undeclared capability".into());
     }
-    let v = serde_json::from_str(&data).map_err(err)?;
+    let v: Value = serde_json::from_str(&data).map_err(err)?;
     Ok(match op {
-        "kv.get" => Request::Get(key),
-        "kv.set" => Request::Set(key, v),
-        "kv.delete" => Request::Delete(key),
+        op if op.starts_with("kv.") || op.starts_with("kv_global.") => {
+            use oven_plugin::Kv;
+            let (scope, verb) = op.split_once('.').ok_or("invalid storage operation")?;
+            let operation = match verb {
+                "get" => Kv::Get(key),
+                "set" => Kv::Set(key, v),
+                "delete" => Kv::Delete(key),
+                "increment" => Kv::Increment(key, v.as_i64().ok_or("expected integer delta")?),
+                "keys" => Kv::Keys,
+                "clear" => Kv::Clear,
+                _ => return Err("invalid storage operation".into()),
+            };
+            if scope == "kv_global" {
+                Request::GlobalKv(operation)
+            } else {
+                operation.into()
+            }
+        }
         "emit" => Request::Emit(key, v),
         "status" => Request::Status(serde_json::from_value(v).map_err(err)?),
         "call_tool" => Request::Tool(key, v),

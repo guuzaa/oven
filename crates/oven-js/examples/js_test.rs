@@ -52,6 +52,10 @@ impl Fixture {
 #[async_trait::async_trait]
 impl Host for Fixture {
     async fn request(&self, req: Request) -> Result<Value> {
+        let (scope, req) = match req {
+            Request::GlobalKv(op) => ("kv_global", Request::from(op)),
+            req => ("kv", req),
+        };
         match req {
             Request::Read(name, args) => {
                 let group = if matches!(name.as_str(), "glob" | "grep") {
@@ -62,9 +66,18 @@ impl Host for Fixture {
                 self.next(&format!("{group}.{name}"), args)
             }
             Request::Tool(name, args) => self.next("call_tool", json!({"name":name,"args":args})),
-            Request::Get(key) => self.next("kv.get", json!(key)),
-            Request::Set(key, value) => self.next("kv.set", json!({"key":key,"value":value})),
-            Request::Delete(key) => self.next("kv.delete", json!(key)),
+            Request::Get(key) => self.next(&format!("{scope}.get"), json!(key)),
+            Request::Set(key, value) => {
+                self.next(&format!("{scope}.set"), json!({"key":key,"value":value}))
+            }
+            Request::Delete(key) => self.next(&format!("{scope}.delete"), json!(key)),
+            Request::Increment(key, delta) => self.next(
+                &format!("{scope}.increment"),
+                json!({"key":key,"delta":delta}),
+            ),
+            Request::Keys => self.next(&format!("{scope}.keys"), Value::Null),
+            Request::Clear => self.next(&format!("{scope}.clear"), Value::Null),
+            Request::GlobalKv(_) => unreachable!(),
             Request::Emit(name, data) => self.next("emit", json!({"name":name,"data":data})),
             Request::Status(text) => self.next("status", json!(text)),
         }

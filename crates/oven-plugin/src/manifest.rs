@@ -73,6 +73,7 @@ impl Manifest {
                         | "fs"
                         | "search"
                         | "kv"
+                        | "kv_global"
                         | "emit"
                         | "status"
                 ))

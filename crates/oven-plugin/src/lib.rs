@@ -21,14 +21,42 @@ pub struct Registration {
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub enum Kv {
+    Get(String),
+    Set(String, Value),
+    Delete(String),
+    Increment(String, i64),
+    Keys,
+    Clear,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
     Get(String),
     Set(String, Value),
     Delete(String),
+    Increment(String, i64),
+    Keys,
+    Clear,
+    GlobalKv(Kv),
     Emit(String, Value),
     Status(Option<String>),
     Tool(String, Value),
     Read(String, Value),
+}
+
+// Preserve the existing workspace request variants for native plugin hosts.
+impl From<Kv> for Request {
+    fn from(op: Kv) -> Self {
+        match op {
+            Kv::Get(k) => Self::Get(k),
+            Kv::Set(k, v) => Self::Set(k, v),
+            Kv::Delete(k) => Self::Delete(k),
+            Kv::Increment(k, delta) => Self::Increment(k, delta),
+            Kv::Keys => Self::Keys,
+            Kv::Clear => Self::Clear,
+        }
+    }
 }
 
 /// Only valid during the invocation. Dropping the invocation cancels outstanding work.

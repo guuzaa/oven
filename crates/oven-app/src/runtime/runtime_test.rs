@@ -7938,6 +7938,74 @@ function check(ok){ if(!ok) throw Error("assertion failed"); }
 }
 
 #[tokio::test]
+async fn plugin_storage_commands_work_while_disabled_and_respect_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("counter.js"),
+        r#"// @plugin counter
+// @api 1
+// @capabilities command, kv, kv_global, notify
+oven.registerCommand({name:"countit", async run(ctx, arg) {
+  const local = oven.kv, global = local.global;
+  if (arg === "reset") {
+    await local.clear();
+    if ((await local.keys()).length) throw Error("clear failed");
+  }
+  await local.set("z", "private-value");
+  const n = await local.increment("count");
+  const total = await global.increment("visits", 2);
+  if ((await local.keys()).join(",") !== "count,z") throw Error("bad keys");
+  if ((await global.get("visits")) !== total) throw Error("bad global counter");
+  oven.notify(n + "/" + total);
+  return "ok";
+}});
+"#,
+    )
+    .unwrap();
+    for (project, arg, counts) in [("a", "", "1/2"), ("b", "", "1/4"), ("a", "reset", "1/6")] {
+        let root = home.join(project);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = plugin_app(
+            home,
+            &root,
+            agent_from(Box::new(MockProvider::new(vec![text_response("ok")]))),
+        )
+        .await;
+        app.prompt(format!("/countit {arg}")).await.unwrap();
+        assert_eq!(app.state().plugin_notice.as_deref().unwrap(), counts);
+        if arg == "reset" {
+            app.prompt("/plugins disable counter").await.unwrap();
+            assert!(
+                app.prompt("/plugins storage counter clear extra")
+                    .await
+                    .is_err()
+            );
+            assert!(app.prompt("/plugins storage missing clear").await.is_err());
+            app.prompt("/plugins storage counter").await.unwrap();
+            let review = app.state().plugin_review.unwrap();
+            assert!(review.text.contains("count, z"));
+            assert!(!review.text.contains("private-value"));
+            assert!(review.action.is_none());
+            app.prompt("/plugins storage counter clear").await.unwrap();
+            app.prompt("/plugins storage counter").await.unwrap();
+            assert!(app.state().plugin_review.unwrap().text.contains("0 keys"));
+            app.prompt("/plugins storage counter global").await.unwrap();
+            assert!(app.state().plugin_review.unwrap().text.contains("visits"));
+            app.prompt("/plugins storage counter global clear")
+                .await
+                .unwrap();
+            app.prompt("/plugins storage counter global").await.unwrap();
+            assert!(app.state().plugin_review.unwrap().text.contains("0 keys"));
+            assert!(app.state().plugins[0].generation.is_none());
+        }
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn js_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
@@ -7947,7 +8015,7 @@ async fn js_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
         let src = r#"// @plugin ID
 // @api 1
 // @capabilities kv, command, notify
-check(!oven.callTool && !oven.status && !oven.emit)
+check(!oven.callTool && !oven.status && !oven.emit && !oven.kv.global)
 oven.registerCommand({name:"ID",run:async function(ctx,args) {
     let saved=(await oven.kv.get("visits"))
     if (saved) { check(saved.empty==null) }
@@ -8072,6 +8140,11 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
             }
             assert!(
                 host.request(oven_plugin::Request::Get("undeclared".into()))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                host.request(oven_plugin::Request::GlobalKv(oven_plugin::Kv::Clear))
                     .await
                     .is_err()
             );

@@ -68,7 +68,8 @@ Each declared capability enables the matching API. Register callbacks at load ti
 | `fs` | `oven.fs.read`, `oven.fs.stat` and `oven.fs.list` read through the workspace host without requiring a mounted tool. |
 | `search` | `oven.search.glob` and `oven.search.grep` return structured matches. |
 | `call_tool` | `oven.callTool(name, args)` requests a mounted read tool for this step. |
-| `kv` | `oven.kv.get(key)`, `oven.kv.set(key, value)` and `oven.kv.delete(key)` store JSON values across sessions. |
+| `kv` | [Workspace storage](#plugin-storage) via `oven.kv`. |
+| `kv_global` | Cross-workspace storage via `oven.kv.global`. Independent of workspace access. |
 | `emit` | `oven.emit(name, data)` sends structured JSON to app event subscribers. |
 | `status` | `oven.status(text)` sets a live workflow label above the composer. Pass `null` to clear it. |
 | Hook name | Declare each hook separately and use `oven.on(name, callback)` once per hook. |
@@ -106,8 +107,7 @@ oven.registerTool({
     await oven.status("Checking README");
     try {
       const result = await oven.callTool("file_read", {path:"README.md", limit:1});
-      const count = (await oven.kv.get("checks") ?? 0) + 1;
-      await oven.kv.set("checks", count);
+      const count = await oven.kv.increment("checks");
       await oven.emit("checked", {count, readable:result.ok});
       return result.ok ? result.output : result.error;
     } finally {
@@ -119,9 +119,40 @@ oven.registerTool({
 
 - **Reads** are available in tool execution, `after_tool_call`, `after_step` and `before_finish`. The host allows `file_read`, `glob` and `grep` when mounted and allowed by this step, the mode and tool gates. A successful call returns `{ok:true, output:...}`. A refused or failed read returns `{ok:false, error:...}`. Output uses the normal 64 KiB limit. Reads run inside the callback and do not add model tool messages to history. Put a `before_tool_call` gate in a separate plugin from the caller to avoid a plugin waiting on itself. Calling from an unsupported context raises a callback error.
 - **Structured reads** call the workspace host directly. They use the same callback scope and respect mode and step filters, disabled tools and `before_tool_call` gates under the corresponding read tool name. Only `oven.callTool` requires the model tool to be mounted. `oven.fs.read(path, {offset:1, limit:20})` returns `{path, offset, lines}` with line endings preserved. `oven.fs.stat(path)` returns `{is_file, is_dir, bytes}`. `oven.fs.list(path, {limit:100})` returns entry names. `oven.search.glob(pattern, options)` and `oven.search.grep(pattern, options)` accept the corresponding tool options and return `{matches, limit}`. Glob matches are paths. Grep matches have `path`, `line` and `text`. A refused or failed read raises a JavaScript error, as does a result over 64 KiB of JSON. Reduce the range or limit. Plugin callbacks have no direct write or process API. [User profile executors](runtime.md#write-a-tool-in-javascript) support these operations with explicit declarations.
-- **Storage** lives under `~/.oven/plugin-data/`, scoped by runtime, canonical workspace, source path and plugin ID. Values survive clear, disable, reapproval and restart. Each namespace holds up to 64 KiB of JSON. Missing keys and stored JSON null both return `null`. Keys and event names use 1–64 ASCII letters, digits, underscores or hyphens. Updates replace the file atomically. Concurrent access can report a busy error. A sequence of get and set calls is not a transaction. Writes already started may finish after cancellation. Keep secrets out of these plaintext files.
 - **Events** carry up to 4 KiB of JSON. `App::subscribe()` delivers `AppEventKind::Plugin` with the host-assigned plugin ID, optional turn ID, event name and payload. Events are transient and stay out of the model input, headless answer and session history.
 - **Status** accepts a single line up to 160 UTF-8 bytes during turn hooks and tool execution. The terminal and desktop show each active plugin's label in plugin ID order. The host clears labels on turn completion, failure, cancellation or disable.
+
+### Plugin storage
+
+Oven keeps plaintext JSON under `~/.oven/plugin-data/`. Keep secrets out of storage. Each namespace has its own 64 KiB limit including keys and JSON syntax. The runtime, plugin source path and plugin ID identify the plugin. Workspace data also depends on the canonical project root. Changing the source in place preserves data after reapproval. Moving the plugin or renaming its ID selects another namespace.
+
+Declare `kv` for workspace data. Declare `kv_global` only when the same installation should share data across projects. Adding either capability requires reviewing the changed plugin. Both scopes support these methods inside callbacks.
+
+| Call | Behavior |
+| --- | --- |
+| `await oven.kv.get("theme")` | Returns the stored JSON value. Missing keys and JSON null both return `null`. |
+| `await oven.kv.set("theme", "dark")` | Stores or replaces a JSON value. |
+| `await oven.kv.delete("theme")` | Removes one key if present. |
+| `await oven.kv.increment("checks", 1)` | Adds the delta under one file lock and returns the new value. The default delta is 1. A missing counter starts at zero. The counter, delta and result must be JavaScript safe integers. Negative deltas work. |
+| `await oven.kv.keys()` | Returns key names sorted in ASCII order, including keys containing JSON null. |
+| `await oven.kv.clear()` | Removes all data in this scope, including a damaged file. |
+
+Use `oven.kv.global` in place of `oven.kv` for the shared scope. Keys and event names accept 1–64 ASCII letters, digits, underscores or hyphens.
+
+Use these commands with an installed plugin ID, even while the plugin is disabled. Inspection shows key names and byte usage without printing values. **Clear immediately deletes the selected data**. It leaves plugin approval and the other scope unchanged. Disable the plugin before clearing if it might write again.
+
+| Command | Scope and action |
+| --- | --- |
+| `/plugins storage readme-check` | Inspect this workspace |
+| `/plugins storage readme-check clear` | Clear this workspace |
+| `/plugins storage readme-check global` | Inspect shared data |
+| `/plugins storage readme-check global clear` | Clear shared data across projects |
+
+Oven serializes each operation across clients. Lock contention can return `plugin storage busy` after 250 ms. Use `increment` for counters because other clients may write between separate `get` and `set` calls. Normal updates replace the file atomically. A malformed or oversized file remains intact until explicitly cleared.
+
+Cancellation, timeout or worker exit signals pending storage operations to stop. The host checks cancellation while waiting for the lock and immediately before file replacement or removal. Once that final check passes, a write can commit even if the plugin never receives a reply. Read the current value before deciding whether to retry an increment. Clearing a conversation, disabling a plugin or restarting Oven preserves committed storage.
+
+To measure lock and file I/O latency locally, run `cargo test --release -p oven-app --lib bench_plugin_storage -- --ignored --nocapture`. The benchmark uses temporary files and excludes JavaScript and IPC overhead.
 
 ### Hooks
 
