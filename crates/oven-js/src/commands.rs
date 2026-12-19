@@ -6,7 +6,7 @@ use std::{
 
 struct Command {
     source: &'static str,
-    description: OnceLock<Result<String, String>>,
+    registration: OnceLock<Result<oven_plugin::Registration, String>>,
 }
 
 static COMMANDS: LazyLock<BTreeMap<&str, Command>> = LazyLock::new(|| {
@@ -18,7 +18,7 @@ static COMMANDS: LazyLock<BTreeMap<&str, Command>> = LazyLock::new(|| {
                 name,
                 Command {
                     source,
-                    description: OnceLock::new(),
+                    registration: OnceLock::new(),
                 },
             )
         })
@@ -43,12 +43,18 @@ pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
                 "duplicate bundled command {name}"
             )));
         }
-        let description = command
-            .description
-            .get_or_init(|| crate::plugin::command_description(&name, command.source))
+        let registration = command
+            .registration
+            .get_or_init(|| crate::plugin::command_registration(&name, command.source))
             .as_ref()
             .map_err(D::Error::custom)?;
-        commands.push((name, description.clone()));
+        commands.push((name.clone(), registration.description.clone()));
+        commands.extend(
+            registration
+                .subcommands
+                .iter()
+                .map(|(child, hint)| (format!("{name} {child}"), hint.clone())),
+        );
     }
     Ok(commands)
 }
@@ -73,7 +79,13 @@ mod tests {
                 .registrations()
                 .iter()
                 .filter(|r| r.kind == "command")
-                .map(|r| (r.name.clone(), r.description.clone()))
+                .flat_map(|r| {
+                    std::iter::once((r.name.clone(), r.description.clone())).chain(
+                        r.subcommands
+                            .iter()
+                            .map(|(name, hint)| (format!("{} {name}", r.name), hint.clone())),
+                    )
+                })
                 .collect::<Vec<_>>();
             assert_eq!(profile.commands, registered);
         }

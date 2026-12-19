@@ -243,7 +243,7 @@ fn register<'js>(
 
 // Read the same registration as the turn worker without starting a thread
 // or granting access to the host.
-pub(crate) fn command_description(name: &str, source: &str) -> Result<String> {
+pub(crate) fn command_registration(name: &str, source: &str) -> Result<Registration> {
     let m = manifest(source)?;
     if m.id != name {
         return Err(format!("expected plugin ID {name}, got {}", m.id));
@@ -259,7 +259,7 @@ pub(crate) fn command_description(name: &str, source: &str) -> Result<String> {
     }
     let mut commands = entries.into_iter().filter(|r| r.kind == "command");
     match (commands.next(), commands.next()) {
-        (Some(r), None) if r.name == name => Ok(r.description),
+        (Some(r), None) if r.name == name => Ok(r),
         _ => Err(format!("expected a single command /{name}")),
     }
 }

@@ -31,16 +31,20 @@ def check_cli(executable, home):
         env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
                    NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
         (home / ".oven").mkdir()
-        (home / ".oven/config.toml").write_text(
-            'active = "fixture"\n[providers.fixture]\nmodel = "second"\napi_key = "corrected"\n'
-            f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
-            '[providers.fixture.models.second]\nmax_output_tokens = 8192\n', encoding="utf-8")
         env.pop("OVEN_NO_PLUGINS", None)
         env.pop("OVEN_SESSION", None)
 
         def query(text):
             return subprocess.check_output([executable, "-Q", text], cwd=project, env=env,
                                            timeout=30, encoding="utf-8").strip()
+
+        if REVIEW_NOTE not in query("/plugins inspect review") or "Last 7 days" not in query("/usage week"):
+            raise RuntimeError("Local commands should work before provider setup")
+        config = home / ".oven/config.toml"
+        config.write_text(
+            'active = "fixture"\n[providers.fixture]\nmodel = "second"\napi_key = "corrected"\n'
+            f'base_url = "http://127.0.0.1:{server.server_port}/v1"\n'
+            '[providers.fixture.models.second]\nmax_output_tokens = 8192\n', encoding="utf-8")
 
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -65,7 +69,7 @@ def check_cli(executable, home):
             if "review [disabled]" not in other:
                 raise RuntimeError("Approval escaped the reviewed project")
             original = plugin.read_bytes()
-            plugin.write_bytes(original + b"\n-- edited\n")
+            plugin.write_bytes(original + b"\n// edited\n")
             if "review [disabled]" not in query("/plugins"):
                 raise RuntimeError("Changed plugin was started without approval")
             plugin.write_bytes(original)

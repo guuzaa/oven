@@ -568,7 +568,13 @@ impl AppBuilder {
 
     /// Open without a session, run one prompt and shut down.
     pub async fn query(&self, prompt: impl Into<String>) -> Result<String, AppError> {
-        let app = self.open().await?;
+        let prompt = prompt.into();
+        let app = match prompt.split_whitespace().next() {
+            Some("/plugins" | "/usage") if self.config.needs_setup() => {
+                self.open_interactive().await?
+            }
+            _ => self.open().await?,
+        };
         let out = app.prompt(prompt).await;
         app.shutdown().await;
         out

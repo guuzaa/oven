@@ -462,8 +462,23 @@ async fn handle_exposes_slash_commands() {
     assert_eq!(
         names,
         [
-            "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace",
-            "mode", "plugins", "loop", "usage"
+            "clear",
+            "compact",
+            "exit",
+            "model",
+            "setup",
+            "plan",
+            "agents",
+            "memory",
+            "trace",
+            "mode",
+            "plugins",
+            "loop",
+            "usage",
+            "usage week",
+            "usage month",
+            "usage year",
+            "usage all"
         ]
     );
     assert!(commands.iter().all(|(_, d)| !d.is_empty()));
