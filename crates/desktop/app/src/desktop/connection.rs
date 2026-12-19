@@ -131,6 +131,7 @@ impl Desktop {
         };
         let frame = conn.frames.borrow_and_update().clone();
         let mut chat = Chat::new(root, modified, frame, conn.send, conn.memory, done, cx);
+        chat.visible = Some(conn.visible);
         chat.retry_writer = Some(conn.retry_writer);
         chat.rename = Some(conn.rename);
         self.chats.insert(i, chat);

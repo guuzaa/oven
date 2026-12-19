@@ -2,6 +2,7 @@ mod batch;
 mod command;
 mod decode;
 mod diff;
+pub mod environment;
 mod filesystem;
 mod frontmatter;
 mod http;
@@ -22,4 +23,5 @@ pub use rotate::{LOG_DROPPED_LINES, LOG_FLUSH_FAILED, LOG_MAX_BYTES, LOG_MAX_FIL
 pub use time::{as_ms, monotonic_ms, now_ms};
 pub use walk::{WalkEntry, WalkError, walk_all, walk_all_stream, walk_dir, walk_dir_stream};
 
+pub use filesystem::{lock_update, update_guard};
 pub use workspace::{Access, Operation, Services, Workspace};

@@ -25,6 +25,7 @@ mod runtime;
 #[cfg(test)]
 mod test_support;
 
+pub use api::app::bridge::Bridge;
 pub use api::{App, AppBuilder};
 pub use capabilities::compat::{
     AnswerTool, BUILTIN_TOOLS, BashTool, BuiltinTool, FileEditTool, FileReadTool, FileWriteTool,

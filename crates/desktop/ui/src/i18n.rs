@@ -258,7 +258,7 @@ catalog! {
     NoDirectory:"项目目录不可用","Project folder is unavailable","プロジェクトフォルダを利用できません","프로젝트 폴더를 사용할 수 없습니다";
     NoStore:"找不到保存对话的目录","Session storage is unavailable","チャットの保存先が見つかりません","채팅 저장소를 찾을 수 없습니다";
     ReadOnlySession:"会话只读","Read-only","読み取り専用","읽기 전용";
-    ReadOnlyDraftHint:"可以先写草稿。关闭其他终端或窗口中的此会话，再切回这里发送。","You can draft a message here. Close this chat in the other terminal or window, then switch back to send.","下書きは入力できます。別の端末やウィンドウでこのチャットを閉じてから、ここに戻ると送信できます。","초안은 작성할 수 있습니다. 다른 터미널이나 창에서 이 채팅을 닫고 여기로 돌아오면 전송할 수 있습니다.";
+    ReadOnlyDraftHint:"可以先写草稿。主控离开后，最早加入的窗口可自动接手。","Draft here. When the controller leaves, the first viewer takes control.","下書きできます。操作中の端末が離れると、最初に参加した端末に操作権が移ります。","초안을 작성할 수 있습니다. 제어 중인 창이 나가면 먼저 참여한 창이 제어권을 받습니다.";
     Closed:"对话已关闭","Session closed","セッション終了","세션 종료됨";
     Expired:"这条请求已失效","This request has expired.","このリクエストは期限切れです。","요청이 만료되었습니다.";
     SaveFailed:"无法保存语言偏好","Could not save your language preference","言語設定を保存できません","언어 설정을 저장할 수 없습니다";

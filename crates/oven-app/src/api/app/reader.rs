@@ -44,6 +44,7 @@ impl App {
         Ok(Self {
             id: AppId::next(),
             driver: None,
+            remote: None,
             subscribers: Subscribers::default(),
             join: Arc::new(Mutex::new(Some(join))),
             root,

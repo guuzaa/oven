@@ -347,7 +347,7 @@ impl Ui {
             self.todos.sync(&state.levels);
             Arc::clone(&state.levels.subagents)
         };
-        if self.app.is_read_only() {
+        if self.app.is_read_only() && (!self.app.is_connected() || !self.state.busy) {
             self.transcript
                 .refresh_saved(&self.state_rx.borrow().history_timed_shared());
         }

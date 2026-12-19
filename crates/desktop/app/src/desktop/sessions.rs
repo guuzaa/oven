@@ -173,6 +173,9 @@ impl Desktop {
     }
 
     pub(super) fn load_history(&self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if roots.is_empty() {
+            return;
+        }
         let task = self
             .workers
             .rt

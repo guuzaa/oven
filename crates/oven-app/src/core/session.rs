@@ -655,18 +655,23 @@ pub async fn load_recent(dir: &Path) -> Result<BTreeMap<String, String>, Session
 
 async fn save_recent(dir: &Path, map: &BTreeMap<String, String>) -> Result<(), SessionError> {
     let path = recent_path(dir);
-    let tmp = dir.join("cwd_latest.json.tmp");
-    let text = serde_json::to_string_pretty(map).expect("recent map serialization cannot fail");
-    fs::write(&tmp, text)
+    let text = serde_json::to_vec_pretty(map).expect("recent map serialization cannot fail");
+    let tmp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| SessionError::Io(path.clone(), e))?;
+    fs::write(tmp.path(), text)
         .await
         .map_err(|e| SessionError::Io(path.clone(), e))?;
-    fs::rename(&tmp, &path)
-        .await
-        .map_err(|e| SessionError::Io(path.clone(), e))
+    tmp.persist(&path)
+        .map_err(|e| SessionError::Io(path, e.error))?;
+    Ok(())
 }
 
-// Serialize concurrent index updates from different chats in one process.
-static RECENT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+async fn recent_guard(dir: &Path) -> Result<std::fs::File, SessionError> {
+    let path = recent_path(dir);
+    oven_host::update_guard(&path)
+        .await
+        .map_err(|e| SessionError::Io(path, e))
+}
 
 /// Delete a saved conversation only after obtaining the same writer lock as resume.
 /// The lock file itself must survive so all writers continue using the same inode.
@@ -716,7 +721,7 @@ pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, Sess
 
 async fn delete_locked(dir: &Path, session: Session) -> Result<(), SessionError> {
     let id = session.id.as_str();
-    let _guard = RECENT_WRITE.lock().await;
+    let _guard = recent_guard(dir).await?;
     let mut recent = load_recent(dir).await?;
     let removed: BTreeMap<_, _> = recent.extract_if(.., |_, value| value == id).collect();
     if !removed.is_empty() {
@@ -749,7 +754,7 @@ async fn delete_locked(dir: &Path, session: Session) -> Result<(), SessionError>
 
 /// Remember that `session_id` is the most recent session used in `root`.
 pub async fn record_recent(dir: &Path, root: &Path, session_id: &str) -> Result<(), SessionError> {
-    let _guard = RECENT_WRITE.lock().await;
+    let _guard = recent_guard(dir).await?;
     let mut map = load_recent(dir).await?;
     map.insert(canonical_root(root), session_id.to_string());
     save_recent(dir, &map).await
@@ -1768,12 +1773,8 @@ mod tests {
         let path = recent_path(root);
         std::fs::write(&path, "{bad").unwrap();
         assert!(matches!(load_recent(root).await, Err(SessionError::Parse(p, 1, _)) if p == path));
-        std::fs::create_dir(root.join("cwd_latest.json.tmp")).unwrap();
-        assert!(
-            matches!(save_recent(root, &BTreeMap::new()).await, Err(SessionError::Io(p, _)) if p == path)
-        );
+        assert!(record_recent(root, root, "second").await.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"{bad");
-        std::fs::remove_dir(root.join("cwd_latest.json.tmp")).unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(

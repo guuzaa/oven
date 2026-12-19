@@ -1,0 +1,285 @@
+//! Re-exec the real server with an isolated home, just like either frontend.
+use oven_app::session::{self, Session};
+use oven_app::{AgentEvent, AnswerResponse, Command, Input, ToolEvent, UserResponse};
+use serde_json::json;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    time::Duration,
+};
+
+fn main() {
+    oven_app::init_plugin_processes();
+    oven_server::init();
+    if std::env::var_os("OVEN_SESSION_TEST_HOME").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env_clear()
+                .env("OVEN_SESSION_TEST_HOME", dir.path())
+                .env("HOME", dir.path())
+                .env("USERPROFILE", dir.path())
+                .envs(std::env::vars_os().filter(|(key, _)| matches!(
+                    key.to_string_lossy().to_uppercase().as_str(),
+                    "SYSTEMROOT" | "COMSPEC" | "TEMP" | "TMP" | "PATH" | "WINDIR"
+                )))
+                .env("NO_PROXY", "127.0.0.1")
+                .current_dir(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        tokio::time::timeout(Duration::from_secs(25), run())
+            .await
+            .unwrap()
+    });
+}
+
+fn provider(listener: TcpListener) {
+    let mut step = 0;
+    while step < 2 {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut input = BufReader::new(&socket);
+        let mut len = 0;
+        let mut get = false;
+        loop {
+            let mut line = String::new();
+            assert_ne!(input.read_line(&mut line).unwrap(), 0);
+            get |= line.starts_with("GET ");
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(size) = line.to_lowercase().strip_prefix("content-length:") {
+                len = size.trim().parse().unwrap()
+            }
+        }
+        if get {
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"data\":[]}}").unwrap();
+            continue;
+        }
+        let mut body = vec![0; len];
+        input.read_exact(&mut body).unwrap();
+        let delta = if step == 0 {
+            json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
+        } else {
+            assert!(String::from_utf8_lossy(&body).contains("proceed"));
+            json!({"content":"transfer complete"})
+        };
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let finish = if step == 0 { "tool_calls" } else { "stop" };
+        for (delta, why) in [(delta, None), (json!({}), Some(finish))] {
+            let data = json!({"id":"reply","model":"local","choices":[{"index":0,"delta":delta,"finish_reason":why}]});
+            write!(socket, "data: {data}\n\n").unwrap();
+        }
+        step += 1;
+        write!(socket, "data: [DONE]\n\n").unwrap();
+    }
+}
+
+async fn run() {
+    let root = std::env::current_dir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::create_dir(".oven").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::fs::write(".oven/config.toml",format!(
+        "[provider]\nname='deepseek'\nmodel='deepseek-v4-flash'\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
+    )).unwrap();
+    let fixture = std::thread::spawn(move || provider(listener));
+    let dir = root.join(".oven/sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = [
+        json!({"type":"session_meta","root":session::canonical_root(&root),"working_dir":root,"created_at":1,"format_version":2}),
+        json!({"type":"message","role":"user","timestamp":2,"content":[{"type":"text","text":"before upgrade"}]}),
+        json!({"type":"message","role":"assistant","timestamp":3,"content":[{"type":"text","text":"saved response"}]}),
+    ].iter().map(|line|format!("{line}\n")).collect::<String>();
+    for n in 0..256 {
+        std::fs::write(dir.join(format!("old-{n}.jsonl")), &original).unwrap();
+    }
+    let summaries = session::summaries(&dir, std::slice::from_ref(&root))
+        .await
+        .unwrap();
+    assert_eq!(summaries.len(), 256);
+    assert!(!root.join(".oven/run/pid").exists());
+    let a = oven_client::open(&root, Some("old-0"), false)
+        .await
+        .unwrap();
+    assert_eq!(a.state().history.len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("old-0.jsonl")).unwrap(),
+        original
+    );
+    assert!(session::delete(&dir, "old-0").await.is_err());
+    let id = a.session_id().unwrap();
+    let mut events = a.subscribe();
+    a.submit(Input::Chat("ask".into())).await.unwrap();
+    let request = loop {
+        let ev = events.recv().await.unwrap();
+        if let oven_app::AppEventKind::Agent(agent) = &ev.kind
+            && let AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }) = agent.event
+        {
+            break request_id;
+        }
+        if let oven_app::AppEventKind::Error { message } = &ev.kind {
+            panic!("{message}")
+        }
+    };
+    let oven_app::CommandResult::Accepted(queued) = a
+        .apply(Command::Schedule {
+            input: Input::Chat("queued during approval".into()),
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("input must queue during approval")
+    };
+    a.watch_state()
+        .wait_for(|s| s.queued_inputs.iter().any(|row| row.id == queued))
+        .await
+        .unwrap();
+    let b = oven_client::open(&root, Some(&id), false).await.unwrap();
+    let _events = b.subscribe();
+    assert!(b.is_read_only());
+    assert!(b.state().pending_request.is_some());
+    assert!(b.state().queued_inputs.iter().any(|row| row.id == queued));
+    assert!(b.apply(Command::Rewind).await.is_err());
+    // Rename travels through the transport even from a read-only client.
+    assert!(b.rename_session(&id, Some("denied".into())).await.is_err());
+    let mut state = b.watch_state();
+    a.shutdown().await;
+    state
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    assert!(matches!(
+        b.apply(Command::Withdraw { id: queued }).await.unwrap(),
+        oven_app::CommandResult::Withdrawn(_)
+    ));
+    let returning = oven_client::open(&root, Some(&id), false).await.unwrap();
+    assert!(returning.is_read_only());
+    returning.shutdown().await;
+    b.shutdown().await;
+    let c = oven_client::open(&root, Some(&id), false).await.unwrap();
+    let _events = c.subscribe();
+    let mut state = c.watch_state();
+    state
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    assert!(
+        c.respond(
+            request,
+            UserResponse::Answer(AnswerResponse::Answered {
+                answer: "proceed".into()
+            })
+        )
+        .await
+    );
+    state
+        .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
+        .await
+        .unwrap();
+    c.shutdown().await;
+    fixture.join().unwrap();
+    while std::path::Path::new(".oven/run/pid").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await
+    }
+    // Two simultaneous cold restores must agree on the writer and replay
+    // the durable history without contacting the now stopped provider.
+    let (x, y) = tokio::join!(
+        oven_client::open(&root, Some(&id), false),
+        oven_client::open(&root, Some(&id), false)
+    );
+    let (x, y) = (x.unwrap(), y.unwrap());
+    assert_ne!(x.is_read_only(), y.is_read_only());
+    assert!(!x.state().history.is_empty());
+    assert_eq!(x.state().history.len(), y.state().history.len());
+    x.shutdown().await;
+    y.shutdown().await;
+    while std::path::Path::new(".oven/run/pid").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await
+    }
+    #[cfg(unix)]
+    lost_receipt(&root, &id, x.state()).await;
+    let data = std::fs::read_to_string(format!(".oven/sessions/{id}.jsonl")).unwrap();
+    assert_eq!(data.matches("transfer complete").count(), 1);
+    assert!(!data.contains("fixture-secret"));
+    let restored = Session::open(&dir, &id).await.unwrap();
+    let branch = restored
+        .branch(&root, 1, Some("saved response".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    session::record_recent(&dir, &root, &branch).await.unwrap();
+    session::delete(&dir, &id).await.unwrap();
+    assert_eq!(
+        session::recent_session_id(&dir, &root).await.unwrap(),
+        Some(branch.clone())
+    );
+    session::delete(&dir, &branch).await.unwrap();
+    assert!(
+        session::recent_session_id(&dir, &root)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+// Drop the connection after reading a command, before acknowledging it.
+// The next request on the resumed stream must be a detach, never a retry.
+#[cfg(unix)]
+async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::AppState) {
+    use oven_client::wire::{directory, read, send};
+    use oven_proto::local::{Action, Open, Update, VERSION};
+    let socket = directory().unwrap().join("sessions");
+    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    let server = tokio::spawn(async move {
+        let (mut incompatible, _) = listener.accept().await.unwrap();
+        send(&mut incompatible, &(VERSION + 1)).await.unwrap();
+        assert!(read::<_, Open>(&mut incompatible).await.is_err());
+        for seq in [10, 12] {
+            let (mut io, _) = listener.accept().await.unwrap();
+            send(&mut io, &VERSION).await.unwrap();
+            assert!(matches!(
+                read::<_, Open>(&mut io).await.unwrap(),
+                Open::Session { .. }
+            ));
+            snapshot.levels.session.read_only = seq == 12;
+            let ready = Update::Ready {
+                live: Vec::new(),
+                state: Box::new(snapshot.clone()),
+                notice: None,
+                slash: Vec::new(),
+                seq,
+            };
+            send(&mut io, &ready).await.unwrap();
+            let action = read::<_, Action>(&mut io).await.unwrap();
+            if seq == 10 {
+                assert!(matches!(action, Action::Apply(Command::Rewind)));
+            } else {
+                assert!(matches!(action, Action::Detach));
+            }
+        }
+    });
+    let Err(error) = oven_client::open(root, Some(id), false).await else {
+        panic!("incompatible endpoint accepted")
+    };
+    assert!(error.to_string().contains("incompatible"));
+    let client = oven_client::open(root, Some(id), false).await.unwrap();
+    let mut events = client.subscribe();
+    assert!(client.rewind().await.is_err());
+    assert!(matches!(
+        events.recv().await.unwrap().kind,
+        oven_app::AppEventKind::HistoryChanged { .. }
+    ));
+    assert!(client.is_read_only());
+    client.shutdown().await;
+    server.await.unwrap();
+}

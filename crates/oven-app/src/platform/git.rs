@@ -4,6 +4,7 @@ use tokio::process::Command;
 
 async fn git(root: &Path, args: &[&str], paths: &[String]) -> Option<Output> {
     let mut cmd = Command::new("git");
+    oven_host::environment::configure(&mut cmd);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
     cmd.current_dir(root)

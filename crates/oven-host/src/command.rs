@@ -231,6 +231,7 @@ fn spawn_host_shell(current_dir: &Path, command: &str) -> std::io::Result<Child>
 
 fn spawn_with(current_dir: &Path, program: &str, args: &[&str]) -> std::io::Result<Child> {
     let mut process = Command::new(program);
+    crate::environment::configure(&mut process);
     process
         .args(args)
         .current_dir(current_dir)

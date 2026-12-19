@@ -199,7 +199,9 @@ impl Ui {
         match result {
             KeyResult::Ignored | KeyResult::Handled => false,
             KeyResult::Action(Action::Quit) => {
-                self.shutdown_in_flight();
+                if !self.app.is_connected() {
+                    self.shutdown_in_flight();
+                }
                 true
             }
             KeyResult::Action(Action::Cancel) => {

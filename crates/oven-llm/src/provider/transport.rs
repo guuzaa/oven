@@ -71,6 +71,24 @@ impl<P> HttpProvider<P> {
         known_models: Vec<ModelInfo>,
         extra_headers: HeaderMap,
     ) -> Self {
+        Self::with_client(
+            base_url,
+            provider_name,
+            api_key,
+            known_models,
+            extra_headers,
+            reqwest::Client::new(),
+        )
+    }
+
+    pub(super) fn with_client(
+        base_url: impl Into<String>,
+        provider_name: ProviderName,
+        api_key: impl Into<SecretString>,
+        known_models: Vec<ModelInfo>,
+        extra_headers: HeaderMap,
+        client: reqwest::Client,
+    ) -> Self {
         Self {
             protocol: PhantomData,
             endpoint: Endpoint::new(
@@ -79,6 +97,7 @@ impl<P> HttpProvider<P> {
                 api_key,
                 known_models,
                 extra_headers,
+                client,
             ),
         }
     }

@@ -189,8 +189,9 @@ pub(super) async fn supervise(
 ) {
     let _exit = stop.clone().drop_guard();
     let spawn = std::env::current_exe().and_then(|exe| {
-        Command::new(exe)
-            .arg(WORKER)
+        let mut cmd = Command::new(exe);
+        oven_host::environment::configure(&mut cmd);
+        cmd.arg(WORKER)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

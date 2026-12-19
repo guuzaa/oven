@@ -1,5 +1,5 @@
+use oven_host::environment as env;
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fmt;
 use std::io::{self, ErrorKind};
 use std::mem;
@@ -1008,6 +1008,14 @@ impl AppConfig {
         path: &Path,
         overlay: &ProviderConfig,
     ) -> Result<(), ConfigError> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .await
+                .map_err(|e| ConfigError::Write(path.to_owned(), e))?;
+        }
+        let _lock = oven_host::update_guard(path)
+            .await
+            .map_err(|e| ConfigError::Write(path.to_owned(), e))?;
         let mut config = Self::load_file(path).await?.unwrap_or_default();
         let name = overlay
             .name

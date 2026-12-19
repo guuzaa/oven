@@ -13,6 +13,8 @@ name = "oven"
 path = "src/main.rs"
 
 [dependencies]
+oven-client.workspace = true
+oven-server.workspace = true
 oven-app = { workspace = true }
 oven-host = { workspace = true }
 oven-llm = { workspace = true }
@@ -26,3 +28,5 @@ unicode-width = { workspace = true, features = ["cjk"] }
 [dev-dependencies]
 tempdir = { workspace = true }
 toml = { workspace = true }
+portable-pty = "0.9"
+vt100 = "0.16.2"

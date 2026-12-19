@@ -5084,6 +5084,8 @@ dependencies = [
  "oven-models",
  "oven-plugin",
  "oven-proto",
+ "reqwest 0.12.28",
+ "reqwest 0.13.5",
  "rmcp",
  "serde",
  "serde_json",
@@ -5109,14 +5111,32 @@ dependencies = [
  "clap",
  "crossterm",
  "oven-app",
+ "oven-client",
  "oven-host",
  "oven-llm",
+ "oven-server",
  "oven-tui",
+ "portable-pty",
  "tempdir",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "unicode-width",
+ "vt100",
+]
+
+[[package]]
+name = "oven-client"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "libc",
+ "oven-app",
+ "oven-host",
+ "oven-proto",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -5137,9 +5157,12 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "oven-app",
+ "oven-client",
+ "oven-host",
  "oven-llm",
  "oven-mem",
  "oven-models",
+ "oven-server",
  "oven-ui",
  "portable-pty",
  "pulldown-cmark",
@@ -5195,6 +5218,7 @@ name = "oven-js"
 version = "0.3.1"
 dependencies = [
  "async-trait",
+ "oven-host",
  "oven-plugin",
  "rquickjs",
  "serde",
@@ -5267,6 +5291,23 @@ dependencies = [
  "oven-llm",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oven-server"
+version = "0.3.1"
+dependencies = [
+ "anyhow",
+ "oven-app",
+ "oven-client",
+ "oven-host",
+ "oven-models",
+ "oven-proto",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
