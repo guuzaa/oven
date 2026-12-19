@@ -14,6 +14,7 @@ name = "render"
 harness = false
 
 [dependencies]
+oven-icons = { workspace = true }
 oven-app = { workspace = true }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }

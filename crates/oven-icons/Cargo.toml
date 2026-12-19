@@ -1,0 +1,13 @@
+[package]
+name = "oven-icons"
+description = "Embedded UI icons and brand marks for GPUI"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true

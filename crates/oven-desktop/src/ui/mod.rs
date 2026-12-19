@@ -1,15 +1,14 @@
 //! Stateless visual primitives shared by all desktop screens.
 mod button;
 mod form;
-mod icon;
 pub mod input;
 mod list;
 mod overlay;
 mod theme;
 pub use form::labeled_field;
 use gpui::{prelude::*, *};
-pub use icon::{Icon, Icons};
 pub use list::panel_error;
+pub use oven_icons::{Icon, Icons};
 pub use overlay::{backdrop, overlay, popup};
 pub use theme::Theme;
 

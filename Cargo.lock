@@ -4574,6 +4574,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "oven-app",
+ "oven-icons",
  "oven-llm",
  "oven-mem",
  "pulldown-cmark",
@@ -4613,6 +4614,13 @@ dependencies = [
  "tokio",
  "tokio-util",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "oven-icons"
+version = "0.2.0"
+dependencies = [
+ "gpui",
 ]
 
 [[package]]

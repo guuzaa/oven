@@ -52,9 +52,9 @@ jobs:
           cache-prefix: desktop-smoke-opt1-no-lto
       - name: Lint Windows desktop code and tests
         if: runner.os == 'Windows'
-        run: cargo clippy --release --locked -p oven-desktop --all-targets -- -D warnings
+        run: cargo clippy --release --locked -p oven-desktop -p oven-icons --all-targets -- -D warnings
       - name: Test desktop scenarios and model encoders
-        run: cargo test --release --locked -p oven-desktop -p oven-llm
+        run: cargo test --release --locked -p oven-desktop -p oven-icons -p oven-llm
       - name: Compile the native render benchmark without opening a window
         run: cargo bench --locked -p oven-desktop --bench render --no-run
       - name: Build the native release executable

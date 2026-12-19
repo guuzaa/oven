@@ -1,0 +1,104 @@
+//! Register `Icons` with GPUI's `with_assets`, then use `Icon::Search.draw(16.)`.
+//! Add monochrome SVGs under `icons/ui` or `icons/brands` and register them below.
+//! GPUI uses the SVG as a mask and applies the element's text color.
+
+use gpui::{AssetSource, SharedString, Styled, Svg, px, rgb, svg};
+use std::borrow::Cow;
+
+pub struct Icons;
+
+macro_rules! icons {
+    ($($name:ident => $path:literal,)+) => {
+        #[derive(Clone, Copy)]
+        pub enum Icon { $($name,)+ }
+
+        impl Icon {
+            fn path(self) -> &'static str {
+                match self { $(Self::$name => $path,)+ }
+            }
+        }
+
+        impl AssetSource for Icons {
+            fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+                let data: &'static [u8] = match path {
+                    $($path => include_bytes!(concat!("../", $path)),)+
+                    _ => return Ok(None),
+                };
+                Ok(Some(Cow::Borrowed(data)))
+            }
+
+            fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+                Ok([$($path),+].into_iter()
+                    .filter(|name| name.starts_with(path)).map(SharedString::from).collect())
+            }
+        }
+    }
+}
+
+icons! {
+    Agent => "icons/ui/agent.svg",
+    Ask => "icons/ui/ask.svg",
+    Back => "icons/ui/back.svg",
+    Book => "icons/ui/book.svg",
+    Chat => "icons/ui/chat.svg",
+    Check => "icons/ui/check.svg",
+    Close => "icons/ui/close.svg",
+    Copy => "icons/ui/copy.svg",
+    Dot => "icons/ui/dot.svg",
+    Down => "icons/ui/down.svg",
+    Files => "icons/ui/files.svg",
+    Folder => "icons/ui/folder.svg",
+    FolderAdd => "icons/ui/folder-add.svg",
+    FolderOpen => "icons/ui/folder-open.svg",
+    Fork => "icons/ui/fork.svg",
+    Forward => "icons/ui/forward.svg",
+    Language => "icons/ui/language.svg",
+    Monitor => "icons/ui/monitor.svg",
+    Moon => "icons/ui/moon.svg",
+    New => "icons/ui/new.svg",
+    Oven => "icons/brands/oven.svg",
+    Pin => "icons/ui/pin.svg",
+    Plan => "icons/ui/plan.svg",
+    Plug => "icons/ui/plug.svg",
+    Plus => "icons/ui/plus.svg",
+    Refresh => "icons/ui/refresh.svg",
+    Search => "icons/ui/search.svg",
+    Send => "icons/ui/send.svg",
+    Settings => "icons/ui/settings.svg",
+    Sidebar => "icons/ui/sidebar.svg",
+    Stop => "icons/ui/stop.svg",
+    Sun => "icons/ui/sun.svg",
+    Trace => "icons/ui/trace.svg",
+    Trash => "icons/ui/trash.svg",
+    Up => "icons/ui/up.svg",
+    Usage => "icons/ui/usage.svg",
+}
+
+impl Icon {
+    pub fn draw(self, size: f32) -> Svg {
+        svg()
+            .path(self.path())
+            .text_color(rgb(0x767676))
+            .size(px(size))
+            .flex_shrink_0()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atlas_assets_have_unique_names_and_borrow_static_data() {
+        let names = Icons.list("icons/").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for name in names {
+            assert!(seen.insert(name.clone()));
+            let Some(Cow::Borrowed(data)) = Icons.load(&name).unwrap() else {
+                panic!("missing static SVG for {name}");
+            };
+            assert!(data.starts_with(b"<svg ") && data.trim_ascii_end().ends_with(b"</svg>"));
+        }
+        assert!(Icons.load("missing").unwrap().is_none());
+    }
+}

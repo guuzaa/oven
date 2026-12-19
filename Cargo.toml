@@ -4,6 +4,7 @@ members = [
     "crates/oven-app",
     "crates/oven-cli",
     "crates/oven-desktop",
+    "crates/oven-icons",
     "crates/oven-host",
     "crates/oven-llm",
     "crates/oven-js",
@@ -39,6 +40,7 @@ too_many_arguments = "warn"
 type_complexity = "warn"
 
 [workspace.dependencies]
+oven-icons = { path = "./crates/oven-icons" }
 oven-plugin = { path = "./crates/oven-plugin" }
 oven-js = { path = "./crates/oven-js" }
 oven-tui = { path = "./crates/oven-tui" }
