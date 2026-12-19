@@ -40,7 +40,7 @@ pub(crate) struct QuestionPrompt {
 }
 
 impl QuestionPrompt {
-    pub(crate) const HINT: &str = "↑↓ select · ←→ scroll · enter answer · esc skip · ctrl-c cancel";
+    pub(crate) const HINT: &str = "enter answer · ↑↓ select · ←→ scroll · ctrl-c cancel · esc skip";
 
     pub(crate) fn new(question: String, options: Vec<QuestionOption>) -> Self {
         Self {

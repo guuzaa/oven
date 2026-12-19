@@ -74,37 +74,67 @@ pub(super) fn draw_suggestions<'a>(
     area: Rect,
     empty_hint: &str,
     prefix: char,
-    items: impl Iterator<Item = (&'a str, &'a str)>,
+    items: impl ExactSizeIterator<Item = (&'a str, &'a str)>,
     selected: usize,
 ) {
-    let rows = items
-        .take(MAX_LIST_ROWS)
-        .map(|(name, description)| (format!("{prefix}{name}"), description));
+    let rows = items.map(|(name, description)| (format!("{prefix}{name}"), description));
     draw_choice_list(f, area, empty_hint, rows, selected);
 }
 
-pub fn draw_choice_list<N, D>(
+pub fn draw_choice_list<N, D, I>(
     f: &mut Frame<'_>,
     area: Rect,
     empty_hint: &str,
-    items: impl IntoIterator<Item = (N, D)>,
+    items: I,
     selected: usize,
 ) where
+    I: IntoIterator<Item = (N, D)>,
+    I::IntoIter: ExactSizeIterator,
     N: Into<String>,
     D: Into<String>,
 {
+    if area.is_empty() {
+        return;
+    }
+    let items = items.into_iter();
+    let count = items.len();
+    let height = usize::from(area.height);
+    // Use the rows actually assigned by the layout, including after a resize.
+    let start = selected.saturating_sub(height - 1);
     let mut lines = Vec::new();
-    for (row, (name, desc)) in items.into_iter().enumerate() {
+    for (row, (name, desc)) in items.enumerate().skip(start).take(height) {
         let (mark, name_style) = if row == selected {
             (SELECTED_MARK, theme::accent())
         } else {
             (IDLE_MARK, Style::default())
         };
-        lines.push(Line::from(vec![
+        let name = name.into();
+        let width = usize::from(area.width).saturating_sub(mark.width());
+        let mut line = Line::from(vec![
             Span::styled(mark, name_style),
-            Span::styled(name.into(), name_style),
-            Span::styled(format!("  {}", desc.into()), theme::dim()),
-        ]));
+            Span::styled(truncate_str(&name, width), name_style),
+        ]);
+        let mut free = width.saturating_sub(name.width());
+        let counter = (row == selected && count > height)
+            .then(|| format!(" {}/{}", row + 1, count))
+            .filter(|counter| counter.len() <= free);
+        if let Some(counter) = &counter {
+            free -= counter.len();
+        }
+        if free > 2 {
+            let desc = desc.into();
+            if !desc.is_empty() {
+                line.push_span(Span::styled(
+                    format!("  {}", truncate_str(&desc, free - 2)),
+                    theme::dim(),
+                ));
+            }
+        }
+        if let Some(counter) = counter {
+            let padding = usize::from(area.width).saturating_sub(line.width());
+            line.push_span(Span::styled(format!("{counter:>padding$}"), theme::dim()));
+        }
+        lines.push(line);
     }
     let para = if lines.is_empty() {
         Paragraph::new(Span::styled(empty_hint, theme::dim()))

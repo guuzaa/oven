@@ -75,14 +75,13 @@ impl ChoicePopup {
             self.items.len() as u16,
             false,
         );
-        let first = (self.selected + 1).saturating_sub(usize::from(choices.height));
         if choices.height > 0 {
             list::draw_choice_list(
                 f,
                 choices,
                 NO_CHOICES,
-                self.items[first..].iter().copied(),
-                self.selected - first,
+                self.items.iter().copied(),
+                self.selected,
             );
         }
     }

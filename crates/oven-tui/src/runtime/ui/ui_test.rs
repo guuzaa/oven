@@ -1,3 +1,5 @@
+mod scenarios;
+
 use super::draw::composer_hint;
 use super::*;
 use crate::core::hint::{self, Keys, Strip};
@@ -259,14 +261,23 @@ async fn an_open_prompt_closes_when_its_request_resolves() {
     assert!(ui.prompt.is_none());
 }
 
+// A wide glyph covers the next cell, whose old contents can remain in TestBackend.
+fn visible_row(buf: &Buffer, y: u16) -> String {
+    use unicode_width::UnicodeWidthStr;
+
+    let mut row = String::new();
+    let mut x = buf.area.left();
+    while x < buf.area.right() {
+        let symbol = buf[(x, y)].symbol();
+        row.push_str(symbol);
+        x = x.saturating_add(symbol.width().max(1) as u16);
+    }
+    row
+}
+
 fn buffer_text(buf: &Buffer) -> String {
-    let area = buf.area;
-    (0..area.height)
-        .map(|y| {
-            (0..area.width)
-                .map(|x| buf[(x, y)].symbol())
-                .collect::<String>()
-        })
+    (buf.area.top()..buf.area.bottom())
+        .map(|y| visible_row(buf, y))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -274,7 +285,7 @@ fn buffer_text(buf: &Buffer) -> String {
 fn row_containing(buf: &Buffer, needle: &str) -> Option<String> {
     let area = buf.area;
     (0..area.height).find_map(|y| {
-        let text: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+        let text = visible_row(buf, y);
         text.contains(needle).then_some(text)
     })
 }
@@ -282,7 +293,7 @@ fn row_containing(buf: &Buffer, needle: &str) -> Option<String> {
 fn row_fg(buf: &Buffer, needle: &str) -> Option<Color> {
     let area = buf.area;
     for y in 0..area.height {
-        let text: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+        let text = visible_row(buf, y);
         if !text.contains(needle) {
             continue;
         }
@@ -297,7 +308,7 @@ fn row_fg(buf: &Buffer, needle: &str) -> Option<Color> {
 fn row_reversed(buf: &Buffer, needle: &str) -> bool {
     let area = buf.area;
     for y in 0..area.height {
-        let text: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+        let text = visible_row(buf, y);
         if !text.contains(needle) {
             continue;
         }
@@ -1190,8 +1201,7 @@ async fn batches_preserve_thought_order_and_agent_boundaries() {
     let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
     terminal.draw(|f| ui.draw(f)).unwrap();
     let screen = buffer_text(terminal.backend().buffer());
-    // TestBackend reserves a trailing cell for the wide character.
-    assert!(screen.contains("one二 three"), "{screen}");
+    assert!(screen.contains("one二three"), "{screen}");
     assert!(!screen.contains("separate"));
     ui.views.focus(child.id);
     terminal.draw(|f| ui.draw(f)).unwrap();

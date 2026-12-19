@@ -14,6 +14,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use tui_textarea::{CursorMove, CursorRenderMode, TextArea, WrapMode};
+use unicode_width::UnicodeWidthStr;
 
 const PROMPT_COLS: u16 = 2;
 const MAX_INPUT_ROWS: u16 = 8;
@@ -85,7 +86,7 @@ impl InputView {
     }
 
     #[cfg(test)]
-    fn with_files(mut self, files: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    pub(crate) fn with_files(mut self, files: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.mentions = Some(FileMentions::from_files(files));
         self
     }
@@ -149,10 +150,11 @@ impl InputView {
     /// own border instead of the popup borrowing a row.
     pub(crate) fn overlay_hint(&self) -> Option<&'static str> {
         match self.overlay() {
-            Overlay::None | Overlay::Setup => None,
-            Overlay::Model => Some(ModelPicker::HINT),
-            Overlay::Slash => Some(SlashCommandPopup::HINT),
-            Overlay::Mention => Some(FileMentionPopup::HINT),
+            Overlay::None => None,
+            Overlay::Setup => Some(self.setup.hint()),
+            Overlay::Model => Some(self.model_picker.hint()),
+            Overlay::Slash => Some(self.slash_command.hint()),
+            Overlay::Mention => Some(self.file_mention.hint()),
         }
     }
 
@@ -194,8 +196,16 @@ impl InputView {
         } else {
             self.textarea.set_style(shell::text_style(active));
             self.textarea.set_cursor_line_style(Style::default());
-            self.textarea
-                .set_placeholder_text(shell::placeholder(active));
+            const GUIDE: &str = "message…  / commands · @ files";
+            let placeholder = if !active
+                && hint == Some(crate::core::hint::IDLE)
+                && GUIDE.width() <= usize::from(chunks[1].width)
+            {
+                GUIDE
+            } else {
+                shell::placeholder(active)
+            };
+            self.textarea.set_placeholder_text(placeholder);
             f.render_widget(&self.textarea, chunks[1]);
             park_caret(f, self.textarea.rendered_cursor_position());
         }
@@ -580,6 +590,27 @@ fn fits_border(area: Rect) -> bool {
     area.height > BORDER_ROWS && area.width > PROMPT_COLS + BORDER_COLS
 }
 
+// Keep whole key/action pairs. Retain the way out of a popup if it fits.
+fn fit_hint(hint: &str, width: usize) -> Cow<'_, str> {
+    if hint.width() <= width {
+        return Cow::Borrowed(hint);
+    }
+    let mut keys: Vec<_> = hint.split(" · ").collect();
+    while keys.len() > 1 {
+        let remove = if keys.len() > 2 && keys.last().is_some_and(|key| key.starts_with("esc ")) {
+            keys.len() - 2
+        } else {
+            keys.len() - 1
+        };
+        keys.remove(remove);
+        let shorter = keys.join(" · ");
+        if shorter.width() <= width {
+            return Cow::Owned(shorter);
+        }
+    }
+    Cow::Borrowed("")
+}
+
 fn draw_composer_border(
     f: &mut Frame<'_>,
     area: Rect,
@@ -597,6 +628,10 @@ fn draw_composer_border(
         block = block.title_top(activity);
     }
     if let Some(hint) = hint {
+        let hint = fit_hint(
+            hint,
+            usize::from(area.width.saturating_sub(BORDER_COLS + 1)),
+        );
         let title =
             Line::from(vec![Span::raw(" "), Span::styled(hint, theme::dim())]).right_aligned();
         block = block.title_bottom(title);

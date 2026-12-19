@@ -4,7 +4,7 @@ use oven_llm::{EffortSupport, ModelId};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::list::{self, MAX_LIST_ROWS};
+use super::list;
 
 const EMPTY_HINT: &str = "no matching models";
 const KEEP_CURRENT: &str = "keep current";
@@ -45,7 +45,13 @@ pub(crate) struct ModelPicker {
 }
 
 impl ModelPicker {
-    pub(crate) const HINT: &str = "enter select · tab complete · esc back";
+    pub(crate) fn hint(&self) -> &'static str {
+        match self.stage {
+            Stage::Models if self.matches().is_empty() => "type to filter · esc close",
+            Stage::Models => "enter select · ↑↓ move · tab complete · esc close",
+            Stage::Effort => "enter apply · ↑↓ move · esc back",
+        }
+    }
 
     pub(crate) fn new(models: Vec<ModelChoice>) -> Self {
         Self {
@@ -293,16 +299,15 @@ impl ModelPicker {
 
     fn draw_models(&self, f: &mut Frame<'_>, area: Rect) {
         let indices = self.matches();
-        let start = self.selected.saturating_sub(MAX_LIST_ROWS - 1);
         list::draw_choice_list(
             f,
             area,
             EMPTY_HINT,
-            indices.iter().skip(start).take(MAX_LIST_ROWS).map(|&idx| {
+            indices.iter().map(|&idx| {
                 let choice = &self.models[idx];
                 (wire_id(&choice.id), choice.provider.clone())
             }),
-            self.selected - start,
+            self.selected,
         );
     }
 

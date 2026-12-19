@@ -27,11 +27,10 @@ pub fn split(
     // Leave a page of the active prompt visible even with a multiline
     // answer, queued messages and an expanded task list.
     let available = body - transcript_min;
-    let reserved = if prompt_open {
-        overlay_h.min(4).min(available.saturating_sub(1))
-    } else {
-        0
-    };
+    // A completion that owns the keyboard needs at least its selected row.
+    let reserved = overlay_h
+        .min(if prompt_open { 4 } else { 1 })
+        .min(available.saturating_sub(1));
     let space = available - reserved;
     input_h = input_h.min(space);
     queue_h = queue_h.min(space - input_h);

@@ -26,7 +26,19 @@ pub(crate) struct SlashCommandPopup {
 }
 
 impl SlashCommandPopup {
-    pub(crate) const HINT: &str = "tab fill · enter run · esc close";
+    pub(crate) const HINT: &str = "enter fill · ↑↓ move · tab fill · esc close";
+
+    pub(crate) fn hint(&self) -> &'static str {
+        match self.selected_command() {
+            None => "esc close",
+            Some(idx) if self.is_complete(idx) => "enter run · ↑↓ move · tab fill · esc close",
+            Some(_) => Self::HINT,
+        }
+    }
+
+    fn is_complete(&self, idx: usize) -> bool {
+        self.token() == self.commands[idx].0.to_lowercase()
+    }
 
     pub(crate) fn new(commands: Vec<(String, String)>) -> Self {
         Self {
@@ -125,7 +137,7 @@ impl SlashCommandPopup {
             }
             KeyCode::Enter if key.modifiers.is_empty() => {
                 if let Some(idx) = self.selected_command() {
-                    if self.token() == self.commands[idx].0.to_lowercase() {
+                    if self.is_complete(idx) {
                         Some(SlashCommandPopupAction::Submit(
                             self.text.trim().to_string(),
                         ))

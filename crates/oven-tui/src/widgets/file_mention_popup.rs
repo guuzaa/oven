@@ -3,7 +3,7 @@ use oven_app::FileMentions;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
-use super::list::{self, MAX_LIST_ROWS};
+use super::list;
 
 const DIR_SUFFIX: char = '/';
 const EMPTY_HINT: &str = "no matching file";
@@ -31,7 +31,19 @@ pub(crate) struct FileMentionPopup {
 }
 
 impl FileMentionPopup {
-    pub(crate) const HINT: &str = "tab insert · enter fill · esc close";
+    pub(crate) fn hint(&self) -> &'static str {
+        match self.matches.get(self.selected) {
+            None => "esc close",
+            Some(path) if self.is_complete(path) => "tab insert · esc close",
+            Some(_) => "enter fill · ↑↓ move · tab insert · esc close",
+        }
+    }
+
+    fn is_complete(&self, path: &str) -> bool {
+        self.token.as_ref().is_some_and(|token| {
+            token.query.trim_end_matches(DIR_SUFFIX) == path.trim_end_matches(DIR_SUFFIX)
+        })
+    }
 
     pub(crate) fn new() -> Self {
         Self {
@@ -82,7 +94,6 @@ impl FileMentionPopup {
             self.selected = 0;
         }
         self.matches = mentions.search(&token.query);
-        self.matches.truncate(MAX_LIST_ROWS);
         list::clamp_selected(&mut self.selected, self.matches.len());
     }
 
@@ -122,8 +133,7 @@ impl FileMentionPopup {
             }
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let path = self.matches.get(self.selected)?;
-                let query = &self.token.as_ref()?.query;
-                if query.trim_end_matches(DIR_SUFFIX) == path.trim_end_matches(DIR_SUFFIX) {
+                if self.is_complete(path) {
                     None
                 } else {
                     self.fill_selected()

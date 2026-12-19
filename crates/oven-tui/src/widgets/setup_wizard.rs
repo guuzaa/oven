@@ -109,6 +109,20 @@ impl SetupWizard {
         }
     }
 
+    pub(crate) fn hint(&self) -> &'static str {
+        match self.stage {
+            Stage::Name if self.matches().is_empty() => "edit filter · esc close",
+            Stage::Protocol if self.matches().is_empty() => "edit filter · esc back",
+            Stage::Name => "enter select · ↑↓ move · esc close",
+            Stage::Protocol => "enter select · ↑↓ move · esc back",
+            Stage::CustomName | Stage::BaseUrl => "enter continue · esc back",
+            Stage::ApiKey if self.requires_new_key() && self.buffer.trim().is_empty() => {
+                "enter an API key · esc back"
+            }
+            Stage::ApiKey => "enter save · esc back",
+        }
+    }
+
     pub(crate) fn prompt_hint(&self) -> &'static str {
         match self.stage {
             Stage::Name => "choose a provider",
@@ -148,21 +162,13 @@ impl SetupWizard {
                     self.selected,
                 );
             }
-            Stage::CustomName => Self::draw_label(
-                f,
-                area,
-                "name · gateway id (e.g. my-proxy) · Enter to continue · Esc to go back",
-            ),
-            Stage::BaseUrl => Self::draw_label(
-                f,
-                area,
-                "base_url · required · Enter to continue · Esc to go back",
-            ),
+            Stage::CustomName => Self::draw_label(f, area, "name · gateway id (e.g. my-proxy)"),
+            Stage::BaseUrl => Self::draw_label(f, area, "base_url · required"),
             Stage::ApiKey => {
                 let label = if self.requires_new_key() {
-                    "api_key · required · Enter to save · Esc to go back"
+                    "api_key · required"
                 } else {
-                    "api_key · empty keeps saved · Enter to save · Esc to go back"
+                    "api_key · empty keeps saved"
                 };
                 Self::draw_label(f, area, label);
             }
