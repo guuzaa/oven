@@ -1,4 +1,5 @@
 use super::*;
+use runtime::preferences::{Appearance, General};
 use runtime::settings::{self, Values};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +57,39 @@ pub(super) enum Dropdown {
     Language,
 }
 
+// Shared by the settings buttons and keyboard navigation, in visual order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum GeneralControl {
+    Menu(Dropdown),
+    Theme(Appearance),
+    Size(i8),
+    Steps(bool),
+    Replies(bool),
+}
+
+impl GeneralControl {
+    pub const ALL: [Self; 11] = [
+        Self::Menu(Dropdown::Mode),
+        Self::Menu(Dropdown::Language),
+        Self::Theme(Appearance::Light),
+        Self::Theme(Appearance::Dark),
+        Self::Theme(Appearance::System),
+        Self::Size(-1),
+        Self::Size(1),
+        Self::Steps(false),
+        Self::Steps(true),
+        Self::Replies(false),
+        Self::Replies(true),
+    ];
+
+    pub fn enabled(self, g: General) -> bool {
+        match self {
+            Self::Size(delta) => General::SIZES.contains(&g.font_size.saturating_add_signed(delta)),
+            _ => true,
+        }
+    }
+}
+
 pub(super) const MODES: [Option<oven_app::AgentMode>; 4] = [
     None,
     Some(oven_app::AgentMode::Ask),
@@ -81,13 +115,26 @@ pub(super) struct Preferences {
     pub busy: bool,
 }
 impl Desktop {
+    pub(super) fn activate_general(&mut self, control: GeneralControl, cx: &mut Context<Self>) {
+        let mut g = *cx.global::<General>();
+        if !control.enabled(g) {
+            return;
+        }
+        match control {
+            GeneralControl::Menu(menu) => return self.open_dropdown(menu, cx),
+            GeneralControl::Theme(appearance) => g.appearance = appearance,
+            GeneralControl::Size(delta) => g.font_size = g.font_size.saturating_add_signed(delta),
+            GeneralControl::Steps(expand) => g.expand_steps = expand,
+            GeneralControl::Replies(all) => g.all_replies = all,
+        }
+        self.apply_general(g, cx);
+    }
+
     pub(super) fn open_dropdown(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
         self.show_section(Section::General, cx);
         self.preferences.dropdown = Some(dropdown);
         self.preferences.cursor = match dropdown {
-            Dropdown::Mode => MODES
-                .iter()
-                .position(|&m| m == cx.global::<runtime::preferences::General>().mode),
+            Dropdown::Mode => MODES.iter().position(|&m| m == cx.global::<General>().mode),
             Dropdown::Language => Locale::ALL.iter().position(|&l| l == self.lang),
         };
         cx.notify();
@@ -95,7 +142,9 @@ impl Desktop {
 
     pub(super) fn close_dropdown(&mut self, cx: &mut Context<Self>) {
         if let Some(menu) = self.preferences.dropdown.take() {
-            self.preferences.cursor = Some(menu as usize);
+            self.preferences.cursor = GeneralControl::ALL
+                .iter()
+                .position(|&item| item == GeneralControl::Menu(menu));
             cx.notify();
         }
     }
@@ -106,7 +155,7 @@ impl Desktop {
         match menu {
             Some(Dropdown::Language) => self.switch_language(Locale::ALL[index], cx),
             Some(Dropdown::Mode) => {
-                let mut g = *cx.global::<runtime::preferences::General>();
+                let mut g = *cx.global::<General>();
                 g.mode = MODES[index];
                 self.apply_general(g, cx);
             }
@@ -114,12 +163,8 @@ impl Desktop {
         }
     }
 
-    pub(super) fn apply_general(
-        &mut self,
-        general: runtime::preferences::General,
-        cx: &mut Context<Self>,
-    ) {
-        let previous = *cx.global::<runtime::preferences::General>();
+    pub(super) fn apply_general(&mut self, general: General, cx: &mut Context<Self>) {
+        let previous = *cx.global::<General>();
         if previous == general {
             return;
         }

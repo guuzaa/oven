@@ -15,10 +15,16 @@ impl Desktop {
                 b.child(
                     self.action(
                         "history-trace",
-                        format!("{}  ▾", stamp(state.selected, r)),
+                        stamp(state.selected, r),
                         false,
                         cx,
                         |c, _| c.trace.history = !c.trace.history,
+                    )
+                    .aria_expanded(state.history)
+                    .child(
+                        if state.history { Icon::Up } else { Icon::Down }
+                            .draw(14.)
+                            .text_color(rgb(t.muted)),
                     )
                     .tooltip(ui::hint(t, r.id.clone())),
                 )
@@ -33,8 +39,8 @@ impl Desktop {
         let mut panel = column()
             .flex_1()
             .min_h_0()
-            .px_4()
-            .py_2()
+            .px_6()
+            .py_3()
             .gap_2()
             .child(head);
         if state.loading {
@@ -44,7 +50,11 @@ impl Desktop {
             return panel.child(ui::panel_error("trace-error", error.clone()));
         }
         let Some(run) = run else {
-            return panel.child(t.empty_state(Icon::Trace.draw(30.), self.t(Key::TraceEmpty)));
+            return panel.child(self.empty_panel(
+                Icon::Trace,
+                Key::TraceEmpty,
+                Key::TraceEmptyHint,
+            ));
         };
         if state.history {
             panel = panel.child(
@@ -119,6 +129,7 @@ impl Desktop {
                             move |c, _| c.trace.usage = usage,
                         )
                         .px_2()
+                        .aria_selected(state.usage == usage)
                         .when(state.usage == usage, |d| {
                             d.text_color(rgb(t.brand))
                                 .border_b_2()

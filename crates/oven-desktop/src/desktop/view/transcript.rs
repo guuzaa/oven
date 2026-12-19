@@ -95,10 +95,7 @@ impl Reading {
         if page.end < row.body.len() {
             return self.assistant_message(index, row, page, view, style, None);
         }
-        let mut actions = bar()
-            .gap_0()
-            .opacity(0.6)
-            .group_hover("message-row", |b| b.opacity(1.));
+        let mut actions = bar().gap_0();
         if idle && let Some(key) = row.branch_action() {
             let (id, icon) = if key == Key::Edit {
                 ("edit", Icon::New)
@@ -112,10 +109,9 @@ impl Reading {
                 key
             });
             actions = actions.child(
-                t.icon_button((id, index), label, icon.draw(15.))
+                t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
                     .debug_selector(move || format!("{id}-{index}"))
                     .w(px(28.))
-                    .text_color(rgb(t.muted))
                     .on_click(move |_, w, cx| {
                         let _ = target.update(cx, |s, cx| {
                             if style.current(s).is_some() {
@@ -127,9 +123,12 @@ impl Reading {
         }
         let copy_view = view.clone();
         let copy = t
-            .icon_button(("copy", index), lang.get(Key::Copy), Icon::Copy.draw(15.))
+            .icon_button(
+                ("copy", index),
+                lang.get(Key::Copy),
+                Icon::Copy.draw(15.).text_color(rgb(t.muted)),
+            )
             .w(px(30.))
-            .text_color(rgb(t.muted))
             .on_click(move |_, _, cx| {
                 let _ = copy_view.update(cx, |s, cx| {
                     if style.current(s).is_some() {
@@ -176,7 +175,6 @@ impl Reading {
             .py(px(10.));
         bar()
             .w_full()
-            .group("message-row")
             .justify_end()
             .items_end()
             .px_6()
@@ -331,7 +329,6 @@ impl Reading {
             }
         }
         bar()
-            .group("message-row")
             .w_full()
             .items_start()
             .px_6()

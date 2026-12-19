@@ -98,34 +98,64 @@ impl Render for Transcript {
 }
 
 impl Desktop {
+    pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘ O"
+        } else {
+            "Ctrl O"
+        };
+        column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .px_6()
+            .gap_3()
+            .child(Icon::Oven.draw(36.).text_color(rgb(t.ink)))
+            .child(heading(self.t(Key::ProjectRequired)).text_center())
+            .child(
+                t.muted(self.t(Key::ChooseHint))
+                    .text_size(px(ui::LABEL))
+                    .max_w(px(380.))
+                    .text_center(),
+            )
+            .child(
+                t.base_control("chat-project", t.pressed)
+                    .debug_selector(|| "open-project".into())
+                    .aria_label(self.t(Key::Open))
+                    .aria_description(self.t(Key::ChooseHint))
+                    .mt_2()
+                    .h(px(38.))
+                    .px_4()
+                    .bg(rgb(t.primary))
+                    .text_color(rgb(t.page))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.page)))
+                    .child(self.t(Key::Open))
+                    .child(div().text_size(px(12.)).opacity(0.8).child(shortcut))
+                    .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+            )
+    }
+
     pub(super) fn project_picker(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let chat = self.active.map(|id| &self.chats[&id]);
-        let (project, hint) = match chat {
-            Some(c) => (
-                crate::desktop::sidebar::name(&c.root),
-                c.root.display().to_string(),
-            ),
-            None => (
-                self.t(Key::Choose).to_owned(),
-                self.t(Key::ChooseHint).to_owned(),
-            ),
-        };
+        let root = &self.chats[&self.active.unwrap()].root;
+        let project = crate::desktop::sidebar::name(root);
         bar().w_full().px_6().child(
             t.control("chat-project")
                 .aria_label(format!("{} · {project}", self.t(Key::Open)))
                 .px_2()
                 .max_w(relative(0.9))
                 .text_size(px(14.))
-                .tooltip(ui::hint(t, hint))
-                .child(Icon::FolderOpen.draw(17.))
+                .tooltip(ui::hint(t, root.display().to_string()))
+                .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted)))
                 .child(div().min_w_0().truncate().child(project))
-                .child(Icon::Down.draw(14.))
+                .child(Icon::Down.draw(14.).text_color(rgb(t.muted)))
                 .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
         )
     }
 
-    pub(super) fn empty_chat(&self, w: &Window, chat: Option<&Chat>, cx: &Context<Self>) -> Div {
+    pub(super) fn empty_chat(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let intro = column()
             .debug_selector(|| "intro".into())
@@ -134,16 +164,14 @@ impl Desktop {
             .pb_4()
             .child(Icon::Oven.draw(32.).text_color(rgb(t.ink)))
             .child(heading(self.t(Key::Start)).text_center())
-            .when(chat.is_some(), |b| b.child(t.muted(self.t(Key::StartHint))));
+            .child(t.muted(self.t(Key::StartHint)));
         column()
             .flex_1()
             .child(div().flex_1())
             .when(
-                chat.is_none_or(|c| {
-                    c.composer.images.is_empty()
-                        && c.frame.plugin_review.is_none()
-                        && c.command_suggestions(self.lang, cx).is_empty()
-                }),
+                chat.composer.images.is_empty()
+                    && chat.frame.plugin_review.is_none()
+                    && chat.command_suggestions(self.lang, cx).is_empty(),
                 |b| b.child(ui::reveal(intro, "intro")),
             )
             .child(self.regions.project.element(
@@ -152,12 +180,23 @@ impl Desktop {
                 cx,
                 div().h(px(ui::CONTROL)).flex_shrink_0(),
             ))
-            .child(match chat {
-                Some(c) => self.composer(w, c, cx),
-                None => self.inactive_composer(),
-            })
+            .child(self.composer(w, chat, cx))
             .child(div().flex_1())
     }
+
+    pub(super) fn empty_panel(&self, icon: Icon, title: Key, hint: Key) -> Div {
+        let t = self.theme;
+        column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .text_center()
+            .gap_2()
+            .child(icon.draw(28.).text_color(rgb(t.muted)))
+            .child(heading(self.t(title)))
+            .child(t.muted(self.t(hint)))
+    }
+
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
         let t = self.theme;
         let files = c.background_panel() == Panel::Files;
@@ -167,14 +206,8 @@ impl Desktop {
             c.list.clone()
         };
         if files && state.item_count() == 0 {
-            return column()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(Icon::Files.draw(28.).text_color(rgb(t.muted)))
-                .child(heading(self.t(Key::NoChanges)))
-                .child(t.muted(self.t(Key::ChangesHint)))
+            return self
+                .empty_panel(Icon::Files, Key::NoChanges, Key::ChangesHint)
                 .into_any_element();
         }
         if !files {

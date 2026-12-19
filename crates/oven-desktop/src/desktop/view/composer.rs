@@ -10,6 +10,15 @@ pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
 }
 
 impl Desktop {
+    pub(super) fn picker_height(&self, w: &Window) -> Pixels {
+        let height = (w.viewport_size().height * 0.4).min(px(368.));
+        // Leave room for the gap above the composer and the window edge.
+        self.chat_layout
+            .composer_top
+            .get()
+            .map_or(height, |top| height.min((top - px(16.)).max(px(0.))))
+    }
+
     pub(super) fn modes(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
@@ -58,7 +67,7 @@ impl Desktop {
                     .child(
                         column()
                             .flex_1()
-                            .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
                             .child(
                                 t.muted(self.t(help))
                                     .text_size(px(ui::LABEL))
@@ -86,7 +95,7 @@ impl Desktop {
         }
         rows.id("mode-list")
             .w_full()
-            .max_h(w.viewport_size().height * 0.4)
+            .max_h(self.picker_height(w))
             .overflow_y_scroll()
             .track_scroll(&c.mode_scroll)
             .shadow_sm()
@@ -133,7 +142,8 @@ impl Desktop {
 
     fn image_strip(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let id = self.active.unwrap();
-        bar().gap_2().children(
+        let t = self.theme;
+        bar().gap_3().children(
             c.composer
                 .images
                 .iter()
@@ -148,14 +158,22 @@ impl Desktop {
                         id,
                         cx.weak_entity(),
                     );
-                    let remove = self
-                        .theme
+                    let remove = t
                         .icon_button(
                             ("remove-image", i),
                             self.t(Key::RemoveImage),
-                            Icon::Close.draw(15.),
+                            Icon::Close.draw(14.).text_color(rgb(t.ink)),
                         )
-                        .px_2()
+                        .debug_selector(move || format!("remove-image-{i}"))
+                        .absolute()
+                        .top(px(-6.))
+                        .right(px(-6.))
+                        .size(px(24.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(t.line))
+                        .bg(rgb(t.page))
+                        .occlude()
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Some(chat) = s.chats.get_mut(&id)
                                 && i < chat.composer.images.len()
@@ -164,7 +182,16 @@ impl Desktop {
                                 cx.notify();
                             }
                         }));
-                    column().items_center().child(tile).child(remove)
+                    div()
+                        .relative()
+                        .child(
+                            tile.bg(rgb(t.page))
+                                .border_1()
+                                .border_color(rgb(t.line))
+                                .rounded(px(ui::RADIUS))
+                                .overflow_hidden(),
+                        )
+                        .child(remove)
                 }),
         )
     }
@@ -404,6 +431,7 @@ impl Desktop {
         let phase = &levels.phase;
         let pending = c.pending();
         let (mode, _, help) = mode_info(c.frame.levels.mode);
+        let open = c.mode_cursor.is_some();
         let mut controls = bar().w_full().gap_1();
         if pending.is_none() {
             controls = controls.child(
@@ -422,44 +450,36 @@ impl Desktop {
                     t.control("mode")
                         .debug_selector(|| "mode".into())
                         .aria_label(mode.clone())
-                        .tooltip(ui::hint(t, self.t(help)))
-                        .aria_expanded(c.mode_cursor.is_some())
+                        .tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
+                        .aria_expanded(open)
+                        .max_w(px(124.))
                         .px_2()
                         .gap_1()
                         .text_color(rgb(t.muted))
-                        .when(c.mode_cursor.is_some(), |b| b.bg(rgb(t.selected)))
-                        .child(mode)
-                        .child(
-                            if c.mode_cursor.is_some() {
-                                Icon::Up
-                            } else {
-                                Icon::Down
-                            }
-                            .draw(13.),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.active != session {
-                                return;
-                            }
-                            let Some(i) = session else { return };
-                            let c = s.chats.get_mut(&i).unwrap();
-                            if matches!(c.panel(), Panel::Files | Panel::Trace) {
-                                c.switch_panel(Panel::Chat);
-                            }
-                            c.mode_cursor = if c.mode_cursor.is_some() {
-                                None
-                            } else {
+                        .when(open, |b| b.bg(rgb(t.selected)))
+                        .child(div().min_w_0().truncate().child(mode))
+                        .child(if open { Icon::Up } else { Icon::Down }.draw(13.))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, _, _, cx| {
+                                if open || s.active != session {
+                                    return;
+                                }
+                                let Some(i) = session else { return };
+                                let c = s.chats.get_mut(&i).unwrap();
+                                if matches!(c.panel(), Panel::Files | Panel::Trace) {
+                                    c.switch_panel(Panel::Chat);
+                                }
                                 c.mode_scroll = ScrollHandle::new();
-                                let index =
+                                c.mode_cursor =
                                     c.frame.modes.iter().position(|m| m == &c.frame.levels.mode);
-                                if let Some(index) = index {
+                                if let Some(index) = c.mode_cursor {
                                     c.mode_scroll.scroll_to_item(index);
                                 }
-                                index
-                            };
-                            s.refocus = true;
-                            cx.notify()
-                        })),
+                                s.refocus = true;
+                                cx.notify()
+                            }),
+                        ),
                 )
                 .child(self.model_trigger(c, cx));
         }
@@ -487,45 +507,13 @@ impl Desktop {
         }
         controls
     }
-    // Without a project, mount no editable field, file drop target or send action.
-    pub(super) fn inactive_composer(&self) -> Div {
-        let t = self.theme;
-        column().px_6().pt_2().pb_3().child(
-            column()
-                .rounded(px(ui::PANEL_RADIUS))
-                .bg(rgb(t.faint))
-                .border_1()
-                .border_color(rgb(t.line))
-                .p_3()
-                .gap_2()
-                .child(
-                    div()
-                        .px_1()
-                        .min_h(px(44.))
-                        .text_color(rgb(t.muted))
-                        .child(self.t(Key::ProjectRequired)),
-                )
-                .child(
-                    bar().justify_end().child(
-                        bar()
-                            .size(px(32.))
-                            .justify_center()
-                            .rounded_full()
-                            .bg(rgb(t.selected))
-                            .child(Icon::Send.draw(18.).text_color(rgb(t.muted))),
-                    ),
-                ),
-        )
-    }
-
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
+        let session = self.active.unwrap();
         let controls = if c.model_menu || pending.is_some() {
-            self.composer_controls(c, cx)
-                .when(c.model_menu, |bar| bar.child(self.model_menu(w, c, cx)))
-                .into_any_element()
+            self.composer_controls(c, cx).into_any_element()
         } else {
             self.regions
                 .controls
@@ -537,7 +525,19 @@ impl Desktop {
             &c.composer.draft
         };
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
+        let top = self.chat_layout.composer_top.clone();
+        let has_popup = c.model_menu || c.mode_cursor.is_some() || c.composer.mentions.open();
         footer
+            .on_children_prepainted(move |children, w, _| {
+                // The composer sits immediately before the usage bar. Its position
+                // changes with wrapping, attachments, and window resizing.
+                if let [.., card, _] = children.as_slice()
+                    && top.replace(Some(card.top())) != Some(card.top())
+                    && has_popup
+                {
+                    w.request_animation_frame();
+                }
+            })
             .child(
                 column()
                     .rounded(px(ui::PANEL_RADIUS))
@@ -582,11 +582,11 @@ impl Desktop {
                                         let Some(i) = s.active else {
                                             return;
                                         };
-                                        let chat = s.chats.get_mut(&i).unwrap();
-                                        if matches!(chat.panel(), Panel::Files | Panel::Trace) {
+                                        if matches!(
+                                            s.chats[&i].panel(),
+                                            Panel::Files | Panel::Trace
+                                        ) {
                                             s.open_panel(Panel::Chat, cx);
-                                        } else if chat.mode_cursor.take().is_some() {
-                                            cx.notify();
                                         }
                                     }),
                                 )
@@ -618,25 +618,37 @@ impl Desktop {
                                             .id("mention-list")
                                             .debug_selector(|| "mention-list".into())
                                             .occlude()
-                                            .max_h(w.viewport_size().height * 0.4)
+                                            .max_h(self.picker_height(w))
                                             .overflow_y_scroll()
                                             .track_scroll(&c.composer.mentions.scroll),
                                     ),
                             )
                         },
                     )
-                    .when(c.mode_cursor.is_some(), |card| {
-                        let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
-                        card.child(
-                            div()
-                                .absolute()
-                                .bottom(relative(1.))
-                                .left_0()
-                                .right_0()
-                                .mb_2()
-                                .child(menu)
-                                .child(ui::fade_overlay("mode-enter", t.page, ui::PANEL_RADIUS)),
-                        )
+                    .when(c.model_menu || c.mode_cursor.is_some(), |card| {
+                        let popup = div()
+                            .absolute()
+                            .bottom(relative(1.))
+                            .left_0()
+                            .right_0()
+                            .mb_2()
+                            .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
+                                if s.active == Some(session) {
+                                    s.chats.get_mut(&session).unwrap().close_pickers();
+                                    s.refocus = true;
+                                    cx.notify();
+                                }
+                            }));
+                        if c.model_menu {
+                            card.child(popup.max_w(px(552.)).child(self.model_menu(w, c, cx)))
+                        } else {
+                            let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
+                            card.child(popup.child(menu).child(ui::fade_overlay(
+                                "mode-enter",
+                                t.page,
+                                ui::PANEL_RADIUS,
+                            )))
+                        }
                     }),
             )
             .child(

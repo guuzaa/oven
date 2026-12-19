@@ -33,7 +33,7 @@ and Esc to go back. Menus follow the language selected in Settings.
 
 ## Token usage
 
-Select the chart icon beside Settings at the bottom of the sidebar.
+Select **Usage** beside **Settings** at the bottom of the sidebar.
 Even with the sidebar hidden, you can open the usage panel with
 **⌘ Shift U** on macOS or **Ctrl Shift U** on Windows. No project needs to be open.
 
@@ -80,10 +80,11 @@ cargo run --locked -p oven-desktop
 ```
 
 Oven starts a new chat in the folder supplied on the command line or the
-most recent available desktop project. When no project is selected, the
-chat stays visible with typing, attachments and sending disabled. Use the
-folder button above the draft or **Open project** (打开项目) to select a
-trusted directory. Oven loads
+most recent available desktop project. When no project is selected, choose
+**Open project** (打开项目) on the welcome screen or press **⌘O** on macOS
+or **Ctrl+O** on Windows. Choose a trusted folder where Oven can read and
+write files and run commands. To switch projects in a new chat, use the
+folder button above the draft. Oven loads
 `~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
 integrations.
 If prompted, choose a provider and enter an API key. Review the model ID
@@ -331,10 +332,11 @@ Older sessions without working directory metadata remain available via CLI.
 
 ## Settings
 
-Open **Settings** in the sidebar or chat header. To change the language,
+Open **Settings** at the bottom of the sidebar. To change the language,
 choose **General → Language**. On the settings home and General pages,
-use ↑/↓ or Tab to move and Enter to select. Esc goes back one level. The close button dismisses the dialog
-from any page.
+use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
+includes appearance, font size, work steps and collapsed replies.
+Esc goes back one level. The close button dismisses the dialog from any page.
 
 You can change the language before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.

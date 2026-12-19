@@ -239,3 +239,70 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("right");
     ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 1));
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn welcome_opens_a_folder_and_cancel_keeps_it_available(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    for lang in Locale::ALL {
+        view.update(&mut window, |s, cx| {
+            s.lang = lang;
+            cx.set_global(lang);
+            cx.notify();
+        });
+        window.update(|w, cx| w.simulate_next_frame(cx));
+        let button = window.debug_bounds("open-project").unwrap();
+        let sidebar = window.debug_bounds("sidebar").unwrap();
+        assert!(button.left() > sidebar.right() && button.right() <= crate::minimum_size().width);
+        assert!(window.debug_bounds("composer").is_none());
+        assert!(
+            window
+                .debug_bounds("usage-nav")
+                .unwrap()
+                .is_contained_within(&sidebar)
+        );
+        window.simulate_click(button.center(), Default::default());
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.directories && !options.files && !options.multiple);
+            None
+        });
+        window.run_until_parked();
+        view.read_with(&window, |s, _| assert!(s.active.is_none()));
+    }
+}
+
+#[gpui::test]
+fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut TestAppContext) {
+    use runtime::preferences::{Appearance, General};
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-, down enter tab tab tab enter");
+    view.read_with(&window, |_, cx| {
+        assert_eq!(cx.global::<General>().appearance, Appearance::Light)
+    });
+    window.simulate_keystrokes("tab tab tab enter");
+    view.read_with(&window, |_, cx| {
+        assert_eq!(
+            cx.global::<General>().font_size,
+            General::default().font_size - 1
+        )
+    });
+    window.simulate_keystrokes("tab tab tab enter tab tab enter");
+    view.read_with(&window, |_, cx| {
+        let g = cx.global::<General>();
+        assert!(g.expand_steps && g.all_replies);
+    });
+    window.update(|_, cx| {
+        cx.set_global(General {
+            font_size: *General::SIZES.start(),
+            ..Default::default()
+        })
+    });
+    window.simulate_keystrokes("tab tab tab tab tab tab enter");
+    view.read_with(&window, |_, cx| {
+        assert_eq!(
+            cx.global::<General>().font_size,
+            *General::SIZES.start() + 1
+        )
+    });
+}

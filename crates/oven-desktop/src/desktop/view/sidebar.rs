@@ -140,7 +140,12 @@ impl Desktop {
                     ),
             )
             .child(self.project_tree(cx));
-        side.child(self.utility_buttons(cx).pt_2())
+        side.child(
+            self.utility_buttons(cx)
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(t.line)),
+        )
     }
 
     fn new_project_chat(&self, root: PathBuf, cx: &Context<Self>) -> Stateful<Div> {

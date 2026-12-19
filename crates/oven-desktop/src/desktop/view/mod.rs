@@ -135,10 +135,12 @@ impl Desktop {
             t.icon_button(
                 id,
                 format!("{} · {shortcut}", self.t(label)),
-                icon.draw(18.),
+                icon.draw(18.).text_color(rgb(t.muted)),
             )
-            .w(px(ui::CONTROL))
+            .px_2()
+            .gap(px(6.))
             .text_color(rgb(t.muted))
+            .child(self.t(label))
         };
         bar()
             .gap_1()
@@ -190,6 +192,7 @@ impl Desktop {
         let panel = c.background_panel();
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
             let compact = w.viewport_size().width < px(if self.sidebar.open { 920. } else { 800. });
+            let title = self.sidebar.title(c, self.lang);
             head = head.child(
                 column()
                     .id("chat-title")
@@ -199,13 +202,13 @@ impl Desktop {
                     .h_full()
                     .justify_center()
                     .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
-                    .tooltip(ui::hint(t, c.root.display().to_string()))
+                    .tooltip(ui::hint(t, format!("{title}\n{}", c.root.display())))
                     .child(
                         div()
                             .truncate()
                             .text_size(px(ui::LABEL))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(self.sidebar.title(c, self.lang)),
+                            .child(title),
                     )
                     .when_some(c.notice(), |b, notice| {
                         b.child(t.muted(notice.to_owned()).truncate().line_height(px(17.)))
@@ -359,7 +362,7 @@ impl Desktop {
                         .child(self.patch_button(self.t(Key::GitDiff), cx)),
                 )
                 .child(self.messages(chat, cx)),
-            Panel::Chat if chat.show_empty_chat() => self.empty_chat(w, Some(chat), cx),
+            Panel::Chat if chat.show_empty_chat() => self.empty_chat(w, chat, cx),
             Panel::Chat => column()
                 .flex_1()
                 .child(self.messages(chat, cx))
@@ -500,12 +503,7 @@ impl Render for Desktop {
             }
             main = main.child(self.workspace(w, chat, cx));
         } else {
-            main = main.child(
-                column()
-                    .flex_1()
-                    .items_center()
-                    .child(self.empty_chat(w, None, cx).w_full().max_w(px(ui::CONTENT))),
-            )
+            main = main.child(self.welcome(cx));
         }
         let root = div()
             .size_full()

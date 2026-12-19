@@ -40,6 +40,7 @@ impl Desktop {
         t.control("model")
             .debug_selector(|| "model".into())
             .aria_label(label.clone())
+            .tooltip(ui::hint(t, label.clone()))
             .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
                 b.child(Icon::provider(provider).draw(15.).text_color(rgb(t.muted)))
             })
@@ -162,7 +163,6 @@ impl Desktop {
 
     pub(super) fn model_menu(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let session = self.active.unwrap();
         let picker = c.model_picker(&c.model.read(cx).text);
         let target = c.model_cursor.as_deref().unwrap_or(picker.active);
         let mut choices = picker
@@ -204,33 +204,18 @@ impl Desktop {
                         .child(Icon::Plus.draw(15.)),
                 ),
             );
-        let menu = bar()
+        bar()
             .debug_selector(|| "model-menu".into())
             .gap_0()
-            .h((w.viewport_size().height * 0.42).min(px(368.)))
+            .h(self.picker_height(w))
             .rounded(px(ui::PANEL_RADIUS))
             .bg(rgb(t.page))
             .border_1()
             .border_color(rgb(t.line))
-            .shadow_lg()
+            .shadow_sm()
             .occlude()
             .child(list)
             .children(effort)
-            .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
-                if s.active == Some(session) {
-                    s.chats.get_mut(&session).unwrap().close_pickers();
-                    s.refocus = true;
-                    cx.notify();
-                }
-            }));
-        div()
-            .absolute()
-            .bottom(relative(1.))
-            .mb_2()
-            .left_0()
-            .w_full()
-            .max_w(px(552.))
-            .child(menu)
     }
 }
 

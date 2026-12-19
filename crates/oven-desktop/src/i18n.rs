@@ -140,6 +140,8 @@ catalog! {
     Light:"浅色","Light","ライト","라이트";
     Dark:"深色","Dark","ダーク","다크";
     System:"跟随系统","System","システム","시스템";
+    DecreaseFont:"减小字号","Decrease font size","文字を小さくする","글꼴 크기 줄이기";
+    IncreaseFont:"增大字号","Increase font size","文字を大きくする","글꼴 크기 늘리기";
     FontSize:"字号","Font size","文字サイズ","글꼴 크기";
     ChatOnly:"只调整对话消息的字号","Applies to chat messages only","チャット本文のみに適用","채팅 내용에만 적용";
     Steps:"任务步骤","Work steps","作業ステップ","작업 단계";
@@ -196,8 +198,7 @@ catalog! {
     RecentFailed:"无法保存最近项目","Could not save recent projects","最近のプロジェクトを保存できません","최근 프로젝트를 저장할 수 없습니다";
     ModelHint:"先打开项目，再选择模型或设置服务商。","Open a project to select a model and configure a provider.","モデル選択とプロバイダー設定にはプロジェクトを開いてください。","프로젝트를 열어 모델을 선택하고 제공업체를 설정하세요.";
     Open:"打开项目","Open project","プロジェクトを開く","프로젝트 열기";
-    Choose:"选择项目","Choose a project","プロジェクトを選択","프로젝트 선택";
-    ProjectRequired:"先打开项目，再输入消息","Open a project to start chatting","プロジェクトを開くとメッセージを入力できます","프로젝트를 열면 메시지를 입력할 수 있습니다";
+    ProjectRequired:"打开项目以开始对话","Open a project to start chatting","プロジェクトを開いてチャットを開始","프로젝트를 열어 채팅을 시작하세요";
     ChooseHint:"只打开你信任的文件夹。Oven 可以在其中读写文件、运行命令。","Only open folders you trust. Oven can read and write files and run commands there.","信頼できるフォルダだけを開いてください。Oven はその中でファイルの読み書きやコマンドの実行ができます。","신뢰하는 폴더만 여세요. Oven은 이 폴더에서 파일을 읽고 쓰거나 명령을 실행할 수 있습니다.";
     Conversation:"对话","Conversation","チャット","채팅";
     New:"新建对话","New chat","新しいチャット","새 채팅";
@@ -269,7 +270,8 @@ catalog! {
     TraceStart:"起点","Start","開始","시작";
     TraceDuration:"耗时","Duration","所要時間","소요 시간";
     TraceTitle:"时间线","Timeline","タイムライン","타임라인";
-    TraceEmpty:"还没有执行记录。等这次回复结束后再刷新。","No activity recorded yet. Reload when the task finishes.","実行履歴はまだありません。作業が終わったら再読み込みしてください。","아직 실행 기록이 없습니다. 작업이 끝나면 새로고침하세요.";
+    TraceEmpty:"暂无执行记录","No activity yet","実行履歴はまだありません","아직 실행 기록이 없습니다";
+    TraceEmptyHint:"任务结束后，点击「重新加载」查看执行记录。","Reload after the task finishes to see its activity.","タスクが終わったら再読み込みして履歴を確認してください。","작업이 끝나면 새로고침하여 실행 기록을 확인하세요.";
     ByModel:"按模型","By model","モデル別","모델별";
     ByTurn:"按轮次","By turn","ターン別","턴별";
     TraceLoading:"正在读取执行记录…","Loading traces…","実行記録を読み込み中…","실행 기록 불러오는 중…";

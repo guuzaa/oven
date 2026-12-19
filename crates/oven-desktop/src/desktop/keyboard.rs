@@ -1,3 +1,4 @@
+use super::preferences::GeneralControl;
 use super::*;
 
 pub(super) fn next_index(len: usize, current: Option<usize>, reverse: bool) -> Option<usize> {
@@ -290,7 +291,7 @@ impl Desktop {
             Some(Section::General) => match p.dropdown {
                 Some(Dropdown::Language) => Locale::ALL.len(),
                 Some(Dropdown::Mode) => MODES.len(),
-                None => 2,
+                None => GeneralControl::ALL.len(),
             },
             _ => 0,
         };
@@ -299,7 +300,14 @@ impl Desktop {
             "escape" => self.navigate_back(cx),
             "up" | "down" | "tab" if choices > 0 => {
                 let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
-                self.preferences.cursor = next_index(choices, p.cursor, reverse);
+                let mut next = next_index(choices, p.cursor, reverse);
+                if p.section == Some(Section::General) && p.dropdown.is_none() {
+                    let g = *cx.global::<runtime::preferences::General>();
+                    while next.is_some_and(|i| !GeneralControl::ALL[i].enabled(g)) {
+                        next = next_index(choices, next, reverse);
+                    }
+                }
+                self.preferences.cursor = next;
                 cx.notify();
             }
             "enter" if choices > 0 => {
@@ -313,7 +321,7 @@ impl Desktop {
                     } else if p.dropdown.is_some() {
                         self.choose_option(i, cx)
                     } else {
-                        self.open_dropdown([Dropdown::Mode, Dropdown::Language][i], cx)
+                        self.activate_general(GeneralControl::ALL[i], cx)
                     }
                 }
             }

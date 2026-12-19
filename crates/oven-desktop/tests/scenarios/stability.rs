@@ -122,7 +122,7 @@ fn check_picker(mut ui: Ui) {
         let field = chat.model.read(cx);
         assert!(field.focus.is_focused(w) && field.bounds().size.width >= px(80.));
     });
-    assert!(bounds(&mut ui.cx, "model-menu").bottom() <= model.top());
+    assert!(bounds(&mut ui.cx, "model-menu").bottom() <= bounds(&mut ui.cx, "composer").top());
     recording.stable("open model picker", baseline);
     ui.cx.simulate_keystrokes("escape");
     assert!(ui.cx.debug_bounds("model-menu").is_none());
@@ -190,6 +190,7 @@ fn settings_overlay(cx: &mut TestAppContext) {
     let settings = bounds(&mut ui.cx, "settings-nav");
     ui.cx.simulate_click(settings.center(), Default::default());
     let dialog = bounds(&mut ui.cx, "settings-dialog");
+    assert!(bounds(&mut ui.cx, "all-replies").is_contained_within(&dialog));
     ui.cx.simulate_keystrokes("down enter");
     ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::General)));
     assert_eq!(bounds(&mut ui.cx, "settings-dialog"), dialog);
@@ -272,4 +273,98 @@ fn switching_panels_unmounts_then_restores_draft(cx: &mut TestAppContext) {
     let samples = recording.take("switch panels at minimum size");
     assert!(samples.iter().any(|s| s.draft.is_none()), "{samples:?}");
     assert!(samples.last().unwrap().matches(baseline), "{samples:?}");
+}
+
+#[gpui::test]
+fn composer_pickers_dismiss_on_outside_click_and_switch_in_place(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|c, _, cx| {
+        c.frame.levels.provider.has_api_key = true;
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("draft".into(), cx));
+    });
+    let (recording, baseline) = observe(&mut ui);
+    for name in ["mode", "model", "mode", "mode", "model", "model"] {
+        let button = bounds(&mut ui.cx, name);
+        let was_open = ui.chat(|c, _, _| {
+            if name == "mode" {
+                c.mode_cursor.is_some()
+            } else {
+                c.model_menu
+            }
+        });
+        ui.cx.simulate_click(button.center(), Default::default());
+        ui.chat(|c, _, _| {
+            assert_eq!(c.mode_cursor.is_some(), name == "mode" && !was_open);
+            assert_eq!(c.model_menu, name == "model" && !was_open);
+        });
+    }
+    for name in ["mode", "model"] {
+        let button = bounds(&mut ui.cx, name);
+        ui.cx.simulate_click(button.center(), Default::default());
+        ui.cx
+            .simulate_click(gpui::point(px(250.), px(80.)), Default::default());
+        ui.chat(|c, w, cx| {
+            assert!(!c.model_menu && c.mode_cursor.is_none());
+            let draft = c.composer.draft.read(cx);
+            assert!(draft.focus.is_focused(w));
+            assert_eq!(draft.text, "draft");
+        });
+    }
+    recording.stable("toggle pickers", baseline);
+}
+
+#[gpui::test]
+fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|c, _, cx| {
+        c.frame.levels.mode = oven_app::AgentMode::try_from("m".repeat(32)).unwrap();
+        c.frame.levels.model = "provider/long-name".repeat(12);
+        c.frame.levels.provider.has_api_key = true;
+        c.composer
+            .images
+            .push(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap());
+        c.composer
+            .draft
+            .update(cx, |f, cx| f.set("line\n".repeat(8), cx));
+    });
+    ui.step(|_, _, _| {});
+    toolbar(&mut ui.cx, "send");
+    let model = bounds(&mut ui.cx, "model");
+    ui.cx.simulate_click(model.center(), Default::default());
+    let menu = bounds(&mut ui.cx, "model-menu");
+    assert!(menu.bottom() <= bounds(&mut ui.cx, "composer").top());
+    ui.chat(|c, _, cx| assert!(c.model.read(cx).bounds().top() >= px(0.)));
+    ui.cx.simulate_keystrokes("escape");
+    let remove = bounds(&mut ui.cx, "remove-image-0");
+    assert!(remove.is_contained_within(&bounds(&mut ui.cx, "composer")));
+    ui.cx.simulate_click(remove.center(), Default::default());
+    ui.step(|s, _, cx| {
+        let composer = &s.chats[&s.active.unwrap()].composer;
+        assert!(composer.images.is_empty() && s.preview.is_none());
+        assert_eq!(composer.draft.read(cx).text, "line\n".repeat(8));
+    });
+}
+
+#[gpui::test]
+fn single_turn_outline_only_appears_when_there_is_room_to_scroll(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("turn-marker-0").is_none());
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history)
+            .rows
+            .push(Arc::new(Row::new(
+                RowKind::Assistant,
+                "Long reply.\n\n".repeat(80),
+            )));
+        chat.update(frame, cx);
+    });
+    ui.step(|_, _, _| {});
+    ui.step(|_, _, _| {});
+    let marker = bounds(&mut ui.cx, "turn-marker-0");
+    ui.cx.simulate_click(marker.center(), Default::default());
+    ui.chat(|chat, _, _| assert_eq!(chat.list.logical_scroll_top().item_ix, 0));
 }

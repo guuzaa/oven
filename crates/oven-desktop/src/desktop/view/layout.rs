@@ -1,5 +1,5 @@
 use super::*;
-use std::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 const RAIL: f32 = 28.;
 const MARK: f32 = 16.;
@@ -7,9 +7,10 @@ const MARK: f32 = 16.;
 #[derive(Default)]
 pub(in crate::desktop) struct ChatLayout {
     width: Option<Pixels>,
+    pub(super) composer_top: Rc<Cell<Option<Pixels>>>,
     drag: Option<Drag>,
     handles_until: Option<Instant>,
-    pub(super) current: std::cell::Cell<Option<(ChatId, usize)>>,
+    pub(super) current: Cell<Option<(ChatId, usize)>>,
     pub(in crate::desktop) scroll: UniformListScrollHandle,
 }
 
@@ -185,7 +186,7 @@ impl Desktop {
         let id = self.active?;
         let turns = &c.activity.turns;
         let count = turns.len();
-        if count == 0 {
+        if count == 0 || (count == 1 && c.list.max_offset_for_scrollbar().y <= px(0.)) {
             return None;
         }
         let top = c.list.logical_scroll_top().item_ix;
@@ -249,6 +250,7 @@ impl Desktop {
         let selected = i == current;
         bar()
             .id(("turn", i))
+            .debug_selector(move || format!("turn-marker-{i}"))
             .h(px(MARK))
             .w_full()
             .justify_center()

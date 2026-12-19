@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::preferences::ABOUT_LINKS;
+use crate::desktop::preferences::{ABOUT_LINKS, GeneralControl};
 use runtime::preferences::{Appearance, General};
 
 impl Desktop {
@@ -110,7 +110,15 @@ impl Desktop {
         let t = self.theme;
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
-        let mut menu = column().w(px(182.)).flex_shrink_0().gap_1().p_2();
+        let mut menu = column()
+            .w(px(200.))
+            .flex_shrink_0()
+            .gap_1()
+            .p_2()
+            .bg(rgb(t.surface))
+            .rounded_bl(px(ui::PANEL_RADIUS))
+            .border_r_1()
+            .border_color(rgb(t.line));
         for (i, section) in Section::available(self.active.is_some()).enumerate() {
             let icon = match section {
                 Section::About => Icon::Oven,
@@ -118,25 +126,29 @@ impl Desktop {
                 Section::Models => Icon::Agent,
                 Section::Config => Icon::Files,
                 Section::Mcp => Icon::Fork,
-                Section::Skills | Section::Memory => Icon::Book,
+                Section::Skills => Icon::Plan,
+                Section::Memory => Icon::Book,
                 Section::Plugins => Icon::Plug,
             };
             menu = menu.child(
                 t.nav(("settings-section", i), icon, self.t(section.title()))
                     .h(px(42.))
-                    .px_3()
+                    .px_2()
+                    .gap_2()
+                    .border_1()
+                    .border_color(gpui::transparent_black())
                     .text_size(px(14.))
                     .aria_selected(selected == section)
                     .when(selected == section, |b| b.bg(rgb(t.selected)))
                     .when(p.section.is_none() && p.cursor == Some(i), |b| {
-                        b.border_1().border_color(rgb(t.focus))
+                        b.border_color(rgb(t.focus))
                     })
                     .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
             );
         }
         let page = div().flex().size_full().flex_1().min_h_0().child(menu);
         let content = match p.section {
-            None | Some(Section::General) => self.general_preferences(cx),
+            None | Some(Section::General) => self.general_preferences(w, cx),
             // The virtualized list and note detail own their scroll view.
             Some(Section::Memory) => {
                 if let Some(id) = self.active {
@@ -197,6 +209,32 @@ impl Desktop {
             }))
     }
 
+    fn general_focus(&self, control: GeneralControl) -> bool {
+        let p = &self.preferences;
+        p.section == Some(Section::General)
+            && p.dropdown.is_none()
+            && p.cursor
+                .is_some_and(|i| GeneralControl::ALL.get(i) == Some(&control))
+    }
+
+    fn general_button(
+        &self,
+        button: Stateful<Div>,
+        control: GeneralControl,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let button = button
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(self.general_focus(control), |b| {
+                b.border_color(rgb(self.theme.ink))
+            });
+        if !control.enabled(*cx.global::<General>()) {
+            return button.opacity(0.4).cursor_default();
+        }
+        button.on_click(cx.listener(move |s, _, _, cx| s.activate_general(control, cx)))
+    }
+
     fn appearance_cards(&self, g: General, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut cards = bar();
@@ -206,22 +244,36 @@ impl Desktop {
             (Appearance::System, Icon::Monitor, Key::System),
         ] {
             let selected = g.appearance == appearance;
+            let control = GeneralControl::Theme(appearance);
+            let card = t
+                .control(("appearance", appearance as usize))
+                .aria_label(self.t(key))
+                .aria_selected(selected)
+                .flex_col()
+                .flex_1()
+                .h(px(68.))
+                .gap_1()
+                .rounded(px(ui::PANEL_RADIUS))
+                .when(selected, |b| b.bg(rgb(t.faint)))
+                .child(
+                    icon.draw(18.)
+                        .text_color(rgb(if selected { t.ink } else { t.muted })),
+                )
+                .child(self.t(key))
+                .when(selected, |b| {
+                    b.child(
+                        div()
+                            .absolute()
+                            .top_2()
+                            .right_2()
+                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink))),
+                    )
+                });
             cards = cards.child(
-                t.control(("appearance", appearance as usize))
-                    .aria_label(self.t(key))
-                    .aria_selected(selected)
-                    .flex_col()
-                    .flex_1()
-                    .h(px(76.))
-                    .rounded(px(14.))
-                    .border_1()
-                    .border_color(rgb(if selected { t.focus } else { t.line }))
-                    .when(selected, |b| b.bg(rgb(t.faint)))
-                    .child(icon.draw(18.))
-                    .child(self.t(key))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.apply_general(General { appearance, ..g }, cx)
-                    })),
+                self.general_button(card, control, cx)
+                    .when(!self.general_focus(control), |b| {
+                        b.border_color(rgb(if selected { t.focus } else { t.line }))
+                    }),
             );
         }
         cards
@@ -247,13 +299,17 @@ impl Desktop {
             .justify_between()
             .bg(rgb(t.faint))
             .aria_expanded(open)
+            .border_1()
+            .border_color(gpui::transparent_black())
             .when(
-                p.section == Some(Section::General)
-                    && p.dropdown.is_none()
-                    && p.cursor == Some(menu as usize),
-                |b| b.border_1().border_color(rgb(t.focus)),
+                open || self.general_focus(GeneralControl::Menu(menu)),
+                |b| b.border_color(rgb(t.ink)),
             )
-            .child(Icon::Down.draw(14.))
+            .child(
+                if open { Icon::Up } else { Icon::Down }
+                    .draw(14.)
+                    .text_color(rgb(t.muted)),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -298,15 +354,22 @@ impl Desktop {
         field
     }
 
-    fn general_preferences(&self, cx: &Context<Self>) -> Div {
+    fn general_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let g = *cx.global::<General>();
+        let padding = if w.viewport_size().height >= px(680.) {
+            px(16.)
+        } else {
+            px(10.)
+        };
         let row = |key: Key| {
             bar()
-                .py_4()
+                .py(padding)
                 .border_b_1()
                 .border_color(rgb(t.line))
-                .when(key == Key::Language, |b| b.child(Icon::Language.draw(16.)))
+                .when(key == Key::Language, |b| {
+                    b.child(Icon::Language.draw(16.).text_color(rgb(t.muted)))
+                })
                 .child(div().flex_1().child(self.t(key)))
         };
         let modes = self.dropdown(
@@ -334,20 +397,20 @@ impl Desktop {
                 .child(t.muted(self.t(Key::ChatOnly))),
         );
         for delta in [-1i8, 1] {
-            let font_size = g.font_size.saturating_add_signed(delta);
-            let label = if delta < 0 { "−" } else { "+" };
-            let enabled = General::SIZES.contains(&font_size);
-            size = size.child(
-                t.button(("font-size", usize::from(delta > 0)), label, false)
-                    .bg(rgb(t.faint))
-                    .text_size(px(18.))
-                    .when(!enabled, |b| b.opacity(0.4).cursor_default())
-                    .when(enabled, |b| {
-                        b.on_click(cx.listener(move |s, _, _, cx| {
-                            s.apply_general(General { font_size, ..g }, cx)
-                        }))
-                    }),
-            );
+            let (label, key) = if delta < 0 {
+                ("−", Key::DecreaseFont)
+            } else {
+                ("+", Key::IncreaseFont)
+            };
+            let button = t
+                .button(("font-size", usize::from(delta > 0)), label, false)
+                .aria_label(self.t(key))
+                .tooltip(ui::hint(t, self.t(key)))
+                .w(px(ui::CONTROL))
+                .px_0()
+                .bg(rgb(t.faint))
+                .text_size(px(18.));
+            size = size.child(self.general_button(button, GeneralControl::Size(delta), cx));
             if delta < 0 {
                 size = size.child(format!("{} px", g.font_size));
             }
@@ -361,21 +424,21 @@ impl Desktop {
             .child(
                 t.muted(self.t(Key::DefaultModeHint))
                     .mt_1()
-                    .pb_4()
+                    .pb(padding)
                     .border_b_1()
                     .border_color(rgb(t.line)),
             )
             .child(row(Key::Language).child(languages))
             .child(
                 column()
-                    .py_4()
-                    .gap_3()
+                    .py(padding)
+                    .gap_2()
                     .border_b_1()
                     .border_color(rgb(t.line))
                     .child(self.t(Key::Appearance))
                     .child(self.appearance_cards(g, cx)),
             )
-            .child(size.py_4().border_b_1().border_color(rgb(t.line)));
+            .child(size.py(padding).border_b_1().border_color(rgb(t.line)));
         for (title, choices, current) in [
             (Key::Steps, [Key::FoldAfter, Key::KeepOpen], g.expand_steps),
             (
@@ -386,20 +449,19 @@ impl Desktop {
         ] {
             let mut options = row(title);
             for (value, key) in [false, true].into_iter().zip(choices) {
-                options = options.child(
-                    t.button(("general-option", key as usize), self.t(key), false)
-                        .aria_selected(current == value)
-                        .when(current == value, |b| b.bg(rgb(t.selected)))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            let mut next = g;
-                            if title == Key::Steps {
-                                next.expand_steps = value;
-                            } else {
-                                next.all_replies = value;
-                            }
-                            s.apply_general(next, cx);
-                        })),
-                );
+                let control = if title == Key::Steps {
+                    GeneralControl::Steps(value)
+                } else {
+                    GeneralControl::Replies(value)
+                };
+                let button = t
+                    .button(("general-option", key as usize), self.t(key), false)
+                    .when(key == Key::AllReplies, |b| {
+                        b.debug_selector(|| "all-replies".into())
+                    })
+                    .aria_selected(current == value)
+                    .when(current == value, |b| b.bg(rgb(t.selected)));
+                options = options.child(self.general_button(button, control, cx));
             }
             content = content.child(options);
         }

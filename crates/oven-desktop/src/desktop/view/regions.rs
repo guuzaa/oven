@@ -113,7 +113,7 @@ impl Snapshot for ModesKey {
             current: c.frame.levels.mode,
             cursor: c.mode_cursor,
             width: s.chat_width(w),
-            height: w.viewport_size().height,
+            height: s.picker_height(w),
             offset: c.mode_scroll.offset(),
         }
     }
