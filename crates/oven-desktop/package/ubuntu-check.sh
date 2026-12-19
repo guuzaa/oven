@@ -11,7 +11,7 @@ for exe in /usr/bin/oven /usr/bin/oven-desktop; do
 done
 oven --version
 oven -Q '/usage week' | grep 'Last 7 days'
-if oven desktop . 2> /tmp/headless.log; then exit 1; fi
+if oven desktop 2> /tmp/headless.log; then exit 1; fi
 grep -F 'graphical session' /tmp/headless.log
 
 # Focal's Mesa 21.2 software adapter cannot create a GPUI surface under Xvfb.

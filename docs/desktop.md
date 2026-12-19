@@ -73,8 +73,8 @@ See [launch options](oven-cli.md#mode-selection) for custom installations.
 Ubuntu packages target 20.04 and later. Desktop needs X11 or Wayland and
 a graphics driver supported by GPUI. Ubuntu 20.04's stock Mesa 21.2
 software renderer failed to create a window in our virtual display tests.
-Use a supported GPU driver or `oven tui`. Run `oven desktop --wait` to see
-window startup errors in the terminal.
+Use a supported GPU driver or `oven tui`. Run `/usr/bin/oven-desktop` directly
+to see window startup errors in the terminal.
 
 Preview builds may have an ad hoc macOS signature or an unsigned installer.
 The OS may block them. Use a trusted signed distribution or build from source.
@@ -576,7 +576,7 @@ timestamps and expected signer. Keep the private key in the signing environment.
 On Ubuntu x64 install the build dependencies in
 [desktop setup](../.github/actions/desktop-setup/action.yml). For a local
 build run `cargo build --locked -p oven-desktop -p oven-cli` and then
-`target/debug/oven desktop .`. The [packaging action](../.github/actions/desktop-package/action.yml)
+`target/debug/oven desktop`. The [packaging action](../.github/actions/desktop-package/action.yml)
 uses `cargo zigbuild --target x86_64-unknown-linux-gnu.2.28` for both
 executables. It checks their glibc symbol requirements before building
 the DEB with xz compression for Ubuntu 20.04 compatibility.

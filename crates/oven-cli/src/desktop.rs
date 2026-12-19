@@ -1,4 +1,6 @@
 use std::env;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{self, Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -18,10 +20,7 @@ fn headless() -> bool {
                 .any(|key| env::var_os(key).is_some_and(|s| !s.is_empty())))
 }
 
-pub(crate) fn discover() -> Option<PathBuf> {
-    if headless() {
-        return None;
-    }
+fn discover() -> Option<PathBuf> {
     if let Some(path) = env::var_os("OVEN_DESKTOP") {
         return Some(path.into());
     }
@@ -55,15 +54,17 @@ pub(crate) fn discover() -> Option<PathBuf> {
         .find(|p| p.is_absolute() && p.is_file())
 }
 
-pub(crate) fn launch(project: &Path, wait: bool) -> ExitCode {
+pub(crate) fn launch(project: &Path) -> ExitCode {
+    if headless() {
+        eprintln!(
+            "error: Oven Desktop requires a graphical session (X11 or Wayland). Use oven tui"
+        );
+        return ExitCode::FAILURE;
+    }
     match discover() {
-        Some(exe) => open(&exe, project, wait),
+        Some(exe) => open(&exe, project),
         None => {
-            if headless() {
-                eprintln!(
-                    "error: Oven Desktop requires a graphical session (X11 or Wayland). Use oven tui"
-                );
-            } else if MAC || WINDOWS || LINUX {
+            if MAC || WINDOWS || LINUX {
                 eprintln!(
                     "error: Oven Desktop not found. Install it from https://github.com/guuzaa/oven/releases or run oven tui"
                 );
@@ -77,7 +78,7 @@ pub(crate) fn launch(project: &Path, wait: bool) -> ExitCode {
     }
 }
 
-pub(crate) fn open(exe: &Path, project: &Path, wait: bool) -> ExitCode {
+fn open(exe: &Path, project: &Path) -> ExitCode {
     if !exe.is_absolute() {
         eprintln!("error: OVEN_DESKTOP must be an absolute executable path");
         return ExitCode::from(2);
@@ -92,22 +93,16 @@ pub(crate) fn open(exe: &Path, project: &Path, wait: bool) -> ExitCode {
     }
     let result = path::absolute(project).and_then(|root| {
         let mut cmd = Command::new(exe);
-        cmd.arg(root).stdin(Stdio::null());
-        if wait {
-            cmd.status().map(|status| status.success())
-        } else {
-            cmd.stdout(Stdio::null()).stderr(Stdio::null());
-            #[cfg(unix)]
-            {
-                use std::os::unix::process::CommandExt;
-                cmd.process_group(0);
-            }
-            cmd.spawn().map(|_| true)
-        }
+        cmd.arg(root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        cmd.process_group(0);
+        cmd.spawn()
     });
     match result {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
+        Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!(
                 "error: could not launch {}: {error}. Try oven tui",

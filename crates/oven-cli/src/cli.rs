@@ -16,9 +16,6 @@ pub struct Cli {
     #[arg(long = "cd", short = 'C', default_value = ".", global = true)]
     dir: PathBuf,
 
-    /// Open a project in Desktop when installed, otherwise in the TUI
-    project: Option<PathBuf>,
-
     #[command(flatten)]
     chat: Chat,
 
@@ -34,19 +31,10 @@ pub struct Cli {
 enum Command {
     /// Open a project in Oven Desktop
     #[command(long_flag = "desktop")]
-    Desktop {
-        project: Option<PathBuf>,
-        /// Wait for the desktop process to exit
-        #[arg(short, long)]
-        wait: bool,
-    },
+    Desktop,
     /// Start an interactive terminal chat (default)
     #[command(long_flag = "tui")]
-    Tui {
-        project: Option<PathBuf>,
-        #[command(flatten)]
-        chat: Chat,
-    },
+    Tui(Chat),
     #[command(flatten)]
     Manage(commands::Command),
 }
@@ -151,41 +139,28 @@ impl Cli {
     }
 
     pub fn run(mut self) -> ExitCode {
-        if self.command.is_some() && self.project.is_some() {
-            eprintln!("error: put the project directory after the command");
-            return ExitCode::from(2);
-        }
         if self.command.is_some() && self.query.is_some() {
             eprintln!("error: --query cannot be combined with a subcommand");
             return ExitCode::from(2);
         }
 
-        let project = match &self.command {
-            Some(Command::Desktop { project, .. } | Command::Tui { project, .. }) => project,
-            _ => &self.project,
-        };
-        if let Some(path) = project {
-            self.dir.push(path);
-        }
-        if (project.is_some() || matches!(self.command, Some(Command::Desktop { .. })))
-            && !self.dir.is_dir()
-        {
+        if !matches!(self.command, Some(Command::Manage(_))) && !self.dir.is_dir() {
             eprintln!("error: not a project directory: {}", self.dir.display());
             return ExitCode::from(2);
         }
 
         match self.command.take() {
             Some(Command::Manage(command)) => return self.terminal(Some(command)),
-            Some(Command::Desktop { wait, .. }) => {
+            Some(Command::Desktop) => {
                 if self.chat.requested() {
                     eprintln!(
                         "error: --session, OVEN_SESSION, --continue and --amnesia require oven tui"
                     );
                     return ExitCode::from(2);
                 }
-                return desktop::launch(&self.dir, wait);
+                return desktop::launch(&self.dir);
             }
-            Some(Command::Tui { chat, .. }) => {
+            Some(Command::Tui(chat)) => {
                 self.chat.session = chat.session.or(self.chat.session);
                 self.chat.r#continue |= chat.r#continue;
                 self.chat.amnesia |= chat.amnesia;
@@ -194,15 +169,7 @@ impl Cli {
                     return ExitCode::from(2);
                 }
             }
-            None => {
-                if self.project.is_some()
-                    && self.query.is_none()
-                    && !self.chat.requested()
-                    && let Some(exe) = desktop::discover()
-                {
-                    return desktop::open(&exe, &self.dir, false);
-                }
-            }
+            None => {}
         }
         self.terminal(None)
     }
@@ -225,7 +192,7 @@ impl Cli {
                 }
                 None => {
                     eprintln!(
-                        "error: the TUI requires a terminal on stdin and stdout. Use oven -Q QUERY or oven desktop [PROJECT]"
+                        "error: the TUI requires a terminal on stdin and stdout. Use oven -Q QUERY or oven desktop"
                     );
                     ExitCode::from(2)
                 }
@@ -241,6 +208,31 @@ mod tests {
     use clap::Parser;
 
     use super::*;
+
+    #[test]
+    fn workspace_paths_require_cd() {
+        for args in [
+            &["oven", "."][..],
+            &["oven", "some-directory"],
+            &["oven", "tui", "."],
+            &["oven", "desktop", "."],
+            &["oven", "--desktop", "."],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn desktop_accepts_cd_before_or_after_the_command() {
+        for args in [
+            ["oven", "desktop", "-C", "项目 with space"],
+            ["oven", "--cd", "项目 with space", "desktop"],
+        ] {
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(matches!(cli.command, Some(Command::Desktop)));
+            assert_eq!(cli.dir, PathBuf::from("项目 with space"));
+        }
+    }
 
     #[test]
     fn trace_mode_is_no_longer_a_launch_option() {

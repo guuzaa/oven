@@ -11,21 +11,22 @@ Before configuring a provider, run `oven -Q "/plugins inspect review"` to inspec
 
 | Invocation | Behavior |
 | --- | --- |
-| `oven`, `oven -C DIR` or `oven tui [PROJECT]` | Start the terminal chat. Both stdin and stdout must be terminals. |
-| `oven PROJECT`, including `oven .` | Open the installed desktop app when available. Otherwise start the TUI. |
-| `oven desktop [PROJECT]` | Start a new desktop process even from a non-interactive shell. Report a missing app or display as an error. |
+| `oven` or `oven tui` | Start the TUI in the current directory, even when Desktop is installed. |
+| `oven -C DIR` or `oven tui -C DIR` | Start the TUI in the specified directory. |
+| `oven desktop [-C DIR]` | Start a new desktop process even from a non-interactive shell. Report a missing app or display as an error. |
 | `oven -Q QUERY` | Print one response and exit. |
 | `oven model`, `oven mem`, `oven trace`, `oven usage` | Run the requested management command and exit. |
 
 `--desktop` and `--tui` are aliases for the corresponding subcommands.
-`-C DIR` sets the base for relative project paths and can appear before or
-after a subcommand. Pass one existing directory. Use `./model` to open a
-directory whose name matches a command. Desktop returns control to the
-shell after spawning. Use `oven desktop -w .` or `--wait` to wait for exit.
+`-C DIR` or `--cd DIR` selects an existing working directory. Omit it to
+use the current directory. Both `oven -C DIR desktop` and `oven desktop -C DIR`
+work. The TUI requires a terminal on both stdin and stdout.
 
-`--session/-s` (also `OVEN_SESSION`), `--continue/-c` and `--amnesia` keep
-a project launch in the terminal. The first two are mutually exclusive.
-Amnesia skips durable memory for the run, including one-shot queries.
+`oven desktop` returns control to the shell as soon as the desktop process
+starts. Its exit status reports whether the process started successfully.
+
+`--session/-s` (also `OVEN_SESSION`) and `--continue/-c` are mutually exclusive.
+`--amnesia` skips durable memory for the run, including one-shot queries.
 Desktop opens a new chat and rejects these session options.
 
 The CLI launches a separate executable without linking GPUI. It looks

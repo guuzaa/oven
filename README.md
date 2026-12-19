@@ -60,9 +60,9 @@ Press **Enter** to send a prompt, **Shift+Tab** to cycle through Agent, Plan
 and Ask modes, or **Esc** twice to cancel a running turn. **Ctrl+C** quits.
 
 ```bash
-oven .                                # Open Desktop if available, otherwise the TUI
-oven desktop /path/to/project         # Require Desktop
-oven tui /path/to/project             # Stay in the terminal
+oven tui                              # Start the TUI (same as oven)
+oven desktop                          # Open the current project in Desktop
+oven desktop -C /path/to/project       # Open another directory in Desktop
 oven -Q "What does this project do?"  # Ask a single question
 oven -c                               # Resume the latest chat in this directory
 oven --session my-session             # Open a named session

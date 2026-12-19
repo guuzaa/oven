@@ -30,10 +30,11 @@ fn terminal_modes_do_not_attempt_desktop_discovery() {
     for args in [
         &[][..],
         &["-C", "."],
-        &["tui", "."],
+        &["tui"],
+        &["tui", "-C", "."],
         &["--tui", "-c"],
-        &["--session", "saved", "."],
-        &["--amnesia", "."],
+        &["--session", "saved"],
+        &["--amnesia"],
     ] {
         expect(
             oven(home.path()).args(args).output().unwrap(),
@@ -42,7 +43,7 @@ fn terminal_modes_do_not_attempt_desktop_discovery() {
         );
     }
     let query = oven(home.path())
-        .args([".", "-Q", "/usage week"])
+        .args(["-C", ".", "-Q", "/usage week"])
         .output()
         .unwrap();
     assert!(query.status.success(), "{query:?}");
@@ -52,7 +53,7 @@ fn terminal_modes_do_not_attempt_desktop_discovery() {
 #[test]
 fn explicit_launch_errors_do_not_silently_change_modes() {
     let home = TempDir::new("oven").unwrap();
-    for args in [&["."][..], &["desktop"], &["--desktop", "."]] {
+    for args in [&["desktop"][..], &["--desktop", "-C", "."]] {
         expect(
             oven(home.path()).args(args).output().unwrap(),
             1,
@@ -62,10 +63,12 @@ fn explicit_launch_errors_do_not_silently_change_modes() {
     for args in [
         &["-Q", "text", "desktop"][..],
         &["--amnesia", "desktop"],
+        &["desktop", "-w"],
+        &["desktop", "--wait"],
         &["tui", "--desktop"],
         &["-c", "tui", "-s", "saved"],
-        &["desktop", "missing-project"],
-        &["tui", "missing-project"],
+        &["desktop", "-C", "missing-project"],
+        &["tui", "-C", "missing-project"],
     ] {
         expect(oven(home.path()).args(args).output().unwrap(), 2, "error:");
     }
@@ -73,27 +76,14 @@ fn explicit_launch_errors_do_not_silently_change_modes() {
 
 #[cfg(unix)]
 #[test]
-fn desktop_receives_one_absolute_directory_and_wait_observes_failure() {
+fn desktop_reports_spawn_success_independently_of_the_child_exit_status() {
     let home = TempDir::new("oven").unwrap();
-    let project = "项目 with space";
-    std::fs::create_dir(home.path().join(project)).unwrap();
     let output = oven(home.path())
-        .env("OVEN_DESKTOP", "/bin/echo")
-        .args(["-C", ".", "desktop", "--wait", project])
+        .env("OVEN_DESKTOP", "/usr/bin/false")
+        .arg("desktop")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let received = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(
-        Path::new(received.trim_end()),
-        home.path().canonicalize().unwrap().join(project)
-    );
-    let failed = oven(home.path())
-        .env("OVEN_DESKTOP", "/usr/bin/false")
-        .args(["--desktop", "-w", "."])
-        .output()
-        .unwrap();
-    assert_eq!(failed.status.code(), Some(1));
 }
 
 #[cfg(target_os = "linux")]
@@ -103,7 +93,6 @@ fn linux_without_a_display_uses_the_terminal_even_with_desktop_installed() {
     let mut cmd = oven(home.path());
     cmd.env_remove("DISPLAY").env("WAYLAND_DISPLAY", "");
     expect(cmd.output().unwrap(), 2, "requires a terminal");
-    expect(cmd.arg(".").output().unwrap(), 2, "requires a terminal");
     let mut desktop = oven(home.path());
     desktop.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
     expect(
