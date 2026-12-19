@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use tokio::process::Command;
 
 pub const PARTIAL_SEEN: &str = ".partial-seen";
+pub const BRANCH_OPENED: &str = ".branch-opened";
 
 mod process;
 use process::{check_recent, run};

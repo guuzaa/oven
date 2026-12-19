@@ -8,7 +8,7 @@ struct Snapshot {
     style: TranscriptContext,
     activity: u64,
     reading: u64,
-    idle: bool,
+    can_branch: bool,
     // While following, the top offset is an output of layout. Comparing it
     // with the previous frame forces a second layout after every append.
     offset: Option<ListOffset>,
@@ -25,7 +25,7 @@ impl Snapshot {
             },
             activity: c.activity.revision,
             reading: c.reading.revision,
-            idle: c.idle() && !desktop.branching,
+            can_branch: desktop.can_branch(c),
             offset: (!c.list.is_following_tail()).then(|| c.list.logical_scroll_top()),
         }
     }
@@ -81,7 +81,7 @@ impl Render for Transcript {
         let c = &desktop.chats[&desktop.active.unwrap()];
         let snapshot = Snapshot::new(desktop, c);
         let style = snapshot.style;
-        let idle = snapshot.idle;
+        let can_branch = snapshot.can_branch;
         self.last = Some(snapshot);
         list(c.list.clone(), move |index, _, cx| {
             let Some(entity) = view.upgrade() else {
@@ -90,7 +90,7 @@ impl Render for Transcript {
             let Some(c) = entity.read(cx).chats.get(&style.chat) else {
                 return div().into_any_element();
             };
-            transcript_item(c, index, &view, style, idle)
+            transcript_item(c, index, &view, style, can_branch)
         })
         .flex_1()
         .size_full()
@@ -263,7 +263,7 @@ fn transcript_item(
     index: usize,
     view: &WeakEntity<Desktop>,
     style: TranscriptContext,
-    idle: bool,
+    can_branch: bool,
 ) -> AnyElement {
     let t = style.theme;
     let item = c.activity.item(index);
@@ -293,7 +293,7 @@ fn transcript_item(
                 })
                 .child(
                     c.reading
-                        .row(raw, row, (index, page), view.clone(), style, idle),
+                        .row(raw, row, (index, page), view.clone(), style, can_branch),
                 )
                 .into_any_element()
         }

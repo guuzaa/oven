@@ -86,6 +86,18 @@ impl Branch {
 }
 
 impl Desktop {
+    pub(super) fn can_branch(&self, chat: &Chat) -> bool {
+        // Only rows in the saved prefix carry a message_index. A later turn
+        // can keep streaming while we copy that prefix into a new session.
+        !self.branching
+            && self.deleting.is_none()
+            && chat.frame.levels.session.id.is_some()
+            && !matches!(
+                chat.frame.levels.phase,
+                oven_app::AppPhase::Compacting { .. } | oven_app::AppPhase::ShuttingDown
+            )
+    }
+
     pub(super) fn copy_message(
         &mut self,
         index: usize,
@@ -159,7 +171,7 @@ impl Desktop {
         let Some(row) = Activity::row(&c.frame, index) else {
             return;
         };
-        if !c.idle() || self.branching || row.branch_action() != Some(action) {
+        if !self.can_branch(c) || row.branch_action() != Some(action) {
             return;
         }
         if action == Key::Edit {
@@ -191,7 +203,7 @@ impl Desktop {
     pub(super) fn branch(&mut self, index: usize, edited: Option<String>, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];
-        if !c.idle() || self.branching || self.deleting.is_some() {
+        if !self.can_branch(c) {
             return;
         }
         let Some(source) = c.frame.levels.session.id.clone() else {

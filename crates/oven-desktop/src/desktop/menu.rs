@@ -41,8 +41,7 @@ impl Desktop {
                 if row.is_some() || chat.pending().is_some() {
                     items.push((Key::Copy, Icon::Copy));
                 }
-                if chat.idle()
-                    && !self.branching
+                if self.can_branch(chat)
                     && let Some(action) = row.and_then(|r| r.branch_action())
                 {
                     items.push(if action == Key::Edit {

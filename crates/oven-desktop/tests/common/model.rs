@@ -27,7 +27,8 @@ const PROMPT: &str = "首次对话测试";
 
 #[derive(Default)]
 struct Model {
-    partial_seen: PathBuf,
+    home: PathBuf,
+    with_stylesheet: bool,
     rejected: AtomicUsize,
     requests: std::sync::Mutex<Vec<Value>>,
 }
@@ -68,7 +69,7 @@ async fn reply(
         requests.len()
     };
     // The reviewer requests the saved file through Oven's real workspace tool.
-    if turn == 3 {
+    if turn == 3 && model.with_stylesheet {
         let call = json!({
             "id": "review", "model": wire_model,
             "choices": [{"index":0, "finish_reason":"tool_calls", "delta":{"tool_calls":[{
@@ -85,7 +86,9 @@ async fn reply(
     let parts = match (turn, wire_model.as_str()) {
         (1, Some("first")) => ["按钮文字", "对比度太低", "", "[DONE]"],
         (1, _) => ["流式", "回复", "", "[DONE]"],
+        (2, Some("second")) => ["后续", "生成完成", "", "[DONE]"],
         (2, _) => ["把文字颜色", "改成 #222222", "", "[DONE]"],
+        (3, _) => ["追发", "已收到", "", "[DONE]"],
         _ => [
             "button.css 已使用 #222222，",
             "建议补充按钮对比度回归测试",
@@ -97,9 +100,15 @@ async fn reply(
         let wire_model = wire_model.clone();
         let model = model.clone();
         async move {
-            // The parent streams the remainder only after the child saw the first chunk.
-            if part == "回复" {
-                while !model.partial_seen.is_file() {
+            // Keep the reply in flight until the child has exercised the UI.
+            let wait_for = match part {
+                "回复" => Some(super::PARTIAL_SEEN),
+                "生成完成" => Some(super::BRANCH_OPENED),
+                _ => None,
+            };
+            if let Some(marker) = wait_for {
+                let path = model.home.join(marker);
+                while !path.is_file() {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
             }
@@ -126,9 +135,11 @@ pub async fn first_chat(test: &str) -> Result<()> {
     let home = dir.path();
     let requests = model.requests.lock().unwrap();
     ensure!(
-        model.rejected.load(Relaxed) == 1 && requests.len() == 1,
-        "expected one rejection and one reply"
+        model.rejected.load(Relaxed) == 1 && requests.len() == 3,
+        "expected one rejection and three replies"
     );
+    let follow_up = requests[2]["messages"].to_string();
+    ensure!(follow_up.contains("后续生成完成") && follow_up.matches("补充要求").count() == 1);
     let request = &requests[0];
     let messages = request["messages"]
         .as_array()
@@ -193,7 +204,8 @@ async fn run_chat(test: &str, with_stylesheet: bool) -> Result<(tempfile::TempDi
     fs::write(grants.join(grant), "approved\n")?;
 
     let model = Arc::new(Model {
-        partial_seen: home.join(super::PARTIAL_SEEN),
+        home: home.to_owned(),
+        with_stylesheet,
         ..Default::default()
     });
     let router = Router::new()

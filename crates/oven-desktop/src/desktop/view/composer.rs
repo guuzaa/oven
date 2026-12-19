@@ -311,7 +311,7 @@ impl Desktop {
         }
         if pending.is_none() {
             footer = footer.children(self.progress(c, cx));
-            if !c.composer.queue.is_empty() {
+            if c.frame.queued_inputs.iter().any(|q| q.deferred) {
                 footer = footer.child(self.queued_messages(c, cx));
             }
         }
@@ -325,24 +325,26 @@ impl Desktop {
             .id(("queue", c.composer.draft.entity_id()))
             .max_h(px(104.))
             .overflow_y_scroll();
-        for (i, draft) in c.composer.queue.iter().enumerate() {
-            let mut row = bar().flex_shrink_0().gap_2().child(t.muted(format!(
+        for (i, input) in c
+            .frame
+            .queued_inputs
+            .iter()
+            .filter(|q| q.deferred)
+            .enumerate()
+        {
+            let input_id = input.id;
+            let row = bar().flex_shrink_0().gap_2().child(t.muted(format!(
                 "{} {}",
                 self.t(Key::Queued),
                 i + 1
             )));
-            if !draft.images.is_empty() {
-                row = row
-                    .child(Icon::Files.draw(15.))
-                    .child(draft.images.len().to_string());
-            }
             queue = queue.child(
                 row.child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(draft.text.clone()),
+                        .child(input.label.clone()),
                 )
                 .child(
                     t.icon_button(("unqueue", i), self.t(Key::Unqueue), Icon::Close.draw(15.))
@@ -350,7 +352,7 @@ impl Desktop {
                         .px_2()
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if let Some(chat) = s.chats.get_mut(&id) {
-                                chat.composer.queue.remove(i);
+                                chat.command(oven_app::Command::Withdraw { id: input_id });
                                 cx.notify();
                             }
                         })),
@@ -381,8 +383,6 @@ impl Desktop {
         let enabled = stop || c.can_submit_message(cx);
         let (id, label, hint, icon) = if stop {
             ("cancel", Key::Stop, Key::Stop, Icon::Stop)
-        } else if c.queueing() {
-            ("send", Key::QueueMessage, Key::QueueMessage, Icon::Send)
         } else {
             ("send", Key::Send, Key::Keys, Icon::Send)
         };
@@ -494,16 +494,12 @@ impl Desktop {
                 .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
-        if phase.is_active() {
-            controls = controls.child(self.composer_action(c, true, cx));
-        }
-        if phase.is_idle()
-            || (phase.is_active()
-                && pending.is_none()
-                && c.can_submit_message(cx)
-                && !levels.provider.needs_setup())
-        {
-            controls = controls.child(self.composer_action(c, false, cx));
+        if phase.is_idle() || phase.is_active() {
+            let stop = phase.is_active()
+                && (pending.is_some()
+                    || !c.can_submit_message(cx)
+                    || levels.provider.needs_setup());
+            controls = controls.child(self.composer_action(c, stop, cx));
         }
         controls
     }

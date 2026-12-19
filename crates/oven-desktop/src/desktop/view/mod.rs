@@ -24,6 +24,19 @@ use crate::model::{Row, RowKind};
 use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 
+fn local_timestamp(ms: u64, format: &str) -> Option<String> {
+    // Legacy history entries use zero when the timestamp is unknown.
+    if ms == 0 {
+        return None;
+    }
+    let date = chrono::DateTime::from_timestamp_millis(ms.try_into().ok()?)?;
+    Some(
+        date.with_timezone(&chrono::Local)
+            .format(format)
+            .to_string(),
+    )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct TranscriptContext {
     chat: ChatId,

@@ -203,3 +203,82 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
         },
     );
 }
+
+#[test]
+fn scheduled_inputs_appear_once_at_the_delivery_boundary() {
+    isolated(
+        "runtime::tests::recovery::scheduled_inputs_appear_once_at_the_delivery_boundary",
+        async {
+            let app = AppBuilder::new(std::env::current_dir().unwrap())
+                .with_trace_mode(trace::TraceMode::Quiet)
+                .open_interactive()
+                .await
+                .unwrap();
+            let mut state = app.state();
+            let turn_id = TurnId::next();
+            state.levels.phase = AppPhase::Running { turn_id };
+            let mut projection = Projection::new(state.clone(), None);
+            let agent_id = state.levels.agent_id;
+            let event = |event| {
+                AppEventKind::Agent(AgentEventEnvelope {
+                    agent_id,
+                    turn_id,
+                    at: 2345,
+                    elapsed_ms: 0,
+                    event,
+                })
+            };
+            let delta = |text: &str| {
+                event(AgentEvent::Stream(StreamEvent::TextDelta {
+                    text: text.into(),
+                }))
+            };
+            projection.event(&delta("first"));
+            let id = InputId::next();
+            projection.applied(Ok(CommandResult::Accepted(id)));
+            projection.reconcile(&state);
+            assert_eq!(projection.snapshot().live.len(), 1);
+            projection.event(&event(AgentEvent::Turn(TurnEvent::UserAppended {
+                id: Some(id),
+                text: "follow up".into(),
+            })));
+            projection.event(&delta("second"));
+            let live = projection.snapshot().live;
+            assert_eq!(live.len(), 3);
+            assert_eq!(live[0].body, "first");
+            assert!(!live[0].running);
+            assert_eq!(live[1].kind, RowKind::User);
+            assert_eq!(live[1].body, "follow up");
+            assert_eq!(live[1].timestamp_ms, Some(2345));
+            assert_eq!(live[2].body, "second");
+
+            // The next turn can start before the desktop sees an idle snapshot.
+            state.history = [
+                oven_llm::Message::assistant_text("first"),
+                oven_llm::Message::user_text("follow up"),
+                oven_llm::Message::assistant_text("second"),
+            ]
+            .map(|message| HistoryEntry {
+                message: Arc::new(message),
+                timestamp: 1,
+                thinking_ms: None,
+            })
+            .into();
+            state.levels.phase = AppPhase::Running {
+                turn_id: TurnId::next(),
+            };
+            projection.event(&AppEventKind::InputStarted(QueuedInput::new(Input::Chat(
+                "next".into(),
+            ))));
+            projection.reconcile(&state);
+            projection.reconcile(&state);
+            let frame = projection.snapshot();
+            assert!(frame.live.is_empty());
+            assert_eq!(frame.history.rows.len(), 4);
+            assert_eq!(frame.history.rows[2].message_index, Some(2));
+            assert_eq!(frame.history.rows[3].body, "next");
+            assert_eq!(frame.history.rows[3].message_index, None);
+            app.shutdown().await;
+        },
+    );
+}

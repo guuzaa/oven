@@ -1,18 +1,58 @@
 use super::*;
 
 pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
-    let answer = run.step("Given a completed assistant reply", |desktop, _, _| {
+    fork_while_streaming(run)?;
+    edit_prompt(run)
+}
+
+fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
+    let original = run.step("Given a completed assistant reply", |desktop, _, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
-        let position = chat
-            .list
-            .bounds_for_item(chat.list.item_count().checked_sub(1)?)?
-            .center();
-        Some(position)
+        chat.composer
+            .draft
+            .update(cx, |f, cx| f.set("继续".into(), cx));
+        chat.send(cx);
+        Some(active)
     })?;
+    run.step("While the next reply is streaming", |desktop, _, cx| {
+        let chat = desktop.chats.get_mut(&original)?;
+        if chat.frame.live.last()?.body != "后续" {
+            return None;
+        }
+        assert!(!chat.idle());
+        chat.composer
+            .draft
+            .update(cx, |f, cx| f.set("补充要求".into(), cx));
+        Some(())
+    })?;
+    #[cfg(debug_assertions)]
+    {
+        assert!(run.app.debug_bounds("cancel").is_none());
+        let send = run.app.debug_bounds("send").unwrap();
+        run.app.simulate_click(send.center(), Default::default());
+    }
+    #[cfg(not(debug_assertions))]
+    run.app.simulate_keystrokes("enter");
+    let answer = run.step("When the driver accepts a follow-up", |desktop, _, _| {
+        let chat = &desktop.chats[&original];
+        let input = chat.frame.queued_inputs.first()?;
+        assert!(input.deferred);
+        assert_eq!(input.label, "补充要求");
+        Some(chat.list.bounds_for_item(1)?.center())
+    })?;
+    #[cfg(debug_assertions)]
+    {
+        assert!(
+            run.app.debug_bounds("branch-1").is_some(),
+            "previous reply lost its fork button"
+        );
+        assert!(run.app.debug_bounds("branch-3").is_none());
+        assert!(run.app.debug_bounds("edit-2").is_none());
+    }
     run.app
         .simulate_mouse_down(answer, gpui::MouseButton::Right, Default::default());
-    run.step("Then its menu offers Copy", |desktop, w, cx| {
+    run.step("Then its menu offers Copy and Fork", |desktop, w, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
         let crate::desktop::menu::Subject::Message(index) = desktop.menu.as_ref()?.subject else {
@@ -21,13 +61,11 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
         assert_eq!(chat.frame.history.rows.get(index)?.body, "流式回复");
         desktop.menu_key(&key("down"), w, cx);
         assert_eq!(desktop.menu.as_ref()?.selected, Some(Key::Copy));
+        desktop.menu_key(&key("down"), w, cx);
+        assert_eq!(desktop.menu.as_ref()?.selected, Some(Key::Fork));
         desktop.menu_key(&key("escape"), w, cx);
         assert!(desktop.menu.is_none());
         Some(())
-    })?;
-    let original = run.step("When the footer creates a branch", |desktop, _, _| {
-        let chat = &desktop.chats[&desktop.active?];
-        chat.frame.levels.session.id.clone()
     })?;
     #[cfg(debug_assertions)]
     {
@@ -42,24 +80,45 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
         d.branch(1, None, cx);
         Some(())
     })?;
+    run.step("Then the new session retains the reply", |desktop, _, _| {
+        let active = desktop.active?;
+        assert_ne!(active, original);
+        let source = &desktop.chats[&original];
+        assert_eq!(source.frame.live.last()?.body, "后续");
+        let chat = &desktop.chats[&active];
+        assert_ne!(chat.frame.levels.session.id, source.frame.levels.session.id);
+        assert_eq!(chat.frame.history.rows.len(), 2);
+        assert_eq!(chat.frame.history.rows.last()?.body, "流式回复");
+        assert!(chat.frame.levels.session.id.is_some());
+        Some(())
+    })?;
+    std::fs::write(
+        fixture_home(".first-chat-test")?.join(common::BRANCH_OPENED),
+        "",
+    )?;
     run.step(
-        "Then the new session retains the reply",
-        |desktop, w, cx| {
-            let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            assert!(chat.frame.levels.session.id.as_ref() != Some(&original));
-            assert_eq!(chat.frame.history.rows.last()?.body, "流式回复");
-            assert!(chat.frame.levels.session.id.is_some());
-            let index = chat
-                .frame
-                .history
-                .rows
-                .iter()
-                .position(|r| r.kind == RowKind::User)?;
-            desktop.message_action(index, Key::Edit, w, cx);
+        "Then the source finishes in the background",
+        |desktop, _, _| {
+            let source = &desktop.chats[&original];
+            if !source.idle() || source.frame.history.rows.len() < 6 {
+                return None;
+            }
+            assert_eq!(source.frame.history.rows[3].body, "后续生成完成");
+            assert_eq!(source.frame.history.rows[4].body, "补充要求");
+            assert_eq!(source.frame.history.rows[5].body, "追发已收到");
+            assert_eq!(desktop.chats[&desktop.active?].frame.history.rows.len(), 2);
             Some(())
         },
-    )?;
+    )
+}
+
+fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
+    run.step("When the original prompt is edited", |desktop, w, cx| {
+        let chat = &desktop.chats[&desktop.active?];
+        assert_eq!(chat.frame.history.rows.first()?.kind, RowKind::User);
+        desktop.message_action(0, Key::Edit, w, cx);
+        Some(())
+    })?;
     let selection = run.step(
         "When the user selects the original prompt",
         |desktop, w, cx| {

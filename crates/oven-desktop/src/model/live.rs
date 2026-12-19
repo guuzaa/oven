@@ -1,17 +1,25 @@
 //! Fold deltas before publishing a snapshot. A watch receiver may skip frames.
 use super::{Row, RowKind};
-use oven_app::{AnswerTool, Question, StreamEvent, ToolCallId, ToolEvent};
+use oven_app::{AnswerTool, StreamEvent, ToolCallId, ToolEvent};
 use std::{collections::HashMap, sync::Arc};
+
+impl Row {
+    // Keep the first event's time across subsequent deltas and redraws.
+    pub(super) fn at(mut self, timestamp_ms: u64) -> Arc<Self> {
+        self.timestamp_ms = Some(timestamp_ms);
+        Arc::new(self)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Turn {
     calls: HashMap<ToolCallId, usize>,
-    question: Option<Question>,
+    question: Option<Arc<Row>>,
     pub cancelled: bool,
 }
 
 impl Turn {
-    pub fn tool(&mut self, rows: &mut Vec<Arc<Row>>, event: &ToolEvent) {
+    pub fn tool(&mut self, rows: &mut Vec<Arc<Row>>, at: u64, event: &ToolEvent) {
         match event {
             ToolEvent::Started {
                 call_id,
@@ -27,7 +35,9 @@ impl Turn {
                     rows.push(Arc::new(row));
                 }
             }
-            ToolEvent::QuestionAsked { question, .. } => self.question = Some(question.clone()),
+            ToolEvent::QuestionAsked { question, .. } => {
+                self.question = Some(Row::question(question.clone()).at(at));
+            }
             ToolEvent::OutputDelta { call_id, text, .. } => {
                 if let Some(&index) = self.calls.get(call_id) {
                     Arc::make_mut(&mut rows[index]).body.push_str(text);
@@ -42,12 +52,12 @@ impl Turn {
             } => {
                 if name == AnswerTool::NAME {
                     if let Some(q) = self.question.take() {
-                        rows.push(Arc::new(Row::question(q)));
+                        rows.push(q);
                     }
                     if result.is_success()
                         && let Some(reply) = Row::answer(result.output())
                     {
-                        rows.push(Arc::new(reply));
+                        rows.push(reply.at(at));
                         return;
                     }
                 }
@@ -83,7 +93,7 @@ pub(super) fn finish_stream(rows: &mut [Arc<Row>], duration: Option<u64>) {
     }
 }
 
-pub(super) fn stream(rows: &mut Vec<Arc<Row>>, event: &StreamEvent) {
+pub(super) fn stream(rows: &mut Vec<Arc<Row>>, at: u64, event: &StreamEvent) {
     let (kind, text) = match event {
         StreamEvent::ThinkingDone { duration_ms } => {
             return finish_stream(rows, Some(*duration_ms));
@@ -104,7 +114,7 @@ pub(super) fn stream(rows: &mut Vec<Arc<Row>>, event: &StreamEvent) {
         finish_stream(rows, None);
         let mut row = Row::new(kind, text);
         row.running = true;
-        rows.push(Arc::new(row));
+        rows.push(row.at(at));
     }
 }
 #[cfg(test)]
@@ -113,10 +123,22 @@ mod tests {
     use oven_app::{ToolOutputStream, ToolResult, ToolView};
 
     #[test]
+    fn streaming_preserves_the_first_delta_time() {
+        let mut rows = vec![];
+        let delta = StreamEvent::TextDelta { text: "a".into() };
+        stream(&mut rows, 1234, &delta);
+        stream(&mut rows, 5678, &delta);
+        finish_stream(&mut rows, None);
+        assert_eq!(rows[0].body, "aa");
+        assert_eq!(rows[0].timestamp_ms, Some(1234));
+    }
+
+    #[test]
     fn untimed_thought_ends_before_text() {
         let mut rows = vec![];
         stream(
             &mut rows,
+            1000,
             &StreamEvent::ThinkingDelta {
                 text: "first".into(),
             },
@@ -124,6 +146,7 @@ mod tests {
         let snapshot = rows.clone();
         stream(
             &mut rows,
+            1000,
             &StreamEvent::TextDelta {
                 text: "second".into(),
             },
@@ -141,6 +164,7 @@ mod tests {
         let mut rows = vec![];
         stream(
             &mut rows,
+            1000,
             &StreamEvent::TextDelta {
                 text: "before".into(),
             },
@@ -150,6 +174,7 @@ mod tests {
         for (call_id, name) in [(a, "first"), (b, "second")] {
             tools.tool(
                 &mut rows,
+                1000,
                 &ToolEvent::Started {
                     call_id,
                     name: name.into(),
@@ -160,6 +185,7 @@ mod tests {
         assert!(!rows[0].running);
         tools.tool(
             &mut rows,
+            1000,
             &ToolEvent::OutputDelta {
                 call_id: a,
                 stream: ToolOutputStream::Stdout,
@@ -183,6 +209,7 @@ mod tests {
         ] {
             tools.tool(
                 &mut rows,
+                1000,
                 &ToolEvent::Finished {
                     call_id,
                     name: "tool".into(),

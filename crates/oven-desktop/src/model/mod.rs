@@ -21,6 +21,7 @@ pub struct Frame {
     pub plugin_review: Option<Arc<oven_app::PluginReview>>,
     pub levels: AppLevels,
     pub history: Arc<History>,
+    pub queued_inputs: Arc<Vec<oven_app::QueuedInputView>>,
     pub pending: Option<Prompt>,
     pub live: Vec<Arc<Row>>,
     pub step: Option<usize>,

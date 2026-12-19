@@ -215,7 +215,6 @@ catalog! {
     BranchHint:"原对话会保留。改好的消息会存为草稿，等你发送。","Your edit opens as a draft. The original chat stays unchanged.","編集したメッセージは下書きになります。元のチャットはそのまま残ります。","수정한 메시지는 초안으로 열립니다. 원래 채팅은 그대로 남습니다.";
     CreateBranch:"创建分支","Create branch","分岐を作成","분기 만들기";
     ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
-    QueueMessage:"排队发送","Queue message","送信待ちに追加","대기열에 추가";
     Queued:"待发送","Queued","送信待ち","전송 대기";
     Unqueue:"取消排队","Remove from queue","送信待ちから削除","대기열에서 제거";
     RemoveImage:"移除图片","Remove image","画像を削除","이미지 제거";

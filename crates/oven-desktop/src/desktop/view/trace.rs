@@ -299,16 +299,7 @@ impl Desktop {
 }
 
 fn stamp(i: usize, run: &Run) -> String {
-    let date = i64::try_from(run.at)
-        .ok()
-        .filter(|&n| n > 0)
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|dt| {
-            dt.with_timezone(&chrono::Local)
-                .format("%m-%d %H:%M:%S")
-                .to_string()
-        })
-        .unwrap_or_default();
+    let date = local_timestamp(run.at, "%m-%d %H:%M:%S").unwrap_or_default();
     format!("#{}  {date}", i + 1)
 }
 fn tick(ms: u64) -> String {

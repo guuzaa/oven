@@ -10,6 +10,21 @@ use std::collections::HashSet;
 
 const ACTIVITY_INSET: f32 = 52.;
 
+fn message_time(index: usize, row: &Row, t: Theme) -> Option<Div> {
+    let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
+    Some(
+        div()
+            .invisible()
+            .group_hover("chat-message", |b| b.visible())
+            .child(
+                t.muted(time)
+                    .debug_selector(move || format!("message-time-{index}"))
+                    .line_height(px(16.))
+                    .whitespace_nowrap(),
+            ),
+    )
+}
+
 fn current_line(text: &str) -> &str {
     text.rsplit(['\n', '\r']).next().unwrap_or_default()
 }
@@ -90,14 +105,14 @@ impl Reading {
         (position, page): (usize, Page),
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
-        idle: bool,
+        can_branch: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
         if page.end < row.body.len() {
             return self.assistant_message(index, row, page, view, style, None);
         }
         let mut actions = bar().gap_0();
-        if idle && let Some(key) = row.branch_action() {
+        if can_branch && let Some(key) = row.branch_action() {
             let (id, icon) = if key == Key::Edit {
                 ("edit", Icon::New)
             } else {
@@ -138,17 +153,28 @@ impl Reading {
                 });
             });
         match &row.kind {
-            RowKind::Skipped => bar()
-                .justify_end()
-                .px_6()
-                .py_2()
-                .child(t.muted(lang.get(Key::Skipped)))
-                .into_any_element(),
-            RowKind::User | RowKind::Reply => {
-                self.user_message(index, row, view, style, actions.child(copy))
+            RowKind::User | RowKind::Reply | RowKind::Skipped => {
+                let message = if row.kind == RowKind::Skipped {
+                    bar()
+                        .justify_end()
+                        .px_6()
+                        .py_2()
+                        .child(t.muted(lang.get(Key::Skipped)))
+                } else {
+                    self.user_message(index, row, view, style, actions.child(copy))
+                };
+                message
+                    .group("chat-message")
+                    .when_some(message_time(index, row, t), |b, time| {
+                        b.pb(px(20.)).child(time.absolute().right_6().bottom_0())
+                    })
+                    .into_any_element()
             }
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
-                self.assistant_message(index, row, page, view, style, Some(actions.child(copy)))
+                let actions = actions
+                    .child(copy)
+                    .when_some(message_time(index, row, t), |b, time| b.child(time.ml_2()));
+                self.assistant_message(index, row, page, view, style, Some(actions))
             }
             RowKind::Thinking(_) | RowKind::Tool(_) => {
                 self.activity_row(index, row, position, view, style, copy)
@@ -162,9 +188,10 @@ impl Reading {
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         actions: Div,
-    ) -> AnyElement {
+    ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
         let bubble = div()
+            .debug_selector(move || format!("user-bubble-{index}"))
             .max_w(relative(1.0))
             .min_w_0()
             .text_size(px(t.chat_size))
@@ -210,7 +237,6 @@ impl Reading {
                         ))
                     }),
             )
-            .into_any_element()
     }
     fn code_block(
         &self,
@@ -355,6 +381,7 @@ impl Reading {
         }
         bar()
             .w_full()
+            .group("chat-message")
             .items_start()
             .px_6()
             .when(first, |b| b.pt_2())
@@ -569,6 +596,16 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::{Block, diff, markdown};
+
+    #[test]
+    fn missing_and_invalid_message_times_stay_hidden() {
+        let theme = super::Theme::new(gpui::WindowAppearance::Light);
+        let mut row = super::Row::new(super::RowKind::User, "Hello");
+        for timestamp in [None, Some(0), Some(u64::MAX)] {
+            row.timestamp_ms = timestamp;
+            assert!(super::message_time(0, &row, theme).is_none());
+        }
+    }
 
     #[test]
     fn right_click_selection_stays_in_its_message_and_block() {

@@ -2,6 +2,43 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        let mut user = Row::new(RowKind::User, "Hi");
+        user.timestamp_ms = Some(1_800_000_000_999);
+        let mut reply = Row::new(RowKind::Assistant, "```rs\nlet x = 1;\n```");
+        reply.timestamp_ms = Some(1_800_000_005_000);
+        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(user), Arc::new(reply)];
+        chat.update(frame, cx);
+    });
+    let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
+    let code = ui.cx.debug_bounds("code-block-1-0").unwrap();
+    assert!(ui.cx.debug_bounds("message-time-0").is_none());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+
+    ui.cx
+        .simulate_mouse_move(bubble.center(), None, Default::default());
+    let user_time = ui.cx.debug_bounds("message-time-0").unwrap();
+    assert!(user_time.top() >= bubble.bottom() && user_time.bottom() <= code.top());
+    assert_eq!(user_time.right(), bubble.right());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+
+    ui.cx
+        .simulate_mouse_move(code.center(), None, Default::default());
+    assert!(ui.cx.debug_bounds("message-time-0").is_none());
+    let reply_time = ui.cx.debug_bounds("message-time-1").unwrap();
+    assert!(reply_time.top() >= code.bottom() && reply_time.right() <= code.right());
+    ui.cx
+        .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+    assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(bubble));
+    assert_eq!(ui.cx.debug_bounds("code-block-1-0"), Some(code));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut source = String::new();

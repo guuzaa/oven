@@ -27,6 +27,7 @@ impl Projection {
             bundled_commands: initial.bundled_commands,
             plugin_review: initial.plugin_review,
             history: history.project(&initial.history),
+            queued_inputs: initial.queued_inputs,
             levels: initial.levels,
             pending,
             step: None,
@@ -63,13 +64,13 @@ impl Projection {
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
-            AppEventKind::InputStarted(QueuedInput {
-                id,
-                input: Input::Slash { name, args },
-                ..
-            }) => {
-                let text = format!("/{name} {args}");
-                self.submitted = Some((*id, Arc::new(Row::new(RowKind::User, text.trim_end()))));
+            AppEventKind::InputStarted(queued) => {
+                // Deferred inputs are echoed only when the scheduler starts them.
+                // The watch channel can skip the idle frame between two turns.
+                self.frame.live.clear();
+                self.frame.step = None;
+                self.turn = Default::default();
+                self.start_input(queued.clone());
             }
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
                 self.frame.error = Some(Arc::new(message.clone().into()))
@@ -83,7 +84,11 @@ impl Projection {
                 AgentEvent::Stream(_) | AgentEvent::Tool(_) | AgentEvent::Usage { .. }
                     if self.frame.recovering => {}
                 AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
-                AgentEvent::Stream(event) => live::stream(&mut self.frame.live, event),
+                AgentEvent::Stream(event) => live::stream(&mut self.frame.live, a.at, event),
+                AgentEvent::Turn(TurnEvent::UserAppended { text, .. }) => {
+                    live::finish_stream(&mut self.frame.live, None);
+                    self.frame.live.push(Row::new(RowKind::User, text).at(a.at));
+                }
                 AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
                     self.frame.recovering = false;
                     live::finish_stream(&mut self.frame.live, None);
@@ -116,7 +121,7 @@ impl Projection {
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
                     self.frame.error = Some(Arc::new(error.to_string().into()))
                 }
-                AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, event),
+                AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, a.at, event),
                 _ => {}
             },
             _ => {}
@@ -131,25 +136,32 @@ impl Projection {
         self.frame.response = None;
     }
 
+    fn start_input(&mut self, queued: QueuedInput) {
+        let row = match queued.input {
+            Input::Chat(text) => Row::new(RowKind::User, text),
+            Input::Images { text, images } => Row::with_images(text, images),
+            Input::Slash { name, args } => {
+                Row::new(RowKind::User, format!("/{name} {args}").trim_end())
+            }
+            _ => return,
+        };
+        // Local submissions do not carry an agent event timestamp.
+        let now = chrono::Utc::now()
+            .timestamp_millis()
+            .try_into()
+            .unwrap_or_default();
+        self.submitted = Some((queued.id, row.at(now)));
+    }
+
     pub fn applied(&mut self, result: Result<CommandResult, String>) {
         self.frame.commands_processed += 1;
         self.frame.error = match result {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
-            Ok(CommandResult::Submitted(QueuedInput {
-                id,
-                input: Input::Chat(text),
-                ..
-            })) => {
-                self.submitted = Some((id, Arc::new(Row::new(RowKind::User, text))));
-                None
-            }
-            Ok(CommandResult::Submitted(QueuedInput {
-                id,
-                input: Input::Images { text, images },
-                ..
-            })) => {
-                self.submitted = Some((id, Arc::new(Row::with_images(text, images))));
+            Ok(CommandResult::Submitted(queued))
+                if matches!(&queued.input, Input::Chat(_) | Input::Images { .. }) =>
+            {
+                self.start_input(queued);
                 None
             }
             _ => None,
@@ -171,17 +183,14 @@ impl Projection {
         frame.plugins = current.plugins.clone();
         frame.bundled_commands = current.bundled_commands.clone();
         frame.plugin_review = current.plugin_review.clone();
+        frame.queued_inputs = current.queued_inputs.clone();
         let queued = self
             .submitted
             .as_ref()
             .is_some_and(|(id, _)| current.queued_inputs.iter().any(|input| input.id == *id));
-        if current.levels.phase.is_active()
-            && !queued
-            && let Some((_, row)) = self.submitted.take()
-        {
-            Arc::make_mut(&mut frame.history).rows.push(row);
-        }
-        if current.levels.phase.is_idle() {
+        let idle = current.levels.phase.is_idle();
+        let starting = current.levels.phase.is_active() && !queued && self.submitted.is_some();
+        if idle {
             frame.recovering = false;
             self.step_usage = None;
             if frame
@@ -193,6 +202,10 @@ impl Projection {
             {
                 frame.response = None;
             }
+        }
+        // A deferred prompt may already be running when the previous turn's
+        // committed history arrives. Insert it after that history, once.
+        if idle || starting {
             if current.levels.session.id != frame.levels.session.id
                 && frame.levels.session.id.is_some()
             {
@@ -202,10 +215,10 @@ impl Projection {
             let base = self.history.project(&current.history);
             // The scheduler can dequeue before the turn starts (e.g. image import).
             // A fast turn may also settle between two frames.
-            if !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
+            if idle && !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
                 self.submitted = None;
             }
-            let cancelled = self.turn.cancelled;
+            let cancelled = idle && self.turn.cancelled;
             if cancelled
                 && let Some(last) = frame.live.last()
                 && last.kind == RowKind::Assistant
@@ -213,10 +226,12 @@ impl Projection {
             {
                 self.interrupted.push((
                     base.rows.len(),
-                    Arc::new(Row::new(RowKind::Stopped, &last.body)),
+                    Arc::new(Row {
+                        timestamp_ms: last.timestamp_ms,
+                        ..Row::new(RowKind::Stopped, &last.body)
+                    }),
                 ));
             }
-            self.turn = Default::default();
             if self.interrupted.is_empty() {
                 frame.history = base;
             } else if frame.levels.phase.is_active() || cancelled || !Arc::ptr_eq(&old, &base) {
@@ -228,6 +243,12 @@ impl Projection {
                 }
                 frame.history = Arc::new(history);
             }
+        }
+        if starting && let Some((_, row)) = self.submitted.take() {
+            Arc::make_mut(&mut frame.history).rows.push(row);
+        }
+        if idle {
+            self.turn = Default::default();
             frame.live = Default::default();
             frame.step = None;
         }

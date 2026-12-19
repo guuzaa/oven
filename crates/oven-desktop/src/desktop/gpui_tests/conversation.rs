@@ -383,7 +383,8 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn streaming_queue_can_remove_and_sends_one_per_turn(cx: &mut TestAppContext) {
+fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAppContext) {
+    use oven_app::{Delivery, Input, InputId, QueuedInputView};
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     ui.chat(|chat, _, cx| {
@@ -391,7 +392,13 @@ fn streaming_queue_can_remove_and_sends_one_per_turn(cx: &mut TestAppContext) {
         chat.frame.levels.provider.has_api_key = true;
         start_streaming(chat, cx);
     });
-    for text in ["first", "remove", "last"] {
+    for text in ["first", "second"] {
+        #[cfg(debug_assertions)]
+        {
+            ui.step(|_, _, _| {});
+            assert!(ui.cx.debug_bounds("cancel").is_some());
+            assert!(ui.cx.debug_bounds("send").is_none());
+        }
         ui.chat(|chat, _, cx| {
             chat.composer
                 .draft
@@ -400,44 +407,49 @@ fn streaming_queue_can_remove_and_sends_one_per_turn(cx: &mut TestAppContext) {
         #[cfg(debug_assertions)]
         {
             ui.step(|_, _, _| {});
-            assert!(ui.cx.debug_bounds("cancel").is_some());
+            assert!(ui.cx.debug_bounds("cancel").is_none());
+            let send = ui.cx.debug_bounds("send").unwrap();
             if text == "first" {
-                let send = ui.cx.debug_bounds("send").unwrap();
                 ui.cx.simulate_click(send.center(), Default::default());
-                continue;
+            } else {
+                ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
             }
         }
+        #[cfg(not(debug_assertions))]
         ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
+        assert!(matches!(rx.try_recv(), Ok(Command::Schedule {
+            input: Input::Chat(sent), delivery: Delivery::CurrentTurn
+        }) if sent == text));
     }
+    let id = InputId::next();
+    ui.chat(|chat, _, cx| {
+        assert!(chat.composer.draft.read(cx).text.is_empty());
+        let mut frame = chat.frame.clone();
+        frame.commands_processed += 2;
+        frame.queued_inputs = Arc::new(vec![QueuedInputView {
+            id,
+            label: "second".into(),
+            deferred: true,
+        }]);
+        chat.update(frame, cx);
+    });
     #[cfg(debug_assertions)]
     {
-        ui.step(|_, _, _| {});
-        let remove = ui.cx.debug_bounds("unqueue-1").unwrap();
+        let remove = ui.cx.debug_bounds("unqueue-0").unwrap();
         ui.cx.simulate_click(remove.center(), Default::default());
+        assert!(matches!(rx.try_recv(), Ok(Command::Withdraw { id: removed }) if removed == id));
     }
-    #[cfg(not(debug_assertions))]
-    ui.chat(|chat, _, _| {
-        assert_eq!(chat.composer.queue.remove(1).unwrap().text, "remove");
-    });
     ui.chat(|chat, _, cx| {
-        assert_eq!(chat.composer.queue.len(), 2);
-        assert!(chat.composer.draft.read(cx).text.is_empty());
-        chat.composer.draft.update(cx, |f,cx| f.set("unsent".into(),cx));
-        assert!(rx.try_recv().is_err());
+        chat.composer
+            .draft
+            .update(cx, |f, cx| f.set("unsent".into(), cx));
         let mut frame = chat.frame.clone();
         frame.levels.phase = AppPhase::Idle;
         frame.live.clear();
-        chat.update(frame.clone(), cx);
-        assert!(matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "first"));
-        chat.update(frame.clone(), cx);
-        frame.commands_processed += 1;
-        frame.awaiting_turn = true;
-        chat.update(frame.clone(), cx);
-        assert!(rx.try_recv().is_err());
-        frame.awaiting_turn = false;
+        frame.queued_inputs = Default::default();
         chat.update(frame, cx);
-        assert!(matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "last"));
-        assert_eq!(chat.composer.draft.read(cx).text,"unsent");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(chat.composer.draft.read(cx).text, "unsent");
     });
 }
 

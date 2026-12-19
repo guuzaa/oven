@@ -1,4 +1,3 @@
-use super::branch::Draft;
 use super::panels::{Panel, PanelNavigation};
 use super::provider::ProviderForm;
 use super::{Activity, Field, FileList, Reading};
@@ -7,7 +6,7 @@ use crate::{
     model::{Frame, Prompt, RowKind},
 };
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
-use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Input, UserResponse};
+use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
 
@@ -45,7 +44,6 @@ pub(super) struct PromptState {
     pub(super) options: ScrollHandle,
 }
 pub(super) struct Composer {
-    pub(super) queue: std::collections::VecDeque<Draft>,
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
     pub(super) mentions: super::mentions::Mentions,
@@ -168,7 +166,6 @@ impl Chat {
                 options: ScrollHandle::new(),
             },
             composer: Composer {
-                queue: Default::default(),
                 command_cursor: None,
                 commands_hidden: false,
                 mentions: Default::default(),
@@ -231,7 +228,6 @@ impl Chat {
         !self.notes.busy
             && self.notes.selected.is_none()
             && self.composer.images.is_empty()
-            && self.composer.queue.is_empty()
             && !self.composer.importing
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
@@ -256,6 +252,7 @@ impl Chat {
         self.tx.is_closed()
             || (self.frame.levels.phase.is_idle()
                 && !self.frame.awaiting_turn
+                && self.frame.queued_inputs.is_empty()
                 && self.frame.pending.is_none()
                 && !self.setup.configuring
                 && self.commands_sent == self.frame.commands_processed)
@@ -344,15 +341,6 @@ impl Chat {
             self.trace = Default::default();
         }
         self.frame = frame;
-        // The projection tracks one optimistic user row. Wait for it to settle
-        // before handing off the next draft, even in a background chat.
-        if self.idle()
-            && !self.tx.is_closed()
-            && let Some(draft) = self.composer.queue.pop_front()
-            && let Err(draft) = self.dispatch_draft(draft)
-        {
-            self.composer.queue.push_front(draft);
-        }
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
         self.dismiss_error();
@@ -555,45 +543,38 @@ impl Chat {
             return;
         }
         self.mode_cursor = None;
-        let draft = Draft {
-            text,
-            images: std::mem::take(&mut self.composer.images),
+        let input = if self.composer.images.is_empty() {
+            Input::Chat(text.clone())
+        } else {
+            Input::Images {
+                text: text.clone(),
+                images: self.composer.images.clone(),
+            }
         };
-        if self.queueing() && !self.tx.is_closed() {
-            self.composer.queue.push_back(draft);
-        } else if let Err(draft) = self.dispatch_draft(draft) {
-            self.composer.images = draft.images;
+        // Match the TUI: the runtime can deliver a follow-up after a tool
+        // step, or start the next turn if the current reply finishes first.
+        let command = if self.frame.levels.phase.is_active()
+            || self.frame.awaiting_turn
+            || self.composer.submission.is_some()
+            || !self.frame.queued_inputs.is_empty()
+        {
+            Command::Schedule {
+                input,
+                delivery: Delivery::CurrentTurn,
+            }
+        } else {
+            Command::Submit { input }
+        };
+        if !self.command(command) {
             return;
         }
+        self.composer.last = text;
+        self.composer.sent_images = std::mem::take(&mut self.composer.images);
+        self.composer.submission = Some(self.commands_sent);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
         self.list.set_follow_mode(FollowMode::Tail);
-    }
-
-    pub(super) fn queueing(&self) -> bool {
-        !self.composer.queue.is_empty()
-            || self.frame.levels.phase.is_active()
-            || self.frame.awaiting_turn
-            || self.composer.submission.is_some()
-    }
-
-    fn dispatch_draft(&mut self, draft: Draft) -> Result<(), Draft> {
-        let input = if draft.images.is_empty() {
-            Input::Chat(draft.text.clone())
-        } else {
-            Input::Images {
-                text: draft.text.clone(),
-                images: draft.images.clone(),
-            }
-        };
-        if !self.command(Command::Submit { input }) {
-            return Err(draft);
-        }
-        self.composer.last = draft.text;
-        self.composer.sent_images = draft.images;
-        self.composer.submission = Some(self.commands_sent);
-        Ok(())
     }
 }
 

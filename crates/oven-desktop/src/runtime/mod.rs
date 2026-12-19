@@ -74,12 +74,7 @@ pub async fn connect(
             _ = tx.closed() => break,
             command = commands.recv() => {
                 let Some(command) = command else { break };
-                let command = match command {
-                    Command::Submit { input: Input::Chat(text) } if text.trim_start().starts_with('/') => {
-                        Command::Submit { input: app.classify(&text) }
-                    }
-                    other => other,
-                };
+                let command = classify_command(&app, command);
                 projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
                 pending = false;
             }
@@ -111,6 +106,31 @@ pub async fn connect(
         pending = false;
     }
     app.shutdown().await;
+}
+
+fn classify_command(app: &App, command: Command) -> Command {
+    let (text, delivery) = match command {
+        Command::Submit {
+            input: Input::Chat(text),
+        } => (text, None),
+        Command::Schedule {
+            input: Input::Chat(text),
+            delivery,
+        } => (text, Some(delivery)),
+        other => return other,
+    };
+    let input = if text.trim_start().starts_with('/') {
+        app.classify(&text)
+    } else {
+        Input::Chat(text)
+    };
+    // As in the TUI, provider setup and model selection take effect immediately.
+    match delivery {
+        Some(delivery) if !matches!(&input, Input::Slash { name, .. } if name == "model" || name == "setup") => {
+            Command::Schedule { input, delivery }
+        }
+        _ => Command::Submit { input },
+    }
 }
 
 fn drain_events(events: &mut Receiver<std::sync::Arc<AppEvent>>, projection: &mut Projection) {
