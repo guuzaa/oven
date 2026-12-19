@@ -190,7 +190,7 @@ fn settings_overlay(cx: &mut TestAppContext) {
     let settings = bounds(&mut ui.cx, "settings-nav");
     ui.cx.simulate_click(settings.center(), Default::default());
     let dialog = bounds(&mut ui.cx, "settings-dialog");
-    assert!(bounds(&mut ui.cx, "all-replies").is_contained_within(&dialog));
+    assert!(bounds(&mut ui.cx, "settings-dropdown-Replies").is_contained_within(&dialog));
     ui.cx.simulate_keystrokes("down enter");
     ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::General)));
     assert_eq!(bounds(&mut ui.cx, "settings-dialog"), dialog);
@@ -198,6 +198,40 @@ fn settings_overlay(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("settings-dialog").is_none());
     assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
     recording.stable("navigate settings", baseline);
+}
+
+#[gpui::test]
+fn general_dropdowns_align_and_open_clear_of_the_trigger(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_keystrokes("secondary-,");
+    for (window, lang, enabled) in [
+        (crate::minimum_size(), Locale::Zh, true),
+        (size(px(1080.), px(760.)), Locale::En, false),
+    ] {
+        ui.cx.simulate_resize(window);
+        ui.step(|d, _, cx| {
+            d.lang = lang;
+            cx.set_global(lang);
+        });
+        let language = bounds(&mut ui.cx, "settings-dropdown-Language");
+        for selector in ["settings-dropdown-Steps", "settings-dropdown-Replies"] {
+            let trigger = bounds(&mut ui.cx, selector);
+            assert_eq!(trigger.left(), language.left());
+            assert_eq!(trigger.size, language.size);
+            ui.cx.simulate_click(trigger.center(), Default::default());
+            let first = bounds(&mut ui.cx, "settings-choice-0");
+            let last = bounds(&mut ui.cx, "settings-choice-1");
+            assert!(first.top() >= trigger.bottom() || last.bottom() <= trigger.top());
+            let option = if enabled { last } else { first };
+            ui.cx.simulate_click(option.center(), Default::default());
+            assert!(ui.cx.debug_bounds("settings-choice-0").is_none());
+        }
+        ui.step(|_, _, cx| {
+            let general = cx.global::<General>();
+            assert_eq!(general.expand_steps, enabled);
+            assert_eq!(general.all_replies, enabled);
+        });
+    }
 }
 
 #[gpui::test]

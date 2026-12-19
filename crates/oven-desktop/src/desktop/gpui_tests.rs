@@ -287,11 +287,18 @@ fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut 
             General::default().font_size - 1
         )
     });
-    window.simulate_keystrokes("tab tab tab enter tab tab enter");
+    window.simulate_keystrokes("tab tab enter down enter tab enter down enter");
     view.read_with(&window, |_, cx| {
         let g = cx.global::<General>();
         assert!(g.expand_steps && g.all_replies);
     });
+    window.simulate_keystrokes("enter");
+    view.read_with(&window, |d, _| {
+        assert_eq!(d.preferences.dropdown, Some(Dropdown::Replies));
+        assert_eq!(d.preferences.cursor, Some(1));
+    });
+    window.simulate_keystrokes("up escape");
+    view.read_with(&window, |_, cx| assert!(cx.global::<General>().all_replies));
     window.update(|_, cx| {
         cx.set_global(General {
             font_size: *General::SIZES.start(),

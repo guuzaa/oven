@@ -291,6 +291,7 @@ impl Desktop {
             Some(Section::General) => match p.dropdown {
                 Some(Dropdown::Language) => Locale::ALL.len(),
                 Some(Dropdown::Mode) => MODES.len(),
+                Some(Dropdown::Steps | Dropdown::Replies) => 2,
                 None => GeneralControl::ALL.len(),
             },
             _ => 0,

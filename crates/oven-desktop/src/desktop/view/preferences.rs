@@ -282,20 +282,30 @@ impl Desktop {
     fn dropdown<const N: usize>(
         &self,
         menu: Dropdown,
-        selected: usize,
         labels: [String; N],
         cx: &Context<Self>,
     ) -> Div {
+        let width = px(168.);
         let t = self.theme;
         let p = &self.preferences;
         let open = p.dropdown == Some(menu);
+        let selected = menu.selected(self.lang, *cx.global::<General>());
+        let title = self.t(match menu {
+            Dropdown::Mode => Key::DefaultMode,
+            Dropdown::Language => Key::Language,
+            Dropdown::Steps => Key::Steps,
+            Dropdown::Replies => Key::FoldedReplies,
+        });
         let trigger = t
             .button(
                 ("settings-dropdown", menu as usize),
                 labels[selected].clone(),
                 false,
             )
+            .debug_selector(move || format!("settings-dropdown-{menu:?}"))
+            .aria_label(format!("{title} · {}", labels[selected]))
             .w_full()
+            .gap_1()
             .justify_between()
             .bg(rgb(t.faint))
             .aria_expanded(open)
@@ -318,10 +328,10 @@ impl Desktop {
                     }
                 }),
             );
-        let mut field = column().w(px(168.)).child(trigger);
+        let mut field = column().w(width).flex_shrink_0().child(trigger);
         if open {
             let mut list = column()
-                .w(px(168.))
+                .w(width)
                 .p_1()
                 .bg(rgb(t.page))
                 .rounded(px(ui::RADIUS))
@@ -334,6 +344,8 @@ impl Desktop {
                 list = list.child(
                     t.button(("settings-choice", i), label, false)
                         .debug_selector(move || format!("settings-choice-{i}"))
+                        .px_2()
+                        .gap_1()
                         .justify_between()
                         .aria_selected(i == selected)
                         .when(i == selected, |b| b.child(Icon::Check.draw(14.)))
@@ -344,14 +356,18 @@ impl Desktop {
             field = field.child(
                 deferred(
                     anchored()
-                        .offset(point(px(0.), px(ui::CONTROL + 4.)))
-                        .snap_to_window()
+                        .position_mode(AnchoredPositionMode::Local)
+                        .attach(
+                            Bounds::new(Point::default(), size(width, px(ui::CONTROL))),
+                            Anchor::BottomLeft,
+                        )
+                        .offset(point(px(0.), px(4.)))
                         .child(list),
                 )
                 .with_priority(4),
             );
         }
-        field
+        bar().child(div().flex_1().child(title)).child(field)
     }
 
     fn general_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
@@ -362,19 +378,9 @@ impl Desktop {
         } else {
             px(10.)
         };
-        let row = |key: Key| {
-            bar()
-                .py(padding)
-                .border_b_1()
-                .border_color(rgb(t.line))
-                .when(key == Key::Language, |b| {
-                    b.child(Icon::Language.draw(16.).text_color(rgb(t.muted)))
-                })
-                .child(div().flex_1().child(self.t(key)))
-        };
+        let row = |content: Div| content.py(padding).border_b_1().border_color(rgb(t.line));
         let modes = self.dropdown(
             Dropdown::Mode,
-            MODES.iter().position(|&m| m == g.mode).unwrap_or_default(),
             MODES.map(|m| {
                 m.map_or_else(
                     || self.t(Key::AutoMode).to_owned(),
@@ -385,7 +391,6 @@ impl Desktop {
         );
         let languages = self.dropdown(
             Dropdown::Language,
-            Locale::ALL.iter().position(|&l| l == self.lang).unwrap(),
             Locale::ALL.map(|l| l.name().to_owned()),
             cx,
         );
@@ -415,12 +420,11 @@ impl Desktop {
                 size = size.child(format!("{} px", g.font_size));
             }
         }
-        let mut content = column()
-            .child(
-                bar()
-                    .child(div().flex_1().child(self.t(Key::DefaultMode)))
-                    .child(modes),
-            )
+        let options = |menu, labels: [Key; 2]| {
+            row(self.dropdown(menu, labels.map(|key| self.t(key).to_owned()), cx))
+        };
+        column()
+            .child(modes)
             .child(
                 t.muted(self.t(Key::DefaultModeHint))
                     .mt_1()
@@ -428,44 +432,17 @@ impl Desktop {
                     .border_b_1()
                     .border_color(rgb(t.line)),
             )
-            .child(row(Key::Language).child(languages))
-            .child(
-                column()
-                    .py(padding)
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(rgb(t.line))
-                    .child(self.t(Key::Appearance))
-                    .child(self.appearance_cards(g, cx)),
-            )
-            .child(size.py(padding).border_b_1().border_color(rgb(t.line)));
-        for (title, choices, current) in [
-            (Key::Steps, [Key::FoldAfter, Key::KeepOpen], g.expand_steps),
-            (
-                Key::FoldedReplies,
+            .child(row(languages))
+            .child(row(column()
+                .gap_2()
+                .child(self.t(Key::Appearance))
+                .child(self.appearance_cards(g, cx))))
+            .child(row(size))
+            .child(options(Dropdown::Steps, [Key::FoldAfter, Key::KeepOpen]))
+            .child(options(
+                Dropdown::Replies,
                 [Key::FinalOnly, Key::AllReplies],
-                g.all_replies,
-            ),
-        ] {
-            let mut options = row(title);
-            for (value, key) in [false, true].into_iter().zip(choices) {
-                let control = if title == Key::Steps {
-                    GeneralControl::Steps(value)
-                } else {
-                    GeneralControl::Replies(value)
-                };
-                let button = t
-                    .button(("general-option", key as usize), self.t(key), false)
-                    .when(key == Key::AllReplies, |b| {
-                        b.debug_selector(|| "all-replies".into())
-                    })
-                    .aria_selected(current == value)
-                    .when(current == value, |b| b.bg(rgb(t.selected)));
-                options = options.child(self.general_button(button, control, cx));
-            }
-            content = content.child(options);
-        }
-        content
+            ))
     }
 
     fn model_preferences(&self, cx: &Context<Self>) -> Div {

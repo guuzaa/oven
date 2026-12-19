@@ -55,6 +55,19 @@ impl Section {
 pub(super) enum Dropdown {
     Mode,
     Language,
+    Steps,
+    Replies,
+}
+
+impl Dropdown {
+    pub fn selected(self, lang: Locale, g: General) -> usize {
+        match self {
+            Self::Mode => MODES.iter().position(|&m| m == g.mode).unwrap_or_default(),
+            Self::Language => Locale::ALL.iter().position(|&l| l == lang).unwrap(),
+            Self::Steps => usize::from(g.expand_steps),
+            Self::Replies => usize::from(g.all_replies),
+        }
+    }
 }
 
 // Shared by the settings buttons and keyboard navigation, in visual order.
@@ -63,12 +76,10 @@ pub(super) enum GeneralControl {
     Menu(Dropdown),
     Theme(Appearance),
     Size(i8),
-    Steps(bool),
-    Replies(bool),
 }
 
 impl GeneralControl {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 9] = [
         Self::Menu(Dropdown::Mode),
         Self::Menu(Dropdown::Language),
         Self::Theme(Appearance::Light),
@@ -76,10 +87,8 @@ impl GeneralControl {
         Self::Theme(Appearance::System),
         Self::Size(-1),
         Self::Size(1),
-        Self::Steps(false),
-        Self::Steps(true),
-        Self::Replies(false),
-        Self::Replies(true),
+        Self::Menu(Dropdown::Steps),
+        Self::Menu(Dropdown::Replies),
     ];
 
     pub fn enabled(self, g: General) -> bool {
@@ -124,8 +133,6 @@ impl Desktop {
             GeneralControl::Menu(menu) => return self.open_dropdown(menu, cx),
             GeneralControl::Theme(appearance) => g.appearance = appearance,
             GeneralControl::Size(delta) => g.font_size = g.font_size.saturating_add_signed(delta),
-            GeneralControl::Steps(expand) => g.expand_steps = expand,
-            GeneralControl::Replies(all) => g.all_replies = all,
         }
         self.apply_general(g, cx);
     }
@@ -133,10 +140,7 @@ impl Desktop {
     pub(super) fn open_dropdown(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
         self.show_section(Section::General, cx);
         self.preferences.dropdown = Some(dropdown);
-        self.preferences.cursor = match dropdown {
-            Dropdown::Mode => MODES.iter().position(|&m| m == cx.global::<General>().mode),
-            Dropdown::Language => Locale::ALL.iter().position(|&l| l == self.lang),
-        };
+        self.preferences.cursor = Some(dropdown.selected(self.lang, *cx.global::<General>()));
         cx.notify();
     }
 
@@ -150,17 +154,18 @@ impl Desktop {
     }
 
     pub(super) fn choose_option(&mut self, index: usize, cx: &mut Context<Self>) {
-        let menu = self.preferences.dropdown;
+        let Some(menu) = self.preferences.dropdown else {
+            return;
+        };
         self.close_dropdown(cx);
+        let mut g = *cx.global::<General>();
         match menu {
-            Some(Dropdown::Language) => self.switch_language(Locale::ALL[index], cx),
-            Some(Dropdown::Mode) => {
-                let mut g = *cx.global::<General>();
-                g.mode = MODES[index];
-                self.apply_general(g, cx);
-            }
-            None => {}
+            Dropdown::Language => return self.switch_language(Locale::ALL[index], cx),
+            Dropdown::Mode => g.mode = MODES[index],
+            Dropdown::Steps => g.expand_steps = index == 1,
+            Dropdown::Replies => g.all_replies = index == 1,
         }
+        self.apply_general(g, cx);
     }
 
     pub(super) fn apply_general(&mut self, general: General, cx: &mut Context<Self>) {
