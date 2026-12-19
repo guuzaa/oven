@@ -1,5 +1,176 @@
 use super::*;
 use crate::desktop::Tool;
+use crate::model::Prompt;
+use oven_app::{AgentEvent, ApprovalDecision, ToolEvent};
+use std::path::Path;
+use tempfile::TempDir;
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+
+const DOCUMENT: &str = "demo.txt";
+
+fn open_file(ui: &mut Ui, contents: &str) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(DOCUMENT), contents).unwrap();
+    ui.step(|s, w, cx| {
+        s.chats.get_mut(&s.active.unwrap()).unwrap().root = dir.path().to_owned();
+        s.select_tool(Some(Tool::Document(DOCUMENT.into())), w, cx);
+    });
+    ui.cx.run_until_parked();
+    ui.chat(|c, w, cx| {
+        let field = c.dock.docs[Path::new(DOCUMENT)].field.read(cx);
+        assert!(field.focus.is_focused(w));
+        assert_eq!(field.text, contents);
+    });
+    dir
+}
+
+fn request_while_editing(ui: &mut Ui, event: ToolEvent) -> (TempDir, UnboundedReceiver<Command>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let turn_id = TurnId::next();
+    ui.chat(|c, _, cx| {
+        c.tx = tx;
+        let mut frame = c.frame.clone();
+        frame.levels.phase = AppPhase::Running { turn_id };
+        c.update(frame, cx);
+    });
+    let dir = open_file(ui, "");
+    ui.cx.simulate_keystrokes("a");
+    ui.step(|s, _, cx| {
+        let id = s.active.unwrap();
+        let mut frame = s.chats[&id].frame.clone();
+        frame.levels.phase = AppPhase::Awaiting { turn_id };
+        frame.pending = Prompt::from_event(AgentEvent::Tool(event));
+        s.apply_frame(id, frame, cx);
+    });
+    ui.chat(|c, w, cx| {
+        assert!(c.pending().is_some());
+        assert!(
+            c.dock.docs[Path::new(DOCUMENT)]
+                .field
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    (dir, rx)
+}
+
+#[gpui::test]
+fn incoming_question_keeps_typing_in_the_document(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (_dir, mut rx) = request_while_editing(
+        &mut ui,
+        ToolEvent::QuestionAsked {
+            request_id: UserRequestId::next(),
+            question: oven_app::Question {
+                question: "name?".into(),
+                options: vec![],
+            },
+        },
+    );
+    ui.cx.simulate_keystrokes("b c enter");
+    assert!(rx.try_recv().is_err());
+    ui.chat(|c, _, cx| {
+        assert_eq!(
+            c.dock.docs[Path::new(DOCUMENT)].field.read(cx).text,
+            "abc\n"
+        );
+        assert!(c.prompt.answer.read(cx).text.is_empty());
+    });
+}
+
+#[gpui::test]
+fn approval_only_receives_keys_after_leaving_the_document(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let request_id = UserRequestId::next();
+    let (_dir, mut rx) = request_while_editing(
+        &mut ui,
+        ToolEvent::ApprovalRequested {
+            request_id,
+            call_id: oven_app::ToolCallId::next(),
+            name: "example".into(),
+            view: oven_app::ToolView::named("example"),
+        },
+    );
+    ui.cx.simulate_keystrokes("up enter");
+    assert!(rx.try_recv().is_err());
+    ui.cx.simulate_keystrokes("secondary-shift-b up enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Respond {
+        request_id: id, response: UserResponse::Approval(ApprovalDecision::Approved)
+    }) if id == request_id));
+}
+
+#[gpui::test]
+fn model_shortcut_reveals_search_without_editing_the_document(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let _dir = open_file(&mut ui, "demo");
+    ui.chat(|c, _, _| c.frame.levels.provider.has_api_key = true);
+    ui.cx.simulate_keystrokes("secondary-l g p t");
+    ui.chat(|c, w, cx| {
+        assert!(!c.dock.open);
+        assert_eq!(c.dock.docs[Path::new(DOCUMENT)].field.read(cx).text, "demo");
+        assert!(c.model.read(cx).focus.is_focused(w));
+        assert_eq!(c.model.read(cx).text, "gpt");
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn resized_workspace_blocks_hidden_composer_input(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    ui.chat(|c, _, _| {
+        c.tx = tx;
+        c.frame.levels.provider.has_api_key = true;
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b k");
+    let composer = ui.cx.debug_bounds("composer").unwrap();
+    ui.cx.simulate_click(
+        composer.center() - point(px(0.), px(12.)),
+        Default::default(),
+    );
+    ui.cx.simulate_keystrokes("a");
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.cx.simulate_keystrokes("b enter");
+    let dock = ui.cx.debug_bounds("workspace").unwrap();
+    let send = ui.cx.debug_bounds("send").unwrap();
+    assert!(send.is_contained_within(&dock));
+    assert!(rx.try_recv().is_err());
+    ui.chat(|c, w, cx| {
+        assert!(c.dock.focus.is_focused(w));
+        assert_eq!(c.composer.draft.read(cx).text, "a");
+    });
+    let composer = ui.cx.debug_bounds("composer").unwrap();
+    ui.cx.simulate_click(
+        composer.origin + point(px(16.), px(16.)),
+        Default::default(),
+    );
+    ui.chat(|c, w, cx| {
+        assert!(!c.dock.open);
+        assert!(c.composer.draft.read(cx).focus.is_focused(w));
+    });
+}
+
+#[gpui::test]
+fn editing_crlf_preserves_unmodified_lines_and_inserts_crlf(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let dir = open_file(&mut ui, "first\r\nsecond\r\nlast\n");
+    ui.cx.simulate_keystrokes("end x enter y");
+    ui.chat(|c, w, cx| {
+        c.dock.docs[Path::new(DOCUMENT)]
+            .field
+            .update(cx, |f, cx| f.paste("\n1\r\n2", w, cx))
+    });
+    ui.cx
+        .simulate_keystrokes("secondary-z secondary-shift-z secondary-s");
+    ui.cx.run_until_parked();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(DOCUMENT)).unwrap(),
+        "firstx\r\ny\r\n1\r\n2\r\nsecond\r\nlast\n"
+    );
+}
 
 #[cfg(debug_assertions)]
 fn click(ui: &mut Ui, selector: &'static str) {
@@ -68,6 +239,7 @@ fn workspace_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
 #[gpui::test]
 fn workspace_keeps_the_reader_and_does_not_capture_chat_text(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
     ui.chat(|c, _, cx| crate::desktop::sample_history::populate(c, cx));
     ui.cx
         .simulate_keystrokes("secondary-shift-b down down enter");
@@ -125,30 +297,11 @@ fn plugin_panel_is_live_only_while_registered_and_never_submits(cx: &mut TestApp
 #[gpui::test]
 fn workspace_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    let dir = tempfile::tempdir().unwrap();
-    let path = std::path::PathBuf::from("a.txt");
-    std::fs::write(dir.path().join(&path), "start").unwrap();
-    ui.step(|s, w, cx| {
-        s.chats.get_mut(&s.active.unwrap()).unwrap().root = dir.path().to_owned();
-        s.select_tool(Some(Tool::Document(path.clone())), w, cx);
-    });
-    let wait = |ui: &mut Ui| {
-        ui.cx.run_until_parked();
-        ui.chat(|c, _, _| {
-            let doc = &c.dock.docs[&path];
-            assert!(doc.error.is_none(), "{:?}", doc.error);
-            assert!(doc.original.is_some() && !doc.saving)
-        });
-    };
-    wait(&mut ui);
-    ui.chat(|c, w, cx| {
-        let f = &c.dock.docs[&path].field;
-        assert_eq!(f.read(cx).text, "start");
-        assert!(f.read(cx).focus.is_focused(w));
-    });
+    let dir = open_file(&mut ui, "start");
+    let path = std::path::PathBuf::from(DOCUMENT);
     ui.cx
         .simulate_keystrokes("secondary-a h i enter x secondary-s");
-    wait(&mut ui);
+    ui.cx.run_until_parked();
     assert_eq!(
         std::fs::read_to_string(dir.path().join(&path)).unwrap(),
         "hi\nx"

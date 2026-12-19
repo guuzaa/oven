@@ -32,6 +32,7 @@ pub struct Field {
     pub text: String,
     hint: Key,
     secret: bool,
+    crlf: bool,
     anchor: usize,
     cursor: usize,
     marked: Option<Range<usize>>,
@@ -42,12 +43,20 @@ pub struct Field {
     history: history::History,
 }
 
+fn caret_boundary(text: &str, index: usize) -> usize {
+    if text[..index].ends_with('\r') && text[index..].starts_with('\n') {
+        index - 1
+    } else {
+        index
+    }
+}
+
 fn byte(s: &str, units: usize) -> usize {
     let mut count = 0;
     for (i, c) in s.char_indices() {
         count += c.len_utf16();
         if count > units {
-            return i;
+            return caret_boundary(s, i);
         }
     }
     s.len()
@@ -57,7 +66,11 @@ fn clicked_range(text: &str, index: usize, clicks: usize) -> Range<usize> {
     if clicks >= 3 {
         let mut line = line_range(text, index);
         if line.end < text.len() {
-            line.end += 1;
+            line.end += if text[line.end..].starts_with("\r\n") {
+                2
+            } else {
+                1
+            };
         }
         return line;
     }
@@ -69,7 +82,7 @@ fn clicked_range(text: &str, index: usize, clicks: usize) -> Range<usize> {
 fn line_range(text: &str, caret: usize) -> Range<usize> {
     let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
     let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
-    start..end
+    start..caret_boundary(text, end)
 }
 
 fn word_boundary(text: &str, caret: usize, forward: bool) -> usize {
@@ -138,6 +151,7 @@ impl Field {
             text: String::new(),
             hint,
             secret,
+            crlf: false,
             anchor: 0,
             cursor: 0,
             marked: None,
@@ -163,6 +177,9 @@ impl Field {
         cx.notify();
     }
     pub fn set_file(&mut self, text: String, cx: &mut Context<Self>) {
+        self.crlf = text
+            .split_once('\n')
+            .is_some_and(|(line, _)| line.ends_with('\r'));
         self.set(text, cx);
         self.cursor = 0;
         self.anchor = 0;
@@ -215,7 +232,7 @@ impl Field {
                 .nth(i / '•'.len_utf8())
                 .map_or(self.text.len(), |(n, _)| n)
         } else {
-            self.text.floor_char_boundary(i)
+            caret_boundary(&self.text, self.text.floor_char_boundary(i))
         }
     }
     fn select(&mut self, i: usize, extend: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -236,6 +253,13 @@ impl Field {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let converted;
+        let text = if self.crlf && text.contains('\n') {
+            converted = text.replace("\r\n", "\n").replace('\n', "\r\n");
+            &converted
+        } else {
+            text
+        };
         let composing = self.marked.take().is_some();
         if !self.secret && !composing && self.text[range.clone()] != *text {
             self.history.record(
@@ -780,6 +804,11 @@ mod tests {
 
     #[test]
     fn line_navigation_includes_empty_and_final_lines() {
+        let mixed = "ab\r\n\r\ncd\n";
+        assert_eq!(line_range(mixed, 0), 0..2);
+        assert_eq!(line_range(mixed, 4), 4..4);
+        assert_eq!(byte(mixed, 3), 2);
+        assert_eq!(&mixed[clicked_range(mixed, 1, 3)], "ab\r\n");
         let text = "中文\n\n🦀a\n";
         assert_eq!(line_range(text, 6), 0..6);
         assert_eq!(line_range(text, 7), 7..7);

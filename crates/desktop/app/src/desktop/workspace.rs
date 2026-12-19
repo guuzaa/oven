@@ -85,10 +85,15 @@ impl Dock {
         self.docs.values().any(|doc| doc.dirty(cx) || doc.saving)
     }
 
-    pub fn select(&mut self, tool: Option<Tool>) {
-        self.open = true;
-        self.cursor = None;
+    pub(super) fn set_open(&mut self, open: bool) {
+        self.open = open;
+        self.drag_offset = None;
         self.selection = Panel::Chat;
+    }
+
+    pub fn select(&mut self, tool: Option<Tool>) {
+        self.set_open(true);
+        self.cursor = None;
         if let Some(t) = &tool {
             let index = self
                 .tabs

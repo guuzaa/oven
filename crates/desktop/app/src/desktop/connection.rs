@@ -237,6 +237,7 @@ impl Desktop {
             || pending != chat.pending().map(|p| p.id);
         if self.active == Some(i)
             && !self.preferences.open
+            && self.editor.is_none()
             && !self.sidebar.filtering
             && (old != chat.panel() || pending != chat.pending().map(|p| p.id))
         {

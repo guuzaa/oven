@@ -378,6 +378,14 @@ impl Desktop {
             return;
         };
         let c = &self.chats[&i];
+        if c.panel() == Panel::Chat
+            && c.dock.open
+            && c.pending().is_some()
+            && c.dock.focus.contains_focused(w, cx)
+        {
+            // A background request must not turn workspace keystrokes into a response.
+            return;
+        }
         if c.panel() == Panel::Chat && c.dock.open && self.dock_reserved(w) == px(0.) {
             c.dock.target(cx).focus(w, cx);
             return;
@@ -416,10 +424,11 @@ impl Render for Desktop {
             .render_check
             .as_mut()
             .and_then(|check| check.paint_probe(self.active.map(|id| &self.chats[&id])));
-        self.restore_focus(w, cx);
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.advance_sidebar(w, cx);
+        self.sync_workspace_focus(w, cx);
+        self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let active = self.active.map(|i| &self.chats[&i]);
         let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
@@ -475,6 +484,17 @@ impl Render for Desktop {
             main = main.child(self.welcome(cx));
         }
         let dock = self.dock_view(w, cx);
+        if dock.is_some() && self.dock_reserved(w) == px(0.) {
+            main = main
+                .relative()
+                .child(div().absolute().inset_0().occlude().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| {
+                        s.toggle_dock(w, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+        }
         let root = div()
             .size_full()
             .flex()

@@ -23,6 +23,32 @@ impl Desktop {
         if overlay { px(0.) } else { width }
     }
 
+    pub(super) fn sync_workspace_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.visible_dock() else { return };
+        if self.in_settings()
+            || self.usage.is_some()
+            || self.editor.is_some()
+            || self.dock_reserved(w) != px(0.)
+        {
+            return;
+        }
+        if c.model_menu || c.mode_cursor.is_some() {
+            self.chats
+                .get_mut(&self.active.unwrap())
+                .unwrap()
+                .dock
+                .set_open(false);
+            self.refocus = true;
+        } else if !self.refocus
+            && (c.composer.draft.read(cx).focus.is_focused(w)
+                || c.prompt.answer.read(cx).focus.is_focused(w)
+                || self.focus.is_focused(w))
+        {
+            // Resizing can cover the chat. Don't redirect typing into a file or shell.
+            c.dock.focus.focus(w, cx);
+        }
+    }
+
     pub(super) fn dock_toggle(&self, selector: &'static str, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let open = self.chats[&self.active.unwrap()].dock.open;
