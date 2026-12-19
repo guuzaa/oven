@@ -1,4 +1,5 @@
 use super::*;
+use crate::desktop::preferences::ABOUT_LINKS;
 use runtime::preferences::{Appearance, General};
 
 impl Desktop {
@@ -109,12 +110,9 @@ impl Desktop {
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
         let mut menu = column().w(px(182.)).flex_shrink_0().gap_1().p_2();
-        for (i, section) in Section::available(self.active.is_some())
-            .iter()
-            .copied()
-            .enumerate()
-        {
+        for (i, section) in Section::available(self.active.is_some()).enumerate() {
             let icon = match section {
+                Section::About => Icon::Oven,
                 Section::General => Icon::Settings,
                 Section::Models => Icon::Agent,
                 Section::Config => Icon::Files,
@@ -151,6 +149,7 @@ impl Desktop {
                 self.extension_preferences(section, w, cx)
             }
             Some(Section::Plugins) => self.plugin_preferences(cx),
+            Some(Section::About) => self.about_preferences(),
         };
         page.child(
             column()
@@ -161,6 +160,40 @@ impl Desktop {
                 .overflow_y_scroll()
                 .child(content.flex_shrink_0().p_4()),
         )
+    }
+
+    fn about_preferences(&self) -> Div {
+        let t = self.theme;
+        let version = format!("{} {}", self.t(Key::Version), env!("CARGO_PKG_VERSION"));
+        let labels = [self.t(Key::Website), "GitHub"];
+        column()
+            .gap_2()
+            .child(
+                bar()
+                    .gap_3()
+                    .px_3()
+                    .py_4()
+                    .child(Icon::Oven.draw(44.).text_color(rgb(t.ink)))
+                    .child(
+                        column()
+                            .gap_1()
+                            .child(heading("Oven"))
+                            .child(t.muted(version)),
+                    ),
+            )
+            .children(ABOUT_LINKS.into_iter().enumerate().map(|(i, url)| {
+                t.control(("about-link", i))
+                    .debug_selector(move || format!("about-link-{i}"))
+                    .aria_label(format!("{} · {url}", labels[i]))
+                    .h(px(48.))
+                    .px_3()
+                    .gap_2()
+                    .when(self.preferences.cursor == Some(i), |row| t.focused_row(row))
+                    .child(div().flex_1().child(labels[i]))
+                    .child(t.muted(url.trim_start_matches("https://")).truncate())
+                    .child(Icon::Forward.draw(16.))
+                    .on_click(move |_, _, cx| cx.open_url(url))
+            }))
     }
 
     fn appearance_cards(&self, g: General, cx: &Context<Self>) -> Div {

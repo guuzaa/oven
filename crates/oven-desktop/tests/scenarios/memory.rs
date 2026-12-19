@@ -188,8 +188,7 @@ fn check_note_list(notes: &mut crate::desktop::memory::Notes) -> bool {
 
 fn click_section(run: &mut Scenario, section: Section) {
     let index = Section::available(true)
-        .iter()
-        .position(|&item| item == section)
+        .position(|item| item == section)
         .unwrap();
     run.app.simulate_click(
         gpui::point(px(100.), px(110. + 46. * index as f32)),

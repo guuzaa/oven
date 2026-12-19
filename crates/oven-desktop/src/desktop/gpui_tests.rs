@@ -75,6 +75,46 @@ fn project_menu_wraps_and_escape_dismisses(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    let (desktop, mut cx) = desktop(cx);
+    cx.simulate_keystrokes("secondary-, up enter");
+    desktop.read_with(&cx, |d, _| {
+        assert_eq!(d.preferences.section, Some(Section::About))
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            cx.simulate_resize(size);
+            cx.update(|w, cx| w.simulate_next_frame(cx));
+            let site = cx.debug_bounds("about-link-0").unwrap();
+            let repo = cx.debug_bounds("about-link-1").unwrap();
+            assert!(site.bottom() <= repo.top() && repo.bottom() <= size.height);
+        }
+    }
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://oven.paulden.site")
+    );
+    let repo = cx.debug_bounds("about-link-1").unwrap();
+    cx.simulate_click(repo.center(), Default::default());
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/guuzaa/oven")
+    );
+    cx.simulate_keystrokes("escape enter");
+    desktop.read_with(&cx, |d, _| {
+        assert_eq!(d.preferences.section, Some(Section::About))
+    });
+}
+
+#[gpui::test]
 fn settings_escape_returns_one_level_at_a_time(cx: &mut TestAppContext) {
     let (desktop, mut cx) = desktop(cx);
     // Given the mode dropdown in General settings.

@@ -10,10 +10,16 @@ pub(crate) enum Section {
     Mcp,
     Skills,
     Memory,
+    About,
 }
 
+pub(super) const ABOUT_LINKS: [&str; 2] = [
+    "https://oven.paulden.site",
+    "https://github.com/guuzaa/oven",
+];
+
 impl Section {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::General,
         Self::Models,
         Self::Config,
@@ -21,18 +27,18 @@ impl Section {
         Self::Mcp,
         Self::Skills,
         Self::Memory,
+        Self::About,
     ];
 
-    pub fn available(has_project: bool) -> &'static [Self] {
-        if has_project {
-            &Self::ALL
-        } else {
-            &Self::ALL[..Self::ALL.len() - 1]
-        }
+    pub fn available(has_project: bool) -> impl Iterator<Item = Self> {
+        Self::ALL
+            .into_iter()
+            .filter(move |s| has_project || *s != Self::Memory)
     }
 
     pub fn title(self) -> Key {
         match self {
+            Self::About => Key::About,
             Self::General => Key::General,
             Self::Models => Key::Settings,
             Self::Config => Key::UserConfig,
@@ -196,7 +202,8 @@ impl Desktop {
             if let Some(section) = self.preferences.section.take() {
                 self.close_dropdown(cx);
                 self.preferences.extension = None;
-                self.preferences.cursor = Section::ALL.iter().position(|&item| item == section);
+                self.preferences.cursor =
+                    Section::available(self.active.is_some()).position(|item| item == section);
                 self.refocus = true;
                 cx.notify();
             } else {

@@ -270,9 +270,10 @@ impl Desktop {
         if fields.is_some_and(|fields| fields.iter().any(|f| f.read(cx).composing())) {
             return;
         }
-        let sections = Section::available(self.active.is_some());
+        let has_project = self.active.is_some();
         let choices = match p.section {
-            None => sections.len(),
+            None => Section::available(has_project).count(),
+            Some(Section::About) => preferences::ABOUT_LINKS.len(),
             Some(Section::General) => match p.dropdown {
                 Some(Dropdown::Language) => Locale::ALL.len(),
                 Some(Dropdown::Mode) => MODES.len(),
@@ -291,9 +292,11 @@ impl Desktop {
             "enter" if choices > 0 => {
                 if let Some(i) = p.cursor {
                     if p.section.is_none() {
-                        if let Some(&section) = sections.get(i) {
+                        if let Some(section) = Section::available(has_project).nth(i) {
                             self.show_section(section, cx);
                         }
+                    } else if p.section == Some(Section::About) {
+                        cx.open_url(preferences::ABOUT_LINKS[i]);
                     } else if p.dropdown.is_some() {
                         self.choose_option(i, cx)
                     } else {
