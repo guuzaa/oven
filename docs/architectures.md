@@ -2,7 +2,7 @@
 
 Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform.
 
-The [JavaScript plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded JavaScript for built-in tools and commands. See the [QuickJS measurements](quickjs-performance.md).
+The [JavaScript plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded JavaScript for built-in tools and commands. See the [QuickJS measurements](plugin-decisions.md).
 
 The [oven-plugin contract](../crates/oven-plugin/src/lib.rs) separates source discovery and loading (`Runtime`), callback execution and lifecycle (`Instance`), and services scoped to one invocation (`Host`). The app selects one backend per builder with `AppBuilder::with_plugin_runtime`. The default is `oven_js::JsRuntime`. Embedders can implement `oven_app::plugin::Runtime` with a distinct stable ID. Its snapshot must include every executable resource. Discovery runs before consent and must only read metadata and source. The app validates registrations and dispatches requests using the same grant and turn lifecycle across backends.
 

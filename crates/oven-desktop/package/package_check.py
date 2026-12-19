@@ -3,7 +3,6 @@ import argparse
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
-import time
 import os
 from pathlib import Path
 import shutil
@@ -106,17 +105,6 @@ class Model(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def do_GET(self):
-        if self.path != "/v1/models":
-            return self.send_error(404)
-        if self.headers.get("Authorization") != "Bearer corrected":
-            self.server.rejected += 1
-            return self.send_error(401)
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(b'{"data":[{"id":"first"},{"id":"second"}]}')
-
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         # Per-turn instructions follow the user message as a system suffix.
@@ -139,15 +127,12 @@ class Model(BaseHTTPRequestHandler):
             choice = dict(index=0, delta={"content": part}, finish_reason=None if part else "stop")
             chunk = json.dumps(dict(id="reply", model="second", choices=[choice]))
             self.wfile.write(f"data: {chunk}\n\n".encode())
-            if part == "流式":
-                time.sleep(0.8)
         self.wfile.write(b"data: [DONE]\n\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("release", type=Path)
-    parser.add_argument("--cli-only", action="store_true", required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="oven-package-") as tmp:
         binary = "oven.exe" if sys.platform == "win32" else "oven"

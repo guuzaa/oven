@@ -1,8 +1,6 @@
 //! decoder：将 OpenAI Chat Completions 的 wire 格式响应转换为 domain 层的
 //! `Response` / `StreamEvent`。
 
-#![allow(dead_code)]
-
 use crate::provider::blocks::OpenBlocks;
 use std::collections::HashMap;
 

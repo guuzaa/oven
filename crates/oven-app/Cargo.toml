@@ -29,7 +29,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
 async-trait = { workspace = true }
 futures = { workspace = true }
-reqwest = { workspace = true }
 uuid = { workspace = true }
 rmcp = { workspace = true }
 http = { workspace = true }
@@ -42,12 +41,10 @@ tracing-subscriber = { workspace = true }
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }
 
 [dev-dependencies]
-async-trait = { workspace = true }
-futures = { workspace = true }
 mockall = { workspace = true }
 tempdir = { workspace = true }
 wiremock = { workspace = true }
-axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
+axum = { workspace = true }
 # Test-only MCP server features; unified only when building tests.
 rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
 

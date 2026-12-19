@@ -1,7 +1,14 @@
-//! Run one backend and instance count per process to avoid allocator carryover.
-use oven_plugin::{Host, Request, Result, Runtime};
+//! Run one instance count per process to avoid allocator carryover.
+use oven_js::JsRuntime;
+use oven_plugin::{Host, Instance, Request, Result, Runtime};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+
+const PROBE: &str = "// @plugin probe\n// @api 1\n// @capabilities command, kv\noven.registerCommand({name:'probe',run(ctx,a){return a==='host'?oven.kv.get(a):a}})";
+const BUSY: &str = "// @plugin probe\n// @api 1\n// @capabilities command, notify\noven.registerCommand({name:'probe',run(ctx,a){if(a){oven.notify('busy');while(true){}}return 'ok'}})";
+
 struct Echo;
 #[async_trait::async_trait]
 impl Host for Echo {
@@ -12,6 +19,14 @@ impl Host for Echo {
         }
     }
 }
+
+async fn load_probe() -> Arc<dyn Instance> {
+    JsRuntime
+        .load(PROBE.into(), Box::new(|_| {}))
+        .await
+        .unwrap()
+}
+
 fn rss() -> u64 {
     let output = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &std::process::id().to_string()])
@@ -27,16 +42,10 @@ fn rss() -> u64 {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let engine = args.next().unwrap();
+    assert_eq!(engine, JsRuntime.id());
     let mode = args.next().unwrap();
-    let (runtime, source): (&dyn Runtime, &str) = match engine.as_str() {
-        "js" => (
-            &oven_js::JsRuntime,
-            "// @plugin probe\n// @api 1\n// @capabilities command, kv\noven.registerCommand({name:'probe',run(ctx,a){return a==='host'?oven.kv.get(a):a}})",
-        ),
-        _ => panic!(),
-    };
     if mode == "recovery" {
-        recovery(runtime, source).await;
+        recovery().await;
         return;
     }
     let n: usize = mode.parse().unwrap();
@@ -44,7 +53,7 @@ async fn main() {
     let mut plugins = Vec::new();
     let start = Instant::now();
     for _ in 0..n {
-        plugins.push(runtime.load(source.into(), Box::new(|_| {})).await.unwrap());
+        plugins.push(load_probe().await);
     }
     let load = start.elapsed().as_nanos();
     let resident = rss();
@@ -73,41 +82,35 @@ async fn main() {
         print!(" {} {}", samples[250], samples[475]);
     }
     drop(plugins);
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
     println!(" {}", rss());
 }
 
-/// Drop an invocation only after its script signals that the CPU loop is starting.
-/// The next successful reply bounds the time needed to make the VM usable again.
-async fn recovery(runtime: &dyn Runtime, source: &str) {
-    use std::sync::Arc;
-    use std::time::Duration;
-    let busy = match runtime.id() {
-        "js" => {
-            "// @plugin probe\n// @api 1\n// @capabilities command, notify\noven.registerCommand({name:'probe',run(ctx,a){if(a){oven.notify('busy');while(true){}}return 'ok'}})"
-        }
-        _ => unreachable!(),
+/// Measure cancellation through the first successful reply from a fresh worker.
+async fn recovery() {
+    let start = Arc::new(Notify::new());
+    let load = || {
+        let signal = start.clone();
+        JsRuntime.load(BUSY.into(), Box::new(move |_| signal.notify_one()))
     };
-    let start = Arc::new(tokio::sync::Notify::new());
-    let signal = start.clone();
-    let plugin = runtime
-        .load(busy.into(), Box::new(move |_| signal.notify_one()))
-        .await
-        .unwrap();
+    let mut plugin = load().await.unwrap();
     let mut times = Vec::new();
     for _ in 0..101 {
-        let call = |a: bool| plugin.invoke("command:probe", json!({}), json!(a), &Echo);
         let begin;
         {
-            let mut work = call(true);
+            let mut work = plugin.invoke("command:probe", json!({}), json!(true), &Echo);
             tokio::select! {
                 biased;
-                ()=start.notified()=>{},
-                result=&mut work=>panic!("loop stopped early: {result:?}"),
+                () = start.notified() => {},
+                result = &mut work => panic!("loop stopped early: {result:?}"),
             }
             begin = Instant::now();
         }
-        assert_eq!(call(false).await.unwrap(), "ok");
+        let stopped = plugin.invoke("command:probe", json!({}), json!(false), &Echo);
+        assert!(stopped.await.is_err() && !plugin.active());
+        plugin = load().await.unwrap();
+        let reply = plugin.invoke("command:probe", json!({}), json!(false), &Echo);
+        assert_eq!(reply.await.unwrap(), "ok");
         times.push(begin.elapsed().as_nanos());
     }
     times.sort_unstable();
@@ -116,7 +119,7 @@ async fn recovery(runtime: &dyn Runtime, source: &str) {
     for i in 1..=50 {
         let mut instances = vec![];
         for _ in 0..32 {
-            let p = runtime.load(source.into(), Box::new(|_| {})).await.unwrap();
+            let p = load_probe().await;
             assert_eq!(
                 p.invoke("command:probe", json!({}), json!("ping"), &Echo)
                     .await

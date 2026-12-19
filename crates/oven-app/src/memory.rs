@@ -291,9 +291,8 @@ fn render_list(store: &MemoryStore) -> String {
 /// What the model gets to see. The catalog is truncated to its budget, so a
 /// memory can be listed here and still be invisible to the model.
 fn catalog_footer(store: &MemoryStore) -> Option<String> {
-    let counts = store
-        .frozen_summary()
-        .or_else(|| store.catalog().map(|c| c.counts()))?;
+    let frozen = store.frozen_summary();
+    let counts = frozen.or_else(|| store.catalog().map(|c| c.counts()))?;
     let mut footer = if counts.topics == 0 {
         format!(
             "{CATALOG_LABEL}: {} of {} memories in the model's catalog",
@@ -326,7 +325,7 @@ fn catalog_footer(store: &MemoryStore) -> Option<String> {
             "; the {MAX_CATALOG_CHARS}-char budget is full, use memory_search or memory_list for the rest"
         );
     }
-    if store.frozen_counts().is_some() && store.delta().is_some() {
+    if frozen.is_some() && store.delta().is_some() {
         footer.push_str(" at startup, with subsequent changes sent separately");
     }
     Some(footer)

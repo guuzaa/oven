@@ -4,8 +4,6 @@
 //! Pure functions, no I/O. `options.provider_options` is not read here — the
 //! transport layer merges it.
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
 use thiserror::Error;

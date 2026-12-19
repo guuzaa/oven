@@ -587,20 +587,6 @@ impl MemoryStore {
         catalog
     }
 
-    pub fn current_count(&self) -> usize {
-        self.index
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .notes
-            .values()
-            .filter(|e| e.metadata.current())
-            .count()
-    }
-
-    pub fn frozen_counts(&self) -> Option<(usize, usize)> {
-        self.frozen.get().map(|c| (c.shown, c.total))
-    }
-
     pub fn frozen_summary(&self) -> Option<crate::CatalogCounts> {
         self.frozen.get().copied()
     }
@@ -1576,7 +1562,8 @@ mod tests {
                 .unwrap()
                 .contains("ci/")
         );
-        assert_eq!(store.frozen_counts(), Some((0, 4)));
+        assert_eq!((frozen.shown, frozen.total), (0, 4));
+        assert_eq!(store.frozen_summary(), Some(frozen.counts()));
         assert!(store.list_topic(scope, "../rust", 0, 10).is_err());
     }
 }

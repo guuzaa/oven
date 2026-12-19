@@ -27,5 +27,4 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 oven-js.workspace = true
-mockall = { workspace = true }
 tempdir = { workspace = true }

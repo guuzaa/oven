@@ -22,9 +22,7 @@ def seed_session(settings, project):
     ]
     path = settings / "sessions" / "upgrade-fixture.jsonl"
     path.parent.mkdir(exist_ok=True)
-    data = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records).encode()
-    path.write_bytes(data)
-    return path, data
+    path.write_bytes("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records).encode())
 
 
 TRANSITIONS = ("settings-enter", "intro", "mode-enter")

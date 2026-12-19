@@ -1,7 +1,5 @@
 //! OpenAI Chat Completions 的 wire 格式类型。
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};

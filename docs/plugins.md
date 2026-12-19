@@ -214,4 +214,4 @@ Copy the entire [review directory](../examples/plugins/review/) instead of the s
 
 Use `/plugins reload` after editing files. Inspect the changed plugin to see the diff and approve the new snapshot. A failed replacement keeps the last active version for this session while its approval remains valid. On a fresh launch, changed code stays inactive until approved. Approvals are local to the user and bound to the source path and snapshot.
 
-For completion, use [the plugin types](../runtime/types/oven.d.ts). API versions are independent of Oven releases. Keep `@api 1` until migrating every callback to a newer supported version. Unsupported API versions fail discovery. For the design and measurements, see the [decision record](plugin-decisions.md) and [QuickJS measurements](quickjs-performance.md).
+For completion, use [the plugin types](../runtime/types/oven.d.ts). API versions are independent of Oven releases. Keep `@api 1` until migrating every callback to a newer supported version. Unsupported API versions fail discovery. For the design and measurements, see the [QuickJS decision record](plugin-decisions.md).

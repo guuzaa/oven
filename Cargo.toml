@@ -61,7 +61,6 @@ anyhow = "1"
 ansi-to-tui = "8"
 async-trait = "0.1"
 eventsource-stream = "=0.2.3"
-proptest = "1"
 pulldown-cmark = "0.13"
 secrecy = "0.10"
 clap = { version = "4", features = ["derive", "env"] }

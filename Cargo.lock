@@ -4489,7 +4489,6 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "futures",
- "mockall",
  "oven-host",
  "oven-js",
  "oven-llm",
@@ -4524,7 +4523,6 @@ dependencies = [
  "oven-models",
  "oven-plugin",
  "oven-proto",
- "reqwest 0.12.28",
  "rmcp",
  "serde",
  "serde_json",
@@ -4644,12 +4642,10 @@ dependencies = [
 name = "oven-llm"
 version = "0.9.0"
 dependencies = [
- "anyhow",
  "async-stream",
  "async-trait",
  "eventsource-stream",
  "futures",
- "proptest",
  "reqwest 0.12.28",
  "secrecy",
  "serde",
