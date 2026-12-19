@@ -13,7 +13,12 @@ $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
 $exe = Join-Path $BuildDir 'oven-desktop.exe'
 $installer = Join-Path $BuildDir 'Oven-Windows-x64.exe'
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-$compile = @("/DBuildDir=$BuildDir")
+$package = cargo pkgid --locked --manifest-path (Join-Path $PSScriptRoot '../Cargo.toml') -p oven-desktop
+$version = ($package -split '[@#]')[-1]
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
+    throw 'Cannot determine the desktop version'
+}
+$compile = @("/DBuildDir=$BuildDir", "/DAppVersion=$version")
 
 if ($Distribution) {
     $thumbprint = $env:OVEN_WINDOWS_THUMBPRINT

@@ -4,7 +4,7 @@
 [Setup]
 AppId=io.github.guuzaa.oven
 AppName=Oven
-AppVersion=0.2.0
+AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\Oven
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest

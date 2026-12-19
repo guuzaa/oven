@@ -33,6 +33,10 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp crates/oven-desktop/package/Oven.icns "$app/Contents/Resources/Oven.icns"
 install -m 755 "$target/release/oven-desktop" "$app/Contents/MacOS/Oven"
 cp crates/oven-desktop/package/Info.plist "$app/Contents/Info.plist"
+package=$(cargo pkgid --locked -p oven-desktop)
+version="${package##*[@#]}"
+plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
+plutil -insert CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 if [[ -n "${OVEN_SIGN_IDENTITY:-}" ]]; then
     codesign --force --options runtime --timestamp --sign "$OVEN_SIGN_IDENTITY" "$app"

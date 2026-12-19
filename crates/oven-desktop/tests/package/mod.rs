@@ -35,6 +35,16 @@ async fn platform(root: &Path) -> Result<()> {
     )
     .await?;
     let bundle = root.join("Oven.app");
+    let versions = Command::new("plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .arg(bundle.join("Contents/Info.plist"))
+        .output()
+        .await?;
+    ensure!(
+        versions.status.success()
+            && String::from_utf8(versions.stdout)?.trim() == env!("CARGO_PKG_VERSION"),
+        "packaged version differs from Oven Desktop"
+    );
     run(
         Command::new("codesign")
             .args(["--verify", "--strict"])

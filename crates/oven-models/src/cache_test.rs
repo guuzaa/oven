@@ -127,7 +127,10 @@ fn search_uses_persisted_endpoints_and_preserves_gateway_ids() {
     let cache = read(&path).unwrap();
     let provider = oven_llm::ProviderName::from("gateway");
     assert_eq!(cache.choices(&[], "").len(), 10);
-    assert_eq!(cache.choices(&[], "sample"), [provider.clone()]);
+    assert_eq!(
+        cache.choices(&[], "sample"),
+        std::slice::from_ref(&provider)
+    );
     assert_eq!(
         cache.connection(&provider).endpoint,
         Some("https://example.com/v1")
