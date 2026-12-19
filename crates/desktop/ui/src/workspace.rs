@@ -87,24 +87,6 @@ impl Theme {
             .border_color(rgb(self.line))
     }
 
-    pub fn workspace_toggle(
-        self,
-        selector: &'static str,
-        label: impl Into<SharedString>,
-        open: bool,
-    ) -> Stateful<Div> {
-        self.icon_button(
-            selector,
-            label,
-            Icon::RightPanel.draw(17.).text_color(rgb(self.ink)),
-        )
-        .debug_selector(move || selector.into())
-        .w(px(32.))
-        .h(px(30.))
-        .aria_expanded(open)
-        .when(open, |b| b.bg(rgb(self.faint)))
-    }
-
     pub fn tool_row(self, i: usize, entry: &Entry, selected: bool) -> Stateful<Div> {
         self.nav(("tool", i), entry.icon, entry.title.clone())
             .debug_selector(move || format!("workspace-tool-{i}"))

@@ -52,16 +52,24 @@ impl Desktop {
     pub(super) fn dock_toggle(&self, selector: &'static str, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let open = self.chats[&self.active.unwrap()].dock.open;
+        let (icon, label) = if open {
+            (Icon::RightPanelOpen, Key::HideWorkspace)
+        } else {
+            (Icon::RightPanel, Key::ShowWorkspace)
+        };
         let shortcut = if cfg!(target_os = "macos") {
             "⌘ ⇧ B"
         } else {
             "Ctrl Shift B"
         };
-        t.workspace_toggle(
+        t.panel_toggle(
             selector,
-            format!("{} · {shortcut}", self.t(Key::Workspace)),
+            format!("{} · {shortcut}", self.t(label)),
+            icon,
             open,
         )
+        .w(px(32.))
+        .h(px(30.))
         .on_click(cx.listener(|s, _, w, cx| s.toggle_dock(w, cx)))
     }
 

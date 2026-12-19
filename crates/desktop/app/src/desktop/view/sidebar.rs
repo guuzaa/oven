@@ -60,15 +60,14 @@ impl Desktop {
         visible: Pixels,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let label = if self.sidebar.open {
-            Key::HideSidebar
+        let open = self.sidebar.open;
+        let (icon, label) = if open {
+            (Icon::SidebarOpen, Key::HideSidebar)
         } else {
-            Key::ShowSidebar
+            (Icon::Sidebar, Key::ShowSidebar)
         };
         self.theme
-            .icon_button("toggle-sidebar", self.t(label), Icon::Sidebar.draw(18.))
-            .debug_selector(|| "toggle-sidebar".into())
-            .aria_expanded(self.sidebar.open)
+            .panel_toggle("toggle-sidebar", self.t(label), icon, open)
             .absolute()
             .left(toggle_left(w, visible))
             .top(px((ui::HEADER - ui::CONTROL) / 2.))

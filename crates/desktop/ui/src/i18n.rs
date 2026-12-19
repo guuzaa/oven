@@ -237,6 +237,8 @@ catalog! {
     ChatBusy:"等这次回复结束后再删除对话。","Wait for the current task to finish before deleting this chat.","作業が終わってからチャットを削除してください。","작업이 끝나면 채팅을 삭제할 수 있습니다.";
     ShowSidebar:"展开侧栏","Show sidebar","サイドバーを表示","사이드바 표시";
     HideSidebar:"收起侧栏","Hide sidebar","サイドバーを隠す","사이드바 숨기기";
+    ShowWorkspace:"展开工作区","Show workspace","ワークスペースを表示","작업 공간 표시";
+    HideWorkspace:"收起工作区","Hide workspace","ワークスペースを隠す","작업 공간 숨기기";
     ProjectActions:"项目操作","Project actions","プロジェクト操作","프로젝트 메뉴";
     EditBranch:"在新分支中修改","Edit in a new branch","新しい分岐で編集","새 분기에서 수정";
     BranchHint:"原对话会保留。改好的消息会存为草稿，等你发送。","Your edit opens as a draft. The original chat stays unchanged.","編集したメッセージは下書きになります。元のチャットはそのまま残ります。","수정한 메시지는 초안으로 열립니다. 원래 채팅은 그대로 남습니다.";

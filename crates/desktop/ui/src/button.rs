@@ -17,6 +17,18 @@ impl Theme {
             .child(icon)
     }
 
+    pub fn panel_toggle(
+        self,
+        selector: &'static str,
+        label: impl Into<SharedString>,
+        icon: Icon,
+        open: bool,
+    ) -> Stateful<Div> {
+        self.icon_button(selector, label, icon.draw(18.).text_color(rgb(self.muted)))
+            .debug_selector(move || selector.into())
+            .aria_expanded(open)
+    }
+
     pub fn base_control(self, id: impl Into<ElementId>, hover: u32) -> Stateful<Div> {
         bar()
             .id(id)

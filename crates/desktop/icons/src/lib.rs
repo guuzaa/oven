@@ -80,9 +80,11 @@ icons! {
     Send => "icons/ui/send.svg",
     Settings => "icons/ui/settings.svg",
     Sidebar => "icons/ui/sidebar.svg",
+    SidebarOpen => "icons/ui/sidebar-open.svg",
     Stop => "icons/ui/stop.svg",
     Sun => "icons/ui/sun.svg",
     RightPanel => "icons/ui/rightpanel.svg",
+    RightPanelOpen => "icons/ui/rightpanel-open.svg",
     Maximize => "icons/ui/maximize.svg",
     Restore => "icons/ui/restore.svg",
     Terminal => "icons/ui/terminal.svg",
@@ -139,6 +141,26 @@ mod tests {
             ("my-openai-proxy", Icon::Agent),
         ] {
             assert_eq!(Icon::provider(name).path(), icon.path());
+        }
+    }
+
+    #[test]
+    fn panel_icons_fill_only_the_open_side() {
+        let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(Icons));
+        for (icon, expected) in [
+            (Icon::Sidebar, [0, 0, 0]),
+            (Icon::SidebarOpen, [255, 0, 0]),
+            (Icon::RightPanel, [0, 0, 0]),
+            (Icon::RightPanelOpen, [0, 0, 255]),
+        ] {
+            let svg = Icons.load(icon.path()).unwrap().unwrap();
+            let image = renderer.render_single_frame(&svg, 0.75).unwrap();
+            let pixels = image.as_bytes(0).unwrap();
+            let width = image.size(0).width.0 as usize;
+            // Sample the alpha mask across the middle of the 18px icon.
+            let alpha = [width / 4, width / 2, 3 * width / 4]
+                .map(|x| pixels[4 * (width / 2 * width + x) + 3]);
+            assert_eq!(alpha, expected, "{}", icon.path());
         }
     }
 
