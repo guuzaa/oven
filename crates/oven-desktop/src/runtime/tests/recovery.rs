@@ -58,6 +58,7 @@ fn lag_recovery() {
         state.levels.phase = AppPhase::Idle;
         state.pending_request = None;
         state.history = Arc::from([HistoryEntry {
+            model: None,
             message: Arc::new(oven_llm::Message::assistant_text(
                 "prefix + missing + suffix",
             )),
@@ -150,6 +151,7 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 assert_eq!(frame.history.rows[0].body, format!("/{command} first"));
                 state.levels.phase = AppPhase::Idle;
                 state.history = Arc::from([HistoryEntry {
+                    model: None,
                     message: Arc::new(oven_llm::Message::user_text("first")),
                     timestamp: 1,
                     thinking_ms: None,
@@ -191,6 +193,7 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 }
                 state.levels.phase = AppPhase::Idle;
                 state.history = Arc::from([HistoryEntry {
+                    model: None,
                     message: Arc::new(oven_llm::Message::user_text("first")),
                     timestamp: 1,
                     thinking_ms: None,
@@ -259,6 +262,7 @@ fn scheduled_inputs_appear_once_at_the_delivery_boundary() {
                 oven_llm::Message::assistant_text("second"),
             ]
             .map(|message| HistoryEntry {
+                model: None,
                 message: Arc::new(message),
                 timestamp: 1,
                 thinking_ms: None,

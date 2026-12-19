@@ -89,9 +89,10 @@ impl Agent {
         step.refresh()?;
         self.refresh_groups();
         self.selection = step.selection_snapshot();
+        let requested = self.model();
         sink.emit(AgentEvent::Turn(TurnEvent::StepStarted {
             index,
-            model: Some(self.model().to_string()),
+            model: Some(requested.to_string()),
         }));
         let mut context = match &step.hooks {
             Some(hooks) => hooks.context(step, index).await?,
@@ -140,7 +141,15 @@ impl Agent {
         let text = response.text();
         let usage = response.usage;
         let planned = self.plan_calls(&response, &context);
-        self.history.push(Message::assistant(response.content));
+        // Retain the qualified selection when the provider echoes its wire ID.
+        // A resolved alias can instead identify a more specific model.
+        let model = match response.model.trim() {
+            "" => requested.as_str(),
+            id if id == requested.wire_id() => requested.as_str(),
+            id => id,
+        };
+        self.history
+            .push_answer(Message::assistant(response.content), model);
         if let Some((started_at, duration_ms)) = thinking {
             self.history.record_thinking(started_at, duration_ms);
         }

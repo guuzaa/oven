@@ -56,6 +56,7 @@ impl History {
             self.push_thinking_record(&mut out, i);
             out.push(Record::Message {
                 timestamp: *timestamp,
+                model: self.metadata[i].model.clone(),
                 message: (**message).clone(),
             });
         }
@@ -69,7 +70,7 @@ impl History {
     }
 
     fn push_thinking_record(&self, out: &mut Vec<Record>, i: usize) {
-        if let Some((duration_ms, timestamp)) = self.thinking.get(i).copied().flatten() {
+        if let Some((duration_ms, timestamp)) = self.metadata[i].thinking {
             out.push(Record::Thinking {
                 timestamp,
                 duration_ms,

@@ -84,14 +84,15 @@ impl Projection {
                 AgentEvent::Stream(_) | AgentEvent::Tool(_) | AgentEvent::Usage { .. }
                     if self.frame.recovering => {}
                 AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
-                AgentEvent::Stream(event) => live::stream(&mut self.frame.live, a.at, event),
+                AgentEvent::Stream(event) => self.turn.stream(&mut self.frame.live, a.at, event),
                 AgentEvent::Turn(TurnEvent::UserAppended { text, .. }) => {
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.live.push(Row::new(RowKind::User, text).at(a.at));
                 }
-                AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
+                AgentEvent::Turn(TurnEvent::StepStarted { index, model }) => {
                     self.frame.recovering = false;
                     live::finish_stream(&mut self.frame.live, None);
+                    self.turn.model = model.as_deref().map(Arc::from);
                     self.frame.step = Some(*index);
                     self.step_usage = None;
                 }
@@ -228,6 +229,7 @@ impl Projection {
                     base.rows.len(),
                     Arc::new(Row {
                         timestamp_ms: last.timestamp_ms,
+                        model: last.model.clone(),
                         ..Row::new(RowKind::Stopped, &last.body)
                     }),
                 ));

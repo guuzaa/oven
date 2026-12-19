@@ -15,6 +15,9 @@ pub enum Record {
     Message {
         /// Unix milliseconds when the message was created.
         timestamp: u64,
+        /// Model that generated this assistant message, if recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<std::sync::Arc<str>>,
         #[serde(flatten)]
         message: Message,
     },

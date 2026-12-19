@@ -13,6 +13,7 @@ impl Row {
 
 #[derive(Default)]
 pub(super) struct Turn {
+    pub model: Option<Arc<str>>,
     calls: HashMap<ToolCallId, usize>,
     question: Option<Arc<Row>>,
     pub cancelled: bool,
@@ -36,7 +37,9 @@ impl Turn {
                 }
             }
             ToolEvent::QuestionAsked { question, .. } => {
-                self.question = Some(Row::question(question.clone()).at(at));
+                let mut row = Row::question(question.clone());
+                row.model.clone_from(&self.model);
+                self.question = Some(row.at(at));
             }
             ToolEvent::OutputDelta { call_id, text, .. } => {
                 if let Some(&index) = self.calls.get(call_id) {
@@ -93,28 +96,33 @@ pub(super) fn finish_stream(rows: &mut [Arc<Row>], duration: Option<u64>) {
     }
 }
 
-pub(super) fn stream(rows: &mut Vec<Arc<Row>>, at: u64, event: &StreamEvent) {
-    let (kind, text) = match event {
-        StreamEvent::ThinkingDone { duration_ms } => {
-            return finish_stream(rows, Some(*duration_ms));
+impl Turn {
+    pub(super) fn stream(&self, rows: &mut Vec<Arc<Row>>, at: u64, event: &StreamEvent) {
+        let (kind, text) = match event {
+            StreamEvent::ThinkingDone { duration_ms } => {
+                return finish_stream(rows, Some(*duration_ms));
+            }
+            StreamEvent::ThinkingDelta { text } => (RowKind::Thinking(None), text),
+            StreamEvent::TextDelta { text } => (RowKind::Assistant, text),
+        };
+        if text.is_empty() {
+            return;
         }
-        StreamEvent::ThinkingDelta { text } => (RowKind::Thinking(None), text),
-        StreamEvent::TextDelta { text } => (RowKind::Assistant, text),
-    };
-    if text.is_empty() {
-        return;
-    }
-    if let Some(last) = rows.last_mut()
-        && last.running
-        && last.kind == kind
-    {
-        Arc::make_mut(last).body.push_str(text);
-    } else {
-        // Very short thinking spans have no ThinkingDone event.
-        finish_stream(rows, None);
-        let mut row = Row::new(kind, text);
-        row.running = true;
-        rows.push(row.at(at));
+        if let Some(last) = rows.last_mut()
+            && last.running
+            && last.kind == kind
+        {
+            Arc::make_mut(last).body.push_str(text);
+        } else {
+            // Very short thinking spans have no ThinkingDone event.
+            finish_stream(rows, None);
+            let mut row = Row::new(kind, text);
+            if row.kind == RowKind::Assistant {
+                row.model.clone_from(&self.model);
+            }
+            row.running = true;
+            rows.push(row.at(at));
+        }
     }
 }
 #[cfg(test)]
@@ -126,17 +134,23 @@ mod tests {
     fn streaming_preserves_the_first_delta_time() {
         let mut rows = vec![];
         let delta = StreamEvent::TextDelta { text: "a".into() };
-        stream(&mut rows, 1234, &delta);
-        stream(&mut rows, 5678, &delta);
+        let turn = Turn {
+            model: Some("vendor/first".into()),
+            ..Turn::default()
+        };
+        turn.stream(&mut rows, 1234, &delta);
+        turn.stream(&mut rows, 5678, &delta);
         finish_stream(&mut rows, None);
         assert_eq!(rows[0].body, "aa");
         assert_eq!(rows[0].timestamp_ms, Some(1234));
+        assert_eq!(rows[0].model.as_deref(), Some("vendor/first"));
     }
 
     #[test]
     fn untimed_thought_ends_before_text() {
+        let turn = Turn::default();
         let mut rows = vec![];
-        stream(
+        turn.stream(
             &mut rows,
             1000,
             &StreamEvent::ThinkingDelta {
@@ -144,7 +158,7 @@ mod tests {
             },
         );
         let snapshot = rows.clone();
-        stream(
+        turn.stream(
             &mut rows,
             1000,
             &StreamEvent::TextDelta {
@@ -162,7 +176,7 @@ mod tests {
     fn parallel_tools_stream_and_finish_in_start_order() {
         let mut tools = Turn::default();
         let mut rows = vec![];
-        stream(
+        tools.stream(
             &mut rows,
             1000,
             &StreamEvent::TextDelta {

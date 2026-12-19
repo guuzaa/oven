@@ -18,6 +18,7 @@ pub struct Row {
     pub kind: RowKind,
     pub message_index: Option<usize>,
     pub timestamp_ms: Option<u64>,
+    pub model: Option<Arc<str>>,
     pub images: Vec<oven_llm::ImageRef>,
     pub body: String,
     pub failed: bool,
@@ -55,6 +56,7 @@ impl Row {
             kind,
             message_index: None,
             timestamp_ms: None,
+            model: None,
             images: Vec::new(),
             body: body.into(),
             failed: false,
@@ -151,6 +153,7 @@ impl HistoryCache {
             && self.messages.iter().zip(messages).all(|(a, b)| {
                 Arc::ptr_eq(&a.message, &b.message)
                     && a.timestamp == b.timestamp
+                    && a.model == b.model
                     && a.thinking_ms == b.thinking_ms
             });
         if extends && messages.len() == prefix {
@@ -300,6 +303,9 @@ impl History {
                 let row = Arc::make_mut(row);
                 row.message_index = Some(i);
                 row.timestamp_ms = Some(entry.timestamp);
+                if matches!(row.kind, RowKind::Assistant | RowKind::Question(_)) {
+                    row.model.clone_from(&entry.model);
+                }
             }
         }
         !calls.is_empty()
@@ -317,6 +323,7 @@ impl HistoryCache {
             .iter()
             .enumerate()
             .map(|(index, message)| HistoryEntry {
+                model: None,
                 message: message.clone(),
                 timestamp: timestamps.get(index).copied().unwrap_or_default(),
                 thinking_ms: None,

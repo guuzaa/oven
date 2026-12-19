@@ -21,6 +21,10 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
             return None;
         }
         assert!(!chat.idle());
+        assert_eq!(
+            chat.frame.live.last()?.model.as_deref(),
+            Some("fixture/second")
+        );
         chat.composer
             .draft
             .update(cx, |f, cx| f.set("补充要求".into(), cx));
@@ -89,6 +93,10 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
         assert_ne!(chat.frame.levels.session.id, source.frame.levels.session.id);
         assert_eq!(chat.frame.history.rows.len(), 2);
         assert_eq!(chat.frame.history.rows.last()?.body, "流式回复");
+        assert_eq!(
+            chat.frame.history.rows.last()?.model.as_deref(),
+            Some("fixture/second")
+        );
         assert!(chat.frame.levels.session.id.is_some());
         Some(())
     })?;

@@ -212,6 +212,20 @@ fn review_fix(run: &mut Scenario, session: &str) -> anyhow::Result<()> {
                 ]
             );
             assert!(messages[2..].iter().all(|r| r.images.is_empty()));
+            assert_eq!(
+                messages
+                    .iter()
+                    .map(|r| r.model.as_deref())
+                    .collect::<Vec<_>>(),
+                [
+                    None,
+                    Some("fixture/first"),
+                    None,
+                    Some("fixture/first"),
+                    None,
+                    Some("fixture/second")
+                ]
+            );
             Some(())
         },
     )

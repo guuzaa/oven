@@ -989,7 +989,11 @@ mod tests {
     }
 
     fn message_record(timestamp: u64, message: Message) -> Record {
-        Record::Message { timestamp, message }
+        Record::Message {
+            timestamp,
+            message,
+            model: None,
+        }
     }
 
     fn usage_record(timestamp: u64, usage: Usage) -> Record {
@@ -1047,10 +1051,12 @@ mod tests {
             (
                 Record::Message {
                     timestamp: t1,
+                    model: None,
                     message,
                 },
                 Record::Message {
                     timestamp: t2,
+                    model: None,
                     message: assistant,
                 },
                 Record::TokenUsage {
@@ -1087,7 +1093,7 @@ mod tests {
         let loaded = session.load_records().await.unwrap();
         assert_eq!(loaded.len(), 1);
         assert!(
-            matches!(&loaded[0], Record::Message { timestamp: 0, message } if message.role == oven_llm::Role::User)
+            matches!(&loaded[0], Record::Message { timestamp: 0, message, model: None } if message.role == oven_llm::Role::User)
         );
     }
 
@@ -1120,6 +1126,7 @@ mod tests {
             (
                 Record::Message {
                     timestamp: 0,
+                    model: None,
                     message,
                 },
                 Record::TokenUsage {
@@ -1134,7 +1141,7 @@ mod tests {
             _ => panic!("expected envelope expansion"),
         }
         assert!(
-            matches!(&loaded[2], Record::Message { timestamp: 0, message } if message.role == oven_llm::Role::User)
+            matches!(&loaded[2], Record::Message { timestamp: 0, message, model: None } if message.role == oven_llm::Role::User)
         );
     }
 
@@ -1174,6 +1181,7 @@ mod tests {
                 }),
                 Record::Message {
                     timestamp: 1,
+                    model: None,
                     message: Message::user_text("hello"),
                 },
             ])
@@ -1775,6 +1783,7 @@ mod tests {
             "{}",
             serde_json::to_string(&Record::Message {
                 timestamp: 1,
+                model: None,
                 message: Message::user_text("kept"),
             })
             .unwrap()
@@ -1808,7 +1817,7 @@ mod tests {
         let loaded = session.load_records().await.unwrap();
         assert_eq!(loaded.len(), 2);
         assert!(
-            matches!(&loaded[0], Record::Message { timestamp: 0, message } if message.role == oven_llm::Role::User)
+            matches!(&loaded[0], Record::Message { timestamp: 0, message, model: None } if message.role == oven_llm::Role::User)
         );
         assert!(matches!(
             &loaded[1],

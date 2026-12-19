@@ -10,17 +10,36 @@ use std::collections::HashSet;
 
 const ACTIVITY_INSET: f32 = 52.;
 
-fn message_time(index: usize, row: &Row, t: Theme) -> Option<Div> {
+fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
     let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
     Some(
         div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .line_height(px(16.))
             .invisible()
             .group_hover("chat-message", |b| b.visible())
             .child(
                 t.muted(time)
                     .debug_selector(move || format!("message-time-{index}"))
-                    .line_height(px(16.))
+                    .flex_shrink_0()
                     .whitespace_nowrap(),
+            )
+            .when_some(
+                row.model.as_deref().filter(|m| !m.is_empty()),
+                |b, model| {
+                    let model = SharedString::from(model.to_owned());
+                    b.child(t.muted("·")).child(
+                        t.muted(model.clone())
+                            .id(("reply-model", index))
+                            .debug_selector(move || format!("reply-model-{index}"))
+                            .min_w_0()
+                            .truncate()
+                            .tooltip(ui::hint(t, model)),
+                    )
+                },
             ),
     )
 }
@@ -165,7 +184,7 @@ impl Reading {
                 };
                 message
                     .group("chat-message")
-                    .when_some(message_time(index, row, t), |b, time| {
+                    .when_some(message_details(index, row, t), |b, time| {
                         b.pb(px(20.)).child(time.absolute().right_6().bottom_0())
                     })
                     .into_any_element()
@@ -173,7 +192,9 @@ impl Reading {
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
                 let actions = actions
                     .child(copy)
-                    .when_some(message_time(index, row, t), |b, time| b.child(time.ml_2()));
+                    .when_some(message_details(index, row, t), |b, details| {
+                        b.child(details.ml_2())
+                    });
                 self.assistant_message(index, row, page, view, style, Some(actions))
             }
             RowKind::Thinking(_) | RowKind::Tool(_) => {
@@ -603,7 +624,7 @@ mod tests {
         let mut row = super::Row::new(super::RowKind::User, "Hello");
         for timestamp in [None, Some(0), Some(u64::MAX)] {
             row.timestamp_ms = timestamp;
-            assert!(super::message_time(0, &row, theme).is_none());
+            assert!(super::message_details(0, &row, theme).is_none());
         }
     }
 

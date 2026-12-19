@@ -1358,6 +1358,7 @@ async fn a_resumed_session_keeps_the_format_it_was_written_in() {
     // nothing about the version it is in.
     let message = Record::Message {
         timestamp: 1,
+        model: None,
         message: Message::user_text("old"),
     };
     std::fs::write(

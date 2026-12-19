@@ -45,14 +45,17 @@ fn assert_records_equal(a: &[Record], b: &[Record]) {
             (
                 Record::Message {
                     timestamp: t1,
+                    model: model1,
                     message: m1,
                 },
                 Record::Message {
                     timestamp: t2,
+                    model: model2,
                     message: m2,
                 },
             ) => {
                 assert_eq!(t1, t2);
+                assert_eq!(model1, model2);
                 assert_eq!(m1.role, m2.role);
                 assert_eq!(m1.content.len(), m2.content.len());
             }
@@ -370,10 +373,12 @@ fn restore_keeps_the_last_usage_record_of_a_turn() {
     let records = vec![
         Record::Message {
             timestamp: 1,
+            model: None,
             message: Message::user_text("a"),
         },
         Record::Message {
             timestamp: 2,
+            model: None,
             message: Message::assistant(vec![ContentBlock::text("b")]),
         },
         Record::TokenUsage {
@@ -382,6 +387,7 @@ fn restore_keeps_the_last_usage_record_of_a_turn() {
         },
         Record::Message {
             timestamp: 4,
+            model: None,
             message: Message::assistant(vec![ContentBlock::text("c")]),
         },
         Record::TokenUsage {
@@ -450,6 +456,7 @@ fn records_never_emit_todo_list() {
     let records = vec![
         Record::Message {
             timestamp: 1,
+            model: None,
             message: Message::user_text("hi"),
         },
         Record::TodoList {
@@ -462,6 +469,7 @@ fn records_never_emit_todo_list() {
         },
         Record::Message {
             timestamp: 3,
+            model: None,
             message: Message::assistant(vec![ContentBlock::text("ok")]),
         },
     ];
@@ -482,10 +490,12 @@ fn last_turn_duration_uses_message_timestamps() {
     h.set_messages_with_records(vec![
         Record::Message {
             timestamp: 1_000,
+            model: None,
             message: Message::user_text("q"),
         },
         Record::Message {
             timestamp: 2_500,
+            model: None,
             message: Message::assistant_text("a"),
         },
     ]);
@@ -506,6 +516,7 @@ fn last_turn_duration_zero_when_only_user_message() {
     let mut h = History::new();
     h.set_messages_with_records(vec![Record::Message {
         timestamp: 40,
+        model: None,
         message: Message::user_text("q"),
     }]);
     assert_eq!(h.last_turn_duration_ms(), Some(0));
@@ -517,10 +528,12 @@ fn records_roundtrip_preserves_turn_duration() {
     h.set_messages_with_records(vec![
         Record::Message {
             timestamp: 10,
+            model: None,
             message: Message::user_text("first"),
         },
         Record::Message {
             timestamp: 40,
+            model: None,
             message: Message::assistant_text("one"),
         },
         Record::TokenUsage {
@@ -529,10 +542,12 @@ fn records_roundtrip_preserves_turn_duration() {
         },
         Record::Message {
             timestamp: 50,
+            model: None,
             message: Message::user_text("second"),
         },
         Record::Message {
             timestamp: 90,
+            model: None,
             message: Message::assistant_text("two"),
         },
     ]);
@@ -551,10 +566,12 @@ fn iter_timed_pairs_messages_with_record_timestamps() {
     h.set_messages_with_records(vec![
         Record::Message {
             timestamp: 7,
+            model: None,
             message: Message::user_text("q"),
         },
         Record::Message {
             timestamp: 9,
+            model: None,
             message: Message::assistant_text("a"),
         },
     ]);
@@ -572,10 +589,12 @@ fn thinking_record_roundtrips_on_the_last_message() {
     h.set_messages_with_records(vec![
         Record::Message {
             timestamp: 10,
+            model: None,
             message: Message::user_text("q"),
         },
         Record::Message {
             timestamp: 40,
+            model: None,
             message: Message::assistant(vec![
                 ContentBlock::thinking("plan"),
                 ContentBlock::text("a"),
@@ -607,10 +626,12 @@ fn restore_without_thinking_records_leaves_none() {
     h.set_messages_with_records(vec![
         Record::Message {
             timestamp: 1,
+            model: None,
             message: Message::user_text("q"),
         },
         Record::Message {
             timestamp: 2,
+            model: None,
             message: Message::assistant(vec![
                 ContentBlock::thinking("plan"),
                 ContentBlock::text("a"),
@@ -644,10 +665,12 @@ fn rewind_drops_thinking_with_the_turn() {
     h.set_messages_with_records(vec![
         Record::Message {
             timestamp: 1,
+            model: None,
             message: Message::user_text("first"),
         },
         Record::Message {
             timestamp: 2,
+            model: None,
             message: Message::assistant_text("one"),
         },
         Record::Thinking {
@@ -656,10 +679,12 @@ fn rewind_drops_thinking_with_the_turn() {
         },
         Record::Message {
             timestamp: 3,
+            model: None,
             message: Message::user_text("second"),
         },
         Record::Message {
             timestamp: 4,
+            model: None,
             message: Message::assistant_text("two"),
         },
         Record::Thinking {

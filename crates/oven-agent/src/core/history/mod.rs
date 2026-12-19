@@ -16,6 +16,13 @@ use oven_proto::{AGENT_TARGET, Record, SESSION_FORMAT_VERSION, SessionMeta};
 
 type Timestamp = u64;
 
+#[derive(Debug, Default)]
+struct MessageMetadata {
+    model: Option<Arc<str>>,
+    /// Thinking span (duration in milliseconds, start time).
+    thinking: Option<(u64, Timestamp)>,
+}
+
 /// Conversation history with API-reported token tracking.
 ///
 /// Usage accounting stores the final provider response of each user turn
@@ -33,9 +40,8 @@ pub struct History {
     // Count actual user roles independently for suffix projection.
     users: usize,
     turn_usage: Vec<(Usage, Timestamp)>,
-    /// Per-message thinking span `(duration_ms, started_at)`, aligned with
-    /// `messages`. `None` when that message had no timed thinking.
-    thinking: Vec<Option<(u64, Timestamp)>>,
+    /// Aligned with messages, kept out of provider requests.
+    metadata: Vec<MessageMetadata>,
     revision: u64,
     meta: Option<SessionMeta>,
     /// Last prefix that is safe to replay: every assistant tool call has its
@@ -57,7 +63,7 @@ impl History {
             messages: Vec::new(),
             users: 0,
             turn_usage: Vec::new(),
-            thinking: Vec::new(),
+            metadata: Vec::new(),
             revision: 0,
             meta: None,
             committed: Committed {
@@ -105,27 +111,34 @@ impl History {
             .filter(|(m, _)| m.role == Role::User)
             .count();
         self.messages.truncate(len);
-        self.thinking.truncate(len);
+        self.metadata.truncate(len);
         self.turn_usage.truncate(self.users);
     }
 
     pub fn push(&mut self, m: Message) {
-        self.push_at(m, now_ms());
+        self.push_at(m, now_ms(), None);
     }
 
-    fn push_at(&mut self, m: Message, timestamp: Timestamp) {
+    pub(crate) fn push_answer(&mut self, message: Message, model: &str) {
+        self.push_at(message, now_ms(), Some(model.into()));
+    }
+
+    fn push_at(&mut self, m: Message, timestamp: Timestamp, model: Option<Arc<str>>) {
         if m.role == Role::User {
             self.users += 1;
             self.turn_usage.push((Usage::default(), 0));
         }
         self.messages.push((Arc::new(m), timestamp));
-        self.thinking.push(None);
+        self.metadata.push(MessageMetadata {
+            model,
+            thinking: None,
+        });
     }
 
     pub fn insert_system(&mut self, m: Message) {
         self.users += usize::from(m.role == Role::User);
         self.messages.insert(0, (Arc::new(m), now_ms()));
-        self.thinking.insert(0, None);
+        self.metadata.insert(0, MessageMetadata::default());
     }
 
     pub fn clear(&mut self) {
@@ -133,7 +146,7 @@ impl History {
         self.messages.clear();
         self.users = 0;
         self.turn_usage.clear();
-        self.thinking.clear();
+        self.metadata.clear();
         self.meta = None;
         self.note_committed();
     }
@@ -167,7 +180,11 @@ impl History {
         self.clear();
         for record in records {
             match record {
-                Record::Message { timestamp, message } => self.push_at(message, timestamp),
+                Record::Message {
+                    timestamp,
+                    message,
+                    model,
+                } => self.push_at(message, timestamp, model),
                 Record::TokenUsage { timestamp, usage } => match self.turn_usage.last_mut() {
                     Some(last) => {
                         last.0 = usage;
@@ -179,8 +196,8 @@ impl History {
                     timestamp,
                     duration_ms,
                 } => {
-                    if let Some(slot) = self.thinking.last_mut() {
-                        *slot = Some((duration_ms, timestamp));
+                    if let Some(slot) = self.metadata.last_mut() {
+                        slot.thinking = Some((duration_ms, timestamp));
                     }
                 }
                 Record::SessionMeta(meta) => self.meta = Some(meta),
@@ -232,14 +249,13 @@ impl History {
     pub(crate) fn snapshot(&self) -> Arc<[oven_proto::HistoryEntry]> {
         self.messages
             .iter()
-            .zip(&self.thinking)
-            .map(
-                |((message, timestamp), thinking)| oven_proto::HistoryEntry {
-                    message: Arc::clone(message),
-                    timestamp: *timestamp,
-                    thinking_ms: thinking.map(|(ms, _)| ms),
-                },
-            )
+            .zip(&self.metadata)
+            .map(|((message, timestamp), meta)| oven_proto::HistoryEntry {
+                message: Arc::clone(message),
+                timestamp: *timestamp,
+                model: meta.model.clone(),
+                thinking_ms: meta.thinking.map(|(ms, _)| ms),
+            })
             .collect()
     }
 
@@ -248,8 +264,8 @@ impl History {
     pub fn iter_timed(&self) -> impl ExactSizeIterator<Item = (&Message, u64, Option<u64>)> + '_ {
         self.messages
             .iter()
-            .zip(self.thinking.iter())
-            .map(|((m, ts), th)| (&**m, *ts, th.map(|(d, _)| d)))
+            .zip(&self.metadata)
+            .map(|((m, ts), meta)| (&**m, *ts, meta.thinking.map(|(d, _)| d)))
     }
 
     /// Attach a thinking span to the last message. No-op when `duration_ms`
@@ -258,8 +274,8 @@ impl History {
         if duration_ms == 0 {
             return;
         }
-        if let Some(slot) = self.thinking.last_mut() {
-            *slot = Some((duration_ms, started_at));
+        if let Some(slot) = self.metadata.last_mut() {
+            slot.thinking = Some((duration_ms, started_at));
         }
     }
 

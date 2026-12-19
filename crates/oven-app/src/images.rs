@@ -315,6 +315,7 @@ mod tests {
         fs::write(session.path(), "original").unwrap();
         let records = [Record::Message {
             timestamp: 1,
+            model: None,
             message: Message::user(vec![ContentBlock::ToolResult {
                 tool_use_id: "call".into(),
                 is_error: false,
@@ -355,6 +356,7 @@ async fn image_collection_requires_a_writer_and_preserves_references() {
         }),
         Record::Message {
             timestamp: 2,
+            model: None,
             message: Message::user(vec![ContentBlock::Image {
                 source: ImageSource::Asset(images[0].clone()),
             }]),

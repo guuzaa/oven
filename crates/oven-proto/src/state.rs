@@ -18,6 +18,8 @@ use crate::{AgentId, AgentMode, NodeInfo, QueuedInputView, TodoList};
 pub struct HistoryEntry {
     pub message: Arc<Message>,
     pub timestamp: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Arc<str>>,
     pub thinking_ms: Option<u64>,
 }
 
@@ -306,6 +308,7 @@ mod tests {
                 }],
             },
             history: Arc::from([HistoryEntry {
+                model: None,
                 message: Arc::new(Message::user_text("hi")),
                 timestamp: 1,
                 thinking_ms: None,

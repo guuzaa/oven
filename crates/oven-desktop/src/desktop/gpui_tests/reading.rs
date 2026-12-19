@@ -10,6 +10,7 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
         user.timestamp_ms = Some(1_800_000_000_999);
         let mut reply = Row::new(RowKind::Assistant, "```rs\nlet x = 1;\n```");
         reply.timestamp_ms = Some(1_800_000_005_000);
+        reply.model = Some("provider/a-very-long-model-name-".repeat(6).into());
         Arc::make_mut(&mut frame.history).rows = vec![Arc::new(user), Arc::new(reply)];
         chat.update(frame, cx);
     });
@@ -23,15 +24,22 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
     let user_time = ui.cx.debug_bounds("message-time-0").unwrap();
     assert!(user_time.top() >= bubble.bottom() && user_time.bottom() <= code.top());
     assert_eq!(user_time.right(), bubble.right());
+    assert!(ui.cx.debug_bounds("reply-model-0").is_none());
+    assert!(ui.cx.debug_bounds("reply-model-1").is_none());
     assert!(ui.cx.debug_bounds("message-time-1").is_none());
 
     ui.cx
         .simulate_mouse_move(code.center(), None, Default::default());
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
     let reply_time = ui.cx.debug_bounds("message-time-1").unwrap();
+    let model = ui.cx.debug_bounds("reply-model-1").unwrap();
+    assert!(model.left() > reply_time.right() && model.right() <= code.right());
+    assert!(model.size.width > px(0.));
+    assert_eq!(reply_time.size.width, user_time.size.width);
     assert!(reply_time.top() >= code.bottom() && reply_time.right() <= code.right());
     ui.cx
         .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+    assert!(ui.cx.debug_bounds("reply-model-1").is_none());
     assert!(ui.cx.debug_bounds("message-time-1").is_none());
     assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(bubble));
     assert_eq!(ui.cx.debug_bounds("code-block-1-0"), Some(code));

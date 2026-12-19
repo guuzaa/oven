@@ -2401,6 +2401,29 @@ async fn rewind_past_a_notice_returns_the_prompt_it_followed() {
 }
 
 #[tokio::test]
+async fn answer_models_survive_reload_without_entering_provider_requests() {
+    let mut first = text_response("first");
+    first.model = "resolved-model-2026".into();
+    let mut second = text_response("second");
+    second.model.clear();
+    let (mock, seen) = CaptureRequests::new(vec![first, second]);
+    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]);
+    let selected = agent.model().to_string();
+    run_text(&mut agent, "one").await;
+    run_text(&mut agent, "two").await;
+    let records = agent.history_records();
+    agent.restore_history(records);
+    let entries = agent.history_snapshot();
+    assert!(entries[0].model.is_none());
+    assert_eq!(entries[1].model.as_deref(), Some("resolved-model-2026"));
+    assert!(entries[2].model.is_none());
+    assert_eq!(entries[3].model.as_deref(), Some(selected.as_str()));
+    let requests = seen.lock().unwrap();
+    let messages = serde_json::to_string(&requests[1].messages).unwrap();
+    assert!(!messages.contains("resolved-model-2026"));
+}
+
+#[tokio::test]
 async fn plan_first_request_has_plan_prompt_and_todo_write() {
     let (mock, seen) = CaptureRequests::new(vec![text_response("ok")]);
     let mut agent = agent_with_todo_write(Box::new(mock)).with_system("base");

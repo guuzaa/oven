@@ -94,7 +94,11 @@ mod tests {
     use oven_llm::{ContentBlock, ImageSource};
 
     fn message(timestamp: u64, message: Message) -> Record {
-        Record::Message { timestamp, message }
+        Record::Message {
+            timestamp,
+            message,
+            model: None,
+        }
     }
 
     #[tokio::test]
