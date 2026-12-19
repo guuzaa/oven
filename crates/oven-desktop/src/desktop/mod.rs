@@ -38,6 +38,7 @@ use activity::{Activity, Item};
 mod panels;
 mod patch;
 mod trace;
+mod usage;
 use chat::Chat;
 use gpui::{prelude::*, *};
 use panels::Panel;
@@ -67,6 +68,7 @@ pub struct Desktop {
     editor: Option<branch::Editor>,
     menu: Option<menu::Menu>,
     error: Option<Caption>,
+    usage: Option<usage::UsagePanel>,
     preferences: preferences::Preferences,
     lang: Locale,
     theme: crate::ui::Theme,
@@ -99,6 +101,7 @@ impl Desktop {
         let mut desktop = Desktop {
             theme: crate::ui::Theme::current(w, cx),
             lang: *cx.global::<Locale>(),
+            usage: None,
             preferences: Default::default(),
             failed_open: None,
             workers: owner,

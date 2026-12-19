@@ -9,6 +9,19 @@ For [JavaScript plugins](plugins.md), run `cargo run --locked -p oven-desktop` f
 
 The default members keep GPUI out of CLI builds on other targets.
 
+## Token usage
+
+Select the chart icon beside Settings at the bottom of the sidebar. Both
+icons move to the header when the sidebar is hidden. Hover over either icon
+to see its name and shortcut. The shortcut is **⌘ Shift U** on macOS
+and **Ctrl Shift U** on Windows. No project needs to be open.
+
+The panel shows [local token usage](../README.md#token-usage) across projects.
+Use the arrow keys to select the last 7 days, 30 days, year (365 days), or all history. Models are
+ranked by total tokens. The bar and percentage show each model’s share.
+Hover over a shortened count (K, M, B, T, P, E) for the exact token count.
+Press **R** to refresh the snapshot and **Esc** to return to the conversation.
+
 ## Install the desktop preview
 
 Choose a [release](https://github.com/guuzaa/oven/releases) that includes

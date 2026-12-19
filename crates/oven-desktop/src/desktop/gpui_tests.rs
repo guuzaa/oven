@@ -103,3 +103,71 @@ fn settings_escape_returns_one_level_at_a_time(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     desktop.read_with(&cx, |d, _| assert!(!d.preferences.open));
 }
+
+#[gpui::test]
+fn usage_opens_outside_settings_and_preserves_the_chat(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    use oven_app::trace::{ModelUsage, UsageSummary};
+    let mut ui = Ui::new(cx);
+    let active = ui.step(|d, _, _| d.active);
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let nav = ui.cx.debug_bounds("usage-nav").unwrap();
+    let settings = ui.cx.debug_bounds("settings-nav").unwrap();
+    assert_eq!(settings.center().y, nav.center().y);
+    assert!(settings.right() < nav.left());
+    ui.cx.simulate_click(nav.center(), Default::default());
+    ui.step(|d, _, _| {
+        assert!(!d.in_settings());
+        let panel = d.usage.as_mut().unwrap();
+        assert_eq!(panel.period, 3);
+        panel.data = Some(Ok(std::array::from_fn(|_| UsageSummary {
+            input: 12_000_000_000,
+            cached: Some(5_500_000_000),
+            missing_cache: true,
+            output: 12_000,
+            rows: (0..12)
+                .map(|i| ModelUsage {
+                    model: format!("provider/long-model-name-with-a-version-suffix-{i}"),
+                    sent: 1_000_000_000,
+                    cached: (i != 0).then_some(500_000_000),
+                    missing_cache: i == 0,
+                    received: 1000,
+                })
+                .collect(),
+        })));
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let dialog = ui.cx.debug_bounds("usage-dialog").unwrap();
+            let list = ui.cx.debug_bounds("usage-list").unwrap();
+            assert!(dialog.size.width <= size.width && dialog.size.height <= size.height);
+            assert!(list.size.height > px(150.) && list.bottom() <= dialog.bottom());
+        }
+    }
+    let week = ui.cx.debug_bounds("usage-period-0").unwrap();
+    ui.cx.simulate_click(week.center(), Default::default());
+    ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 0));
+    ui.cx.simulate_keystrokes("right");
+    ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 1));
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(d.usage.is_none());
+        assert_eq!(d.active, active);
+        assert!(
+            d.chats[&active.unwrap()]
+                .composer
+                .draft
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+}

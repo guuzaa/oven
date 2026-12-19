@@ -138,20 +138,7 @@ impl Desktop {
                     ),
             )
             .child(self.project_tree(cx));
-        side.child(
-            column().pt_2().child(
-                t.nav("preferences", Icon::Settings, self.t(Key::Preferences))
-                    .child(t.shortcut(if cfg!(target_os = "macos") {
-                        "⌘ ,"
-                    } else {
-                        "Ctrl ,"
-                    }))
-                    .when(self.in_settings(), |b| {
-                        b.bg(rgb(t.selected)).text_color(rgb(t.accent))
-                    })
-                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
-            ),
-        )
+        side.child(self.utility_buttons(cx).pt_2())
     }
 
     fn new_project_chat(&self, root: PathBuf, cx: &Context<Self>) -> Stateful<Div> {

@@ -60,6 +60,8 @@ icons! {
     Plug: stroke "M9 3v5m6-5v5M5 8h14M7 8v5a5 5 0 0 0 10 0V8m-5 10v3";
     Trace: stroke "M2 12h5l3-9 4 18 3-9h5";
     Files: stroke "M5 3h9l5 5v13H5ZM14 3v5h5M8 12h6M8 16h4";
+    Usage: stroke "M4 4v16h16M8 16v-5m5 5V4m5 12V8";
+    Refresh: stroke "M20 10a8 8 0 1 0-1 7M20 4v6h-6";
     Settings: stroke "M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0";
     Agent: stroke "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2ZM19 2v4m-2-2h4";
     Plan: stroke "M3 6l2 2 4-5m3 3h9M3 14l2 2 4-5m3 3h9M12 20h9";

@@ -81,7 +81,7 @@
   }
   oven.fs.edit = "file_edit";
   if (defaults) {
-    oven.setCommands(["loop"]);
+    oven.setCommands(["loop", "usage"]);
     oven.setTools([
       "file_read",
       "file_write",

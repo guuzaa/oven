@@ -25,7 +25,7 @@ pub(super) fn active_path(dir: &Path, id: &str) -> Result<PathBuf, TraceError> {
 
 // New files use compact, ordered envelope fields. Avoid decoding event
 // bodies when scanning just the run headers.
-fn header(line: &[u8]) -> Option<TraceRun> {
+pub(super) fn header(line: &[u8]) -> Option<TraceRun> {
     if line.starts_with(br#"{"agent_id":"#) {
         return None;
     }

@@ -71,6 +71,18 @@ pub(crate) struct Runtime {
     pub(crate) persisted_rev: u64,
 }
 
+fn trace_directory(root: &Path, sessions: Option<&Path>) -> Option<PathBuf> {
+    sessions.map(crate::dirs::traces_for_sessions).or_else(|| {
+        #[cfg(test)]
+        return Some(root.join("traces"));
+        #[cfg(not(test))]
+        {
+            let _ = root;
+            crate::dirs::traces_dir()
+        }
+    })
+}
+
 impl Runtime {
     fn new(
         agents: AppAgents,
@@ -780,12 +792,7 @@ pub(crate) fn spawn_runtime(
         .as_ref()
         .map(|s| s.dir.as_path())
         .or_else(|| session.as_ref()?.path().parent());
-    let traces = sessions.map(crate::dirs::traces_for_sessions).or_else(|| {
-        #[cfg(test)]
-        return Some(root.join("traces"));
-        #[cfg(not(test))]
-        crate::dirs::traces_dir()
-    });
+    let traces = trace_directory(&root, sessions);
     if let Some(dir) = traces {
         agents.events.start_trace(&dir, &root, span_id.as_deref());
     }

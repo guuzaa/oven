@@ -27,6 +27,8 @@ This removes the default prompt, workspace context, built-in tools and commands,
 
 ## Bundled commands
 
+The default profile includes [`/usage`](../README.md#token-usage) in both clients. Use `oven.setCommands(["loop", "usage"])` to select both bundled commands explicitly.
+
 The default profile enables [`/loop <goal>`](plugins.md#loop-over-a-change-goal) in both clients. Its hooks and command-local tools live only for the turn that invokes it. A command must explicitly select its own tools in a step hook before the model can use them. The selection still intersects with mode and plugin filters. The command remains available with `OVEN_NO_PLUGINS=1` when defaults are enabled.
 
 To remove all bundled commands while keeping the other defaults, add this to `~/.oven/config.toml` and start a new session.

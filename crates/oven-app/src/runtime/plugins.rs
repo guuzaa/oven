@@ -782,9 +782,22 @@ impl Runtime {
         // Bind command state to this turn even if validation fails before it starts.
         let turn_id = TurnId::next();
         let key = format!("{}:{name}", reg.kind);
+        let mut ctx = json!({"turn":{"id":turn_id.0}});
+        if generation.is_none() && name == "usage" {
+            let dir =
+                super::trace_directory(&self.root, self.session.as_ref().map(|s| s.dir.as_path()));
+            let read = crate::trace::usage_context(dir.as_deref(), oven_host::now_ms());
+            match self.control.drive(read).await {
+                Ok(data) => ctx["usage"] = data["usage"].clone(),
+                Err(error) => {
+                    self.emit_error(error.to_string());
+                    return;
+                }
+            }
+        }
         let result = self
             .control
-            .drive(plugin.call(&key, json!({"turn":{"id":turn_id.0}}), json!(args), None))
+            .drive(plugin.call(&key, ctx, json!(args), None))
             .await;
         self.retire_stopped_plugins();
         let output = match result {

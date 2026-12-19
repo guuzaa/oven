@@ -9,7 +9,10 @@ mod skeleton;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod usage;
 mod writer;
+pub(crate) use usage::usage_context;
+pub use usage::{ModelUsage, UsageSummary, usage_report, usage_summaries};
 
 pub use history::{catalog, history_run, migrate_session, read_session, remove_history_run};
 pub use projection::project;

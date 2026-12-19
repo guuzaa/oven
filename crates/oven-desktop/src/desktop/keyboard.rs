@@ -29,6 +29,11 @@ impl Desktop {
         if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
             return;
         }
+        if self.usage.is_some() {
+            self.usage_key(k, cx);
+            cx.stop_propagation();
+            return;
+        }
         if let Some(c) = self.active.and_then(|i| self.chats.get(&i))
             && [
                 &c.composer.draft,
@@ -133,6 +138,11 @@ impl Desktop {
         }
         if self.preferences.open {
             self.preferences_key(k, cmd, w, cx);
+            return;
+        }
+        if cmd && k.modifiers.shift && k.key == "u" && !self.in_settings() {
+            self.show_usage(cx);
+            cx.stop_propagation();
             return;
         }
         if cmd && k.key == "," {

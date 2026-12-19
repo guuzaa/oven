@@ -17,6 +17,7 @@ mod settings;
 mod sidebar;
 mod trace;
 pub(in crate::desktop) mod transcript;
+mod usage;
 
 use super::*;
 use crate::model::{Row, RowKind};
@@ -116,6 +117,39 @@ impl Desktop {
             }))
     }
 
+    fn utility_buttons(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let (settings, usage) = if cfg!(target_os = "macos") {
+            ("⌘ ,", "⌘ ⇧ U")
+        } else {
+            ("Ctrl ,", "Ctrl Shift U")
+        };
+        let button = |id: &'static str, icon: Icon, label, shortcut: &str| {
+            t.icon_button(
+                id,
+                format!("{} · {shortcut}", self.t(label)),
+                icon.draw(18.),
+            )
+            .w(px(ui::CONTROL))
+            .text_color(rgb(t.muted))
+        };
+        bar()
+            .gap_1()
+            .child(
+                button("preferences", Icon::Settings, Key::Preferences, settings)
+                    .debug_selector(|| "settings-nav".into())
+                    .when(self.in_settings(), |b| {
+                        b.bg(rgb(t.selected)).text_color(rgb(t.accent))
+                    })
+                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
+            )
+            .child(
+                button("usage", Icon::Usage, Key::TraceUsage, usage)
+                    .debug_selector(|| "usage-nav".into())
+                    .on_click(cx.listener(|s, _, _, cx| s.show_usage(cx))),
+            )
+    }
+
     fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut head = bar()
@@ -208,15 +242,7 @@ impl Desktop {
                 head = head.child(tab);
             }
             head.when(!self.sidebar.open, |head| {
-                head.child(
-                    t.icon_button(
-                        "config",
-                        self.t(Key::Preferences),
-                        Icon::Settings.draw(16.).text_color(rgb(t.muted)),
-                    )
-                    .w(px(34.))
-                    .on_click(cx.listener(|s, _, _, cx| s.show_settings(cx))),
-                )
+                head.child(self.utility_buttons(cx))
             })
         } else {
             let label = if panel == Panel::Setup {
@@ -348,6 +374,10 @@ impl Desktop {
 
     fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.refocus) {
+            return;
+        }
+        if self.usage.is_some() {
+            self.focus.focus(w, cx);
             return;
         }
         if self.preferences.open {
@@ -494,6 +524,9 @@ impl Render for Desktop {
             .children(self.resize_layer(cx))
             .children(self.popup(cx))
             .children(self.message_editor(w, cx))
+            .when_some(self.usage.as_ref(), |root, panel| {
+                root.child(self.usage_overlay(panel, cx))
+            })
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))
             });

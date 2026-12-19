@@ -463,7 +463,7 @@ async fn handle_exposes_slash_commands() {
         names,
         [
             "clear", "compact", "exit", "model", "setup", "plan", "agents", "memory", "trace",
-            "mode", "plugins", "loop"
+            "mode", "plugins", "loop", "usage"
         ]
     );
     assert!(commands.iter().all(|(_, d)| !d.is_empty()));
@@ -8995,3 +8995,17 @@ async fn quickjs_is_the_default_for_plugins_and_bundled_loop() {
 
 #[path = "forge_test.rs"]
 mod forge;
+
+#[tokio::test]
+async fn usage_displays_locally_without_a_model_turn() {
+    let tmp = tempdir::TempDir::new("usage-command").unwrap();
+    let builder = AppBuilder::new(tmp.path());
+    let app = spawn_app(&builder, Box::new(MockProvider::new(vec![]))).await;
+    app.submit(app.classify("/usage week")).await.unwrap();
+    wait_state(&app, |s| s.plugin_review.is_some()).await;
+    let review = app.state().plugin_review.unwrap();
+    assert!(review.display_only);
+    assert!(review.text.contains("Last 7 days"));
+    assert!(review.text.contains("No recorded usage"));
+    app.shutdown().await;
+}

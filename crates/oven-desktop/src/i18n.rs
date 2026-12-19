@@ -235,6 +235,15 @@ catalog! {
     ByTurn:"按轮次","By turn","ターン別","턴별";
     TraceLoading:"正在读取执行记录…","Loading traces…","実行記録を読み込み中…","실행 기록 불러오는 중…";
     TracePartial:"部分记录不完整","Some records are incomplete","一部の記録が不完全です","일부 기록이 불완전합니다";
+    UsageScope:"所有项目 · 本地记录","All projects · Local history","全プロジェクト · ローカル履歴","모든 프로젝트 · 로컬 기록";
+    UsageWeek:"近 7 天","7 days","過去7日","최근 7일";
+    UsageMonth:"近 30 天","30 days","過去30日","최근 30일";
+    UsageYear:"近一年","Last year","過去1年","최근 1년";
+    UsageEmpty:"这段时间没有用量记录","No usage recorded for this period","この期間の使用記録はありません","이 기간에 사용 기록이 없습니다";
+    UsageCached:"缓存命中","Cached","キャッシュ","캐시 적중";
+    UsageCacheHint:"已计入输入的上下文缓存 token","Cached context tokens included in input","入力に含まれるキャッシュ済みトークン","입력에 포함된 캐시된 컨텍스트 토큰";
+    UsageCachePartial:"部分请求未报告缓存用量","Some requests omitted cache usage","一部のリクエストでキャッシュ使用量が不明です","일부 요청의 캐시 사용량이 누락되었습니다";
+    UsageTokens:"Token 总量","Total tokens","合計トークン","전체 토큰";
     TraceUsage:"用量统计","Usage","使用量","사용량";
     TraceIssues:"仅失败","Failures","失敗のみ","실패만";
     TraceClean:"没有失败或被拒绝的事件","No failed or rejected events","失敗・拒否されたイベントはありません","실패하거나 거부된 이벤트 없음";

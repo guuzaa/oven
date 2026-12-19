@@ -267,6 +267,7 @@ rewinds the last exchange when idle. `Shift+Tab` cycles through Agent, Plan and 
 | `/plugins` | List plugins. Use `inspect <id>`, `reload`, `disable <id>` or `close` to manage them |
 | `/loop <goal>` | Implement and review a change with the default profile |
 | `/attach <path>` | Add a PNG or JPEG. See [image commands](docs/image-input.md) |
+| `/usage [week\|month\|year\|all]` | Show total and per-model input and output tokens across projects |
 | `/trace` | Show live counts and the current run ID |
 | `/clear` | New chat (new session, old file kept) |
 | `/exit`  | Quit |
@@ -276,6 +277,20 @@ rewinds the last exchange when idle. `Shift+Tab` cycles through Agent, Plan and 
 | `/agents` | List subagents; `/agents <name>` opens one, `/agents stop <name\|all>` stops them |
 | `/compact`  | Compact conversation history into a summary; auto-compaction triggers at `compact_threshold`. |
 | `/memory` | List, show or remove memories: `/memory [show <ref> \| rm <ref>]`, where `<ref>` is `workspace/<id>`, `user/<id>` or a bare id |
+
+## Token usage
+
+Run `oven usage` in a shell or `/usage` in a chat. Both show all retained
+history by default. Use `week`, `month`, or `year` for a rolling window of
+7, 30, or 365 days. For example, `oven usage month` and `/usage month`
+show the same 30-day report.
+
+Totals include input and output tokens reported by providers for all models
+and subagents in saved session traces and retained temporary runs. Cached
+context tokens are part of input. A dash (—) means cache usage was unavailable,
+and ≥ marks a lower bound when only some requests reported it. Deleted
+traces and runs with tracing disabled are missing from these counts. The
+report runs locally and makes no model request.
 
 ## Traces
 

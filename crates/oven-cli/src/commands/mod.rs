@@ -22,12 +22,19 @@ pub(crate) enum Command {
     Mem(mem::Args),
     /// Inspect saved execution history
     Trace(trace::Args),
+    /// Show recorded token usage by model
+    Usage {
+        /// Rolling period (7, 30 or 365 days) or all retained history
+        #[arg(default_value = "all", value_parser = ["week", "month", "year", "all"])]
+        period: String,
+    },
 }
 
 pub(crate) async fn run(command: &Command, root: &Path) -> ExitCode {
     match command {
         Command::Model(args) => model::run(args, root).await,
         Command::Mem(args) => mem::run(args, root).await,
+        Command::Usage { period } => report(oven_app::trace::usage_report(period).await),
         Command::Trace(args) => trace::run(args, root).await,
     }
 }
