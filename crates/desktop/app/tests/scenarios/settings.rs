@@ -2,6 +2,63 @@ use super::*;
 
 use crate::desktop::Dropdown;
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::restart, |run| {
+        run.step("Initial panel state", |d, _, cx| {
+            cx.set_reduce_motion(true);
+            let dock = &d.chats[&d.active?].dock;
+            assert_eq!(d.sidebar.open, !restarted());
+            assert_eq!(dock.open, restarted());
+            assert!(!dock.maximized && dock.tabs.is_empty());
+            Some(())
+        })?;
+        run.app.simulate_resize(gpui::size(px(1600.), px(900.)));
+        if !restarted() {
+            for selector in ["toggle-sidebar", "toggle-workspace"] {
+                run.app.update(|w, cx| w.simulate_next_frame(cx));
+                let button = run.app.debug_bounds(selector).expect(selector);
+                run.app.simulate_click(button.center(), Default::default());
+            }
+            for (handle, delta) in [("resize-workspace", -72.), ("chat-right", -50.)] {
+                run.app.update(|w, cx| w.simulate_next_frame(cx));
+                let start = run.app.debug_bounds(handle).expect(handle).center();
+                let end = start + gpui::point(px(delta), px(0.));
+                let button = gpui::MouseButton::Left;
+                run.app
+                    .simulate_mouse_down(start, button, Default::default());
+                run.app.simulate_mouse_move(end, button, Default::default());
+                run.app.simulate_mouse_up(end, button, Default::default());
+            }
+        }
+        run.step("Preferred widths on a wide window", |d, _, cx| {
+            let layout = cx.global::<crate::runtime::preferences::Layout>();
+            assert_eq!(layout.workspace_width, 472.);
+            assert_eq!(layout.chat_width, 780.);
+            assert_eq!(d.chats[&d.active?].dock.width, px(472.));
+            Some(())
+        })?;
+        assert!(run.app.debug_bounds("sidebar").is_none());
+        assert_eq!(
+            run.app.debug_bounds("workspace").unwrap().size.width,
+            px(472.)
+        );
+        let left = run.app.debug_bounds("chat-left").unwrap().left();
+        let right = run.app.debug_bounds("chat-right").unwrap().right();
+        assert_eq!(right - left, px(780.));
+        if !restarted() {
+            let max = run.app.debug_bounds("workspace-max").unwrap().center();
+            run.app.simulate_click(max, Default::default());
+            run.step("Maximize only for this chat", |d, _, _| {
+                assert!(d.chats[&d.active?].dock.maximized);
+                Some(())
+            })?;
+        }
+        Ok(())
+    });
+}
+
 #[gpui::test]
 fn default_mode_applies_to_new_chats_after_restart(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::restart, |run| {

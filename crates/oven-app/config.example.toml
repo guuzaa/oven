@@ -110,11 +110,4 @@ wake_on_finish = true
 # [mcps.remote.headers]
 # Authorization = "Bearer sk-xxx"
 
-# Desktop preferences (user config only). Omit language to follow the system.
-# [desktop]
-# language = "zh-CN"  # zh-CN, en, ja, ko
-# appearance = "system"  # light, dark, system
-# font_size = 15  # 12–22 px
-# expand_steps = false
-# all_replies = false
-# mode = "ask"  # ask, plan, agent. Omit for the default mode.
+# Oven Desktop saves interface preferences in ~/.oven/desktop-layout.toml.

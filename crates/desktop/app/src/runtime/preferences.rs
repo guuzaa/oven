@@ -1,6 +1,8 @@
-//! User preferences in the shared config.toml. Session pins are separate state.
+//! Desktop preferences and layout share a TOML file separate from agent settings.
 use crate::i18n::Locale;
 use std::path::PathBuf;
+
+const LAYOUT: &str = "desktop-layout.toml";
 
 fn system() -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -74,11 +76,8 @@ async fn save_state(name: &str, value: &impl serde::Serialize) -> std::io::Resul
 #[serde(rename_all = "lowercase")]
 pub enum Appearance {
     #[default]
-    #[serde(alias = "System")]
     System,
-    #[serde(alias = "Light")]
     Light,
-    #[serde(alias = "Dark")]
     Dark,
 }
 
@@ -110,82 +109,112 @@ impl General {
     pub const SIZES: std::ops::RangeInclusive<u8> = 12..=22;
 }
 
-pub fn load() -> (Locale, General) {
-    let (language, mut general) = load_user().unwrap_or_default();
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub sidebar_open: bool,
+    pub workspace_open: bool,
+    pub workspace_width: f32,
+    pub chat_width: f32,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            sidebar_open: true,
+            workspace_open: false,
+            workspace_width: 400.,
+            chat_width: crate::ui::CONTENT,
+        }
+    }
+}
+
+impl gpui::Global for Layout {}
+
+pub fn load() -> (Locale, General, Layout) {
+    let table = state_path(LAYOUT)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .unwrap_or_default();
+    let language = table
+        .get("language")
+        .and_then(toml::Value::as_str)
+        .and_then(Locale::parse);
+    let mut general: General = table.clone().try_into().unwrap_or_default();
+    let mut layout: Layout = table.try_into().unwrap_or_default();
     general.font_size = general
         .font_size
         .clamp(*General::SIZES.start(), *General::SIZES.end());
     let language = language
         .or_else(|| system().and_then(|s| Locale::parse(&s)))
         .unwrap_or(Locale::En);
-    (language, general)
+    if !layout.workspace_width.is_finite() || layout.workspace_width <= 0. {
+        layout.workspace_width = Layout::default().workspace_width;
+    }
+    if !layout.chat_width.is_finite() || layout.chat_width <= 0. {
+        layout.chat_width = Layout::default().chat_width;
+    }
+    (language, general, layout)
 }
 
-fn load_user() -> Option<(Option<Locale>, General)> {
-    let path = super::settings::path().ok()?;
-    match std::fs::read_to_string(&path) {
-        Ok(source) => {
-            let mut config = source.parse::<toml::Table>().ok()?;
-            if let Some(section) = config.remove("desktop") {
-                let language = section
-                    .get("language")
-                    .and_then(toml::Value::as_str)
-                    .and_then(Locale::parse);
-                return Some((language, section.try_into().unwrap_or_default()));
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return None,
-    }
-
-    // Only import legacy files if the user has no [desktop] section yet.
-    let dir = path.parent()?;
-    let language = std::fs::read_to_string(dir.join("desktop-language"))
-        .ok()
-        .and_then(|tag| Locale::parse(&tag));
-    let general = std::fs::read(dir.join("desktop-settings.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<General>(&bytes).ok());
-    if (language.is_some() || general.is_some()) && write(language, general).is_err() {
-        eprintln!("Could not migrate desktop preferences to config.toml");
-    }
-    Some((language, general.unwrap_or_default()))
+async fn edit(
+    change: impl FnOnce(&mut toml_edit::DocumentMut) + Send + 'static,
+) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        super::settings::edit_layout(&state_path(LAYOUT)?, change)
+            .map_err(|key| std::io::Error::other(format!("{key:?}")))
+    })
+    .await?
 }
 
-fn write(language: Option<Locale>, general: Option<General>) -> std::io::Result<()> {
-    use toml_edit::{Item, Value};
-    super::settings::edit_desktop(|table| {
-        let mut set = |key: &str, mut value: Value| {
-            if let Some(existing) = table.get_mut(key).and_then(Item::as_value_mut) {
-                *value.decor_mut() = existing.decor().clone();
-                *existing = value;
-            } else {
-                table.insert(key, Item::Value(value));
-            }
+fn set(table: &mut toml_edit::DocumentMut, key: &str, value: impl Into<toml_edit::Value>) {
+    let mut value = value.into();
+    if let Some(existing) = table.get(key).and_then(toml_edit::Item::as_value) {
+        *value.decor_mut() = existing.decor().clone();
+    }
+    table[key] = toml_edit::Item::Value(value);
+}
+
+pub async fn save_language(lang: Locale) -> std::io::Result<()> {
+    edit(move |table| set(table, "language", lang.code())).await
+}
+
+pub async fn save_general(g: General) -> std::io::Result<()> {
+    edit(move |table| {
+        let appearance = match g.appearance {
+            Appearance::System => "system",
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
         };
-        if let Some(lang) = language {
-            set("language", lang.code().into());
-        }
-        if let Some(g) = general {
-            let appearance = match g.appearance {
-                Appearance::System => "system",
-                Appearance::Light => "light",
-                Appearance::Dark => "dark",
-            };
-            set("appearance", appearance.into());
-            set("font_size", i64::from(g.font_size).into());
-            set("expand_steps", g.expand_steps.into());
-            set("all_replies", g.all_replies.into());
-            if let Some(mode) = g.mode {
-                set("mode", mode.label().into());
-            } else {
-                table.remove("mode");
-            }
+        set(table, "appearance", appearance);
+        set(table, "font_size", i64::from(g.font_size));
+        set(table, "expand_steps", g.expand_steps);
+        set(table, "all_replies", g.all_replies);
+        if let Some(mode) = g.mode {
+            set(table, "mode", mode.label());
+        } else {
+            table.remove("mode");
         }
     })
-    .map_err(|key| std::io::Error::other(format!("{key:?}")))
+    .await
 }
 
-pub async fn save(language: Option<Locale>, general: Option<General>) -> std::io::Result<()> {
-    tokio::task::spawn_blocking(move || write(language, general)).await?
+pub async fn save_layout(previous: Layout, current: Layout) -> std::io::Result<()> {
+    // Another window may have changed a different part of the layout.
+    edit(move |table| {
+        if previous.sidebar_open != current.sidebar_open {
+            set(table, "sidebar_open", current.sidebar_open);
+        }
+        if previous.workspace_open != current.workspace_open {
+            set(table, "workspace_open", current.workspace_open);
+        }
+        if previous.workspace_width != current.workspace_width {
+            set(table, "workspace_width", f64::from(current.workspace_width));
+        }
+        if previous.chat_width != current.chat_width {
+            set(table, "chat_width", f64::from(current.chat_width));
+        }
+    })
+    .await
 }

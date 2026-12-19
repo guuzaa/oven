@@ -114,12 +114,17 @@ impl Desktop {
                     .into_any_element(),
             );
         };
+        let finish = move |s: &mut Desktop, cx: &mut Context<Desktop>| {
+            if let Some(c) = s.chats.get_mut(&id) {
+                c.dock.drag_offset = None;
+                let width = c.dock.width.into();
+                s.remember_layout(cx, |layout| layout.workspace_width = width);
+                cx.notify()
+            }
+        };
         let end_drag =
             move |s: &mut Desktop, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Desktop>| {
-                if let Some(c) = s.chats.get_mut(&id) {
-                    c.dock.drag_offset = None;
-                    cx.notify()
-                }
+                finish(s, cx);
             };
         Some(
             div()
@@ -128,14 +133,13 @@ impl Desktop {
                 .occlude()
                 .cursor_col_resize()
                 .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
+                    if !e.dragging() {
+                        return finish(s, cx);
+                    }
                     let available = w.viewport_size().width - s.visible_sidebar(w);
                     if let Some(chat) = s.chats.get_mut(&id) {
-                        if e.dragging() {
-                            let width = w.viewport_size().width - e.position.x + offset;
-                            chat.dock.width = geometry(available, width, false).0;
-                        } else {
-                            chat.dock.drag_offset = None;
-                        }
+                        let width = w.viewport_size().width - e.position.x + offset;
+                        chat.dock.width = geometry(available, width, false).0;
                         cx.notify()
                     }
                 }))
@@ -658,7 +662,11 @@ impl Desktop {
                                 .draft
                                 .update(cx, |f, cx| f.set(value.clone(), cx));
                             if s.dock_reserved(w) == px(0.) {
-                                s.toggle_dock(w, cx);
+                                s.chats
+                                    .get_mut(&s.active.unwrap())
+                                    .unwrap()
+                                    .dock
+                                    .set_open(false);
                             }
                             s.refocus = true;
                             cx.notify();

@@ -33,6 +33,7 @@ fn desktop(cx: &mut TestAppContext) -> (Entity<Desktop>, VisualTestContext) {
     cx.update(super::commands::install);
     cx.set_global(Locale::En);
     cx.set_global(runtime::preferences::General::default());
+    cx.set_global(runtime::preferences::Layout::default());
     // Supply empty startup results without reading the user's projects or preferences.
     let startup = runtime::Startup {
         opening: ready(None),

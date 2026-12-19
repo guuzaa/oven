@@ -61,10 +61,11 @@ pub(super) struct Dock {
 
 impl Dock {
     pub(super) fn new(cx: &mut App) -> Self {
+        let layout = cx.global::<runtime::preferences::Layout>();
         Self {
-            open: false,
+            open: layout.workspace_open,
             maximized: false,
-            width: px(400.),
+            width: px(layout.workspace_width),
             drag_offset: None,
             focus: cx.focus_handle(),
             tabs: vec![],
@@ -196,13 +197,13 @@ impl Desktop {
             return;
         };
         c.close_pickers();
-        c.dock.open = !c.dock.open;
-        c.dock.drag_offset = None;
-        c.dock.selection = Panel::Chat;
-        self.refocus = !c.dock.open;
-        if c.dock.open {
+        let open = !c.dock.open;
+        c.dock.set_open(open);
+        self.refocus = !open;
+        if open {
             c.dock.target(cx).focus(w, cx);
         }
+        self.remember_layout(cx, |layout| layout.workspace_open = open);
         cx.notify()
     }
 
@@ -216,6 +217,7 @@ impl Desktop {
         let c = self.chats.get_mut(&id).unwrap();
         c.close_pickers();
         let fresh = tool.as_ref().is_some_and(|t| !c.dock.tabs.contains(t));
+        let opening = !c.dock.open;
         c.dock.select(tool.clone());
         if fresh {
             match tool {
@@ -230,6 +232,9 @@ impl Desktop {
             }
         }
         self.refocus = false;
+        if opening {
+            self.remember_layout(cx, |layout| layout.workspace_open = true);
+        }
         self.chats[&id].dock.target(cx).focus(w, cx);
         cx.notify();
     }

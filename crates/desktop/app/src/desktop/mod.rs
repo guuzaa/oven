@@ -142,7 +142,7 @@ impl Desktop {
             sidebar: sidebar::Sidebar::new(pins, cx),
             #[cfg(target_os = "macos")]
             glass: None,
-            chat_layout: Default::default(),
+            chat_layout: view::layout::ChatLayout::new(cx.global()),
             deleting: None,
             branching: false,
             editor: None,
@@ -242,6 +242,28 @@ impl Desktop {
         cx.refresh_windows();
         cx.notify()
     }
+    // Only explicit layout changes should become defaults for future chats.
+    fn remember_layout(
+        &self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut runtime::preferences::Layout),
+    ) {
+        let previous = *cx.global::<runtime::preferences::Layout>();
+        let mut layout = previous;
+        change(&mut layout);
+        if layout != previous {
+            cx.set_global(layout);
+            self.persist(
+                runtime::Preference::Layout {
+                    previous,
+                    current: layout,
+                },
+                Key::SaveFailed,
+                cx,
+            );
+        }
+    }
+
     fn persist(&self, change: runtime::Preference, error: Key, cx: &mut Context<Self>) {
         let save = self.workers.save(change);
         cx.spawn(async move |view, cx| {

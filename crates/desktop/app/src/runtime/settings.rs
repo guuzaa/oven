@@ -101,13 +101,12 @@ fn persist(path: &Path, source: &str, text: &str) -> Result<(), Key> {
     Ok(())
 }
 
-pub(super) fn edit_desktop(edit: impl FnOnce(&mut dyn toml_edit::TableLike)) -> Result<(), Key> {
+pub(super) fn edit_layout(path: &Path, edit: impl FnOnce(&mut DocumentMut)) -> Result<(), Key> {
     let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
-    let path = resolve(&path()?)?;
+    let path = resolve(path)?;
     let source = read(&path)?;
     let mut doc = source.parse::<DocumentMut>().map_err(|_| Key::BadConfig)?;
-    let section = doc.entry("desktop").or_insert_with(toml_edit::table);
-    edit(section.as_table_like_mut().ok_or(Key::BadConfig)?);
+    edit(&mut doc);
     let text = doc.to_string();
     if text != source {
         persist(&path, &source, &text)?;

@@ -9,6 +9,10 @@ use tokio::{
 
 pub enum Preference {
     General(preferences::General),
+    Layout {
+        previous: preferences::Layout,
+        current: preferences::Layout,
+    },
     Language(Locale),
     Project(PathBuf),
     Forget(PathBuf),
@@ -42,8 +46,11 @@ impl Workers {
         let writer = rt.spawn(async move {
             while let Some(Some((change, result))) = rx.recv().await {
                 let saved = match change {
-                    Preference::General(general) => preferences::save(None, Some(general)).await,
-                    Preference::Language(lang) => preferences::save(Some(lang), None).await,
+                    Preference::General(general) => preferences::save_general(general).await,
+                    Preference::Layout { previous, current } => {
+                        preferences::save_layout(previous, current).await
+                    }
+                    Preference::Language(lang) => preferences::save_language(lang).await,
                     Preference::Titles(titles) => preferences::save_titles(&titles).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
                     Preference::Project(root) => super::projects::update_recent(root, true).await,
@@ -65,7 +72,7 @@ impl Workers {
         rx
     }
     // Start the initial session while the platform prepares the native
-    // window. Config migration must finish before the session reads it.
+    // window. Wait for the model cache before building the first session.
     pub fn startup(&self, project: Option<PathBuf>, configured: oneshot::Receiver<()>) -> Startup {
         // Publish the folder list independently. A directory with thousands
         // of session files should delay neither the folders nor the chat.

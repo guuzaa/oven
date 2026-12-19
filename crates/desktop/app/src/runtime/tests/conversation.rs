@@ -285,7 +285,7 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
     preferences::save_pins(&Default::default()).await.unwrap();
     assert!(preferences::pins().is_empty());
     for lang in crate::i18n::Locale::ALL {
-        preferences::save(Some(lang), None).await.unwrap();
+        preferences::save_language(lang).await.unwrap();
         assert_eq!(preferences::load().0, lang);
     }
 }

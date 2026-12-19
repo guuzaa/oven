@@ -109,6 +109,7 @@ fn model_shortcut_reveals_search_without_editing_the_document(cx: &mut TestAppCo
     ui.cx.simulate_keystrokes("secondary-l g p t");
     ui.chat(|c, w, cx| {
         assert!(!c.dock.open);
+        assert!(cx.global::<runtime::preferences::Layout>().workspace_open);
         assert_eq!(c.dock.docs[Path::new(DOCUMENT)].field.read(cx).text, "demo");
         assert!(c.model.read(cx).focus.is_focused(w));
         assert_eq!(c.model.read(cx).text, "gpt");
@@ -256,8 +257,10 @@ fn workspace_keeps_the_reader_and_does_not_capture_chat_text(cx: &mut TestAppCon
     });
     ui.step(|s, _, cx| {
         let original = s.active.unwrap();
-        fixture::add_chat(s, cx);
-        assert!(!s.chats[&s.active.unwrap()].dock.open);
+        let new = fixture::add_chat(s, cx);
+        assert!(s.chats[&new].dock.open);
+        assert!(s.chats[&new].dock.tabs.is_empty());
+        assert!(s.chats[&new].dock.active.is_none());
         assert_eq!(s.chats[&original].dock.active, Some(Tool::Changes));
     });
 }

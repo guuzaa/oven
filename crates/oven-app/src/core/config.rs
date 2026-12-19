@@ -533,8 +533,6 @@ pub struct AppConfig {
     pub subagents: SubagentConfig,
     /// MCP server declarations. Key is the local id used to refer to a server.
     pub mcps: BTreeMap<String, McpServerConfig>,
-    /// User interface preferences, retained verbatim as data when saving providers.
-    pub desktop: toml::Table,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -575,8 +573,6 @@ struct RawAppConfig {
     subagents: SubagentConfig,
     #[serde(default)]
     mcps: BTreeMap<String, McpServerConfig>,
-    #[serde(default)]
-    desktop: toml::Table,
 }
 
 /// Model declarations, written as a map keyed by wire id. An entry that sets
@@ -625,9 +621,6 @@ impl Serialize for AppConfig {
         }
         if !self.mcps.is_empty() {
             map.serialize_entry("mcps", &self.mcps)?;
-        }
-        if !self.desktop.is_empty() {
-            map.serialize_entry("desktop", &self.desktop)?;
         }
         if !self.providers.is_empty() {
             map.serialize_entry("providers", &self.providers)?;
@@ -713,7 +706,6 @@ impl<'de> Deserialize<'de> for AppConfig {
             runtime,
             subagents: raw.subagents,
             mcps: raw.mcps,
-            desktop: raw.desktop,
         };
 
         for (key, mut provider) in raw.providers {
@@ -864,7 +856,6 @@ impl AppConfig {
         self.runtime
             .disable_tools
             .extend(overlay.runtime.disable_tools);
-        self.desktop.extend(overlay.desktop);
         self.subagents.merge_fields(&overlay.subagents);
         // The tools already mounted, so the ones the overlay adds are looked
         // up once instead of once per name.
@@ -963,8 +954,6 @@ impl AppConfig {
                 project.runtime.defaults = None;
                 project.tools.clear();
             }
-            // A project cannot select desktop defaults for the user.
-            project.desktop.clear();
             cfg.merge(project);
         }
         Ok(cfg)
@@ -1081,7 +1070,6 @@ impl AppConfig {
             runtime: RuntimeConfig::default(),
             subagents: SubagentConfig::default(),
             mcps: BTreeMap::new(),
-            desktop: toml::Table::new(),
         }
     }
 
@@ -1735,24 +1723,6 @@ supports_vision = true
         assert_eq!(grok.name.as_deref(), Some("xai"));
         assert_eq!(grok.model.as_deref(), Some("grok-4.6"));
         assert_eq!(grok.effective_model(), "xai/grok-4.6");
-    }
-
-    #[tokio::test]
-    async fn desktop_preferences_survive_provider_saves_and_ignore_project_overrides() {
-        let dir = tempdir::TempDir::new("oven-desktop-config").unwrap();
-        let user = dir.path().join("config.toml");
-        let project = dir.path().join(".oven.toml");
-        std::fs::write(&user, "[desktop]\nfont_size = 16\nlanguage = 'zh-CN'\n").unwrap();
-        std::fs::write(&project, "[desktop]\nfont_size = 22\nmode = 'agent'\n").unwrap();
-        let provider = ProviderConfig {
-            name: Some("example".into()),
-            ..Default::default()
-        };
-        AppConfig::save_provider_at(&user, &provider).await.unwrap();
-        let config = AppConfig::load(Some(&user), Some(&project)).await.unwrap();
-        assert_eq!(config.desktop["font_size"].as_integer(), Some(16));
-        assert_eq!(config.desktop["language"].as_str(), Some("zh-CN"));
-        assert!(!config.desktop.contains_key("mode"));
     }
 
     #[tokio::test]

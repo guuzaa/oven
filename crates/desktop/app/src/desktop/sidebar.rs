@@ -120,7 +120,7 @@ impl Sidebar {
         Self {
             revision: 0,
             search,
-            open: true,
+            open: cx.global::<runtime::preferences::Layout>().sidebar_open,
             filtering: false,
             recent: Default::default(),
             loading_history: true,

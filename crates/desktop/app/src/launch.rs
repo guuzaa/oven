@@ -72,8 +72,8 @@ pub(crate) fn run(
                 }
             });
         }
-        let settings = runtime::preferences::load();
         let _ = configured.send(());
+        let settings = runtime::preferences::load();
         let titles = runtime::preferences::titles();
         (settings, runtime::preferences::pins(), titles)
     });
@@ -96,7 +96,7 @@ pub(crate) fn run(
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             let app_ready = started.elapsed();
-            let ((lang, general), pins, titles) = owner
+            let ((lang, general, layout), pins, titles) = owner
                 .rt
                 .block_on(preferences)
                 .expect("load desktop preferences");
@@ -109,6 +109,7 @@ pub(crate) fn run(
             crate::desktop::commands::install(cx);
             cx.set_global(lang);
             cx.set_global(general);
+            cx.set_global(layout);
             let shutdown = owner.clone();
             cx.on_app_quit(move |_| {
                 shutdown.shutdown();

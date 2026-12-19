@@ -70,7 +70,7 @@ fn desktop_defaults() {
             all_replies: true,
             expand_steps: true,
         };
-        preferences::save(None, Some(settings)).await.unwrap();
+        preferences::save_general(settings).await.unwrap();
         assert_eq!(preferences::load().1, settings);
     });
 }
@@ -101,58 +101,78 @@ fn recent_sessions_skip_missing_and_invalid_ids() {
 }
 
 #[test]
-fn desktop_preferences_migrate_once_and_preserve_config() {
+fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
     isolated(
-        "runtime::tests::desktop_preferences_migrate_once_and_preserve_config",
+        "runtime::tests::desktop_layout_keeps_language_settings_and_panel_edits_independent",
         async {
             use crate::i18n::Locale;
-            use preferences::{Appearance, General};
+            use preferences::{Appearance, General, Layout};
             let dir = dirs::config_home().unwrap();
             std::fs::create_dir_all(&dir).unwrap();
-            let path = dir.join("config.toml");
-            let original = "max_iters = 17 # keep\n[providers.example]\napi_key = 'fixture'\n";
-            std::fs::write(&path, original).unwrap();
-            let legacy = dir.join("desktop-settings.json");
-            let language = dir.join("desktop-language");
-            std::fs::write(
-                &legacy,
-                r#"{"mode":"ask","appearance":"Light","font_size":17}"#,
-            )
-            .unwrap();
-            std::fs::write(&language, "zh-CN").unwrap();
-            let (lang, general) = preferences::load();
+            let path = dir.join("desktop-layout.toml");
+            std::fs::write(&path, "language = 'zh-CN'\nappearance = 'dark'\nmode = 'ask'\nfont_size = 17 # size\nextra = true\n").unwrap();
+            let (lang, general, initial) = preferences::load();
             assert_eq!(lang, Locale::Zh);
-            assert_eq!(general.appearance, Appearance::Light);
+            assert_eq!(general.appearance, Appearance::Dark);
             assert_eq!(general.mode, Some(AgentMode::Ask));
             assert_eq!(general.font_size, 17);
-            let source = std::fs::read_to_string(&path).unwrap();
-            assert!(source.starts_with(original));
-            assert!(source.contains("[desktop]"));
-            assert!(source.contains("language = \"zh-CN\""));
-            assert!(source.contains("appearance = \"light\""));
-            let source = source.replace("font_size = 17", "font_size = 16 # size");
-            std::fs::write(&path, format!("{source}future_option = true\n")).unwrap();
-            assert_eq!(preferences::load().1.font_size, 16);
+            assert_eq!(initial, Layout::default());
             let next = General {
                 font_size: 19,
                 ..General::default()
             };
-            preferences::save(None, Some(next)).await.unwrap();
-            preferences::save(Some(Locale::Ko), None).await.unwrap();
+            preferences::save_layout(
+                initial,
+                Layout {
+                    sidebar_open: false,
+                    ..initial
+                },
+            )
+            .await
+            .unwrap();
+            preferences::save_general(next).await.unwrap();
+            preferences::save_language(Locale::Ko).await.unwrap();
+            preferences::save_layout(
+                initial,
+                Layout {
+                    workspace_open: true,
+                    ..initial
+                },
+            )
+            .await
+            .unwrap();
             let saved = std::fs::read_to_string(&path).unwrap();
-            assert!(saved.starts_with(original));
             assert!(saved.contains("font_size = 19 # size"));
-            assert!(saved.contains("future_option = true"));
+            assert!(saved.contains("extra = true"));
             assert!(!saved.contains("mode ="));
-            assert_eq!(preferences::load(), (Locale::Ko, next));
-            assert_eq!(std::fs::read_to_string(&language).unwrap(), "zh-CN");
             assert_eq!(
-                serde_json::from_slice::<General>(&std::fs::read(legacy).unwrap()).unwrap(),
-                general
+                preferences::load(),
+                (
+                    Locale::Ko,
+                    next,
+                    Layout {
+                        sidebar_open: false,
+                        workspace_open: true,
+                        ..initial
+                    }
+                )
             );
-            std::fs::write(&path, "[desktop").unwrap();
-            assert!(preferences::save(Some(lang), None).await.is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "[desktop");
+            assert!(!dir.join("config.toml").exists());
+            std::fs::write(
+                &path,
+                "sidebar_open = false\nworkspace_width = nan\nchat_width = -12.0\n",
+            )
+            .unwrap();
+            assert_eq!(
+                preferences::load().2,
+                Layout {
+                    sidebar_open: false,
+                    ..initial
+                }
+            );
+            std::fs::write(&path, "[broken").unwrap();
+            assert!(preferences::save_language(lang).await.is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "[broken");
         },
     );
 }
@@ -170,7 +190,7 @@ fn restore_project_during_window_creation() {
                 let workers = Workers::new(tokio::runtime::Runtime::new().unwrap());
                 let (configured, signal) = tokio::sync::oneshot::channel();
                 let startup = workers.startup(None, signal);
-                // Sidebar reads can finish even while config migration holds the session.
+                // Sidebar reads can finish even while the model cache is loading.
                 assert_eq!(
                     startup.recent.blocking_recv().unwrap(),
                     std::slice::from_ref(&project)

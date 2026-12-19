@@ -84,7 +84,7 @@ impl Fixture {
         let project = home.path().join("示例 项目");
         let settings = home.path().join(".oven");
         fs::create_dir_all(settings.join("sessions"))?;
-        fs::write(settings.join("desktop-language"), "zh-CN")?;
+        fs::write(settings.join("desktop-layout.toml"), "language = 'zh-CN'\n")?;
         fs::create_dir_all(project.join(".oven/memory"))?;
         fs::write(
             project.join(".oven/memory/upgrade.md"),
@@ -149,10 +149,6 @@ impl Fixture {
         ensure!(
             fs::read_to_string(&self.session)? == self.original,
             "session changed"
-        );
-        ensure!(
-            fs::read_to_string(self.home.path().join(".oven/desktop-language"))? == "zh-CN",
-            "language changed"
         );
         Ok(())
     }

@@ -54,13 +54,14 @@ fn isolated(
     let workers = std::sync::Arc::new(crate::runtime::Workers::new(
         tokio::runtime::Runtime::new().unwrap(),
     ));
-    let (lang, general) = crate::runtime::preferences::load();
+    let (lang, general, layout) = crate::runtime::preferences::load();
     let pins = crate::runtime::preferences::pins();
     let (configured, ready) = tokio::sync::oneshot::channel();
     configured.send(()).unwrap();
     let startup = workers.startup(Some(project), ready);
     cx.set_global(lang);
     cx.set_global(general);
+    cx.set_global(layout);
     let window = cx.open_window(crate::minimum_size(), |w, cx| {
         Desktop::new(workers.clone(), startup, pins, w, cx)
     });

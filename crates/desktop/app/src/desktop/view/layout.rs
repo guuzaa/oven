@@ -8,12 +8,25 @@ const MARK: f32 = 16.;
 pub(in crate::desktop) struct ChatLayout {
     sidebar_hidden: SpringState,
     sidebar_frame: Option<Instant>,
-    width: Option<Pixels>,
+    width: Pixels,
     pub(super) composer_top: Rc<Cell<Option<Pixels>>>,
     drag: Option<Drag>,
     handles_until: Option<Instant>,
     pub(super) current: Cell<Option<(ChatId, usize)>>,
     pub(in crate::desktop) scroll: UniformListScrollHandle,
+}
+
+impl ChatLayout {
+    pub(in crate::desktop) fn new(layout: &runtime::preferences::Layout) -> Self {
+        Self {
+            sidebar_hidden: SpringState {
+                position: if layout.sidebar_open { 0. } else { 1. },
+                velocity: 0.,
+            },
+            width: px(layout.chat_width),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -42,11 +55,8 @@ impl Drag {
 
 impl Desktop {
     pub(super) fn advance_sidebar(&mut self, w: &mut Window, cx: &App) {
-        let target = if self.sidebar.open || self.active.is_none() {
-            0.
-        } else {
-            1.
-        };
+        let welcome = self.active.is_none() && !self.navigation.loading();
+        let target = if self.sidebar.open || welcome { 0. } else { 1. };
         let layout = &mut self.chat_layout;
         if layout.sidebar_frame.is_none() && layout.sidebar_hidden.position == target {
             return;
@@ -82,10 +92,7 @@ impl Desktop {
     }
 
     pub(super) fn chat_width(&self, w: &Window) -> Pixels {
-        constrain(
-            self.chat_layout.width.unwrap_or(px(ui::CONTENT)),
-            self.available_width(w),
-        )
+        constrain(self.chat_layout.width, self.available_width(w))
     }
 
     fn expire_resize_handles(&mut self, cx: &mut Context<Self>) -> Option<Instant> {
@@ -139,6 +146,7 @@ impl Desktop {
                 .when(right, |b| b.right_0())
                 .when(!right, |b| b.left_0())
                 .id(("chat-width", right as usize))
+                .debug_selector(move || if right { "chat-right" } else { "chat-left" }.into())
                 .aria_label(self.t(Key::ResizeChat))
                 .cursor_col_resize()
                 .group("resize-chat")
@@ -182,13 +190,20 @@ impl Desktop {
             })
     }
 
+    fn finish_chat_resize(&mut self, cx: &mut Context<Self>) {
+        self.chat_layout.drag = None;
+        self.remember_layout(cx, |layout| {
+            layout.chat_width = self.chat_layout.width.into()
+        });
+        self.show_resize_handles(cx);
+        cx.notify();
+    }
+
     pub(super) fn resize_layer(&self, cx: &Context<Self>) -> Option<Div> {
         let drag = self.chat_layout.drag?;
-        let end = cx.listener(|s, _: &MouseUpEvent, _, cx| {
-            s.chat_layout.drag = None;
-            s.show_resize_handles(cx);
-            cx.notify();
-        });
+        let end = |s: &mut Desktop, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Desktop>| {
+            s.finish_chat_resize(cx);
+        };
         Some(
             div()
                 .absolute()
@@ -197,23 +212,14 @@ impl Desktop {
                 .cursor_col_resize()
                 .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
                     if e.dragging() {
-                        s.chat_layout.width =
-                            Some(drag.resized(e.position.x, s.available_width(w)));
-                    } else {
-                        s.chat_layout.drag = None;
-                        s.show_resize_handles(cx);
-                    }
-                    cx.notify();
-                }))
-                .on_mouse_up(MouseButton::Left, end)
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|s, _, _, cx| {
-                        s.chat_layout.drag = None;
-                        s.show_resize_handles(cx);
+                        s.chat_layout.width = drag.resized(e.position.x, s.available_width(w));
                         cx.notify();
-                    }),
-                ),
+                    } else {
+                        s.finish_chat_resize(cx);
+                    }
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(end))
+                .on_mouse_up_out(MouseButton::Left, cx.listener(end)),
         )
     }
 

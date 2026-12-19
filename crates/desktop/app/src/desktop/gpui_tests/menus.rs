@@ -50,6 +50,16 @@ fn menus_follow_language_and_project_availability(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn search_reveals_the_sidebar_without_changing_the_saved_layout(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_keystrokes("secondary-b secondary-f");
+    ui.step(|d, _, cx| {
+        assert!(d.sidebar.open && d.sidebar.filtering);
+        assert!(!cx.global::<runtime::preferences::Layout>().sidebar_open);
+    });
+}
+
+#[gpui::test]
 fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|_, w, cx| {

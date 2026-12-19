@@ -34,7 +34,7 @@ def measure(binary, language):
         project = Path(tmp) / "示例 项目"
         settings = home / ".oven"
         settings.mkdir(parents=True)
-        (settings / "desktop-language").write_text(language, encoding="utf-8")
+        (settings / "desktop-layout.toml").write_text(f'language = "{language}"\n', encoding="utf-8")
         notes = project / ".oven" / "memory"
         notes.mkdir(parents=True)
         for i in range(1000):

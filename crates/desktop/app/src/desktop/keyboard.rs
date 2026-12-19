@@ -351,6 +351,7 @@ impl Desktop {
             self.clear_search(cx);
         }
         self.sidebar.open = !self.sidebar.open;
+        self.remember_layout(cx, |layout| layout.sidebar_open = self.sidebar.open);
         self.refocus = !self.sidebar.open && self.sidebar.search.read(cx).focus.is_focused(w);
         cx.notify();
     }
