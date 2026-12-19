@@ -117,6 +117,7 @@ export default {
     build: "Build from source",
   },
   release: {
+    tui: "TUI",
     plugins: "JavaScript plugins",
     usage: "Usage and traces",
     models: "Models and TUI",

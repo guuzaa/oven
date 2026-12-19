@@ -109,6 +109,7 @@ export default {
     build: "从源码构建",
   },
   release: {
+    tui: "终端界面",
     plugins: "JavaScript 插件",
     usage: "用量与执行记录",
     models: "模型与终端界面",

@@ -115,6 +115,7 @@ export default {
     build: "ソースからビルド",
   },
   release: {
+    tui: "ターミナル UI",
     plugins: "JavaScript プラグイン",
     usage: "使用量とトレース",
     models: "モデルと TUI",

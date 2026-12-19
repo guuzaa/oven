@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.1] - 2026-12-19
+
+### Desktop
+- Open a resizable workspace beside the chat for files, changes, a terminal, traces, the checklist and a browser. Plugins can add command panels.
+- Oven remembers whether the sidebar and workspace are open, along with your preferred chat and workspace widths. A filled panel in the toolbar icon shows which side is open.
+- Desktop saves language, general preferences and layout in `~/.oven/desktop-layout.toml`. Previous preferences are not imported. Use **Settings → General** to set them again.
+- Custom conversation titles now travel with the session file. Clear a title to show the first user message again. Previous local titles are not imported.
+- Keep editing when a question or approval arrives. The workspace keeps keyboard focus until you return to chat. Opening the model picker reveals it on narrow windows.
+- Preserve CRLF pairs when editing files. New lines and pasted text follow the first line ending in the file.
+- Attach files by path alongside images. File cards distinguish relative paths from full paths before you send.
+- Queue follow-ups and branch from saved answers during generation. See message times and the answering model on hover.
+- Follow a saved conversation from another window or terminal in read-only mode. Keep local drafts and attachments when another writer blocks project deletion.
+
+### TUI
+- Answer questions in a separate editor without disturbing your draft, attachments or open picker. Press Esc to return to the choices and resume your unfinished answer later.
+- Press Esc once to see what will happen and again within one second to withdraw a queued message, cancel a turn or rewind. If the action or queued message changes, confirmation starts over.
+- Keep the current mode, prompt choices and relevant keyboard shortcuts visible on small terminals, even while viewing a subagent's transcript.
+- Paste a filter into the `/model` picker to narrow the results. Pasting during an approval or while viewing a subagent leaves your draft untouched.
+- Press Esc in `/setup` to revisit earlier steps without losing the gateway ID, URL or protocol selection. The API key prompt identifies the provider and lets you keep an existing key by leaving the field blank.
+- Use `oven -s ID` or `oven -c` to follow saved messages in read-only mode while another terminal or Desktop writes to the session. Press `q` to exit and reopen the session after the writer closes to resume editing.
+
+### Downloads and documentation
+- Desktop packages now include the matching CLI. Added packages for Windows ARM64 and Ubuntu x64.
+- Use `oven desktop -C <directory>` to launch the desktop app without waiting for it to exit. Use `oven tui` for terminal chat.
+
 ## [0.3.0] - 2026-12-19
 
 ### JavaScript plugins
