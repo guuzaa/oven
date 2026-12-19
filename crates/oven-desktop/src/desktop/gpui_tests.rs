@@ -1,6 +1,6 @@
 mod conversation;
 mod events;
-mod fixture;
+pub(super) mod fixture;
 mod menus;
 mod providers;
 mod questions;

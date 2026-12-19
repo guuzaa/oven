@@ -256,6 +256,7 @@ impl Desktop {
                 let selected = c.composer.command_cursor == Some(i);
                 footer = footer.child(
                     t.button(("plugin-command", i), format!("/{name}"), false)
+                        .debug_selector(move || format!("command-{i}"))
                         .justify_start()
                         .aria_selected(selected)
                         .when(selected, |b| b.bg(rgb(t.selected)))
@@ -557,6 +558,7 @@ impl Desktop {
                     .gap_2()
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("image-drop")
+                    .debug_selector(|| "composer".into())
                     .when(pending.is_none(), |card| {
                         card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                             s.attach_paths(paths.paths().to_vec(), cx)
@@ -569,9 +571,11 @@ impl Desktop {
                         })
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
+                        let field = div().px_1();
+                        #[cfg(test)]
+                        let field = scenarios::observation::track_draft(field, cx);
                         card.child(
-                            div()
-                                .px_1()
+                            field
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|s, _, _, cx| {
@@ -612,6 +616,7 @@ impl Desktop {
                                     .child(
                                         self.mention_list(c, cx)
                                             .id("mention-list")
+                                            .debug_selector(|| "mention-list".into())
                                             .occlude()
                                             .max_h(w.viewport_size().height * 0.4)
                                             .overflow_y_scroll()

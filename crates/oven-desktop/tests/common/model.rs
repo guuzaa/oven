@@ -14,6 +14,7 @@ use std::{
     convert::Infallible,
     fmt::Write,
     fs,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -26,6 +27,7 @@ const PROMPT: &str = "首次对话测试";
 
 #[derive(Default)]
 struct Model {
+    partial_seen: PathBuf,
     rejected: AtomicUsize,
     requests: std::sync::Mutex<Vec<Value>>,
 }
@@ -93,10 +95,13 @@ async fn reply(
     };
     let chunks = stream::iter(parts).then(move |part| {
         let wire_model = wire_model.clone();
+        let model = model.clone();
         async move {
-            // Leave time for the driver to observe an incomplete response.
+            // The parent streams the remainder only after the child saw the first chunk.
             if part == "回复" {
-                tokio::time::sleep(Duration::from_millis(800)).await;
+                while !model.partial_seen.is_file() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
             }
             if part == "[DONE]" {
                 return Ok(Event::default().data(part));
@@ -187,7 +192,10 @@ async fn run_chat(test: &str, with_stylesheet: bool) -> Result<(tempfile::TempDi
     }
     fs::write(grants.join(grant), "approved\n")?;
 
-    let model = Arc::new(Model::default());
+    let model = Arc::new(Model {
+        partial_seen: home.join(super::PARTIAL_SEEN),
+        ..Default::default()
+    });
     let router = Router::new()
         .route("/v1/models", get(models))
         .route("/v1/chat/completions", post(reply))

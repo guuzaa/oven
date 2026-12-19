@@ -85,6 +85,7 @@ impl Desktop {
             .child(
                 t.modal_surface()
                     .id("settings-dialog")
+                    .debug_selector(|| "settings-dialog".into())
                     .occlude()
                     .size_full()
                     .max_w(px(820.))
@@ -276,6 +277,7 @@ impl Desktop {
             for (i, label) in labels.into_iter().enumerate() {
                 list = list.child(
                     t.button(("settings-choice", i), label, false)
+                        .debug_selector(move || format!("settings-choice-{i}"))
                         .justify_between()
                         .aria_selected(i == selected)
                         .when(i == selected, |b| b.child(Icon::Check.draw(14.)))

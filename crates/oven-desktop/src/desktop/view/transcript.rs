@@ -113,6 +113,7 @@ impl Reading {
             });
             actions = actions.child(
                 t.icon_button((id, index), label, icon.draw(15.))
+                    .debug_selector(move || format!("{id}-{index}"))
                     .w(px(28.))
                     .text_color(rgb(t.muted))
                     .on_click(move |_, w, cx| {

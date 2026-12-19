@@ -1,4 +1,4 @@
-//! Each GPUI test runs with a temporary HOME, isolated from parallel tests.
+//! Worker scenarios run with a temporary HOME. In-memory scenarios use the GPUI fixture.
 //! Only retry while awaiting a worker or layout.
 use super::{ChatId, Desktop, Panel, Section};
 use crate::{i18n::Key, model::RowKind};
@@ -13,8 +13,11 @@ mod first_chat;
 mod image_review;
 mod language;
 mod memory;
+pub(super) mod observation;
 mod projects;
 mod settings;
+#[cfg(debug_assertions)]
+mod stability;
 
 #[path = "../common/mod.rs"]
 mod common;

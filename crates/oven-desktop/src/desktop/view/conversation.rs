@@ -128,6 +128,7 @@ impl Desktop {
     pub(super) fn empty_chat(&self, w: &Window, chat: Option<&Chat>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let intro = column()
+            .debug_selector(|| "intro".into())
             .items_center()
             .gap_2()
             .pb_4()

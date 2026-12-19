@@ -34,7 +34,7 @@ fn state() -> AppState {
     }
 }
 
-pub(super) fn add_chat(d: &mut Desktop, cx: &mut Context<Desktop>) -> ChatId {
+pub(in crate::desktop) fn add_chat(d: &mut Desktop, cx: &mut Context<Desktop>) -> ChatId {
     let id = d.navigation.begin(None).unwrap();
     assert!(d.navigation.finish(id, None));
     let root = std::path::PathBuf::from("fixture");
@@ -50,7 +50,7 @@ pub(super) fn add_chat(d: &mut Desktop, cx: &mut Context<Desktop>) -> ChatId {
     id
 }
 
-pub(super) struct Ui {
+pub(in crate::desktop) struct Ui {
     view: Entity<Desktop>,
     pub cx: VisualTestContext,
 }

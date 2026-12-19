@@ -205,6 +205,7 @@ impl Desktop {
                 ),
             );
         let menu = bar()
+            .debug_selector(|| "model-menu".into())
             .gap_0()
             .h((w.viewport_size().height * 0.42).min(px(368.)))
             .rounded(px(ui::PANEL_RADIUS))

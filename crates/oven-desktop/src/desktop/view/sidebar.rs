@@ -31,6 +31,7 @@ impl Desktop {
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut side = column()
+            .debug_selector(|| "sidebar".into())
             .h_full()
             .w(width(w))
             .flex_shrink_0()

@@ -9,6 +9,8 @@ use std::{
 use tempfile::TempDir;
 use tokio::process::Command;
 
+pub const PARTIAL_SEEN: &str = ".partial-seen";
+
 mod process;
 use process::{check_recent, run};
 

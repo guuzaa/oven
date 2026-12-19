@@ -85,51 +85,7 @@ fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
         assert!(select_second_model(desktop, active, w, cx));
         Some(())
     })?;
-    run.step(
-        "Then the original draft can be sent once",
-        |desktop, _, cx| {
-            let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            if !chat.idle() || chat.frame.levels.model != "fixture/second" {
-                return None;
-            }
-            let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
-            if chat.model_menu
-                || chat.panel() != Panel::Chat
-                || chat.frame.levels.provider.base_url.as_deref()
-                    != Some(&format!("http://127.0.0.1:{port}/v1"))
-                || chat.composer.draft.read(cx).text != "/review 首次对话测试"
-            {
-                panic!("unexpected Selected state");
-            }
-            assert!(chat.can_submit_message(cx));
-            // Warm the cache, then exercise the same invalidation path as Enter.
-            desktop.groups(cx);
-            desktop.chat_action(active, cx, crate::desktop::Chat::send);
-            assert!(!desktop.chats[&active].can_submit_message(cx));
-            assert!(
-                desktop
-                    .groups(cx)
-                    .iter()
-                    .flat_map(|g| &g.chats)
-                    .any(|item| item.title.as_str() == "/review 首次对话测试")
-            );
-            Some(())
-        },
-    )?;
-    run.step("Then a partial reply appears", |desktop, _, _| {
-        let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        if !chat
-            .frame
-            .live
-            .iter()
-            .any(|r| r.kind == RowKind::Assistant && r.body == "流式")
-        {
-            return None;
-        }
-        Some(())
-    })?;
+    send_and_observe(run)?;
     run.step("When the completed chat is searched", |desktop, w, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -159,6 +115,118 @@ fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
         assert!(check_search(desktop, active, w, cx));
         Some(())
     })?;
+    Ok(())
+}
+
+fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
+    run.step(
+        "Then the original draft can be sent once",
+        |desktop, _, cx| {
+            let active = desktop.active?;
+            let chat = desktop.chats.get_mut(&active)?;
+            if !chat.idle() || chat.frame.levels.model != "fixture/second" {
+                return None;
+            }
+            let port = std::env::var("OVEN_TEST_PORT").ok()?.parse::<u16>().ok()?;
+            if chat.model_menu
+                || chat.panel() != Panel::Chat
+                || chat.frame.levels.provider.base_url.as_deref()
+                    != Some(&format!("http://127.0.0.1:{port}/v1"))
+                || chat.composer.draft.read(cx).text != "/review 首次对话测试"
+            {
+                panic!("unexpected Selected state");
+            }
+            assert!(chat.can_submit_message(cx));
+            desktop.groups(cx);
+            Some(())
+        },
+    )?;
+    let recording = observation::Recording::start(&mut run.app);
+    #[cfg(debug_assertions)]
+    {
+        let send = run.app.debug_bounds("send").expect("send first draft");
+        run.app.simulate_click(send.center(), Default::default());
+    }
+    #[cfg(not(debug_assertions))]
+    run.app.simulate_keystrokes("enter");
+    run.step(
+        "Then the sidebar reflects the submitted draft",
+        |desktop, _, cx| {
+            let active = desktop.active?;
+            assert!(!desktop.chats[&active].can_submit_message(cx));
+            assert!(
+                desktop
+                    .groups(cx)
+                    .iter()
+                    .flat_map(|g| &g.chats)
+                    .any(|item| item.title.as_str() == "/review 首次对话测试")
+            );
+            Some(())
+        },
+    )?;
+    run.step("Then a partial reply appears", |desktop, _, _| {
+        let chat = desktop.chats.get(&desktop.active?)?;
+        chat.frame
+            .live
+            .iter()
+            .any(|r| r.kind == RowKind::Assistant && r.body == "流式")
+            .then_some(())
+    })?;
+    let samples = recording.take("send first message");
+    let initial = samples.first().unwrap();
+    assert!(initial.empty, "{samples:?}");
+    let docked = samples.last().unwrap().draft.unwrap();
+    assert!(
+        docked.top() > initial.draft.unwrap().top() && docked.bottom() <= initial.window.height,
+        "{samples:?}"
+    );
+    let first = samples
+        .iter()
+        .position(|s| !s.empty)
+        .expect("conversation mounted");
+    for sample in &samples[..first] {
+        assert!(
+            sample.matches(initial.draft.unwrap()),
+            "empty chat jumped: {samples:?}"
+        );
+    }
+    for sample in &samples[first..] {
+        assert!(
+            !sample.empty && sample.matches(docked),
+            "first message jumped: {samples:?}"
+        );
+    }
+    #[cfg(debug_assertions)]
+    {
+        assert!(run.app.debug_bounds("intro").is_none());
+        assert!(run.app.debug_bounds("cancel").is_some());
+    }
+    std::fs::write(
+        fixture_home(".first-chat-test")?.join(common::PARTIAL_SEEN),
+        "",
+    )?;
+    run.step("Then the response is committed", |desktop, _, _| {
+        let chat = desktop.chats.get(&desktop.active?)?;
+        if !chat.idle() {
+            return None;
+        }
+        let rows = &chat.frame.history.rows;
+        assert_eq!(rows.iter().filter(|r| r.kind == RowKind::User).count(), 1);
+        assert_eq!(rows.last().unwrap().body, "流式回复");
+        Some(())
+    })?;
+    let completed = recording.take("commit streaming reply");
+    assert!(
+        completed.iter().all(|s| !s.empty && s.matches(docked)),
+        "reply jumped: {completed:?}"
+    );
+    #[cfg(debug_assertions)]
+    {
+        assert!(run.app.debug_bounds("cancel").is_none());
+        assert!(run.app.debug_bounds("send").is_some());
+    }
+    run.app
+        .update(|_, cx| cx.remove_global::<observation::Recording>());
     Ok(())
 }
 

@@ -160,6 +160,7 @@ impl Desktop {
     fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut head = bar()
+            .debug_selector(|| "chat-header".into())
             .w_full()
             .h(px(ui::HEADER))
             .px_4()
@@ -192,6 +193,7 @@ impl Desktop {
             head = head.child(
                 column()
                     .id("chat-title")
+                    .debug_selector(|| "chat-title".into())
                     .flex_1()
                     .px_2()
                     .h_full()
@@ -541,7 +543,9 @@ impl Render for Desktop {
                 root.child(self.settings_overlay(w, cx))
             });
         #[cfg(test)]
-        let root = root.children(probe);
+        let root = root
+            .children(probe)
+            .children(scenarios::observation::probe(cx));
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
         root.when_some(self.preview.clone(), |root, image| {
             root.child(

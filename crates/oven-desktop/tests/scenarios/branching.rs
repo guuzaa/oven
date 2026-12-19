@@ -25,21 +25,23 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
         assert!(desktop.menu.is_none());
         Some(())
     })?;
-    let (original, button) = run.step("When the footer creates a branch", |desktop, _, _| {
-        let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        let bounds = chat
-            .list
-            .bounds_for_item(chat.list.item_count().checked_sub(1)?)?;
-        // Hit the first control at the bottom of the answer, below the text.
-        let position = gpui::point(
-            bounds.left() + px(24. + 24. + 12. + 14.),
-            bounds.bottom() - px(25.),
-        );
-        let original = chat.frame.levels.session.id.clone()?;
-        Some((original, position))
+    let original = run.step("When the footer creates a branch", |desktop, _, _| {
+        let chat = &desktop.chats[&desktop.active?];
+        chat.frame.levels.session.id.clone()
     })?;
-    run.app.simulate_click(button, Default::default());
+    #[cfg(debug_assertions)]
+    {
+        let branch = run
+            .app
+            .debug_bounds("branch-1")
+            .expect("first answer branch");
+        run.app.simulate_click(branch.center(), Default::default());
+    }
+    #[cfg(not(debug_assertions))]
+    run.step("Branch the first answer", |d, _, cx| {
+        d.branch(1, None, cx);
+        Some(())
+    })?;
     run.step(
         "Then the new session retains the reply",
         |desktop, w, cx| {

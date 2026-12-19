@@ -62,8 +62,13 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Mode));
         Some(())
     })?;
-    run.app
-        .simulate_click(gpui::point(px(650.), px(190.)), Default::default());
+    #[cfg(debug_assertions)]
+    {
+        let ask = run.app.debug_bounds("settings-choice-1").expect("Ask mode");
+        run.app.simulate_click(ask.center(), Default::default());
+    }
+    #[cfg(not(debug_assertions))]
+    run.app.simulate_keystrokes("down enter");
     run.step(
         "Then the default changes and can be reset",
         |desktop, w, cx| {

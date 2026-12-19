@@ -401,12 +401,27 @@ trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
 The [desktop scenarios](../crates/oven-desktop/tests/scenarios/mod.rs) use
-`#[gpui::test]` and `TestAppContext`. Each test launches its own copy of the
+`#[gpui::test]` and `TestAppContext`. Scenarios with workers launch a copy of the
 Rust test executable with an exact test filter, a temporary home and an
 isolated working directory. This lets real Tokio workers use the filesystem
 and loopback HTTP without changing the environment of other tests.
 Restart scenarios launch the same test twice with the same temporary home.
 Run one scenario with `cargo test -p oven-desktop scenarios::language`.
+
+Run `cargo test --locked -p oven-desktop scenarios::stability` in the default
+debug profile. GPUI records element selectors only with debug assertions.
+Most [stability tests](../crates/oven-desktop/tests/scenarios/stability.rs)
+drive an in-memory chat through controlled updates. File suggestions use an
+isolated project and the real file index. The resize test covers 780 × 580,
+1080 × 760 and 1440 × 900 in Chinese and English with both themes.
+
+For a jump that disappears before the next action, start a
+[recording](../crates/oven-desktop/tests/scenarios/observation.rs) before
+the action. Call `stable` to compare the draft bounds on each GPUI paint
+with a one-pixel tolerance, or `take` to check an intentional transition.
+Use `debug_bounds` at checkpoints for individual buttons and menus.
+The headless tests check geometry and interaction. Check font rendering,
+colors and GPU flicker in a native window.
 
 | Test | What it verifies |
 | --- | --- |
@@ -420,6 +435,9 @@ Run one scenario with `cargo test -p oven-desktop scenarios::language`.
 | `switch_interface_languages_without_translating_user_content` | Switching languages preserves a draft, cancellation and restart preserve the selected language |
 
 The first-chat server listens on loopback and uses dummy credentials.
+It waits for the test to observe the partial reply before streaming the
+remainder. The test checks that the composer docks once and stays in place
+as the completed reply moves into history.
 The native `--window-check` entry point only verifies that a packaged app
 opens its project and shuts down its workers.
 
