@@ -55,7 +55,7 @@ fn project_turn(envelope: &AgentEventEnvelope, event: &TurnEvent) {
             ?cache_hit_bps,
             "tool discovery"
         ),
-        TurnEvent::StepStarted { index } => event!(info, envelope, index, "step started"),
+        TurnEvent::StepStarted { index, .. } => event!(info, envelope, index, "step started"),
         TurnEvent::StepFinished {
             index,
             stop,

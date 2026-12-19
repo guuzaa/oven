@@ -88,6 +88,9 @@ pub enum TurnEvent {
     /// so a driver can report loop progress without reading the agent.
     StepStarted {
         index: usize,
+        /// Model selected for this request. Older traces only record the turn model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     StepFinished {
         index: usize,

@@ -89,6 +89,10 @@ impl Agent {
         step.refresh()?;
         self.refresh_groups();
         self.selection = step.selection_snapshot();
+        sink.emit(AgentEvent::Turn(TurnEvent::StepStarted {
+            index,
+            model: Some(self.model().to_string()),
+        }));
         let mut context = match &step.hooks {
             Some(hooks) => hooks.context(step, index).await?,
             None => Default::default(),
@@ -377,7 +381,6 @@ impl Agent {
             loop {
                 for _ in 0..policy.max_iters {
                     index += 1;
-                    sink.emit(AgentEvent::Turn(TurnEvent::StepStarted { index }));
                     let mut step_ctx = turn_ctx.for_step(self.selection());
                     let step = self.step_with_context(sink, &mut step_ctx, index).await?;
                     turn_ctx.continuation = None;

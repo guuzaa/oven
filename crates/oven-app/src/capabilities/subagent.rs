@@ -621,7 +621,7 @@ impl CountingSink {
                     entry.info.tool_calls += 1;
                 });
             }
-            AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+            AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
                 let index = *index as u32;
                 self.owner.update(self.id, |entry| entry.info.steps = index);
             }

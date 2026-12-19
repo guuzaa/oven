@@ -355,7 +355,7 @@ impl Builder {
     fn turn_event(&mut self, key: TurnKey, turn: &TurnEvent, at_ms: u64) {
         match turn {
             TurnEvent::ToolDiscovery { .. } | TurnEvent::Started | TurnEvent::Context { .. } => {}
-            TurnEvent::StepStarted { index } => {
+            TurnEvent::StepStarted { index, .. } => {
                 let node = self.turns[&key].node;
                 let step = self.push(
                     Some(node),
@@ -717,7 +717,10 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(1, 1, 5, started(1)),
                 at(1, 1, 9, finished(1)),
@@ -741,7 +744,10 @@ mod tests {
                     1,
                     1,
                     100,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(
                     1,
@@ -771,7 +777,10 @@ mod tests {
                 1,
                 1,
                 500,
-                AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
             )]),
             false,
         );
@@ -790,13 +799,19 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(
                     1,
                     1,
                     10,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 2 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 2,
+                        model: None,
+                    }),
                 ),
                 at(
                     1,
@@ -887,7 +902,10 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(1, 1, 5, started(1)),
                 at(
@@ -919,7 +937,10 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(
                     1,
@@ -1005,7 +1026,10 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(1, 1, 5, said("It has a ")),
                 at(1, 1, 10, said("main function.")),
@@ -1029,7 +1053,10 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(1, 1, 5, said("It has a ")),
                 at(1, 1, 10, said("main function.")),
@@ -1063,7 +1090,10 @@ mod tests {
                     1,
                     1,
                     0,
-                    AgentEvent::Turn(TurnEvent::StepStarted { index: 1 }),
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
                 ),
                 at(1, 1, 5, started(1)),
                 at(

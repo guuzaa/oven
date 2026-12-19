@@ -890,6 +890,7 @@ fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::Started)));
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::StepStarted {
         index: 1,
+        model: None,
     })));
     t.on_event(&tool_start(1, "file_edit", file_edit_input()));
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
@@ -901,6 +902,7 @@ fn two_edits_without_thinking(between: &[AppEvent]) -> Transcript {
     })));
     t.on_event(&agent(AgentEvent::Turn(TurnEvent::StepStarted {
         index: 2,
+        model: None,
     })));
     for event in between {
         t.on_event(event);

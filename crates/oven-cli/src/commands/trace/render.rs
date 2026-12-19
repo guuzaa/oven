@@ -195,7 +195,13 @@ mod tests {
     fn the_tree_says_what_happened_and_when() {
         let trace = trace(vec![
             envelope(1_000, AgentEvent::Turn(TurnEvent::Started)),
-            envelope(1_930, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+            envelope(
+                1_930,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
+            ),
             envelope(
                 2_430,
                 AgentEvent::Turn(TurnEvent::StepFinished {
@@ -288,8 +294,20 @@ mod tests {
     #[test]
     fn the_tree_puts_the_events_back_in_the_order_they_happened() {
         let mut trace = trace(vec![
-            envelope(2_000, AgentEvent::Turn(TurnEvent::StepStarted { index: 2 })),
-            envelope(1_000, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+            envelope(
+                2_000,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 2,
+                    model: None,
+                }),
+            ),
+            envelope(
+                1_000,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
+            ),
         ]);
         trace.base_elapsed_ms = 1_000;
 
@@ -343,7 +361,13 @@ mod tests {
     fn the_agent_the_turn_and_the_step_nest() {
         let trace = trace(vec![
             envelope(0, AgentEvent::Turn(TurnEvent::Started)),
-            envelope(0, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+            envelope(
+                0,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
+            ),
             envelope(
                 900,
                 AgentEvent::Tool(ToolEvent::Started {
@@ -383,7 +407,13 @@ mod tests {
     #[test]
     fn the_output_of_a_call_sits_under_the_call() {
         let trace = trace(vec![
-            envelope(0, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+            envelope(
+                0,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
+            ),
             envelope(
                 10,
                 AgentEvent::Tool(ToolEvent::Started {

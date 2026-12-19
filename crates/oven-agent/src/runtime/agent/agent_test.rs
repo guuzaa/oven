@@ -126,7 +126,7 @@ fn assert_valid_event_sequence(events: &[AgentEvent]) {
     let mut open_step = 0;
     for event in events {
         match event {
-            AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+            AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
                 assert_eq!(*index, open_step + 1, "steps count from 1: {events:?}");
                 open_step = *index;
             }

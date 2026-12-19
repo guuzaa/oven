@@ -109,7 +109,7 @@ pub fn tasks(events: &[AgentEventEnvelope], damaged: usize) -> Tasks {
             turns.insert(key, (task, pricing(model), Some(model.as_str())));
             continue;
         }
-        let (index, price, model) = *turns.entry(key).or_insert_with(|| {
+        let (index, price, model) = turns.entry(key).or_insert_with(|| {
             tasks.push(TaskUsage {
                 incomplete: true,
                 total: Totals {
@@ -120,7 +120,19 @@ pub fn tasks(events: &[AgentEventEnvelope], damaged: usize) -> Tasks {
             });
             (tasks.len() - 1, None, None)
         });
+        let index = *index;
         let task = &mut tasks[index];
+        if let AgentEvent::Turn(TurnEvent::StepStarted {
+            model: Some(selected),
+            ..
+        }) = &e.event
+            && *model != Some(selected.as_str())
+        {
+            *price = pricing(selected);
+            *model = Some(selected.as_str());
+            task.models.entry(selected.clone()).or_default().unpriced |= task.incomplete;
+        }
+        let (price, model) = (*price, *model);
         if let AgentEvent::Tool(ToolEvent::Started { call_id, .. }) = &e.event {
             calls.insert((e.agent_id, *call_id), index);
         }
@@ -161,7 +173,12 @@ mod tests {
                 parent,
             })
         };
-        let step = || AgentEvent::Turn(TurnEvent::StepStarted { index: 1 });
+        let step = || {
+            AgentEvent::Turn(TurnEvent::StepStarted {
+                index: 1,
+                model: None,
+            })
+        };
         let usage = Usage {
             input_tokens: 1_000_000,
             output_tokens: 100_000,
@@ -200,6 +217,28 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models["deepseek/deepseek-v4-pro"].input, 1_000_000);
         assert!((models.values().map(|m| m.cost().unwrap()).sum::<f64>() - 3.668).abs() < 1e-9);
+        let switched = tasks(
+            &[
+                events[0].clone(),
+                events[1].clone(),
+                events[2].clone(),
+                event(
+                    root,
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 2,
+                        model: Some("deepseek/deepseek-v4-pro".into()),
+                    }),
+                ),
+                event(root, AgentEvent::Usage { usage }),
+            ],
+            0,
+        );
+        assert_eq!(switched.usage.len(), 1);
+        assert_eq!(switched.usage[0].total.cost(), task.cost());
+        assert_eq!(
+            switched.usage[0].models["deepseek/deepseek-v4-pro"].input,
+            1_000_000
+        );
         let mut retried = events.to_vec();
         retried.push(event(
             child,

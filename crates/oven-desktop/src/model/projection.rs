@@ -84,7 +84,7 @@ impl Projection {
                     if self.frame.recovering => {}
                 AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
                 AgentEvent::Stream(event) => live::stream(&mut self.frame.live, event),
-                AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+                AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
                     self.frame.recovering = false;
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.step = Some(*index);

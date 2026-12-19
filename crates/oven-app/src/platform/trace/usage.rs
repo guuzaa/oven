@@ -63,7 +63,12 @@ async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), Trace
         };
         let key = (run, event.agent_id, event.turn_id);
         let usage = match event.event {
-            AgentEvent::Turn(TurnEvent::Context { model, .. }) => {
+            AgentEvent::Turn(
+                TurnEvent::Context { model, .. }
+                | TurnEvent::StepStarted {
+                    model: Some(model), ..
+                },
+            ) => {
                 models.insert(key, model);
                 continue;
             }
@@ -213,6 +218,25 @@ mod tests {
                 },
             )
         };
+        let switched = [
+            context(1, "alpha"),
+            response(1, 1),
+            event(
+                1,
+                1,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 2,
+                    model: Some("beta".into()),
+                }),
+            ),
+            response(1, 1),
+        ];
+        let path = dir.join("session.jsonl");
+        fs::write(&path, switched.join("\n")).unwrap();
+        let switched = usage_context(Some(dir), now).await.unwrap();
+        for model in ["alpha", "beta"] {
+            assert_eq!(switched["usage"][model][0]["input"], 900);
+        }
         let header = serde_json::to_string(&super::super::start(Some("session"))).unwrap();
         let lines = [
             header.clone(),

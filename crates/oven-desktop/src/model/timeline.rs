@@ -68,7 +68,7 @@ fn project(trace: trace::Trace) -> Run {
                 children.insert((e.agent_id, e.turn_id));
                 continue;
             }
-            AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+            AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
                 steps.insert((e.agent_id, e.turn_id, index), now);
                 continue;
             }
@@ -257,7 +257,13 @@ mod tests {
             damaged: 0,
             events: vec![
                 event(500, AgentEvent::Turn(TurnEvent::Started)),
-                event(510, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+                event(
+                    510,
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
+                ),
                 event(600, tool(20, ToolResult::Cancelled)),
                 event(
                     620,
@@ -347,7 +353,13 @@ mod tests {
                         model: "deepseek/deepseek-v4-pro".into(),
                     }),
                 ),
-                (10, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+                (
+                    10,
+                    AgentEvent::Turn(TurnEvent::StepStarted {
+                        index: 1,
+                        model: None,
+                    }),
+                ),
                 (
                     50,
                     AgentEvent::Turn(TurnEvent::ProviderRetried {

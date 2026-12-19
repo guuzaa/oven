@@ -28,7 +28,12 @@ impl TraceStats {
                 self.models.insert(model.clone());
             }
             AgentEvent::Turn(TurnEvent::Started) => self.turns += 1,
-            AgentEvent::Turn(TurnEvent::StepStarted { .. }) => self.steps += 1,
+            AgentEvent::Turn(TurnEvent::StepStarted { model, .. }) => {
+                self.steps += 1;
+                if let Some(model) = model {
+                    self.models.insert(model.clone());
+                }
+            }
             AgentEvent::Turn(TurnEvent::Failed { .. }) => self.failed_turns += 1,
             AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.cancelled += 1,
             AgentEvent::Turn(TurnEvent::ProviderRetried { waited_ms, .. }) => {
@@ -64,7 +69,7 @@ impl TraceStats {
             stats.elapsed_ms = stats.elapsed_ms.max(now - first);
             stats.count(&e.event);
             match &e.event {
-                AgentEvent::Turn(TurnEvent::StepStarted { index }) => {
+                AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
                     starts.insert((e.agent_id, e.turn_id, index), now);
                 }
                 AgentEvent::Turn(
@@ -160,7 +165,13 @@ mod tests {
             event,
         };
         let stats = TraceStats::from_events(&[
-            event(100, AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })),
+            event(
+                100,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
+            ),
             event(
                 120,
                 AgentEvent::Turn(TurnEvent::ProviderRetried {

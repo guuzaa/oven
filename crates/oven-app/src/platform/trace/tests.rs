@@ -61,7 +61,7 @@ fn envelope(event: AgentEvent) -> AgentEventEnvelope {
 
 fn event(index: usize) -> AppEvent {
     AppEvent::new(AppEventKind::Agent(envelope(AgentEvent::Turn(
-        TurnEvent::StepStarted { index },
+        TurnEvent::StepStarted { index, model: None },
     ))))
 }
 
@@ -72,7 +72,7 @@ fn timed(index: usize, elapsed_ms: u64) -> AppEvent {
         turn_id: TurnId(2),
         at: 0,
         elapsed_ms,
-        event: AgentEvent::Turn(TurnEvent::StepStarted { index }),
+        event: AgentEvent::Turn(TurnEvent::StepStarted { index, model: None }),
     }))
 }
 
@@ -244,7 +244,10 @@ async fn a_trace_is_read_back_as_the_events_it_holds() {
     assert!(
         matches!(
             trace.events[0].event,
-            AgentEvent::Turn(TurnEvent::StepStarted { index: 1 })
+            AgentEvent::Turn(TurnEvent::StepStarted {
+                index: 1,
+                model: None
+            })
         ),
         "the event comes back as it went in"
     );
@@ -443,7 +446,10 @@ async fn the_tail_keeps_the_last_events_only() {
     assert_eq!(trace.events.len(), 1);
     assert!(matches!(
         trace.events[0].event,
-        AgentEvent::Turn(TurnEvent::StepStarted { index: 2 })
+        AgentEvent::Turn(TurnEvent::StepStarted {
+            index: 2,
+            model: None
+        })
     ));
 }
 
