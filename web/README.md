@@ -1,9 +1,8 @@
-# Distribution mirror
+# Website and distribution mirror
 
-A Cloudflare Worker that serves oven's downloads and public site from one CDN
-hostname instead of `github.com` / `raw.githubusercontent.com` /
-`api.github.com`. GitHub stays the only source of truth; nothing is uploaded or
-kept in sync here.
+Astro builds the public site from `src/` into `dist/`. The Cloudflare Worker in
+[`worker/index.ts`](worker/index.ts) serves the site and Oven's downloads on one
+hostname. It fetches release assets, metadata and installers from GitHub on demand.
 
 | Path | Upstream | Edge TTL |
 | --- | --- | --- |
@@ -13,12 +12,12 @@ kept in sync here.
 | `/latest` | `api.github.com/repos/guuzaa/oven/releases/latest` | 60 s |
 | `/changelog` | `raw.githubusercontent.com/guuzaa/oven/<branch>/CHANGELOG.md` | 60 s |
 | `/_health` | — | no-store |
-| website routes | `website/dist/` (see [Site](#site)) | static assets |
+| website routes | `dist/` (see [Site](#site)) | static assets |
 
 ## Site
 
-The website uses Astro, strict TypeScript and Tailwind CSS. From `scripts/worker/website`,
-use Node 24 and the pnpm version pinned in `package.json`.
+The website uses Astro, strict TypeScript and Tailwind CSS. Run the commands below
+from `web/` with Node 24 and the pnpm version pinned in `package.json`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -28,7 +27,7 @@ pnpm build
 ```
 
 Run `pnpm dev` for the static site. For distribution endpoints and live release
-data, build first and run `pnpm dlx wrangler dev` from `scripts/worker`.
+data, build first and run `pnpm dlx wrangler dev`.
 Astro dev and preview proxy `/latest` and `/dl/` to the public mirror. The downloads
 page links to GitHub Releases if release data is unavailable.
 Local installer snippets use the public hostname.
@@ -37,20 +36,21 @@ Astro generates separate HTML files for `/`, `/docs`, `/downloads`, `/releases`
 and `/roadmap`. Workers Static Assets resolves extensionless URLs and handles
 missing files. The Worker still serves all mirror endpoints.
 The releases page compiles the repository's `CHANGELOG.md` at build time.
-Update the curated roadmap in `website/src/pages/[...lang]/roadmap.astro` as milestones ship.
+Update the curated roadmap in `src/pages/[...lang]/roadmap.astro` as milestones ship.
 The desktop example uses illustrative data and never executes commands.
-The interactive docs live in `website/src/pages/[...lang]/docs.astro` and `website/src/lib/docs.ts`.
-The JavaScript guide in `website/src/components/PluginGuide.astro` imports the repository's
-`examples/plugins/review.js` as text and shares JavaScript samples with [hook timing](../../docs/hooks.md). Run the [offline cases](../../docs/runtime.md#test-javascript-tools)
-when changing the example.
+The interactive docs live in `src/pages/[...lang]/docs.astro` and `src/lib/docs.ts`.
+The JavaScript guide in `src/components/PluginGuide.astro` imports
+[`examples/plugins/review.js`](../examples/plugins/review.js) as text and shares
+JavaScript samples with [hook timing](../docs/hooks.md). Run the
+[offline cases](../docs/runtime.md#test-javascript-tools) when changing the example.
 
-Downloads read `/latest` at runtime. Update `website/src/lib/assets.ts` and its
-tests when package names change. Keep the site URL in `website/astro.config.ts` and
-`website/public/robots.txt` in sync with the zone. The build generates the sitemap.
-Regenerate the social image from `scripts/worker` after editing `og.html`.
+Downloads read `/latest` at runtime. Update `src/lib/assets.ts` and its
+tests when package names change. Keep the site URL in `astro.config.ts` and
+`public/robots.txt` in sync with the zone. The build generates the sitemap.
+Regenerate the social image after editing `og.html`.
 
 ```sh
-chrome --headless --window-size=1200,630 --screenshot=website/public/og.png og.html
+chrome --headless --window-size=1200,630 --screenshot=public/og.png og.html
 ```
 
 ### Website languages
@@ -59,7 +59,7 @@ English keeps the original URLs. Simplified Chinese, Japanese and Korean use
 `/zh`, `/ja` and `/ko`. The language picker keeps the current page and fragment.
 Use `localPath` for page links. Leave Worker endpoints and static assets at the root.
 
-To add Spanish, for example, work in `website/src/i18n/`.
+To add Spanish, for example, work in `src/i18n/`.
 
 1. Translate `en.ts` into `es.ts`. Preserve typesafe-i18n arguments such as
    `{n:number}` and link destinations. Use `{{n:archivo|archivos}}` for plurals.
@@ -102,7 +102,7 @@ recover.
 ## Setup
 
 1. Put your hostname in `wrangler.toml`'s `routes`. The zone must already be
-   hosted on Cloudflare for `custom_domain` to be created. `website/astro.config.ts`
+   hosted on Cloudflare for `custom_domain` to be created. `astro.config.ts`
    ships with `https://oven.paulden.site` as the fallback mirror, so update it
    when renaming the zone.
 2. `pnpm dlx wrangler login`

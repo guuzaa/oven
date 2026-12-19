@@ -1,11 +1,11 @@
 name = "oven-dist"
-main = "src/index.ts"
+main = "worker/index.ts"
 compatibility_date = "2025-09-01"
 
 routes = [{ pattern = "oven.paulden.site", custom_domain = true }]
 
 [assets]
-directory = "./website/dist"
+directory = "./dist"
 binding = "ASSETS"
 
 [observability.logs]

@@ -29,7 +29,7 @@ Oven is a lightweight agent harness. Before making a technical decision, record 
 
 # Desktop UI
 
-- Use the [landing page preview](scripts/worker/website/src/components/Preview.astro) as the visual reference for Oven Desktop. Match its proportions, hierarchy and interaction patterns. Populate branch names, context usage, file changes and timelines from live data. Hide unavailable branch names.
+- Use the [landing page preview](web/src/components/Preview.astro) as the visual reference for Oven Desktop. Match its proportions, hierarchy and interaction patterns. Populate branch names, context usage, file changes and timelines from live data. Hide unavailable branch names.
 - Follow the system appearance. Use neutral grays in both themes and avoid blue-tinted surfaces. Reserve orange for the active workspace tab, enabled send button, inline code and timeline bars. Use red and green for meaningful states and diffs, with labels, icons or signs so color alone never carries the meaning.
 - Define colors in `crates/desktop/ui/src/theme.rs` and reuse the typography, spacing, radii and controls exported by `crates/desktop/ui/src/lib.rs`. Use whitespace and subtle surface changes to separate sections. Highlight the current conversation with a single neutral background.
 - Keep Conversation, Changes and Trace in a stable header. At narrow widths, collapse tab labels to icons with tooltips and accessible names. Preserve native window controls and dragging on macOS.

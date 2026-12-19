@@ -2,8 +2,8 @@
 import { typesafeI18nObject } from "typesafe-i18n";
 import { locale } from "../i18n";
 import Rich from "./Rich.astro";
-import { compiledContent as originalGuide } from "../../../../../docs/hooks.md";
-import review from "../../../../../examples/plugins/review.js?raw";
+import { compiledContent as originalGuide } from "../../../docs/hooks.md";
+import review from "../../../examples/plugins/review.js?raw";
 const { messages, lang } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.plugins);
 const guides = import.meta.glob<{ compiledContent: () => Promise<string> }>("../i18n/hooks/*.md");
