@@ -7,7 +7,7 @@ session format and tools with the CLI. Both clients use Rust 1.100.1 and the roo
 
 Open **Settings → About Oven** to check the installed version, visit the [website](https://oven.paulden.site) or open the [GitHub repository](https://github.com/guuzaa/oven). Both links work before opening a project.
 
-Oven v0.3.0 includes [JavaScript plugins](plugins.md). Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
+Oven includes [JavaScript plugins](plugins.md). Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
 
 The default members keep GPUI out of CLI builds on other targets.
 
@@ -21,11 +21,12 @@ and Esc to go back. Menus follow the language selected in Settings.
   folder in Finder, File Explorer or a terminal.
 - **Edit** acts on the focused field or selected text.
 - **View** controls the sidebar, usage panel, appearance and full screen.
-- **Chat** switches models and modes, attaches images and stops generation.
+- **Chat** switches models and modes, attaches files and stops generation.
   To rename a saved conversation, choose **Rename Chat** here or right-click
   the chat in the sidebar. A blank name restores the original title.
-  Custom names stay in the local `desktop-titles.json` file in the Oven
-  configuration directory. The conversation history stays unchanged.
+  Oven stores a custom title in the conversation’s `session_meta.title`
+  field. Renaming preserves the messages and last activity time. A read-only
+  conversation needs writer access before you can rename it.
 - **Window** manages the application window. **Help** links to the guide,
   website, repository, release notes and issue tracker.
 
@@ -36,8 +37,22 @@ and Esc to go back. Menus follow the language selected in Settings.
 Use the panel icon in the chat header, **View → Workspace**, or **⌘ Shift B**
 (**Ctrl Shift B** on Windows and Linux). Drag the left divider to resize the
 workspace. Narrow windows show it over the chat. Maximize fills the area
-beside the project sidebar. Hide the workspace to return to the draft.
-Each open chat keeps its own tabs while it stays in memory.
+beside the project sidebar. Click the exposed chat area or hide the workspace
+to return to the draft. Opening the model picker hides an overlapping workspace.
+
+Oven remembers whether you opened or closed the sidebar and workspace, along
+with the widths you chose for the chat and workspace. These defaults apply
+on restart and to newly opened chats. A narrow window can temporarily limit
+the widths. Opening search or the model picker leaves the saved layout alone.
+The welcome screen always shows the sidebar so you can choose a project.
+
+Each open chat keeps its own workspace and tabs while it stays in memory.
+On restart, an open workspace shows the tool launcher at normal size.
+Files, browser pages and terminals stay closed until you open them again.
+
+Questions and approvals leave the keyboard focused on the workspace while
+you edit a file or use the terminal. To respond by keyboard, hide the workspace
+with **⌘ Shift B** (**Ctrl Shift B** on Windows and Linux).
 
 Select **+** for the launcher. Use ↑/↓ and Enter or press a letter while the
 launcher has focus. Typing in the chat, editor or terminal stays in that tool.
@@ -62,7 +77,8 @@ paste and copying the visible screen. It implements a subset of terminal
 styling and input sequences.
 
 **Files** supports regular UTF-8 text files up to 256 KiB and skips symbolic
-links. Use **Save** or ⌘S / Ctrl+S. Oven compares the file on disk with the
+links. New lines and pasted text follow the first line ending in the file
+(LF or CRLF). Use **Save** or ⌘S / Ctrl+S. Oven compares the file on disk with the
 opened version before replacing it. On conflict, copy your edits and reopen
 the file to reconcile them. Unsaved documents stay in memory. Closing a
 modified tab asks before discarding edits.
@@ -135,7 +151,7 @@ and project data for the standalone CLI or a later installation. Those directori
 **Shared conversations.** The first terminal or desktop window to open a
 saved conversation can write to it. Additional readers follow saved history.
 In-flight responses and approvals stay in the writing window. You can draft
-a message and attach images in a read-only chat. Send stays disabled until
+a message and attach files in a read-only chat. Send stays disabled until
 the writer closes and you switch back to the chat. Your draft stays local
 and waits for you to send it.
 
@@ -185,13 +201,12 @@ a step finishes. Missing timing or window information appears as a dash.
 
 Choose **Workspace → Trace** to see the recorded runs for a chat.
 The timeline shows turns, model requests and tool calls on a shared time
-axis, including overlapping work. Use **Older** and **Newer** to switch runs,
-**Reload** after a turn finishes, and the panel icon to hide the workspace.
-The view reads retained traces for this session and omits message text and
-tool output.
+axis, including overlapping work. Click the run number and timestamp to
+switch runs. Use **Reload** after a turn finishes. Select a timeline row to
+inspect the recorded event. Details can include tool arguments and output.
 
-Choose **By model** to break each task down by model ID. **By task**
-returns to the combined totals. The ↻ indicator shows the retry count and
+Choose **Usage → By model** to group usage by model ID. **By turn**
+returns to the turn totals. The ↻ indicator shows the retry count and
 total wait in milliseconds. Retry events have no separate billed usage,
 so Oven does not assign a speculative charge to them.
 
@@ -258,23 +273,26 @@ and unsent input.
 
 **Settings → General** controls the mode for new chats, light, dark or
 system appearance, message font size and how completed work steps and
-intermediate replies appear. Oven saves these preferences and the interface
-language in `~/.oven/config.toml`. On the first launch without a `[desktop]`
-section it imports existing `desktop-settings.json` and `desktop-language`
-preferences. The old files are no longer updated.
+intermediate replies appear. Oven saves these preferences, the interface
+language and panel layout in `~/.oven/desktop-layout.toml`. The keys go at
+the top level of the file.
 
 ```toml
-[desktop]
 language = "zh-CN"   # zh-CN, en, ja, ko. Omit to use the system language.
 appearance = "light" # light, dark, system
 font_size = 15       # 12–22 px
 expand_steps = false
 all_replies = false
 # mode = "ask"       # ask, plan, agent. Omit for the default mode.
+sidebar_open = true
+workspace_open = false
+workspace_width = 400.0
+chat_width = 880.0
 ```
 
-Only the user config controls these preferences. A project's `.oven.toml`
-cannot override them. Use **Settings → General → Language** to switch immediately.
+Missing settings use the defaults. A project's `.oven.toml` cannot override
+desktop preferences.
+Use **Settings → General → Language** to switch immediately.
 Messages, tool output and backend diagnostics keep their original text.
 
 Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode
@@ -287,7 +305,8 @@ and requests confirmation for command execution.
 | Open a folder | ⌘O | Ctrl+O |
 | Reveal project in Finder or File Explorer | ⇧⌘R | Ctrl+Shift+R |
 | Select a model | ⌘L | Ctrl+L |
-| Attach an image | ⇧⌘I | Ctrl+Shift+I |
+| Attach files | ⇧⌘I | Ctrl+Shift+I |
+| Show or hide the workspace | ⇧⌘B | Ctrl+Shift+B |
 | Toggle full screen | ⌃⌘F | F11 |
 | Open help | ⇧⌘/ | F1 |
 | Open settings | ⌘, | Ctrl+, |
@@ -335,10 +354,15 @@ chat’s menu. In chat, project and message menus, use ↑/↓ or Tab to choose
 an action, Enter to activate it and Esc to dismiss the menu. Esc in the
 search field clears the filter and restores the expanded folders.
 
-Use **+ Image**, drop PNG or JPEG files on the composer, or paste a
-screenshot to attach up to four images. Click a thumbnail to enlarge it.
+Use the paperclip or drop files onto the composer. Attach up to four PNG
+or JPEG images, including pasted screenshots. Click a thumbnail to enlarge it.
 Follow-up prompts send the images still in context to the selected model.
 For backup, keep the [attachment directory](image-input.md) with the JSONL file.
+
+Other files add a path reference to the message. The agent can use tools to
+read the file if it has access. Files inside the project use relative paths.
+For files outside the project, the full path goes into the message and chat
+history. Hover over the file card to check the path before sending.
 
 The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent projects in `~/.oven/desktop-projects.json`. If there is room,
@@ -348,12 +372,14 @@ live chats retains their drafts.
 Choose **⋯ → Delete all project chats** beside a project to remove all its chats, branches,
 drafts and chat attachments after confirmation. This includes saved chats
 hidden by the filter. Project files and project memory stay in place.
-Wait for active turns to finish and close other clients using these chats.
+Wait for active turns to finish and close other clients writing to these chats.
+Switch back to any read-only chats before retrying. If another writer blocks
+deletion, your drafts and attachments remain available.
 
 Right-click a message to copy it or a selected passage. In an input field,
-right-click to paste, or select text to also see Cut and Copy. Once a turn
-finishes, choose **Branch from here** below an assistant answer to start
-a new chat ending with that answer. To revise your own input, choose
+right-click to paste, or select text to also see Cut and Copy. Choose
+**Branch from here** below a saved answer to start a new chat ending with
+that answer, even while a later response is streaming. To revise your own input, choose
 **Edit in a new branch** beside it, then **Create branch** to review the revised draft and
 attachments before sending. The original chat stays in the sidebar. Branches share the project working directory,
 so branching does not undo file changes.
@@ -708,7 +734,7 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
 4. Esc cancels the active turn. Closing one view drops its subscriptions.
    When the final owner exits, await `App::shutdown()` before dropping Tokio.
 
-## v0.2.0 acceptance checks
+## Desktop release acceptance checks
 
 - Launch from Finder or Explorer, pick an explicit project root and verify
   shell and provider discovery without the launching terminal's environment.
@@ -716,6 +742,10 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
   scrolling while streaming in the desktop composer and transcript.
 - Test long questions and options, approvals, Esc during generation, closing
   a window mid-turn, reopening a pending prompt and resuming saved history.
-  Check that a concurrent open reports a busy session and works after exit.
+  Check that a second window opens read-only, retains drafts if project
+  deletion fails and can resume writing after the first window closes.
+- Edit a CRLF file while a question or approval arrives. Verify that typing
+  stays in the file and that saving preserves the line endings. Shrink the
+  window with the workspace open and verify that the hidden chat cannot send.
 - Package and test a signed, notarized macOS app and a signed Windows
   installer on clean hosts. Keep desktop artifacts separate from CLI archives.
