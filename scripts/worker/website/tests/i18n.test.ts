@@ -41,16 +41,10 @@ test("every translation preserves the message keys, parameters and rich links", 
   }
 });
 
-test("dynamic text uses the selected language and formats counts", () => {
+test("dynamic text uses the selected language", () => {
   for (const { lang, messages } of locales) {
-    const preview = typesafeI18nObject(lang, messages.preview);
-    assert.match(preview.files({ n: 2 }), /2/);
     assert.match(typesafeI18nObject(lang, messages.download).forOS({ os: "macOS" }), /macOS/);
     assert.match(typesafeI18nObject(lang, messages.live).badge({ tag: "v1.0" }), /v1\.0/);
-    if (lang === "en") {
-      assert.match(preview.files({ n: 1 }), /1 file$/);
-      assert.match(preview.files({ n: 2 }), /2 files$/);
-    }
   }
 });
 

@@ -4,17 +4,24 @@ import { locale } from "../i18n";
 import {
   FolderOpen,
   PanelLeft,
+  PanelRight,
+  Maximize2,
+  Files,
+  FileDiff,
+  SquareTerminal,
+  ListChecks,
+  Globe,
   Folder,
   Plus,
+  Paperclip,
   SquarePen,
   Search,
   FolderPlus,
   SlidersHorizontal,
+  ChartColumn,
   Ellipsis,
   Copy,
   GitFork,
-  MessageSquare,
-  FileCode,
   Activity,
   Check,
   ArrowUp,
@@ -24,10 +31,13 @@ import {
 
 const { messages, lang } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.preview);
-const views = [
-  [m.conversation(), MessageSquare],
-  [m.changes(), FileCode],
-  [m.trace(), Activity],
+const tools = [
+  [m.explorer(), Files, "F"],
+  [m.changes(), FileDiff, "D"],
+  [m.terminal(), SquareTerminal, "T"],
+  [m.trace(), Activity, "R"],
+  [m.checklist(), ListChecks, "K"],
+  [m.browser(), Globe, "B"],
 ] as const;
 const sessions = [
   {
@@ -38,12 +48,10 @@ const sessions = [
     changes: [
       {
         file: "src/cli.rs",
-        code: "+ #[arg(long)]\n+ json: bool,",
         note: m.jsonFlag(),
       },
       {
         file: "tests/ls.rs",
-        code: "+ assert!(json.is_array());",
         note: m.jsonCheck(),
       },
     ],
@@ -51,7 +59,6 @@ const sessions = [
     command: "cargo test",
     result: m.jsonResult(),
     summary: m.jsonSummary(),
-    seconds: 8,
     output: '$ tiny ls --json\n["Cargo.toml", "src", "tests"]',
   },
   {
@@ -62,12 +69,10 @@ const sessions = [
     changes: [
       {
         file: "src/ls.rs",
-        code: "+ let entries = fs::read_dir(path)?;",
         note: m.pathRead(),
       },
       {
         file: "tests/ls.rs",
-        code: '+ assert!(list("my files").is_ok());',
         note: m.pathCheck(),
       },
     ],
@@ -75,7 +80,6 @@ const sessions = [
     command: "cargo test",
     result: m.pathResult(),
     summary: m.pathSummary(),
-    seconds: 6,
   },
   {
     project: "tiny-cli",
@@ -85,7 +89,6 @@ const sessions = [
     changes: [
       {
         file: "README.md",
-        code: "+ ## Quickstart\n+ cargo install --path .\n+ tiny ls",
         note: m.readmeNote(),
       },
     ],
@@ -93,7 +96,6 @@ const sessions = [
     command: "cargo run -- ls",
     result: m.readmeResult(),
     summary: m.readmeSummary(),
-    seconds: 5,
   },
   {
     project: "oven",
@@ -103,7 +105,6 @@ const sessions = [
     changes: [
       {
         file: ".oven/plugins/review.js",
-        code: '+ instructions: ["Check correctness and test coverage. Cite file and line numbers."],',
         note: m.reviewNote(),
       },
     ],
@@ -111,7 +112,6 @@ const sessions = [
     command: "node --check .oven/plugins/review.js",
     result: m.reviewResult(),
     summary: m.reviewSummary(),
-    seconds: 7,
   },
   {
     project: "oven",
@@ -121,7 +121,6 @@ const sessions = [
     changes: [
       {
         file: "README.md",
-        code: "+ # Start without project memory\n+ oven --amnesia",
         note: m.memoryNote(),
       },
     ],
@@ -129,12 +128,10 @@ const sessions = [
     command: "oven --help",
     result: m.memoryResult(),
     summary: m.memorySummary(),
-    seconds: 4,
   },
 ];
 const projects = [...new Set(sessions.map((s) => s.project))];
 const first = sessions[0];
-const start = [0, 24, 31, 64, 73, 100];
 const codeParts = (text: string) =>
   text.split(/(tiny ls --json|tiny ls|--json|oven --amnesia|cargo install --path \.|\/review)/);
 ---
@@ -144,7 +141,7 @@ const codeParts = (text: string) =>
   aria-label={m.label()}
   class="relative mx-auto mt-12 hidden w-[94%] max-w-[1080px] lg:block"
 >
-  <div class="window relative flex overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10 min-h-[min(66vw,760px)]">
+  <div class="window relative flex min-h-[760px] overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
     <button
       hidden
       aria-controls="preview-sidebar"
@@ -200,124 +197,84 @@ const codeParts = (text: string) =>
           </div>
         </div>
       ))}
-      <div aria-hidden="true" class="nav-row mt-auto">
-        <SlidersHorizontal size={16} /> {m.settings()} <kbd>⌘ ,</kbd>
+      <div aria-hidden="true" class="mt-auto flex gap-1 border-t border-(--line) pt-2 text-(--muted)">
+        <span class="flex h-9 items-center gap-1.5 px-2">
+          <SlidersHorizontal size={18} /> {m.settings()}
+        </span>
+        <span class="flex h-9 items-center gap-1.5 px-2">
+          <ChartColumn size={18} /> {m.usage()}
+        </span>
       </div>
     </div>
-    <div class="flex min-w-0 flex-1 flex-col">
-      <div
-        class="flex min-h-14 items-center justify-center gap-1 border-b border-(--line) px-5"
-        role="group"
-        aria-label={m.views()}
-      >
-        <span data-title class="mr-auto truncate pl-1">
+    <div class="@container flex min-w-0 flex-1 flex-col">
+      <div class="flex min-h-14 items-center border-b border-(--line) px-5 has-aria-[expanded=false]:pr-14">
+        <span data-title class="truncate pl-1">
           {first.title}
         </span>
-        {views.map(([label, Icon], i) => (
-          <button
-            hidden
-            data-view
-            aria-pressed={i === 0}
-            aria-controls={"scene" + i}
-            class="flex min-h-[34px] items-center gap-1.5 rounded-lg px-3 text-xs text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--code) pointer-coarse:min-h-11"
-          >
-            <Icon size={14} />
-            {label}
-          </button>
-        ))}
+        <button
+          hidden
+          aria-controls="preview-workspace"
+          aria-expanded="false"
+          aria-label={m.workspace()}
+          title={m.workspace()}
+          class="absolute top-1.5 right-2 grid size-11 place-items-center rounded-lg aria-expanded:bg-(--faint)"
+        >
+          <PanelRight size={17} />
+        </button>
       </div>
-      <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-14 pt-8">
-        <div class="grid grid-cols-1 pb-6 [&>div]:col-start-1 [&>div]:row-start-1">
-          <div id="scene0">
-            {sessions.map((s, i) => (
-              <div data-thread class="text-[15px] leading-[1.65] font-normal" hidden={i !== 0}>
-                <p class="bubble">
-                  {codeParts(s.prompt).map((part, i) =>
-                    i % 2 ? <code class="inline-code">{part}</code> : part,
-                  )}
-                </p>
-                <div class="relative mt-6 pl-9">
-                  <img src="/icon.svg" alt="Oven" width="24" height="24" class="absolute top-0 left-0" />
-                  <p class="mb-3 leading-6">{s.plan}</p>
-                  {[
-                    m.read() + " " + s.changes[0].file,
-                    m.edited() + " " + s.changes.map((c) => c.file).join(" " + m.and() + " "),
-                    m.ran() + " " + s.command,
-                  ].map((task, j) => (
-                    <div class="flex items-start gap-2 py-1 text-[13px] text-(--muted)">
-                      <Check size={14} class="mt-0.5 shrink-0 text-(--good)" />
-                      <span class="[overflow-wrap:anywhere]">
-                        {task}
-                        {j === 1 && (
-                          <span class="ml-2 whitespace-nowrap font-mono text-(--good)">
-                            +{s.stats[0]} {s.stats[1] > 0 && <span class="text-(--bad)">−{s.stats[1]}</span>}
-                          </span>
-                        )}
+      <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-5 pt-8 @2xl:px-14">
+        {sessions.map((s, i) => (
+          <div data-thread class="pb-6 text-sm font-normal @xl:text-[15px]/[1.65]" hidden={i !== 0}>
+            <p class="bubble">
+              {codeParts(s.prompt).map((part, i) => (i % 2 ? <code class="inline-code">{part}</code> : part))}
+            </p>
+            <div class="relative mt-6 pl-9">
+              <img src="/icon.svg" alt="Oven" width="24" height="24" class="absolute top-0 left-0" />
+              <p class="mb-3 leading-6">{s.plan}</p>
+              {[
+                m.read() + " " + s.changes[0].file,
+                m.edited() + " " + s.changes.map((c) => c.file).join(" " + m.and() + " "),
+                m.ran() + " " + s.command,
+              ].map((task, j) => (
+                <div class="flex items-start gap-2 py-1 text-[13px] text-(--muted)">
+                  <Check size={14} class="mt-0.5 shrink-0 text-(--good)" />
+                  <span class="[overflow-wrap:anywhere]">
+                    {task}
+                    {j === 1 && (
+                      <span class="ml-2 whitespace-nowrap font-mono text-(--good)">
+                        +{s.stats[0]} {s.stats[1] > 0 && <span class="text-(--bad)">−{s.stats[1]}</span>}
                       </span>
-                    </div>
-                  ))}
-                  <h3 class="mt-5 mb-2 text-lg font-bold">{s.title}</h3>
-                  <ul class="ml-4 list-disc space-y-1">
-                    {s.changes.map(({ file, note }) => (
-                      <li>
-                        <code class="inline-code">{file}</code> — {note}
-                      </li>
-                    ))}
-                  </ul>
-                  <p class="mt-4">
-                    <strong>{s.result}</strong>{" "}
-                    {codeParts(s.summary).map((part, i) =>
-                      i % 2 ? <code class="inline-code">{part}</code> : part,
                     )}
-                  </p>
-                  {s.output && <pre class="mt-4 whitespace-pre-wrap rounded-lg bg-(--faint) px-4 py-3 font-mono text-[13px] leading-6">{s.output}</pre>}
-                  <div class="mt-4 flex gap-4 text-(--muted)" aria-hidden="true">
-                    <GitFork size={14} />
-                    <Copy size={14} />
-                  </div>
+                  </span>
                 </div>
-              </div>
-            ))}
-          </div>
-          <div inert class="invisible" id="scene1">
-            {sessions.map((s, i) => (
-              <div data-diff hidden={i !== 0}>
-                <p class="mb-5">{m.files({ n: s.changes.length })}</p>
-                {s.changes.map(({ file, code }) => (
-                  <div class="mb-4 overflow-hidden rounded-lg border border-(--line) font-mono text-xs">
-                    <div class="bg-(--faint) px-4 py-2">{file}</div>
-                    <pre class="whitespace-pre-wrap break-all bg-(--added) px-3 py-2 text-(--good)">{code}</pre>
-                  </div>
+              ))}
+              <h3 class="mt-5 mb-2 text-lg font-bold">{s.title}</h3>
+              <ul class="ml-4 list-disc space-y-1">
+                {s.changes.map(({ file, note }) => (
+                  <li>
+                    <code class="inline-code">{file}</code> — {note}
+                  </li>
                 ))}
+              </ul>
+              <p class="mt-4">
+                <strong>{s.result}</strong>{" "}
+                {codeParts(s.summary).map((part, i) =>
+                  i % 2 ? <code class="inline-code">{part}</code> : part,
+                )}
+              </p>
+              {s.output && <pre class="mt-4 whitespace-pre-wrap rounded-lg bg-(--faint) px-4 py-3 font-mono text-[13px] leading-6">{s.output}</pre>}
+              <div class="mt-4 flex gap-4 text-(--muted)" aria-hidden="true">
+                <GitFork size={14} />
+                <Copy size={14} />
               </div>
-            ))}
+            </div>
           </div>
-          <div inert class="invisible" id="scene2">
-            {sessions.map((s, i) => (
-              <div data-time hidden={i !== 0}>
-                <p class="mb-4">{m.timeline({ n: s.seconds })}</p>
-                {[m.request(), m.readFile(), m.request(), m.editFiles(), s.command].map((step, j) => {
-                  const width = start[j + 1] - start[j];
-                  return (
-                    <div class="grid grid-cols-[8rem_1fr_3rem] items-center border-t border-(--line) py-3 font-mono text-xs text-(--muted)">
-                      {step}
-                      <span
-                        class="h-3 rounded bg-(--code)"
-                        style={{ marginLeft: start[j] + "%", width: width + "%" }}
-                      ></span>
-                      <span class="text-right">{((width * s.seconds) / 100).toFixed(1)}s</span>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-        </div>
+        ))}
         <div aria-hidden="true" class="mt-auto select-none text-(--muted)">
           <div class="rounded-xl border border-(--line) bg-(--faint) px-3 pt-3 pb-2">
             <p class="px-1 text-[15px] font-normal">{m.placeholder()}</p>
             <div class="mt-2 flex items-center gap-5">
-              <Plus size={18} class="shrink-0" />
+              <Paperclip size={18} class="shrink-0" />
               <span class="flex items-center gap-1">
                 Agent <ChevronDown size={12} />
               </span>
@@ -335,6 +292,29 @@ const codeParts = (text: string) =>
             <span class="ml-auto">{m.context()}</span>
           </div>
         </div>
+      </div>
+    </div>
+    <div hidden id="preview-workspace" class="flex w-[31%] shrink-0 flex-col border-l border-(--line)">
+      <div
+        aria-hidden="true"
+        class="flex h-14 items-center justify-between border-b border-(--line) pr-15 pl-4"
+      >
+        <Plus size={15} class="text-(--muted)" />
+        <Maximize2 size={16} />
+      </div>
+      <div class="mx-auto flex w-full max-w-[348px] flex-1 flex-col justify-center px-4 pb-14 text-sm">
+        <p class="mb-3 text-center">{m.openTool()}</p>
+        <ul class="font-normal">
+          {tools.map(([label, Icon, key]) => (
+            <li class="nav-row h-9">
+              <Icon size={16} />
+              {label}
+              <kbd aria-hidden="true" class="grid size-5 place-items-center bg-(--faint)">
+                {key}
+              </kbd>
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   </div>
@@ -355,7 +335,6 @@ const codeParts = (text: string) =>
     --code: #fdba74;
     --good: #86efac;
     --bad: #fca5a5;
-    --added: #18372a;
     background: var(--page);
     color: var(--ink);
   }
@@ -412,22 +391,12 @@ const codeParts = (text: string) =>
 </style>
 <script>
   const root = document.querySelector("#preview")!;
-  const views = root.querySelectorAll<HTMLButtonElement>("[data-view]");
+  const threads = root.querySelectorAll<HTMLElement>("[data-thread]");
   const chats = root.querySelectorAll<HTMLButtonElement>("[data-chat]");
   const projects = root.querySelectorAll<HTMLButtonElement>("[data-project]");
   const title = root.querySelector<HTMLElement>("[data-title]")!;
-  const sidebar = root.querySelector<HTMLElement>("#preview-sidebar")!;
-  const toggle = root.querySelector<HTMLButtonElement>('[aria-controls="preview-sidebar"]')!;
   const lastChat = new Map<string, number>();
 
-  function showView(index: number) {
-    views.forEach((button, i) => {
-      const panel = document.getElementById(button.getAttribute("aria-controls")!)!;
-      button.setAttribute("aria-pressed", String(i === index));
-      panel.inert = i !== index;
-      panel.classList.toggle("invisible", i !== index);
-    });
-  }
   function openChat(index: number) {
     const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
     title.textContent = selected.textContent;
@@ -443,10 +412,7 @@ const codeParts = (text: string) =>
           project.dataset.project === "oven" ? "plugin-js" : "main";
       }
     });
-    for (const selector of ["[data-thread]", "[data-diff]", "[data-time]"]) {
-      root.querySelectorAll<HTMLElement>(selector).forEach((item, i) => (item.hidden = i !== index));
-    }
-    showView(0);
+    threads.forEach((thread, i) => (thread.hidden = i !== index));
   }
   projects.forEach((project) => {
     const list = document.getElementById(project.getAttribute("aria-controls")!)!;
@@ -463,15 +429,15 @@ const codeParts = (text: string) =>
     };
   });
   chats.forEach((chat) => (chat.onclick = () => openChat(Number(chat.dataset.chat))));
-  views.forEach((button, i) => {
-    button.hidden = false;
-    button.onclick = () => showView(i);
-  });
-  sidebar.hidden = false;
-  toggle.hidden = false;
-  toggle.onclick = () => {
-    sidebar.hidden = !sidebar.hidden;
-    toggle.setAttribute("aria-expanded", String(!sidebar.hidden));
-  };
+  for (const id of ["preview-sidebar", "preview-workspace"]) {
+    const panel = document.getElementById(id)!;
+    const toggle = root.querySelector<HTMLButtonElement>(`[aria-controls="${id}"]`)!;
+    panel.hidden = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.hidden = false;
+    toggle.onclick = () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    };
+  }
   openChat(0);
 </script>
