@@ -321,29 +321,25 @@ impl Desktop {
                 project && chat.is_some_and(|c| c.frame.levels.session.id.is_some()),
                 |r| r.on_action(cx.listener(|s, _: &Rename, w, cx| s.rename_chat(w, cx))),
             )
-            .when(
-                composer && chat.is_some_and(|c| c.idle() && c.frame.levels.phase.is_idle()),
-                |r| {
-                    r.on_action(cx.listener(|s, _: &Model, _, cx| {
-                        if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i)) {
-                            chat.open_model_menu(cx);
-                            s.refocus = true;
-                            cx.notify();
-                        }
-                    }))
-                    .on_action(cx.listener(|s, a: &Mode, _, cx| {
-                        if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i))
-                            && chat.frame.modes.contains(&a.0)
-                            && chat.idle()
-                        {
-                            chat.close_pickers();
-                            chat.select_mode(a.0);
-                            s.refocus = true;
-                            cx.notify();
-                        }
-                    }))
-                },
-            )
+            .when(composer, |r| {
+                r.on_action(cx.listener(|s, _: &Model, _, cx| {
+                    if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i)) {
+                        chat.open_model_menu(cx);
+                        s.refocus = true;
+                        cx.notify();
+                    }
+                }))
+                .on_action(cx.listener(|s, a: &Mode, _, cx| {
+                    if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i))
+                        && chat.frame.modes.contains(&a.0)
+                    {
+                        chat.close_pickers();
+                        chat.select_mode(a.0);
+                        s.refocus = true;
+                        cx.notify();
+                    }
+                }))
+            })
             .when(
                 composer && chat.is_some_and(|c| c.panel() == Panel::Chat && !c.composer.importing),
                 |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_images(cx))),

@@ -7,6 +7,8 @@ pub use files::FileList;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
 
+const ACTIVITY_INSET: f32 = 52.;
+
 fn current_line(text: &str) -> &str {
     text.rsplit(['\n', '\r']).next().unwrap_or_default()
 }
@@ -16,10 +18,17 @@ pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyEleme
     bar()
         .w_full()
         .h(px(40.))
-        .px_6()
+        .pl(px(ACTIVITY_INSET + 8.))
+        .pr_6()
         .gap_2()
         .overflow_hidden()
-        .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
+        .child(
+            div()
+                .debug_selector(|| "thought-dot".into())
+                .size(px(6.))
+                .rounded_full()
+                .bg(rgb(t.accent)),
+        )
         .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
         .child(
             div()
@@ -365,6 +374,7 @@ impl Reading {
             .text_color(rgb(if row.failed { t.bad } else { t.muted }))
             .child(
                 t.control(("expand", index))
+                    .debug_selector(|| "activity-toggle".into())
                     .aria_expanded(expanded)
                     .flex_1()
                     .min_w_0()
@@ -405,7 +415,7 @@ impl Reading {
         let block = column()
             .group("activity-row")
             .w_full()
-            .pl(px(52.))
+            .pl(px(ACTIVITY_INSET))
             .pr_6()
             .child(header);
         if !expanded {

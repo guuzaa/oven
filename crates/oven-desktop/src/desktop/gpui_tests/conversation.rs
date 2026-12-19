@@ -186,6 +186,23 @@ pub(super) fn expand_activity(ui: &mut Ui) {
 }
 
 #[gpui::test]
+fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        start_streaming(chat, cx);
+        let mut frame = chat.frame.clone();
+        frame
+            .live
+            .insert(0, Arc::new(Row::new(RowKind::Thinking(Some(100)), "done")));
+        chat.update(frame, cx);
+    });
+    ui.step(|_, _, _| {});
+    let dot = ui.cx.debug_bounds("thought-dot").unwrap();
+    let toggle = ui.cx.debug_bounds("activity-toggle").unwrap();
+    assert_eq!(dot.left(), toggle.left() + px(8.));
+}
+
+#[gpui::test]
 fn streaming_thought_folds_with_the_tool_and_expands(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     expand_activity(&mut ui);
@@ -317,5 +334,127 @@ fn plugin_settings_only_confirm_disable(cx: &mut TestAppContext) {
         assert_eq!(args, expected);
         assert!(!cx.has_pending_prompt());
         assert!(ui.cx.debug_bounds("plugin-inspector").is_none());
+    }
+}
+
+#[gpui::test]
+fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, cx| {
+        chat.tx = tx;
+        start_streaming(chat, cx);
+    });
+    ui.step(|_, _, _| {});
+    for selector in ["mode", "model"] {
+        let button = ui.cx.debug_bounds(selector).unwrap();
+        ui.cx.simulate_click(button.center(), Default::default());
+        ui.chat(|chat, _, cx| {
+            chat.update(chat.frame.clone(), cx);
+            if selector == "mode" {
+                assert!(chat.mode_cursor.is_some());
+                chat.select_mode(oven_app::AgentMode::Plan);
+            } else {
+                assert!(chat.model_menu);
+                chat.select_model("openai/next".into());
+            }
+        });
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::SetMode {
+            mode: oven_app::AgentMode::Plan
+        })
+    ));
+    assert!(
+        matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Slash { name, args } }) if name == "model" && args == "openai/next")
+    );
+}
+
+#[gpui::test]
+fn streaming_queue_can_remove_and_sends_one_per_turn(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, cx| {
+        chat.tx = tx;
+        chat.frame.levels.provider.has_api_key = true;
+        start_streaming(chat, cx);
+    });
+    for text in ["first", "remove", "last"] {
+        ui.chat(|chat, _, cx| {
+            chat.composer
+                .draft
+                .update(cx, |f, cx| f.set(text.into(), cx));
+        });
+        ui.step(|_, _, _| {});
+        assert!(ui.cx.debug_bounds("cancel").is_some());
+        if text == "first" {
+            let send = ui.cx.debug_bounds("send").unwrap();
+            ui.cx.simulate_click(send.center(), Default::default());
+        } else {
+            ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
+        }
+    }
+    ui.step(|_, _, _| {});
+    let remove = ui.cx.debug_bounds("unqueue-1").unwrap();
+    ui.cx.simulate_click(remove.center(), Default::default());
+    ui.chat(|chat, _, cx| {
+        assert_eq!(chat.composer.queue.len(), 2);
+        assert!(chat.composer.draft.read(cx).text.is_empty());
+        chat.composer.draft.update(cx, |f,cx| f.set("unsent".into(),cx));
+        assert!(rx.try_recv().is_err());
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Idle;
+        frame.live.clear();
+        chat.update(frame.clone(), cx);
+        assert!(matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "first"));
+        chat.update(frame.clone(), cx);
+        frame.commands_processed += 1;
+        frame.awaiting_turn = true;
+        chat.update(frame.clone(), cx);
+        assert!(rx.try_recv().is_err());
+        frame.awaiting_turn = false;
+        chat.update(frame, cx);
+        assert!(matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "last"));
+        assert_eq!(chat.composer.draft.read(cx).text,"unsent");
+    });
+}
+
+#[gpui::test]
+fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for running in [false, true] {
+        if running {
+            ui.chat(|chat, _, cx| start_streaming(chat, cx));
+        }
+        let bounds = ui.step(|d, _, cx| {
+            let id = d.active.unwrap();
+            let draft = d.chats[&id].composer.draft.clone();
+            let bounds = draft.read(cx).bounds();
+            draft.update(cx, |f, cx| f.set("@".into(), cx));
+            d.refresh_mentions(id, cx);
+            bounds
+        });
+        ui.chat(|chat, _, cx| {
+            assert_eq!(chat.composer.draft.read(cx).bounds(), bounds);
+            let m = &mut chat.composer.mentions;
+            m.matches = (0..6).map(|i| format!("file{i}")).collect();
+            m.loading = false;
+        });
+        ui.step(|d, w, cx| {
+            let id = d.active.unwrap();
+            let chat = &d.chats[&id];
+            assert_eq!(chat.composer.draft.read(cx).bounds(), bounds);
+            let menu = chat.composer.mentions.scroll.bounds();
+            assert!(
+                menu.size.height > px(0.) && menu.bottom() <= bounds.top() && menu.top() >= px(0.),
+                "{menu:?}"
+            );
+            d.fill_mention(id, "file2", w, cx);
+        });
+        ui.chat(|chat, _, cx| {
+            assert_eq!(chat.composer.draft.read(cx).text, "@file2 ");
+            assert_eq!(chat.composer.draft.read(cx).bounds(), bounds);
+        });
     }
 }

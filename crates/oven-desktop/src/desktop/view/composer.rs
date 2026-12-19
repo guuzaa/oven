@@ -124,6 +124,7 @@ impl Desktop {
             };
             menu = menu.child(
                 t.choice_row(t.nav(("mention", i), icon, path.clone()), m.selected == i)
+                    .flex_shrink_0()
                     .on_click(cx.listener(move |s, _, w, cx| s.fill_mention(id, &chosen, w, cx))),
             );
         }
@@ -280,14 +281,57 @@ impl Desktop {
                 ),
             );
         }
-        if pending.is_none() && c.composer.mentions.open() {
-            footer = footer.child(self.mention_list(c, cx));
-        }
-        if pending.is_none() && !c.composer.mentions.open() {
+        if pending.is_none() {
             footer = footer.children(self.progress(c, cx));
+            if !c.composer.queue.is_empty() {
+                footer = footer.child(self.queued_messages(c, cx));
+            }
         }
         footer
     }
+
+    fn queued_messages(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let id = self.active.unwrap();
+        let mut queue = column()
+            .id(("queue", c.composer.draft.entity_id()))
+            .max_h(px(104.))
+            .overflow_y_scroll();
+        for (i, draft) in c.composer.queue.iter().enumerate() {
+            let mut row = bar().flex_shrink_0().gap_2().child(t.muted(format!(
+                "{} {}",
+                self.t(Key::Queued),
+                i + 1
+            )));
+            if !draft.images.is_empty() {
+                row = row
+                    .child(Icon::Files.draw(15.))
+                    .child(draft.images.len().to_string());
+            }
+            queue = queue.child(
+                row.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(draft.text.clone()),
+                )
+                .child(
+                    t.icon_button(("unqueue", i), self.t(Key::Unqueue), Icon::Close.draw(15.))
+                        .debug_selector(move || format!("unqueue-{i}"))
+                        .px_2()
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if let Some(chat) = s.chats.get_mut(&id) {
+                                chat.composer.queue.remove(i);
+                                cx.notify();
+                            }
+                        })),
+                ),
+            );
+        }
+        queue
+    }
+
     fn send_draft(chat: &mut Chat, cx: &mut App) {
         if chat.pending().is_some() {
             return;
@@ -300,16 +344,17 @@ impl Desktop {
         }
     }
 
-    fn composer_action(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+    fn composer_action(&self, c: &Chat, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
-        let stop = c.frame.levels.phase.is_active();
         if !stop && c.frame.levels.provider.needs_setup() {
             return self.action("send", self.t(Key::Providers), true, cx, Self::send_draft);
         }
         let enabled = stop || c.can_submit_message(cx);
         let (id, label, hint, icon) = if stop {
             ("cancel", Key::Stop, Key::Stop, Icon::Stop)
+        } else if c.queueing() {
+            ("send", Key::QueueMessage, Key::QueueMessage, Icon::Send)
         } else {
             ("send", Key::Send, Key::Keys, Icon::Send)
         };
@@ -322,6 +367,7 @@ impl Desktop {
         };
         let button = t
             .base_control(id, hover)
+            .debug_selector(move || id.into())
             .size(px(32.))
             .flex_shrink_0()
             .rounded_full()
@@ -369,10 +415,11 @@ impl Desktop {
                 .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
             );
         }
-        if phase.is_idle() {
+        if pending.is_none() {
             controls = controls
                 .child(
                     t.control("mode")
+                        .debug_selector(|| "mode".into())
                         .aria_label(mode.clone())
                         .tooltip(ui::hint(t, self.t(help)))
                         .aria_expanded(c.mode_cursor.is_some())
@@ -426,8 +473,16 @@ impl Desktop {
                 .child(Icon::Send.draw(16.).text_color(rgb(t.page))),
             );
         }
-        if phase.is_idle() || phase.is_active() {
-            controls = controls.child(self.composer_action(c, cx));
+        if phase.is_active() {
+            controls = controls.child(self.composer_action(c, true, cx));
+        }
+        if phase.is_idle()
+            || (phase.is_active()
+                && pending.is_none()
+                && c.can_submit_message(cx)
+                && !levels.provider.needs_setup())
+        {
+            controls = controls.child(self.composer_action(c, false, cx));
         }
         controls
     }
@@ -541,6 +596,30 @@ impl Desktop {
                         )
                     })
                     .child(controls)
+                    .when(
+                        pending.is_none()
+                            && c.mode_cursor.is_none()
+                            && !c.model_menu
+                            && c.composer.mentions.open(),
+                        |card| {
+                            card.child(
+                                div()
+                                    .absolute()
+                                    .bottom(relative(1.))
+                                    .left_0()
+                                    .right_0()
+                                    .mb_2()
+                                    .child(
+                                        self.mention_list(c, cx)
+                                            .id("mention-list")
+                                            .occlude()
+                                            .max_h(w.viewport_size().height * 0.4)
+                                            .overflow_y_scroll()
+                                            .track_scroll(&c.composer.mentions.scroll),
+                                    ),
+                            )
+                        },
+                    )
                     .when(c.mode_cursor.is_some(), |card| {
                         let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
                         card.child(

@@ -38,6 +38,7 @@ impl Desktop {
             name.clone()
         };
         t.control("model")
+            .debug_selector(|| "model".into())
             .aria_label(label.clone())
             .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
                 b.child(Icon::provider(provider).draw(15.).text_color(rgb(t.muted)))

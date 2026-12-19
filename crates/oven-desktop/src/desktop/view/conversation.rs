@@ -140,7 +140,6 @@ impl Desktop {
             .when(
                 chat.is_none_or(|c| {
                     c.composer.images.is_empty()
-                        && !c.composer.mentions.open()
                         && c.frame.plugin_review.is_none()
                         && c.command_suggestions(self.lang, cx).is_empty()
                 }),

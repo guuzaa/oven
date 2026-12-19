@@ -1,3 +1,4 @@
+use super::branch::Draft;
 use super::panels::{Panel, PanelNavigation};
 use super::provider::ProviderForm;
 use super::{Activity, Field, FileList, Reading};
@@ -44,6 +45,7 @@ pub(super) struct PromptState {
     pub(super) options: ScrollHandle,
 }
 pub(super) struct Composer {
+    pub(super) queue: std::collections::VecDeque<Draft>,
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
     pub(super) mentions: super::mentions::Mentions,
@@ -166,6 +168,7 @@ impl Chat {
                 options: ScrollHandle::new(),
             },
             composer: Composer {
+                queue: Default::default(),
                 command_cursor: None,
                 commands_hidden: false,
                 mentions: Default::default(),
@@ -228,6 +231,7 @@ impl Chat {
         !self.notes.busy
             && self.notes.selected.is_none()
             && self.composer.images.is_empty()
+            && self.composer.queue.is_empty()
             && !self.composer.importing
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
@@ -312,7 +316,7 @@ impl Chat {
         if frame.pending.is_some() || frame.levels.todos.is_empty() {
             self.todos_open = false;
         }
-        if frame.pending.is_some() || frame.levels.phase.is_active() {
+        if frame.pending.is_some() {
             self.close_pickers();
         }
         if frame.levels.phase.is_idle()
@@ -333,6 +337,15 @@ impl Chat {
             self.trace = Default::default();
         }
         self.frame = frame;
+        // The projection tracks one optimistic user row. Wait for it to settle
+        // before handing off the next draft, even in a background chat.
+        if self.idle()
+            && !self.tx.is_closed()
+            && let Some(draft) = self.composer.queue.pop_front()
+            && let Err(draft) = self.dispatch_draft(draft)
+        {
+            self.composer.queue.push_front(draft);
+        }
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
         self.dismiss_error();
@@ -381,7 +394,7 @@ impl Chat {
     }
     pub(super) fn select_mode(&mut self, mode: AgentMode) {
         self.mode_cursor = None;
-        if self.frame.levels.phase.is_idle() && self.frame.levels.mode != mode {
+        if self.frame.levels.mode != mode {
             self.command(Command::SetMode { mode });
         }
     }
@@ -511,9 +524,8 @@ impl Chat {
     }
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
-        if !self.frame.levels.phase.is_idle()
-            || self.frame.awaiting_turn
-            || self.composer.submission.is_some()
+        if !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
+            || self.frame.pending.is_some()
             || self.composer.draft.read(cx).composing()
         {
             return false;
@@ -536,25 +548,45 @@ impl Chat {
             return;
         }
         self.mode_cursor = None;
-        let last = text.clone();
-        let input = if self.composer.images.is_empty() {
-            Input::Chat(text)
-        } else {
-            Input::Images {
-                text,
-                images: self.composer.images.clone(),
-            }
+        let draft = Draft {
+            text,
+            images: std::mem::take(&mut self.composer.images),
         };
-        if !self.command(Command::Submit { input }) {
+        if self.queueing() && !self.tx.is_closed() {
+            self.composer.queue.push_back(draft);
+        } else if let Err(draft) = self.dispatch_draft(draft) {
+            self.composer.images = draft.images;
             return;
         }
-        self.composer.last = last;
-        self.composer.submission = Some(self.commands_sent);
-        self.composer.sent_images = std::mem::take(&mut self.composer.images);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
         self.list.set_follow_mode(FollowMode::Tail);
+    }
+
+    pub(super) fn queueing(&self) -> bool {
+        !self.composer.queue.is_empty()
+            || self.frame.levels.phase.is_active()
+            || self.frame.awaiting_turn
+            || self.composer.submission.is_some()
+    }
+
+    fn dispatch_draft(&mut self, draft: Draft) -> Result<(), Draft> {
+        let input = if draft.images.is_empty() {
+            Input::Chat(draft.text.clone())
+        } else {
+            Input::Images {
+                text: draft.text.clone(),
+                images: draft.images.clone(),
+            }
+        };
+        if !self.command(Command::Submit { input }) {
+            return Err(draft);
+        }
+        self.composer.last = draft.text;
+        self.composer.sent_images = draft.images;
+        self.composer.submission = Some(self.commands_sent);
+        Ok(())
     }
 }
 

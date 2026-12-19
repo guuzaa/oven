@@ -61,6 +61,7 @@ pub(super) struct Mentions {
     token: Option<Token>,
     index: Arc<Mutex<Option<FileMentions>>>,
     task: Option<Task<()>>,
+    pub scroll: ScrollHandle,
     pub matches: Vec<String>,
     pub selected: usize,
     pub loading: bool,
@@ -73,6 +74,7 @@ impl Mentions {
     fn close(&mut self) {
         self.token = None;
         self.task = None;
+        self.scroll = ScrollHandle::new();
         self.matches.clear();
         self.selected = 0;
         self.loading = false;
@@ -312,10 +314,15 @@ impl Desktop {
             "tab" | "enter" if n > 0 => {
                 let path = m.matches[m.selected].clone();
                 self.fill_mention(id, &path, w, cx);
+                cx.stop_propagation();
+                return;
             }
             "tab" => {}
             "enter" if m.loading => {}
             _ => return,
+        }
+        if m.open() && n > 0 {
+            m.scroll.scroll_to_item(m.selected);
         }
         cx.stop_propagation();
         cx.notify();
