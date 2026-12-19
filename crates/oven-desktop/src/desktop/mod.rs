@@ -1,5 +1,6 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
 mod activity;
+mod attachments;
 mod branch;
 mod chat;
 mod connection;

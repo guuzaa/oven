@@ -84,8 +84,8 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
             if chat.composer.importing {
                 return None;
             }
-            assert_eq!(chat.composer.images.len(), 1);
-            let image = chat.composer.images[0].clone();
+            assert_eq!(chat.composer.attachments.images.len(), 1);
+            let image = chat.composer.attachments.images[0].clone();
             assert!(chat.can_submit_message(cx));
             d.chat_action(d.active?, cx, crate::desktop::Chat::send);
             Some(image)
@@ -99,7 +99,7 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
                 return None;
             }
             assert!(chat.error().is_none());
-            assert!(chat.composer.images.is_empty());
+            assert!(chat.composer.attachments.images.is_empty());
             assert!(chat.composer.draft.read(cx).text.is_empty());
             let rows = &chat.frame.history.rows;
             assert_eq!(rows[0].images.as_slice(), std::slice::from_ref(&image));

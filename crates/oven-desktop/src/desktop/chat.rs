@@ -1,3 +1,4 @@
+use super::attachments::Attachments;
 use super::panels::{Panel, PanelNavigation};
 use super::provider::ProviderForm;
 use super::{Activity, Field, FileList, Reading};
@@ -49,9 +50,9 @@ pub(super) struct Composer {
     pub(super) mentions: super::mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
-    pub(super) images: Vec<oven_llm::ImageRef>,
+    pub(super) attachments: Attachments,
     pub(super) importing: bool,
-    sent_images: Vec<oven_llm::ImageRef>,
+    sent_attachments: Attachments,
     submission: Option<u64>,
 }
 pub(super) struct Chat {
@@ -173,9 +174,9 @@ impl Chat {
                 mentions: Default::default(),
                 draft: Field::new(Key::Draft, false, cx),
                 last: String::new(),
-                images: Vec::new(),
+                attachments: Attachments::default(),
                 submission: None,
-                sent_images: Vec::new(),
+                sent_attachments: Attachments::default(),
                 importing: false,
             },
         }
@@ -213,7 +214,7 @@ impl Chat {
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }
-    pub(super) fn image_error(&mut self, error: String) {
+    pub(super) fn attachment_error(&mut self, error: String) {
         self.feedback.local = Some(error.into());
     }
     pub(super) fn dismiss_error(&mut self) {
@@ -229,7 +230,7 @@ impl Chat {
     pub(super) fn can_evict(&self, cx: &App) -> bool {
         !self.notes.busy
             && self.notes.selected.is_none()
-            && self.composer.images.is_empty()
+            && self.composer.attachments.is_empty()
             && !self.composer.importing
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
@@ -279,15 +280,15 @@ impl Chat {
             self.composer.submission = None;
         }
         if frame.error.is_some()
-            && (!self.composer.last.is_empty() || !self.composer.sent_images.is_empty())
+            && (!self.composer.last.is_empty() || !self.composer.sent_attachments.is_empty())
             && (submitted
                 || self.frame.error.is_none()
                     && (self.frame.levels.phase.is_active()
-                        || !self.composer.sent_images.is_empty()))
-            && self.composer.images.is_empty()
+                        || !self.composer.sent_attachments.is_empty()))
+            && self.composer.attachments.is_empty()
             && self.composer.draft.read(cx).text.is_empty()
         {
-            self.composer.images = std::mem::take(&mut self.composer.sent_images);
+            self.composer.attachments = std::mem::take(&mut self.composer.sent_attachments);
             self.composer
                 .draft
                 .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
@@ -330,7 +331,7 @@ impl Chat {
             && (self.frame.levels.phase.is_active()
                 || !Arc::ptr_eq(&frame.history, &self.frame.history))
         {
-            self.composer.sent_images.clear();
+            self.composer.sent_attachments = Attachments::default();
         }
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.rows.len());
@@ -542,7 +543,7 @@ impl Chat {
         }
         self.frame.levels.provider.needs_setup()
             || (!self.composer.importing
-                && (!self.composer.images.is_empty()
+                && (!self.composer.attachments.is_empty()
                     || !self.composer.draft.read(cx).text.trim().is_empty()))
     }
 
@@ -551,21 +552,14 @@ impl Chat {
             return;
         }
         let text = self.composer.draft.read(cx).text.clone();
-        let managing_plugins =
-            self.composer.images.is_empty() && text.split_whitespace().next() == Some("/plugins");
+        let managing_plugins = self.composer.attachments.is_empty()
+            && text.split_whitespace().next() == Some("/plugins");
         if self.frame.levels.provider.needs_setup() && !managing_plugins {
             self.switch_panel(Panel::Providers);
             return;
         }
         self.mode_cursor = None;
-        let input = if self.composer.images.is_empty() {
-            Input::Chat(text.clone())
-        } else {
-            Input::Images {
-                text: text.clone(),
-                images: self.composer.images.clone(),
-            }
-        };
+        let input = self.composer.attachments.input(&self.root, &text);
         // Match the TUI: the runtime can deliver a follow-up after a tool
         // step, or start the next turn if the current reply finishes first.
         let command = if self.frame.levels.phase.is_active()
@@ -584,7 +578,7 @@ impl Chat {
             return;
         }
         self.composer.last = text;
-        self.composer.sent_images = std::mem::take(&mut self.composer.images);
+        self.composer.sent_attachments = std::mem::take(&mut self.composer.attachments);
         self.composer.submission = Some(self.commands_sent);
         self.composer
             .draft

@@ -219,7 +219,7 @@ impl Bar {
                         .disabled(self.modes.is_empty()),
                 ),
                 Sep,
-                M::action(format!("{}…", t(AddImage)), Attach),
+                M::action(format!("{}…", t(AddAttachment)), Attach),
                 M::action(t(Stop), self::Stop),
             ]),
             Menu::new(t(MenuWindow)).items([
@@ -342,7 +342,7 @@ impl Desktop {
             })
             .when(
                 composer && chat.is_some_and(|c| c.panel() == Panel::Chat && !c.composer.importing),
-                |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_images(cx))),
+                |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_attachments(cx))),
             )
             .when(
                 project && chat.is_some_and(|c| c.frame.levels.phase.is_active()),

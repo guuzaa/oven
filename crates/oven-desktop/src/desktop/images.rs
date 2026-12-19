@@ -92,89 +92,13 @@ impl Desktop {
             && self.chats[&id].panel() == Panel::Chat
             && self.chats[&id].pending().is_none()
         {
-            self.import_images(
+            self.import_attachments(
                 id,
-                move || oven_app::images::from_bytes(&bytes).map(|i| vec![i]),
+                move || {
+                    oven_app::images::from_bytes(&bytes).map(super::attachments::Attachments::image)
+                },
                 cx,
             );
         }
-    }
-
-    pub(super) fn choose_images(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(self.lang.get(Key::Image).into()),
-        });
-        cx.spawn(async move |view, cx| {
-            let picked = picker.await;
-            let _ = view.update(cx, |s, cx| {
-                if s.active != Some(id) {
-                    return;
-                }
-                match picked {
-                    Ok(Ok(Some(paths))) => s.attach_paths(paths, cx),
-                    Ok(Err(e)) => {
-                        s.error = Some(e.to_string().into());
-                        cx.notify();
-                    }
-                    _ => {}
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        self.import_images(
-            id,
-            move || {
-                if paths.len() > oven_app::images::MAX_IMAGES {
-                    return Err("Choose up to four images".into());
-                }
-                paths
-                    .iter()
-                    .map(|p| oven_app::images::from_file(p))
-                    .collect()
-            },
-            cx,
-        );
-    }
-
-    fn import_images(
-        &mut self,
-        id: ChatId,
-        load: impl FnOnce() -> Result<Vec<ImageRef>, String> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        let composer = &mut self.chats.get_mut(&id).unwrap().composer;
-        if composer.importing {
-            return;
-        }
-        composer.importing = true;
-        cx.notify();
-        let task = cx.background_executor().spawn(async move { load() });
-        cx.spawn(async move |view, cx| {
-            let result = task.await;
-            let _ = view.update(cx, |s, cx| {
-                let Some(chat) = s.chats.get_mut(&id) else {
-                    return;
-                };
-                chat.composer.importing = false;
-                let mut images = chat.composer.images.clone();
-                match result.and_then(|new| {
-                    images.extend(new);
-                    oven_app::images::validate(&images)
-                }) {
-                    Ok(()) => chat.composer.images = images,
-                    Err(e) => chat.image_error(e),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }

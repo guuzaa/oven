@@ -169,7 +169,7 @@ impl Desktop {
             .flex_1()
             .child(div().flex_1())
             .when(
-                chat.composer.images.is_empty()
+                chat.composer.attachments.is_empty()
                     && chat.frame.plugin_review.is_none()
                     && chat.command_suggestions(self.lang, cx).is_empty(),
                 |b| b.child(ui::reveal(intro, "intro")),

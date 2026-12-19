@@ -420,6 +420,7 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
         c.frame.levels.model = "provider/long-name".repeat(12);
         c.frame.levels.provider.has_api_key = true;
         c.composer
+            .attachments
             .images
             .push(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap());
         c.composer
@@ -439,7 +440,7 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
     ui.cx.simulate_click(remove.center(), Default::default());
     ui.step(|s, _, cx| {
         let composer = &s.chats[&s.active.unwrap()].composer;
-        assert!(composer.images.is_empty() && s.preview.is_none());
+        assert!(composer.attachments.images.is_empty() && s.preview.is_none());
         assert_eq!(composer.draft.read(cx).text, "line\n".repeat(8));
     });
 }
@@ -464,4 +465,67 @@ fn single_turn_outline_only_appears_when_there_is_room_to_scroll(cx: &mut TestAp
     let marker = bounds(&mut ui.cx, "turn-marker-0");
     ui.cx.simulate_click(marker.center(), Default::default());
     ui.chat(|chat, _, _| assert_eq!(chat.list.logical_scroll_top().item_ix, 0));
+}
+
+#[gpui::test]
+fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut TestAppContext) {
+    use oven_app::{Command, Input};
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!("{}.pdf", "测试文件 ".repeat(12));
+    let pdf = dir.path().join(&name);
+    let png = dir.path().join("button.png");
+    std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+    std::fs::write(&png, include_bytes!("button.png")).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, _| {
+        chat.tx = tx;
+        chat.root = dir.path().to_owned();
+        chat.frame.levels.provider.has_api_key = true;
+    });
+    ui.step(|d, _, cx| d.attach_paths(vec![pdf.clone(), png], cx));
+    ui.cx.run_until_parked();
+    for appearance in [Appearance::Dark, Appearance::Light] {
+        ui.step(|_, _, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(window);
+            ui.step(|_, _, _| {});
+            let composer = bounds(&mut ui.cx, "composer");
+            let file = bounds(&mut ui.cx, "attachment-file-0");
+            assert!(file.is_contained_within(&composer));
+            assert!(file.size.width <= px(204.));
+            assert!(bounds(&mut ui.cx, "remove-file-0").is_contained_within(&composer));
+            assert!(bounds(&mut ui.cx, "remove-image-0").right() <= file.left());
+        }
+    }
+    let file = bounds(&mut ui.cx, "attachment-file-0");
+    ui.cx.simulate_click(file.center(), Default::default());
+    assert_eq!(cx.opened_path(), Some(pdf));
+    let remove = bounds(&mut ui.cx, "remove-image-0");
+    ui.cx.simulate_click(remove.center(), Default::default());
+    ui.chat(|chat, _, cx| {
+        assert!(!chat.can_evict(cx));
+        assert!(chat.can_submit_message(cx));
+        chat.send(cx);
+        assert!(chat.composer.attachments.is_empty());
+        assert!(matches!(rx.try_recv(), Ok(Command::Submit {input: Input::Chat(text)}) if text == format!("@\"{name}\"")));
+        let mut frame = chat.frame.clone();
+        frame.commands_processed += 1;
+        frame.error = Some(Arc::new("refused".to_owned().into()));
+        chat.update(frame, cx);
+        assert_eq!(chat.composer.attachments.files.len(), 1);
+        assert!(chat.composer.draft.read(cx).text.is_empty());
+    });
+    ui.step(|_, _, _| {});
+    let remove = bounds(&mut ui.cx, "remove-file-0");
+    ui.cx.simulate_click(remove.center(), Default::default());
+    ui.chat(|chat, _, cx| {
+        assert!(chat.composer.attachments.is_empty());
+        assert!(!chat.can_submit_message(cx));
+    });
 }

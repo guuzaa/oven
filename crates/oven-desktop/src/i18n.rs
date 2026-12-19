@@ -63,7 +63,7 @@ catalog! {
     MenuDocs:"Oven 使用指南","Oven Help","Oven ヘルプ","Oven 도움말";
     MenuReleases:"版本说明","Release Notes","リリースノート","릴리스 노트";
     MenuIssue:"反馈问题…","Report an Issue…","問題を報告…","문제 신고…";
-    AddImage:"添加图片","Attach image","画像を添付","이미지 첨부";
+    AddAttachment:"添加附件","Attach files","ファイルを添付","파일 첨부";
     Plugins:"插件","Plugins","プラグイン","플러그인";
     NoPlugins:"这个项目没有插件","No plugins for this project","このプロジェクトにはプラグインがありません","현재 프로젝트에 플러그인이 없습니다";
     Outline:"对话目录","Chat outline","チャットの目次","채팅 목차";
@@ -91,7 +91,7 @@ catalog! {
     NoteStart:"还没有项目记忆。可以导入项目指令或参考资料。","No project notes yet. Import project instructions or reference material.","プロジェクトメモはまだありません。指示や参考資料を取り込めます。","프로젝트 메모가 없습니다. 프로젝트 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";
     ImageMissing:"图片不可用","Image unavailable","画像を表示できません","이미지를 표시할 수 없습니다";
-    Importing:"正在读取图片…","Loading image…","画像を読み込み中…","이미지 불러오는 중…";
+    Importing:"正在添加附件…","Adding attachments…","ファイルを添付中…","첨부 파일 추가 중…";
     Cut:"剪切","Cut","切り取り","잘라내기";
     Paste:"粘贴","Paste","貼り付け","붙여넣기";
     Fork:"从这里创建分支","Branch from here","ここから分岐","여기서 분기";
@@ -217,7 +217,7 @@ catalog! {
     ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";
     Unqueue:"取消排队","Remove from queue","送信待ちから削除","대기열에서 제거";
-    RemoveImage:"移除图片","Remove image","画像を削除","이미지 제거";
+    RemoveAttachment:"移除附件","Remove attachment","添付ファイルを削除","첨부 파일 제거";
     NoModels:"还没有可用的模型。添加服务商，或直接输入模型 ID。","No models available. Add a provider or enter a model ID.","利用できるモデルがありません。プロバイダーを追加するか、モデル ID を入力してください。","사용할 수 있는 모델이 없습니다. 제공업체를 추가하거나 모델 ID를 입력하세요.";
     NoModelMatch:"没找到匹配的模型。输入完整的模型 ID 也能切换。","No matches. Enter the full model ID to switch.","該当するモデルがありません。モデル ID をすべて入力して切り替えられます。","일치하는 모델이 없습니다. 모델 ID 전체를 입력하면 전환할 수 있습니다.";
     Projects:"项目","Projects","プロジェクト","프로젝트";

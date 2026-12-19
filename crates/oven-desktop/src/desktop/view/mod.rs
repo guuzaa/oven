@@ -339,7 +339,7 @@ impl Desktop {
             && c.panel() == Panel::Chat
             && c.idle()
             && c.composer.draft.read(cx).text.is_empty()
-            && c.composer.images.is_empty()
+            && c.composer.attachments.is_empty()
         {
             alert =
                 alert.child(

@@ -143,7 +143,7 @@ impl Desktop {
         }
         self.observe_composer(i, cx);
         if let Some(branch::Draft { text, images }) = draft {
-            self.chats.get_mut(&i).unwrap().composer.images = images;
+            self.chats.get_mut(&i).unwrap().composer.attachments.images = images;
             self.chats[&i]
                 .composer
                 .draft

@@ -70,6 +70,7 @@ icons! {
     Moon => "icons/ui/moon.svg",
     New => "icons/ui/new.svg",
     Oven => "icons/brands/oven.svg",
+    Paperclip => "icons/ui/paperclip.svg",
     Pin => "icons/ui/pin.svg",
     Plan => "icons/ui/plan.svg",
     Plug => "icons/ui/plug.svg",

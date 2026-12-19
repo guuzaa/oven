@@ -88,7 +88,7 @@ impl Chat {
             return vec![];
         };
         if self.composer.commands_hidden
-            || !self.composer.images.is_empty()
+            || !self.composer.attachments.is_empty()
             || self
                 .frame
                 .plugin_review

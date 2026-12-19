@@ -1,4 +1,40 @@
 use super::*;
+use crate::desktop::attachments::FileAttachment;
+
+fn file_tile(t: Theme, i: usize, file: &FileAttachment) -> Stateful<Div> {
+    let path = file.path.clone();
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let size = match file.bytes {
+        0..1024 => format!("{} B", file.bytes),
+        1024..1_048_576 => format!("{:.1} KiB", file.bytes as f64 / 1024.),
+        _ => format!("{:.1} MiB", file.bytes as f64 / 1_048_576.),
+    };
+    let detail = match path.extension().and_then(|s| s.to_str()) {
+        Some(ext) if !ext.is_empty() && ext.len() <= 8 => {
+            format!("{} · {size}", ext.to_ascii_uppercase())
+        }
+        _ => size,
+    };
+    t.control(("attachment-file", i))
+        .debug_selector(move || format!("attachment-file-{i}"))
+        .aria_label(name.clone())
+        .tooltip(ui::hint(t, path.display().to_string()))
+        .h(px(64.))
+        .max_w(px(204.))
+        .px_3()
+        .child(Icon::Files.draw(22.).text_color(rgb(t.muted)))
+        .child(
+            column()
+                .gap_1()
+                .child(div().truncate().text_color(rgb(t.ink)).child(name))
+                .child(t.muted(detail).truncate()),
+        )
+        .on_click(move |_, _, cx| cx.open_with_system(&path))
+}
 
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
@@ -140,60 +176,80 @@ impl Desktop {
         menu.child(t.muted(self.t(Key::MentionKeys)).px_2().py_1())
     }
 
-    fn image_strip(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    fn attachment_strip(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
         let id = self.active.unwrap();
         let t = self.theme;
-        bar().gap_3().children(
-            c.composer
-                .images
-                .iter()
-                .cloned()
-                .enumerate()
-                .map(|(i, image)| {
-                    let tile = images::image_thumbnail(
-                        ("preview", i),
-                        image,
-                        size(px(64.), px(64.)),
-                        self.lang,
-                        id,
-                        cx.weak_entity(),
-                    );
-                    let remove = t
-                        .icon_button(
-                            ("remove-image", i),
-                            self.t(Key::RemoveImage),
-                            Icon::Close.draw(14.).text_color(rgb(t.ink)),
-                        )
-                        .debug_selector(move || format!("remove-image-{i}"))
-                        .absolute()
-                        .top(px(-6.))
-                        .right(px(-6.))
-                        .size(px(24.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(rgb(t.line))
-                        .bg(rgb(t.page))
-                        .occlude()
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(chat) = s.chats.get_mut(&id)
-                                && i < chat.composer.images.len()
-                            {
-                                chat.composer.images.remove(i);
-                                cx.notify();
-                            }
-                        }));
-                    div()
-                        .relative()
-                        .child(
-                            tile.bg(rgb(t.page))
-                                .border_1()
-                                .border_color(rgb(t.line))
-                                .rounded(px(ui::RADIUS))
-                                .overflow_hidden(),
-                        )
-                        .child(remove)
-                }),
-        )
+        let attachments = &c.composer.attachments;
+        let images = attachments
+            .images
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(i, image)| {
+                let tile = images::image_thumbnail(
+                    ("preview", i),
+                    image,
+                    size(px(64.), px(64.)),
+                    self.lang,
+                    id,
+                    cx.weak_entity(),
+                );
+                (i, true, tile)
+            });
+        let files = attachments
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, file)| (i, false, file_tile(t, i, file)));
+        bar()
+            .id(("attachments", c.composer.draft.entity_id()))
+            .w_full()
+            .overflow_x_scroll()
+            .gap_3()
+            .py_2()
+            .pr_2()
+            .children(images.chain(files).map(|(i, image, tile)| {
+                let key = if image { "remove-image" } else { "remove-file" };
+                let remove = t
+                    .icon_button(
+                        (key, i),
+                        self.t(Key::RemoveAttachment),
+                        Icon::Close.draw(14.).text_color(rgb(t.ink)),
+                    )
+                    .debug_selector(move || format!("{key}-{i}"))
+                    .absolute()
+                    .top(px(-6.))
+                    .right(px(-6.))
+                    .size(px(24.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .bg(rgb(t.page))
+                    .occlude()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        let Some(chat) = s.chats.get_mut(&id) else {
+                            return;
+                        };
+                        let attachments = &mut chat.composer.attachments;
+                        if image && i < attachments.images.len() {
+                            attachments.images.remove(i);
+                        } else if !image && i < attachments.files.len() {
+                            attachments.files.remove(i);
+                        }
+                        cx.notify();
+                    }));
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .child(
+                        tile.bg(rgb(t.page))
+                            .border_1()
+                            .border_color(rgb(t.line))
+                            .rounded(px(ui::RADIUS))
+                            .overflow_hidden(),
+                    )
+                    .child(remove)
+            }))
     }
 
     fn plugin_review(
@@ -283,7 +339,7 @@ impl Desktop {
         }
         if !self.in_settings()
             && pending.is_none()
-            && c.composer.images.is_empty()
+            && c.composer.attachments.is_empty()
             && let Some(review) = &c.frame.plugin_review
         {
             footer = self.plugin_review(footer, c, review, cx);
@@ -450,12 +506,12 @@ impl Desktop {
         if pending.is_none() {
             controls = controls.child(
                 t.icon_button(
-                    "add-image",
-                    self.t(Key::AddImage),
-                    Icon::Plus.draw(18.).text_color(rgb(t.muted)),
+                    "add-attachment",
+                    self.t(Key::AddAttachment),
+                    Icon::Paperclip.draw(18.).text_color(rgb(t.muted)),
                 )
                 .px_2()
-                .on_click(cx.listener(|s, _, _, cx| s.choose_images(cx))),
+                .on_click(cx.listener(|s, _, _, cx| s.choose_attachments(cx))),
             );
         }
         if pending.is_none() {
@@ -571,7 +627,7 @@ impl Desktop {
                     .pb_2()
                     .gap_2()
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
-                    .id("image-drop")
+                    .id("attachment-drop")
                     .debug_selector(|| "composer".into())
                     .when(pending.is_none(), |card| {
                         card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
@@ -580,8 +636,8 @@ impl Desktop {
                         .when(c.composer.importing, |card| {
                             card.child(self.t(Key::Importing))
                         })
-                        .when(!c.composer.images.is_empty(), |card| {
-                            card.child(self.image_strip(c, cx))
+                        .when(!c.composer.attachments.is_empty(), |card| {
+                            card.child(self.attachment_strip(c, cx))
                         })
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
