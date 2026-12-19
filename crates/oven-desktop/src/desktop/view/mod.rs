@@ -248,9 +248,7 @@ impl Desktop {
                     }));
                 head = head.child(tab);
             }
-            head.when(!self.sidebar.open, |head| {
-                head.child(self.utility_buttons(cx))
-            })
+            head
         } else {
             let label = if panel == Panel::Setup {
                 Key::Providers

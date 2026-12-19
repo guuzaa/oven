@@ -11,10 +11,9 @@ The default members keep GPUI out of CLI builds on other targets.
 
 ## Token usage
 
-Select the chart icon beside Settings at the bottom of the sidebar. Both
-icons move to the header when the sidebar is hidden. Hover over either icon
-to see its name and shortcut. The shortcut is **⌘ Shift U** on macOS
-and **Ctrl Shift U** on Windows. No project needs to be open.
+Select the chart icon beside Settings at the bottom of the sidebar.
+Even with the sidebar hidden, you can open the usage panel with
+**⌘ Shift U** on macOS or **Ctrl Shift U** on Windows. No project needs to be open.
 
 The panel shows [local token usage](../README.md#token-usage) across projects.
 Use the arrow keys to select the last 7 days, 30 days, year (365 days), or all history. Models are
