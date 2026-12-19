@@ -5,6 +5,7 @@ mod menus;
 mod providers;
 mod questions;
 mod reading;
+mod workspace;
 
 use crate::model::{Row, RowKind};
 use events::{UNDO, key};

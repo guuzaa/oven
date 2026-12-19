@@ -78,7 +78,7 @@ impl Desktop {
     }
 
     fn available_width(&self, w: &Window) -> Pixels {
-        w.viewport_size().width - self.visible_sidebar(w)
+        w.viewport_size().width - self.visible_sidebar(w) - self.dock_reserved(w)
     }
 
     pub(super) fn chat_width(&self, w: &Window) -> Pixels {

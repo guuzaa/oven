@@ -35,6 +35,9 @@ pub struct PluginInfo {
     pub capabilities: Vec<String>,
     pub generation: Option<u64>,
     pub commands: Vec<(String, String)>,
+    /// Approved command name and Desktop panel title.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panels: Vec<(String, String)>,
     /// Completion-only entries, stored as "command subcommand" and description.
     #[serde(default)]
     pub subcommands: Vec<(String, String)>,

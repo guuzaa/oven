@@ -63,36 +63,51 @@ impl Desktop {
             summary = summary.child(self.answer_dots());
         }
         summary = summary.child(t.muted(text).flex_1().min_w_0().truncate());
-        let mut progress = column().gap_1().child(summary);
-        if chat.todos_open && !items.is_empty() {
-            let rows = items.iter().map(|item| {
-                let (label, color) = match item.status {
-                    TodoStatus::Completed => (Key::TodoDone, t.good),
-                    TodoStatus::InProgress => (Key::TodoActive, t.accent),
-                    TodoStatus::Pending => (Key::TodoPending, t.muted),
-                    TodoStatus::Cancelled => (Key::TodoCancelled, t.muted),
-                };
-                bar()
-                    .items_start()
-                    .child(t.muted(self.t(label)).w(px(84.)).text_color(rgb(color)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .child(item.content.clone()),
-                    )
-            });
-            progress = progress.child(
-                column()
-                    .id("checklist-items")
-                    .overflow_y_scroll()
-                    .max_h(px(112.))
-                    .gap_1()
-                    .px_3()
-                    .children(rows),
+        if !items.is_empty() {
+            summary = summary.child(
+                t.icon_button(
+                    "show-tasks",
+                    self.t(Key::Checklist),
+                    Icon::RightPanel.draw(15.),
+                )
+                .w(px(26.))
+                .h(px(26.))
+                .on_click(cx.listener(|s, _, w, cx| s.select_tool(Some(Tool::Tasks), w, cx))),
             );
         }
+        let mut progress = column().gap_1().child(summary);
+        if chat.todos_open && !items.is_empty() {
+            progress = progress.child(self.checklist(chat).max_h(px(112.)));
+        }
         Some(progress)
+    }
+
+    pub(super) fn checklist(&self, chat: &Chat) -> Stateful<Div> {
+        let t = self.theme;
+        let items = &chat.frame.levels.todos.items;
+        let rows = items.iter().map(|item| {
+            let (label, color) = match item.status {
+                TodoStatus::Completed => (Key::TodoDone, t.good),
+                TodoStatus::InProgress => (Key::TodoActive, t.accent),
+                TodoStatus::Pending => (Key::TodoPending, t.muted),
+                TodoStatus::Cancelled => (Key::TodoCancelled, t.muted),
+            };
+            bar()
+                .items_start()
+                .child(t.muted(self.t(label)).w(px(84.)).text_color(rgb(color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.))
+                        .child(item.content.clone()),
+                )
+        });
+        column()
+            .id("checklist-items")
+            .overflow_y_scroll()
+            .gap_1()
+            .px_3()
+            .children(rows)
     }
 }

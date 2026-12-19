@@ -4,8 +4,17 @@ impl Desktop {
         let id = self.active.unwrap();
         self.theme
             .button("git-diff", label, false)
-            .on_click(cx.listener(move |s, _, _, cx| {
-                s.load_patch(id, cx);
+            .on_click(cx.listener(move |s, _, w, cx| {
+                if s.active != Some(id) {
+                    return;
+                }
+                if s.chats[&id].panel() == Panel::Chat
+                    && s.chats[&id].dock.active != Some(Tool::Patch)
+                {
+                    s.select_tool(Some(Tool::Patch), w, cx);
+                } else {
+                    s.load_patch(id, cx);
+                }
             }))
     }
 
@@ -18,7 +27,17 @@ impl Desktop {
             theme: t,
         };
         let mut head = bar()
-            .child(self.panel_button("session-diff", self.t(Key::Changes), Panel::Files, cx))
+            .child(
+                self.theme
+                    .button("session-diff", self.t(Key::Changes), false)
+                    .on_click(cx.listener(|s, _, w, cx| {
+                        if s.chats[&s.active.unwrap()].panel() == Panel::Chat {
+                            s.select_tool(Some(Tool::Changes), w, cx)
+                        } else {
+                            s.open_panel(Panel::Files, cx)
+                        }
+                    })),
+            )
             .child(div().flex_1());
         if c.patch.result.is_some() {
             head = head.child(self.patch_button(self.t(Key::Reload), cx));

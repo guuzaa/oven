@@ -198,8 +198,11 @@ impl Desktop {
     }
 
     pub(super) fn messages(&self, c: &Chat, cx: &Context<Self>) -> AnyElement {
+        self.transcript_view(c, c.background_panel() == Panel::Files, cx)
+    }
+
+    pub(super) fn transcript_view(&self, c: &Chat, files: bool, cx: &Context<Self>) -> AnyElement {
         let t = self.theme;
-        let files = c.background_panel() == Panel::Files;
         let state = if files {
             c.files.state.clone()
         } else {
@@ -233,7 +236,7 @@ impl Desktop {
         let i = self.active.unwrap();
         let style = TranscriptContext {
             chat: i,
-            panel: c.panel(),
+            panel: Panel::Files,
             theme: t,
             lang: self.lang,
         };

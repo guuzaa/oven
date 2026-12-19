@@ -52,6 +52,7 @@ fn plugin_inspection_and_activation_without_a_provider() {
                 for command in ["review", "explain"] {
                     assert!(plugin.commands.iter().any(|(name, _)| name == command));
                 }
+                assert_eq!(plugin.panels, [("review".into(), "Code review".into())]);
                 assert_eq!(plugin.tools, ["count_characters"]);
                 assert_eq!(plugin.hooks, ["session_start"]);
             }
@@ -65,6 +66,7 @@ fn plugin_inspection_and_activation_without_a_provider() {
                 "Review current changes"
             );
             assert!(conn.frames.borrow().plugins[0].commands.is_empty());
+            assert!(conn.frames.borrow().plugins[0].panels.is_empty());
             assert!(conn.frames.borrow().plugins[0].tools.is_empty());
             assert!(conn.frames.borrow().plugins[0].hooks.is_empty());
             send("reload".into());

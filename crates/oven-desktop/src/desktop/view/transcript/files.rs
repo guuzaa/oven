@@ -25,6 +25,21 @@ impl FileList {
         self.refresh(files);
     }
 
+    pub fn reveal(&mut self, path: &str, files: &[FileChange]) {
+        let Some(file) = files.iter().position(|f| f.path == path) else {
+            return;
+        };
+        if self.expanded.insert(path.to_owned()) {
+            self.refresh(files);
+        }
+        if let Some(index) = self.items.iter().position(|item| *item == (file, None)) {
+            self.state.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
     pub fn refresh(&mut self, files: &[FileChange]) {
         let mut next = vec![];
         for (i, file) in files.iter().enumerate() {
@@ -59,7 +74,7 @@ impl FileList {
         let file = &files[i];
         if let Some(j) = part {
             let chunk = &file.chunks[j];
-            let mut block = column().w_full().px_6();
+            let mut block = column().w_full().px_3();
             if chunk.first {
                 let label = if chunk.failed { Key::Failed } else { Key::Edit };
                 block = block.child(
@@ -90,9 +105,11 @@ impl FileList {
         let path = file.path.clone();
         let open = self.expanded.contains(&path);
         let copy = files.clone();
+        let open_view = view.clone();
+        let open_path = path.clone();
         div()
             .w_full()
-            .px_6()
+            .px_3()
             .py_2()
             .bg(rgb(t.faint))
             .border_b_1()
@@ -102,11 +119,12 @@ impl FileList {
             .gap_2()
             .text_size(px(13.))
             .child(
-                t.button(
+                t.icon_button(
                     ("file", i),
                     lang.get(if open { Key::Collapse } else { Key::Expand }),
-                    false,
+                    (if open { Icon::Down } else { Icon::Forward }).draw(14.),
                 )
+                .size(px(24.))
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |app, cx| {
                         let Some(chat) = style.current(app) else {
@@ -118,7 +136,25 @@ impl FileList {
                     });
                 }),
             )
-            .child(div().flex_1().truncate().child(file.path.clone()))
+            .child(
+                div()
+                    .id(("file-title", i))
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .tooltip(ui::hint(t, file.path.clone()))
+                    .cursor_pointer()
+                    .hover(move |b| b.text_color(rgb(t.accent)))
+                    .on_click(move |_, w, cx| {
+                        let _ = open_view.update(cx, |app, cx| {
+                            let Some(c) = style.current(app) else { return };
+                            let path = std::path::Path::new(&open_path);
+                            let path = path.strip_prefix(&c.root).unwrap_or(path).to_owned();
+                            app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
+                        });
+                    })
+                    .child(file.path.clone()),
+            )
             .when(file.failures > 0, |d| {
                 d.child(div().text_color(rgb(t.bad)).child(format!(
                     "{} {}",
@@ -139,7 +175,8 @@ impl FileList {
                             .child(format!("−{}", file.removed)),
                     )
                     .child(
-                        t.button(("copy-file", i), lang.get(Key::Copy), false)
+                        t.icon_button(("copy-file", i), lang.get(Key::Copy), Icon::Copy.draw(14.))
+                            .size(px(24.))
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy[i].diff()));
                             }),

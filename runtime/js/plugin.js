@@ -21,6 +21,7 @@
       keywords,
       parameters: kind === "tool" ? spec.parameters : null,
       command_only: kind === "tool" && (spec.commandOnly ?? false),
+      panel: kind === "command" ? spec.panel : undefined,
       subcommands: kind === "command"
         ? (spec.subcommands ?? []).map(({name, description = ""}) => [name, description])
         : [],

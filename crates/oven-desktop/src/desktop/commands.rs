@@ -8,9 +8,37 @@ use runtime::preferences::{Appearance, General};
 actions!(
     oven,
     [
-        Quit, Hide, HideOthers, ShowAll, Close, Minimize, Zoom, Front, FullScreen, About, Settings,
-        OpenFolder, NewChat, Find, Sidebar, Usage, Reveal, Terminal, Rename, Pin, Model, Attach,
-        Stop, Emoji, Undo, Redo, Cut, CopyText, Paste, SelectAll,
+        Quit,
+        Hide,
+        HideOthers,
+        ShowAll,
+        Close,
+        Minimize,
+        Zoom,
+        Front,
+        FullScreen,
+        About,
+        Settings,
+        OpenFolder,
+        NewChat,
+        Find,
+        ToggleWorkspace,
+        Sidebar,
+        Usage,
+        Reveal,
+        Terminal,
+        Rename,
+        Pin,
+        Model,
+        Attach,
+        Stop,
+        Emoji,
+        Undo,
+        Redo,
+        Cut,
+        CopyText,
+        Paste,
+        SelectAll,
     ]
 );
 
@@ -40,6 +68,7 @@ pub(crate) fn install(cx: &mut App) {
         ("secondary-shift-r", Reveal.boxed_clone()),
         ("secondary-f", Find.boxed_clone()),
         ("secondary-b", Sidebar.boxed_clone()),
+        ("secondary-shift-b", ToggleWorkspace.boxed_clone()),
         ("secondary-shift-u", Usage.boxed_clone()),
         ("secondary-l", Model.boxed_clone()),
         ("secondary-shift-i", Attach.boxed_clone()),
@@ -180,7 +209,7 @@ impl Bar {
                     }),
                     self::Reveal,
                 ),
-                M::action(t(MenuTerminal), Terminal),
+                M::action(t(MenuTerminal), self::Terminal),
                 Sep,
                 M::action(t(MenuClose), self::Close),
             ]),
@@ -194,6 +223,7 @@ impl Bar {
                     }),
                     Sidebar,
                 ),
+                M::action(t(Workspace), ToggleWorkspace),
                 M::action(t(TraceUsage), Usage),
                 Sep,
                 M::submenu(Menu::new(t(Appearance)).items(themes)),
@@ -268,7 +298,16 @@ impl Desktop {
         let project = workspace && chat.is_some() && !self.navigation.loading();
         let composer = project && chat.is_some_and(|c| c.pending().is_none());
         let root = root
-            .on_action(|_: &Close, w, _| w.remove_window())
+            .on_action(cx.listener(|s, _: &Close, w, cx| {
+                if s.confirm_window_close(w, cx) {
+                    w.remove_window()
+                }
+            }))
+            .on_action(cx.listener(|s, _: &Quit, w, cx| {
+                if s.confirm_window_close(w, cx) {
+                    cx.quit()
+                }
+            }))
             .on_action(|_: &Minimize, w, _| w.minimize_window())
             .on_action(|_: &Zoom, w, _| w.zoom_window())
             .on_action(|_: &FullScreen, w, _| w.toggle_fullscreen())
@@ -299,7 +338,8 @@ impl Desktop {
                     }))
             })
             .when(project, |r| {
-                r.on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
+                r.on_action(cx.listener(|s, _: &ToggleWorkspace, w, cx| s.toggle_dock(w, cx)))
+                    .on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
                     .on_action(cx.listener(|s, _: &NewChat, _, cx| {
                         if let Some(i) = s.active {
                             s.open(s.chats[&i].root.clone(), None, cx);

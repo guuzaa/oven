@@ -212,6 +212,7 @@ pub(super) struct HeaderKey {
     title: String,
     notice: Option<String>,
     files: usize,
+    dock: bool,
 }
 
 impl Snapshot for HeaderKey {
@@ -232,6 +233,7 @@ impl Snapshot for HeaderKey {
             title: s.sidebar.title(c, s.lang),
             notice: c.notice().map(str::to_owned),
             files: c.frame.history.files.len(),
+            dock: c.dock.open,
         }
     }
 }

@@ -31,6 +31,49 @@ and Esc to go back. Menus follow the language selected in Settings.
 
 **Oven → Check for Updates** opens GitHub Releases. Installation is manual.
 
+## Right workspace
+
+Use the panel icon in the chat header, **View → Workspace**, or **⌘ Shift B**
+(**Ctrl Shift B** on Windows and Linux). Drag the left divider to resize the
+workspace. Narrow windows show it over the chat. Maximize fills the area
+beside the project sidebar. Hide the workspace to return to the draft.
+Each open chat keeps its own tabs while it stays in memory.
+
+Select **+** for the launcher. Use ↑/↓ and Enter or press a letter while the
+launcher has focus. Typing in the chat, editor or terminal stays in that tool.
+With the workspace focused, Ctrl+Tab and Ctrl+Shift+Tab cycle through open tabs.
+Closing the last tab returns to the launcher.
+
+| Key | Tool | What opens |
+| --- | --- | --- |
+| F | Files | Project folders and editable text files in separate tabs |
+| D | Changes | Edits recorded in this conversation, with a separate **Git diff** tab |
+| T | Terminal | An interactive shell in the project folder |
+| R | Trace | Recorded runs and token usage for this session |
+| K | Checklist | Live task status |
+| B | Browser | An HTTP or HTTPS address, including a local dev server |
+
+Hover over a completed tool step and select its workspace icon to see a
+recorded change, a file or the captured result. Opening output does not
+rerun the command. The project shell is independent of agent commands.
+Switching tabs or hiding the panel keeps the shell running. Closing its
+tab ends the shell. The terminal supports common control keys, scrollback,
+paste and copying the visible screen. It implements a subset of terminal
+styling and input sequences.
+
+**Files** supports regular UTF-8 text files up to 256 KiB and skips symbolic
+links. Use **Save** or ⌘S / Ctrl+S. Oven compares the file on disk with the
+opened version before replacing it. On conflict, copy your edits and reopen
+the file to reconcile them. Unsaved documents stay in memory. Closing a
+modified tab asks before discarding edits.
+
+**Browser** uses a private native web view on macOS and Windows. On Linux
+it opens the system browser. Enter a complete URL or a local address such
+as `localhost:3000`. Bare addresses use HTTP.
+
+Enabled plugins can add [command panels](plugins.md#desktop-workspace-panels)
+to the same launcher.
+
 ## Token usage
 
 Select **Usage** beside **Settings** at the bottom of the sidebar.
@@ -140,10 +183,10 @@ tokens read from cache. Output tokens per second use the full model request
 time, including retries and excluding tool execution. The rate updates when
 a step finishes. Missing timing or window information appears as a dash.
 
-Choose **Trace** in the top right of a chat to see its recorded runs.
+Choose **Workspace → Trace** to see the recorded runs for a chat.
 The timeline shows turns, model requests and tool calls on a shared time
 axis, including overlapping work. Use **Older** and **Newer** to switch runs,
-**Reload** after a turn finishes, and Esc to return to the conversation.
+**Reload** after a turn finishes, and the panel icon to hide the workspace.
 The view reads retained traces for this session and omits message text and
 tool output.
 

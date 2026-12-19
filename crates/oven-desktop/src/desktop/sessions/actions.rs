@@ -88,6 +88,11 @@ impl Desktop {
                 (live, root.clone(), Some(id.clone()))
             }
         };
+        if live.is_some_and(|i| self.chats[&i].dock.unsaved(cx)) {
+            self.error = Some(Key::UnsavedEdits.into());
+            cx.notify();
+            return;
+        }
         self.failed_open = None;
         if self.branching
             || live.is_some_and(|i| self.chats[&i].read_only() || !self.chats[&i].idle())
@@ -187,6 +192,11 @@ impl Desktop {
             .iter()
             .filter_map(|(&id, c)| (c.root == root).then_some(id))
             .collect();
+        if chats.iter().any(|id| self.chats[id].dock.unsaved(cx)) {
+            self.error = Some(Key::UnsavedEdits.into());
+            cx.notify();
+            return;
+        }
         if self.deleting.is_some()
             || self.branching
             || self.navigation.loading()

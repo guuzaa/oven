@@ -44,6 +44,20 @@ fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
     )
 }
 
+fn activity_label(row: &Row, lang: crate::i18n::Locale) -> String {
+    match &row.kind {
+        RowKind::Thinking(Some(ms)) if *ms < 1000 => {
+            format!("{} · {ms} ms", lang.get(Key::Thought))
+        }
+        RowKind::Thinking(Some(ms)) => {
+            format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
+        }
+        RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
+        RowKind::Tool(s) => Activity::tool_label(s, lang),
+        _ => lang.get(Key::Tool).to_owned(),
+    }
+}
+
 fn current_line(text: &str) -> &str {
     text.rsplit(['\n', '\r']).next().unwrap_or_default()
 }
@@ -435,16 +449,14 @@ impl Reading {
         let thinking = matches!(row.kind, RowKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
         let toggle = view.clone();
-        let label = match &row.kind {
-            RowKind::Thinking(Some(ms)) if *ms < 1000 => {
-                format!("{} · {ms} ms", lang.get(Key::Thought))
-            }
-            RowKind::Thinking(Some(ms)) => {
-                format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
-            }
-            RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
-            RowKind::Tool(s) => Activity::tool_label(s, lang),
-            _ => lang.get(Key::Tool).to_owned(),
+        let label = activity_label(row, lang);
+        let inspect = view.clone();
+        let inspect_tool = move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
+            let _ = inspect.update(cx, |app, cx| {
+                if style.current(app).is_some() {
+                    app.inspect_tool(index, w, cx);
+                }
+            });
         };
         let header = bar()
             .gap_1()
@@ -486,6 +498,19 @@ impl Reading {
                         });
                     }),
             )
+            .when(!thinking && !row.running, |b| {
+                b.child(
+                    t.icon_button(
+                        ("inspect-tool", index),
+                        lang.get(Key::Workspace),
+                        Icon::RightPanel.draw(15.),
+                    )
+                    .w(px(26.))
+                    .invisible()
+                    .group_hover("activity-row", |b| b.visible())
+                    .on_click(inspect_tool),
+                )
+            })
             .child(
                 copy.invisible()
                     .group_hover("activity-row", |b| b.visible()),

@@ -106,6 +106,29 @@ oven.registerCommand({
 
 A `display` result needs nonblank text up to 64 KiB. Oven shows it locally and returns it to headless callers without making a model request or appending chat history. A plugin tool with `commandOnly: true` is mounted only for turns started by that plugin’s commands. Mode restrictions and tool gates still apply. Hooks still run on ordinary prompts, so guard any workflow logic with `ctx.turn.state`.
 
+### Desktop workspace panels
+
+An approved plugin with the `command` capability can opt a command into
+the Desktop workspace launcher. Set `panel` to a nonempty title of at most
+48 characters without control characters. See the [review package](../examples/plugins/review/init.js).
+
+```js
+oven.registerCommand({
+  name: "review",
+  panel: "Code review",
+  description: "Review current changes",
+  subcommands: [{ name: "tests", description: "Focus on test coverage" }],
+  run: (_, args) => ({ user_input: "Review current changes. Focus on " + (args || "correctness") }),
+});
+```
+
+Desktop displays the title, plugin ID, command, subcommands and current
+`oven.status` label when supplied. Select **+** beside a command to fill
+an empty draft. You can edit it before sending. Opening a panel runs no
+plugin code. The host renders the panel from registration metadata. A panel
+has no direct file, terminal, web view or custom UI access. Disabling the
+plugin removes its launcher entries and open tabs.
+
 ### Tool discovery
 
 Oven keeps a stable set of tool declarations until compaction or a change that requires a new snapshot. Small sets normally use direct calls. For larger sets, the model can find a tool with `tool_search` and call it with `tool_invoke`. These two names are reserved.

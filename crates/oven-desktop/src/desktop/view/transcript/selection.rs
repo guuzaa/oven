@@ -114,10 +114,15 @@ impl Reading {
                     layout.index_for_position(e.position).unwrap_or_else(|i| i),
                 );
                 let _ = weak.update(cx, |app, cx| {
-                    if style.current(app).is_none() {
+                    let Some(chat) = style.current(app) else {
                         return;
+                    };
+                    chat.dock.selection = style.panel;
+                    if chat.panel() != style.panel {
+                        chat.dock.focus.focus(w, cx);
+                    } else {
+                        app.focus.focus(w, cx);
                     }
-                    app.focus.focus(w, cx);
                     let reading = app.reading_mut();
                     reading.revision += 1;
                     reading.selection = Some((index, pos, pos, body.clone()));
@@ -130,6 +135,9 @@ impl Reading {
                 }
                 let _ = view.update(cx, |app, cx| {
                     if style.current(app).is_none() {
+                        return;
+                    }
+                    if app.chats[&style.chat].dock.selection != style.panel {
                         return;
                     }
                     let reading = app.reading_mut();

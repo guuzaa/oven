@@ -10,7 +10,9 @@ impl Desktop {
         let id = self.active.unwrap();
         let run = state.runs.get(state.selected);
         let head = bar()
-            .child(heading(self.t(Key::Trace)))
+            .when(chat.panel() != Panel::Chat, |b| {
+                b.child(heading(self.t(Key::Trace)))
+            })
             .when_some(run, |b, r| {
                 b.child(
                     self.action(
@@ -39,7 +41,7 @@ impl Desktop {
         let mut panel = column()
             .flex_1()
             .min_h_0()
-            .px_6()
+            .px_3()
             .py_3()
             .gap_2()
             .child(head);
@@ -114,6 +116,7 @@ impl Desktop {
         let lang = self.lang;
         let mut panel = column().flex_1().gap_2();
         let tabs = bar()
+            .flex_wrap()
             .gap_1()
             .border_b_1()
             .border_color(rgb(t.line))

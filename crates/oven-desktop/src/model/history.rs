@@ -24,6 +24,7 @@ pub struct Row {
     pub failed: bool,
     pub running: bool,
     pub detail: Option<String>,
+    pub file: Option<(String, bool)>,
 }
 impl Row {
     pub fn with_images(text: String, images: Vec<oven_llm::ImageRef>) -> Self {
@@ -48,7 +49,13 @@ impl Row {
         {
             Self::question(q)
         } else {
-            Self::tool(present_tool(call.name(), call.input()))
+            let mut row = Self::tool(present_tool(call.name(), call.input()));
+            if matches!(call.name(), "file_read" | "file_edit" | "file_write")
+                && let Some(path) = call.input()["path"].as_str()
+            {
+                row.file = Some((path.to_owned(), call.name() != "file_read"));
+            }
+            row
         }
     }
 
@@ -81,6 +88,7 @@ impl Row {
             failed: false,
             running: false,
             detail: None,
+            file: None,
         }
     }
 }

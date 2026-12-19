@@ -27,7 +27,7 @@ async fn load(body: &str) -> Result<Arc<dyn Instance>> {
 async fn lifecycle() {
     let plugin = load(
         r#"
- oven.registerCommand({name:'run',async run(ctx,args){
+ oven.registerCommand({name:'run',panel:'Review',async run(ctx,args){
    ctx.turn.state.saved = await oven.fs.read(args.path);
    return [null,[],{},typeof oven.callTool,typeof process];
  }});
@@ -37,6 +37,7 @@ async fn lifecycle() {
     .await
     .unwrap();
     assert_eq!(plugin.registrations().len(), 2);
+    assert_eq!(plugin.registrations()[0].panel.as_deref(), Some("Review"));
     let call = |key: &'static str| {
         plugin.invoke(key, json!({"turn":{"id":1}}), json!({"path":"test"}), &Test)
     };

@@ -8271,6 +8271,7 @@ async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
             Ok(Arc::new(Fixture {
                 manifest: fixture_manifest(),
                 commands: vec![Registration {
+                    panel: None,
                     subcommands: vec![],
                     command_only: false,
                     exposure: "auto".into(),

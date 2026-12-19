@@ -134,8 +134,10 @@ impl Desktop {
             return;
         }
         let chat = self.chats.get_mut(&chat_id).unwrap();
-        chat.switch_panel(Panel::Trace);
-        self.refocus = true;
+        if chat.panel() != Panel::Chat {
+            chat.switch_panel(Panel::Trace);
+        }
+        self.refocus = chat.panel() != Panel::Chat;
         cx.notify();
         let Some(session) = chat.frame.levels.session.id.clone() else {
             return;

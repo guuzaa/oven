@@ -185,7 +185,8 @@ fn streaming_keeps_an_earlier_page_visible(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn file_patch_and_cached_trace_header_tabs(cx: &mut TestAppContext) {
+fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
+    use crate::desktop::Tool;
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
         let mut frame = chat.frame.clone();
@@ -202,12 +203,12 @@ fn file_patch_and_cached_trace_header_tabs(cx: &mut TestAppContext) {
         Arc::make_mut(&mut frame.history).files = Arc::new(vec![file]);
         chat.update(frame, cx);
         chat.files.toggle("示例 文件.rs", &chat.frame.history.files);
-        chat.switch_panel(Panel::Files);
+        chat.dock.select(Some(Tool::Changes));
     });
     ui.chat(|chat, _, _| {
         chat.files.state.bounds_for_item(2).unwrap();
         assert_eq!(chat.files.state.item_count(), 4);
-        chat.switch_panel(Panel::Patch);
+        chat.dock.select(Some(Tool::Patch));
         chat.patch
             .loaded(Ok(vec!["- 原内容\n+ 新内容\n".repeat(24); 120]));
     });
@@ -238,20 +239,22 @@ fn file_patch_and_cached_trace_header_tabs(cx: &mut TestAppContext) {
                 status: None,
             }]),
         }]);
-        chat.switch_panel(Panel::Trace);
+        chat.dock.select(Some(Tool::Trace));
     });
-    // When the header is cached, click its compact tabs at the minimum width.
     ui.cx.update(|window, _| window.refresh());
-    for (x, expected) in [
-        (658., Panel::Chat),
-        (701., Panel::Files),
-        (744., Panel::Trace),
-    ] {
-        ui.cx
-            .simulate_click(point(px(x), px(28.)), Default::default());
-        // Then each click reaches its own panel.
-        ui.chat(|chat, _, _| assert_eq!(chat.panel(), expected));
-    }
+    ui.chat(|chat, _, _| {
+        assert_eq!(chat.panel(), Panel::Chat);
+        assert_eq!(chat.dock.tabs, [Tool::Changes, Tool::Patch, Tool::Trace]);
+        assert_eq!(chat.dock.active, Some(Tool::Trace));
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b");
+    ui.chat(|chat, _, _| assert!(!chat.dock.open));
+    ui.cx.simulate_keystrokes("secondary-shift-b");
+    ui.chat(|chat, _, _| {
+        assert!(chat.dock.open);
+        assert_eq!(chat.dock.active, Some(Tool::Trace));
+        assert_eq!(chat.patch.list.item_count(), 120);
+    });
 }
 
 #[gpui::test]

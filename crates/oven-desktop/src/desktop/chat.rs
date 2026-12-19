@@ -56,6 +56,7 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Chat {
+    pub(super) dock: super::Dock,
     pub(super) notes: super::memory::Notes,
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
@@ -132,6 +133,7 @@ impl Chat {
         })
         .detach();
         Self {
+            dock: super::Dock::new(cx),
             modified,
             root,
             tx,
@@ -228,7 +230,9 @@ impl Chat {
             .filter(|p| Some(p.id) != self.feedback.replying)
     }
     pub(super) fn can_evict(&self, cx: &App) -> bool {
-        !self.notes.busy
+        self.dock.terminal.is_none()
+            && !self.dock.unsaved(cx)
+            && !self.notes.busy
             && self.notes.selected.is_none()
             && self.composer.attachments.is_empty()
             && !self.composer.importing
@@ -342,6 +346,24 @@ impl Chat {
         }
         if self.frame.levels.session.id != frame.levels.session.id {
             self.trace = Default::default();
+        }
+        if !Arc::ptr_eq(&self.frame.plugins, &frame.plugins) {
+            self.dock.tabs.retain(|tab| match tab {
+                super::Tool::Plugin { id, command } => frame.plugins.iter().any(|p| {
+                    p.generation.is_some()
+                        && p.id == *id
+                        && p.panels.iter().any(|(name, _)| name == command)
+                }),
+                _ => true,
+            });
+            if self
+                .dock
+                .active
+                .as_ref()
+                .is_some_and(|t| !self.dock.tabs.contains(t))
+            {
+                self.dock.active = None;
+            }
         }
         self.frame = frame;
     }

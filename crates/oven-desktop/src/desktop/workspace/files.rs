@@ -1,0 +1,236 @@
+use super::*;
+use anyhow::{Result, ensure};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Component, Path},
+};
+
+const LIMIT: usize = 256 * 1024;
+
+#[derive(Default)]
+pub(in crate::desktop) struct Explorer {
+    pub dir: PathBuf,
+    pub entries: Vec<(PathBuf, bool)>,
+    pub error: Option<String>,
+    pub loading: bool,
+    request: u64,
+}
+pub(in crate::desktop) struct Document {
+    pub field: Entity<Field>,
+    pub original: Option<String>,
+    pub saving: bool,
+    pub confirm: bool,
+    pub error: Option<String>,
+}
+impl Document {
+    pub fn dirty(&self, cx: &App) -> bool {
+        self.original
+            .as_ref()
+            .is_some_and(|s| s != &self.field.read(cx).text)
+    }
+}
+
+// Only ordinary entries reached from the project tree can be opened.
+fn resolve(root: &Path, relative: &Path) -> Result<PathBuf> {
+    let root = root.canonicalize()?;
+    let mut path = root.clone();
+    for part in relative.components() {
+        ensure!(matches!(part, Component::Normal(_)), "Invalid project path");
+        path.push(part);
+        ensure!(
+            !path.symlink_metadata()?.is_symlink(),
+            "Symbolic links are not supported"
+        );
+    }
+    ensure!(path.canonicalize()?.starts_with(root), "Outside project");
+    Ok(path)
+}
+
+fn directory(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
+    let mut entries = vec![];
+    for entry in fs::read_dir(resolve(root, dir)?)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() || kind.is_file() {
+            entries.push((dir.join(entry.file_name()), kind.is_dir()));
+        }
+    }
+    entries.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(entries)
+}
+
+fn read(path: &Path) -> Result<String> {
+    ensure!(path.is_file(), "Expected a regular file");
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= LIMIT, "File exceeds 256 KiB");
+    ensure!(!bytes.contains(&0), "Binary file");
+    Ok(String::from_utf8(bytes)?)
+}
+
+fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
+    ensure!(
+        text.len() <= LIMIT && !text.contains('\0'),
+        "Expected UTF-8 text up to 256 KiB"
+    );
+    let path = resolve(root, relative)?;
+    let permissions = path.metadata()?.permissions();
+    ensure!(!permissions.readonly(), "Read-only file");
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file().set_permissions(permissions)?;
+    tmp.as_file().sync_all()?;
+    ensure!(
+        resolve(root, relative)? == path && read(&path)? == original,
+        "File changed on disk. Copy your edits before reopening the file."
+    );
+    tmp.persist(path)?;
+    Ok(())
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn browse_dir(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        let id = self.active.unwrap();
+        let c = self.chats.get_mut(&id).unwrap();
+        let root = c.root.clone();
+        let state = &mut c.dock.explorer;
+        state.dir = dir.clone();
+        state.entries.clear();
+        state.error = None;
+        state.loading = true;
+        state.request += 1;
+        let request = state.request;
+        let job = cx.background_spawn(async move { directory(&root, &dir) });
+        Self::on_task(job, cx, move |s, result, _| {
+            let Some(c) = s.chats.get_mut(&id) else {
+                return;
+            };
+            let state = &mut c.dock.explorer;
+            if state.request != request {
+                return;
+            }
+            state.loading = false;
+            match result {
+                Ok(entries) => state.entries = entries,
+                Err(e) => state.error = Some(e.to_string()),
+            }
+        });
+        cx.notify();
+    }
+    pub(super) fn read_document(&mut self, path: PathBuf, w: &Window, cx: &mut Context<Self>) {
+        let id = self.active.unwrap();
+        let c = self.chats.get_mut(&id).unwrap();
+        let root = c.root.clone();
+        let field = Field::new(Key::FileContents, false, cx);
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        c.dock.docs.insert(
+            path.clone(),
+            Document {
+                field: field.clone(),
+                original: None,
+                saving: false,
+                confirm: false,
+                error: None,
+            },
+        );
+        let relative = path.clone();
+        let job = cx.background_spawn(async move { read(&resolve(&root, &relative)?) });
+        cx.spawn_in(w, async move |view, cx| {
+            let result = job.await;
+            let _ = view.update_in(cx, |s, w, cx| {
+                let Some(c) = s.chats.get_mut(&id) else {
+                    return;
+                };
+                let Some(doc) = c.dock.docs.get_mut(&path).filter(|d| d.field == field) else {
+                    return;
+                };
+                match result {
+                    Ok(text) => {
+                        field.update(cx, |f, cx| f.set_file(text.clone(), cx));
+                        doc.original = Some(text);
+                    }
+                    Err(e) => doc.error = Some(e.to_string()),
+                }
+                if doc.original.is_some()
+                    && s.active == Some(id)
+                    && c.dock.open
+                    && c.dock.active == Some(Tool::Document(path))
+                    && c.dock.focus.is_focused(w)
+                {
+                    field.read(cx).focus.clone().focus(w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(in crate::desktop) fn save_document(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let id = self.active.unwrap();
+        let c = self.chats.get_mut(&id).unwrap();
+        let Some(doc) = c.dock.docs.get_mut(&path) else {
+            return;
+        };
+        if doc.saving || !doc.dirty(cx) || doc.field.read(cx).composing() {
+            return;
+        }
+        doc.saving = true;
+        doc.error = None;
+        let field = doc.field.clone();
+        let original = doc.original.clone().unwrap();
+        let text = field.read(cx).text.clone();
+        let root = c.root.clone();
+        let relative = path.clone();
+        let job =
+            cx.background_spawn(
+                async move { save(&root, &relative, &original, &text).map(|_| text) },
+            );
+        Self::on_task(job, cx, move |s, result, _| {
+            let Some(doc) = s
+                .chats
+                .get_mut(&id)
+                .and_then(|c| c.dock.docs.get_mut(&path))
+                .filter(|d| d.field == field)
+            else {
+                return;
+            };
+            doc.saving = false;
+            match result {
+                Ok(text) => {
+                    doc.original = Some(text);
+                    doc.confirm = false;
+                }
+                Err(e) => doc.error = Some(e.to_string()),
+            }
+        });
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LIMIT, Path, fs, read, resolve, save};
+    #[test]
+    fn editor_checks_disk_and_rejects_unreadable_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let name = Path::new("demo.rs");
+        let path = root.join(name);
+        fs::write(&path, "before").unwrap();
+        save(root, name, "before", "after").unwrap();
+        assert!(save(root, name, "before", "stale").is_err());
+        assert_eq!(read(&path).unwrap(), "after");
+        assert!(resolve(root, Path::new("../outside")).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, root.join("link")).unwrap();
+            assert!(resolve(root, Path::new("link")).is_err());
+        }
+        for bytes in [vec![0], vec![255], vec![1; LIMIT + 1]] {
+            fs::write(&path, bytes).unwrap();
+            assert!(read(&path).is_err());
+        }
+    }
+}

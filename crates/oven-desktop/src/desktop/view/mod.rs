@@ -18,6 +18,7 @@ mod sidebar;
 mod trace;
 pub(in crate::desktop) mod transcript;
 mod usage;
+mod workspace;
 
 use super::*;
 use crate::model::{Row, RowKind};
@@ -84,7 +85,7 @@ impl TranscriptContext {
         desktop
             .chats
             .get_mut(&self.chat)
-            .filter(|c| c.panel() == self.panel)
+            .filter(|c| c.shows(self.panel))
     }
 }
 impl Desktop {
@@ -110,11 +111,15 @@ impl Desktop {
         action: impl Fn(&mut Chat, &mut App) + 'static,
     ) -> Stateful<Div> {
         let i = self.active.unwrap();
-        button.on_click(cx.listener(move |s, _, _, cx| {
+        button.on_click(cx.listener(move |s, _, w, cx| {
             if s.active != Some(i) {
                 return;
             }
+            let focused_dock = s.chats[&i].dock.focus.contains_focused(w, cx);
             s.chat_action(i, cx, &action);
+            if focused_dock && s.chats[&i].dock.open && s.chats[&i].panel() == Panel::Chat {
+                s.refocus = false;
+            }
             cx.notify();
         }))
     }
@@ -172,23 +177,6 @@ impl Desktop {
             )
     }
 
-    fn select_header_tab(
-        &mut self,
-        chat: ChatId,
-        target: Panel,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.active != Some(chat) || selected {
-            return;
-        }
-        if target == Panel::Trace {
-            self.load_trace(chat, cx);
-        } else {
-            self.open_panel(target, cx);
-        }
-    }
-
     fn retry_open(&mut self, cx: &mut Context<Self>) {
         if let Some(request) = self.failed_open.take() {
             self.start_open(request, cx)
@@ -209,8 +197,6 @@ impl Desktop {
             .border_color(rgb(t.line));
         let panel = c.background_panel();
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
-            let fraction = visible / sidebar::width(w);
-            let compact = w.viewport_size().width < px(800. + 120. * fraction);
             let title = self.sidebar.title(c, self.lang);
             head = head.child(
                 column()
@@ -233,45 +219,32 @@ impl Desktop {
                         b.child(t.muted(notice.to_owned()).truncate().line_height(px(17.)))
                     }),
             );
-            for (target, id, label, icon) in [
-                (
-                    Panel::Chat,
+            if panel != Panel::Chat {
+                return head.child(self.panel_button(
                     "conversation",
                     self.t(Key::Conversation),
-                    Icon::Chat,
-                ),
-                (Panel::Files, "files", self.t(Key::Changes), Icon::Files),
-                (Panel::Trace, "trace", self.t(Key::Trace), Icon::Trace),
-            ] {
-                let selected = panel == target;
-                let color = if selected { t.brand } else { t.muted };
-                let hint = if target == Panel::Files {
-                    format!("{label} · {}", c.frame.history.files.len())
-                } else {
-                    label.to_owned()
-                };
-                let chat = self.active.unwrap();
-                let tab = t
-                    .control(id)
-                    .aria_label(hint.clone())
-                    .tooltip(ui::hint(t, hint))
-                    .aria_selected(selected)
-                    .px_3()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .text_color(rgb(color))
-                    .child(icon.draw(15.).text_color(rgb(color)))
-                    .when(!compact, |b| b.child(label))
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        s.select_header_tab(chat, target, selected, cx);
-                    }));
-                head = head.child(tab.with_spring(
-                    id,
-                    SpringAnimation::new(ui::PANEL_SPRING).to(if selected { 1. } else { 0. }),
-                    move |tab, opacity| tab.bg(rgb(t.selected).opacity(opacity)),
+                    Panel::Chat,
+                    cx,
                 ));
             }
-            head
+            let count = c.frame.history.files.len();
+            head.when(count > 0, |b| {
+                b.child(
+                    t.control("open-changes")
+                        .gap_1()
+                        .px_2()
+                        .aria_label(self.t(Key::Changes))
+                        .tooltip(ui::hint(t, self.t(Key::Changes)))
+                        .child(Icon::Diff.draw(15.).text_color(rgb(t.muted)))
+                        .child(t.muted(count.to_string()))
+                        .on_click(
+                            cx.listener(|s, _, w, cx| s.select_tool(Some(Tool::Changes), w, cx)),
+                        ),
+                )
+            })
+            .when(!c.dock.open, |b| {
+                b.child(self.dock_toggle("toggle-workspace", cx))
+            })
         } else {
             let label = if panel == Panel::Setup {
                 Key::Providers
@@ -428,6 +401,10 @@ impl Desktop {
             return;
         };
         let c = &self.chats[&i];
+        if c.panel() == Panel::Chat && c.dock.open && self.dock_reserved(w) == px(0.) {
+            c.dock.target(cx).focus(w, cx);
+            return;
+        }
         let input = match c.panel() {
             Panel::Setup => {
                 if let Some(field) = &c.setup.invalid {
@@ -520,6 +497,7 @@ impl Render for Desktop {
         } else {
             main = main.child(self.welcome(cx));
         }
+        let dock = self.dock_view(w, cx);
         let root = div()
             .size_full()
             .flex()
@@ -537,6 +515,7 @@ impl Render for Desktop {
                 root.child(self.sidebar_frame(w, visible, cx))
             })
             .child(main)
+            .children(dock)
             .when(cfg!(windows), |root| {
                 root.child(
                     self.app_button(cx)
@@ -550,6 +529,7 @@ impl Render for Desktop {
                 root.child(self.sidebar_toggle(w, visible, cx))
             })
             .children(self.resize_layer(cx))
+            .children(self.dock_drag_layer(w, cx))
             .children(self.popup(cx))
             .children(self.message_editor(w, cx))
             .when_some(self.usage.as_ref(), |root, panel| {

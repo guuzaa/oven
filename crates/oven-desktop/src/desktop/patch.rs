@@ -32,11 +32,13 @@ impl Desktop {
             return;
         }
         let c = self.chats.get_mut(&id).unwrap();
-        c.switch_panel(Panel::Patch);
+        if c.panel() != Panel::Chat {
+            c.switch_panel(Panel::Patch);
+        }
         c.patch = Patch::default();
         let request = c.patch.request.clone();
         let root = c.root.clone();
-        self.refocus = true;
+        self.refocus = c.panel() != Panel::Chat;
         cx.notify();
         let job = self
             .workers

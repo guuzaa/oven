@@ -35,6 +35,11 @@ tokio = { workspace = true, features = ["sync", "fs", "io-util", "process"] }
 unicode-segmentation = { workspace = true }
 url = "2"
 uuid = { workspace = true }
+portable-pty = "0.9"
+vt100 = "0.16.2"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+wry = { version = "0.53.5", default-features = false }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }

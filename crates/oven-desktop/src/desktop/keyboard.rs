@@ -70,6 +70,9 @@ impl Desktop {
         {
             return;
         }
+        if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
+            return;
+        }
         if let Some(c) = self.active.and_then(|id| self.chats.get_mut(&id))
             && c.model_menu
             && !cmd

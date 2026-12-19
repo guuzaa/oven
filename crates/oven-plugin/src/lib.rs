@@ -22,6 +22,8 @@ pub struct Registration {
     pub subcommands: Vec<(String, String)>,
     #[serde(default)]
     pub command_only: bool,
+    #[serde(default)]
+    pub panel: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]

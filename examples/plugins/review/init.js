@@ -1,6 +1,7 @@
 const count = require("count");
 oven.registerCommand({
   name: "review",
+  panel: "Code review",
   description: "Review current changes",
   run: (_, args) => ({
     user_input: args || "Review current changes",

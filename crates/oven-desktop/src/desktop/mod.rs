@@ -34,12 +34,14 @@ mod sessions;
 mod sidebar;
 mod tasks;
 mod view;
+mod workspace;
 use crate::{
     i18n::{Caption, Key, Locale},
     runtime::{self, Workers},
     ui::input::Field,
 };
 use activity::{Activity, Item};
+use workspace::{Dock, Tool};
 mod panels;
 mod patch;
 mod titles;
@@ -113,6 +115,11 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let view = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            view.update(cx, |s, cx| s.confirm_window_close(w, cx))
+                .unwrap_or(true)
+        });
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         let mut desktop = Desktop {
@@ -326,9 +333,14 @@ impl Desktop {
 
     fn reading_mut(&mut self) -> &mut Reading {
         let chat = self.chats.get_mut(&self.active.unwrap()).unwrap();
-        if chat.panel() == Panel::Patch {
+        let panel = if chat.panel() == Panel::Chat && chat.dock.open {
+            chat.dock.selection
+        } else {
+            chat.panel()
+        };
+        if panel == Panel::Patch {
             &mut chat.patch.reading
-        } else if chat.panel() == Panel::Files {
+        } else if panel == Panel::Files {
             &mut chat.changes
         } else {
             &mut chat.reading

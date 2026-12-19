@@ -156,6 +156,11 @@ impl Field {
         self.reveal = true;
         cx.notify();
     }
+    pub fn set_file(&mut self, text: String, cx: &mut Context<Self>) {
+        self.set(text, cx);
+        self.cursor = 0;
+        self.anchor = 0;
+    }
     pub fn caret(&self) -> Option<usize> {
         (!self.composing() && self.cursor == self.anchor).then_some(self.cursor)
     }
@@ -450,7 +455,11 @@ impl Field {
             (false, "up" | "down")
                 if matches!(
                     self.hint,
-                    Key::Draft | Key::NoteBody | Key::McpArgsExample | Key::McpToml
+                    Key::Draft
+                        | Key::FileContents
+                        | Key::NoteBody
+                        | Key::McpArgsExample
+                        | Key::McpToml
                 ) || (self.hint == Key::AnswerHint && !self.text.is_empty()) =>
             {
                 if let Some(layout) = &self.layout
@@ -487,7 +496,7 @@ impl Field {
             (false, "enter")
                 if matches!(
                     self.hint,
-                    Key::NoteBody | Key::McpArgsExample | Key::McpToml
+                    Key::FileContents | Key::NoteBody | Key::McpArgsExample | Key::McpToml
                 ) || shift
                     && matches!(self.hint, Key::Draft | Key::AnswerHint | Key::NoteBody) =>
             {
@@ -654,7 +663,11 @@ impl Render for Field {
             .relative()
             .w_full()
             .min_h(px(if self.hint == Key::McpToml { 112. } else { 24. }))
-            .max_h(px(112.))
+            .when(self.hint == Key::FileContents, |b| {
+                b.flex_1()
+                    .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
+            })
+            .when(self.hint != Key::FileContents, |b| b.max_h(px(112.)))
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .line_height(px(22.))

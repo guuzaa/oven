@@ -30,6 +30,27 @@ macro_rules! catalog {
 }
 
 catalog! {
+    Workspace:"工作区","Workspace","ワークスペース","작업 공간";
+    OpenTool:"打开工具","Open a tool","ツールを開く","도구 열기";
+    MaximizeTool:"最大化工作区","Maximize workspace","ワークスペースを最大化","작업 공간 최대화";
+    RestoreTool:"还原工作区","Restore workspace","元に戻す","작업 공간 복원";
+    ResizeTool:"调整工作区宽度","Resize workspace","幅を調整","작업 공간 너비 조절";
+    CloseTab:"关闭标签页","Close tab","タブを閉じる","탭 닫기";
+    Explorer:"文件","Files","ファイル","파일";
+    Terminal:"终端","Terminal","ターミナル","터미널";
+    Browser:"浏览器","Browser","ブラウザ","브라우저";
+    WebAddress:"输入网址","Enter a URL","URL を入力","URL 입력";
+    WebGo:"访问","Go","移動","이동";
+    ExternalBrowser:"在系统浏览器中打开","Open in browser","ブラウザで開く","브라우저에서 열기";
+    InvalidAddress:"请输入 HTTP 或 HTTPS 网址","Enter an HTTP or HTTPS URL","HTTP または HTTPS の URL を入力","HTTP 또는 HTTPS URL을 입력하세요";
+    FileContents:"文件内容","File contents","ファイルの内容","파일 내용";
+    DiscardEdits:"放弃更改","Discard edits","変更を破棄","변경 삭제";
+    UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";
+    NoTasks:"暂无任务","No tasks yet","タスクはありません","작업 없음";
+    ToolOutput:"工具输出","Tool output","ツール出力","도구 출력";
+    InsertCommand:"填入空白草稿","Insert into empty draft","空の下書きに挿入","빈 초안에 삽입";
+    ShellExited:"终端会话已结束","Shell exited","シェルが終了しました","셸 종료됨";
+    RestartShell:"重新启动终端","Restart terminal","ターミナルを再起動","터미널 다시 시작";
     MenuFile:"文件","File","ファイル","파일";
     MenuEdit:"编辑","Edit","編集","편집";
     MenuView:"显示","View","表示","보기";

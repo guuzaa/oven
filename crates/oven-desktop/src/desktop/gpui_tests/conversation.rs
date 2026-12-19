@@ -249,6 +249,7 @@ fn forge_plugin() -> oven_app::PluginInfo {
         capabilities: vec!["command".into()],
         generation: Some(1),
         commands: vec![("forge".into(), "Plan and verify a goal".into())],
+        panels: vec![],
         subcommands: vec![],
         tools: vec![],
         hooks: vec![],

@@ -72,6 +72,8 @@ interface OvenPlugin {
   registerPrompt(spec: { name: string; description?: string; template: string }): void;
   /** Return {type:"display", content} for local output without a model turn. */
   registerCommand(spec: {
+    /** Opt in to a Desktop workspace panel for this command and its subcommands. */
+    panel?: string;
     subcommands?: { name: string; description?: string }[];
     name: string;
     description?: string;

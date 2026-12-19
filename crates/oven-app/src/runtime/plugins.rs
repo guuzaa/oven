@@ -109,10 +109,23 @@ impl Plugins {
     }
 }
 
-fn collect_subcommands(
+fn collect_command_metadata(
     r: &Registration,
     subcommands: &mut Vec<(String, String)>,
+    panels: &mut Vec<(String, String)>,
 ) -> Result<(), String> {
+    if let Some(title) = &r.panel {
+        let title = title.trim();
+        if r.kind != "command"
+            || title.is_empty()
+            || title.chars().count() > 48
+            || title.contains(char::is_control)
+        {
+            return Err(format!("invalid workspace panel for /{}", r.name));
+        }
+        panels.push((r.name.clone(), title.to_owned()));
+    }
+
     let mut children = std::collections::HashSet::new();
     for (name, hint) in &r.subcommands {
         if r.kind != "command" || !oven_plugin::valid_name(name) || !children.insert(name) {
@@ -140,6 +153,7 @@ impl Candidate {
             h.disable()
         }
         self.info.commands.clear();
+        self.info.panels.clear();
         self.info.subcommands.clear();
         self.info.tools.clear();
         self.info.hooks.clear();
@@ -427,6 +441,7 @@ impl Runtime {
         let mut names = self.reserved_command_names();
         let mut commands = vec![];
         let mut subcommands = vec![];
+        let mut panels = vec![];
         let mut tools = vec![];
         let mut seen = std::collections::HashSet::new();
         for r in handle.registrations() {
@@ -448,7 +463,7 @@ impl Runtime {
                     if !names.insert(r.name.clone()) {
                         return Err(format!("command already registered: /{}", r.name));
                     }
-                    collect_subcommands(r, &mut subcommands)?;
+                    collect_command_metadata(r, &mut subcommands, &mut panels)?;
                     commands.push((r.name.clone(), r.description.clone()));
                 }
                 "tool" => {
@@ -489,6 +504,7 @@ impl Runtime {
             .map(|(_, text)| text.clone())
             .unwrap_or_default();
         p.info.commands = commands;
+        p.info.panels = panels;
         p.info.subcommands = subcommands;
         p.info.tools = tools;
         p.info.hooks = handle
