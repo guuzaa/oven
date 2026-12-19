@@ -126,6 +126,26 @@ pub(super) fn sort_chats<'a>(
 
 impl Desktop {
     pub(super) fn trim_chats(&mut self, cx: &App) {
+        // Keep other projects available for project navigation and deletion fallback.
+        // Retry on frame updates in case a startup command was still pending.
+        self.navigation.usage.retain(|&id| {
+            if self.active == Some(id) {
+                return true;
+            }
+            let chat = &self.chats[&id];
+            if self
+                .active
+                .is_none_or(|current| self.chats[&current].root != chat.root)
+                || self.sidebar.draft_pinned(id)
+                || !chat.unused_composer(cx)
+            {
+                return true;
+            }
+            self.sidebar.remove_chat(id);
+            self.chats.remove(&id);
+            false
+        });
+
         while let Some(id) = self
             .navigation
             .evict(|id| !self.sidebar.draft_pinned(id) && self.chats[&id].can_evict(cx))
@@ -182,7 +202,7 @@ impl Desktop {
         }
     }
     pub(super) fn groups(&self, cx: &App) -> &[Group] {
-        self.sidebar.groups(&self.chats, self.lang, cx)
+        self.sidebar.groups(&self.chats, self.active, self.lang, cx)
     }
 
     pub(super) fn select_session(&mut self, target: Target, cx: &mut Context<Self>) {

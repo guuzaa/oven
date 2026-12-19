@@ -238,6 +238,13 @@ impl Chat {
             && (self.frame.history.rows.is_empty() || self.frame.levels.session.id.is_some())
             && self.idle()
     }
+    pub(super) fn unused_composer(&self, cx: &App) -> bool {
+        self.frame.levels.session.id.is_none()
+            && self.show_empty_chat()
+            && self.composer.last.is_empty()
+            && self.can_evict(cx)
+    }
+
     // Waiting for a mode or model command does not start a conversation.
     pub(super) fn show_empty_chat(&self) -> bool {
         self.list.item_count() == 0

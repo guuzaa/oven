@@ -27,18 +27,22 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
         } else {
             "When cancelling Delete Project"
         };
-        let lang = run.step(action, |d, w, cx| {
-            assert_eq!(d.chats[&d.active?].root, archive);
-            assert!(d.sidebar.contains(&archive));
-            d.show_menu(
-                gpui::point(px(80.), px(100.)),
-                Subject::Project(archive.clone()),
-            );
-            d.menu_key(&key("up"), w, cx);
-            assert_eq!(d.menu.as_ref()?.selected, Some(Key::DeleteProject));
-            d.menu_key(&key("enter"), w, cx);
-            Some(d.lang)
-        })?;
+        let lang =
+            run.step(action, |d, w, cx| {
+                assert_eq!(d.chats[&d.active?].root, archive);
+                assert!(d.sidebar.contains(&archive));
+                assert!(d.groups(cx).iter().flat_map(|g| &g.chats).all(|item| {
+                    item.target != crate::desktop::sessions::Target::Live(original)
+                }));
+                d.show_menu(
+                    gpui::point(px(80.), px(100.)),
+                    Subject::Project(archive.clone()),
+                );
+                d.menu_key(&key("up"), w, cx);
+                assert_eq!(d.menu.as_ref()?.selected, Some(Key::DeleteProject));
+                d.menu_key(&key("enter"), w, cx);
+                Some(d.lang)
+            })?;
         assert_eq!(
             run.app.pending_prompt(),
             Some((

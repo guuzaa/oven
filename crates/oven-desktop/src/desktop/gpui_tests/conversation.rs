@@ -458,3 +458,51 @@ fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui::test]
+fn selecting_existing_chat_discards_only_unused_placeholders(cx: &mut TestAppContext) {
+    use super::super::sessions::Target;
+    let mut ui = Ui::new(cx);
+    ui.step(|desktop, _, cx| {
+        let blank = desktop.active.unwrap();
+        let root = desktop.chats[&blank].root.clone();
+        desktop.sidebar.activate(&root);
+        assert_eq!(desktop.groups(cx)[0].chats.len(), 1);
+        let saved = fixture::add_chat(desktop, cx);
+        desktop
+            .chats
+            .get_mut(&saved)
+            .unwrap()
+            .frame
+            .levels
+            .session
+            .id = Some("saved".into());
+        desktop.activate(blank, cx);
+        assert_eq!(desktop.groups(cx)[0].chats.len(), 2);
+        desktop.select_session(Target::Saved(root, "saved".into()), cx);
+        assert_eq!(desktop.active, Some(saved));
+        assert!(!desktop.chats.contains_key(&blank));
+        assert_eq!(desktop.navigation.most_recent(|id| id == blank), None);
+        let rows = &desktop.groups(cx)[0].chats;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].target == Target::Live(saved));
+
+        let draft = fixture::add_chat(desktop, cx);
+        desktop.chats[&draft]
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("keep me".into(), cx));
+        desktop.select_session(Target::Live(saved), cx);
+        assert_eq!(
+            desktop.chats[&draft].composer.draft.read(cx).text,
+            "keep me"
+        );
+
+        let pinned = fixture::add_chat(desktop, cx);
+        desktop.toggle_pin(&Target::Live(pinned), cx);
+        desktop.select_session(Target::Live(saved), cx);
+        assert!(desktop.chats.contains_key(&pinned));
+        desktop.toggle_pin(&Target::Live(pinned), cx);
+        assert!(!desktop.chats.contains_key(&pinned));
+    });
+}

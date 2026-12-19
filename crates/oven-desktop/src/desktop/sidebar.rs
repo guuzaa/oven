@@ -306,12 +306,24 @@ impl Sidebar {
     }
     // Status, selection and relative timestamps are rendered from live state.
     // Streaming text alone does not change project membership or titles.
-    pub(super) fn groups(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> &[Group] {
+    pub(super) fn groups(
+        &self,
+        live: &BTreeMap<ChatId, Chat>,
+        active: Option<ChatId>,
+        lang: Locale,
+        cx: &App,
+    ) -> &[Group] {
         self.groups
-            .get_or_init(|| self.build_groups(live, lang, cx))
+            .get_or_init(|| self.build_groups(live, active, lang, cx))
     }
     // Search reveals matches without modifying the user's expanded folders.
-    fn build_groups(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> Vec<Group> {
+    fn build_groups(
+        &self,
+        live: &BTreeMap<ChatId, Chat>,
+        active: Option<ChatId>,
+        lang: Locale,
+        cx: &App,
+    ) -> Vec<Group> {
         let query = self.search.read(cx).text.trim().to_lowercase();
         let live_ids: std::collections::HashSet<_> = live
             .values()
@@ -333,6 +345,9 @@ impl Sidebar {
                 let mut chats = vec![];
                 if expanded {
                     for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
+                        if active != Some(i) && !self.draft_pinned(i) && c.unused_composer(cx) {
+                            continue;
+                        }
                         let title = self.title(c, lang);
                         if folder_match || title.to_lowercase().contains(&query) {
                             chats.push(std::rc::Rc::new(Item {
