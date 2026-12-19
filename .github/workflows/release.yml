@@ -173,9 +173,13 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            package: Oven-macOS.zip
+            package: Oven-macOS-arm64.zip
           - os: windows-latest
             package: Oven-Windows-x64.exe
+          - os: windows-11-arm
+            package: Oven-Windows-arm64.exe
+          - os: ubuntu-24.04
+            package: Oven-Ubuntu-x64.deb
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
     steps:
@@ -184,7 +188,7 @@ jobs:
 
       - name: Build Windows desktop
         if: runner.os == 'Windows'
-        run: cargo build --release --locked -p oven-desktop
+        run: cargo build --release --locked -p oven-desktop -p oven-cli
 
       - uses: ./.github/actions/desktop-package
 

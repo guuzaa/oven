@@ -24,11 +24,22 @@ runs:
         key: desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
         restore-keys: |
           desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+    - name: Install Ubuntu desktop build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libx11-xcb-dev
     - name: Locate Windows SDK shader compiler
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" |
-          Sort-Object FullName | Select-Object -Last 1
+        $architectures = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64', 'x64' } else { 'x64' }
+        foreach ($arch in $architectures) {
+          $fxc = Get-ChildItem -ErrorAction SilentlyContinue "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$arch\fxc.exe" |
+            Sort-Object FullName | Select-Object -Last 1
+          if ($fxc) { break }
+        }
         if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
+        "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
         $fxc.DirectoryName >> $env:GITHUB_PATH

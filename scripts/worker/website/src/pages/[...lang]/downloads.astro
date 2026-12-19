@@ -57,7 +57,7 @@ export function getStaticPaths() {
                 aria-label={m.forOS({ os: pkg.os }) + " " + pkg.arch}
               >
                 <Download size={16} />
-                {m.forOS({ os: pkg.os })}
+                {m.forOS({ os: pkg.os === "Windows" ? pkg.os + " " + pkg.arch : pkg.os })}
               </a>
               <div data-state class="rounded-xl bg-paper px-3 py-3 text-center text-sm text-secondary">
                 <span class="[@media(scripting:none)]:hidden">{m.checking()}</span>

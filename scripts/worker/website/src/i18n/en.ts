@@ -43,7 +43,7 @@ export default {
     fast: "Fast by default",
     desktop: "Desktop downloads",
     cli: "Install CLI",
-    platforms: "Desktop · Apple Silicon Macs and Windows x64",
+    platforms: "Desktop · Apple Silicon Macs, Windows x64/ARM64 and Ubuntu x64",
     systems: "CLI · macOS, Linux and Windows",
     providers: "Supported providers",
     note: "Project note · CLI",
@@ -103,11 +103,12 @@ export default {
   download: {
     title: "Downloads",
     description:
-      "Download Oven Desktop for Apple Silicon Macs and Windows x64, or install the CLI for macOS, Windows and Linux.",
+      "Download Oven Desktop for Apple Silicon Macs, Windows x64/ARM64 and Ubuntu x64, or install the CLI for macOS, Windows and Linux.",
     forOS: "Download for {os:string}",
     mac: "Unzip the archive and move Oven.app to Applications.",
     signed: "Ad hoc signed",
     windows: "Open the installer and follow the setup steps.",
+    ubuntu: "On Ubuntu 20.04 or later, open the downloaded package with the system installer.",
     unsigned: "Unsigned installer",
     preview: "Preview",
     checking: "Checking availability…",
@@ -268,7 +269,7 @@ export default {
     heading: "Oven documentation",
     intro: "New to a codebase? Ask Oven which file to open first and follow the code from there.",
     getDesktop:
-      "[Download Oven Desktop](/downloads#desktop) for an Apple silicon Mac or Windows x64 PC. Launch Oven, click **Open project** and choose a folder you trust.",
+      "[Download Oven Desktop](/downloads#desktop) for an Apple Silicon Mac, Windows x64/ARM64 or Ubuntu x64. Launch Oven, click **Open project** and choose a folder you trust.",
     getCli:
       "[Install the CLI](/downloads#install), open a new terminal and change to your project directory.",
     setupDesktop:

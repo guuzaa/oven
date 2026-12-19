@@ -1,7 +1,7 @@
 # Oven desktop preview
 
 [oven-desktop](../crates/oven-desktop/) is a GPUI client for
-Apple Silicon macOS and Windows x64. It shares the agent, provider settings,
+Apple Silicon Macs, Windows x64 and ARM64, and Ubuntu x64. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
 
@@ -45,28 +45,49 @@ Press **R** to refresh the snapshot and **Esc** to return to the conversation.
 
 ## Install the desktop preview
 
-Choose a [release](https://github.com/guuzaa/oven/releases) that includes
-the desktop asset for your platform. The CLI archives and terminal install
-scripts are separate.
+Choose a [release](https://github.com/guuzaa/oven/releases) with the package
+for your OS and CPU. Each package contains the matching `oven` CLI.
+The [standalone CLI](../README.md#install) is still available separately
+for terminal use on a wider range of platforms.
 
 | Platform | Asset | Installation |
 | --- | --- | --- |
-| macOS on Apple Silicon | `Oven-macOS.zip` | Extract the ZIP, move Oven.app to Applications and open it from Finder. |
-| Windows x64 | `Oven-Windows-x64.exe` | Run the per-user installer and launch Oven from the Start menu. |
+| macOS on Apple Silicon | `Oven-macOS-arm64.zip` | Extract the ZIP and move Oven.app to Applications. |
+| Windows x64 | `Oven-Windows-x64.exe` | Run the per-user installer and launch Oven from Start. |
+| Windows ARM64 | `Oven-Windows-arm64.exe` | Choose the native ARM64 installer on Arm PCs. |
+| Ubuntu x86-64 | `Oven-Ubuntu-x64.deb` | Run `sudo apt install ./Oven-Ubuntu-x64.deb` in the download directory. |
 
-Preview builds may have an ad hoc macOS signature or an unsigned Windows
-installer. The OS may block them. Use a trusted signed distribution or build
-from source. Intel Macs, Windows ARM64 and Linux desktop builds are outside
-the current preview targets.
+On macOS add the following line to `~/.zshrc` to use the bundled CLI.
+
+```sh
+export PATH="/Applications/Oven.app/Contents/Helpers:$PATH"
+```
+
+On Windows leave **Add the Oven CLI to my PATH** checked. The default CLI
+location is `%LOCALAPPDATA%\Programs\Oven\bin\oven.exe`. Ubuntu installs
+`/usr/bin/oven`, `/usr/bin/oven-desktop` and an application menu entry.
+Reopen the terminal and run `oven --version`. From a project directory,
+`oven desktop` opens the desktop app and `oven tui` opens the terminal chat.
+See [launch options](oven-cli.md#mode-selection) for custom installations.
+
+Ubuntu packages target 20.04 and later. Desktop needs X11 or Wayland and
+a graphics driver supported by GPUI. Ubuntu 20.04's stock Mesa 21.2
+software renderer failed to create a window in our virtual display tests.
+Use a supported GPU driver or `oven tui`. Run `oven desktop --wait` to see
+window startup errors in the terminal.
+
+Preview builds may have an ad hoc macOS signature or an unsigned installer.
+The OS may block them. Use a trusted signed distribution or build from source.
 
 **Upgrade.** Close Oven before replacing the app or running the new installer.
 Back up the user folder `~/.oven` and project-local `.oven` directories first.
 After upgrading, open the same project and check an existing conversation
 and its attachments. Updates are manual.
 
-**Uninstall.** Quit Oven, then remove Oven.app on macOS or use Installed
-apps on Windows. Keep the user and project data for the CLI or a later
-installation. Those directories can contain API keys and private history.
+**Uninstall.** Quit Oven. On macOS remove Oven.app and its PATH line.
+On Windows use Installed apps. On Ubuntu run `sudo apt remove oven-desktop`.
+Removing the desktop package also removes the bundled CLI. Keep the user
+and project data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
 
 **Known limits.** One writer can open a saved conversation at a time.
 Unsent drafts and partial responses survive only in the running window.
@@ -530,7 +551,7 @@ provide 1,000 messages and 5,000 search results without touching the session sto
 
 On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
-`Oven-macOS.zip`. Open the bundle from Finder. Local builds use an ad hoc
+`Oven-macOS-arm64.zip`. Open the bundle from Finder. Local builds use an ad hoc
 signature. For distribution, set `OVEN_SIGN_IDENTITY` to the Developer ID
 Application identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain
 profile. Run `crates/oven-desktop/package/macos.sh --distribution` to require
@@ -541,19 +562,27 @@ On Windows build with MSVC and the Windows SDK shader compiler on PATH.
 Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
 
 ```powershell
-cargo build --release --locked -p oven-desktop
+cargo build --release --locked -p oven-desktop -p oven-cli
 ./crates/oven-desktop/package/windows.ps1
 ```
 
 The script uses `CARGO_TARGET_DIR` or the workspace target directory.
 For distribution, put the Windows SDK's `signtool.exe` on PATH, set
 `OVEN_WINDOWS_THUMBPRINT` to the certificate thumbprint in the current
-user's certificate store and pass `-Distribution`. It signs the executable,
-installer and uninstaller and checks the executable and installer signatures,
+user's certificate store and pass `-Distribution`. It signs both executables, the installer and
+uninstaller and checks the executables and installer for valid signatures,
 timestamps and expected signer. Keep the private key in the signing environment.
 
+On Ubuntu x64 install the build dependencies in
+[desktop setup](../.github/actions/desktop-setup/action.yml). For a local
+build run `cargo build --locked -p oven-desktop -p oven-cli` and then
+`target/debug/oven desktop .`. The [packaging action](../.github/actions/desktop-package/action.yml)
+uses `cargo zigbuild --target x86_64-unknown-linux-gnu.2.28` for both
+executables. It checks their glibc symbol requirements before building
+the DEB with xz compression for Ubuntu 20.04 compatibility.
+
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) tests `oven-desktop`,
-`oven-icons` and `oven-llm` on Windows x64 and macOS using Cargo's default
+`oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
 debug settings. This enables GPUI's element selectors for layout and click
 tests. The workflow also runs Clippy on Windows and compiles the render
 benchmark on both platforms without launching it. Pushes, pull requests
@@ -566,12 +595,11 @@ packaged application with `--window-check` to verify startup and shutdown.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 with separate debug and release caches.
 
-Release CI uploads each package as a workflow artifact
-even when package verification fails, for diagnosis. Once both desktop
-packages pass verification and the CLI builds succeed, the GitHub release
-includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
-the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
-installer.
+Release CI builds all four packages, including native Windows ARM64.
+It checks installation, dynamic linking, the bundled CLI and removal
+on Ubuntu 20.04 and 24.04, and opens a window under Xvfb on 24.04.
+Each package is uploaded as a workflow artifact for diagnosis. Publication
+requires all desktop checks and standalone CLI builds to pass.
 
 The [headless fixtures](../crates/oven-desktop/tests/common/mod.rs)
 check recent projects and trace records after exit and require the original
@@ -580,7 +608,8 @@ separate temporary home and a project path containing spaces and Chinese
 characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
 On hosted Windows runners it installs and upgrades the package, launches
-it once and runs the uninstaller. For a local macOS package check, run
+it once and runs the uninstaller. For a local macOS package check, first
+run `cargo build --release --locked -p oven-cli`, then run
 `cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window`.
 
 Distribution signing, notarization,
@@ -597,7 +626,7 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/oven-deskto
   the offline metallib compiler. Test startup on a clean machine.
 - [Windows](https://gpui.rs/docs/platforms/windows/) needs MSVC and the
   Windows SDK with fxc.exe for release builds. Test on a Direct3D 11
-  capable machine. Start with Windows x64 and Apple Silicon in CI.
+  capable machine.
 
 ## Attaching a window
 

@@ -1,6 +1,6 @@
 export const desktopPackages = [
   {
-    name: "Oven-macOS.zip",
+    name: "Oven-macOS-arm64.zip",
     os: "macOS",
     arch: "Apple Silicon",
     format: "ZIP",
@@ -15,7 +15,28 @@ export const desktopPackages = [
     instructions: "windows",
     signing: "unsigned",
   },
+  {
+    name: "Oven-Windows-arm64.exe",
+    os: "Windows",
+    arch: "ARM64",
+    format: "EXE",
+    instructions: "windows",
+    signing: "unsigned",
+  },
+  {
+    name: "Oven-Ubuntu-x64.deb",
+    os: "Ubuntu",
+    arch: "x64",
+    format: "DEB",
+    instructions: "ubuntu",
+    signing: "unsigned",
+  },
 ] as const;
+
+export function desktopName(name: string) {
+  return name === "Oven-macOS.zip" ? "Oven-macOS-arm64.zip" : name;
+}
+
 const systems = { darwin: "macOS", windows: "Windows", linux: "Linux" };
 const aliases = new Map([
   ["gnu", "glibc"],
@@ -25,7 +46,7 @@ const aliases = new Map([
 ]);
 
 export function describe(name: string) {
-  const desktop = desktopPackages.find((pkg) => pkg.name === name);
+  const desktop = desktopPackages.find((pkg) => pkg.name === desktopName(name));
   if (desktop) return { group: "Desktop", label: desktop.os + " · " + desktop.arch };
   const match = /^oven-v[\w.-]+-([\w]+)-[a-z]+-(darwin|windows|linux)(?:-([a-z]+))?\.(?:tar\.gz|zip)$/.exec(
     name,

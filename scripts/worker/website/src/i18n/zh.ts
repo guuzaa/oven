@@ -39,7 +39,7 @@ export default {
     fast: "天生就快",
     desktop: "下载桌面版",
     cli: "安装 CLI",
-    platforms: "桌面版 · Apple 芯片 Mac 和 Windows x64",
+    platforms: "桌面版 · Apple 芯片 Mac、Windows x64/ARM64 和 Ubuntu x64",
     systems: "CLI · macOS、Linux 和 Windows",
     providers: "支持的服务商",
     note: "项目笔记 · CLI",
@@ -95,11 +95,12 @@ export default {
   download: {
     title: "下载",
     description:
-      "下载适用于 Apple 芯片 Mac 和 Windows x64 的 Oven 桌面版，或安装 macOS、Windows 和 Linux 版 CLI。",
+      "下载适用于 Apple 芯片 Mac、Windows x64/ARM64 和 Ubuntu x64 的 Oven 桌面版，或安装 macOS、Windows 和 Linux 版 CLI。",
     forOS: "下载 {os:string} 版",
     mac: "解压后将 Oven.app 移到“应用程序”文件夹。",
     signed: "临时签名",
     windows: "打开安装程序，按提示安装。",
+    ubuntu: "在 Ubuntu 20.04 或更高版本上，用系统安装程序打开下载的 DEB 包。",
     unsigned: "未签名安装程序",
     preview: "预览版",
     checking: "正在检查可用性…",
@@ -260,7 +261,7 @@ export default {
     heading: "Oven 文档",
     intro: "刚打开一个陌生项目，先读哪个文件？让 Oven 带你从入口走一遍。",
     getDesktop:
-      "[下载 Oven 桌面版](/downloads#desktop)，支持搭载 Apple 芯片的 Mac 和 Windows x64 电脑。启动后，点**打开项目**，选择你信任的项目文件夹。",
+      "[下载 Oven 桌面版](/downloads#desktop)，支持搭载 Apple 芯片的 Mac、Windows x64/ARM64 和 Ubuntu x64。启动后，点**打开项目**，选择你信任的项目文件夹。",
     getCli: "[安装命令行工具](/downloads#install)后，重新打开终端，进入项目目录。",
     setupDesktop: "在**添加模型**里选择服务商，填入 API 密钥。核对模型 ID 和基础 URL，点**保存并使用**。",
     setupCli: "运行 `oven model add`，按提示选择服务商、填写 API 密钥。再输入 `oven` 打开对话。",

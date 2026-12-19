@@ -9,6 +9,7 @@ case "${1:-}" in
         : "${3:?expected test executable}"
         mkdir -p "$target/release"
         install -m 755 "$3" "$target/release/oven-desktop"
+        install -m 755 "$(dirname "$3")/oven" "$target/release/oven"
         unset OVEN_SIGN_IDENTITY OVEN_NOTARY_PROFILE
         ;;
     --distribution)
@@ -23,13 +24,18 @@ case "${1:-}" in
     *) echo "Usage: $0 [--distribution]" >&2; exit 2 ;;
 esac
 if [[ "${1:-}" != "--smoke-test" ]]; then
+    cargo build -p oven-cli --release --locked --target-dir "$target"
     cargo build -p oven-desktop --release --locked --target-dir "$target"
 fi
+lipo -verify_arch arm64 "$target/release/oven"
+lipo -verify_arch arm64 "$target/release/oven-desktop"
 # Stage from scratch so local files cannot leak into a signed bundle.
 stage=$(mktemp -d "$target/release/oven-bundle.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Oven.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
+cli="$app/Contents/Helpers/oven"
+install -m 755 "$target/release/oven" "$cli"
 cp crates/oven-desktop/package/Oven.icns "$app/Contents/Resources/Oven.icns"
 install -m 755 "$target/release/oven-desktop" "$app/Contents/MacOS/Oven"
 cp crates/oven-desktop/package/Info.plist "$app/Contents/Info.plist"
@@ -39,11 +45,13 @@ plutil -insert CFBundleShortVersionString -string "$version" "$app/Contents/Info
 plutil -insert CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 if [[ -n "${OVEN_SIGN_IDENTITY:-}" ]]; then
-    codesign --force --options runtime --timestamp --sign "$OVEN_SIGN_IDENTITY" "$app"
+    sign=(--options runtime --timestamp --sign "$OVEN_SIGN_IDENTITY")
 else
-    codesign --force --sign - "$app"
+    sign=(--sign -)
 fi
-codesign --verify --strict "$app"
+codesign --force "${sign[@]}" "$cli"
+codesign --force "${sign[@]}" "$app"
+codesign --verify --strict --deep "$app"
 if [[ -n "${OVEN_NOTARY_PROFILE:-}" ]]; then
     : "${OVEN_SIGN_IDENTITY:?Developer ID required for notarization}"
     ditto -c -k --keepParent "$app" "$stage/Oven-notary.zip"
@@ -52,9 +60,9 @@ if [[ -n "${OVEN_NOTARY_PROFILE:-}" ]]; then
     xcrun stapler validate "$app"
     spctl --assess --type execute "$app"
 fi
-ditto -c -k --keepParent "$app" "$stage/Oven-macOS.zip"
+ditto -c -k --keepParent "$app" "$stage/Oven-macOS-arm64.zip"
 if [[ -e "$target/release/Oven.app" ]]; then
     mv "$target/release/Oven.app" "$stage/previous.app"
 fi
 mv "$app" "$target/release/Oven.app"
-mv "$stage/Oven-macOS.zip" "$target/release/Oven-macOS.zip"
+mv "$stage/Oven-macOS-arm64.zip" "$target/release/Oven-macOS-arm64.zip"

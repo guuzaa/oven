@@ -1,6 +1,6 @@
 import type en from "../i18n/en";
 import { typesafeI18nObject } from "typesafe-i18n";
-import { files, platform } from "./assets";
+import { desktopName, files, platform } from "./assets";
 const os = platform(navigator.userAgent, navigator.maxTouchPoints);
 const list = document.querySelector<HTMLElement>("#packages");
 const hero = document.querySelector<HTMLAnchorElement>("#primary");
@@ -14,27 +14,30 @@ const size = (bytes: number) => (bytes / 1048576).toFixed(1) + " MiB";
 
 function renderDesktop(apps: ReturnType<typeof files>) {
   for (const card of cards) {
-    const file = apps.find((asset) => asset.name === card.dataset.package);
+    const file =
+      apps.find((asset) => asset.name === card.dataset.package) ??
+      apps.find((asset) => desktopName(asset.name) === card.dataset.package);
     const action = card.querySelector<HTMLAnchorElement>("[data-download]")!;
     const state = card.querySelector<HTMLElement>("[data-state]")!;
     if (!file) {
       state.textContent = m.missing();
       continue;
     }
+    card.querySelector("code")!.textContent = file.name;
     action.href = file.href;
     action.download = file.name;
     action.hidden = false;
     state.hidden = true;
     card.querySelector<HTMLElement>("[data-size]")!.textContent = " · " + size(file.size);
-    if (os === card.dataset.os) {
+    if (os === card.dataset.os || (card.dataset.os === "Ubuntu" && /Ubuntu/.test(navigator.userAgent))) {
       action.classList.remove("outline-action");
       card.classList.add("border-brand!");
     }
   }
 }
 
-// Keep both actions on Linux, with the supported installer first.
-if (hero && os === "Linux") {
+// The standalone CLI also covers Linux distributions without a desktop package.
+if (hero && os === "Linux" && !/Ubuntu/.test(navigator.userAgent)) {
   const cli = hero.parentElement?.querySelector<HTMLAnchorElement>('a[href="#install"]');
   if (cli) {
     hero.before(cli);

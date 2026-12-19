@@ -14,6 +14,20 @@ async fn packaged_window() -> Result<()> {
     platform(root.path()).await
 }
 
+async fn check_cli(cli: &Path) -> Result<()> {
+    let output = Command::new(cli).arg("--version").output().await?;
+    let version = String::from_utf8(output.stdout)?;
+    ensure!(
+        output.status.success()
+            && version
+                .split_whitespace()
+                .take(2)
+                .eq(["oven", env!("CARGO_PKG_VERSION")]),
+        "unexpected bundled CLI version: {version}"
+    );
+    run(Command::new(cli).args(["desktop", "--help"]), 10, 0).await
+}
+
 #[cfg(target_os = "macos")]
 async fn platform(root: &Path) -> Result<()> {
     run(
@@ -28,13 +42,14 @@ async fn platform(root: &Path) -> Result<()> {
     run(
         Command::new("ditto")
             .args(["-x", "-k"])
-            .arg(root.join("release/Oven-macOS.zip"))
+            .arg(root.join("release/Oven-macOS-arm64.zip"))
             .arg(root),
         60,
         0,
     )
     .await?;
     let bundle = root.join("Oven.app");
+    check_cli(&bundle.join("Contents/Helpers/oven")).await?;
     let versions = Command::new("plutil")
         .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
         .arg(bundle.join("Contents/Info.plist"))
@@ -47,7 +62,7 @@ async fn platform(root: &Path) -> Result<()> {
     );
     run(
         Command::new("codesign")
-            .args(["--verify", "--strict"])
+            .args(["--verify", "--strict", "--deep"])
             .arg(&bundle),
         60,
         0,
@@ -94,6 +109,10 @@ async fn platform(root: &Path) -> Result<()> {
         "installation requires a disposable GitHub runner"
     );
     fs::copy(EXE, root.join("oven-desktop.exe"))?;
+    fs::copy(
+        Path::new(EXE).with_file_name("oven.exe"),
+        root.join("oven.exe"),
+    )?;
     run(
         Command::new("pwsh")
             .args(["-NoProfile", "-File", "package/windows.ps1", "-BuildDir"])
@@ -102,8 +121,16 @@ async fn platform(root: &Path) -> Result<()> {
         0,
     )
     .await?;
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let installer = root.join(format!("Oven-Windows-{arch}.exe"));
     let dest = root.join("Oven install");
     let exe = dest.join("Oven.exe");
+    let cli = dest.join("bin/oven.exe");
+    let original_path = user_path().await?;
     let flags = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"];
     let home = root.join("启动 用户");
     let project = root.join("启动 项目");
@@ -112,15 +139,23 @@ async fn platform(root: &Path) -> Result<()> {
     // Exercise both installation and upgrade before the single launch.
     for _ in 0..2 {
         run(
-            Command::new(root.join("Oven-Windows-x64.exe"))
+            Command::new(&installer)
                 .args(flags)
-                .arg("/NOICONS")
+                .args(["/NOICONS", "/TASKS=addtopath"])
                 .arg(format!("/DIR={}", dest.display())),
             120,
             0,
         )
         .await?;
     }
+    check_cli(&cli).await?;
+    ensure!(
+        std::env::split_paths(&user_path().await?)
+            .filter(|p| p == &dest.join("bin"))
+            .count()
+            == 1,
+        "installation must add the CLI to PATH exactly once"
+    );
     run(
         Command::new(&exe)
             .arg("--window-check")
@@ -145,6 +180,27 @@ async fn platform(root: &Path) -> Result<()> {
     }
     ensure!(uninstallers.len() == 1, "expected one uninstaller");
     run(Command::new(&uninstallers[0]).args(flags), 120, 0).await?;
-    ensure!(!exe.exists(), "uninstaller left the executable in place");
+    ensure!(
+        !exe.exists() && !cli.exists(),
+        "uninstaller left binaries in place"
+    );
+    ensure!(
+        user_path().await? == original_path,
+        "user PATH changed after uninstall"
+    );
     Ok(())
+}
+
+#[cfg(windows)]
+async fn user_path() -> Result<String> {
+    let output = Command::new("pwsh")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "[Environment]::GetEnvironmentVariable('Path', 'User')",
+        ])
+        .output()
+        .await?;
+    ensure!(output.status.success(), "could not read user PATH");
+    Ok(String::from_utf8(output.stdout)?.trim_end().to_string())
 }

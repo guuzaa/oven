@@ -79,6 +79,8 @@ pub(crate) fn run(
     let passed = checked.clone();
     let quit_status = checked.clone();
     let owner = workers.clone();
+    let window_error = Rc::new(Cell::new(None));
+    let failure = window_error.clone();
     let platform_start = started.elapsed();
     gpui_platform::application()
         .with_assets(ui::Icons)
@@ -112,7 +114,7 @@ pub(crate) fn run(
             .detach();
             let options = window_options(is_check, cx);
             let window_start = started.elapsed();
-            cx.open_window(options, move |w, cx| {
+            let window = cx.open_window(options, move |w, cx| {
                 let window_ready = started.elapsed();
                 w.set_window_title("Oven");
                 cx.new(move |cx| {
@@ -139,11 +141,21 @@ pub(crate) fn run(
                     }
                     desktop
                 })
+            });
+            cx.spawn(async move |cx| {
+                if let Err(error) = window.await {
+                    eprintln!("Failed to open Oven Desktop: {error:#}");
+                    failure.set(Some(error));
+                    cx.update(|cx| cx.quit());
+                }
             })
-            .detach_and_log_err(cx);
+            .detach();
             cx.activate(true);
         });
     workers.shutdown();
+    if let Some(error) = window_error.take() {
+        return Err(error);
+    }
     if is_check {
         anyhow::ensure!(checked.get(), "desktop window check failed");
     }
@@ -164,6 +176,8 @@ fn window_options(is_check: bool, cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, initial, cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        #[cfg(target_os = "linux")]
+        app_id: Some("io.github.guuzaa.oven".into()),
         #[cfg(target_os = "macos")]
         titlebar: Some(TitlebarOptions {
             appears_transparent: true,

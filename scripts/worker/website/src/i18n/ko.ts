@@ -43,7 +43,7 @@ export default {
     fast: "처음부터 빠르게",
     desktop: "데스크톱 앱 다운로드",
     cli: "CLI 설치",
-    platforms: "데스크톱 ·\n Apple Silicon Mac 및 Windows x64",
+    platforms: "데스크톱 ·\n Apple Silicon Mac, Windows x64/ARM64 및 Ubuntu x64",
     systems: "CLI · macOS, Linux 및 Windows",
     providers: "지원하는 제공업체",
     note: "프로젝트 메모 · CLI",
@@ -103,11 +103,12 @@ export default {
   download: {
     title: "다운로드",
     description:
-      "Apple Silicon Mac과 Windows x64용 Oven 데스크톱 앱을 다운로드하거나 macOS, Windows, Linux용 CLI를 설치하세요.",
+      "Apple Silicon Mac, Windows x64/ARM64 및 Ubuntu x64용 Oven 데스크톱 앱을 다운로드하거나 macOS, Windows, Linux용 CLI를 설치하세요.",
     forOS: "{os:string}용 다운로드",
     mac: "압축을 풀고 Oven.app을 응용 프로그램 폴더로 옮기세요.",
     signed: "임시 서명됨",
     windows: "설치 파일을 열고 안내에 따르세요.",
+    ubuntu: "Ubuntu 20.04 이상에서 다운로드한 DEB 파일을 시스템 설치 프로그램으로 여세요.",
     unsigned: "서명되지 않은 설치 파일",
     preview: "미리 보기",
     checking: "제공 여부 확인 중…",
@@ -268,7 +269,7 @@ export default {
     heading: "Oven 문서",
     intro: "처음 보는 코드라면 Oven에 어느 파일부터 읽으면 좋을지 물어보세요.",
     getDesktop:
-      "[Oven 데스크톱 앱](/downloads#desktop)을 내려받으세요. Apple Silicon Mac과 Windows x64 PC에서 사용할 수 있습니다. 앱을 실행하고 **프로젝트 열기**를 눌러 신뢰할 수 있는 폴더를 선택하세요.",
+      "[Oven 데스크톱 앱](/downloads#desktop)을 내려받으세요. Apple Silicon Mac, Windows x64/ARM64 및 Ubuntu x64에서 사용할 수 있습니다. 앱을 실행하고 **프로젝트 열기**를 눌러 신뢰할 수 있는 폴더를 선택하세요.",
     getCli: "[CLI를 설치](/downloads#install)한 뒤 터미널을 다시 열고 프로젝트 폴더로 이동하세요.",
     setupDesktop:
       "**모델 추가**에서 제공업체를 선택하고 API 키를 입력하세요. 모델 ID와 기본 URL을 확인한 뒤 **저장 후 사용**을 누르세요.",

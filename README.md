@@ -27,8 +27,10 @@ It can edit files, run shell commands, delegate tasks to
 
 ## Install
 
-The [desktop preview](docs/desktop.md#install-the-desktop-preview) is available
-for macOS and Windows. To install the CLI, run the command for your platform.
+The [desktop preview](docs/desktop.md#install-the-desktop-preview) includes
+the CLI on Apple Silicon Macs, Windows x64 and ARM64, and Ubuntu x64.
+To install just the CLI, including on Intel Macs, other Linux distributions
+and headless machines, run the command for your platform.
 
 **macOS and Linux**
 

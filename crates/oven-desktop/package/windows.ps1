@@ -1,4 +1,4 @@
-# Run after cargo build --release --locked -p oven-desktop.
+# Run after cargo build --release --locked -p oven-desktop -p oven-cli.
 [CmdletBinding()]
 param(
     [switch]$Distribution,
@@ -11,14 +11,32 @@ param(
 $ErrorActionPreference = 'Stop'
 $BuildDir = (Resolve-Path -LiteralPath $BuildDir).Path
 $exe = Join-Path $BuildDir 'oven-desktop.exe'
-$installer = Join-Path $BuildDir 'Oven-Windows-x64.exe'
+$cli = Join-Path $BuildDir 'oven.exe'
+# Read the PE machine type so a cross-build cannot be mislabeled by the host.
+function Get-OvenArchitecture([string]$Path) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE file: $Path" }
+        $machine = $reader.ReadUInt16()
+        if ($machine -eq 0x8664) { return 'x64' }
+        if ($machine -eq 0xaa64) { return 'arm64' }
+        throw "Unsupported Windows architecture: $Path"
+    } finally {
+        $reader.Dispose()
+    }
+}
+$arch = Get-OvenArchitecture $exe
+if ((Get-OvenArchitecture $cli) -ne $arch) { throw 'CLI and desktop architectures differ' }
+$installer = Join-Path $BuildDir "Oven-Windows-$arch.exe"
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 $package = cargo pkgid --locked --manifest-path (Join-Path $PSScriptRoot '../Cargo.toml') -p oven-desktop
 $version = ($package -split '[@#]')[-1]
 if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
     throw 'Cannot determine the desktop version'
 }
-$compile = @("/DBuildDir=$BuildDir", "/DAppVersion=$version")
+$compile = @("/DBuildDir=$BuildDir", "/DAppVersion=$version", "/DAppArch=$arch")
 
 if ($Distribution) {
     $thumbprint = $env:OVEN_WINDOWS_THUMBPRINT
@@ -28,7 +46,7 @@ if ($Distribution) {
     $tool = (Get-Command signtool.exe -CommandType Application).Source
     $sign = @('sign', '/sha1', $thumbprint, '/fd', 'SHA256',
               '/tr', 'http://timestamp.digicert.com', '/td', 'SHA256')
-    & $tool @sign $exe
+    & $tool @sign $exe $cli
     if ($LASTEXITCODE) { throw 'Application signing failed' }
     # Inno substitutes $f with the quoted installer or uninstaller path.
     $compile += '/DSigned'
@@ -39,7 +57,7 @@ if ($Distribution) {
 if ($LASTEXITCODE) { throw 'Installer compilation failed' }
 
 if ($Distribution) {
-    foreach ($file in @($exe, $installer)) {
+    foreach ($file in @($exe, $cli, $installer)) {
         & $tool verify /pa /all /v $file
         if ($LASTEXITCODE) { throw "Signature verification failed for $file" }
         $sig = Get-AuthenticodeSignature -LiteralPath $file
