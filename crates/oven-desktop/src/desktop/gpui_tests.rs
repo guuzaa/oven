@@ -76,12 +76,34 @@ fn project_menu_wraps_and_escape_dismisses(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
-    use crate::runtime::preferences::{Appearance, General};
     let (desktop, mut cx) = desktop(cx);
     cx.simulate_keystrokes("secondary-, up enter");
     desktop.read_with(&cx, |d, _| {
         assert_eq!(d.preferences.section, Some(Section::About))
     });
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://oven.paulden.site")
+    );
+    cx.simulate_keystrokes("tab enter");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/guuzaa/oven")
+    );
+    cx.simulate_keystrokes("escape enter");
+    desktop.read_with(&cx, |d, _| {
+        assert_eq!(d.preferences.section, Some(Section::About))
+    });
+}
+
+// GPUI records the bounds needed for layout and click tests only in debug builds.
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn about_links_fit_and_accept_clicks(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    let (_desktop, mut cx) = desktop(cx);
+    cx.simulate_keystrokes("secondary-, up enter");
     for appearance in [Appearance::Light, Appearance::Dark] {
         cx.update(|_, cx| {
             cx.set_global(General {
@@ -97,21 +119,12 @@ fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
             assert!(site.bottom() <= repo.top() && repo.bottom() <= size.height);
         }
     }
-    cx.simulate_keystrokes("tab enter");
-    assert_eq!(
-        cx.opened_url().as_deref(),
-        Some("https://oven.paulden.site")
-    );
     let repo = cx.debug_bounds("about-link-1").unwrap();
     cx.simulate_click(repo.center(), Default::default());
     assert_eq!(
         cx.opened_url().as_deref(),
         Some("https://github.com/guuzaa/oven")
     );
-    cx.simulate_keystrokes("escape enter");
-    desktop.read_with(&cx, |d, _| {
-        assert_eq!(d.preferences.section, Some(Section::About))
-    });
 }
 
 #[gpui::test]
@@ -146,10 +159,36 @@ fn settings_escape_returns_one_level_at_a_time(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn usage_opens_outside_settings_and_preserves_the_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let active = ui.step(|d, _, _| d.active);
+    ui.cx.simulate_keystrokes("secondary-shift-u");
+    ui.step(|d, _, _| {
+        assert!(!d.in_settings());
+        assert_eq!(d.usage.as_ref().unwrap().period, 3);
+    });
+    ui.cx.simulate_keystrokes("right");
+    ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 0));
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, w, cx| {
+        assert!(d.usage.is_none());
+        assert_eq!(d.active, active);
+        assert!(
+            d.chats[&active.unwrap()]
+                .composer
+                .draft
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
     use crate::runtime::preferences::{Appearance, General};
     use oven_app::trace::{ModelUsage, UsageSummary};
     let mut ui = Ui::new(cx);
-    let active = ui.step(|d, _, _| d.active);
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
     let nav = ui.cx.debug_bounds("usage-nav").unwrap();
     let settings = ui.cx.debug_bounds("settings-nav").unwrap();
@@ -197,17 +236,4 @@ fn usage_opens_outside_settings_and_preserves_the_chat(cx: &mut TestAppContext) 
     ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 0));
     ui.cx.simulate_keystrokes("right");
     ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 1));
-    ui.cx.simulate_keystrokes("escape");
-    ui.step(|d, w, cx| {
-        assert!(d.usage.is_none());
-        assert_eq!(d.active, active);
-        assert!(
-            d.chats[&active.unwrap()]
-                .composer
-                .draft
-                .read(cx)
-                .focus
-                .is_focused(w)
-        );
-    });
 }
