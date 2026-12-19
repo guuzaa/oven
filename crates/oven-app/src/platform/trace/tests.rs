@@ -739,6 +739,58 @@ async fn active_trace_allows_data_io_and_recovers_an_abandoned_lock() {
 }
 
 #[tokio::test]
+async fn failed_publication_cleans_up_the_pending_file_and_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = start(None);
+    let path = trace_path(dir.path(), run.id());
+    std::fs::write(&path, b"existing trace").unwrap();
+    let (_, rx) = mpsc::unbounded_channel();
+    TraceWriter::new(dir.path().into(), run, rx, TraceSettings::default())
+        .unwrap()
+        .run_temporary()
+        .await;
+    assert_eq!(std::fs::read(&path).unwrap(), b"existing trace");
+    assert!(!path.with_extension("pending").exists());
+    assert!(!path.with_extension("lock").exists());
+}
+
+#[tokio::test]
+async fn pruning_reclaims_only_old_unlocked_run_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"").unwrap();
+        set_modified(&path, SystemTime::now() - Duration::from_secs(7200));
+        path
+    };
+    let lock = old("abcdef123456.lock");
+    let pending = old("123456abcdef.pending");
+    let busy = old("bbbbbbbbbbbb.lock");
+    let peer = old("bbbbbbbbbbbb.pending");
+    let held = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&busy)
+        .unwrap();
+    held.try_lock().unwrap();
+    let fresh = dir.path().join("aaaaaaaaaaaa.pending");
+    std::fs::write(&fresh, b"").unwrap();
+    let keep = [
+        old(".prune.lock"),
+        old("other.pending"),
+        old("aaaaaaaaaaaa.lock"),
+        fresh,
+    ];
+    assert_eq!(prune_traces(dir.path(), Some(20), None).await.unwrap(), 0);
+    assert!(!lock.exists() && !pending.exists());
+    assert!(busy.exists() && peer.exists());
+    drop(held);
+    write_trace(dir.path()).await;
+    assert!(!busy.exists() && !peer.exists());
+    assert!(keep.iter().all(|path| path.exists()));
+}
+
+#[tokio::test]
 async fn trace_pruning_skips_active_writers() {
     let dir = tempdir::TempDir::new("oven-trace-live").unwrap();
     let run = start(None);

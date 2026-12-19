@@ -39,17 +39,19 @@ impl ActiveRun {
 
     async fn lock_marker(trace: &Path, create: bool) -> std::io::Result<Self> {
         let path = trace.with_extension("lock");
-        let file = fs::OpenOptions::new()
-            .create(create)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .await?
-            .into_std()
-            .await;
-        file.try_lock()?;
-        Ok(Self { path, _lock: file })
+        // Even if the caller is cancelled during open, the worker finishes
+        // constructing the guard and drops it with the unclaimed result.
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::OpenOptions::new()
+                .create(create)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&path)?;
+            file.try_lock()?;
+            Ok(Self { path, _lock: file })
+        })
+        .await?
     }
 }
 
@@ -114,6 +116,73 @@ pub(super) async fn cleanup_guard(root: &Path) -> std::io::Result<std::fs::File>
     Err(std::io::ErrorKind::TimedOut.into())
 }
 
+// A process can die before publishing its JSONL. Only reclaim files named
+// after generated run IDs, never the directory's .prune.lock or session locks.
+const ORPHAN_GRACE: Duration = Duration::from_secs(3600);
+
+fn reclaim_orphans(root: &Path) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if !matches!(
+            path.extension().and_then(|s| s.to_str()),
+            Some("lock" | "pending")
+        ) {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if id.len() != super::RUN_ID_LEN || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        if let Err(error) = reclaim_run(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, path = %path.display(), "could not clean up temporary trace files");
+        }
+    }
+    Ok(())
+}
+
+fn reclaim_run(path: &Path) -> std::io::Result<()> {
+    use std::fs;
+    let trace = path.with_extension("jsonl");
+    if trace.try_exists()? {
+        return Ok(());
+    }
+    // Hold both locks until removal. A young or busy file protects its peer.
+    let mut guards = Vec::new();
+    for ext in ["lock", "pending"] {
+        let file_path = path.with_extension(ext);
+        let meta = match fs::symlink_metadata(&file_path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            result => result?,
+        };
+        if !meta.is_file() || meta.modified()?.elapsed().unwrap_or_default() < ORPHAN_GRACE {
+            return Ok(());
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&file_path)?;
+        match file.try_lock() {
+            Ok(()) => guards.push((file_path, file)),
+            Err(fs::TryLockError::WouldBlock) => return Ok(()),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    if !trace.try_exists()? {
+        for (file_path, _) in guards.iter().rev() {
+            fs::remove_file(file_path)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn prune_closed(
     root: &Path,
     keep: Option<usize>,
@@ -121,6 +190,11 @@ pub(super) async fn prune_closed(
     current: Option<&str>,
     max_bytes: u64,
 ) -> Result<usize, TraceError> {
+    let dir = root.to_owned();
+    tokio::task::spawn_blocking(move || reclaim_orphans(&dir))
+        .await
+        .map_err(|e| io(root, e.into()))?
+        .map_err(|e| io(root, e))?;
     let mut traces = list_traces(root).await?;
     if let Some(id) = current {
         traces.sort_by_key(|trace| trace.id != id);

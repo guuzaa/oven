@@ -13,6 +13,7 @@ async fn fresh_desktop_cache_updates_an_open_session_without_downloading() {
         ..Default::default()
     };
     let app = oven_app::AppBuilder::new(root.path())
+        .with_trace_mode(oven_app::trace::TraceMode::Quiet)
         .with_config(AppConfig {
             active_provider: ProviderSelection {
                 name: "fixture".into(),

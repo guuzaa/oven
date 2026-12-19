@@ -243,23 +243,29 @@ impl TraceWriter {
     /// event at all is still a run that happened.
     async fn open(&mut self) -> std::io::Result<ActiveRun> {
         let path = self.path();
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).await?;
-        }
+        let dir = self.root.clone();
+        fs::create_dir_all(&dir).await?;
         let active = ActiveRun::acquire(&path).await?;
-        let pending = path.with_extension("pending");
-        let file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&pending)
-            .await?;
-        let mut line = serde_json::to_string(&self.run).map_err(std::io::Error::other)?;
-        line.push('\n');
-        let mut file = BufWriter::with_capacity(WRITE_BUFFER_BYTES, file);
-        file.write_all(line.as_bytes()).await?;
-        file.flush().await?;
-        fs::rename(&pending, &path).await?;
-        self.file = Some(file);
+        let run = self.run.clone();
+        // Keep ownership of both files on the worker through publication.
+        // Cancelling the async task cannot strand a partially written header.
+        let (active, file) = tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            let mut pending = tempfile::Builder::new()
+                .prefix(run.id())
+                .rand_bytes(0)
+                .suffix(".pending")
+                .tempfile_in(dir)?;
+            serde_json::to_writer(&mut pending, &run)?;
+            pending.write_all(b"\n")?;
+            let file = pending.persist_noclobber(path).map_err(|e| e.error)?;
+            Ok::<_, std::io::Error>((active, file))
+        })
+        .await??;
+        self.file = Some(BufWriter::with_capacity(
+            WRITE_BUFFER_BYTES,
+            fs::File::from_std(file),
+        ));
         Ok(active)
     }
 

@@ -42,6 +42,7 @@ async fn activity_is_on_the_top_border_only_while_running() {
     terminal.draw(|f| ui.draw(f)).unwrap();
     assert!(row_containing(terminal.backend().buffer(), "working…").is_none());
     assert!(row_containing(terminal.backend().buffer(), "waiting for input").is_none());
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -65,6 +66,7 @@ async fn the_open_popup_states_its_keys_on_the_composer_border() {
         rows[3].contains(SlashCommandPopup::HINT) && rows[3].contains('╰'),
         "the hint belongs on the composer's bottom border: {rows:?}"
     );
+    ui.app.shutdown().await;
 }
 
 #[test]
@@ -164,8 +166,15 @@ fn test_config() -> oven_app::config::AppConfig {
 }
 
 async fn test_app(root: &tempdir::TempDir) -> App {
+    test_app_with_config(root, test_config()).await
+}
+
+async fn test_app_with_config(root: &tempdir::TempDir, config: oven_app::config::AppConfig) -> App {
+    // oven-app is built as a dependency here, so its cfg(test) trace directory
+    // does not apply. Keep sessionless UI tests out of the user's trace store.
     oven_app::AppBuilder::new(root.path())
-        .with_config(test_config())
+        .with_trace_mode(oven_app::trace::TraceMode::Quiet)
+        .with_config(config)
         .await
         .open()
         .await
@@ -217,6 +226,7 @@ async fn a_typed_answer_is_not_submitted_as_a_prompt() {
         ui.transcript.rewind_text().is_none(),
         "the answer must not start a transcript turn"
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -238,6 +248,7 @@ async fn a_typed_answer_is_not_queued_while_the_turn_runs() {
         "an answer is never a queued prompt, even mid-turn"
     );
     assert!(ui.prompt.is_none());
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -269,6 +280,7 @@ async fn an_open_prompt_closes_when_its_request_resolves() {
         request_id: UserRequestId(1),
     }));
     assert!(ui.prompt.is_none());
+    ui.app.shutdown().await;
 }
 
 // A wide glyph covers the next cell, whose old contents can remain in TestBackend.
@@ -359,6 +371,7 @@ async fn arrows_then_enter_open_the_highlighted_subagent() {
         ui.transcript.rewind_text().is_none(),
         "opening a subagent must not send a prompt"
     );
+    ui.app.shutdown().await;
 }
 
 /// A subagent's task is its first user message: the runtime raises it, and
@@ -392,6 +405,7 @@ async fn a_subagents_task_opens_its_transcript() {
         ui.transcript.rewind_text().is_none(),
         "the driver's transcript keeps its own turns"
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -439,6 +453,7 @@ async fn the_strip_hint_offers_enter_only_after_a_row_is_highlighted() {
         after.contains(hint::STRIP),
         "enter opens the highlighted row: {after}"
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -476,6 +491,7 @@ async fn up_wraps_around_the_strip() {
     ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(ui.views.focused_id(), Some(last));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -510,6 +526,7 @@ async fn arrows_switch_the_open_subagent() {
         Some(ui.views.main_id()),
         "up from the first subagent returns to the driver"
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -544,6 +561,7 @@ async fn shift_up_scrolls_the_open_transcript() {
     terminal.draw(|f| ui.draw(f)).unwrap();
     let after = buffer_text(terminal.backend().buffer());
     assert_ne!(before, after, "a modified arrow scrolls; it is not dropped");
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -569,6 +587,7 @@ async fn esc_leaves_the_subagent_openable_again() {
     ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(ui.views.focused_id(), Some(id));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -600,6 +619,7 @@ async fn a_settled_subagent_stays_openable_after_esc() {
     ui.handle_key(key(KeyCode::Down, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(ui.views.focused_id(), Some(id));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -620,6 +640,7 @@ async fn esc_again_hides_a_settled_strip() {
     assert_eq!(ui.views.height(), 0);
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert!(ui.views.focused_id().is_none());
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -632,6 +653,7 @@ async fn enter_without_a_highlight_does_not_open_a_subagent() {
 
     assert!(ui.views.focused_id().is_none());
     assert!(ui.transcript.rewind_text().is_none());
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -653,6 +675,7 @@ async fn a_draft_keeps_arrows_and_enter_for_the_composer() {
 
     assert!(ui.views.focused_id().is_none());
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -693,6 +716,7 @@ async fn an_open_popup_keeps_arrows_and_enter() {
         filled.contains("/compact"),
         "enter fills the highlighted command: {filled}"
     );
+    ui.app.shutdown().await;
 }
 
 fn queued(text: &str) -> Outbox {
@@ -732,6 +756,7 @@ async fn a_typed_message_is_classified_once_and_goes_out_as_it_was_classified() 
 
     assert!(ui.outbox.is_empty(), "the message goes out");
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -748,6 +773,7 @@ async fn a_chat_typed_while_the_turn_runs_waits_for_the_driver() {
     ui.flush_outbox().await;
     assert!(ui.outbox.is_empty());
     assert!(ui.transcript.rewind_text().is_none());
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -760,6 +786,7 @@ async fn ordinary_text_still_starts_a_turn() {
     ui.flush_outbox().await;
 
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
+    ui.app.shutdown().await;
 }
 
 async fn apply_next_input_started(ui: &mut Ui) {
@@ -809,6 +836,7 @@ async fn a_deferred_chat_is_echoed_only_when_the_driver_starts_it() {
     assert!(ui.transcript.rewind_text().is_none());
     apply_next_input_started(&mut ui).await;
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -834,6 +862,7 @@ async fn an_appended_prompt_leaves_the_queue_and_joins_the_transcript() {
         "no resubmission on idle"
     );
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -852,6 +881,7 @@ async fn only_immediate_submissions_echo_before_start_events() {
 
     assert!(ui.outbox.is_empty());
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(SENT_LAST));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -872,10 +902,29 @@ async fn a_quiet_submit_is_sent_without_a_transcript_row() {
     ui.flush_outbox().await;
 
     assert_eq!(ui.transcript.rewind_text().as_deref(), Some(TEST_ANSWER));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
 async fn a_model_switch_typed_mid_turn_jumps_the_queue() {
+    // /model persists the provider selection on shutdown. Run it with a
+    // private home without changing the environment of parallel tests.
+    if std::env::var_os("OVEN_MODEL_SWITCH_TEST_CHILD").is_none() {
+        let home = tempdir::TempDir::new("oven-ui-model-home").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime::ui::ui_test::a_model_switch_typed_mid_turn_jumps_the_queue",
+            ])
+            .env("OVEN_MODEL_SWITCH_TEST_CHILD", "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!home.path().join(".oven/traces").exists());
+        return;
+    }
     let root = tempdir::TempDir::new("oven-ui-model-busy").unwrap();
     let mut ui = test_ui(&root).await;
     ui.state.busy = true;
@@ -891,6 +940,7 @@ async fn a_model_switch_typed_mid_turn_jumps_the_queue() {
     ui.flush_outbox().await;
 
     assert!(ui.outbox.is_empty());
+    ui.app.shutdown().await;
 }
 
 fn esc() -> KeyEvent {
@@ -950,6 +1000,7 @@ async fn interrupting_a_turn_keeps_the_session_draft_and_partial_reply() {
         ui.transcript.rewind_text().as_deref(),
         Some("previous prompt")
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -966,6 +1017,7 @@ async fn a_single_esc_only_arms_the_rewind() {
         Some(TEST_ANSWER),
         "the prompt stays in the transcript until the confirm"
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -988,6 +1040,7 @@ async fn an_armed_esc_turns_the_composer_border_red() {
     let armed = terminal.backend().buffer().clone();
     let border = row_fg(&armed, hint::ESC_ARMED).expect("the armed hint is on the border");
     assert_eq!(border, Color::Red, "the armed composer is red: {border:?}");
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1000,6 +1053,7 @@ async fn a_second_esc_inside_the_window_rewinds() {
 
     assert!(ui.rewinding, "the confirm rewinds the transcript");
     assert!(!ui.esc_armed(), "the confirm consumes the arm");
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1057,6 +1111,7 @@ async fn esc_on_a_settled_strip_confirms_a_rewind() {
         ui.views.height() > 0,
         "rewinding does not dismiss the strip"
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1072,6 +1127,7 @@ async fn an_expired_esc_arm_starts_over() {
 
     assert!(!ui.rewinding, "the late press is too late to rewind");
     assert!(ui.esc_armed(), "it only armed the next pair");
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1085,6 +1141,7 @@ async fn any_other_key_drops_the_esc_arm() {
 
     assert!(!ui.rewinding, "typing broke the pair apart");
     assert!(ui.esc_armed(), "the second Esc is a first press again");
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1107,6 +1164,7 @@ async fn queued_text_waits_for_the_esc_confirm() {
     assert!(
         matches!(ui.outbox.as_slice(), [Outbox::Command(Command::Withdraw {id:target})] if *target==id)
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1124,6 +1182,7 @@ async fn a_confirmed_rewind_is_sent_on_the_next_flush() {
 
     assert!(ui.outbox.is_empty(), "the rewind is sent once");
     assert!(ui.rewinding, "Esc stays blocked until `Rewound` arrives");
+    ui.app.shutdown().await;
 }
 
 #[test]
@@ -1163,6 +1222,7 @@ async fn a_slash_prefix_cannot_open_a_completion_over_the_question() {
 
     ui.handle_key(key(KeyCode::Tab, KeyModifiers::NONE));
     assert_eq!(ui.input.overlay(), Overlay::None);
+    ui.app.shutdown().await;
 }
 
 fn thought_event(id: oven_app::AgentId, text: &str) -> Arc<AppEvent> {
@@ -1192,6 +1252,7 @@ async fn a_clean_idle_screen_sleeps_until_work_or_a_deadline() {
     assert!(ui.needs_tick());
     assert!(ui.expire_esc_confirm());
     assert!(!ui.needs_tick());
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1216,6 +1277,7 @@ async fn batches_preserve_thought_order_and_agent_boundaries() {
     ui.views.focus(child.id);
     terminal.draw(|f| ui.draw(f)).unwrap();
     assert!(buffer_text(terminal.backend().buffer()).contains("separate"));
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1245,6 +1307,7 @@ async fn bench_event_loop_layout() {
         samples.sort();
         eprintln!("4096 deltas, batch {batch}: {:?}", samples[3]);
     }
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1339,6 +1402,7 @@ async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
     assert!(
         matches!(ui.outbox.as_slice(),[Outbox::Quiet(Input::Slash{name,args,..}) | Outbox::Command(Command::Submit{input:Input::Slash{name,args,..}})] if name=="plugins" && args=="enable review 123456abcdef")
     );
+    ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -1354,4 +1418,5 @@ async fn live_workflow_label_tracks_the_app_snapshot() {
     tx.send_modify(|s| s.plugin_status = Default::default());
     terminal.draw(|f| ui.draw(f)).unwrap();
     assert!(row_containing(terminal.backend().buffer(), "Review 4").is_none());
+    ui.app.shutdown().await;
 }

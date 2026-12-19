@@ -98,6 +98,7 @@ async fn slash_selection_survives_wrap_resize_and_completion() {
     screen.shows(&format!("› {command} "));
     assert!(!screen.text().contains("▸ "));
     assert!(screen.ui.outbox.is_empty());
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -121,6 +122,7 @@ async fn setup_shows_the_preselected_provider_and_masks_the_key() {
     screen.press(Esc);
     screen.shows("choose a provider");
     assert!(!screen.text().contains("*********"));
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -138,6 +140,7 @@ async fn file_completion_inserts_the_visible_path_after_a_multilingual_draft() {
     screen.shows(&format!("› 检查 {path}"));
     assert!(!screen.text().contains("▸ "));
     assert!(screen.ui.outbox.is_empty());
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -167,6 +170,7 @@ async fn model_and_effort_navigation_keep_focus_in_one_visible_row() {
     screen.shows("› /model missing");
     screen.shows("no matching models");
     assert!(!screen.text().contains("enter select"));
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -189,6 +193,7 @@ async fn answering_a_question_keeps_slash_text_out_of_the_command_menu() {
         screen.ui.outbox.as_slice(),
         [Outbox::Command(Command::Respond { .. })]
     ));
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -221,6 +226,7 @@ async fn rejecting_an_approval_after_resize_preserves_the_draft() {
             response: UserResponse::Approval(ApprovalDecision::Rejected),
         })]
     ));
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -237,12 +243,7 @@ async fn model_picker_displays_effective_limits() {
             ..Default::default()
         },
     );
-    let app = oven_app::AppBuilder::new(root.path())
-        .with_config(config)
-        .await
-        .open()
-        .await
-        .unwrap();
+    let app = test_app_with_config(&root, config).await;
     let mut state = app.watch_state();
     tokio::time::timeout(
         Duration::from_secs(3),
@@ -289,6 +290,7 @@ async fn a_question_keeps_its_own_reply_across_back_and_resume() {
             response: UserResponse::Answer(AnswerResponse::Answered {answer}), ..
         })] if answer == "!hello @world"
     ));
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -315,6 +317,7 @@ async fn a_short_terminal_keeps_the_tool_and_choices_visible_over_a_viewer() {
     screen.shows("▸ Reject");
     screen.press(Enter);
     screen.shows("esc back");
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -341,6 +344,7 @@ async fn escape_describes_the_action_and_only_confirms_the_same_queue_entry() {
     screen.press(Esc);
     screen.shows("esc again to cancel");
     assert!(screen.ui.outbox.is_empty());
+    screen.ui.app.shutdown().await;
 }
 
 #[tokio::test]
@@ -363,4 +367,5 @@ async fn setup_keeps_the_end_of_a_long_url_in_view_and_restores_it_on_back() {
     screen.shows("/gateway/v1");
     screen.press(Esc);
     screen.shows("› my-proxy");
+    screen.ui.app.shutdown().await;
 }

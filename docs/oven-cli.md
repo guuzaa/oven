@@ -76,6 +76,8 @@ full traces may contain sensitive text.
 Temporary runs without a session use `~/.oven/traces/runs/`. Only these
 runs are subject to `trace_keep` (20 by default), `trace_max_mb` (128 MiB)
 and `oven trace prune`. The newest temporary run survives the size limit.
+Automatic and manual pruning also remove abandoned `.pending` and `.lock`
+files after one hour if the run has no JSONL file and neither file is locked.
 
 Use `oven trace show --text` to include recorded text and reasoning from
 a full trace. It cannot recover omitted text.
