@@ -70,6 +70,8 @@ fn isolated(
         started: Instant::now(),
     };
     let result = steps(&mut run);
+    // Shutdown drains preference writes. Restart scenarios verify persistence in
+    // the next process so a polling reader cannot block replacement on Windows.
     workers.shutdown();
     result.unwrap();
     std::fs::write(home.join(common::receipt(restarted())), "").unwrap();

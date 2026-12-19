@@ -1,9 +1,9 @@
 name: Desktop build environment
 description: Install Rust, restore the desktop cache and locate the Windows SDK shader compiler.
 inputs:
-  cache-prefix:
-    description: Separate build artifacts compiled with different release profile settings.
-    default: desktop
+  profile:
+    description: Cargo output directory to cache (debug or release).
+    default: release
 runs:
   using: composite
   steps:
@@ -12,18 +12,18 @@ runs:
       with:
         toolchain: "1.100.1"
         components: clippy
-    - name: Cache Cargo dependencies and release builds
+    - name: Cache Cargo dependencies and desktop builds
       uses: actions/cache@v5
       with:
         path: |
           ~/.cargo/registry
           ~/.cargo/git/db
-          target/desktop/release/build
-          target/desktop/release/deps
-          target/desktop/release/.fingerprint
-        key: ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+          target/desktop/${{ inputs.profile }}/build
+          target/desktop/${{ inputs.profile }}/deps
+          target/desktop/${{ inputs.profile }}/.fingerprint
+        key: desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
         restore-keys: |
-          ${{ inputs.cache-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+          desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
     - name: Locate Windows SDK shader compiler
       if: runner.os == 'Windows'
       shell: pwsh

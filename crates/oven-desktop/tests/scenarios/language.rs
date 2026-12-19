@@ -84,10 +84,10 @@ fn switch(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step("Then Korean remains selected and saved", |d, _, cx| {
+    run.step("Then Korean remains selected", |d, _, cx| {
         check_sidebar(d, cx, Locale::Ko, "새 채팅");
         assert_eq!(d.chats[&active].composer.draft.read(cx).text, DRAFT);
-        (crate::runtime::preferences::load().0 == Locale::Ko).then_some(())
+        Some(())
     })
 }
 

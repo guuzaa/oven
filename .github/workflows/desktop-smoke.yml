@@ -13,7 +13,6 @@ on:
         "Cargo.lock",
         "rust-toolchain.toml",
         ".github/actions/desktop-setup/**",
-        ".github/actions/desktop-package/**",
         ".github/workflows/desktop-smoke.yml",
       ]
   pull_request:
@@ -26,7 +25,6 @@ on:
         "Cargo.lock",
         "rust-toolchain.toml",
         ".github/actions/desktop-setup/**",
-        ".github/actions/desktop-package/**",
         ".github/workflows/desktop-smoke.yml",
       ]
 
@@ -46,23 +44,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
-      # Keep release semantics and package paths, but skip expensive ThinLTO links.
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/desktop-setup
         with:
-          cache-prefix: desktop-smoke-opt1-no-lto
+          profile: debug
       - name: Lint Windows desktop code and tests
         if: runner.os == 'Windows'
-        run: cargo clippy --release --locked -p oven-desktop -p oven-icons --all-targets -- -D warnings
+        run: cargo clippy --locked -p oven-desktop -p oven-icons --all-targets -- -D warnings
       - name: Test desktop scenarios and model encoders
-        run: cargo test --release --locked -p oven-desktop -p oven-icons -p oven-llm
+        run: cargo test --locked -p oven-desktop -p oven-icons -p oven-llm
       - name: Compile the native render benchmark without opening a window
-        run: cargo bench --locked -p oven-desktop --bench render --no-run
-      - name: Build the native release executable
-        run: cargo build --release --locked -p oven-desktop
-      - uses: ./.github/actions/desktop-package
-        with:
-          native-check: ${{ github.event_name == 'workflow_dispatch' }}
+        run: cargo test --locked -p oven-desktop --bench render --no-run

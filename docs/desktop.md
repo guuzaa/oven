@@ -552,23 +552,21 @@ user's certificate store and pass `-Distribution`. It signs the executable,
 installer and uninstaller and checks the executable and installer signatures,
 timestamps and expected signer. Keep the private key in the signing environment.
 
-[Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
-Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
-It runs the GPUI scenarios as part of the default test suite and compiles
-the standalone render benchmark on both platforms. Pushes and pull requests
-build packages without launching them. Manual Desktop smoke runs and
-Release CI also run the [package test](../crates/oven-desktop/tests/package/mod.rs).
-It stages the regular executable in a temporary directory and starts the
-packaged application with `--window-check` to verify startup and shutdown.
-The application excludes the GPUI test harness and benchmark scenes.
-Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
-for the Rust toolchain, Cargo cache and Windows shader compiler.
-Desktop smoke uses a separate cache and builds with optimization level 1
-and LTO disabled to shorten test and executable builds. Release CI keeps
-the workspace release profile, including ThinLTO.
+[Desktop smoke](../.github/workflows/desktop-smoke.yml) tests `oven-desktop`,
+`oven-icons` and `oven-llm` on Windows x64 and macOS using Cargo's default
+debug settings. This enables GPUI's element selectors for layout and click
+tests. The workflow also runs Clippy on Windows and compiles the render
+benchmark on both platforms without launching it. Pushes, pull requests
+and manual runs all skip packaging.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
-packages on version tags. It uploads each package as a workflow artifact
+packages on version tags using the workspace release profile with ThinLTO.
+The [package test](../crates/oven-desktop/tests/package/mod.rs) launches the
+packaged application with `--window-check` to verify startup and shutdown.
+Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
+with separate debug and release caches.
+
+Release CI uploads each package as a workflow artifact
 even when package verification fails, for diagnosis. Once both desktop
 packages pass verification and the CLI builds succeed, the GitHub release
 includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside

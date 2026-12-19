@@ -1,14 +1,16 @@
 //! Sample after the transcript and editor have been laid out, including paints
 //! between two driver actions and paints skipped by Scenario::wait.
 use super::Desktop;
+#[cfg(debug_assertions)]
 use crate::{desktop::Item, model::Row};
 use gpui::{
     Bounds, Context, Div, Global, IntoElement, Pixels, Size, Styled, VisualTestContext, canvas, px,
 };
+#[cfg(debug_assertions)]
+use std::sync::{Arc, Weak};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::{Arc, Weak},
 };
 
 #[derive(Clone, Default)]
@@ -23,7 +25,9 @@ pub(super) struct Sample {
     pub window: Size<Pixels>,
     pub draft: Option<Bounds<Pixels>>,
     pub empty: bool,
+    #[cfg(debug_assertions)]
     pub anchor: Option<(Weak<Row>, Pixels)>,
+    #[cfg(debug_assertions)]
     pub following: bool,
 }
 
@@ -47,6 +51,7 @@ pub(in crate::desktop) fn probe(cx: &Context<Desktop>) -> Option<impl IntoElemen
                 let view = view.upgrade().unwrap();
                 let d = view.read(cx);
                 let chat = d.active.map(|id| &d.chats[&id]);
+                #[cfg(debug_assertions)]
                 let anchor = chat.filter(|c| !c.list.is_following_tail()).and_then(|c| {
                     let index = c.list.logical_scroll_top().item_ix;
                     let bounds = c.list.bounds_for_item(index)?;
@@ -63,7 +68,9 @@ pub(in crate::desktop) fn probe(cx: &Context<Desktop>) -> Option<impl IntoElemen
                     window: w.viewport_size(),
                     draft: recording.draft.take(),
                     empty: chat.is_some_and(|c| c.show_empty_chat()),
+                    #[cfg(debug_assertions)]
                     anchor,
+                    #[cfg(debug_assertions)]
                     following: chat.is_some_and(|c| c.list.is_following_tail()),
                 });
             },
@@ -89,6 +96,7 @@ impl Recording {
         samples
     }
 
+    #[cfg(debug_assertions)]
     pub fn stable(&self, action: &str, baseline: Bounds<Pixels>) {
         let samples = self.take(action);
         for (i, sample) in samples.iter().enumerate() {

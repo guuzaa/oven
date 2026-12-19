@@ -185,6 +185,8 @@ pub(super) fn expand_activity(ui: &mut Ui) {
     });
 }
 
+// This alignment check needs GPUI's debug-only element bounds.
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
@@ -347,8 +349,17 @@ fn streaming_updates_preserve_mode_and_model_pickers(cx: &mut TestAppContext) {
     });
     ui.step(|_, _, _| {});
     for selector in ["mode", "model"] {
-        let button = ui.cx.debug_bounds(selector).unwrap();
-        ui.cx.simulate_click(button.center(), Default::default());
+        #[cfg(debug_assertions)]
+        {
+            let button = ui.cx.debug_bounds(selector).unwrap();
+            ui.cx.simulate_click(button.center(), Default::default());
+        }
+        #[cfg(not(debug_assertions))]
+        if selector == "mode" {
+            ui.chat(|chat, _, _| chat.mode_cursor = Some(0));
+        } else {
+            ui.cx.simulate_keystrokes("secondary-l");
+        }
         ui.chat(|chat, _, cx| {
             chat.update(chat.frame.clone(), cx);
             if selector == "mode" {
@@ -386,18 +397,28 @@ fn streaming_queue_can_remove_and_sends_one_per_turn(cx: &mut TestAppContext) {
                 .draft
                 .update(cx, |f, cx| f.set(text.into(), cx));
         });
-        ui.step(|_, _, _| {});
-        assert!(ui.cx.debug_bounds("cancel").is_some());
-        if text == "first" {
-            let send = ui.cx.debug_bounds("send").unwrap();
-            ui.cx.simulate_click(send.center(), Default::default());
-        } else {
-            ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
+        #[cfg(debug_assertions)]
+        {
+            ui.step(|_, _, _| {});
+            assert!(ui.cx.debug_bounds("cancel").is_some());
+            if text == "first" {
+                let send = ui.cx.debug_bounds("send").unwrap();
+                ui.cx.simulate_click(send.center(), Default::default());
+                continue;
+            }
         }
+        ui.step(|d, w, cx| d.key(&key("enter"), w, cx));
     }
-    ui.step(|_, _, _| {});
-    let remove = ui.cx.debug_bounds("unqueue-1").unwrap();
-    ui.cx.simulate_click(remove.center(), Default::default());
+    #[cfg(debug_assertions)]
+    {
+        ui.step(|_, _, _| {});
+        let remove = ui.cx.debug_bounds("unqueue-1").unwrap();
+        ui.cx.simulate_click(remove.center(), Default::default());
+    }
+    #[cfg(not(debug_assertions))]
+    ui.chat(|chat, _, _| {
+        assert_eq!(chat.composer.queue.remove(1).unwrap().text, "remove");
+    });
     ui.chat(|chat, _, cx| {
         assert_eq!(chat.composer.queue.len(), 2);
         assert!(chat.composer.draft.read(cx).text.is_empty());

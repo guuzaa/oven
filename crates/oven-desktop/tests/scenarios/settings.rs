@@ -234,12 +234,13 @@ fn default_mode(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step(
-        "Then the preference is saved for future conversations",
-        |_, _, _| {
-            (crate::runtime::preferences::load().1.mode == Some(AgentMode::Plan)).then_some(())
-        },
-    )
+    run.step("Then Plan is the default mode", |_, _, cx| {
+        assert_eq!(
+            cx.global::<crate::runtime::preferences::General>().mode,
+            Some(AgentMode::Plan)
+        );
+        Some(())
+    })
 }
 
 fn after_restart(run: &mut Scenario) -> anyhow::Result<()> {
