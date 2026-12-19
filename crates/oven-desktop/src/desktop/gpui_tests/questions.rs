@@ -24,6 +24,17 @@ fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     desktop.apply_frame(id, frame, cx);
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn sidebar_settles_immediately_for_pending_question(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| ask_question(d, cx));
+    let toggle = ui.cx.debug_bounds("toggle-sidebar").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    ui.chat(|chat, _, _| assert!(chat.pending().is_some()));
+}
+
 #[gpui::test]
 fn pending_question_survives_chat_switch(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);

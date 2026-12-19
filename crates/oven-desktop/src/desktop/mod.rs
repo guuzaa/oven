@@ -12,6 +12,8 @@ mod gpui_tests;
 mod handoff;
 mod images;
 mod keyboard;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mcp;
 mod memory;
 mod mentions;
@@ -67,6 +69,8 @@ pub struct Desktop {
     pub(crate) render_check: Option<render_bench::RenderCheck>,
     regions: view::Regions,
     sidebar: sidebar::Sidebar,
+    #[cfg(target_os = "macos")]
+    glass: Option<NativeView>,
     chat_layout: view::layout::ChatLayout,
     deleting: Option<PathBuf>,
     branching: bool,
@@ -122,6 +126,8 @@ impl Desktop {
             render_check: None,
             regions: view::Regions::new(cx),
             sidebar: sidebar::Sidebar::new(pins, cx),
+            #[cfg(target_os = "macos")]
+            glass: None,
             chat_layout: Default::default(),
             deleting: None,
             branching: false,
@@ -131,6 +137,16 @@ impl Desktop {
             preview: None,
             refocus: false,
         };
+        #[cfg(target_os = "macos")]
+        if !cx.is_test() {
+            desktop.sync_display_options(w, cx);
+            cx.observe_window_activation(w, |s, w, cx| {
+                if w.is_window_active() {
+                    s.sync_display_options(w, cx);
+                }
+            })
+            .detach();
+        }
         // Relative timestamps should advance even when all chats are idle.
         cx.spawn(async move |view, cx| {
             loop {

@@ -95,6 +95,8 @@ mockall = "0.15.0"
 wiremock = "0.6.5"
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = "=0.3.0"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false }
 unicode-segmentation = "1"
 globset = "0.4"
 ignore = "0.4"

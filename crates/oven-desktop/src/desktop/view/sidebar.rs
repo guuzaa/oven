@@ -27,9 +27,83 @@ pub(super) fn width(w: &Window) -> Pixels {
     (w.viewport_size().width * 0.23).clamp(px(224.), px(288.))
 }
 
+const TOGGLE_WIDTH: f32 = 32.;
+const INSET: f32 = 16.;
+const TOGGLE_MIN_X: f32 = if cfg!(target_os = "macos") {
+    88. // Clear the traffic lights.
+} else if cfg!(windows) {
+    INSET + 80. + 4. // Oven menu and gap.
+} else {
+    INSET
+};
+
+pub(super) fn header_padding(visible: Pixels) -> Pixels {
+    (px(TOGGLE_MIN_X + TOGGLE_WIDTH + 4.) - visible).max(px(INSET))
+}
+
 impl Desktop {
+    pub(super) fn sidebar_theme(&self) -> Theme {
+        #[cfg(target_os = "macos")]
+        if self.glass.is_some() {
+            return self.theme.on_glass();
+        }
+        self.theme
+    }
+
+    pub(super) fn sidebar_toggle(&self, visible: Pixels, cx: &Context<Self>) -> Stateful<Div> {
+        let label = if self.sidebar.open {
+            Key::HideSidebar
+        } else {
+            Key::ShowSidebar
+        };
+        self.theme
+            .icon_button("toggle-sidebar", self.t(label), Icon::Sidebar.draw(18.))
+            .debug_selector(|| "toggle-sidebar".into())
+            .aria_expanded(self.sidebar.open)
+            .absolute()
+            .left((visible - px(INSET + TOGGLE_WIDTH)).max(px(TOGGLE_MIN_X)))
+            .top(px((ui::HEADER - ui::CONTROL) / 2.))
+            .w(px(TOGGLE_WIDTH))
+            .occlude()
+            .on_click(cx.listener(|s, _, w, cx| {
+                s.toggle_sidebar(w, cx);
+                if !s.sidebar.open {
+                    s.refocus = true;
+                }
+            }))
+    }
+
+    pub(super) fn sidebar_frame(&self, w: &Window, visible: Pixels, cx: &Context<Self>) -> Div {
+        let full = width(w);
+        let content = if self.sidebar.filtering {
+            self.sidebar(w, cx).into_any_element()
+        } else {
+            self.regions
+                .sidebar
+                .element(self, w, cx, div().w(full).flex_shrink_0())
+        };
+        let frame = div().flex().w(visible).flex_shrink_0().overflow_hidden();
+        let panel = div().flex().w(full).flex_shrink_0().ml(visible - full);
+        #[cfg(target_os = "macos")]
+        if let Some(glass) = &self.glass {
+            // Keep the native surface still. Only the clip and GPUI content move.
+            return frame
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(full)
+                        .child(glass.clone()),
+                )
+                .child(panel.occlude().bg(self.theme.glass_tint()).child(content));
+        }
+        frame.child(panel.child(content))
+    }
+
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
-        let t = self.theme;
+        let t = self.sidebar_theme();
         let mut side = column()
             .debug_selector(|| "sidebar".into())
             .h_full()
@@ -41,29 +115,7 @@ impl Desktop {
             .child(
                 bar()
                     .h(px(ui::HEADER))
-                    .when(cfg!(windows), |b| b.child(self.app_button(cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h_full()
-                            .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
-                    )
-                    .when(self.active.is_some(), |b| {
-                        b.child(
-                            t.icon_button(
-                                "hide-sidebar",
-                                self.t(Key::HideSidebar),
-                                Icon::Sidebar.draw(17.),
-                            )
-                            .w(px(30.))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.clear_search(cx);
-                                s.sidebar.open = false;
-                                s.refocus = true;
-                                cx.notify()
-                            })),
-                        )
-                    }),
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
             );
         if let Some(id) = self.active {
             let root = self.chats[&id].root.clone();
@@ -149,7 +201,7 @@ impl Desktop {
     }
 
     fn new_project_chat(&self, root: PathBuf, cx: &Context<Self>) -> Stateful<Div> {
-        let t = self.theme;
+        let t = self.sidebar_theme();
         let highlighted = matches!(&self.sidebar.search_target,
             Some(SearchTarget::NewChat(path)) if path == &root);
         t.nav("empty-new", Icon::New, self.t(Key::New))
@@ -162,7 +214,7 @@ impl Desktop {
     }
 
     fn project_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
-        let t = self.theme;
+        let t = self.sidebar_theme();
         let path = group.root.clone();
         let toggle = path.clone();
         let delete = path.clone();
@@ -282,7 +334,7 @@ impl Desktop {
         if !groups.is_empty() && !self.sidebar.search.read(cx).text.trim().is_empty() {
             return self.search_results(groups, cx).into_any_element();
         }
-        let t = self.theme;
+        let t = self.sidebar_theme();
         let mut tree = column()
             .id("project-tree")
             .track_scroll(&self.sidebar.tree_scroll)
@@ -338,7 +390,7 @@ impl Desktop {
         item: std::rc::Rc<Item>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let t = self.theme;
+        let t = self.sidebar_theme();
         let (selected, status) = match &item.target {
             Target::Live(i) => {
                 let chat = &self.chats[i];

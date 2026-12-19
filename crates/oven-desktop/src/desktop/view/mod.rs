@@ -125,7 +125,7 @@ impl Desktop {
     }
 
     fn utility_buttons(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
+        let t = self.sidebar_theme();
         let (settings, usage) = if cfg!(target_os = "macos") {
             ("⌘ ,", "⌘ ⇧ U")
         } else {
@@ -161,37 +161,20 @@ impl Desktop {
 
     fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let visible = self.visible_sidebar(w);
         let mut head = bar()
             .debug_selector(|| "chat-header".into())
             .w_full()
             .h(px(ui::HEADER))
             .px_4()
             .gap_1()
-            .when(cfg!(target_os = "macos") && !self.sidebar.open, |b| {
-                b.pl(px(88.))
-            })
+            .pl(sidebar::header_padding(visible))
             .border_b_1()
             .border_color(rgb(t.line));
-        if cfg!(windows) && !self.sidebar.open {
-            head = head.child(self.app_button(cx));
-        }
-        if !self.sidebar.open {
-            head = head.child(
-                t.icon_button(
-                    "show-sidebar",
-                    self.t(Key::ShowSidebar),
-                    Icon::Sidebar.draw(18.),
-                )
-                .w(px(32.))
-                .on_click(cx.listener(|s, _, _, cx| {
-                    s.sidebar.open = true;
-                    cx.notify()
-                })),
-            );
-        }
         let panel = c.background_panel();
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
-            let compact = w.viewport_size().width < px(if self.sidebar.open { 920. } else { 800. });
+            let fraction = visible / sidebar::width(w);
+            let compact = w.viewport_size().width < px(800. + 120. * fraction);
             let title = self.sidebar.title(c, self.lang);
             head = head.child(
                 column()
@@ -241,7 +224,6 @@ impl Desktop {
                     .gap(px(6.))
                     .text_size(px(12.))
                     .text_color(rgb(color))
-                    .when(selected, |b| b.bg(rgb(t.selected)))
                     .child(icon.draw(15.).text_color(rgb(color)))
                     .when(!compact, |b| b.child(label))
                     .on_click(cx.listener(move |s, _, _, cx| {
@@ -254,7 +236,11 @@ impl Desktop {
                             s.open_panel(target, cx);
                         }
                     }));
-                head = head.child(tab);
+                head = head.child(tab.with_spring(
+                    id,
+                    SpringAnimation::new(ui::PANEL_SPRING).to(if selected { 1. } else { 0. }),
+                    move |tab, opacity| tab.bg(rgb(t.selected).opacity(opacity)),
+                ));
             }
             head
         } else {
@@ -450,7 +436,18 @@ impl Render for Desktop {
         self.restore_focus(w, cx);
         self.theme = Theme::current(w, cx);
         let t = self.theme;
+        self.advance_sidebar(w, cx);
+        let visible = self.visible_sidebar(w);
+        let active = self.active.map(|i| &self.chats[&i]);
         let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
+        if active.is_some() {
+            main = main.child(self.regions.header.element(
+                self,
+                w,
+                cx,
+                div().h(px(ui::HEADER)).flex_shrink_0(),
+            ));
+        }
         if self.navigation.loading() || self.branching {
             main = main.child(t.muted(self.t(Key::Opening)).p_3());
         }
@@ -490,14 +487,7 @@ impl Render for Desktop {
                     ),
             );
         }
-        let active = self.active.map(|i| &self.chats[&i]);
         if let Some(chat) = active {
-            main = main.child(self.regions.header.element(
-                self,
-                w,
-                cx,
-                div().h(px(ui::HEADER)).flex_shrink_0(),
-            ));
             if !chat.in_settings() {
                 main = main.children(self.alert(chat, cx));
             }
@@ -518,19 +508,22 @@ impl Render for Desktop {
             .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
-            .when(self.sidebar.open || self.active.is_none(), |root| {
-                if self.sidebar.filtering {
-                    root.child(self.sidebar(w, cx))
-                } else {
-                    root.child(self.regions.sidebar.element(
-                        self,
-                        w,
-                        cx,
-                        div().w(sidebar::width(w)).flex_shrink_0(),
-                    ))
-                }
+            .when(visible > px(0.), |root| {
+                root.child(self.sidebar_frame(w, visible, cx))
             })
             .child(main)
+            .when(cfg!(windows), |root| {
+                root.child(
+                    self.app_button(cx)
+                        .absolute()
+                        .left_4()
+                        .top(px((ui::HEADER - ui::CONTROL) / 2.))
+                        .occlude(),
+                )
+            })
+            .when(active.is_some(), |root| {
+                root.child(self.sidebar_toggle(visible, cx))
+            })
             .children(self.resize_layer(cx))
             .children(self.popup(cx))
             .children(self.message_editor(w, cx))

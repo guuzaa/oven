@@ -19,6 +19,8 @@ pub const LABEL: f32 = 13.;
 pub const BODY: f32 = 15.;
 pub const RADIUS: f32 = 8.;
 pub const PANEL_RADIUS: f32 = 12.;
+// Critically damped, settles within 0.1% in about 230 ms.
+pub const PANEL_SPRING: SpringConfig = SpringConfig::new(1600., 80., 1.);
 
 // Run alongside native window creation. Resolving the default family
 // doesn't populate the platform's shaping and fallback caches for CJK.
@@ -42,12 +44,16 @@ pub fn prewarm_text(text: &TextSystem, lang: crate::i18n::Locale) {
     }
 }
 
+fn entrance() -> Animation {
+    Animation::new(std::time::Duration::from_millis(150)).with_easing(|t| 1. - (1. - t).powi(3))
+}
+
 pub fn reveal<E: Styled + IntoElement + 'static>(element: E, id: &'static str) -> impl IntoElement {
-    element.with_animation(
-        id,
-        Animation::new(std::time::Duration::from_millis(140)),
-        |el, delta| el.opacity(0.65 + 0.35 * delta),
-    )
+    element.with_animation(id, entrance(), |el, delta| {
+        el.relative()
+            .top(px(5. * (1. - delta)))
+            .opacity(0.65 + 0.35 * delta)
+    })
 }
 
 // Keep the content at constant opacity so GPUI can replay its layout
@@ -57,11 +63,9 @@ pub fn fade_overlay(id: &'static str, color: u32, radius: f32) -> impl IntoEleme
         .absolute()
         .inset_0()
         .rounded(px(radius))
-        .with_animation(
-            id,
-            Animation::new(std::time::Duration::from_millis(140)),
-            move |el, delta| el.bg(rgb(color).opacity(0.35 * (1. - delta))),
-        )
+        .with_animation(id, entrance(), move |el, delta| {
+            el.bg(rgb(color).opacity(0.35 * (1. - delta)))
+        })
 }
 
 struct Hint(Theme, SharedString);

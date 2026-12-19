@@ -26,6 +26,18 @@ pub struct Theme {
     pub removed: u32,
 }
 impl Theme {
+    #[cfg(any(target_os = "macos", test))]
+    pub fn glass_tint(self) -> gpui::Rgba {
+        gpui::rgb(self.surface).opacity(0.76)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn on_glass(mut self) -> Self {
+        let muted = gpui::rgb(self.muted).blend(gpui::rgb(self.ink).opacity(0.5));
+        self.muted = u32::from(muted) >> 8;
+        self
+    }
+
     pub fn current(w: &gpui::Window, cx: &gpui::App) -> Self {
         use crate::runtime::preferences::{Appearance, General};
         let general = cx.global::<General>();
@@ -117,6 +129,19 @@ mod tests {
             ratio >= 4.5,
             "#{text:06x} on #{background:06x} has contrast {ratio:.2}"
         );
+    }
+
+    #[test]
+    fn glass_preserves_sidebar_contrast_over_light_and_dark_backgrounds() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let t = Theme::new(appearance).on_glass();
+            for behind in [0, 0xffffff] {
+                let bg = u32::from(gpui::rgb(behind).blend(t.glass_tint())) >> 8;
+                for text in [t.ink, t.muted, t.accent] {
+                    check(text, bg);
+                }
+            }
+        }
     }
 
     #[test]

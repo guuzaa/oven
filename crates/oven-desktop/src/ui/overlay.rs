@@ -11,7 +11,14 @@ pub fn overlay() -> Div {
 }
 
 pub fn backdrop(color: u32) -> Div {
-    div().absolute().inset_0().bg(rgba(color))
+    div()
+        .absolute()
+        .inset_0()
+        .child(div().absolute().inset_0().with_animation(
+            "backdrop-enter",
+            entrance(),
+            move |el, delta| el.bg(rgba(color).opacity(delta)),
+        ))
 }
 
 impl Theme {
@@ -36,7 +43,8 @@ pub fn popup(position: Point<Pixels>, content: Div, t: Theme) -> AnyElement {
                     .border_1()
                     .border_color(rgb(t.line))
                     .shadow_lg()
-                    .occlude(),
+                    .occlude()
+                    .with_animation("popup-enter", entrance(), |el, t| el.opacity(0.6 + 0.4 * t)),
             ),
     )
     .with_priority(3)

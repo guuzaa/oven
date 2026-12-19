@@ -613,7 +613,7 @@ impl Desktop {
                                     .left_0()
                                     .right_0()
                                     .mb_2()
-                                    .child(
+                                    .child(ui::reveal(
                                         self.mention_list(c, cx)
                                             .id("mention-list")
                                             .debug_selector(|| "mention-list".into())
@@ -621,7 +621,8 @@ impl Desktop {
                                             .max_h(self.picker_height(w))
                                             .overflow_y_scroll()
                                             .track_scroll(&c.composer.mentions.scroll),
-                                    ),
+                                        "mentions-enter",
+                                    )),
                             )
                         },
                     )
@@ -640,7 +641,11 @@ impl Desktop {
                                 }
                             }));
                         if c.model_menu {
-                            card.child(popup.max_w(px(552.)).child(self.model_menu(w, c, cx)))
+                            card.child(
+                                popup
+                                    .max_w(px(552.))
+                                    .child(ui::reveal(self.model_menu(w, c, cx), "model-enter")),
+                            )
                         } else {
                             let menu = self.regions.modes.menu(self, w, cx, &c.mode_scroll);
                             card.child(popup.child(menu).child(ui::fade_overlay(

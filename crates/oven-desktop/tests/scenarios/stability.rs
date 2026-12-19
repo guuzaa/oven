@@ -11,7 +11,7 @@ use crate::{
     runtime::preferences::{Appearance, General},
 };
 use gpui::{App, Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 mod streaming;
 
@@ -228,6 +228,69 @@ fn rapid_chat_switch(cx: &mut TestAppContext) {
         });
         recording.stable("switch between live chats", baseline);
     }
+}
+
+#[gpui::test]
+fn sidebar_and_chat_move_together_and_reverse(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    let frame = |ui: &mut Ui, ms| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    };
+    for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+        ui.cx.simulate_resize(window);
+        frame(&mut ui, 0);
+        let side = bounds(&mut ui.cx, "sidebar");
+        let card = bounds(&mut ui.cx, "composer");
+        let toggle = bounds(&mut ui.cx, "toggle-sidebar");
+        ui.cx.simulate_click(toggle.center(), Default::default());
+        frame(&mut ui, 0);
+        frame(&mut ui, 48);
+        let sliding = ui.cx.debug_bounds("sidebar").unwrap();
+        let moving = bounds(&mut ui.cx, "composer");
+        assert_eq!(sliding.size.width, side.size.width);
+        assert!(sliding.left() < px(0.) && sliding.right() > px(0.));
+        assert!((sliding.right() - bounds(&mut ui.cx, "chat-header").left()).abs() <= px(1.));
+        assert!(moving.left() < card.left() && moving.center().x > window.width / 2.);
+        assert!((moving.center().x - (window.width + sliding.right()) / 2.).abs() <= px(1.));
+        let button = bounds(&mut ui.cx, "toggle-sidebar");
+        assert!(button.right() <= bounds(&mut ui.cx, "chat-title").left());
+        ui.cx.simulate_keystrokes("secondary-b");
+        frame(&mut ui, 0);
+        assert_eq!(bounds(&mut ui.cx, "composer"), moving);
+        frame(&mut ui, 80);
+        assert!(bounds(&mut ui.cx, "composer").left() > moving.left());
+        frame(&mut ui, 300);
+        assert_eq!(bounds(&mut ui.cx, "composer"), card);
+        assert_eq!(bounds(&mut ui.cx, "sidebar"), side);
+        ui.cx.simulate_keystrokes("secondary-b");
+        frame(&mut ui, 300);
+        assert!(ui.cx.debug_bounds("sidebar").is_none());
+        assert_eq!(bounds(&mut ui.cx, "composer").center().x, window.width / 2.);
+        let button = bounds(&mut ui.cx, "toggle-sidebar");
+        ui.cx.simulate_click(button.center(), Default::default());
+        frame(&mut ui, 48);
+        let opening = bounds(&mut ui.cx, "composer");
+        assert!(opening.center().x > window.width / 2. && opening.center().x < card.center().x);
+        frame(&mut ui, 300);
+        assert_eq!(bounds(&mut ui.cx, "composer"), card);
+    }
+}
+
+#[gpui::test]
+fn sidebar_respects_reduced_motion_and_search_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.cx.simulate_keystrokes("secondary-b");
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert_eq!(bounds(&mut ui.cx, "chat-header").left(), px(0.));
+    let button = bounds(&mut ui.cx, "toggle-sidebar");
+    assert!(button.right() <= bounds(&mut ui.cx, "chat-title").left());
+    ui.cx.simulate_keystrokes("secondary-f");
+    assert_eq!(bounds(&mut ui.cx, "sidebar").left(), px(0.));
+    ui.step(|d, w, cx| assert!(d.sidebar.search.read(cx).focus.is_focused(w)));
+    ui.cx.simulate_keystrokes("secondary-b");
+    ui.chat(|c, w, cx| assert!(c.composer.draft.read(cx).focus.is_focused(w)));
 }
 
 #[gpui::test]

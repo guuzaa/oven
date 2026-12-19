@@ -6,6 +6,8 @@ const MARK: f32 = 16.;
 
 #[derive(Default)]
 pub(in crate::desktop) struct ChatLayout {
+    sidebar_hidden: SpringState,
+    sidebar_frame: Option<Instant>,
     width: Option<Pixels>,
     pub(super) composer_top: Rc<Cell<Option<Pixels>>>,
     drag: Option<Drag>,
@@ -39,13 +41,44 @@ impl Drag {
 }
 
 impl Desktop {
+    pub(super) fn advance_sidebar(&mut self, w: &mut Window, cx: &App) {
+        let target = if self.sidebar.open || self.active.is_none() {
+            0.
+        } else {
+            1.
+        };
+        let layout = &mut self.chat_layout;
+        if layout.sidebar_frame.is_none() && layout.sidebar_hidden.position == target {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let state = &mut layout.sidebar_hidden;
+        if let Some(last) = layout.sidebar_frame {
+            *state = ui::PANEL_SPRING.step(*state, target, (now - last).as_secs_f32());
+        }
+        if cx.reduce_motion()
+            || self
+                .active
+                .is_none_or(|id| self.chats[&id].pending().is_some())
+            || ui::PANEL_SPRING.is_settled(*state, target, 0.001)
+        {
+            *state = SpringState {
+                position: target,
+                velocity: 0.,
+            };
+            layout.sidebar_frame = None;
+        } else {
+            layout.sidebar_frame = Some(now);
+            w.request_animation_frame();
+        }
+    }
+
+    pub(super) fn visible_sidebar(&self, w: &Window) -> Pixels {
+        sidebar::width(w) * (1. - self.chat_layout.sidebar_hidden.position)
+    }
+
     fn available_width(&self, w: &Window) -> Pixels {
-        w.viewport_size().width
-            - if self.sidebar.open {
-                sidebar::width(w)
-            } else {
-                px(0.)
-            }
+        w.viewport_size().width - self.visible_sidebar(w)
     }
 
     pub(super) fn chat_width(&self, w: &Window) -> Pixels {

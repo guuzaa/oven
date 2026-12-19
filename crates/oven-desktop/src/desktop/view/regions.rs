@@ -190,7 +190,7 @@ impl Snapshot for SidebarKey {
             revision: s.sidebar.revision,
             active: s.active,
             settings: s.in_settings(),
-            theme: s.theme,
+            theme: s.sidebar_theme(),
             lang: s.lang,
             status: s
                 .chats
@@ -205,7 +205,7 @@ impl Snapshot for SidebarKey {
 #[derive(PartialEq)]
 pub(super) struct HeaderKey {
     style: TranscriptContext,
-    sidebar: bool,
+    sidebar: Pixels,
     settings: bool,
     width: Pixels,
     title: String,
@@ -224,7 +224,7 @@ impl Snapshot for HeaderKey {
                 theme: s.theme,
                 lang: s.lang,
             },
-            sidebar: s.sidebar.open,
+            sidebar: s.visible_sidebar(w),
             settings: s.in_settings(),
             width: w.viewport_size().width,
             title: s.sidebar.title(c, s.lang),
