@@ -17,6 +17,8 @@ use crate::runtime::scheduler::Scheduler;
 
 /// Published snapshots and the services shared with frontend handles.
 pub(crate) struct Shared {
+    // Frontend handles must not keep a writer lock alive after shutdown.
+    pub(super) session: std::sync::Weak<crate::session::SessionStore>,
     pub(super) disabled: Vec<String>,
     pub(crate) plugins_ready: tokio::sync::watch::Receiver<bool>,
     pub(super) plugin_switches: std::sync::Mutex<Vec<std::sync::Weak<super::plugins::Active>>>,
@@ -43,6 +45,26 @@ impl fmt::Debug for Shared {
 }
 
 impl Shared {
+    pub(crate) async fn rename_session(
+        &self,
+        id: &str,
+        title: Option<String>,
+    ) -> Result<(), crate::session::SessionError> {
+        let store = self
+            .session
+            .upgrade()
+            .ok_or(crate::session::SessionError::ReadOnly)?;
+        store.rename(id, title).await?;
+        self.state.send_if_modified(|state| {
+            if state.levels.session.id.as_deref() != Some(id) {
+                return false;
+            }
+            state.levels.session.title = store.title();
+            true
+        });
+        Ok(())
+    }
+
     pub(crate) fn new(
         state: Publisher,
         events: EventBus,
@@ -53,6 +75,7 @@ impl Shared {
         plugins_ready: tokio::sync::watch::Receiver<bool>,
     ) -> Self {
         Self {
+            session: Default::default(),
             disabled: vec![],
             plugins_ready,
             plugin_switches: Default::default(),

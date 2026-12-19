@@ -32,6 +32,7 @@ impl App {
             config.configured_providers(),
             SessionState {
                 id: Some(session.id().to_owned()),
+                title: crate::session::session_title(&records),
                 read_only: true,
             },
         );
@@ -52,15 +53,33 @@ impl App {
     }
 }
 
-async fn file_stamp(session: &Session) -> Option<(u64, SystemTime)> {
+// Title edits atomically replace the file while preserving its activity time.
+#[derive(PartialEq)]
+struct FileStamp {
+    len: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+}
+
+async fn file_stamp(session: &Session) -> Option<FileStamp> {
     let metadata = tokio::fs::metadata(session.path()).await.ok()?;
-    Some((metadata.len(), metadata.modified().ok()?))
+    Some(FileStamp {
+        len: metadata.len(),
+        modified: metadata.modified().ok()?,
+        #[cfg(unix)]
+        inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+        #[cfg(not(unix))]
+        created: metadata.created().ok(),
+    })
 }
 
 async fn follow(
     session: Session,
     mut agent: Agent,
-    mut stamp: Option<(u64, SystemTime)>,
+    mut stamp: Option<FileStamp>,
     tx: watch::Sender<AppState>,
 ) {
     loop {
@@ -85,6 +104,7 @@ async fn follow(
         let history = agent.history_snapshot();
         tx.send_modify(|state| {
             state.history = history;
+            state.levels.session.title = crate::session::session_title(&records);
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();
             state.levels.context_tokens = crate::core::state::context_tokens(&agent);

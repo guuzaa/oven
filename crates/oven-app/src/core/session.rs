@@ -23,10 +23,13 @@
 //! names none, and there is nothing to compare it against.
 
 mod branch;
+mod title;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+pub use title::rename;
+pub(crate) use title::session_title;
 
 use tokio::fs;
 use tokio::io::AsyncWriteExt;
@@ -40,6 +43,8 @@ const SESSION_SPAN_ID_FIELD: &str = "id";
 
 #[derive(Debug, Error)]
 pub enum SessionError {
+    #[error("The session has no editable metadata.")]
+    MissingMeta,
     #[error("The selected message is no longer available for branching.")]
     InvalidBranch,
     #[error("Cannot determine the project for session {0}. No sessions were deleted.")]
@@ -372,6 +377,7 @@ impl Session {
 
 struct SharedSession {
     session: Session,
+    title: Option<String>,
     has_content: bool,
     /// The format the session file is in. A file keeps the format it was
     /// written in, so the records written into it are written in that format.
@@ -383,6 +389,7 @@ pub(crate) struct SessionStore {
     pub(crate) dir: PathBuf,
     pub(crate) root: String,
     shared: Arc<Mutex<SharedSession>>,
+    writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SessionStore {
@@ -400,8 +407,10 @@ impl SessionStore {
         Self {
             dir,
             root: canonical_root(root),
+            writes: Default::default(),
             shared: Arc::new(Mutex::new(SharedSession {
                 session,
+                title: None,
                 has_content,
                 format_version,
             })),
@@ -419,6 +428,7 @@ impl SessionStore {
     pub(crate) fn set_current(&self, session: Session) {
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         shared.session = session;
+        shared.title = None;
         shared.has_content = false;
         shared.format_version = SESSION_FORMAT_VERSION;
     }
@@ -426,6 +436,7 @@ impl SessionStore {
     /// Appends records to the current session file, written in the format
     /// that file is in.
     pub(crate) async fn append_records(&self, records: Vec<Record>) -> Result<(), SessionError> {
+        let _guard = self.writes.lock().await;
         let records = self.records_for_version(records);
         self.current().append_records(&records).await
     }
@@ -433,11 +444,16 @@ impl SessionStore {
     /// Rewrites the current session file, written in the format that file is
     /// in.
     pub(crate) async fn overwrite(&self, records: Vec<Record>) -> Result<(), SessionError> {
+        let _guard = self.writes.lock().await;
         let records = self.records_for_version(records);
         self.current().overwrite(&records).await
     }
 
-    fn records_for_version(&self, records: Vec<Record>) -> Vec<Record> {
+    fn records_for_version(&self, mut records: Vec<Record>) -> Vec<Record> {
+        // Rewind and compaction rebuild history from the agent's original header.
+        if let Some(Record::SessionMeta(meta)) = records.first_mut() {
+            meta.title = self.title();
+        }
         let version = self.format_version();
         records
             .into_iter()
@@ -464,6 +480,18 @@ impl SessionStore {
         shared.has_content.then(|| shared.session.id().to_string())
     }
 
+    pub(crate) fn state(&self) -> oven_proto::SessionState {
+        let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if !shared.has_content {
+            return Default::default();
+        }
+        oven_proto::SessionState {
+            id: Some(shared.session.id().to_owned()),
+            title: shared.title.clone(),
+            read_only: false,
+        }
+    }
+
     /// The session file that is current, including one `/clear` just opened
     /// that has no messages yet.
     pub(crate) fn current_id(&self) -> String {
@@ -475,6 +503,7 @@ impl SessionStore {
 pub struct SessionSummary {
     pub root: PathBuf,
     pub id: String,
+    pub title: Option<String>,
     pub first_user_text: String,
     pub modified: std::time::SystemTime,
 }
@@ -540,9 +569,11 @@ fn scan_directory(
             writer: None,
         };
         let mut root = None;
+        let mut title = None;
         let mut text = None;
         let result = session.read_until(false, |record| match record {
             Record::SessionMeta(meta) => {
+                title = meta.title;
                 // Legacy metadata can carry only the original project root.
                 root = meta
                     .working_dir
@@ -595,6 +626,7 @@ fn scan_directory(
             summaries.push(SessionSummary {
                 root,
                 id: session.id,
+                title,
                 first_user_text,
                 modified,
             });
@@ -1206,6 +1238,7 @@ mod tests {
         session
             .overwrite(&[
                 Record::SessionMeta(SessionMeta {
+                    title: None,
                     root: root.clone(),
                     working_dir: Some(root.clone()),
                     created_at: 1,
@@ -1244,6 +1277,7 @@ mod tests {
             );
         }
         let legacy = Record::SessionMeta(SessionMeta {
+            title: None,
             root,
             working_dir: None,
             created_at: 1,
@@ -1263,6 +1297,7 @@ mod tests {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "preview").await.unwrap();
         let meta = Record::SessionMeta(SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_WITHOUT_VERSION,
@@ -1295,6 +1330,7 @@ mod tests {
         let tmp = tmp();
         let session = Session::open(tmp.path(), "s").await.unwrap();
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 123,
             format_version: SESSION_FORMAT_VERSION,
@@ -1544,6 +1580,7 @@ mod tests {
         let records = vec![
             message_record(1, Message::user_text("old")),
             Record::SessionMeta(SessionMeta {
+                title: None,
                 root: "/ws".into(),
                 created_at: 1,
                 format_version: SESSION_FORMAT_VERSION,
@@ -1560,6 +1597,7 @@ mod tests {
     #[test]
     fn a_session_resumed_in_another_directory_says_so() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION,
@@ -1576,6 +1614,7 @@ mod tests {
     #[test]
     fn a_session_resumed_in_the_same_directory_says_nothing() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION,
@@ -1588,6 +1627,7 @@ mod tests {
     #[test]
     fn a_file_without_a_working_dir_is_ignored() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_WITHOUT_VERSION,
@@ -1601,6 +1641,7 @@ mod tests {
     #[test]
     fn the_format_of_a_file_is_the_one_its_meta_records() {
         let records = vec![Record::SessionMeta(SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_WITHOUT_VERSION,
@@ -1638,6 +1679,7 @@ mod tests {
         );
         store
             .append_records(vec![Record::SessionMeta(SessionMeta {
+                title: None,
                 root: "/ws".into(),
                 created_at: 1,
                 format_version: SESSION_FORMAT_VERSION,
@@ -1665,6 +1707,7 @@ mod tests {
         let store = SessionStore::new(session, Path::new("/ws"), false, SESSION_FORMAT_VERSION);
         store
             .append_records(vec![Record::SessionMeta(SessionMeta {
+                title: None,
                 root: "/ws".into(),
                 created_at: 1,
                 format_version: SESSION_FORMAT_VERSION,

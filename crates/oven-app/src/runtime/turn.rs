@@ -58,6 +58,7 @@ impl Runtime {
                 records.insert(
                     0,
                     oven_proto::Record::SessionMeta(oven_proto::SessionMeta {
+                        title: None,
                         root: store.root.clone(),
                         created_at: oven_host::now_ms(),
                         working_dir: None,
@@ -75,6 +76,7 @@ impl Runtime {
                 .await
                 .map_err(|e| e.to_string())?;
             self.switch_session(Some(session));
+            store.set_title(crate::session::session_title(&records));
             store.mark_content(true);
             self.shared.notify(
                 "Images continue in a new session. The original session is unchanged.".into(),

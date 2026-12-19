@@ -298,6 +298,16 @@ impl App {
         self.state.borrow().levels.session.id.clone()
     }
 
+    /// Update only the named session, even if the user clears the chat concurrently.
+    pub async fn rename_session(&self, id: &str, title: Option<String>) -> Result<(), AppError> {
+        let driver = self
+            .driver
+            .as_ref()
+            .ok_or(crate::session::SessionError::ReadOnly)?;
+        driver.shared.rename_session(id, title).await?;
+        Ok(())
+    }
+
     /// Asks the app something and waits for the answer.
     ///
     /// The answer is read off the event stream by a [`Headless`] client, so

@@ -49,6 +49,7 @@ impl Session {
         records.insert(
             0,
             Record::SessionMeta(SessionMeta {
+                title: None,
                 working_dir: Some(root.clone()),
                 root,
                 format_version: SESSION_FORMAT_VERSION,
@@ -111,6 +112,7 @@ mod tests {
         session
             .overwrite(&[
                 Record::SessionMeta(SessionMeta {
+                    title: None,
                     root: root.clone(),
                     working_dir: Some(root.clone()),
                     created_at: 1,
@@ -254,6 +256,7 @@ mod tests {
             session
                 .overwrite(&[
                     Record::SessionMeta(SessionMeta {
+                        title: None,
                         working_dir: Some(root.clone()),
                         root,
                         created_at: 1,

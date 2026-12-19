@@ -661,6 +661,7 @@ impl AppBuilder {
                 false,
                 session_format_version(&prior),
             );
+            sessions.set_title(crate::session::session_title(&prior));
             let mut agents = self.build_interactive_agent(Some(sessions)).await?;
             hydrate_session(&mut agents.main, &prior);
             agents.main.ensure_session_meta(canonical_root(&self.root));

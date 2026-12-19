@@ -10,7 +10,7 @@ use oven_llm::{ModelId, ModelInfo, Provider, ProviderError, ProviderName, Reason
 use oven_mem::MemoryStore;
 use oven_proto::{
     AgentError, HistoryChangeReason, Input, ModelChoice, QueuedInput, Record,
-    SESSION_FORMAT_VERSION, SessionState, TodoList,
+    SESSION_FORMAT_VERSION, TodoList,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -59,7 +59,7 @@ pub(crate) struct Runtime {
     /// "The subagent registry changed"; the snapshot is read on demand.
     pub(crate) wake_rx: mpsc::Receiver<()>,
     pub(crate) root: PathBuf,
-    pub(crate) session: Option<SessionStore>,
+    pub(crate) session: Option<Arc<SessionStore>>,
     /// The store `AppBuilder` loaded, when memory is enabled.
     pub(crate) memory: Option<Arc<MemoryStore>>,
     /// What one user turn may spend. Derived from config at startup so the
@@ -87,7 +87,7 @@ impl Runtime {
     fn new(
         agents: AppAgents,
         root: PathBuf,
-        session: Option<SessionStore>,
+        session: Option<Arc<SessionStore>>,
         shared: Arc<Shared>,
         config: AppConfig,
         control_rx: mpsc::UnboundedReceiver<mailbox::Envelope>,
@@ -373,7 +373,7 @@ impl Runtime {
         // A failed lock must leave the old history and writer intact.
         let next = match self
             .control
-            .drive(Self::prepare_session(self.session.as_ref()))
+            .drive(Self::prepare_session(self.session.as_deref()))
             .await
         {
             Ok(next) => next,
@@ -413,7 +413,7 @@ impl Runtime {
         };
         let mut saved = Vec::new();
         if let Some(store) = &self.memory {
-            let source = self.session.as_ref().map(SessionStore::current_id);
+            let source = self.session.as_deref().map(SessionStore::current_id);
             for candidate in candidates {
                 if let Some(id) = self
                     .control
@@ -507,17 +507,12 @@ impl Runtime {
         }
     }
 
-    fn session_id(&self) -> Option<String> {
-        self.session.as_ref().and_then(SessionStore::session_id)
-    }
-
     fn sync_selection(&mut self) {
         self.agent.set_selection(self.control.selection());
     }
 
     pub(crate) fn sync_state(&self) {
         let agent = &self.agent;
-        let session_id = self.session_id();
         let history = agent.history_snapshot();
         self.shared.state.send_modify(|state| {
             state.history = history;
@@ -525,7 +520,11 @@ impl Runtime {
             state.levels.last_turn_usage = agent.last_turn_usage();
             state.levels.context_tokens = context_tokens(agent);
 
-            state.levels.session.id = session_id;
+            state.levels.session = self
+                .session
+                .as_deref()
+                .map(SessionStore::state)
+                .unwrap_or_default();
         });
     }
 
@@ -574,7 +573,7 @@ impl Runtime {
     async fn clear_session(&mut self) {
         match self
             .control
-            .drive(Self::prepare_session(self.session.as_ref()))
+            .drive(Self::prepare_session(self.session.as_deref()))
             .await
         {
             Ok(next) => self.switch_session(next),
@@ -803,38 +802,17 @@ pub(crate) fn spawn_runtime(
     if let Some(dir) = traces {
         agents.events.start_trace(&dir, &root, span_id.as_deref());
     }
-    let (session_store, session_state) = if let Some(store) = attached {
-        let has_content = agents.main.history().len() != 0;
+    let has_content = agents.main.history().len() != 0;
+    let session_store = if let Some(store) = attached {
         store.mark_content(has_content);
-        let id = store.session_id();
-        (
-            Some(store),
-            SessionState {
-                id,
-                read_only: false,
-            },
-        )
+        Some(store)
     } else {
-        match session {
-            Some(s) => {
-                let has_content = agents.main.history().len() != 0;
-                let id = has_content.then(|| s.id().to_string());
-                (
-                    Some(SessionStore::new(
-                        s,
-                        &root,
-                        has_content,
-                        SESSION_FORMAT_VERSION,
-                    )),
-                    SessionState {
-                        id,
-                        read_only: false,
-                    },
-                )
-            }
-            None => (None, SessionState::default()),
-        }
+        session.map(|s| SessionStore::new(s, &root, has_content, SESSION_FORMAT_VERSION))
     };
+    let session_state = session_store
+        .as_ref()
+        .map(SessionStore::state)
+        .unwrap_or_default();
     let mut state = app_state(&agents.main, provider, configured_providers, session_state);
     state.bundled_commands = Arc::new(agents.bundled_commands.clone());
     let state_tx = snapshot::Publisher::new(state);
@@ -849,6 +827,10 @@ pub(crate) fn spawn_runtime(
         Arc::clone(&agents.inbox),
         rx,
     );
+    let session_store = session_store.map(Arc::new);
+    if let Some(store) = &session_store {
+        shared.session = Arc::downgrade(store);
+    }
     shared.disabled = config.runtime.disable_tools.clone();
     let shared = Arc::new(shared);
     let runtime = Runtime::new(

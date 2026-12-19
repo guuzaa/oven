@@ -160,6 +160,7 @@ impl History {
     pub fn ensure_session_meta(&mut self, root: String) {
         if self.meta.is_none() {
             self.meta = Some(SessionMeta {
+                title: None,
                 working_dir: Some(root.clone()),
                 root,
                 created_at: now_ms(),

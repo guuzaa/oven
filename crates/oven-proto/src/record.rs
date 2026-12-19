@@ -80,6 +80,9 @@ const WORKING_DIR_FORMAT: u32 = 2;
 /// their name and type in every format.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SessionMeta {
+    /// Optional user-supplied display name, independent of the first prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub root: String,
     /// Unix milliseconds when the session first got content.
     pub created_at: u64,
@@ -156,6 +159,7 @@ mod tests {
     #[test]
     fn the_format_version_survives_the_wire() {
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION,
@@ -183,6 +187,7 @@ mod tests {
     #[test]
     fn the_working_dir_survives_the_wire() {
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION,
@@ -195,6 +200,7 @@ mod tests {
     #[test]
     fn a_file_this_build_cannot_read_is_not_readable_by_it() {
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION + 1,
@@ -206,6 +212,7 @@ mod tests {
     #[test]
     fn a_format_below_the_first_is_not_readable_by_this_build() {
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_WITHOUT_VERSION - 1,
@@ -227,6 +234,7 @@ mod tests {
     #[test]
     fn a_meta_written_in_an_older_format_drops_what_it_does_not_know() {
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION,
@@ -242,6 +250,7 @@ mod tests {
     #[test]
     fn a_meta_written_in_its_own_format_keeps_everything() {
         let meta = SessionMeta {
+            title: None,
             root: "/ws".into(),
             created_at: 1,
             format_version: SESSION_FORMAT_VERSION,

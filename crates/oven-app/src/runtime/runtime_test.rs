@@ -1274,6 +1274,7 @@ async fn open_session_without_api_key_starts() {
 fn write_session_with_working_dir(dir: &Path, id: &str, working_dir: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
     let meta = Record::SessionMeta(oven_proto::SessionMeta {
+        title: None,
         root: canonical_root(dir),
         created_at: 1,
         format_version: SESSION_FORMAT_VERSION,
@@ -2561,10 +2562,23 @@ async fn rewind_all_turns_clears_session_content() {
     std::fs::create_dir_all(&dir).unwrap();
 
     let mock = MockProvider::new(vec![text_response("one")]);
-    let session = Session::open(&dir, "s1").await.unwrap();
+    let session = Session::open(&dir, "s1")
+        .await
+        .unwrap()
+        .lock_writer()
+        .await
+        .unwrap();
     let handle = spawn_app_session(&app, Box::new(mock), session).await;
     assert_eq!(handle.prompt("first").await.unwrap(), "one");
     assert_eq!(handle.session_id().as_deref(), Some("s1"));
+    handle
+        .rename_session("s1", Some("First".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        handle.state().levels.session.title.as_deref(),
+        Some("First")
+    );
 
     let mut sub = handle.subscribe();
     handle.rewind().await.unwrap();
@@ -2573,6 +2587,7 @@ async fn rewind_all_turns_clears_session_content() {
         handle.session_id().is_none(),
         "rewinding everything leaves nothing to resume"
     );
+    assert!(handle.state().levels.session.title.is_none());
     handle.shutdown().await;
 }
 
