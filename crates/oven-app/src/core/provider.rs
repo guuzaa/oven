@@ -5,24 +5,11 @@ use oven_llm::{
     CallOptions, ModelInfo, Provider, ProviderBuilder, ProviderName, Request, RetryPolicy, Router,
 };
 
-use crate::core::config::{AppConfig, ModelMetadata, ProviderConfig};
+use crate::core::config::{AppConfig, ProviderConfig};
 use crate::core::error::AppError;
 
 /// The one-token request [`verify`] sends.
 const VERIFY_PROMPT: &str = "ping";
-
-/// `ModelInfo` for a user-declared model. Unset capabilities stay supported
-/// and unknown limits stay zeroed: validation must not reject a model for
-/// metadata the user chose not (or was unable) to spell out.
-fn declared_model_info(
-    id: &str,
-    params: &ModelMetadata,
-    provider_name: &ProviderName,
-) -> ModelInfo {
-    let mut info = ModelInfo::declared(id, provider_name.clone());
-    params.apply_to(&mut info);
-    info
-}
 
 pub(crate) fn build_router(config: &AppConfig) -> Result<Router, AppError> {
     let mut router = Router::new();
@@ -143,9 +130,12 @@ fn build_client_with(
         Some(kind) => ProviderBuilder::new(kind),
         None => ProviderBuilder::provider(),
     };
-    for (id, params) in provider.effective_models() {
-        builder = builder.add_model(declared_model_info(id, &params, &provider_name));
-    }
+    builder = builder.known_models(oven_models::snapshot().overrides(
+        &provider_name,
+        oven_llm::ModelId::from(model.as_str()).wire_id(),
+        &provider.metadata,
+        &provider.models,
+    ));
     builder = builder.provider_name(provider_name).api_key(api_key);
     if let Some(u) = &base_url {
         builder = builder.base_url(u);
@@ -156,6 +146,7 @@ fn build_client_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::config::ModelMetadata;
     use std::collections::BTreeMap;
 
     use oven_llm::{ModelId, RouterError};

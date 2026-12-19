@@ -220,6 +220,18 @@ impl App {
         self.state.borrow().levels.model.clone()
     }
 
+    /// The same limits used by the session, falling back to directory data
+    /// for discovered models that have not yet been selected.
+    pub fn model_metadata(&self, slug: &str) -> Option<oven_models::ModelMetadata> {
+        let id = oven_llm::ModelId::from(slug);
+        if let Some(info) = self.shared.router_snapshot().resolve_model(&id) {
+            return Some(oven_models::ModelMetadata::from_info(info));
+        }
+        oven_models::snapshot()
+            .metadata(id.vendor()?, id.wire_id())
+            .cloned()
+    }
+
     /// The active provider as a frontend may see it: the credential stays in
     /// the app layer, so a frontend is told whether one is configured, never
     /// which.

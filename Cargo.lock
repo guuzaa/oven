@@ -4521,6 +4521,7 @@ dependencies = [
  "oven-js",
  "oven-llm",
  "oven-mem",
+ "oven-models",
  "oven-plugin",
  "oven-proto",
  "reqwest 0.12.28",
@@ -4577,6 +4578,7 @@ dependencies = [
  "oven-icons",
  "oven-llm",
  "oven-mem",
+ "oven-models",
  "pulldown-cmark",
  "serde",
  "serde_json",
@@ -4674,6 +4676,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "oven-models"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "oven-llm",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "oven-plugin"
 version = "0.2.0"
 dependencies = [
@@ -4703,6 +4718,7 @@ dependencies = [
  "oven-app",
  "oven-host",
  "oven-llm",
+ "oven-models",
  "pulldown-cmark",
  "ratatui",
  "serde_json",

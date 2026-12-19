@@ -28,7 +28,7 @@ pub(crate) struct Shared {
     pub(crate) shutdown: CancellationToken,
     /// Independent of `&mut Agent`, so `/model` can be validated and
     /// applied while a turn holds the agent's exclusive borrow.
-    router: RouterHandle,
+    pub(super) router: RouterHandle,
     pub(super) user_config_path: Option<PathBuf>,
     /// What reached the running turn. The turn takes it when it uploads
     /// tool results; anything still here when the turn ends reaches the

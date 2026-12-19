@@ -25,6 +25,7 @@ pub(super) struct Control {
     pub shared: Arc<Shared>,
     pub config: AppConfig,
     selection: watch::Sender<Selection>,
+    catalog: watch::Receiver<Arc<oven_models::Catalog>>,
     commands: mpsc::UnboundedReceiver<Envelope>,
     pub(super) writer: Option<OverlayWriter>,
     pub(super) lifecycle: Lifecycle,
@@ -76,6 +77,7 @@ impl Control {
             shared,
             config,
             selection: watch::channel(selection).0,
+            catalog: oven_models::subscribe(),
             commands,
             writer: None,
             lifecycle: Lifecycle::Idle,
@@ -83,10 +85,19 @@ impl Control {
         }
     }
 
-    /// Consumes exactly one command. Dropping this future in select is safe:
-    /// no await separates receiving the command from acknowledging it.
+    /// Consume a catalog update or one command. Dropping this future in
+    /// select is safe: no await separates a command from its acknowledgement.
     pub(super) async fn next(&mut self) {
-        let Some(command) = self.commands.recv().await else {
+        let command = tokio::select! {
+            _ = self.catalog.changed() => {
+                self.reload_model_metadata();
+                // Also repaint open pickers when only an output limit changed.
+                self.update_selection(self.selection(), |_| true);
+                return;
+            }
+            command = self.commands.recv() => command,
+        };
+        let Some(command) = command else {
             self.shared.shutdown.cancel();
             return std::future::pending().await;
         };

@@ -211,3 +211,46 @@ async fn rejecting_an_approval_after_resize_preserves_the_draft() {
         })]
     ));
 }
+
+#[tokio::test]
+async fn model_picker_displays_effective_limits() {
+    let root = tempdir::TempDir::new("oven-model-picker").unwrap();
+    let mut config = test_config();
+    let provider = config.providers.get_mut(TEST_PROVIDER).unwrap();
+    provider.model = Some("example".into());
+    provider.models.insert(
+        "example".into(),
+        oven_models::ModelMetadata {
+            context_window: Some(32000),
+            max_output_tokens: Some(8192),
+            ..Default::default()
+        },
+    );
+    let app = oven_app::AppBuilder::new(root.path())
+        .with_config(config)
+        .await
+        .open()
+        .await
+        .unwrap();
+    let mut state = app.watch_state();
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        state.wait_for(|s| !s.levels.models.is_empty()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mut screen = Screen {
+        ui: Ui::new(app),
+        terminal: Terminal::new(TestBackend::new(90, 20)).unwrap(),
+        _root: root,
+    };
+    screen.type_text("/model");
+    screen.press(Enter);
+    assert!(screen.ui.requested_model_catalog(Overlay::Slash));
+    screen.shows("ctx 32000 · out 8192");
+    screen.press(Down);
+    assert!(!screen.ui.requested_model_catalog(Overlay::Model));
+    screen.press(Esc);
+    screen.ui.app.shutdown().await;
+}

@@ -59,13 +59,15 @@ impl Desktop {
             return false;
         }
         if c.panel() == Panel::Providers && !c.setup.configuring {
-            let choices: Vec<_> =
-                settings::providers(&c.frame.levels.configured_providers).collect();
+            let choices = settings::providers(c, &oven_models::snapshot(), cx);
             let current = choices
                 .iter()
                 .position(|p| Some(p) == c.provider_cursor.as_ref());
             if confirm {
-                if let Some(i) = current {
+                if let Some(i) = current.or_else(|| {
+                    (choices.len() > 1 && !c.provider_filter.read(cx).text.trim().is_empty())
+                        .then_some(0)
+                }) {
                     c.configure(choices[i].clone(), cx);
                     self.refocus = true;
                 }
@@ -217,23 +219,26 @@ impl Desktop {
             let current = choices.iter().find(|m| m.id == active);
             let expanded = searching || expanded_provider == Some(name);
             let provider = name.to_owned();
+            let logo = Icon::provider(name);
             if searching {
                 rows = rows.child(
                     bar()
                         .px_2()
                         .h(px(30.))
+                        .child(logo.draw(17.).text_color(rgb(t.muted)))
                         .child(provider)
                         .child(t.muted(choices.len().to_string())),
                 );
             } else {
                 rows = rows.child(
-                    t.button(("model-group", index), provider.clone(), false)
+                    t.nav(("model-group", index), logo, provider.clone())
+                        .gap_2()
+                        .px_3()
                         .aria_expanded(expanded)
                         .justify_start()
                         .h(px(38.))
                         .bg(rgb(t.faint))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(div().flex_1())
                         .when_some(current, |b, m| {
                             b.child(
                                 t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())

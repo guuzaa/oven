@@ -36,6 +36,19 @@ macro_rules! icons {
 }
 
 icons! {
+    // https://github.com/anomalyco/models.dev (labs and providers)
+    Alibaba => "icons/brands/alibaba.svg",
+    Anthropic => "icons/brands/anthropic.svg",
+    DeepSeek => "icons/brands/deepseek.svg",
+    Google => "icons/brands/google.svg",
+    MiniMax => "icons/brands/minimax.svg",
+    Mistral => "icons/brands/mistral.svg",
+    Moonshot => "icons/brands/moonshotai.svg",
+    OpenAI => "icons/brands/openai.svg",
+    OpenRouter => "icons/brands/openrouter.svg",
+    Xai => "icons/brands/xai.svg",
+    Xiaomi => "icons/brands/xiaomi.svg",
+    Zhipu => "icons/brands/zhipuai.svg",
     Agent => "icons/ui/agent.svg",
     Ask => "icons/ui/ask.svg",
     Back => "icons/ui/back.svg",
@@ -75,6 +88,24 @@ icons! {
 }
 
 impl Icon {
+    pub fn provider(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "alibaba" | "qwen" | "dashscope" | "alibaba-cn" => Self::Alibaba,
+            "anthropic" | "claude" => Self::Anthropic,
+            "deepseek" | "deep-seek" => Self::DeepSeek,
+            "google" | "gemini" => Self::Google,
+            "minimax" | "mini-max" => Self::MiniMax,
+            "mistral" => Self::Mistral,
+            "moonshotai" | "moonshot" | "kimi" | "moonshotai-cn" => Self::Moonshot,
+            "openai" | "open-ai" | "chatgpt" => Self::OpenAI,
+            "openrouter" => Self::OpenRouter,
+            "xai" | "grok" | "x.ai" => Self::Xai,
+            "xiaomi" | "mimo" | "xiaomi-mimo" => Self::Xiaomi,
+            "zhipuai" | "zhipu" | "zai" | "z.ai" | "glm" => Self::Zhipu,
+            _ => Self::Agent,
+        }
+    }
+
     pub fn draw(self, size: f32) -> Svg {
         svg()
             .path(self.path())
@@ -87,6 +118,23 @@ impl Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_aliases_and_unknown_names() {
+        for (name, icon) in [
+            ("MiMo", Icon::Xiaomi),
+            ("DeepSeek", Icon::DeepSeek),
+            ("Kimi", Icon::Moonshot),
+            ("GLM", Icon::Zhipu),
+            ("grok", Icon::Xai),
+            ("Qwen", Icon::Alibaba),
+            ("openrouter", Icon::OpenRouter),
+            ("ollama", Icon::Agent),
+            ("my-openai-proxy", Icon::Agent),
+        ] {
+            assert_eq!(Icon::provider(name).path(), icon.path());
+        }
+    }
 
     #[test]
     fn atlas_assets_have_unique_names_and_borrow_static_data() {

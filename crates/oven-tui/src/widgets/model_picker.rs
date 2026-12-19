@@ -187,12 +187,12 @@ impl ModelPicker {
         }
     }
 
-    pub(crate) fn draw(&self, f: &mut Frame<'_>, area: Rect) {
+    pub(crate) fn draw(&self, f: &mut Frame<'_>, area: Rect, app: &oven_app::App) {
         if !self.open {
             return;
         }
         match self.stage {
-            Stage::Models => self.draw_models(f, area),
+            Stage::Models => self.draw_models(f, area, app),
             Stage::Effort => self.draw_effort(f, area),
         }
     }
@@ -297,7 +297,7 @@ impl ModelPicker {
             .unwrap_or(0);
     }
 
-    fn draw_models(&self, f: &mut Frame<'_>, area: Rect) {
+    fn draw_models(&self, f: &mut Frame<'_>, area: Rect, app: &oven_app::App) {
         let indices = self.matches();
         list::draw_choice_list(
             f,
@@ -305,7 +305,17 @@ impl ModelPicker {
             EMPTY_HINT,
             indices.iter().map(|&idx| {
                 let choice = &self.models[idx];
-                (wire_id(&choice.id), choice.provider.clone())
+                let mut label = choice.provider.clone();
+                if let Some(metadata) = app.model_metadata(&choice.id) {
+                    use std::fmt::Write;
+                    if let Some(n) = metadata.context_window {
+                        let _ = write!(label, " · ctx {n}");
+                    }
+                    if let Some(n) = metadata.max_output_tokens {
+                        let _ = write!(label, " · out {n}");
+                    }
+                }
+                (wire_id(&choice.id), label)
             }),
             self.selected,
         );

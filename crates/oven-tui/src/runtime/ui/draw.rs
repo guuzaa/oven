@@ -102,7 +102,7 @@ impl Ui {
         if let Some(overlay) = regions.overlay {
             match self.prompt.as_mut() {
                 Some(prompt) => prompt.draw(f, overlay),
-                None => self.input.draw_overlay(f, overlay),
+                None => self.input.draw_overlay(f, overlay, &self.app),
             }
         }
         self.status.draw_bar(f, regions.status, &self.state);

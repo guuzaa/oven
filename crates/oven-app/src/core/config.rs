@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use oven_agent::DEFAULT_MAX_ITERS;
-use oven_llm::{ModelId, ModelInfo, ProviderKind, ProviderName, ReasoningEffort, canonical_vendor};
+use oven_llm::{ModelId, ProviderKind, ProviderName, ReasoningEffort, canonical_vendor};
 use oven_proto::ProviderView;
 use serde::de::{Error as _, MapAccess, Visitor};
 use serde::ser::SerializeMap as _;
@@ -23,15 +23,13 @@ use crate::platform::trace::{DEFAULT_KEEP, DEFAULT_MAX_MB};
 pub mod mcp;
 
 pub use mcp::McpServerConfig;
+pub use oven_models::{DEFAULT_CONTEXT_WINDOW, ModelMetadata};
 
 /// The vendor the app falls back to when no other one is configured.
 const DEFAULT_PROVIDER: &str = "deepseek";
 const DEFAULT_SUBAGENT_CONCURRENT: usize = 4;
 const DEFAULT_SUBAGENT_ITERS: usize = 60;
 const CONFIG_TMP_EXTENSION: &str = "tmp";
-
-/// Context window assumed for a model that declares none.
-pub const DEFAULT_CONTEXT_WINDOW: u32 = 1_000_000;
 
 /// Stands in for the API key of a printed config preview.
 const REDACTED_KEY: &str = "<redacted>";
@@ -93,8 +91,7 @@ pub struct ProviderConfig {
     /// sits directly in the provider table.
     pub metadata: ModelMetadata,
     /// Per-model metadata declared in `[providers.<slug>.models.<wire-id>]`
-    /// tables. Overrides the static catalog when the ids collide, and is the
-    /// only source of window sizes for custom vendors.
+    /// tables. Explicit fields take precedence over cached and built-in values.
     pub models: BTreeMap<String, ModelMetadata>,
 }
 
@@ -137,99 +134,12 @@ struct ModelEntry {
     fields: ModelMetadata,
 }
 
-/// One model's metadata, kept id-less so declaring it is a quoted table key
-/// (`[providers.x.models."gpt-4.1"]`) rather than a repeated `id` field. The
-/// provider table's own flat metadata keys share it. Unset limits stay unknown
-/// (skipped by request validation) and unset capabilities default to supported,
-/// so declaring a model keeps the passthrough behaviour of leaving it
-/// undeclared.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ModelMetadata {
-    pub max_declared_tools: Option<u32>,
-    pub context_window: Option<u32>,
-    pub max_output_tokens: Option<u32>,
-    pub supports_system_prompt: Option<bool>,
-    pub supports_tools: Option<bool>,
-    pub supports_streaming: Option<bool>,
-    pub supports_vision: Option<bool>,
-}
-
-impl ModelMetadata {
-    fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    /// Every field of a catalog entry, so declaring a shipped model to change
-    /// one value does not drop the rest: a declared entry replaces the
-    /// catalog's, it does not merge with it.
-    pub fn from_info(info: &ModelInfo) -> Self {
-        Self {
-            max_declared_tools: info.capabilities.max_declared_tools,
-            context_window: (info.context_window > 0).then_some(info.context_window),
-            max_output_tokens: (info.max_output_tokens > 0).then_some(info.max_output_tokens),
-            supports_system_prompt: Some(info.capabilities.supports_system_prompt),
-            supports_tools: Some(info.capabilities.supports_tools),
-            supports_streaming: Some(info.capabilities.supports_streaming),
-            supports_vision: Some(info.capabilities.supports_vision),
+impl Prefer {
+    fn merge_metadata(self, stored: &mut ModelMetadata, incoming: &ModelMetadata) {
+        match self {
+            Self::Incoming => stored.merge_fields(incoming),
+            Self::Stored => stored.fill_missing(incoming),
         }
-    }
-
-    /// Apply the declared fields onto a model entry: the limits replace the
-    /// entry's, and a capability replaces its flag only when it is set.
-    pub fn apply_to(&self, info: &mut ModelInfo) {
-        if let Some(limit) = self.max_declared_tools {
-            info.capabilities.max_declared_tools = Some(limit);
-        }
-        if let Some(tokens) = self.context_window {
-            info.context_window = tokens;
-        }
-        if let Some(tokens) = self.max_output_tokens {
-            info.max_output_tokens = tokens;
-        }
-        info.capabilities = info.capabilities.with_overrides(
-            self.supports_vision,
-            self.supports_tools,
-            self.supports_streaming,
-            self.supports_system_prompt,
-        );
-    }
-
-    /// Merge `incoming` in: [`Prefer::Incoming`] lets it win, [`Prefer::Stored`]
-    /// lets it fill only what is unset.
-    fn merge(&mut self, incoming: &Self, prefer: Prefer) {
-        pick(
-            &mut self.max_declared_tools,
-            &incoming.max_declared_tools,
-            prefer,
-        );
-        pick(&mut self.context_window, &incoming.context_window, prefer);
-        pick(
-            &mut self.max_output_tokens,
-            &incoming.max_output_tokens,
-            prefer,
-        );
-        pick(
-            &mut self.supports_system_prompt,
-            &incoming.supports_system_prompt,
-            prefer,
-        );
-        pick(&mut self.supports_tools, &incoming.supports_tools, prefer);
-        pick(
-            &mut self.supports_streaming,
-            &incoming.supports_streaming,
-            prefer,
-        );
-        pick(&mut self.supports_vision, &incoming.supports_vision, prefer);
-    }
-
-    /// Overlay `Some` fields from `overlay` onto `self`.
-    pub fn merge_fields(&mut self, overlay: &Self) {
-        self.merge(overlay, Prefer::Incoming);
-    }
-
-    /// Copy unset fields from `src`.
-    fn fill_missing(&mut self, src: &Self) {
-        self.merge(src, Prefer::Stored);
     }
 }
 
@@ -499,16 +409,13 @@ impl ProviderConfig {
             &incoming.reasoning_effort,
             prefer,
         );
-        self.metadata.merge(&incoming.metadata, prefer);
+        prefer.merge_metadata(&mut self.metadata, &incoming.metadata);
         // The stored ids are wire ids already, so the incoming ones are
         // turned into wire ids before they are merged: a model declared
         // under its full slug then lands on the same entry.
         self.normalize_models();
         for (id, metadata) in &incoming.models {
-            self.models
-                .entry(wire_model(id))
-                .or_default()
-                .merge(metadata, prefer);
+            prefer.merge_metadata(self.models.entry(wire_model(id)).or_default(), metadata);
         }
         self.normalize();
     }
@@ -544,6 +451,11 @@ fn qualify_model(raw: &str, name: Option<&str>) -> String {
 }
 
 fn wire_model(raw: &str) -> String {
+    // Keep the outer provider for gateway ids like openrouter/vendor/model.
+    // Removing it would route subsequent normalizations to the inner vendor.
+    if raw.matches('/').count() >= 2 {
+        return raw.to_owned();
+    }
     let id = ModelId::from(raw);
     match id.variant() {
         Some(variant) => format!("{}:{variant}", id.wire_id()),

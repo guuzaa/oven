@@ -14,7 +14,7 @@ use ratatui::layout::Rect;
 use tokio::sync::{mpsc, watch};
 
 use crate::core::component::State;
-use crate::widgets::input::InputView;
+use crate::widgets::input::{InputView, Overlay};
 use crate::widgets::status::StatusBar;
 use crate::widgets::todos::TodosWidget;
 use crate::widgets::transcript::Transcript;
@@ -189,11 +189,23 @@ impl Ui {
         result
     }
 
+    // Opening the picker (including a typed filter) and the direct
+    // /model <id> <effort> path both count once per command.
+    fn requested_model_catalog(&self, previous: Overlay) -> bool {
+        previous != Overlay::Model
+            && (self.input.overlay() == Overlay::Model
+                || self.outbox.iter().any(|request| {
+                    matches!(request,
+                Outbox::Quiet(Input::Slash {name, ..}) if name == "model")
+                }))
+    }
+
     async fn event_loop(
         &mut self,
         terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     ) -> io::Result<()> {
         let mut term_events = EventStream::new();
+        let mut refresh: Option<tokio::task::JoinHandle<_>> = None;
         let mut tick = tokio::time::interval(FRAME_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         self.draw_frame(terminal)?;
@@ -231,9 +243,20 @@ impl Ui {
                     }
                     dirty=true;
                 }
+                result = async { refresh.as_mut().unwrap().await }, if refresh.is_some() => {
+                    refresh = None;
+                    dirty |= matches!(result, Ok(Ok(true)));
+                }
                 event = term_events.next() => {
                     let Some(ev) = event else { break };
+                    let previous = self.input.overlay();
                     let quit = self.handle_term_event(ev?)?;
+                    if self.requested_model_catalog(previous)
+                        && refresh.is_none()
+                        && let Some(path) = oven_app::dirs::model_cache_path()
+                    {
+                        refresh = Some(tokio::spawn(oven_models::refresh(path)));
+                    }
                     // The requests the last key made go out before the app
                     // is shut down: a cancel or a stop must not be lost.
                     self.flush_outbox().await;

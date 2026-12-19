@@ -10,6 +10,7 @@ members = [
     "crates/oven-js",
     "crates/oven-plugin",
     "crates/oven-mem",
+    "crates/oven-models",
     "crates/oven-proto",
     "crates/oven-tui",
 ]
@@ -23,6 +24,7 @@ default-members = [
     "crates/oven-js",
     "crates/oven-plugin",
     "crates/oven-mem",
+    "crates/oven-models",
     "crates/oven-proto",
     "crates/oven-tui",
 ]
@@ -40,6 +42,7 @@ too_many_arguments = "warn"
 type_complexity = "warn"
 
 [workspace.dependencies]
+oven-models = { path = "./crates/oven-models" }
 oven-icons = { path = "./crates/oven-icons" }
 oven-plugin = { path = "./crates/oven-plugin" }
 oven-js = { path = "./crates/oven-js" }

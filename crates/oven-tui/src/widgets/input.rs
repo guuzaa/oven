@@ -158,11 +158,11 @@ impl InputView {
         }
     }
 
-    pub fn draw_overlay(&mut self, f: &mut Frame<'_>, area: Rect) {
+    pub fn draw_overlay(&mut self, f: &mut Frame<'_>, area: Rect, app: &oven_app::App) {
         match self.overlay() {
             Overlay::None => {}
             Overlay::Setup => self.setup.draw(f, area),
-            Overlay::Model => self.model_picker.draw(f, area),
+            Overlay::Model => self.model_picker.draw(f, area, app),
             Overlay::Slash => self.slash_command.draw(f, area),
             Overlay::Mention => self.file_mention.draw(f, area),
         }

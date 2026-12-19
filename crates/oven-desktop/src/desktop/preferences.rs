@@ -136,10 +136,14 @@ impl Desktop {
 
     pub(super) fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         let Some(i) = self.active else { return };
-        self.chats
-            .get_mut(&i)
-            .unwrap()
-            .open_panel(panel, self.preferences.open);
+        let chat = self.chats.get_mut(&i).unwrap();
+        if panel == Panel::Providers {
+            chat.provider_filter
+                .update(cx, |f, cx| f.set(String::new(), cx));
+            chat.provider_cursor = None;
+            chat.provider_scroll.set_offset(Default::default());
+        }
+        chat.open_panel(panel, self.preferences.open);
         self.close_dropdown(cx);
         self.preferences.extension = None;
         self.preferences.open = false;

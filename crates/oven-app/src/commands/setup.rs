@@ -1,4 +1,4 @@
-use oven_llm::{ModelId, canonical_vendor};
+use oven_llm::canonical_vendor;
 
 use super::{CommandContext, CommandOutcome, SlashCommand};
 use crate::core::config::{ModelMetadata, ProviderConfig};
@@ -70,8 +70,7 @@ impl Setup {
                     "max_output_tokens exceeds context_window".into(),
                 ));
             }
-            cfg.models
-                .insert(ModelId::from(model).wire_id().to_owned(), limits);
+            cfg.models.insert(model.to_owned(), limits);
         }
         cfg.normalize();
         Ok(cfg)
@@ -160,6 +159,23 @@ mod tests {
             }
             other => panic!("expected ProviderChanged, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn gateway_keeps_upstream_model_namespace() {
+        let mut cfg =
+            Setup::parse("name=openrouter model=openrouter/acme/chat context_window=12345")
+                .unwrap();
+        cfg.normalize();
+        assert_eq!(cfg.effective_model(), "openrouter/acme/chat");
+        assert_eq!(
+            cfg.models["openrouter/acme/chat"].context_window,
+            Some(12345)
+        );
+        assert_eq!(
+            oven_llm::ModelId::from(cfg.effective_model().as_str()).wire_id(),
+            "acme/chat"
+        );
     }
 
     #[test]

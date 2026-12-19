@@ -65,6 +65,7 @@ pub(super) struct Chat {
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
+    pub(super) provider_filter: Entity<Field>,
     pub(super) provider_cursor: Option<oven_llm::ProviderName>,
     pub(super) provider_scroll: ScrollHandle,
     pub(super) model_menu: bool,
@@ -103,6 +104,20 @@ impl Chat {
         list.set_scroll_handler(move |_, _, cx| {
             let _ = weak.update(cx, |_, cx| cx.notify());
         });
+        let provider_filter = Field::new(Key::FilterProviders, false, cx);
+        cx.observe(&provider_filter, |s, field, cx| {
+            if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
+                && chat.provider_filter == field
+            {
+                chat.provider_cursor = None;
+                chat.provider_scroll.set_offset(Default::default());
+            }
+            cx.notify();
+        })
+        .detach();
+        let setup = ProviderForm::new(cx);
+        cx.observe(&setup.model, |_, _, cx| cx.notify()).detach();
+        cx.observe(&setup.provider, |_, _, cx| cx.notify()).detach();
         let model = Field::new(Key::FilterModels, false, cx);
         cx.observe(&model, |s, field, cx| {
             if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
@@ -128,6 +143,7 @@ impl Chat {
             activity,
             panels: PanelNavigation::new(Panel::Chat),
             model,
+            provider_filter,
             provider_cursor: None,
             provider_scroll: ScrollHandle::new(),
             model_menu: false,
@@ -142,7 +158,7 @@ impl Chat {
             reading: Reading::default(),
             changes: Reading::default(),
             notes: super::memory::Notes::new(memory, cx),
-            setup: ProviderForm::new(cx),
+            setup,
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
                 selected: None,

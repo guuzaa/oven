@@ -10,6 +10,11 @@ pub fn config_home() -> Option<PathBuf> {
     oven_home()
 }
 
+/// One model snapshot and download interval shared by the desktop and TUI.
+pub fn model_cache_path() -> Option<PathBuf> {
+    oven_home().map(|home| home.join("cache/models-v1.json"))
+}
+
 /// `~/.oven/config.toml`.
 #[inline]
 pub fn user_config_path() -> Option<PathBuf> {

@@ -211,3 +211,26 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
         assert_eq!(chat.panel(), Panel::Models);
     });
 }
+
+#[gpui::test]
+fn search_featured_provider_and_submit_defaults(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|desktop, _, cx| desktop.open_panel(Panel::Providers, cx));
+    ui.chat(|chat, w, cx| {
+        assert!(chat.provider_filter.read(cx).focus.is_focused(w));
+        chat.provider_filter
+            .update(cx, |f, cx| f.set("MiMo".into(), cx));
+    });
+    ui.step(|desktop, w, cx| desktop.key(&key("enter"), w, cx));
+    ui.chat(|chat, _, cx| {
+        assert_eq!(chat.panel(), Panel::Setup);
+        assert_eq!(chat.setup.provider.read(cx).text, "xiaomi");
+        assert_eq!(chat.setup.model.read(cx).text, "mimo-v2.6-pro");
+        chat.setup
+            .key
+            .update(cx, |f, cx| f.set("example".into(), cx));
+        let args = setup_command(chat, cx).unwrap();
+        assert!(args.contains("base_url=https://api.xiaomimimo.com/v1"));
+        assert!(args.contains("protocol=completions"));
+    });
+}

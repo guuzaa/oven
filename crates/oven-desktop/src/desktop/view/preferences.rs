@@ -37,7 +37,7 @@ impl Desktop {
                 self.preferences_view(w, cx).into_any_element(),
             ),
             Some(c) => match c.panel() {
-                Panel::Providers => (Key::Providers, self.providers(c, cx).into_any_element()),
+                Panel::Providers => (Key::Providers, self.providers(w, c, cx).into_any_element()),
                 Panel::Models => (Key::Models, self.models(w, c, cx).into_any_element()),
                 Panel::Setup => (Key::Configure, self.setup(w, c, cx).into_any_element()),
                 _ => unreachable!("unexpected settings panel"),

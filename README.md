@@ -278,6 +278,12 @@ rewinds the last exchange when idle. `Shift+Tab` cycles through Agent, Plan and 
 | `/compact`  | Compact conversation history into a summary; auto-compaction triggers at `compact_threshold`. |
 | `/memory` | List, show or remove memories: `/memory [show <ref> \| rm <ref>]`, where `<ref>` is `workspace/<id>`, `user/<id>` or a bare id |
 
+The TUI reads cached model metadata at startup. Running `/model` checks for
+updates from models.dev in the background. The desktop app checks at startup.
+Both share `~/.oven/cache/models-v1.json` and make at most one download attempt
+per hour, including failed attempts. If an update fails, Oven keeps the last
+valid cache or uses the built-in defaults. Explicit settings take priority.
+
 ## Token usage
 
 Run `oven usage` in a shell or `/usage` in a chat. Both show all retained

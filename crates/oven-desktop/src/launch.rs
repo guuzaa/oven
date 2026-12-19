@@ -52,7 +52,17 @@ pub(crate) fn run(
     let is_check = check.is_some();
     // Overlap disk reads with platform and window initialization.
     let (configured, ready) = tokio::sync::oneshot::channel();
+    let handle = rt.handle().clone();
+    let (updated, catalog_ready) = tokio::sync::oneshot::channel();
     let preferences = rt.spawn_blocking(move || {
+        if !is_check && let Some(path) = oven_app::dirs::model_cache_path() {
+            oven_models::load_cache(&path);
+            handle.spawn(async move {
+                if matches!(oven_models::refresh(path).await, Ok(true)) {
+                    let _ = updated.send(());
+                }
+            });
+        }
         let settings = runtime::preferences::load();
         let _ = configured.send(());
         (settings, runtime::preferences::pins())
@@ -105,6 +115,12 @@ pub(crate) fn run(
                 w.set_window_title("Oven");
                 cx.new(move |cx| {
                     let mut desktop = Desktop::new(owner, startup, pins, w, cx);
+                    cx.spawn(async move |view, cx| {
+                        if catalog_ready.await.is_ok() {
+                            let _ = view.update(cx, |_, cx| cx.notify());
+                        }
+                    })
+                    .detach();
                     if let Some(check) = check {
                         (check.start)(
                             &mut desktop,

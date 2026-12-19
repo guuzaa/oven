@@ -1,30 +1,17 @@
 use super::*;
 use oven_llm::{ProviderKind, ProviderName};
 
-pub(super) fn providers(configured: &[String]) -> impl Iterator<Item = ProviderName> + '_ {
-    let saved_custom = configured
-        .iter()
-        .map(|s| ProviderName::from(s.as_str()))
-        .filter(|p| matches!(p, ProviderName::Custom(_)));
-    ProviderName::known()
-        .iter()
-        .cloned()
-        .chain(saved_custom)
-        .chain([ProviderName::Custom(String::new())])
-}
-
-fn provider_title(name: &ProviderName) -> String {
-    match name {
-        ProviderName::Custom(id) => id.clone(),
-        ProviderName::Grok => "xAI · Grok".into(),
-        ProviderName::Moonshot => "Moonshot · Kimi".into(),
-        ProviderName::Zhipu => "Zhipu · GLM".into(),
-        _ => name.to_string(),
-    }
+pub(super) fn providers(c: &Chat, catalog: &oven_models::Catalog, cx: &App) -> Vec<ProviderName> {
+    let mut choices = catalog.choices(
+        &c.frame.levels.configured_providers,
+        &c.provider_filter.read(cx).text,
+    );
+    choices.push(ProviderName::Custom(String::new()));
+    choices
 }
 
 impl Desktop {
-    pub(super) fn providers(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn providers(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         if c.setup.configuring {
             return column()
@@ -39,27 +26,39 @@ impl Desktop {
             .flex_1()
             .overflow_y_scroll()
             .gap_1();
-        let providers = providers(configured);
-        for (i, provider) in providers.enumerate() {
+        let catalog = oven_models::snapshot();
+        let providers = providers(c, &catalog, cx);
+        for (i, provider) in providers.into_iter().enumerate() {
             let focused = c.provider_cursor.as_ref() == Some(&provider);
             let custom = provider.slug().is_empty();
             let saved = configured.iter().any(|s| s == provider.slug());
             let label = if custom {
                 self.t(Key::CustomProvider).to_owned()
             } else {
-                provider_title(&provider)
+                catalog.provider_title(&provider)
             };
+            let connection = catalog.connection(&provider);
             let hint = if saved {
                 self.t(Key::Configured)
             } else if custom {
                 self.t(Key::CustomHint)
             } else {
-                provider.default_model().unwrap_or(self.t(Key::ProxyHint))
+                connection.model.or(connection.endpoint).unwrap_or_else(|| {
+                    self.t(if connection.protocol.is_some() {
+                        Key::NeedsEndpoint
+                    } else {
+                        Key::ProxyHint
+                    })
+                })
             };
             list = list.child(
-                self.action(("provider", i), label, false, cx, move |c, cx| {
-                    c.configure(provider.clone(), cx)
-                })
+                self.bind_action(
+                    t.nav(("provider", i), Icon::provider(provider.slug()), label)
+                        .gap_2()
+                        .px_3(),
+                    cx,
+                    move |c, cx| c.configure(provider.clone(), cx),
+                )
                 .h(px(46.))
                 .aria_selected(focused)
                 .when(focused, |b| t.focused_row(b))
@@ -69,7 +68,6 @@ impl Desktop {
                 .when(custom && !focused, |b| {
                     b.border_1().border_color(rgb(t.line))
                 })
-                .child(div().flex_1())
                 .child(t.muted(hint).truncate())
                 .child(Icon::Forward.draw(15.)),
             );
@@ -82,7 +80,7 @@ impl Desktop {
                 b.child(heading(self.t(Key::Providers)))
             })
             .child(t.muted(self.t(Key::SetupHint)))
-            .child(t.muted(self.t(Key::Options)))
+            .child(t.field(&c.provider_filter, w, cx))
             .child(list)
             .child(
                 self.panel_button("model-list", self.t(Key::Models), Panel::Models, cx)
@@ -94,9 +92,10 @@ impl Desktop {
         let t = self.theme;
         let setup = &c.setup;
         let preset = setup.preset.as_ref();
-        let custom = preset.is_none();
+        let catalog = oven_models::snapshot();
+        let custom = setup.custom_protocol();
         let name = preset
-            .map(provider_title)
+            .map(|p| catalog.provider_title(p))
             .unwrap_or_else(|| self.t(Key::CustomProvider).to_owned());
         let field = |label, input: &Entity<Field>| {
             ui::labeled_field(
@@ -132,7 +131,12 @@ impl Desktop {
                         }),
                 );
             }
-            form = form.child(field(Key::ProviderName, &setup.provider)).child(
+            if preset.is_none() {
+                form = form.child(field(Key::ProviderName, &setup.provider));
+            } else if preset.is_some_and(|p| catalog.connection(p).protocol.is_none()) {
+                form = form.child(t.muted(self.t(Key::ProxyHint)));
+            }
+            form = form.child(
                 column()
                     .gap_1()
                     .child(t.muted(self.t(Key::Protocol)))
@@ -157,12 +161,18 @@ impl Desktop {
         form = form
             .child(field(Key::ApiCredential, &setup.key))
             .child(field(Key::ModelId, &setup.model));
-        if let Some(p) = preset {
-            let models = p.known_models();
+        {
+            let provider = ProviderName::from(setup.provider.read(cx).text.trim());
+            let query = setup.model.read(cx).text.trim();
+            let query = if catalog.connection(&provider).model == Some(query) {
+                ""
+            } else {
+                query
+            };
+            let models = catalog.suggestions(&provider, query);
             if !models.is_empty() {
                 let mut choices = bar().flex_wrap().gap_1();
-                for (i, m) in models.into_iter().enumerate() {
-                    let id = m.id;
+                for (i, id) in models.into_iter().enumerate() {
                     choices = choices.child(
                         self.action(("suggest", i), id.clone(), false, cx, move |c, cx| {
                             c.setup.model.update(cx, |f, cx| f.set(id.clone(), cx));

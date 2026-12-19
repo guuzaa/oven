@@ -323,6 +323,8 @@ catalog! {
     FreeAnswer:"也可以在下方输入回答","Or type your own answer below","下に回答を入力することもできます","아래에 직접 답변을 입력해도 됩니다";
     Review:"确认请求","Review request","リクエストを確認","요청 검토";
     AskQuestion:"需要你回答","Question","回答が必要です","답변 필요";
+    FilterProviders:"搜索全部服务商","Search all providers","すべてのプロバイダーを検索","모든 제공업체 검색";
+    NeedsEndpoint:"需填写服务地址","Endpoint required","接続先が必要です","서비스 주소 필요";
     FilterModels:"搜索或输入模型 ID","Search or enter a model ID","モデル ID を検索または入力","모델 ID 검색 또는 입력";
 }
 

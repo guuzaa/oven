@@ -33,13 +33,17 @@ impl ProviderForm {
         }
     }
 
+    pub fn custom_protocol(&self) -> bool {
+        matches!(self.preset, None | Some(ProviderName::Custom(_)))
+    }
+
     pub fn fields(&self) -> Vec<&Entity<Field>> {
         let mut fields = Vec::new();
         if self.preset.is_none() {
             fields.push(&self.provider);
         }
         fields.extend([&self.key, &self.model, &self.endpoint]);
-        if self.preset.is_none() {
+        if self.custom_protocol() {
             fields.extend([&self.window, &self.output]);
         }
         fields
@@ -79,7 +83,7 @@ impl ProviderForm {
         if key.is_empty() || key.contains(char::is_whitespace) {
             return Err((Key::InvalidCredential, &self.key));
         }
-        let custom = self.preset.is_none();
+        let custom = self.custom_protocol();
         if custom && !matches!(ProviderName::from(name), ProviderName::Custom(_)) {
             return Err((Key::ReservedProvider, &self.provider));
         }
@@ -91,17 +95,23 @@ impl ProviderForm {
         if (required && endpoint.is_empty()) || (!endpoint.is_empty() && !valid_url(endpoint)) {
             return Err((Key::InvalidUrl, &self.endpoint));
         }
+        let nested = model.contains('/') && oven_models::snapshot().metadata(name, model).is_some();
         if (required && model.is_empty())
             || model.contains(char::is_whitespace)
-            || ModelId::from(model)
-                .vendor()
-                .is_some_and(|v| !ProviderName::from(name).matches_vendor(v))
+            || !nested
+                && ModelId::from(model)
+                    .vendor()
+                    .is_some_and(|v| !ProviderName::from(name).matches_vendor(v))
         {
             return Err((Key::InvalidModel, &self.model));
         }
         let mut args = format!("name={name} api_key={key}");
         if !model.is_empty() {
-            args.push_str(&format!(" model={model}"));
+            if nested {
+                args.push_str(&format!(" model={name}/{model}"));
+            } else {
+                args.push_str(&format!(" model={model}"));
+            }
         }
         if !endpoint.is_empty() {
             args.push_str(&format!(" base_url={endpoint}"));
@@ -165,15 +175,17 @@ impl Chat {
     ) {
         let levels = &self.frame.levels;
         let name = provider.slug();
+        let catalog = oven_models::snapshot();
+        let connection = catalog.connection(&provider);
         let active = (levels.provider.name.as_deref() == Some(name)).then_some(&levels.provider);
         let saved = levels.configured_providers.iter().any(|n| n == name);
         // Don't overwrite another saved provider's endpoint or model with catalog defaults.
         let endpoint = active
             .and_then(|p| p.base_url.as_deref())
-            .or_else(|| provider.base_url().filter(|_| !saved));
+            .or_else(|| connection.endpoint.filter(|_| !saved));
         let model = selected
             .or_else(|| active.and_then(|p| p.model.as_deref()))
-            .or_else(|| provider.default_model().filter(|_| !saved));
+            .or_else(|| connection.model.filter(|_| !saved));
         let form = &mut self.setup;
         form.scroll = ScrollHandle::new();
         for (field, value) in [
@@ -188,9 +200,12 @@ impl Chat {
         }
         form.protocol = active
             .and_then(|p| p.protocol)
-            .or_else(|| provider.default_protocol())
+            .or(connection.protocol)
             .unwrap_or(ProviderKind::Completions);
-        form.preset = (!matches!(provider, ProviderName::Custom(_))).then_some(provider);
+        form.preset = (!matches!(provider, ProviderName::Custom(_))
+            || catalog.provider(name).is_some()
+            || connection.endpoint.is_some())
+        .then_some(provider);
         self.dismiss_error();
     }
 }

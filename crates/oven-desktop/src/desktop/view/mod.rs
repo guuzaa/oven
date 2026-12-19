@@ -87,16 +87,23 @@ impl Desktop {
         cx: &Context<Self>,
         action: impl Fn(&mut Chat, &mut App) + 'static,
     ) -> Stateful<Div> {
+        self.bind_action(self.theme.button(id, label, primary), cx, action)
+    }
+
+    fn bind_action(
+        &self,
+        button: Stateful<Div>,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Chat, &mut App) + 'static,
+    ) -> Stateful<Div> {
         let i = self.active.unwrap();
-        self.theme
-            .button(id, label, primary)
-            .on_click(cx.listener(move |s, _, _, cx| {
-                if s.active != Some(i) {
-                    return;
-                }
-                s.chat_action(i, cx, &action);
-                cx.notify();
-            }))
+        button.on_click(cx.listener(move |s, _, _, cx| {
+            if s.active != Some(i) {
+                return;
+            }
+            s.chat_action(i, cx, &action);
+            cx.notify();
+        }))
     }
 
     fn panel_button(
@@ -333,7 +340,7 @@ impl Desktop {
 
     fn workspace(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let content = match chat.background_panel() {
-            Panel::Providers => self.providers(chat, cx),
+            Panel::Providers => self.providers(w, chat, cx),
             Panel::Setup => self.setup(w, chat, cx),
             Panel::Models => self.models(w, chat, cx),
             Panel::Trace => column().flex_1().child(self.trace_panel(chat, cx)),
@@ -411,7 +418,8 @@ impl Desktop {
             }
             Panel::Chat if c.model_menu => Some(&c.model),
             Panel::Models => Some(&c.model),
-            Panel::Files | Panel::Patch | Panel::Trace | Panel::Providers => None,
+            Panel::Providers => Some(&c.provider_filter),
+            Panel::Files | Panel::Patch | Panel::Trace => None,
             Panel::Chat if c.mode_cursor.is_some() => None,
             Panel::Chat => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),

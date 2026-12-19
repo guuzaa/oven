@@ -68,6 +68,12 @@ impl Control {
         self.drive(receipt).await.ok().flatten()
     }
 
+    pub(super) fn reload_model_metadata(&self) {
+        if let Ok(router) = crate::core::provider::build_router(&self.config) {
+            self.shared.router.replace(router);
+        }
+    }
+
     pub(super) fn model_command(&mut self, args: &str) {
         let (model, current_effort) = self.selection().model();
         match Model::resolve(&self.shared.router_snapshot(), current_effort, args) {
@@ -98,6 +104,16 @@ impl Control {
         let router = self.shared.router_snapshot();
         let outcome = resolve_model_switch(&router, &mut self.config, model, reasoning_effort);
         let id = ModelId::from(outcome.model.as_str());
+        // Provider discovery can return models that were not active when
+        // the router was built. Apply their limits on first selection.
+        if router.resolve_model(&id).is_none()
+            && let Some(vendor) = id.vendor()
+            && oven_models::snapshot()
+                .metadata(vendor, id.wire_id())
+                .is_some()
+        {
+            self.reload_model_metadata();
+        }
         let mut next = self.selection();
         next.switch_model(id, outcome.reasoning_effort);
         self.update_selection(next, |levels| {

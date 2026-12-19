@@ -41,6 +41,7 @@ impl Desktop {
                 &c.notes.search,
                 &c.notes.description,
                 &c.notes.body,
+                &c.provider_filter,
                 &c.setup.provider,
                 &c.setup.key,
                 &c.setup.endpoint,
