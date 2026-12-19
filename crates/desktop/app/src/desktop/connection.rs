@@ -168,6 +168,28 @@ impl Desktop {
         .detach();
     }
 
+    pub(super) fn reconnect_chat(&mut self, i: ChatId, cx: &mut Context<Self>) {
+        let chat = self.chats.get_mut(&i).unwrap();
+        let Some(session) = chat.frame.levels.session.id.clone() else {
+            return;
+        };
+        let (ready, done) = self.workers.open(chat.root.clone(), Some(session), None);
+        chat.done = done;
+        Self::on_result(ready, cx, move |s, result, cx| {
+            let Some(chat) = s.chats.get_mut(&i) else {
+                return;
+            };
+            match result {
+                Ok(conn) => {
+                    let mut frames = chat.reconnect(conn);
+                    s.apply_frame(i, frames.borrow_and_update().clone(), cx);
+                    Self::watch_frames(i, frames, cx);
+                }
+                Err(e) => chat.local_error(e.to_string()),
+            }
+        });
+    }
+
     fn watch_frames(i: ChatId, mut frames: watch::Receiver<Frame>, cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
             while frames.changed().await.is_ok() {

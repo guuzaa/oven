@@ -19,6 +19,12 @@ pub(super) struct FileAttachment {
     pub bytes: u64,
 }
 
+impl FileAttachment {
+    pub fn reference(&self, root: &Path) -> &Path {
+        self.path.strip_prefix(root).unwrap_or(&self.path)
+    }
+}
+
 impl Attachments {
     pub fn is_empty(&self) -> bool {
         self.images.is_empty() && self.files.is_empty()
@@ -77,10 +83,7 @@ impl Attachments {
             let references = self
                 .files
                 .iter()
-                .map(|file| {
-                    let path = file.path.strip_prefix(root).unwrap_or(&file.path);
-                    format!("@{}", serde_json::json!(path))
-                })
+                .map(|file| format!("@{}", serde_json::json!(file.reference(root))))
                 .collect::<Vec<_>>()
                 .join("\n");
             // A file-bearing message must not be classified as a slash command.
@@ -157,7 +160,7 @@ impl Desktop {
                 };
                 chat.composer.importing = false;
                 if let Err(e) = result.and_then(|batch| chat.composer.attachments.append(batch)) {
-                    chat.attachment_error(e);
+                    chat.local_error(e);
                 }
                 cx.notify();
             });

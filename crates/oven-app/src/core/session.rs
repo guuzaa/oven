@@ -639,6 +639,10 @@ static RECENT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Delete a saved conversation only after obtaining the same writer lock as resume.
 /// The lock file itself must survive so all writers continue using the same inode.
 pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
+    delete_locked(dir, lock_for_deletion(dir, id).await?).await
+}
+
+async fn lock_for_deletion(dir: &Path, id: &str) -> Result<Session, SessionError> {
     let candidate = Session::open(dir, id).await?;
     // The previous writer may still be releasing its lock immediately after shutdown.
     let mut writer = candidate.clone().lock_writer().await;
@@ -649,7 +653,7 @@ pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         writer = candidate.clone().lock_writer().await;
     }
-    delete_locked(dir, writer?).await
+    writer
 }
 
 /// Check session ownership while the desktop still holds its open chats and drafts.
@@ -668,7 +672,7 @@ pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, Sess
     let entries = project_sessions(dir, root).await?;
     let mut locked = Vec::new();
     for entry in entries {
-        locked.push(Session::open(dir, &entry.id).await?.lock_writer().await?);
+        locked.push(lock_for_deletion(dir, &entry.id).await?);
     }
     let mut removed = Vec::new();
     for session in locked {

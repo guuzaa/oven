@@ -2,6 +2,86 @@ use super::*;
 use crate::desktop::menu::Subject;
 
 #[gpui::test]
+fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let home = fixture_home(".settings-test")?;
+        let writer = std::fs::File::create(home.join(".oven/sessions/upgrade-fixture.lock"))?;
+        writer.try_lock()?;
+        let root = std::env::current_dir()?.canonicalize()?;
+        run.step("open locked session", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
+            Some(())
+        })?;
+        let lang = run.step("local draft", |d, w, cx| {
+            let c = &d.chats[&d.active?];
+            assert!(c.read_only());
+            c.composer
+                .draft
+                .update(cx, |f, cx| f.set("unsent".into(), cx));
+            d.confirm_project(root.clone(), w, cx);
+            Some(d.lang)
+        })?;
+        run.app.simulate_prompt_answer(lang.get(Key::DeleteProject));
+        run.wait("busy rejection", |d, _, cx| {
+            let error = d.error.as_ref()?;
+            assert!(d.sidebar.contains(&root));
+            assert!(
+                d.chats
+                    .values()
+                    .any(|c| c.composer.draft.read(cx).text == "unsent"),
+                "lost draft after {error:?}"
+            );
+            Some(())
+        })
+    });
+}
+
+#[gpui::test]
+fn hidden_writer_blocks_deletion_without_losing_active_chat(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, |run| {
+        let sessions = fixture_home(".settings-test")?.join(".oven/sessions");
+        std::fs::copy(
+            sessions.join("upgrade-fixture.jsonl"),
+            sessions.join("other.jsonl"),
+        )?;
+        let writer = std::fs::File::create(sessions.join("other.lock"))?;
+        writer.try_lock()?;
+        let root = std::env::current_dir()?.canonicalize()?;
+        run.step("open writable chat", |d, _, cx| {
+            d.open(root.clone(), Some("upgrade-fixture".into()), cx);
+            Some(())
+        })?;
+        let (id, lang) = run.step("edit draft and delete project", |d, w, cx| {
+            let id = d.active?;
+            let chat = d.chats.get_mut(&id)?;
+            assert!(!chat.read_only());
+            chat.composer
+                .draft
+                .update(cx, |f, cx| f.set("unsent".into(), cx));
+            chat.composer
+                .attachments
+                .images
+                .push(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap());
+            d.confirm_project(root.clone(), w, cx);
+            Some((id, d.lang))
+        })?;
+        run.app.simulate_prompt_answer(lang.get(Key::DeleteProject));
+        run.wait("reconnect after writer conflict", |d, _, cx| {
+            d.error.as_ref()?;
+            let chat = d.chats.get(&id)?;
+            if chat.tx.is_closed() {
+                return None;
+            }
+            assert_eq!(d.active, Some(id));
+            assert_eq!(chat.composer.draft.read(cx).text, "unsent");
+            assert_eq!(chat.composer.attachments.images.len(), 1);
+            assert!(chat.idle() && !chat.read_only());
+            Some(())
+        })
+    });
+}
+
+#[gpui::test]
 fn remove_an_old_project_without_deleting_source_files(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::remove_project, remove);
 }

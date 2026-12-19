@@ -61,7 +61,7 @@ fn matches(note: &Memory, query: &str) -> bool {
 pub(super) struct Notes {
     pub results: Results,
     pub scroll: UniformListScrollHandle,
-    store: Option<Arc<MemoryStore>>,
+    pub(super) store: Option<Arc<MemoryStore>>,
     pub rows: Vec<Memory>,
     pub search: Entity<Field>,
     pub description: Entity<Field>,

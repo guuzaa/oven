@@ -94,7 +94,8 @@ impl Desktop {
             return;
         }
         self.failed_open = None;
-        if self.branching
+        if self.deleting.as_ref() == Some(&root)
+            || self.branching
             || live.is_some_and(|i| self.chats[&i].read_only() || !self.chats[&i].idle())
             || saved
                 .as_ref()
@@ -197,6 +198,11 @@ impl Desktop {
             cx.notify();
             return;
         }
+        if chats.iter().any(|id| self.chats[id].read_only()) {
+            self.error = Some(Key::ProjectInUse.into());
+            cx.notify();
+            return;
+        }
         if self.deleting.is_some()
             || self.branching
             || self.navigation.loading()
@@ -215,12 +221,15 @@ impl Desktop {
         self.failed_open = None;
         self.menu = None;
         let mut shutdown = Vec::new();
+        let mut suspended = Vec::new();
+        let previous = self.active;
         for id in chats {
-            let chat = self.chats.remove(&id).unwrap();
+            let mut chat = self.chats.remove(&id).unwrap();
             self.navigation.usage.retain(|i| *i != id);
-            self.sidebar.remove_chat(id);
-            drop(chat.tx);
-            shutdown.push(chat.done);
+            if chat.frame.levels.session.id.is_some() {
+                shutdown.push(chat.disconnect());
+            }
+            suspended.push((id, chat));
             if self.active == Some(id) {
                 self.preview = None;
                 self.editor = None;
@@ -236,18 +245,39 @@ impl Desktop {
                 shutdown.push(done);
             }
         }
+        self.sidebar.invalidate();
+        let fallback = self.active;
         cx.notify();
         let task = self.workers.delete_project(root.clone(), shutdown);
         Self::on_result(task, cx, move |s, result, cx| {
             s.deleting = None;
             match result {
                 Ok(ids) => {
+                    for (id, _) in suspended {
+                        s.sidebar.remove_chat(id);
+                    }
                     s.forget_titles(&ids, cx);
                     s.sidebar.forget_project(&root, ids);
                     s.save_pins(cx);
                     s.persist(runtime::Preference::Forget(root), Key::RecentFailed, cx);
                 }
                 Err(e) => {
+                    for (id, chat) in suspended {
+                        s.chats.insert(id, chat);
+                        s.navigation.touch(id);
+                        s.reconnect_chat(id, cx);
+                    }
+                    if s.active == fallback
+                        && !s.navigation.loading()
+                        && let Some(id) = previous.filter(|id| s.chats.contains_key(id))
+                    {
+                        s.active = Some(id);
+                        s.refocus = true;
+                    }
+                    if let Some(id) = s.active {
+                        s.navigation.touch(id);
+                    }
+                    s.sidebar.invalidate();
                     s.error = Some(e.to_string().into());
                     s.load_history(vec![root], cx);
                 }

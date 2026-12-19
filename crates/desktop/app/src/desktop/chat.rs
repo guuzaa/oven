@@ -216,7 +216,7 @@ impl Chat {
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }
-    pub(super) fn attachment_error(&mut self, error: String) {
+    pub(super) fn local_error(&mut self, error: String) {
         self.feedback.local = Some(error.into());
     }
     pub(super) fn dismiss_error(&mut self) {
@@ -369,6 +369,23 @@ impl Chat {
     }
     pub(super) fn read_only(&self) -> bool {
         self.frame.levels.session.read_only
+    }
+
+    // Release the writer while retaining local fields, attachments and workspace tabs.
+    pub(super) fn disconnect(&mut self) -> tokio::sync::oneshot::Receiver<()> {
+        self.tx = mpsc::unbounded_channel().0;
+        std::mem::replace(&mut self.done, tokio::sync::oneshot::channel().1)
+    }
+
+    pub(super) fn reconnect(
+        &mut self,
+        conn: super::runtime::Connection,
+    ) -> tokio::sync::watch::Receiver<Frame> {
+        self.commands_sent = 0;
+        self.tx = conn.send;
+        self.retry_writer = Some(conn.retry_writer);
+        self.notes.store = conn.memory;
+        conn.frames
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
         if self.read_only() {

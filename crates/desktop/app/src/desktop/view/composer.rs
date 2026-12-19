@@ -1,7 +1,13 @@
 use super::*;
 use crate::desktop::attachments::FileAttachment;
 
-fn file_tile(t: Theme, i: usize, file: &FileAttachment) -> Stateful<Div> {
+fn file_tile(
+    t: Theme,
+    i: usize,
+    file: &FileAttachment,
+    root: &std::path::Path,
+    lang: Locale,
+) -> Stateful<Div> {
     let path = file.path.clone();
     let name = path
         .file_name()
@@ -13,16 +19,17 @@ fn file_tile(t: Theme, i: usize, file: &FileAttachment) -> Stateful<Div> {
         1024..1_048_576 => format!("{:.1} KiB", file.bytes as f64 / 1024.),
         _ => format!("{:.1} MiB", file.bytes as f64 / 1_048_576.),
     };
-    let detail = match path.extension().and_then(|s| s.to_str()) {
-        Some(ext) if !ext.is_empty() && ext.len() <= 8 => {
-            format!("{} · {size}", ext.to_ascii_uppercase())
-        }
-        _ => size,
-    };
+    let reference = file.reference(root);
+    let label = lang.get(if reference.is_absolute() {
+        Key::ExternalReference
+    } else {
+        Key::FileReference
+    });
+    let detail = format!("{label} · {size}");
     t.control(("attachment-file", i))
         .debug_selector(move || format!("attachment-file-{i}"))
-        .aria_label(name.clone())
-        .tooltip(ui::hint(t, path.display().to_string()))
+        .aria_label(format!("{name} · {detail}"))
+        .tooltip(ui::hint(t, format!("{label}\n{}", reference.display())))
         .h(px(64.))
         .max_w(px(204.))
         .px_3()
@@ -200,7 +207,7 @@ impl Desktop {
             .files
             .iter()
             .enumerate()
-            .map(|(i, file)| (i, false, file_tile(t, i, file)));
+            .map(|(i, file)| (i, false, file_tile(t, i, file, &c.root, self.lang)));
         bar()
             .id(("attachments", c.composer.draft.entity_id()))
             .w_full()

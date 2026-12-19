@@ -87,6 +87,9 @@ catalog! {
     MenuReleases:"版本说明","Release Notes","リリースノート","릴리스 노트";
     MenuIssue:"反馈问题…","Report an Issue…","問題を報告…","문제 신고…";
     AddAttachment:"添加附件","Attach files","ファイルを添付","파일 첨부";
+    FileReference:"仅发送相对路径","Relative path only","相対パスのみ送信","상대 경로만 전송";
+    ExternalReference:"仅发送完整路径","Full path only","フルパスのみ送信","전체 경로만 전송";
+    ProjectInUse:"请先关闭其他窗口或终端中正在写入的会话，再切回只读会话后重试。","Close the writing window or terminal, then switch back to the read-only chat and retry.","書き込み中のウィンドウまたは端末を閉じ、読み取り専用のチャットに戻ってから再試行してください。","작성 중인 창이나 터미널을 닫고 읽기 전용 채팅으로 돌아와 다시 시도하세요.";
     Plugins:"插件","Plugins","プラグイン","플러그인";
     NoPlugins:"这个项目没有插件","No plugins for this project","このプロジェクトにはプラグインがありません","현재 프로젝트에 플러그인이 없습니다";
     Outline:"对话目录","Chat outline","チャットの目次","채팅 목차";
