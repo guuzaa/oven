@@ -34,9 +34,8 @@ export default {
     plugins: "Your plugins",
     pluginsTitle: "Turn a review checklist into a command.",
     pluginsBody:
-      "Add /review to the terminal and desktop app with one JavaScript file. Both embed QuickJS, so plugins run without Node.js. Build from source to try the preview.",
+      "Add /review to the terminal and desktop app with one JavaScript file. Both embed QuickJS, so plugins run without Node.js.",
     pluginsLink: "Use and write JavaScript plugins",
-    source: "· Source preview",
     example: "Example",
     compatible: "OpenAI-compatible",
     badge: "Preview · Release notes",
@@ -82,7 +81,7 @@ export default {
     debug: "Debugging and recovery",
     debugBody: "Replay a trace, restart from a checkpoint and compare alternative changes and test results.",
     unscheduled: "Unscheduled",
-    source: "Source preview",
+    released: "Released",
     planned: "Planned",
     preview: "Preview",
     intro: "See [release notes](/releases) for what’s available today. Our plans may change.",
@@ -117,6 +116,9 @@ export default {
     build: "Build from source",
   },
   release: {
+    plugins: "JavaScript plugins",
+    usage: "Usage and traces",
+    models: "Models and TUI",
     title: "Releases",
     description: "Browse the latest Oven release, previous versions and upcoming changes.",
     choose: "Choose version",
@@ -329,6 +331,7 @@ export default {
     configure: "configure a provider",
     showPlan: "show mode and checklist. Use `/plan on` or `/plan off` to switch",
     manage: "[inspect and manage plugins](#plugins)",
+    usage: "show tokens and cache hits by model for week, month, year or all",
     workflow: "implement and review a goal with the default profile",
     agents: "list, open or stop subagents",
     summarize: "summarize history to free context",
@@ -426,7 +429,7 @@ export default {
   },
   plugins: {
     intro:
-      "If you often ask Oven to review changes and spot missing tests, save that request as `/review`. The **v0.2.0 downloads** predate plugins. Get the [Oven source](https://github.com/guuzaa/oven) and run one of these commands from the repository root.",
+      "Oven v0.3.0 and later include plugins in both the terminal and desktop downloads. Save your review checklist as `/review` and run it in either client.",
     installBody:
       "Save [review.js](#write-plugins) in `.oven/plugins/` for this project or `~/.oven/plugins/` for all projects. Create the folder if needed. Run `/plugins reload`, then `/plugins` to confirm discovery.",
     inspect:

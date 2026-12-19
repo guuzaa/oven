@@ -2,8 +2,10 @@
 
 The `oven-cli` crate builds the `oven` executable. Its entry point in
 `src/main.rs` parses arguments with Clap. The CLI handles one-shot queries,
-session selection and the `model`, [`mem`](memory.md) and `trace` subcommands.
+session selection and the `model`, [`mem`](memory.md), `trace` and [`usage`](../README.md#token-usage) subcommands.
 For interactive sessions it opens an `App` and passes it to [oven-tui](oven-tui.md).
+
+Before configuring a provider, run `oven -Q "/plugins inspect review"` to inspect a local plugin or `oven -Q "/usage week"` to read the local report. Sending a model request still requires a configured provider.
 
 ## Mode selection
 

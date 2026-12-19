@@ -297,6 +297,8 @@ line reaches the transcript or the persisted history.
 
 ### Status bar
 
+Type `/usage ` to choose `week`, `month`, `year` or `all`. The [usage report](../README.md#token-usage) includes retained traces across projects.
+
 The bottom row shows `model [effort] · mode · root · usage · [ctx n%]`.
 The top composer border shows activity, including `cancelling…` while a
 cancellation is pending. The bottom border shows the available keys.

@@ -106,7 +106,7 @@ export function getStaticPaths() {
       <section class="grid items-center gap-6 border-t border-rule py-12 md:grid-cols-2 md:gap-10 md:py-20 lg:gap-20">
         <div class:list={["@container", i % 2 === 1 && "md:order-last"]}>
           <p class="eyebrow">
-            0{i + 1} / {title} {anchor === "plugins" && m.source()}
+            0{i + 1} / {title}
           </p>
           <h2 class="heading text-balance max-sm:text-[min(9vw,2.25rem)]">
             <Phrases text={headline} />

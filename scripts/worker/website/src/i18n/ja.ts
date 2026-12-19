@@ -34,9 +34,8 @@ export default {
     plugins: "プラグイン",
     pluginsTitle: "レビュー項目を\nコマンドに。",
     pluginsBody:
-      "JavaScript ファイル一つでターミナルとデスクトップアプリに /review を追加できます。どちらも QuickJS を内蔵しているため、Node.js は不要です。プレビューはソースからビルドしてお試しください。",
+      "JavaScript ファイル一つでターミナルとデスクトップアプリに /review を追加できます。どちらも QuickJS を内蔵しているため、Node.js は不要です。",
     pluginsLink: "JavaScript プラグインの使い方と作り方",
-    source: "· ソース版プレビュー",
     example: "例",
     compatible: "OpenAI 互換",
     badge: "プレビュー · リリースノート",
@@ -80,7 +79,7 @@ export default {
     debug: "デバッグと復旧",
     debugBody: "実行履歴を再生し、チェックポイントから再開して、複数の変更案とテスト結果を比較します。",
     unscheduled: "時期未定",
-    source: "ソース版プレビュー",
+    released: "リリース済み",
     planned: "計画中",
     preview: "プレビュー",
     intro: "予定は変更される場合があります。現在の機能は[リリースノート](/releases)をご覧ください。",
@@ -115,6 +114,9 @@ export default {
     build: "ソースからビルド",
   },
   release: {
+    plugins: "JavaScript プラグイン",
+    usage: "使用量とトレース",
+    models: "モデルと TUI",
     title: "リリース",
     description: "Oven の最新版、過去のバージョン、今後の変更を確認できます。",
     choose: "バージョンを選択",
@@ -327,6 +329,7 @@ export default {
     configure: "プロバイダーの設定",
     showPlan: "モードとリストを表示し、`/plan on` または `/plan off` で切り替え",
     manage: "[プラグインの確認と管理](#plugins)",
+    usage: "モデル別のトークン使用量とキャッシュヒット数を表示（week、month、year、all）",
     workflow: "既定の設定で目標を実装・レビュー",
     agents: "サブエージェントの一覧、表示、停止",
     summarize: "履歴を要約して空きを確保",
@@ -423,7 +426,7 @@ export default {
   },
   plugins: {
     intro:
-      "変更点やテスト漏れの確認をよく頼むなら、`/review` にまとめておくと便利です。**v0.2.0 の配布版**はプラグイン未対応です。[Oven のソースコード](https://github.com/guuzaa/oven)を入手し、リポジトリのルートで次のどちらかを実行してください。",
+      "v0.3.0 以降はターミナル版とデスクトップ版の両方でプラグインを使えます。レビューのチェックリストを `/review` にまとめると、どちらでも呼び出せます。",
     installBody:
       "[review.js](#write-plugins) をこのプロジェクトの `.oven/plugins/` または全体の `~/.oven/plugins/` に保存します。必要ならフォルダーを作成し、`/plugins reload` の後に `/plugins` で検出を確認します。",
     inspect:

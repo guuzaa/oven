@@ -34,9 +34,8 @@ export default {
     plugins: "플러그인",
     pluginsTitle: "검토 목록을\n 명령 하나로 만드세요.",
     pluginsBody:
-      "JavaScript 파일 하나로 터미널과 데스크톱 앱에 /review를 추가하세요. 두 앱 모두 QuickJS를 내장해 Node.js를 설치할 필요가 없습니다. 미리 보려면 소스에서 빌드하세요.",
+      "JavaScript 파일 하나로 터미널과 데스크톱 앱에 /review를 추가하세요. 두 앱 모두 QuickJS를 내장해 Node.js를 설치할 필요가 없습니다.",
     pluginsLink: "JavaScript 플러그인 사용 및 작성",
-    source: "· 소스 미리 보기",
     example: "예시",
     compatible: "OpenAI 호환",
     badge: "미리 보기 · 릴리스 노트",
@@ -82,7 +81,7 @@ export default {
     debug: "디버깅 및 복구",
     debugBody: "실행 기록을 재생하고 체크포인트에서 다시 시작해 변경안과 테스트 결과를 비교합니다.",
     unscheduled: "일정 미정",
-    source: "소스 미리 보기",
+    released: "출시됨",
     planned: "계획 중",
     preview: "미리 보기",
     intro: "계획은 바뀔 수 있습니다. 현재 제공되는 기능은 [릴리스 노트](/releases)를 확인하세요.",
@@ -117,6 +116,9 @@ export default {
     build: "소스에서 빌드",
   },
   release: {
+    plugins: "JavaScript 플러그인",
+    usage: "사용량 및 실행 기록",
+    models: "모델 및 TUI",
     title: "릴리스",
     description: "Oven의 최신 버전과 이전 버전, 예정된 변경 사항을 살펴보세요.",
     choose: "버전 선택",
@@ -328,6 +330,7 @@ export default {
     configure: "제공업체 설정",
     showPlan: "모드와 목록 표시. `/plan on` 또는 `/plan off`로 전환",
     manage: "[플러그인 검토 및 관리](#plugins)",
+    usage: "모델별 토큰 사용량과 캐시 적중량 확인 (week, month, year, all)",
     workflow: "기본 프로필로 목표 구현 및 검토",
     agents: "하위 에이전트 목록 조회, 열기 및 중지",
     summarize: "기록 요약으로 컨텍스트 확보",
@@ -424,7 +427,7 @@ export default {
   },
   plugins: {
     intro:
-      "코드 변경 사항과 빠진 테스트를 자주 확인한다면 `/review` 명령으로 저장해 두세요. **v0.2.0 배포판**은 플러그인을 지원하지 않습니다. [Oven 소스 코드](https://github.com/guuzaa/oven)를 내려받고 저장소 최상위 폴더에서 아래 명령 중 하나를 실행하세요.",
+      "v0.3.0부터 터미널과 데스크톱 배포판 모두 플러그인을 지원합니다. 검토할 항목을 `/review` 명령으로 저장하면 두 앱에서 모두 사용할 수 있습니다.",
     installBody:
       "[review.js](#write-plugins)를 프로젝트용 `.oven/plugins/` 또는 공통 `~/.oven/plugins/`에 저장하세요. 필요하면 폴더를 만드세요. `/plugins reload` 후 `/plugins`로 인식 여부를 확인하세요.",
     inspect:

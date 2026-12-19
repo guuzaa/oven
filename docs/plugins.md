@@ -1,6 +1,6 @@
 # JavaScript plugins in Oven
 
-This guide covers the v0.3.0 development branch. The v0.2.0 release predates plugins. QuickJS is embedded in the CLI and desktop executable. You can use either client without installing JavaScript or configuring plugins.
+Oven v0.3.0 embeds QuickJS in the CLI and desktop app. Plugins are optional and need no separate runtime.
 
 See [JavaScript types and offline tests](runtime.md#test-javascript-tools) for editor completion and fixture-based testing. See [runtime profiles](runtime.md) to change the built-in tools, modes, roles and prompt.
 
@@ -20,6 +20,10 @@ cargo run --locked -p oven-js --example js_test -- examples/js-tests/commands.js
 Use `/plugins` to list plugins and `/plugins close` to dismiss the inspector. Set `OVEN_NO_PLUGINS=1` **before launch** to skip external plugins and the user profile JavaScript script. The bundled `/loop` remains available with the default profile. To uninstall a plugin, disable it, remove its files and reload. Each running client owns its own session. Run `/plugins reload` in other open clients to apply revocations. A reload checks existing approvals even if another plugin fails discovery.
 
 Only approve code you trust. A plugin can influence model requests and tool choices. A hook can receive a candidate answer or tool arguments. Each plugin worker runs with the same OS privileges as Oven. Process separation limits the impact of crashes but provides no permission sandbox. The host exposes no general file, shell or network library to JavaScript. Agent tools still use Oven’s normal permissions.
+
+## Moving from the Lua prototype
+
+The development builds that used Lua loaded `.lua` files. Oven v0.3.0 loads JavaScript instead. Port callbacks to [API 1](#api-1) and use [review.js](../examples/plugins/review.js) or the [directory example](../examples/plugins/review/) as a starting point. Move the old package out of the plugin directory before installing its replacement. Run `/plugins reload`, inspect the new source and approve it again. Lua approvals do not transfer.
 
 ## Recover from a stopped plugin
 
@@ -210,4 +214,4 @@ Copy the entire [review directory](../examples/plugins/review/) instead of the s
 
 Use `/plugins reload` after editing files. Inspect the changed plugin to see the diff and approve the new snapshot. A failed replacement keeps the last active version for this session while its approval remains valid. On a fresh launch, changed code stays inactive until approved. Approvals are local to the user and bound to the source path and snapshot.
 
-For completion, use [the plugin types](../runtime/types/oven.d.ts). API versions are independent of Oven releases. Keep `@api 1` until migrating every callback to a newer supported version. Unsupported API versions fail discovery. For the design and measurements, see the [decision record](plugin-decisions.md) and [work report](plugin-work-report.md).
+For completion, use [the plugin types](../runtime/types/oven.d.ts). API versions are independent of Oven releases. Keep `@api 1` until migrating every callback to a newer supported version. Unsupported API versions fail discovery. For the design and measurements, see the [decision record](plugin-decisions.md) and [QuickJS measurements](quickjs-performance.md).

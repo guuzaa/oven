@@ -28,10 +28,9 @@ Oven reads and edits your files, runs shell commands, delegates to subagents and
 
 ## JavaScript plugins
 
-[QuickJS integration](docs/quickjs.md)
-
-The `plugin` branch embeds QuickJS in both clients. [Build from source](#build-from-source)
-to try it. The v0.2.0 downloads predate plugin support.
+Starting with v0.3.0, both [downloads](https://oven.paulden.site/downloads)
+embed [QuickJS](docs/quickjs.md). Plugins run without Node.js. If you tried
+the Lua prototype, follow the [migration notes](docs/plugins.md#moving-from-the-lua-prototype).
 
 ### Try a code review
 
@@ -60,7 +59,7 @@ The [review package](examples/plugins/review/) adds a tool, template, module and
 Install it **instead of** the single file because both use the same ID.
 See [find-context.js](examples/plugins/find-context.js) for workspace reads and
 [plan-execute.js](examples/plugins/plan-execute.js) for a two-stage workflow.
-The [plugin work report](docs/plugin-work-report.md) covers design choices and measurements.
+See the [QuickJS benchmarks](docs/quickjs-performance.md) and [design decisions](docs/plugin-decisions.md).
 
 ## Install
 
@@ -296,7 +295,9 @@ and subagents in saved session traces and retained temporary runs. Cached
 context tokens are part of input. A dash (—) means cache usage was unavailable,
 and ≥ marks a lower bound when only some requests reported it. Deleted
 traces and runs with tracing disabled are missing from these counts. The
-report runs locally and makes no model request.
+report runs locally and makes no model request. New traces attribute each
+step to its selected model, including changes during a turn. Older traces
+can only identify the model recorded at the start of each turn.
 
 ## Traces
 
@@ -306,6 +307,8 @@ its history. Session history has no automatic count or size limit. The first
 read in the desktop timeline or a new turn imports matching records from
 the project's legacy `.oven/trace/` directory if present. Original files
 stay in place because one run may contain turns from several sessions.
+After upgrading, open Trace for an older session to include its imported
+records in the usage report. Refresh the report after the import.
 
 New records contain identifiers, model and tool names, usage, timings and
 outcomes. They omit prompts, reasoning, responses and tool output. Older
@@ -333,7 +336,7 @@ build the CLI and libraries. On macOS and Windows, use
 `cargo run -p oven-desktop` for the [desktop preview](docs/desktop.md).
 
 ```bash
-# From the root of the plugin checkout
+# From the repository root
 cargo build --release --locked -p oven-cli
 ./target/release/oven
 ```

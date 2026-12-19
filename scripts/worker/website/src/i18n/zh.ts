@@ -30,9 +30,8 @@ export default {
     plugins: "插件",
     pluginsTitle: "用一条命令\n执行审查清单。",
     pluginsBody:
-      "用一个 JavaScript 文件就能给终端和桌面版添加 /review 命令。两个客户端都内置 QuickJS，无需安装 Node.js。请从源码构建以试用插件。",
+      "用一个 JavaScript 文件就能给终端和桌面版添加 /review 命令。两个客户端都内置 QuickJS，无需安装 Node.js。",
     pluginsLink: "使用和编写 JavaScript 插件",
-    source: "· 源码预览",
     example: "示例",
     compatible: "兼容 OpenAI",
     badge: "预览版 · 更新日志",
@@ -74,7 +73,7 @@ export default {
     debug: "调试与恢复",
     debugBody: "回放执行记录，从检查点重新开始，比较不同的改动和测试结果。",
     unscheduled: "时间待定",
-    source: "源码预览",
+    released: "已发布",
     planned: "计划中",
     preview: "预览版",
     intro: "计划可能调整。已上线的功能请查看[更新日志](/releases)。",
@@ -109,6 +108,9 @@ export default {
     build: "从源码构建",
   },
   release: {
+    plugins: "JavaScript 插件",
+    usage: "用量与执行记录",
+    models: "模型与终端界面",
     title: "版本记录",
     description: "浏览 Oven 最新版本、历史版本和即将发布的改动。",
     choose: "选择版本",
@@ -310,6 +312,7 @@ export default {
     configure: "配置服务商",
     showPlan: "查看模式和清单。用 `/plan on` 或 `/plan off` 切换",
     manage: "[检查和管理插件](#plugins)",
+    usage: "按模型查看 Token 用量和缓存命中量，可选 week、month、year 或 all",
     workflow: "按默认配置实现并审查目标",
     agents: "列出、打开或停止子智能体",
     summarize: "总结历史，释放上下文",
@@ -399,7 +402,7 @@ export default {
   },
   plugins: {
     intro:
-      "经常让 Oven 检查改动、找出漏测的地方？把这段要求存成 `/review`，下次输入命令就能用。**v0.2.0 下载版**还不支持插件。请先下载 [Oven 源码](https://github.com/guuzaa/oven)，在仓库根目录运行下方对应的命令。",
+      "从 v0.3.0 起，终端和桌面下载版都支持插件。把检查改动和测试遗漏的要求保存为 `/review`，在任一客户端输入命令即可复用。",
     installBody:
       "将 [review.js](#write-plugins) 存入项目的 `.oven/plugins/` 或全局的 `~/.oven/plugins/`。必要时创建目录。运行 `/plugins reload`，再用 `/plugins` 确认已发现插件。",
     inspect:
