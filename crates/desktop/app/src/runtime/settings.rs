@@ -94,6 +94,7 @@ fn persist(path: &Path, source: &str, text: &str) -> Result<(), Key> {
     file.write_all(text.as_bytes())
         .and_then(|_| file.as_file().sync_all())
         .map_err(|_| Key::ConfigFailed)?;
+    let _lock = oven_host::lock_update(path).map_err(|_| Key::ConfigFailed)?;
     if read(path)? != source {
         return Err(Key::ConfigChanged);
     }

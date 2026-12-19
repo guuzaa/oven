@@ -425,3 +425,14 @@ mod tests {
         }
     }
 }
+
+impl Subscribers {
+    pub(crate) fn forward(&self, kind: AppEventKind) {
+        let event = Arc::new(AppEvent { kind });
+        let mut routes = self.lock();
+        if let Some(tx) = &routes.ui {
+            let _ = tx.send(event.clone());
+        }
+        routes.frontends.retain(|tx| tx.send(event.clone()).is_ok());
+    }
+}

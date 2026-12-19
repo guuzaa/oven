@@ -179,3 +179,11 @@ mod tests {
         assert!(warning.contains("low"), "{warning}");
     }
 }
+
+impl Shared {
+    pub(crate) fn writer_id(&self) -> Option<String> {
+        self.session
+            .upgrade()
+            .map(|store| store.current().id().to_owned())
+    }
+}

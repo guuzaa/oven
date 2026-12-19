@@ -48,7 +48,11 @@ impl Plugins {
     pub(super) fn new(root: &Path, config: Option<&Path>, backend: Arc<dyn PluginRuntime>) -> Self {
         let home = config
             .and_then(Path::parent)
-            .filter(|_| std::env::var_os("OVEN_NO_PLUGINS").is_none())
+            .filter(|_| {
+                oven_host::environment::var("OVEN_NO_PLUGINS")
+                    .ok()
+                    .is_none()
+            })
             .map(Path::to_owned);
         Self {
             home,

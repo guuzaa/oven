@@ -32,6 +32,7 @@ use crate::provider::{Provider, ProviderError, ProviderKind, ProviderName};
 /// ```
 #[derive(Debug)]
 pub struct ProviderBuilder {
+    client: Option<reqwest::Client>,
     kind: Option<ProviderKind>,
     provider_name: Option<ProviderName>,
     api_key: Option<SecretString>,
@@ -43,6 +44,7 @@ pub struct ProviderBuilder {
 impl Default for ProviderBuilder {
     fn default() -> Self {
         Self {
+            client: None,
             kind: None,
             provider_name: None,
             api_key: None,
@@ -54,6 +56,10 @@ impl Default for ProviderBuilder {
 }
 
 impl ProviderBuilder {
+    pub fn http_client(mut self, client: reqwest::Client) -> Self {
+        self.client = Some(client);
+        self
+    }
     /// 创建一个不绑定协议的 builder。`build()` 使用该厂商的默认协议。
     pub fn provider() -> Self {
         Self::default()
@@ -193,20 +199,26 @@ impl ProviderBuilder {
         };
 
         match kind {
-            ProviderKind::Completions => Ok(Box::new(CompletionsProvider::with_models(
-                base_url,
-                provider_name,
-                api_key,
-                models,
-                self.extra_headers,
-            ))),
-            ProviderKind::Responses => Ok(Box::new(ResponsesProvider::with_models(
-                base_url,
-                provider_name,
-                api_key,
-                models,
-                self.extra_headers,
-            ))),
+            ProviderKind::Completions => Ok(Box::new(
+                CompletionsProvider::with_models(
+                    base_url,
+                    provider_name,
+                    api_key,
+                    models,
+                    self.extra_headers,
+                )
+                .with_client(self.client),
+            )),
+            ProviderKind::Responses => Ok(Box::new(
+                ResponsesProvider::with_models(
+                    base_url,
+                    provider_name,
+                    api_key,
+                    models,
+                    self.extra_headers,
+                )
+                .with_client(self.client),
+            )),
             ProviderKind::Messages => Err(ProviderError::UnsupportedProvider {
                 kind,
                 name: provider_name,

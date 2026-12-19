@@ -29,10 +29,37 @@ starts. Its exit status reports whether the process started successfully.
 `--amnesia` skips durable memory for the run, including one-shot queries.
 Desktop opens a new chat and rejects these session options.
 
-If another terminal or Desktop already has the session open for writing,
-`oven -s ID` and `oven -c` open a read-only view. Scroll with the arrow keys
-or Page Up and Page Down. Press End to follow the latest saved messages.
-Press `q` to exit. After the writer closes, run `oven -s ID` again to write.
+### Sharing an interactive session
+
+Run `oven -s ID` in the same project to join a running chat. `oven -c`
+prefers an active session in the project and falls back to saved history.
+The first client controls the session. Later clients follow the live
+response in read-only mode. Scroll with the arrow keys or Page Up and
+Page Down, press End to follow, or press `q` to leave. When the controller
+leaves, the oldest remaining reader takes control, including any pending
+approval. Rejoining does not displace that controller.
+
+Both executables can start the local server on demand. They use a private
+Unix socket or a Windows named pipe under the same user profile. No
+separate installation or startup command is required. One-shot queries
+(`oven -Q`), help and version checks run without starting the service.
+
+When the last client leaves an idle session, Oven releases it. A running
+turn or pending question gets **60 seconds** to reconnect. Open the same
+session from either interface to continue. If the turn finishes sooner,
+Oven saves the result and releases the runtime. At expiry Oven cancels
+outstanding work. Approvals are never granted by timeout. Once all clients
+and runtimes are gone the server exits. A server crash loses in-flight work.
+Reopen saved history and check tool effects before retrying a command.
+
+The client that starts or restores the runtime supplies its execution
+environment. Handoff preserves that environment, including PATH, proxy
+settings and provider overrides. After the runtime closes, the next opener
+supplies fresh values. Only selected variables are forwarded. Shell, Git,
+MCP and plugin subprocesses do not inherit Oven provider overrides. See
+[the environment allowlist](../crates/oven-host/src/environment.rs).
+If an older standalone writer holds the file lock, the saved-history
+reader requires reopening after that writer exits.
 
 The CLI launches a separate executable without linking GPUI. It looks
 beside the CLI and in the [desktop install locations](desktop.md#install-the-desktop-preview).

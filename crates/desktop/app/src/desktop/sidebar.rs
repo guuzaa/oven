@@ -82,6 +82,7 @@ pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group
 
 pub(super) struct Sidebar {
     pub revision: u64,
+    remote: Vec<oven_client::Summary>,
     saved: runtime::ProjectHistory,
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
@@ -123,6 +124,7 @@ impl Sidebar {
             filtering: false,
             recent: Default::default(),
             loading_history: true,
+            remote: Vec::new(),
             saved: Default::default(),
             removed: Default::default(),
             expanded: Default::default(),
@@ -143,6 +145,22 @@ impl Sidebar {
     }
     pub fn timestamps_visible(&self) -> bool {
         self.open && (!self.expanded.is_empty() || self.filtering)
+    }
+    pub fn directory(&mut self, list: Vec<oven_client::Summary>) -> Vec<PathBuf> {
+        let roots = self
+            .remote
+            .iter()
+            .filter(|old| !list.iter().any(|new| new.id == old.id))
+            .map(|s| s.root.clone())
+            .collect();
+        self.merge_recent(
+            list.iter()
+                .filter(|s| s.active)
+                .map(|s| s.root.clone())
+                .collect(),
+        );
+        self.remote = list;
+        roots
     }
     pub fn merge_recent(&mut self, roots: Vec<PathBuf>) {
         self.invalidate();
@@ -318,7 +336,7 @@ impl Sidebar {
         cx: &App,
     ) -> Vec<Group> {
         let query = self.search.read(cx).text.trim().to_lowercase();
-        let live_ids: std::collections::HashSet<_> = live
+        let mut live_ids: std::collections::HashSet<_> = live
             .values()
             .filter_map(|c| c.frame.levels.session.id.as_deref())
             .collect();
@@ -357,6 +375,21 @@ impl Sidebar {
                             title: title.into(),
                             modified: c.modified,
                         }))
+                    }
+                }
+                for remote in self.remote.iter().filter(|s| &s.root == root && s.active) {
+                    if !live_ids.insert(&remote.id) {
+                        continue;
+                    }
+                    let title = remote.title.as_deref().unwrap_or(&remote.id);
+                    if folder_match || title.to_lowercase().contains(&query) {
+                        chats.push(std::rc::Rc::new(Item {
+                            target: Target::Saved(root.clone(), remote.id.clone()),
+                            pinned: self.pins.saved.contains(&remote.id),
+                            title: format!("{} {title}", if remote.waiting { "◉" } else { "●" })
+                                .into(),
+                            modified: Some(std::time::SystemTime::now()),
+                        }));
                     }
                 }
                 let limit = query.is_empty().then(|| self.session_limit(root));

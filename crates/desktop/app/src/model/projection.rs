@@ -63,6 +63,11 @@ impl Projection {
             plugin_notice: initial.plugin_notice,
         }
     }
+    pub fn resume(&mut self, app: &oven_app::App) {
+        let processed = self.frame.commands_processed;
+        *self = Self::new(app.state(), app.startup_notice());
+        self.frame.commands_processed = processed;
+    }
     pub fn snapshot(&self) -> Frame {
         let mut frame = self.frame.clone();
         if frame.awaiting_turn

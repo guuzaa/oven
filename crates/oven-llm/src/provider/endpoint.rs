@@ -21,7 +21,7 @@ pub(crate) struct Endpoint {
     pub api_key: SecretString,
     pub extra_headers: HeaderMap,
     model_catalog: HashMap<ModelId, ModelInfo>,
-    client: reqwest::Client,
+    pub(super) client: reqwest::Client,
 }
 
 impl Endpoint {

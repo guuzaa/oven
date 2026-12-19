@@ -164,6 +164,7 @@ async fn connect_stdio(
     root: &Path,
 ) -> Result<Vec<McpTool>, String> {
     let mut cmd = Command::new(&cfg.command);
+    oven_host::environment::configure(&mut cmd);
     cmd.args(&cfg.args);
     for (key, value) in &cfg.env {
         cmd.env(key, value);
@@ -202,7 +203,12 @@ async fn connect_http(server_id: &str, cfg: &McpServerConfig) -> Result<Vec<McpT
         config = config.custom_headers(headers);
     }
 
-    let transport = StreamableHttpClientTransport::from_config(config);
+    let transport = if let Some((rules, exclude)) = oven_host::environment::proxies() {
+        let client = session_client(rules, exclude.as_deref())?;
+        StreamableHttpClientTransport::with_client(client, config)
+    } else {
+        StreamableHttpClientTransport::from_config(config)
+    };
     let client = tokio::time::timeout(
         CONNECT_TIMEOUT,
         serve_client(Listings::default(), transport),
@@ -211,6 +217,42 @@ async fn connect_http(server_id: &str, cfg: &McpServerConfig) -> Result<Vec<McpT
     .map_err(|_| "connect timed out".to_string())?
     .map_err(|e| format!("handshake: {e}"))?;
     collect_tools(server_id, Arc::new(client)).await
+}
+
+fn session_client(
+    rules: Vec<(&str, String)>,
+    exclude: Option<&str>,
+) -> Result<reqwest_mcp::Client, String> {
+    use reqwest_mcp::{Client, NoProxy, Proxy, redirect::Policy};
+    // Keep rmcp's restrictions on forwarding bodies and custom headers.
+    let redirects = Policy::custom(|attempt| {
+        if matches!(attempt.status().as_u16(), 307 | 308)
+            && attempt.previous().len() <= 5
+            && attempt
+                .previous()
+                .first()
+                .is_some_and(|u| u.origin() == attempt.url().origin())
+        {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    let mut builder = Client::builder()
+        .no_proxy()
+        .pool_max_idle_per_host(0)
+        .redirect(redirects);
+    for (key, url) in rules {
+        let proxy = match key {
+            "HTTPS_PROXY" => Proxy::https(url.as_str()),
+            "HTTP_PROXY" => Proxy::http(url.as_str()),
+            _ => Proxy::all(url.as_str()),
+        };
+        if let Ok(proxy) = proxy {
+            builder = builder.proxy(proxy.no_proxy(exclude.and_then(NoProxy::from_string)));
+        }
+    }
+    builder.build().map_err(|e| e.to_string())
 }
 
 async fn collect_tools(server_id: &str, client: Client) -> Result<Vec<McpTool>, String> {

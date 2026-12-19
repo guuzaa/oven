@@ -44,6 +44,12 @@ pub(crate) struct Frame {
 }
 
 impl<P> HttpProvider<P> {
+    pub(super) fn with_client(mut self, client: Option<reqwest::Client>) -> Self {
+        if let Some(client) = client {
+            self.endpoint.client = client;
+        }
+        self
+    }
     /// 构造一个不带静态模型元数据、不带额外请求头的 provider（显式指定
     /// `base_url`，可用于 `Custom` 服务商）。
     pub fn with_base_url(

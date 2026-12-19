@@ -65,6 +65,7 @@ pub(super) struct Chat {
     pub(super) modified: Option<std::time::SystemTime>,
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
+    pub(super) visible: Option<tokio::sync::watch::Sender<bool>>,
     pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
     pub(super) rename: Option<mpsc::UnboundedSender<super::runtime::Rename>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
@@ -138,6 +139,7 @@ impl Chat {
             modified,
             root,
             tx,
+            visible: None,
             retry_writer: None,
             rename: None,
             done,
@@ -253,7 +255,8 @@ impl Chat {
             && self.idle()
     }
     pub(super) fn unused_composer(&self, cx: &App) -> bool {
-        self.frame.levels.session.id.is_none()
+        (self.frame.levels.session.id.is_none()
+            || self.visible.is_some() && self.frame.levels.session.title.is_none())
             && self.show_empty_chat()
             && self.composer.last.is_empty()
             && self.can_evict(cx)
@@ -394,6 +397,7 @@ impl Chat {
     ) -> tokio::sync::watch::Receiver<Frame> {
         self.commands_sent = 0;
         self.tx = conn.send;
+        self.visible = Some(conn.visible);
         self.retry_writer = Some(conn.retry_writer);
         self.rename = Some(conn.rename);
         self.notes.store = conn.memory;

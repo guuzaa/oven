@@ -75,10 +75,7 @@ impl Ui {
         }
         if self.app.is_read_only() {
             f.render_widget(
-                Line::styled(
-                    "Read-only · q exit · reopen after the writer closes",
-                    theme::dim(),
-                ),
+                Line::styled("Read-only · q exit · waiting for control", theme::dim()),
                 regions.input,
             );
             self.status.draw_bar(f, regions.status, &self.state);

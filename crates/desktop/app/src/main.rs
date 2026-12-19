@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 fn main() -> anyhow::Result<()> {
     oven_app::init_plugin_processes();
+    oven_server::init();
     let started = std::time::Instant::now();
     let mut args = std::env::args_os().skip(1);
     let first = args.next();

@@ -336,3 +336,53 @@ fn large_edits_keep_order_and_counts_across_chunk_boundaries() {
     );
     assert_eq!(file.diff(), format!("{diff}\n- 删除\n+ 替换"));
 }
+
+#[test]
+fn shared_session_visibility_transfers_control_both_ways() {
+    isolated(
+        "runtime::tests::shared_session_visibility_transfers_control_both_ways",
+        async {
+            let root = std::env::current_dir().unwrap();
+            let server = tokio::spawn(oven_server::serve());
+            while !oven_client::wire::directory().unwrap().join("pid").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let (quit, stop) = watch::channel(false);
+            let (ready, rx) = tokio::sync::oneshot::channel();
+            let desktop = tokio::spawn(connect_with(root.clone(), None, stop, ready, true));
+            let mut connection = rx.await.unwrap().unwrap();
+            let id = connection
+                .frames
+                .borrow()
+                .levels
+                .session
+                .id
+                .clone()
+                .unwrap();
+            let terminal = oven_client::open(&root, Some(&id), false).await.unwrap();
+            let _events = terminal.subscribe();
+            assert!(terminal.is_read_only());
+            let mut state = terminal.watch_state();
+            connection.visible.send(false).unwrap();
+            state
+                .wait_for(|s| !s.levels.session.read_only)
+                .await
+                .unwrap();
+            connection.visible.send(true).unwrap();
+            connection
+                .frames
+                .wait_for(|f| f.levels.session.read_only)
+                .await
+                .unwrap();
+            terminal.shutdown().await;
+            connection
+                .frames
+                .wait_for(|f| !f.levels.session.read_only)
+                .await
+                .unwrap();
+            quit.send(true).unwrap();
+            desktop.await.unwrap();
+            server.await.unwrap().unwrap();
+        },
+    );
+}
