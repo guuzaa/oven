@@ -206,6 +206,7 @@ impl Snapshot for SidebarKey {
 pub(super) struct HeaderKey {
     style: TranscriptContext,
     sidebar: Pixels,
+    fullscreen: bool,
     settings: bool,
     width: Pixels,
     title: String,
@@ -225,6 +226,7 @@ impl Snapshot for HeaderKey {
                 lang: s.lang,
             },
             sidebar: s.visible_sidebar(w),
+            fullscreen: w.is_fullscreen(),
             settings: s.in_settings(),
             width: w.viewport_size().width,
             title: s.sidebar.title(c, s.lang),

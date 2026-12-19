@@ -3,6 +3,28 @@ use crate::desktop::commands;
 use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
 
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[gpui::test]
+fn collapsed_sidebar_and_title_follow_fullscreen(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.cx.simulate_keystrokes("secondary-b");
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.dispatch_action(commands::ThemeChoice(appearance));
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            for left in [16., 88.] {
+                ui.cx.dispatch_action(commands::FullScreen);
+                ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+                let toggle = ui.cx.debug_bounds("toggle-sidebar").unwrap();
+                let title = ui.cx.debug_bounds("chat-title").unwrap();
+                assert_eq!(toggle.left(), px(left));
+                assert_eq!(title.left(), toggle.right() + px(4.));
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn menus_follow_language_and_project_availability(cx: &mut TestAppContext) {
     let (d, mut cx) = desktop(cx);

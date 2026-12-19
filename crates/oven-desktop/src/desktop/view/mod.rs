@@ -204,7 +204,7 @@ impl Desktop {
             .h(px(ui::HEADER))
             .px_4()
             .gap_1()
-            .pl(sidebar::header_padding(visible))
+            .pl(sidebar::header_padding(w, visible))
             .border_b_1()
             .border_color(rgb(t.line));
         let panel = c.background_panel();
@@ -547,7 +547,7 @@ impl Render for Desktop {
                 )
             })
             .when(active.is_some(), |root| {
-                root.child(self.sidebar_toggle(visible, cx))
+                root.child(self.sidebar_toggle(w, visible, cx))
             })
             .children(self.resize_layer(cx))
             .children(self.popup(cx))

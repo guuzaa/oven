@@ -29,16 +29,20 @@ pub(super) fn width(w: &Window) -> Pixels {
 
 const TOGGLE_WIDTH: f32 = 32.;
 const INSET: f32 = 16.;
-const TOGGLE_MIN_X: f32 = if cfg!(target_os = "macos") {
-    88. // Clear the traffic lights.
-} else if cfg!(windows) {
-    INSET + 80. + 4. // Oven menu and gap.
-} else {
-    INSET
-};
 
-pub(super) fn header_padding(visible: Pixels) -> Pixels {
-    (px(TOGGLE_MIN_X + TOGGLE_WIDTH + 4.) - visible).max(px(INSET))
+fn toggle_left(w: &Window, visible: Pixels) -> Pixels {
+    let min_x = if cfg!(target_os = "macos") && !w.is_fullscreen() {
+        88. // Clear the traffic lights.
+    } else if cfg!(windows) {
+        INSET + 80. + 4. // Oven menu and gap.
+    } else {
+        INSET
+    };
+    (visible - px(INSET + TOGGLE_WIDTH)).max(px(min_x))
+}
+
+pub(super) fn header_padding(w: &Window, visible: Pixels) -> Pixels {
+    (toggle_left(w, visible) + px(TOGGLE_WIDTH + 4.) - visible).max(px(INSET))
 }
 
 impl Desktop {
@@ -50,7 +54,12 @@ impl Desktop {
         self.theme
     }
 
-    pub(super) fn sidebar_toggle(&self, visible: Pixels, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn sidebar_toggle(
+        &self,
+        w: &Window,
+        visible: Pixels,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let label = if self.sidebar.open {
             Key::HideSidebar
         } else {
@@ -61,7 +70,7 @@ impl Desktop {
             .debug_selector(|| "toggle-sidebar".into())
             .aria_expanded(self.sidebar.open)
             .absolute()
-            .left((visible - px(INSET + TOGGLE_WIDTH)).max(px(TOGGLE_MIN_X)))
+            .left(toggle_left(w, visible))
             .top(px((ui::HEADER - ui::CONTROL) / 2.))
             .w(px(TOGGLE_WIDTH))
             .occlude()
