@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 use unicode_width::UnicodeWidthStr;
 
+use super::list::truncate_str;
 use crate::core::theme;
 
 /// A wrapped prompt with a fixed heading and a separate strip of choices.
@@ -77,6 +78,56 @@ impl ScrollableText {
         self.playing = None;
     }
 
+    fn heading(&self, title: &str, total: u16, width: usize, allow_play: bool) -> Line<'static> {
+        let short = title.rsplit_once(" · ").map(|(_, name)| name);
+        let mut hint = String::new();
+        if self.limit > 0 {
+            let range = format!("{}–{}/{}", self.offset + 1, self.offset + self.page, total);
+            hint = format!("{range} · PgUp/PgDn");
+            if allow_play {
+                let action = if self.playing.is_some() {
+                    "pause"
+                } else {
+                    "play"
+                };
+                if hint.width() + action.len() + " · space ".width() <= width {
+                    hint.push_str(&format!(" · space {action}"));
+                }
+            }
+            if let Some(name) = short
+                && name.width() + 3 + hint.width() > width
+            {
+                hint = format!("{range} · Pg↑↓");
+            }
+            if hint.width() > width
+                || short.is_some_and(|name| name.width() + 3 + hint.width() > width)
+            {
+                hint = range;
+            }
+        }
+        let mut heading = Line::default();
+        let gap = if hint.is_empty() { 0 } else { 3 };
+        let room = width.saturating_sub(hint.width() + gap);
+        // Preserve the tool name when the full approval title won't fit.
+        let label = if title.width() <= room {
+            title.to_owned()
+        } else if let Some(name) = short {
+            truncate_str(name, room)
+        } else if hint.is_empty() {
+            truncate_str(title, width)
+        } else {
+            String::new()
+        };
+        if !label.is_empty() {
+            heading.push_span(Span::styled(label, theme::approval()));
+            if !hint.is_empty() {
+                heading.push_span(Span::styled(" · ", theme::dim()));
+            }
+        }
+        heading.push_span(Span::styled(hint, theme::dim()));
+        heading
+    }
+
     /// Return the rows reserved for the choices. Keep at least one text row
     /// even when the terminal is too short to show every choice.
     pub fn draw(
@@ -110,28 +161,8 @@ impl ScrollableText {
             self.pause();
         }
         if heading > 0 {
-            let mut heading_text = title.to_owned();
-            if self.limit > 0 {
-                let range = format!("{}–{}/{}", self.offset + 1, self.offset + self.page, total);
-                let action = if self.playing.is_some() {
-                    "pause"
-                } else {
-                    "play"
-                };
-                let mut hint = format!("{range} · PgUp/PgDn");
-                if allow_play {
-                    hint.push_str(&format!(" · space {action}"));
-                }
-                heading_text = if title.width() + hint.width() + 3 <= usize::from(area.width) {
-                    format!("{title} · {hint}")
-                } else {
-                    hint
-                };
-            }
-            f.render_widget(
-                Line::styled(heading_text, theme::accent()),
-                Rect { height: 1, ..area },
-            );
+            let heading = self.heading(title, total, usize::from(area.width), allow_play);
+            f.render_widget(heading, Rect { height: 1, ..area });
         }
         let body = Rect {
             y: area.y + heading,

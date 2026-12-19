@@ -12,7 +12,6 @@ use super::list;
 use crate::core::theme;
 
 const KEEP: &str = "keep current";
-const EMPTY_HINT: &str = "no choices";
 
 const NAME_ITEMS: [(&str, &str); 7] = [
     ("openai", "OpenAI"),
@@ -157,7 +156,11 @@ impl SetupWizard {
                 list::draw_choice_list(
                     f,
                     area,
-                    EMPTY_HINT,
+                    if self.stage == Stage::Name {
+                        "no matching providers"
+                    } else {
+                        "no matching protocols"
+                    },
                     self.matches().into_iter().map(|idx| items[idx]),
                     self.selected,
                 );
@@ -170,7 +173,10 @@ impl SetupWizard {
                 } else {
                     "api_key · empty keeps saved"
                 };
-                Self::draw_label(f, area, label);
+                let provider = self.draft.name.as_ref().or(self.current.name.as_ref());
+                let label =
+                    provider.map_or_else(|| label.to_owned(), |name| format!("{label} · {name}"));
+                Self::draw_label(f, area, &label);
             }
         }
     }
@@ -220,6 +226,7 @@ impl SetupWizard {
                 let Some(id) = self.selected_id() else {
                     return SetupWizardAction::Handled;
                 };
+                self.draft = ProviderConfig::default();
                 match id {
                     KEEP => {
                         self.draft.name = None;
@@ -267,6 +274,9 @@ impl SetupWizard {
                     _ => Stage::Name,
                 };
                 self.enter_stage(back);
+                if back == Stage::CustomName {
+                    self.buffer = self.draft.name.clone().unwrap_or_default();
+                }
                 SetupWizardAction::Handled
             }
             _ => SetupWizardAction::Handled,
@@ -299,6 +309,7 @@ impl SetupWizard {
             }
             KeyCode::Esc => {
                 self.enter_stage(Stage::BaseUrl);
+                self.buffer = self.draft.base_url.clone().unwrap_or_default();
                 SetupWizardAction::Handled
             }
             _ => self.handle_list_key(key),
@@ -324,8 +335,18 @@ impl SetupWizard {
             KeyCode::Esc => {
                 if self.draft.base_url.is_some() {
                     self.enter_stage(Stage::Protocol);
+                    self.selected = PROTOCOL_ITEMS
+                        .iter()
+                        .position(|(id, _)| {
+                            ProviderConfig::parse_protocol(id) == self.draft.protocol
+                        })
+                        .unwrap_or_default();
                 } else {
                     self.enter_stage(Stage::Name);
+                    self.selected = NAME_ITEMS
+                        .iter()
+                        .position(|(id, _)| *id == self.draft.name.as_deref().unwrap_or(KEEP))
+                        .unwrap_or_default();
                 }
                 SetupWizardAction::Handled
             }
@@ -335,9 +356,9 @@ impl SetupWizard {
 
     fn requires_new_key(&self) -> bool {
         let Some(name) = self.draft.name.as_deref() else {
-            return false;
+            return self.current.needs_setup();
         };
-        if self.current.name.as_deref() == Some(name) {
+        if self.current.name.as_deref() == Some(name) && self.current.has_api_key {
             return false;
         }
         !self.configured.iter().any(|s| s == name)
@@ -461,10 +482,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfigured_default_has_no_saved_key_to_keep() {
+        let mut w = SetupWizard::new(ProviderView {
+            name: Some("deepseek".into()),
+            ..Default::default()
+        });
+        w.open();
+        w.handle_key(key(KeyCode::Enter));
+        assert!(w.requires_new_key());
+        assert!(matches!(
+            w.handle_key(key(KeyCode::Enter)),
+            SetupWizardAction::Handled
+        ));
+        assert_eq!(w.stage, Stage::ApiKey);
+    }
+
+    #[test]
     fn keep_current_with_empty_key_closes() {
         let mut w = SetupWizard::new(ProviderView {
             name: Some("openai".into()),
             model: Some("openai/gpt-4o".into()),
+            has_api_key: true,
             ..Default::default()
         });
         w.open();

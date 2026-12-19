@@ -42,7 +42,7 @@ platform    the OS the screens draw on
 | `runtime` | `runtime/ui/mod.rs` | the `Ui` handle: the event loop, the command outbox, quitting |
 | | `runtime/ui/event.rs` | app events onto the screen: routing, overlay prompts, a submitted prompt |
 | | `runtime/ui/keys.rs` | terminal input: paste bursts, mouse, the key router, the `Esc` decision |
-| | `runtime/ui/prompt.rs` | the overlay prompts: tool approval, loop limit, a question, and the answer the composer types |
+| | `runtime/ui/prompt.rs` | the overlay prompts: tool approval, loop limit, a question, and the separate reply editor |
 | | `runtime/ui/views.rs` | one transcript per subagent, the strip's selection and hold, and the viewer |
 | | `runtime/ui/draw.rs` | the frame: layout, the bands, the composer hint |
 | `widgets` | `widgets/transcript/` | the scrolling conversation: rows, wrapping, selection, tool bursts |
@@ -94,13 +94,13 @@ reports those itself.
 
 `apply_event` maps each event onto four things:
 
-- `Ui`'s own `state.agents` / `rewinding` / `quit` / `esc_confirm_until`, the
+- `Ui`'s own `state.agents` / `rewinding` / `quit` / `esc_confirm`, the
   viewer (`focus`), and the strip's copy of the registry
 - transcript, status and todos widgets via `on_event` — and, for an
   event whose `agent_id` is not the driver's, only that subagent's transcript
 - overlay prompts (`OverlayPrompt`) for tool approval, loop limit, and a
   question from the `answer` tool that is answered either by picking an offered
-  option or by typing into the composer. The prompt closes when
+  option or by typing into a separate reply editor. The prompt closes when
   `RequestResolved` names the request it was opened for. A local answer closes
   it immediately; the event covers a reply or a drop that happened elsewhere,
   including the turn ending while the request was still open
@@ -122,15 +122,13 @@ transcript; shell prompts come back in their bang form. During a rewind the
 user cannot submit before the backend has truncated history; that event then
 rebuilds the transcript from the truncated history.
 
-The resolved action only fires when Esc is pressed twice inside
-`ESC_CONFIRM_WINDOW` (1 s), so a stray press cannot cancel a turn or rewind the
-transcript. The first press arms it and the status bar switches to the
-`EscArmed` hint; the arm expires on the next tick after the window closes, and
-any other key drops it. An action the key cannot perform (`Ignore`) never arms
-anything. That `Ignore` is also what hides a finished strip that is only
-still up so a transcript can be reopened. A rewind is not that `Esc`: the
-first press arms, the composer says `esc again to confirm`, and the confirm
-puts the message back. The strip stays.
+Withdrawal, cancellation and rewind require two presses within
+`ESC_CONFIRM_WINDOW` (1 s). The first press names the pending action.
+The second only confirms the same action and, for withdrawal, the same
+queued input ID. Another key or a paste clears the confirmation.
+With no queued input, Esc leaves the subagent viewer immediately. It can also
+dismiss a finished strip if there is no other action. Rewinding restores the
+prompt to the composer and leaves the strip open.
 
 ### Component contract
 
@@ -183,7 +181,11 @@ counter used for animations).
 └──────────────────────────┘
 ```
 
-Questions and approvals open above the composer. Scroll the text with the
+Questions and approvals temporarily replace the composer with choices and
+keyboard hints. Select `Answer…` or `Other…` to type in a separate editor.
+Esc returns to the options and keeps the unfinished answer for that question.
+The original draft, attachments and any open picker stay intact. A request also
+takes focus while a subagent transcript is open. Scroll the text with the
 wheel or PgUp/PgDn. The choices stay below the text. Space toggles automatic
 scrolling for a question until you start typing. Long selected options scroll
 horizontally and the left and right arrows move them manually. After a reply,
@@ -218,7 +220,7 @@ line kind, border state, and status segment.
 | Module | Role |
 | --- | --- |
 | `widgets/input.rs` | multi-line composer; dispatches to the four overlays; dynamic height; border colour encodes mode |
-| `widgets/question_prompt.rs` | the `answer` tool's question: options plus an `Other…` row that hands the composer the keystrokes |
+| `widgets/question_prompt.rs` | question options and a private reply editor |
 | `widgets/status.rs` | bottom status row plus the transient reply toast |
 | `widgets/transcript/` | scrolling conversation, streaming, selection, tool grouping |
 | `widgets/setup_wizard.rs` | staged provider configuration |
@@ -288,9 +290,11 @@ fast path.
 current` and `custom`) → custom gateway id → base URL → protocol → api key. The
 provider and protocol stages are lists narrowed by typed characters, shown in the
 input box, with Tab completing the highlighted id into it. Text stages echo what
-is typed; the api key stage shows `*` per character. `requires_
-new_key` compares the draft provider against the current one and the configured
-slug set, so switching to an already-configured provider keeps its saved key.
+is typed. The API key stage shows one `*` per character and names the target
+provider. A blank value keeps a configured key. A preselected provider without
+a key still requires one. Esc goes back to the previous step, restoring a
+gateway ID, URL or protocol selection. Closing the automatic startup wizard
+returns to a blank composer.
 The wizard never stores anything itself — it composes `/setup name=… api_key=…`
 and submits it as a command. `display_user_input` redacts `api_key=…` before the
 line reaches the transcript or the persisted history.
@@ -299,22 +303,25 @@ line reaches the transcript or the persisted history.
 
 Type `/usage ` to choose `week`, `month`, `year` or `all`. The [usage report](../README.md#token-usage) includes retained traces across projects.
 
-The bottom row shows `model [effort] · mode · root · usage · [ctx n%]`.
+The bottom row shows `model [effort] · mode · root · ctx · cache` when
+available. On narrow terminals, the rightmost segments disappear first.
+The model label can drop its provider prefix and end in `…` to keep the
+current mode visible.
+
 The top composer border shows activity, including `cancelling…` while a
-cancellation is pending. The bottom border shows the available keys.
+cancellation is pending. The bottom border shows whole key and action pairs.
+If the terminal is too short for a border, the status row can carry the
+active picker, reply or confirmation keys.
 
-| Hint | Text |
+| Context | Available keys |
 | --- | --- |
-| `Idle` | `shift-tab mode · enter send · alt-enter newline · esc undo` |
-| `Busy` | `shift-tab mode · esc cancel · enter queue` |
-| `Slash` | `tab fill · enter · esc` |
-| `Modal` | `enter · esc` |
-| `Approval` | `enter/y approve · esc/n reject · ctrl-c cancel` |
-| `LoopLimit` | `enter/y continue · esc/n exit · ctrl-c cancel` |
-| `EscArmed` | `esc again to confirm` |
-
-When the row does not fit, the hint is dropped and the left side is truncated
-with `…` by display width.
+| Idle | Enter sends, Alt+Enter adds a line, Shift+Tab changes mode. Esc offers undo when a prompt can be rewound. |
+| Busy | Esc cancels, Enter queues. A queued message takes priority on Esc. |
+| Completion | Arrows move, Tab fills, Esc closes. The Enter hint changes from fill to run for a complete command. |
+| Approval | Y approves, N or Esc rejects. Enter confirms the highlighted choice. |
+| Loop limit | Y continues, N or Esc exits. Enter confirms the highlighted choice. |
+| Question | Enter picks or sends an answer. Esc backs out of editing or skips the question. |
+| Confirmation | `esc again to undo`, `esc again to cancel` or `esc again to withdraw` |
 
 Notifications appear in the bottom-right corner of the transcript. A short
 message stays for three seconds. Each extra wrapped line adds one second,
@@ -463,7 +470,7 @@ jumps straight back to the driver. That `Esc` is the one that acts on a single p
 `EscAction::acts_immediately` — because it throws nothing away (the transcript
 is still there to reopen) and a screen that ignores the first `Esc` reads as one
 you are stuck on. Every other `Esc` still waits for a confirmation. The row that
-replaces the composer says so: `explore#1 · running · ↑↓ switch · esc back ·
+replaces the composer says so: `explore#1 · running · esc back · ↑↓ switch ·
 pgup/pgdn scroll · x stop`. `state.agents` counts the ones still working, which is what keeps
 the frame ticking so their clocks move while the driver is idle — `state.busy`,
 the driver's own turn, stays false so the composer is still free to send.

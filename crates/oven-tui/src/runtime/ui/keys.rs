@@ -10,12 +10,11 @@ use ratatui::layout::Rect;
 
 use crate::core::component::{Action, KeyResult};
 use crate::core::esc::{ESC_CONFIRM_WINDOW, EscAction};
-use crate::core::hint;
 use crate::core::keys::is_mode_toggle;
 use crate::core::paste::{self, Burst};
 use crate::widgets::input::Overlay;
 
-use super::prompt::PromptFlow;
+use super::prompt::{OverlayPrompt, PromptFlow};
 use super::{Outbox, Ui};
 
 /// Lines a modified arrow scrolls a subagent's transcript by. A plain arrow
@@ -49,40 +48,41 @@ impl Ui {
                             return Ok(true);
                         }
                     }
-                    Burst::Paste(text) => {
-                        self.clear_esc_confirm();
-                        self.input.paste(&text);
-                        self.suppress_completions();
-                    }
+                    Burst::Paste(text) => self.paste(&text),
                 }
                 if let Some(ev) = trailing {
                     return self.handle_term_event(ev);
                 }
             }
-            Event::Paste(text) => {
-                self.clear_esc_confirm();
-                self.input.paste(&text);
-                self.suppress_completions();
-            }
+            Event::Paste(text) => self.paste(&text),
             Event::Mouse(mouse) => self.handle_mouse(mouse, self.agents_area),
             _ => {}
         }
         Ok(false)
     }
 
+    fn paste(&mut self, text: &str) {
+        self.esc_confirm = None;
+        if let Some(answer) = self.prompt.as_mut().and_then(OverlayPrompt::answer_mut) {
+            answer.paste(text);
+        } else if self.prompt.is_none() && self.views.focused_id().is_none() {
+            self.input.paste(text);
+        }
+    }
+
     fn handle_mouse(&mut self, mouse: MouseEvent, agents_area: Option<Rect>) {
         if self.status.mouse(mouse) {
             return;
         }
-        if self.views.focused_id().is_none()
-            && self
-                .prompt
-                .as_mut()
-                .is_some_and(|prompt| prompt.mouse(mouse))
+        if self
+            .prompt
+            .as_mut()
+            .is_some_and(|prompt| prompt.mouse(mouse))
         {
             return;
         }
-        if let Some(area) = agents_area
+        if self.prompt.is_none()
+            && let Some(area) = agents_area
             && let Some(id) = self.views.row_at(area, mouse.row)
             && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left))
         {
@@ -102,7 +102,7 @@ impl Ui {
             }
             // The composer is not drawn while a viewer is open, so there is
             // nothing under the mouse there to hand the event to either.
-            KeyResult::Ignored if self.views.focused_id().is_none() => {
+            KeyResult::Ignored if self.views.focused_id().is_none() && self.prompt.is_none() => {
                 self.input.handle_mouse(mouse, &self.state);
             }
             _ => {}
@@ -110,25 +110,15 @@ impl Ui {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
-        let esc_armed = self.esc_armed();
-        self.clear_esc_confirm();
+        let pending = self
+            .esc_confirm
+            .take()
+            .filter(|(until, _)| Instant::now() < *until)
+            .map(|(_, action)| action);
         let result = match self.handle_prompt_key(key) {
             PromptFlow::Kept | PromptFlow::Closed => return false,
-            PromptFlow::Typing => {
-                if self.input.has_attachments()
-                    && key.code == KeyCode::Enter
-                    && !key.modifiers.contains(KeyModifiers::ALT)
-                {
-                    self.status
-                        .set_reply("Remove attachments before answering a text question".into());
-                    return false;
-                }
-                let result = self.input.handle_key(key, &self.state);
-                self.suppress_completions();
-                result
-            }
             PromptFlow::Free if self.views.focused_id().is_some() => {
-                self.handle_viewer_key(key, esc_armed)
+                self.handle_viewer_key(key, pending)
             }
             PromptFlow::Free => match key.code {
                 KeyCode::Char('y')
@@ -168,7 +158,7 @@ impl Ui {
                     }));
                     KeyResult::Handled
                 }
-                KeyCode::Esc if self.input.overlay() == Overlay::None => self.handle_esc(esc_armed),
+                KeyCode::Esc if self.input.overlay() == Overlay::None => self.handle_esc(pending),
                 // Plain Enter during rewind would submit before history is truncated.
                 KeyCode::Enter if self.rewinding && key.modifiers.is_empty() => KeyResult::Handled,
                 _ => {
@@ -196,9 +186,6 @@ impl Ui {
             }
             KeyResult::Action(Action::Queue(text)) => {
                 self.views.release();
-                if self.answer_question_with(&text) {
-                    return false;
-                }
                 if self.image_action(&text, true) {
                     return false;
                 }
@@ -207,9 +194,6 @@ impl Ui {
                 false
             }
             KeyResult::Action(Action::Submit(text)) => {
-                if self.answer_question_with(&text) {
-                    return false;
-                }
                 self.views.release();
                 self.status.clear_reply();
                 if self.image_action(&text, false) {
@@ -221,9 +205,6 @@ impl Ui {
                 false
             }
             KeyResult::Action(Action::QuietSubmit(text)) => {
-                if self.answer_question_with(&text) {
-                    return false;
-                }
                 let input = self.app.classify(&text);
                 self.outbox.push(Outbox::Quiet(input));
                 false
@@ -243,19 +224,6 @@ impl Ui {
             self.input.overlay(),
             self.input.is_blank(),
         )
-    }
-
-    /// What the composer border should say about the strip. A settled strip
-    /// offers "esc close" only when Esc would actually hide it. A rewind,
-    /// a cancel, or a queued message still owns that key.
-    pub(super) fn strip_hint(&self) -> hint::Strip {
-        let strip = self.views.strip_band(self.strip_nav());
-        if matches!(strip, hint::Strip::Open { settled: true })
-            && !matches!(self.esc_action(), EscAction::Ignore)
-        {
-            return hint::Strip::Open { settled: false };
-        }
-        strip
     }
 
     /// Moves the strip highlight, or opens it on Enter. False when the key
@@ -284,9 +252,9 @@ impl Ui {
     /// still quits. A plain arrow moves to the next agent in the strip,
     /// including the driver; an arrow with a modifier scrolls that
     /// transcript one line. `PgUp`/`PgDn` and the wheel scroll it too.
-    fn handle_viewer_key(&mut self, key: KeyEvent, esc_armed: bool) -> KeyResult {
+    fn handle_viewer_key(&mut self, key: KeyEvent, pending: Option<EscAction>) -> KeyResult {
         match key.code {
-            KeyCode::Esc => return self.handle_esc(esc_armed),
+            KeyCode::Esc => return self.handle_esc(pending),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 return KeyResult::Action(Action::Quit);
             }
@@ -322,24 +290,19 @@ impl Ui {
     /// True when the hint was still on screen and has to be painted away.
     pub(super) fn expire_esc_confirm(&mut self) -> bool {
         if self
-            .esc_confirm_until
-            .is_some_and(|until| Instant::now() >= until)
+            .esc_confirm
+            .as_ref()
+            .is_some_and(|(until, _)| Instant::now() >= *until)
         {
-            self.esc_confirm_until = None;
+            self.esc_confirm = None;
             return true;
         }
         false
     }
 
-    /// Drops a pending arm, so nothing but a second Esc inside the window
-    /// confirms the first one.
-    pub(super) fn clear_esc_confirm(&mut self) {
-        self.esc_confirm_until = None;
-    }
-
     /// The first press only arms the action the status bar announces; the
     /// second, inside the window, performs it.
-    pub(super) fn handle_esc(&mut self, armed: bool) -> KeyResult {
+    fn handle_esc(&mut self, pending: Option<EscAction>) -> KeyResult {
         let action = self.esc_action();
         // A finished strip stays up so its transcript can be reopened. Esc
         // hides it only when the key has nothing else to do. A rewind still
@@ -348,8 +311,8 @@ impl Ui {
             self.views.dismiss_settled();
             return KeyResult::Handled;
         }
-        if !armed && !action.acts_immediately() {
-            self.esc_confirm_until = Some(Instant::now() + ESC_CONFIRM_WINDOW);
+        if pending.as_ref() != Some(&action) && !action.acts_immediately() {
+            self.esc_confirm = Some((Instant::now() + ESC_CONFIRM_WINDOW, action));
             return KeyResult::Handled;
         }
         match action {
@@ -357,17 +320,8 @@ impl Ui {
                 self.views.close();
                 KeyResult::Handled
             }
-            EscAction::PopQueue => {
-                if let Some(last) = self
-                    .state_rx
-                    .borrow()
-                    .queued_inputs
-                    .iter()
-                    .rfind(|q| q.deferred)
-                {
-                    self.outbox
-                        .push(Outbox::Command(Command::Withdraw { id: last.id }));
-                }
+            EscAction::PopQueue(id) => {
+                self.outbox.push(Outbox::Command(Command::Withdraw { id }));
                 KeyResult::Handled
             }
             EscAction::Cancel => KeyResult::Action(Action::Cancel),
@@ -397,11 +351,11 @@ impl Ui {
                 .queued_inputs
                 .iter()
                 .rfind(|q| q.deferred)
-                .map(|q| q.label.as_str()),
+                .map(|q| q.id),
             self.views.focused_id().is_some(),
             self.state.busy,
             self.rewinding,
-            self.transcript.rewind_text().as_deref(),
+            self.transcript.can_rewind(),
         )
     }
 }

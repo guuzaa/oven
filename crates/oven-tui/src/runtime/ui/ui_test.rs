@@ -74,18 +74,26 @@ fn composer_hint_follows_focus_then_state() {
     }
 
     assert_eq!(
-        composer_hint(&input(), None, Keys::resting(true, false, Strip::Off)),
+        composer_hint(
+            &input(),
+            None,
+            Keys::resting(EscAction::Cancel, false, Strip::Off)
+        ),
         Some(hint::BUSY)
     );
     assert_eq!(
-        composer_hint(&input(), None, Keys::resting(false, false, Strip::Off)),
+        composer_hint(
+            &input(),
+            None,
+            Keys::resting(EscAction::Ignore, false, Strip::Off)
+        ),
         Some(hint::IDLE)
     );
     assert_eq!(
         composer_hint(
             &input(),
             None,
-            Keys::resting(false, true, Strip::Open { settled: false })
+            Keys::resting(EscAction::Rewind, true, Strip::Open { settled: false })
         ),
         Some(hint::ESC_ARMED),
         "the armed Esc overrides the strip hint"
@@ -99,7 +107,7 @@ fn composer_hint_follows_focus_then_state() {
         composer_hint(
             &input(),
             Some(&question),
-            Keys::resting(false, false, Strip::Open { settled: true })
+            Keys::resting(EscAction::Ignore, false, Strip::Open { settled: true })
         ),
         Some(QuestionPrompt::HINT),
         "the prompt states its own keys"
@@ -108,7 +116,7 @@ fn composer_hint_follows_focus_then_state() {
         composer_hint(
             &input(),
             Some(&answering_prompt()),
-            Keys::resting(true, true, Strip::Open { settled: true })
+            Keys::resting(EscAction::Cancel, true, Strip::Open { settled: true })
         ),
         Some(hint::ANSWER)
     );
@@ -192,7 +200,8 @@ async fn a_typed_answer_is_not_submitted_as_a_prompt() {
     let root = tempdir::TempDir::new("oven-ui-answer").unwrap();
     let mut ui = test_ui(&root).await;
     ui.prompt = Some(answering_prompt());
-    ui.input.set_text(TEST_ANSWER);
+    ui.handle_term_event(crossterm::event::Event::Paste(TEST_ANSWER.into()))
+        .unwrap();
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -216,7 +225,8 @@ async fn a_typed_answer_is_not_queued_while_the_turn_runs() {
     let mut ui = test_ui(&root).await;
     ui.state.busy = true;
     ui.prompt = Some(answering_prompt());
-    ui.input.set_text(TEST_ANSWER);
+    ui.handle_term_event(crossterm::event::Event::Paste(TEST_ANSWER.into()))
+        .unwrap();
 
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
 
@@ -967,7 +977,7 @@ async fn an_armed_esc_turns_the_composer_border_red() {
     terminal.draw(|f| ui.draw(f)).unwrap();
     let idle = terminal.backend().buffer().clone();
     assert_eq!(
-        row_fg(&idle, hint::IDLE),
+        row_fg(&idle, hint::REWIND),
         theme::border_idle().fg,
         "the composer is idle until the Esc arms"
     );
@@ -1015,7 +1025,7 @@ async fn esc_on_a_settled_strip_confirms_a_rewind() {
     terminal.draw(|f| ui.draw(f)).unwrap();
     let before = buffer_text(terminal.backend().buffer());
     assert!(
-        before.contains(hint::STRIP),
+        before.contains("enter view · esc undo"),
         "a rewindable message keeps esc on undo: {before}"
     );
     assert!(
@@ -1055,7 +1065,7 @@ async fn an_expired_esc_arm_starts_over() {
     let mut ui = finished_turn_ui(&root).await;
 
     ui.handle_key(esc());
-    ui.esc_confirm_until = Some(Instant::now() - Duration::from_millis(1));
+    ui.esc_confirm = Some((Instant::now() - Duration::from_millis(1), EscAction::Rewind));
     ui.expire_esc_confirm();
     assert!(!ui.esc_armed(), "the window closed in between");
     ui.handle_key(esc());
@@ -1178,7 +1188,7 @@ async fn a_clean_idle_screen_sleeps_until_work_or_a_deadline() {
     ui.status.set_reply("queued".into());
     assert!(ui.needs_tick());
     ui.status.clear_reply();
-    ui.esc_confirm_until = Some(Instant::now());
+    ui.esc_confirm = Some((Instant::now(), EscAction::Rewind));
     assert!(ui.needs_tick());
     assert!(ui.expire_esc_confirm());
     assert!(!ui.needs_tick());

@@ -2,6 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
+use unicode_width::UnicodeWidthStr;
 
 use super::list::truncate_str;
 use crate::core::theme;
@@ -21,7 +22,7 @@ pub fn draw(f: &mut Frame<'_>, area: Rect, first: &str, extra: usize) {
     } else {
         String::new()
     };
-    let budget = inner_width.saturating_sub("queued · ".len() + extra.len());
+    let budget = inner_width.saturating_sub("queued · ".width() + extra.len());
     let preview = truncate_str(first, budget);
     let text = format!("queued · {preview}{extra}");
     f.render_widget(Paragraph::new(Span::styled(text, theme::dim())), area);

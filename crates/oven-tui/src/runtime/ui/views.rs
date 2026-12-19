@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use oven_app::{AgentId, NodeInfo};
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthStr;
 
+use crate::core::esc::EscAction;
 use crate::core::hint;
 use crate::widgets::agents;
 use crate::widgets::transcript::Transcript;
@@ -252,19 +254,25 @@ impl Views {
 
     /// While a subagent's transcript owns the screen the composer has no
     /// work to do, so its row states what the viewer answers to instead.
-    pub(super) fn draw_hint(&self, f: &mut Frame<'_>, area: Rect) {
+    pub(super) fn draw_hint(&self, f: &mut Frame<'_>, area: Rect, action: EscAction, armed: bool) {
         let Some(agent) = self
             .focus
             .and_then(|id| self.registry.iter().find(|agent| agent.id == id))
         else {
             return;
         };
-        let text = format!(
-            "{} · {} · {}",
-            agent.name,
-            agent.status.label(),
-            hint::VIEWER
-        );
+        let keys = match action {
+            EscAction::PopQueue(_) if armed => hint::WITHDRAW_ARMED,
+            EscAction::PopQueue(_) => hint::WITHDRAW,
+            _ => hint::VIEWER,
+        };
+        let width = usize::from(area.width);
+        let label = format!("{} · {} · ", agent.name, agent.status.label());
+        let text = if label.width() + keys.width() <= width {
+            format!("{label}{keys}")
+        } else {
+            hint::fit(keys, width).into_owned()
+        };
         agents::draw_hint(f, area, &text);
     }
 

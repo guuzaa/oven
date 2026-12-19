@@ -7,14 +7,14 @@ use super::scrollable_text::ScrollableText;
 
 const NO_CHOICES: &str = "no choices";
 const APPROVAL_TITLE: &str = "approval required";
-const APPROVAL_HINT: &str = "y approve · n reject · ctrl-c cancel";
+const APPROVAL_HINT: &str = "y approve · n reject · ↑↓ move · enter select · ctrl-c cancel";
 const APPROVAL_ITEMS: [(&str, &str); 2] = [
     ("Approve", "run this tool"),
     ("Reject", "do not run this tool"),
 ];
 
 const LOOP_LIMIT_TITLE: &str = "agent loop limit reached";
-const LOOP_LIMIT_HINT: &str = "y continue · n exit · ctrl-c cancel";
+const LOOP_LIMIT_HINT: &str = "y continue · n exit · ↑↓ move · enter select · ctrl-c cancel";
 const LOOP_LIMIT_ITEMS: [(&str, &str); 2] = [
     ("Continue", "run another round"),
     ("Exit", "stop this turn"),
@@ -86,8 +86,7 @@ impl ChoicePopup {
         }
     }
 
-    /// The keys this popup answers, shown on the composer border while it
-    /// is open.
+    /// Keys shown below the choices.
     pub(crate) fn hint(&self) -> &'static str {
         self.hint
     }
@@ -98,8 +97,14 @@ impl ChoicePopup {
         }
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => ChoicePopupAction::Confirm(self.selected),
-            KeyCode::Char('y') => ChoicePopupAction::Confirm(0),
-            KeyCode::Esc | KeyCode::Char('n') => {
+            KeyCode::Char('y' | 'Y')
+                if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+            {
+                ChoicePopupAction::Confirm(0)
+            }
+            KeyCode::Esc | KeyCode::Char('n' | 'N')
+                if key.modifiers.difference(KeyModifiers::SHIFT).is_empty() =>
+            {
                 ChoicePopupAction::Confirm(self.items.len().saturating_sub(1))
             }
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {

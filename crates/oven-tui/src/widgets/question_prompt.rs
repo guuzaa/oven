@@ -6,10 +6,12 @@ use ratatui::text::{Line, Span};
 
 use oven_app::QuestionOption;
 
+use super::input::AnswerInput;
 use super::list;
 use crate::core::theme;
 
 const TITLE: &str = "the agent is asking";
+const ANSWER_LABEL: &str = "Answer…";
 const OTHER_LABEL: &str = "Other…";
 const OTHER_DESCRIPTION: &str = "type your own answer";
 #[cfg(test)]
@@ -18,8 +20,6 @@ const TITLE_ROWS: u16 = 1;
 pub(crate) enum QuestionPromptAction {
     /// The prompt consumed the key.
     Handled,
-    /// The key belongs to the input box: the user is typing an answer.
-    Typing,
     /// The user picked this answer.
     Answered(String),
     /// The user skipped the question.
@@ -35,6 +35,7 @@ pub(crate) struct QuestionPrompt {
     options: Vec<QuestionOption>,
     selected: usize,
     typing: bool,
+    answer: Option<Box<AnswerInput>>,
     body: ScrollableText,
     marquee: Marquee,
 }
@@ -48,6 +49,7 @@ impl QuestionPrompt {
             options,
             selected: 0,
             typing: false,
+            answer: None,
             body: ScrollableText::default(),
             marquee: Marquee::default(),
         }
@@ -56,6 +58,10 @@ impl QuestionPrompt {
     /// Whether the prompt is waiting for text from the input box.
     pub(crate) fn awaits_typed_answer(&self) -> bool {
         self.typing
+    }
+
+    pub(crate) fn answer_mut(&mut self) -> Option<&mut AnswerInput> {
+        self.answer.as_deref_mut().filter(|_| self.typing)
     }
 
     fn rows(&self) -> usize {
@@ -83,12 +89,13 @@ impl QuestionPrompt {
         let first = (self.selected + 1).saturating_sub(usize::from(choices.height));
         for row in 0..choices.height {
             let index = first + usize::from(row);
-            let selected = index == self.selected;
+            let selected = !self.typing && index == self.selected;
             let (label, desc) = match self.options.get(index) {
                 Some(option) => (
                     option.label.as_str(),
                     option.description.as_deref().unwrap_or_default(),
                 ),
+                None if self.options.is_empty() => (ANSWER_LABEL, OTHER_DESCRIPTION),
                 None => (OTHER_LABEL, OTHER_DESCRIPTION),
             };
             let style = if selected {
@@ -124,13 +131,16 @@ impl QuestionPrompt {
         if self.body.page_key(key.code) {
             return QuestionPromptAction::Handled;
         }
-        if self.typing {
+        if let Some(answer) = self.answer_mut() {
             return match key.code {
                 KeyCode::Esc => {
                     self.typing = false;
                     QuestionPromptAction::Handled
                 }
-                _ => QuestionPromptAction::Typing,
+                _ => answer.handle_key(key).map_or(
+                    QuestionPromptAction::Handled,
+                    QuestionPromptAction::Answered,
+                ),
             };
         }
         match key.code {
@@ -147,6 +157,8 @@ impl QuestionPrompt {
                 // The "Other…" row: the input box takes over from here.
                 None => {
                     self.body.pause();
+                    self.answer
+                        .get_or_insert_with(|| Box::new(AnswerInput::new()));
                     self.typing = true;
                     QuestionPromptAction::Handled
                 }
@@ -235,12 +247,12 @@ mod tests {
         prompt.handle_key(key(KeyCode::Enter));
         assert!(matches!(
             prompt.handle_key(key(KeyCode::Char(' '))),
-            QuestionPromptAction::Typing
+            QuestionPromptAction::Handled
         ));
         prompt.handle_key(key(KeyCode::PageDown));
         let rows = render(&mut prompt, 6);
         assert!(rows[4].contains("B. 123"));
-        assert!(rows[5].contains(OTHER_LABEL));
+        assert!(rows[5].contains(ANSWER_LABEL));
     }
 
     #[test]
@@ -315,7 +327,7 @@ mod tests {
         assert!(prompt.awaits_typed_answer());
         assert!(matches!(
             prompt.handle_key(key(KeyCode::Char('d'))),
-            QuestionPromptAction::Typing
+            QuestionPromptAction::Handled
         ));
     }
 
@@ -398,7 +410,7 @@ mod tests {
             "every word of the question must be visible"
         );
         assert!(
-            rows.last().unwrap().contains(OTHER_LABEL),
+            rows.last().unwrap().contains(ANSWER_LABEL),
             "{:?}",
             rows.last()
         );

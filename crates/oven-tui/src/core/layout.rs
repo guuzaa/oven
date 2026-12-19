@@ -23,7 +23,12 @@ pub fn split(
     prompt_open: bool,
 ) -> Regions {
     let body = area.height.saturating_sub(STATUS_H);
-    let transcript_min = TRANSCRIPT_MIN.min(body);
+    // At five rows the prompt still needs its title, detail, choice and keys.
+    let transcript_min = if prompt_open && body <= 4 {
+        0
+    } else {
+        TRANSCRIPT_MIN.min(body)
+    };
     // Leave a page of the active prompt visible even with a multiline
     // answer, queued messages and an expanded task list.
     let available = body - transcript_min;

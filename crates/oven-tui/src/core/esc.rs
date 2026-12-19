@@ -1,15 +1,16 @@
 //! The overloaded `Esc` key: which action the screen is offering, and whether
 //! it waits for a second press.
 
+use oven_app::InputId;
 use std::time::Duration;
 
 /// `Esc` only acts when it is pressed twice inside this window, so a stray
 /// press cannot cancel a turn or rewind the transcript.
 pub const ESC_CONFIRM_WINDOW: Duration = Duration::from_secs(1);
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EscAction {
-    PopQueue,
+    PopQueue(InputId),
     CloseViewer,
     Cancel,
     Rewind,
@@ -26,14 +27,14 @@ impl EscAction {
     }
 
     pub fn new(
-        queued: Option<&str>,
+        queued: Option<InputId>,
         focused: bool,
         busy: bool,
         rewinding: bool,
-        last_user: Option<&str>,
+        can_rewind: bool,
     ) -> Self {
-        if queued.is_some() {
-            return EscAction::PopQueue;
+        if let Some(id) = queued {
+            return EscAction::PopQueue(id);
         }
         if focused {
             return EscAction::CloseViewer;
@@ -44,7 +45,7 @@ impl EscAction {
         if rewinding {
             return EscAction::Ignore;
         }
-        if last_user.is_some() {
+        if can_rewind {
             return EscAction::Rewind;
         }
         EscAction::Ignore
@@ -58,31 +59,31 @@ mod tests {
     #[test]
     fn esc_action_priority_queue_then_viewer_then_cancel_then_rewind() {
         assert!(matches!(
-            EscAction::new(Some("q"), true, true, false, Some("u")),
-            EscAction::PopQueue
+            EscAction::new(Some(InputId(1)), true, true, false, true),
+            EscAction::PopQueue(InputId(1))
         ));
         assert!(matches!(
-            EscAction::new(Some("q"), true, true, true, None),
-            EscAction::PopQueue
+            EscAction::new(Some(InputId(1)), true, true, true, false),
+            EscAction::PopQueue(InputId(1))
         ));
         assert!(matches!(
-            EscAction::new(None, true, true, false, Some("u")),
+            EscAction::new(None, true, true, false, true),
             EscAction::CloseViewer
         ));
         assert!(matches!(
-            EscAction::new(None, false, true, false, Some("u")),
+            EscAction::new(None, false, true, false, true),
             EscAction::Cancel
         ));
         assert!(matches!(
-            EscAction::new(None, false, false, true, Some("u")),
+            EscAction::new(None, false, false, true, true),
             EscAction::Ignore
         ));
         assert!(matches!(
-            EscAction::new(None, false, false, false, Some("u")),
+            EscAction::new(None, false, false, false, true),
             EscAction::Rewind
         ));
         assert!(matches!(
-            EscAction::new(None, false, false, false, None),
+            EscAction::new(None, false, false, false, false),
             EscAction::Ignore
         ));
     }
@@ -91,7 +92,7 @@ mod tests {
     fn only_leaving_a_view_acts_on_the_first_press() {
         assert!(EscAction::CloseViewer.acts_immediately());
         for action in [
-            EscAction::PopQueue,
+            EscAction::PopQueue(InputId(1)),
             EscAction::Cancel,
             EscAction::Rewind,
             EscAction::Ignore,

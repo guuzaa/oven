@@ -178,6 +178,10 @@ impl Transcript {
         self.sticky_prompt.is_some()
     }
 
+    pub(crate) fn can_rewind(&self) -> bool {
+        !self.prompt_rows.is_empty()
+    }
+
     pub(crate) fn rewind_text(&self) -> Option<String> {
         let row = &self.rows[*self.prompt_rows.last()?];
         Some(if row.kind == LineKind::Shell {

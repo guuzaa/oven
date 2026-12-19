@@ -4,7 +4,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::core::theme;
 
@@ -57,12 +57,12 @@ pub fn truncate_str(s: &str, max_width: usize) -> String {
     }
     let mut out = String::new();
     let mut width = 0;
-    for ch in s.chars() {
-        let cw = ch.width().unwrap_or(0);
+    for glyph in Line::from(s).styled_graphemes(Style::default()) {
+        let cw = glyph.symbol.width();
         if width + cw > max_width.saturating_sub(1) {
             break;
         }
-        out.push(ch);
+        out.push_str(glyph.symbol);
         width += cw;
     }
     out.push('…');
@@ -101,15 +101,27 @@ pub fn draw_choice_list<N, D, I>(
     let height = usize::from(area.height);
     // Use the rows actually assigned by the layout, including after a resize.
     let start = selected.saturating_sub(height - 1);
-    let mut lines = Vec::new();
-    for (row, (name, desc)) in items.enumerate().skip(start).take(height) {
+    let visible: Vec<_> = items
+        .skip(start)
+        .take(height)
+        .map(|(name, desc)| (name.into(), desc))
+        .collect();
+    let width = usize::from(area.width).saturating_sub(SELECTED_MARK.width());
+    // A long path or model id shouldn't squeeze every other description.
+    let column = visible
+        .iter()
+        .map(|(name, _)| name.width())
+        .filter(|&len| len <= width / 2)
+        .max()
+        .unwrap_or_default();
+    let mut lines = Vec::with_capacity(visible.len());
+    for (index, (name, desc)) in visible.into_iter().enumerate() {
+        let row = start + index;
         let (mark, name_style) = if row == selected {
             (SELECTED_MARK, theme::accent())
         } else {
             (IDLE_MARK, Style::default())
         };
-        let name = name.into();
-        let width = usize::from(area.width).saturating_sub(mark.width());
         let mut line = Line::from(vec![
             Span::styled(mark, name_style),
             Span::styled(truncate_str(&name, width), name_style),
@@ -123,9 +135,10 @@ pub fn draw_choice_list<N, D, I>(
         }
         if free > 2 {
             let desc = desc.into();
-            if !desc.is_empty() {
+            let gap = 2 + column.saturating_sub(name.width());
+            if !desc.is_empty() && free > gap + 1 {
                 line.push_span(Span::styled(
-                    format!("  {}", truncate_str(&desc, free - 2)),
+                    format!("{:gap$}{}", "", truncate_str(&desc, free - gap)),
                     theme::dim(),
                 ));
             }
@@ -155,6 +168,13 @@ mod tests {
     use super::*;
 
     const EMPTY_HINT: &str = "nothing to choose";
+
+    #[test]
+    fn truncation_keeps_emoji_sequences_and_wide_characters_whole() {
+        assert_eq!(truncate_str("中👩‍💻abc", 5), "中👩‍💻…");
+        assert_eq!(truncate_str("中文", 2), "…");
+        assert_eq!(truncate_str("中文", 0), "");
+    }
 
     #[test]
     fn cycle_wraps_both_directions() {
@@ -245,5 +265,6 @@ mod tests {
         assert!(row0.contains("  exit"), "{row0:?}");
         assert!(row1.contains("▸ clear"), "{row1:?}");
         assert!(!row0.contains("▸"), "{row0:?}");
+        assert!(row0.contains("exit   leave") && row1.contains("clear  wipe"));
     }
 }

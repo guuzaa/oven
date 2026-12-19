@@ -14,6 +14,7 @@ use ratatui::layout::Rect;
 use tokio::sync::{mpsc, watch};
 
 use crate::core::component::State;
+use crate::core::esc::EscAction;
 use crate::widgets::input::{InputView, Overlay};
 use crate::widgets::status::StatusBar;
 use crate::widgets::todos::TodosWidget;
@@ -51,8 +52,8 @@ pub struct Ui {
     /// The requests waiting to go to the app. The key handler is
     /// synchronous, so a request waits here until the event loop sends it.
     outbox: Vec<Outbox>,
-    /// Deadline for the Esc press that confirms a previous one.
-    esc_confirm_until: Option<Instant>,
+    /// A second Esc only confirms the action offered before this deadline.
+    esc_confirm: Option<(Instant, EscAction)>,
 
     transcript: Transcript,
     /// Every subagent, its own transcript, and the one on screen. The driver's
@@ -145,7 +146,7 @@ impl Ui {
 
             outbox: Vec::new(),
 
-            esc_confirm_until: None,
+            esc_confirm: None,
 
             transcript: Transcript::new(),
             views,
@@ -302,7 +303,7 @@ impl Ui {
 
     /// A clean, idle screen can sleep until an event arrives.
     fn needs_tick(&self) -> bool {
-        self.state.working() || self.status.reply_needs_tick() || self.esc_confirm_until.is_some()
+        self.state.working() || self.status.reply_needs_tick() || self.esc_confirm.is_some()
     }
 
     /// Follows the levels the app reports. What the driver is doing is read
@@ -428,8 +429,9 @@ impl Ui {
     }
 
     fn esc_armed(&self) -> bool {
-        self.esc_confirm_until
-            .is_some_and(|until| Instant::now() < until)
+        self.esc_confirm
+            .as_ref()
+            .is_some_and(|(until, action)| Instant::now() < *until && *action == self.esc_action())
     }
 }
 

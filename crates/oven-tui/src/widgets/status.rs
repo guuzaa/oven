@@ -14,6 +14,7 @@ use unicode_width::UnicodeWidthStr;
 mod toast;
 
 use self::toast::Toast;
+use super::list::truncate_str;
 use super::scrollable_text::Marquee;
 use crate::core::component::State;
 use crate::core::theme;
@@ -254,11 +255,22 @@ fn spin_frame(frame: u64) -> char {
     SPIN_FRAMES[usize::try_from(frame).unwrap_or(0) % SPIN_FRAMES.len()]
 }
 
-/// Drops the lowest-priority tail until the row fits `width`; the segment that
-/// survives alone is never sliced in half.
+/// Keep the active mode visible even if the model has a long provider prefix.
 fn fit(mut segments: Vec<Segment>, width: usize) -> Vec<Segment> {
-    while segments.len() > 1 && segments_width(&segments) > width {
+    while segments.len() > 2 && segments_width(&segments) > width {
         segments.pop();
+    }
+    if segments_width(&segments) > width {
+        let mode_width = segments[1].0.width();
+        let budget = width.saturating_sub(mode_width + SEP.width());
+        if budget < 2 {
+            segments.remove(0);
+            segments[0].0 = truncate_str(&segments[0].0, width);
+        } else {
+            let model = &segments[0].0;
+            let short = model.split_once('/').map_or(model.as_str(), |(_, id)| id);
+            segments[0].0 = truncate_str(short, budget);
+        }
     }
     segments
 }
@@ -461,6 +473,16 @@ mod tests {
             "{tight}"
         );
         assert!(!tight.contains(ROOT), "{tight}");
+    }
+
+    #[test]
+    fn small_status_rows_keep_the_mode_and_shorten_the_model() {
+        let bar = StatusBar::new("provider/long-model", Path::new(ROOT), Usage::default());
+        let mut state = State::new();
+        state.mode = AgentMode::Plan;
+        assert_eq!(row(17, &bar, &state), "long-model · plan");
+        assert_eq!(row(12, &bar, &state), "long… · plan");
+        assert_eq!(row(4, &bar, &state), "plan");
     }
 
     #[test]

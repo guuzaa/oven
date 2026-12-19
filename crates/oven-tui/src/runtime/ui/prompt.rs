@@ -4,6 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use crate::widgets::choice_popup::{ChoicePopup, ChoicePopupAction};
+use crate::widgets::input::AnswerInput;
 use crate::widgets::question_prompt::{QuestionPrompt, QuestionPromptAction};
 
 use super::Ui;
@@ -51,6 +52,13 @@ impl OverlayPrompt {
         matches!(self, Self::Question { popup, .. } if popup.awaits_typed_answer())
     }
 
+    pub(super) fn answer_mut(&mut self) -> Option<&mut AnswerInput> {
+        match self {
+            Self::Question { popup, .. } => popup.answer_mut(),
+            _ => None,
+        }
+    }
+
     pub(super) fn request_id(&self) -> UserRequestId {
         match self {
             Self::Approval { request_id, .. }
@@ -77,9 +85,6 @@ pub(super) enum PromptFlow {
     /// The prompt is finished with: it approved, answered, declined or
     /// cancelled, so it closes.
     Closed,
-    /// The open question expects its answer typed into the input box, which
-    /// therefore owns the key.
-    Typing,
 }
 
 impl Ui {
@@ -126,7 +131,6 @@ impl Ui {
             },
             OverlayPrompt::Question { request_id, popup } => match popup.handle_key(key) {
                 QuestionPromptAction::Handled => PromptFlow::Kept,
-                QuestionPromptAction::Typing => PromptFlow::Typing,
                 QuestionPromptAction::Answered(answer) => {
                     self.respond_question(*request_id, AnswerResponse::Answered { answer });
                     PromptFlow::Closed
@@ -141,42 +145,9 @@ impl Ui {
                 }
             },
         };
-        if matches!(flow, PromptFlow::Kept | PromptFlow::Typing) {
+        if matches!(flow, PromptFlow::Kept) {
             self.prompt = Some(prompt);
         }
         flow
-    }
-
-    /// Keeps the composer's completion popups shut while an answer is being
-    /// typed: they draw under the question prompt, and Tab would otherwise
-    /// complete command text straight into the answer.
-    pub(super) fn suppress_completions(&mut self) {
-        if self
-            .prompt
-            .as_ref()
-            .is_some_and(OverlayPrompt::awaits_typed_answer)
-        {
-            self.input.close_popups();
-        }
-    }
-
-    /// Routes submitted text to the open question when it is waiting for a
-    /// typed answer, returning whether the text was consumed as that answer.
-    pub(super) fn answer_question_with(&mut self, text: &str) -> bool {
-        let Some(OverlayPrompt::Question { request_id, popup }) = self.prompt.as_ref() else {
-            return false;
-        };
-        if !popup.awaits_typed_answer() {
-            return false;
-        }
-        let request_id = *request_id;
-        self.prompt = None;
-        self.respond_question(
-            request_id,
-            AnswerResponse::Answered {
-                answer: text.to_string(),
-            },
-        );
-        true
     }
 }

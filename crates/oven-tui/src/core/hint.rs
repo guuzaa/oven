@@ -1,15 +1,23 @@
 //! The keys that apply right now, as the composer border states them.
 
-pub const IDLE: &str = "enter send · shift-tab mode · esc undo";
-pub const VIEWER: &str = "↑↓ switch · esc back · pgup/pgdn scroll · x stop";
+use std::borrow::Cow;
+use unicode_width::UnicodeWidthStr;
+
+use super::esc::EscAction;
+
+pub const IDLE: &str = "enter send · alt-enter newline · shift-tab mode";
+pub const REWIND: &str = "enter send · alt-enter newline · shift-tab mode · esc undo";
+pub const VIEWER: &str = "esc back · ↑↓ switch · pgup/pgdn scroll · x stop";
 /// Arrows move a highlight. Enter is not live until one lands.
-pub const STRIP_SELECT: &str = "↑↓ select · esc undo";
+pub const STRIP_SELECT: &str = "↑↓ select";
 pub const STRIP_SELECT_BUSY: &str = "↑↓ select · esc cancel";
-pub const STRIP: &str = "↑↓ select · enter view · esc undo";
+pub const STRIP: &str = "↑↓ select · enter view";
 pub const STRIP_BUSY: &str = "↑↓ select · enter view · esc cancel";
 pub const STRIP_DONE: &str = "↑↓ select · enter view · esc close";
 pub const BUSY: &str = "esc cancel · enter queue";
-pub const ESC_ARMED: &str = "esc again to confirm";
+pub const ESC_ARMED: &str = "esc again to undo";
+pub const WITHDRAW: &str = "esc edit last queued";
+pub const WITHDRAW_ARMED: &str = "esc again to withdraw";
 pub const ANSWER: &str = "enter send · esc back";
 
 /// What an open overlay prompt states on the composer border.
@@ -37,21 +45,21 @@ pub enum Strip {
 
 /// The keys the composer border states, highest rank first: an open prompt,
 /// an overlay, an armed `Esc`, the subagent strip, a busy turn, then idle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keys {
     pub overlay: Option<&'static str>,
     pub prompt: Option<Prompt>,
-    pub busy: bool,
+    pub action: EscAction,
     pub esc_armed: bool,
     pub strip: Strip,
 }
 
 impl Keys {
-    pub fn resting(busy: bool, esc_armed: bool, strip: Strip) -> Self {
+    pub fn resting(action: EscAction, esc_armed: bool, strip: Strip) -> Self {
         Self {
             overlay: None,
             prompt: None,
-            busy,
+            action,
             esc_armed,
             strip,
         }
@@ -69,25 +77,64 @@ pub fn composer(keys: Keys) -> Option<&'static str> {
         return Some(hint);
     }
     if keys.esc_armed {
-        return Some(ESC_ARMED);
+        return Some(match keys.action {
+            EscAction::PopQueue(_) => WITHDRAW_ARMED,
+            EscAction::Cancel => "esc again to cancel",
+            _ => ESC_ARMED,
+        });
     }
-    let strip = match keys.strip {
-        Strip::Off => None,
-        Strip::Select => Some(if keys.busy {
-            STRIP_SELECT_BUSY
+    Some(match (keys.strip, keys.action) {
+        (Strip::Off, EscAction::Cancel) => BUSY,
+        (Strip::Off, EscAction::Rewind) => REWIND,
+        (Strip::Off, EscAction::PopQueue(_)) => "esc edit last queued · enter queue",
+        (Strip::Off, _) => IDLE,
+        (Strip::Select, EscAction::Cancel) => STRIP_SELECT_BUSY,
+        (Strip::Select, EscAction::Rewind) => "↑↓ select · esc undo",
+        (Strip::Select, EscAction::PopQueue(_)) => "↑↓ select · esc edit last queued",
+        (Strip::Select, _) => STRIP_SELECT,
+        (Strip::Open { .. }, EscAction::Cancel) => STRIP_BUSY,
+        (Strip::Open { .. }, EscAction::Rewind) => "↑↓ select · enter view · esc undo",
+        (Strip::Open { .. }, EscAction::PopQueue(_)) => {
+            "↑↓ select · enter view · esc edit last queued"
+        }
+        (Strip::Open { settled: true }, _) => STRIP_DONE,
+        (Strip::Open { .. }, _) => STRIP,
+    })
+}
+
+// Keep whole key/action pairs. Retain the way out of a popup if it fits.
+pub(crate) fn fit(hint: &str, width: usize) -> Cow<'_, str> {
+    if hint.width() <= width {
+        return Cow::Borrowed(hint);
+    }
+    if hint.starts_with("esc again ") && width >= "esc again".width() {
+        return Cow::Borrowed("esc again");
+    }
+    if hint.starts_with("y ") && width < "y approve · n reject".width() {
+        return Cow::Borrowed(match width {
+            12.. => "y yes · n no",
+            3.. => "y/n",
+            _ => "",
+        });
+    }
+    let mut keys: Vec<_> = hint.split(" · ").collect();
+    while keys.len() > 1 {
+        let remove = if keys.len() > 2 && keys.last().is_some_and(|key| key.starts_with("esc ")) {
+            keys.len() - 2
         } else {
-            STRIP_SELECT
-        }),
-        Strip::Open { settled } => Some(match (keys.busy, settled) {
-            (true, _) => STRIP_BUSY,
-            (false, true) => STRIP_DONE,
-            (false, false) => STRIP,
-        }),
-    };
-    if let Some(hint) = strip {
-        return Some(hint);
+            keys.len() - 1
+        };
+        keys.remove(remove);
+        let shorter = keys.join(" · ");
+        if shorter.width() <= width {
+            return Cow::Owned(shorter);
+        }
     }
-    Some(if keys.busy { BUSY } else { IDLE })
+    Cow::Borrowed(
+        hint.split(" · ")
+            .find(|key| key.width() <= width)
+            .unwrap_or_default(),
+    )
 }
 
 #[cfg(test)]
@@ -95,7 +142,28 @@ mod tests {
     use super::*;
 
     fn keys(busy: bool, esc_armed: bool, strip: Strip) -> Keys {
-        Keys::resting(busy, esc_armed, strip)
+        Keys::resting(
+            if busy {
+                EscAction::Cancel
+            } else {
+                EscAction::Ignore
+            },
+            esc_armed,
+            strip,
+        )
+    }
+
+    #[test]
+    fn compact_hints_keep_both_decisions_and_never_exceed_the_row() {
+        let approval = "y approve · n reject · ctrl-c cancel";
+        for width in 0..=60 {
+            for hint in [approval, REWIND, ANSWER, WITHDRAW_ARMED, VIEWER] {
+                assert!(fit(hint, width).width() <= width);
+            }
+        }
+        assert_eq!(fit(approval, 16), "y yes · n no");
+        assert_eq!(fit(ANSWER, 9), "esc back");
+        assert_eq!(fit(WITHDRAW_ARMED, 12), "esc again");
     }
 
     #[test]

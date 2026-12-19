@@ -1,8 +1,9 @@
 use ratatui::Frame;
+use ratatui::text::Line;
 
 use crate::core::hint::{self, Prompt};
-use crate::core::layout;
-use crate::widgets::input::InputView;
+use crate::core::{layout, theme};
+use crate::widgets::input::{InputView, fits_border};
 use crate::widgets::queue;
 
 use super::Ui;
@@ -15,13 +16,15 @@ impl Ui {
             preview.draw(f);
             return;
         }
-        let overlay_height = match self.prompt.as_ref() {
-            Some(prompt) => prompt.height(area.width),
-            None => self.input.overlay_height(),
-        };
-        let input_h = match self.views.viewer_rows() {
-            Some(rows) => rows,
-            None => self.input.height(area.width),
+        let (input_h, overlay_height) = if let Some(prompt) = &mut self.prompt {
+            let height = prompt
+                .answer_mut()
+                .map_or(1, |answer| answer.height(area.width));
+            (height, prompt.height(area.width))
+        } else if let Some(rows) = self.views.viewer_rows() {
+            (rows, 0)
+        } else {
+            (self.input.height(area.width), self.input.overlay_height())
         };
         let loading_image =
             self.importing.is_some() && self.views.focused_id().is_none() && self.prompt.is_none();
@@ -32,7 +35,8 @@ impl Ui {
                 snapshot.plugin_status.clone(),
             )
         };
-        let workflow = !status.is_empty() && self.views.focused_id().is_none();
+        let workflow =
+            !status.is_empty() && self.views.focused_id().is_none() && self.prompt.is_none();
         let mut queued = inputs.iter().filter(|q| q.deferred);
         let first = queued.next();
         let remaining = queued.count();
@@ -60,8 +64,9 @@ impl Ui {
         if let Some(todos) = regions.todos {
             self.todos.draw(f, todos);
         }
-        if self.views.focused_id().is_some() {
-            self.views.draw_hint(f, regions.input);
+        if self.views.focused_id().is_some() && self.prompt.is_none() {
+            self.views
+                .draw_hint(f, regions.input, self.esc_action(), self.esc_armed());
             self.status.draw_bar(f, regions.status, &self.state);
             self.status.draw_reply_overlay(f, regions.transcript);
             return;
@@ -86,26 +91,62 @@ impl Ui {
             input.y += 1;
             input.height -= 1;
         }
-        self.input.draw_composer(
-            f,
-            input,
-            &self.state,
-            composer_hint(
-                &self.input,
-                self.prompt.as_ref(),
-                hint::Keys::resting(self.state.busy, armed, self.strip_hint()),
+        let keys = composer_hint(
+            &self.input,
+            self.prompt.as_ref(),
+            hint::Keys::resting(
+                self.esc_action(),
+                armed,
+                self.views.strip_band(self.strip_nav()),
             ),
-            self.status
-                .activity_title(&self.state, self.prompt.is_some(), input),
-            armed,
         );
+        if let Some(prompt) = &mut self.prompt {
+            if let Some(answer) = prompt.answer_mut() {
+                answer.draw(
+                    f,
+                    input,
+                    self.status.activity_title(&self.state, true, input),
+                );
+            } else {
+                let text = hint::fit(keys.unwrap_or_default(), usize::from(input.width));
+                f.render_widget(Line::styled(text, theme::dim()), input);
+            }
+        } else {
+            self.input.draw_composer(
+                f,
+                input,
+                &self.state,
+                keys,
+                self.status.activity_title(&self.state, false, input),
+                armed,
+            );
+        }
         if let Some(overlay) = regions.overlay {
             match self.prompt.as_mut() {
                 Some(prompt) => prompt.draw(f, overlay),
                 None => self.input.draw_overlay(f, overlay, &self.app),
             }
         }
-        self.status.draw_bar(f, regions.status, &self.state);
+        let editing = self
+            .prompt
+            .as_ref()
+            .is_none_or(OverlayPrompt::awaits_typed_answer);
+        if editing
+            && !fits_border(input)
+            && !input.is_empty()
+            && (armed || self.prompt.is_some() || regions.overlay.is_some())
+            && let Some(keys) = keys
+        {
+            let text = hint::fit(keys, usize::from(regions.status.width));
+            let style = if armed {
+                theme::border_alert()
+            } else {
+                theme::dim()
+            };
+            f.render_widget(Line::styled(text, style), regions.status);
+        } else {
+            self.status.draw_bar(f, regions.status, &self.state);
+        }
         self.status.draw_reply_overlay(f, regions.transcript);
     }
 }

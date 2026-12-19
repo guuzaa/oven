@@ -27,6 +27,7 @@ use super::model_picker::{ModelPicker, ModelPickerAction};
 use super::setup_wizard::{SetupWizard, SetupWizardAction};
 use super::slash_command_popup::{SlashCommandPopup, SlashCommandPopupAction};
 use crate::core::component::{Action, KeyResult, State};
+use crate::core::hint;
 use crate::core::shell;
 use crate::core::theme;
 
@@ -92,19 +93,7 @@ impl InputView {
     }
 
     pub fn height(&mut self, area_width: u16) -> u16 {
-        let bordered = fits_border(Rect::new(0, 0, area_width, BORDER_ROWS + 1));
-        let inner_w = if bordered {
-            area_width.saturating_sub(BORDER_COLS)
-        } else {
-            area_width
-        };
-        let text_width = inner_w.saturating_sub(PROMPT_COLS);
-        let rows = self.textarea.measure(text_width).preferred_rows;
-        if bordered {
-            rows.saturating_add(BORDER_ROWS)
-        } else {
-            rows
-        }
+        composer_height(&mut self.textarea, area_width)
     }
 
     pub fn clear(&mut self) {
@@ -178,46 +167,31 @@ impl InputView {
         armed: bool,
     ) {
         self.area = area;
-        let inner = draw_composer_border(f, area, self.border_style(state, armed), hint, activity);
-        let chunks = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(PROMPT_COLS), Constraint::Min(1)])
-            .split(inner);
         let active = shell::is_active(&self.text());
-        f.render_widget(
-            Paragraph::new(Span::styled(
-                shell::prompt(active),
-                shell::prompt_style(active),
-            )),
-            chunks[0],
-        );
+        let inner = draw_composer_border(f, area, self.border_style(state, armed), hint, activity);
+        let field = draw_prompt(f, inner, active);
         if self.setup.is_open() {
-            draw_setup_prompt(f, chunks[1], &self.setup);
+            draw_setup_prompt(f, field, &self.setup);
+            force_repaint(f, field);
         } else {
             self.textarea.set_style(shell::text_style(active));
             self.textarea.set_cursor_line_style(Style::default());
             const GUIDE: &str = "message…  / commands · @ files";
             let placeholder = if !active
-                && hint == Some(crate::core::hint::IDLE)
-                && GUIDE.width() <= usize::from(chunks[1].width)
+                && matches!(hint, Some(hint::IDLE | hint::REWIND))
+                && GUIDE.width() <= usize::from(field.width)
             {
                 GUIDE
             } else {
                 shell::placeholder(active)
             };
             self.textarea.set_placeholder_text(placeholder);
-            f.render_widget(&self.textarea, chunks[1]);
-            park_caret(f, self.textarea.rendered_cursor_position());
+            draw_field(f, field, &self.textarea);
         }
-        // A deleted wide glyph's trailing column is blank in both buffers, so
-        // the diff skips it and the terminal keeps painting that half — a
-        // white block beside the cursor. Force every composer cell out.
-        force_repaint(f, chunks[1]);
     }
 
     pub(crate) fn open_setup(&mut self) {
         self.setup.open();
-        self.set_text("/setup ");
     }
 
     pub(crate) fn paste(&mut self, text: &str) {
@@ -227,6 +201,7 @@ impl InputView {
         }
         if self.model_picker.is_open() {
             self.model_picker.paste(text);
+            self.sync_picker_line();
             return;
         }
         self.edit(|area| {
@@ -307,7 +282,8 @@ impl InputView {
             theme::mode()
         } else if state.mode == AgentMode::Ask {
             theme::ask_mode()
-        } else if self.textarea.lines().iter().any(|line| !line.is_empty()) {
+        } else if self.setup.is_open() || self.textarea.lines().iter().any(|line| !line.is_empty())
+        {
             theme::border_active()
         } else {
             theme::border_idle()
@@ -325,7 +301,9 @@ impl InputView {
                     submit_command(text)
                 }
                 SetupWizardAction::Close => {
-                    self.set_text("/setup");
+                    if !self.is_blank() {
+                        self.set_text("/setup");
+                    }
                     KeyResult::Handled
                 }
             };
@@ -524,16 +502,113 @@ pub(crate) fn display_user_input(text: &str) -> String {
         .join(" ")
 }
 
+fn composer_height(textarea: &mut TextArea<'_>, area_width: u16) -> u16 {
+    let bordered = fits_border(Rect::new(0, 0, area_width, BORDER_ROWS + 1));
+    let inner_w = if bordered {
+        area_width.saturating_sub(BORDER_COLS)
+    } else {
+        area_width
+    };
+    let text_width = inner_w.saturating_sub(PROMPT_COLS);
+    let rows = textarea.measure(text_width).preferred_rows;
+    if bordered {
+        rows.saturating_add(BORDER_ROWS)
+    } else {
+        rows
+    }
+}
+
+fn draw_prompt(f: &mut Frame<'_>, inner: Rect, active: bool) -> Rect {
+    let chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Length(PROMPT_COLS), Constraint::Min(1)])
+        .split(inner);
+    f.render_widget(
+        Paragraph::new(Span::styled(
+            shell::prompt(active),
+            shell::prompt_style(active),
+        )),
+        chunks[0],
+    );
+    chunks[1]
+}
+
+fn draw_field(f: &mut Frame<'_>, field: Rect, textarea: &TextArea<'_>) {
+    f.render_widget(textarea, field);
+    park_caret(f, textarea.rendered_cursor_position());
+    // A deleted wide glyph's trailing column is blank in both buffers, so
+    // the diff skips it and the terminal keeps painting that half — a
+    // white block beside the cursor. Force every composer cell out.
+    force_repaint(f, field);
+}
+
+/// A question owns its reply. Commands, attachments and any pending draft
+/// belong to the main composer and stay untouched while answering.
+pub(crate) struct AnswerInput(TextArea<'static>);
+
+impl AnswerInput {
+    pub(crate) fn new() -> Self {
+        let mut field = new_textarea();
+        field.set_placeholder_text("answer…");
+        Self(field)
+    }
+
+    pub(crate) fn height(&mut self, width: u16) -> u16 {
+        composer_height(&mut self.0, width)
+    }
+
+    pub(crate) fn draw(&self, f: &mut Frame<'_>, area: Rect, activity: Option<Line<'static>>) {
+        let inner = draw_composer_border(
+            f,
+            area,
+            theme::border_active(),
+            Some(hint::ANSWER),
+            activity,
+        );
+        let field = draw_prompt(f, inner, false);
+        draw_field(f, field, &self.0);
+    }
+
+    pub(crate) fn paste(&mut self, text: &str) {
+        self.0.insert_str(normalize_pasted(text));
+    }
+
+    pub(crate) fn handle_key(&mut self, key: KeyEvent) -> Option<String> {
+        match key.code {
+            KeyCode::Enter if key.modifiers.is_empty() => {
+                let text = self.0.lines().join("\n");
+                let answer = text.trim();
+                return (!answer.is_empty()).then(|| answer.to_string());
+            }
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
+                self.0.insert_newline();
+            }
+            _ => {
+                self.0.input(key);
+            }
+        }
+        None
+    }
+}
+
 fn draw_setup_prompt(f: &mut Frame<'_>, area: Rect, setup: &SetupWizard) {
-    if let Some(value) = setup.prompt_value() {
-        f.render_widget(Paragraph::new(Span::raw(value.clone())), area);
-        park_caret(f, Some(text_caret(area, &value)));
+    if area.is_empty() {
         return;
     }
-    f.render_widget(
-        Paragraph::new(Span::styled(setup.prompt_hint(), theme::dim())),
-        area,
-    );
+    let value = setup.prompt_value();
+    let caret = text_caret(area, value.as_deref().unwrap_or_default());
+    let line = match value {
+        Some(text) if text.width() >= usize::from(area.width) => Line::from(text).right_aligned(),
+        Some(text) => Line::from(text),
+        None => Line::styled(setup.prompt_hint(), theme::dim()),
+    };
+    let field = Rect {
+        width: area.width - 1,
+        ..area
+    };
+    f.render_widget(line, field);
+    f.buffer_mut()[caret].set_style(theme::selection());
+    park_caret(f, Some(caret));
 }
 
 /// A terminal draws its IME composition window — pinyin and its candidates — at
@@ -551,7 +626,7 @@ fn park_caret(f: &mut Frame<'_>, caret: Option<Position>) {
 /// Caret after `text`, pinned to the last column of `area` so it stays on
 /// screen when the text is clipped.
 fn text_caret(area: Rect, text: &str) -> Position {
-    let width = u16::try_from(Line::from(text).width()).unwrap_or(area.width);
+    let width = u16::try_from(text.width()).unwrap_or(area.width);
     Position {
         x: area.x + width.min(area.width.saturating_sub(1)),
         y: area.y,
@@ -586,29 +661,8 @@ fn char_index_to_byte(line: &str, col: usize) -> usize {
     line.char_indices().nth(col).map_or(line.len(), |(i, _)| i)
 }
 
-fn fits_border(area: Rect) -> bool {
+pub(crate) fn fits_border(area: Rect) -> bool {
     area.height > BORDER_ROWS && area.width > PROMPT_COLS + BORDER_COLS
-}
-
-// Keep whole key/action pairs. Retain the way out of a popup if it fits.
-fn fit_hint(hint: &str, width: usize) -> Cow<'_, str> {
-    if hint.width() <= width {
-        return Cow::Borrowed(hint);
-    }
-    let mut keys: Vec<_> = hint.split(" · ").collect();
-    while keys.len() > 1 {
-        let remove = if keys.len() > 2 && keys.last().is_some_and(|key| key.starts_with("esc ")) {
-            keys.len() - 2
-        } else {
-            keys.len() - 1
-        };
-        keys.remove(remove);
-        let shorter = keys.join(" · ");
-        if shorter.width() <= width {
-            return Cow::Owned(shorter);
-        }
-    }
-    Cow::Borrowed("")
 }
 
 fn draw_composer_border(
@@ -628,13 +682,22 @@ fn draw_composer_border(
         block = block.title_top(activity);
     }
     if let Some(hint) = hint {
-        let hint = fit_hint(
+        let hint = hint::fit(
             hint,
             usize::from(area.width.saturating_sub(BORDER_COLS + 1)),
         );
-        let title =
-            Line::from(vec![Span::raw(" "), Span::styled(hint, theme::dim())]).right_aligned();
-        block = block.title_bottom(title);
+        if !hint.is_empty() {
+            let style = if style == theme::border_alert() {
+                style
+            } else {
+                theme::dim()
+            };
+            let mut title = Line::from(vec![Span::raw(" "), Span::styled(hint, style)]);
+            if title.width() < usize::from(area.width - BORDER_COLS) {
+                title.push_span(" ");
+            }
+            block = block.title_bottom(title.right_aligned());
+        }
     }
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -1215,7 +1278,9 @@ mod tests {
         let mut view = view();
         view.open_setup();
         assert!(view.setup.is_open());
-        assert_eq!(view.textarea.lines()[0], "/setup ");
+        view.handle_key(key(KeyCode::Esc), &State::new());
+        assert!(view.is_blank());
+        assert_eq!(view.overlay(), Overlay::None);
     }
 
     #[test]
