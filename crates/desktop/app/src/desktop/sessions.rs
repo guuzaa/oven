@@ -162,7 +162,8 @@ impl Desktop {
                     key.clone(),
                     runtime::SavedChat {
                         modified,
-                        title: chat.title(self.lang),
+                        title: chat.default_title(self.lang),
+                        custom_title: chat.frame.levels.session.title.clone(),
                     },
                 );
             }

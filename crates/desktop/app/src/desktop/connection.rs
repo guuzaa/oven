@@ -132,6 +132,7 @@ impl Desktop {
         let frame = conn.frames.borrow_and_update().clone();
         let mut chat = Chat::new(root, modified, frame, conn.send, conn.memory, done, cx);
         chat.retry_writer = Some(conn.retry_writer);
+        chat.rename = Some(conn.rename);
         self.chats.insert(i, chat);
         if id.is_none()
             && let Some(mode) = cx.global::<runtime::preferences::General>().mode
@@ -227,7 +228,7 @@ impl Desktop {
         let pending = chat.pending().map(|p| p.id);
         let notify = frame.notice != chat.frame.notice;
         if !Arc::ptr_eq(&frame.history, &chat.frame.history)
-            || frame.levels.session.id != chat.frame.levels.session.id
+            || frame.levels.session != chat.frame.levels.session
         {
             self.sidebar.invalidate();
         }

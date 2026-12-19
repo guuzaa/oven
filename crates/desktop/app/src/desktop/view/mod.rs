@@ -174,7 +174,7 @@ impl Desktop {
         let mut head = t.chat_header(sidebar::header_padding(w, visible));
         let panel = c.background_panel();
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
-            let title = self.sidebar.title(c, self.lang);
+            let title = c.title(self.lang);
             head = head.child(
                 column()
                     .id("chat-title")

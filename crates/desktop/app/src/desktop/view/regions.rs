@@ -230,7 +230,7 @@ impl Snapshot for HeaderKey {
             fullscreen: w.is_fullscreen(),
             settings: s.in_settings(),
             width: w.viewport_size().width,
-            title: s.sidebar.title(c, s.lang),
+            title: c.title(s.lang),
             notice: c.notice().map(str::to_owned),
             files: c.frame.history.files.len(),
             dock: c.dock.open,

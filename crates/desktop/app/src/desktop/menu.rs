@@ -68,11 +68,11 @@ impl Desktop {
                 {
                     items.push((Key::Handoff, Icon::Forward));
                 }
-                if self.session_id(&item.target).is_some() {
-                    items.push((Key::RenameChat, Icon::Chat));
-                }
                 if !matches!(item.target, sessions::Target::Live(id) if self.chats.get(&id).is_some_and(Chat::read_only))
                 {
+                    if self.session_id(&item.target).is_some() {
+                        items.push((Key::RenameChat, Icon::Chat));
+                    }
                     items.push((Key::DeleteChat, Icon::Trash));
                 }
             }

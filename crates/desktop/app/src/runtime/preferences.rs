@@ -52,16 +52,6 @@ pub async fn save_pins(ids: &std::collections::BTreeSet<String>) -> std::io::Res
     save_state("desktop-pins.json", ids).await
 }
 
-pub type Titles = std::collections::BTreeMap<String, String>;
-
-pub fn titles() -> Titles {
-    load_state("desktop-titles.json")
-}
-
-pub async fn save_titles(titles: &Titles) -> std::io::Result<()> {
-    save_state("desktop-titles.json", titles).await
-}
-
 async fn save_state(name: &str, value: &impl serde::Serialize) -> std::io::Result<()> {
     let path = state_path(name)?;
     let parent = path.parent().unwrap();

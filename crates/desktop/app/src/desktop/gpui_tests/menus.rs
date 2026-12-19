@@ -150,7 +150,11 @@ fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
 #[gpui::test]
 fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|c, _, _| c.frame.levels.session.id = Some("saved".into()));
+    let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|c, _, _| {
+        c.frame.levels.session.id = Some("saved".into());
+        c.rename = Some(sender);
+    });
     ui.step(|_, _, _| {});
     ui.cx.dispatch_action(commands::Rename);
     ui.step(|d, _, _| assert!(d.editor.is_some()));
@@ -162,11 +166,14 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
     ui.step(|d, _, cx| assert!(d.editor.as_ref().unwrap().field.read(cx).text.is_empty()));
     ui.cx.dispatch_action(commands::Undo);
     ui.cx.simulate_keystrokes("enter");
+    let request = requests.try_recv().unwrap();
+    assert_eq!(request.id, "saved");
+    assert_eq!(request.title.as_deref(), Some("my title"));
+    request.result.send(Ok(())).unwrap();
     ui.step(|d, _, _| {
         assert!(d.editor.is_none());
         let chat = &d.chats[&d.active.unwrap()];
-        assert_eq!(d.sidebar.title(chat, d.lang), "my title");
-        assert_ne!(chat.title(d.lang), "my title");
+        assert_ne!(chat.default_title(d.lang), "my title");
     });
 }
 

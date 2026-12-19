@@ -132,7 +132,6 @@ impl Desktop {
         let job = self.workers.delete(id.clone(), prior);
         Self::on_result(job, cx, move |s, result, cx| match result {
             Ok(()) => {
-                s.forget_titles(std::slice::from_ref(&id), cx);
                 if s.sidebar.forget(&root, &id) {
                     s.save_pins(cx);
                 }
@@ -256,7 +255,6 @@ impl Desktop {
                     for (id, _) in suspended {
                         s.sidebar.remove_chat(id);
                     }
-                    s.forget_titles(&ids, cx);
                     s.sidebar.forget_project(&root, ids);
                     s.save_pins(cx);
                     s.persist(runtime::Preference::Forget(root), Key::RecentFailed, cx);

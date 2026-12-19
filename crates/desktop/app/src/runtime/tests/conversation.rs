@@ -274,11 +274,6 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
     for line in traces.iter().flat_map(|trace| trace.lines()) {
         serde_json::from_str::<serde_json::Value>(line).unwrap();
     }
-    let titles = preferences::Titles::from([(id.clone(), "本地名称".to_owned())]);
-    preferences::save_titles(&titles).await.unwrap();
-    assert_eq!(preferences::titles(), titles);
-    preferences::save_titles(&Default::default()).await.unwrap();
-    assert!(preferences::titles().is_empty());
     let pins = std::collections::BTreeSet::from([id.clone()]);
     preferences::save_pins(&pins).await.unwrap();
     assert_eq!(preferences::pins(), pins);
@@ -299,6 +294,19 @@ async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path,
     let task = tokio::spawn(connect(root.to_owned(), Some(id.to_owned()), rx, tx));
     let mut reader = ready.await.unwrap().unwrap();
     assert!(reader.frames.borrow().levels.session.read_only);
+    // The second rename changes neither the file length nor the activity time.
+    for title in ["同步标题", "再次改名"] {
+        writer.rename_session(id, Some(title.into())).await.unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            reader
+                .frames
+                .wait_for(|f| f.levels.session.title.as_deref() == Some(title)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
     assert_eq!(
         reader.frames.borrow().history.rows.last().unwrap().body,
         "已收到"
@@ -319,6 +327,16 @@ async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path,
         Some(id)
     );
     assert!(builder.try_resume_writer(id).await.unwrap().is_none());
+    let (result, saved) = tokio::sync::oneshot::channel();
+    reader
+        .rename
+        .send(Rename {
+            id: id.into(),
+            title: Some("窗口标题".into()),
+            result,
+        })
+        .unwrap();
+    saved.await.unwrap().unwrap();
     drop(reader);
     task.await.unwrap();
 }
@@ -330,6 +348,10 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
     let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
     assert!(!conn.frames.borrow().levels.session.read_only);
+    assert_eq!(
+        conn.frames.borrow().levels.session.title.as_deref(),
+        Some("窗口标题")
+    );
     assert_eq!(
         conn.frames.borrow().history.rows.last().unwrap().body,
         "已收到"

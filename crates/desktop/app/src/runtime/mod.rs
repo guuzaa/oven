@@ -24,7 +24,24 @@ impl std::fmt::Display for OpenError {
 }
 impl std::error::Error for OpenError {}
 
+pub struct Rename {
+    pub id: String,
+    pub title: Option<String>,
+    pub result: tokio::sync::oneshot::Sender<anyhow::Result<()>>,
+}
+
+impl Rename {
+    async fn apply(self, app: &App) {
+        let _ = self.result.send(
+            app.rename_session(&self.id, self.title)
+                .await
+                .map_err(Into::into),
+        );
+    }
+}
+
 pub struct Connection {
+    pub rename: mpsc::UnboundedSender<Rename>,
     pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
     pub retry_writer: std::sync::Arc<tokio::sync::Notify>,
     pub send: mpsc::UnboundedSender<Command>,
@@ -60,8 +77,10 @@ pub async fn connect(
     let initial = state.borrow_and_update().clone();
     let mut projection = Projection::new(initial, app.startup_notice());
     let (send, mut commands) = mpsc::unbounded_channel();
+    let (rename, mut renames) = mpsc::unbounded_channel::<Rename>();
     let (tx, frames) = watch::channel(projection.snapshot());
     let _ = ready.send(Ok(Connection {
+        rename,
         retry_writer: retry_writer.clone(),
         send,
         frames,
@@ -76,6 +95,10 @@ pub async fn connect(
         tokio::select! {
             _ = quit.changed() => break,
             _ = tx.closed() => break,
+            Some(request) = renames.recv() => {
+                request.apply(&app).await;
+                pending = false;
+            }
             _ = retry_writer.notified(), if reader.is_some() => {
                 let Some((builder, id)) = &reader else { continue };
                 match builder.try_resume_writer(id).await {
@@ -126,6 +149,10 @@ pub async fn connect(
         tx.send_replace(projection.snapshot());
         next_frame = tokio::time::Instant::now() + Duration::from_millis(16);
         pending = false;
+    }
+    renames.close();
+    while let Some(request) = renames.recv().await {
+        request.apply(&app).await;
     }
     app.shutdown().await;
 }

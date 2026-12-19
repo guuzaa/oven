@@ -88,7 +88,6 @@ pub(super) struct Sidebar {
     pub(super) recent: Arc<Vec<PathBuf>>,
     loading_history: bool,
     expanded: HashSet<PathBuf>,
-    pub(super) titles: runtime::preferences::Titles,
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
     session_limits: HashMap<PathBuf, usize>,
@@ -127,7 +126,6 @@ impl Sidebar {
             saved: Default::default(),
             removed: Default::default(),
             expanded: Default::default(),
-            titles: Default::default(),
             pins: Pins {
                 saved,
                 ..Default::default()
@@ -243,18 +241,13 @@ impl Sidebar {
             self.removed.insert(id);
         }
     }
-    pub fn title(&self, chat: &Chat, lang: Locale) -> String {
-        if let Some(title) = chat
-            .frame
-            .levels
-            .session
-            .id
-            .as_ref()
-            .and_then(|id| self.titles.get(id))
-        {
-            return title.clone();
+    pub fn update_title(&mut self, id: &str, title: Option<String>) {
+        for entries in self.saved.values_mut() {
+            if let Some(item) = entries.get_mut(id) {
+                item.custom_title.clone_from(&title);
+            }
         }
-        chat.title(lang)
+        self.invalidate();
     }
     pub fn saved_pins(&self) -> runtime::Preference {
         runtime::Preference::Pins(self.pins.saved.clone())
@@ -356,7 +349,7 @@ impl Sidebar {
                     if active != Some(i) && !self.draft_pinned(i) && c.unused_composer(cx) {
                         continue;
                     }
-                    let title = self.title(c, lang);
+                    let title = c.title(lang);
                     if folder_match || title.to_lowercase().contains(&query) {
                         chats.push(std::rc::Rc::new(Item {
                             target: Target::Live(i),
@@ -371,7 +364,7 @@ impl Sidebar {
                     saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
                 });
                 for (id, item) in saved {
-                    let title = self.titles.get(id).unwrap_or(&item.title);
+                    let title = item.custom_title.as_ref().unwrap_or(&item.title);
 
                     if folder_match || title.to_lowercase().contains(&query) {
                         chats.push(std::rc::Rc::new(Item {
@@ -440,6 +433,7 @@ mod tests {
                 (
                     id.into(),
                     runtime::SavedChat {
+                        custom_title: None,
                         title: id.into(),
                         modified: SystemTime::UNIX_EPOCH
                             + Duration::from_secs(u64::from(id == "c")),

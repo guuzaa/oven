@@ -66,6 +66,7 @@ pub(super) struct Chat {
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
+    pub(super) rename: Option<mpsc::UnboundedSender<super::runtime::Rename>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
     pub(super) provider_filter: Entity<Field>,
@@ -138,6 +139,7 @@ impl Chat {
             root,
             tx,
             retry_writer: None,
+            rename: None,
             done,
             trace: Default::default(),
             patch: Default::default(),
@@ -185,6 +187,15 @@ impl Chat {
     }
 
     pub(super) fn title(&self, lang: Locale) -> String {
+        self.frame
+            .levels
+            .session
+            .title
+            .clone()
+            .unwrap_or_else(|| self.default_title(lang))
+    }
+
+    pub(super) fn default_title(&self, lang: Locale) -> String {
         self.frame
             .history
             .rows
@@ -384,6 +395,7 @@ impl Chat {
         self.commands_sent = 0;
         self.tx = conn.send;
         self.retry_writer = Some(conn.retry_writer);
+        self.rename = Some(conn.rename);
         self.notes.store = conn.memory;
         conn.frames
     }

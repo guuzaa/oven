@@ -2,6 +2,7 @@ use oven_app::{dirs, session};
 use std::{collections::HashMap, path::PathBuf, time::SystemTime};
 pub struct SavedChat {
     pub title: String,
+    pub custom_title: Option<String>,
     pub modified: SystemTime,
 }
 impl SavedChat {
@@ -52,6 +53,7 @@ pub async fn saved(roots: &[PathBuf]) -> anyhow::Result<ProjectHistory> {
                 entries.insert(
                     summary.id.clone(),
                     SavedChat {
+                        custom_title: summary.title.clone(),
                         title: crate::model::chat_title(&summary.first_user_text),
                         modified: summary.modified,
                     },

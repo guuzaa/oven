@@ -40,6 +40,7 @@ pub(super) fn search(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Des
     let rows = (0..COUNT)
         .map(|i| {
             let row = SavedChat {
+                custom_title: None,
                 title: format!("{QUERY} 对话 {i}"),
                 modified: std::time::SystemTime::UNIX_EPOCH,
             };

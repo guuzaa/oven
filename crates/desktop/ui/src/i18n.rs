@@ -78,7 +78,7 @@ catalog! {
     MenuFull:"进入全屏幕","Enter Full Screen","フルスクリーンにする","전체 화면 시작";
     MenuExitFull:"退出全屏幕","Exit Full Screen","フルスクリーンを解除","전체 화면 종료";
     RenameChat:"重命名对话","Rename Chat","チャット名を変更","채팅 이름 변경";
-    RenameHint:"仅在本机显示，留空可恢复原标题。","Leave blank to restore the original title. This name is local to this device.","このデバイスでのみ表示します。空欄にすると元のタイトルに戻ります。","이 기기에만 표시됩니다. 원래 제목으로 되돌리려면 비워 두세요.";
+    RenameHint:"标题保存在会话中，留空可恢复原标题。","Saved with the conversation. Leave blank to restore the original title.","タイトルは会話に保存されます。空欄にすると元のタイトルに戻ります。","제목은 대화에 저장됩니다. 원래 제목으로 되돌리려면 비워 두세요.";
     MenuMode:"对话模式","Mode","モード","모드";
     MenuMinimize:"最小化","Minimize","最小化","최소화";
     MenuZoom:"缩放","Zoom","拡大／縮小","확대/축소";

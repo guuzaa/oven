@@ -1,12 +1,6 @@
-//! Local display names for saved sessions. Never edit the shared history.
 use super::*;
 
 impl Desktop {
-    pub(crate) fn load_titles(&mut self, titles: runtime::preferences::Titles) {
-        self.sidebar.titles = titles;
-        self.sidebar.invalidate();
-    }
-
     pub(super) fn rename_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.active.and_then(|i| self.chats.get(&i)) else {
             return;
@@ -14,7 +8,7 @@ impl Desktop {
         let Some(id) = chat.frame.levels.session.id.clone() else {
             return;
         };
-        self.edit_title(id, self.sidebar.title(chat, self.lang), w, cx)
+        self.edit_title(id, chat.title(self.lang), w, cx)
     }
     pub(super) fn edit_title(
         &mut self,
@@ -37,35 +31,40 @@ impl Desktop {
         cx.notify();
     }
 
-    fn persist_titles(&self, cx: &mut Context<Self>) {
-        self.persist(
-            runtime::Preference::Titles(self.sidebar.titles.clone()),
-            Key::SaveFailed,
-            cx,
-        );
-    }
-
-    pub(super) fn forget_titles(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        let before = self.sidebar.titles.len();
-        for id in ids {
-            self.sidebar.titles.remove(id);
-        }
-        if before != self.sidebar.titles.len() {
-            self.persist_titles(cx);
-        }
-    }
-
     pub(super) fn save_title(&mut self, id: String, text: String, cx: &mut Context<Self>) {
-        let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if title.is_empty() {
-            self.sidebar.titles.remove(&id);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = (!text.is_empty()).then_some(text);
+        let live = self
+            .chats
+            .values()
+            .find(|chat| chat.frame.levels.session.id.as_ref() == Some(&id));
+        let task = if let Some(chat) = live {
+            let Some(sender) = &chat.rename else {
+                self.error = Some(Key::Closed.into());
+                return;
+            };
+            let (result, rx) = tokio::sync::oneshot::channel();
+            let _ = sender.send(runtime::Rename {
+                id: id.clone(),
+                title: title.clone(),
+                result,
+            });
+            rx
         } else {
-            self.sidebar.titles.insert(id, title);
-        }
-        self.sidebar.invalidate();
-        self.persist_titles(cx);
+            let id = id.clone();
+            let title = title.clone();
+            self.workers.background(async move {
+                let dir = oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
+                oven_app::session::rename(&dir, &id, title).await?;
+                Ok(())
+            })
+        };
         self.editor = None;
         self.refocus = true;
         cx.notify();
+        Self::on_result(task, cx, move |s, result, _| match result {
+            Ok(()) => s.sidebar.update_title(&id, title),
+            Err(error) => s.error = Some(error.to_string().into()),
+        });
     }
 }
