@@ -2,7 +2,7 @@ name: Desktop build environment
 description: Install Rust, restore the desktop cache and locate the Windows SDK shader compiler.
 inputs:
   profile:
-    description: Cargo output directory to cache (debug or release).
+    description: Cache the Cargo registry for debug builds or include build artifacts for release builds.
     default: release
 runs:
   using: composite
@@ -12,7 +12,16 @@ runs:
       with:
         toolchain: "1.100.1"
         components: clippy
-    - name: Cache Cargo dependencies and desktop builds
+    - name: Cache Cargo registry for desktop smoke
+      if: inputs.profile == 'debug'
+      uses: actions/cache@v5
+      with:
+        path: ~/.cargo/registry
+        key: desktop-debug-${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
+        restore-keys: |
+          desktop-debug-${{ runner.os }}-${{ runner.arch }}-cargo-
+    - name: Cache Cargo dependencies and desktop release builds
+      if: inputs.profile == 'release'
       uses: actions/cache@v5
       with:
         path: |
