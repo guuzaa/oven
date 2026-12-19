@@ -481,11 +481,9 @@ async fn live_mimo_discovery() {
                 step.usage, step.calls
             );
             for call in &step.calls {
-                if call.outcome != oven_proto::CallOutcome::Success {
-                    failed += 1;
-                } else if call.name == "record_2" {
-                    called = true;
-                }
+                let ok = call.outcome == oven_proto::CallOutcome::Success;
+                failed += usize::from(!ok);
+                called |= ok && call.name == "record_2";
             }
             if step.is_final() {
                 success = called && step.text.trim() == "record_2 matched #42";

@@ -290,11 +290,12 @@ impl Agent {
                     }));
                 }
             } else if let Some(text) = event.text_delta() {
-                if !text.is_empty() {
-                    thinking.close(sink);
-                    if let Some(text) = calls.push(text) {
-                        sink.emit(AgentEvent::Stream(StreamEvent::TextDelta { text }));
-                    }
+                if text.is_empty() {
+                    return;
+                }
+                thinking.close(sink);
+                if let Some(text) = calls.push(text) {
+                    sink.emit(AgentEvent::Stream(StreamEvent::TextDelta { text }));
                 }
             } else if event.tool_input_delta().is_some() {
                 // A streamed tool call ends the reasoning phase.

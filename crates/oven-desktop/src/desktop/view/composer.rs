@@ -425,18 +425,17 @@ impl Desktop {
             return button.cursor_default();
         }
         button.on_click(cx.listener(move |s, _, _, cx| {
-            if let Some(i) = session
-                && s.active == session
-            {
-                s.chat_action(i, cx, |chat, cx| {
-                    if stop {
-                        chat.cancel();
-                    } else {
-                        Self::send_draft(chat, cx);
-                    }
-                });
-                cx.notify();
-            }
+            let Some(i) = session.filter(|&id| s.active == Some(id)) else {
+                return;
+            };
+            s.chat_action(i, cx, |chat, cx| {
+                if stop {
+                    chat.cancel();
+                } else {
+                    Self::send_draft(chat, cx);
+                }
+            });
+            cx.notify();
         }))
     }
     pub(super) fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {

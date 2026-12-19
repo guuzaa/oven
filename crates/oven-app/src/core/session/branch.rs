@@ -71,18 +71,18 @@ impl Session {
 
     async fn write_branch(&self, records: &[Record]) -> Result<(), SessionError> {
         for record in records {
-            if let Record::Message { message, .. } = record {
-                let mut images: Vec<_> = message.image_refs().cloned().collect();
-                if !images.is_empty() {
-                    let path = self.path.clone();
-                    tokio::task::spawn_blocking(move || crate::images::save(&path, &mut images))
-                        .await
-                        .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))?
-                        .map_err(|e| {
-                            SessionError::Io(self.path.clone(), std::io::Error::other(e))
-                        })?;
-                }
+            let Record::Message { message, .. } = record else {
+                continue;
+            };
+            let mut images: Vec<_> = message.image_refs().cloned().collect();
+            if images.is_empty() {
+                continue;
             }
+            let path = self.path.clone();
+            tokio::task::spawn_blocking(move || crate::images::save(&path, &mut images))
+                .await
+                .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))?
+                .map_err(|e| SessionError::Io(self.path.clone(), std::io::Error::other(e)))?;
         }
         self.overwrite(records).await
     }

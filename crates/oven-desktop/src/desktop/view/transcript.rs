@@ -117,6 +117,35 @@ impl Reading {
         self.expanded.retain(|&i| i < start);
     }
 
+    fn branch_button(
+        index: usize,
+        key: Key,
+        target: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+    ) -> Stateful<Div> {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let (id, icon) = if key == Key::Edit {
+            ("edit", Icon::New)
+        } else {
+            ("branch", Icon::Fork)
+        };
+        let label = lang.get(if key == Key::Edit {
+            Key::EditBranch
+        } else {
+            key
+        });
+        t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
+            .debug_selector(move || format!("{id}-{index}"))
+            .w(px(28.))
+            .on_click(move |_, w, cx| {
+                let _ = target.update(cx, |s, cx| {
+                    if style.current(s).is_some() {
+                        s.message_action(index, key, w, cx);
+                    }
+                });
+            })
+    }
+
     pub(super) fn row(
         &self,
         index: usize,
@@ -132,29 +161,7 @@ impl Reading {
         }
         let mut actions = bar().gap_0();
         if can_branch && let Some(key) = row.branch_action() {
-            let (id, icon) = if key == Key::Edit {
-                ("edit", Icon::New)
-            } else {
-                ("branch", Icon::Fork)
-            };
-            let target = view.clone();
-            let label = lang.get(if key == Key::Edit {
-                Key::EditBranch
-            } else {
-                key
-            });
-            actions = actions.child(
-                t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
-                    .debug_selector(move || format!("{id}-{index}"))
-                    .w(px(28.))
-                    .on_click(move |_, w, cx| {
-                        let _ = target.update(cx, |s, cx| {
-                            if style.current(s).is_some() {
-                                s.message_action(index, key, w, cx);
-                            }
-                        });
-                    }),
-            );
+            actions = actions.child(Self::branch_button(index, key, view.clone(), style));
         }
         let copy_view = view.clone();
         let copy = t

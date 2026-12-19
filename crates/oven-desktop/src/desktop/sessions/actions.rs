@@ -158,21 +158,22 @@ impl Desktop {
             cx,
         );
         cx.spawn(async move |view, cx| {
-            if matches!(answer.await, Ok(1)) {
-                let path = root.clone();
-                let _ = view.update(cx, |s, cx| {
-                    let check = s.workers.rt.spawn(async move {
-                        let dir = oven_app::dirs::sessions_dir()
-                            .ok_or(runtime::OpenError(Key::NoStore))?;
-                        oven_app::session::check_project_deletion(&dir, &path).await?;
-                        Ok::<_, anyhow::Error>(())
-                    });
-                    Self::on_result(check, cx, move |s, result, cx| match result {
-                        Ok(()) => s.delete_project(root, cx),
-                        Err(error) => s.error = Some(error.to_string().into()),
-                    });
+            let Ok(1) = answer.await else {
+                return;
+            };
+            let path = root.clone();
+            let _ = view.update(cx, |s, cx| {
+                let check = s.workers.rt.spawn(async move {
+                    let dir =
+                        oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
+                    oven_app::session::check_project_deletion(&dir, &path).await?;
+                    Ok::<_, anyhow::Error>(())
                 });
-            }
+                Self::on_result(check, cx, move |s, result, cx| match result {
+                    Ok(()) => s.delete_project(root, cx),
+                    Err(error) => s.error = Some(error.to_string().into()),
+                });
+            });
         })
         .detach();
     }

@@ -3994,13 +3994,12 @@ async fn bang_shell_cancel_commits_cancelled_envelope() {
 
     let turn_id = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            match rx.recv().await {
-                Some(ev) => {
-                    if let AppEventKind::Shell(ShellEvent::Started { .. }) = ev.kind {
-                        return handle.state().levels.phase.turn_id().expect("running");
-                    }
-                }
-                None => panic!("channel closed before shell started"),
+            let ev = rx
+                .recv()
+                .await
+                .expect("channel closed before shell started");
+            if let AppEventKind::Shell(ShellEvent::Started { .. }) = ev.kind {
+                return handle.state().levels.phase.turn_id().expect("running");
             }
         }
     })

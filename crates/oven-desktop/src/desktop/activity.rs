@@ -44,6 +44,15 @@ pub(super) struct Activity {
     all_replies: bool,
 }
 
+fn turn_duration_ms(turn: &[Arc<Row>]) -> Option<u64> {
+    let begin = turn[0].timestamp_ms?;
+    turn[1..]
+        .iter()
+        .filter_map(|r| r.timestamp_ms)
+        .max()?
+        .checked_sub(begin)
+}
+
 impl Activity {
     pub fn new(frame: &Frame, general: &crate::runtime::preferences::General) -> Self {
         let mut activity = Self {
@@ -101,13 +110,7 @@ impl Activity {
                     failed += usize::from(row.failed);
                 }
                 let duration_ms = if first == 1 {
-                    turn[0].timestamp_ms.and_then(|begin| {
-                        turn[1..]
-                            .iter()
-                            .filter_map(|r| r.timestamp_ms)
-                            .max()?
-                            .checked_sub(begin)
-                    })
+                    turn_duration_ms(turn)
                 } else {
                     None
                 };

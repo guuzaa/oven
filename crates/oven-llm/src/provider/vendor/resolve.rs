@@ -318,6 +318,39 @@ mod tests {
         assert_eq!(channels.toggle, Some(true));
     }
 
+    fn assert_channels(
+        resolved: ReasoningIntent,
+        support: &EffortSupport,
+        channels: Channels,
+        label: &str,
+    ) {
+        // 不表态与不支持都不发任何字段。
+        if matches!(resolved, ReasoningIntent::Unset) {
+            assert_eq!(channels, Channels::default(), "{label}");
+        }
+
+        // 档位通道上的词要么是"关闭"，要么在模型支持的集合里；能力未知的模型
+        // 不干预，原样通过。
+        if let Some(word) = channels.level {
+            let allowed = word == "none"
+                || matches!(support, EffortSupport::Unknown)
+                || support
+                    .levels()
+                    .iter()
+                    .any(|level| level.keyword() == Some(word));
+            assert!(allowed, "{label}: {word}");
+        }
+
+        // 开关关掉时，档位通道要么说"关闭"，要么不说话。
+        if channels.toggle == Some(false) {
+            assert!(
+                matches!(channels.level, None | Some("none")),
+                "{label}: {:?}",
+                channels.level
+            );
+        }
+    }
+
     /// 意图 × 能力 × 方言：每个组合都过一遍，三条不变量全程成立。
     #[test]
     fn the_matrix_pins_every_combination() {
@@ -354,32 +387,7 @@ mod tests {
                 for (dialect_name, dialect) in &dialects {
                     let channels = channels(resolved, *dialect, support);
                     let label = format!("{support_name} × {intent_name} × {dialect_name}");
-
-                    // 不表态与不支持都不发任何字段。
-                    if matches!(resolved, ReasoningIntent::Unset) {
-                        assert_eq!(channels, Channels::default(), "{label}");
-                    }
-
-                    // 档位通道上的词要么是"关闭"，要么在模型支持的集合里；能力未知的模型
-                    // 不干预，原样通过。
-                    if let Some(word) = channels.level {
-                        let allowed = word == "none"
-                            || matches!(support, EffortSupport::Unknown)
-                            || support
-                                .levels()
-                                .iter()
-                                .any(|level| level.keyword() == Some(word));
-                        assert!(allowed, "{label}: {word}");
-                    }
-
-                    // 开关关掉时，档位通道要么说"关闭"，要么不说话。
-                    if channels.toggle == Some(false) {
-                        assert!(
-                            matches!(channels.level, None | Some("none")),
-                            "{label}: {:?}",
-                            channels.level
-                        );
-                    }
+                    assert_channels(resolved, support, channels, &label);
                 }
             }
         }

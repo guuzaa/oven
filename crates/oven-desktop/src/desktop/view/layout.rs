@@ -88,6 +88,16 @@ impl Desktop {
         )
     }
 
+    fn expire_resize_handles(&mut self, cx: &mut Context<Self>) -> Option<Instant> {
+        let deadline = self.chat_layout.handles_until?;
+        if deadline > Instant::now() {
+            return Some(deadline);
+        }
+        self.chat_layout.handles_until = None;
+        cx.notify();
+        None
+    }
+
     fn show_resize_handles(&mut self, cx: &mut Context<Self>) {
         let mut until = Instant::now() + Duration::from_millis(1500);
         // Pointer movement extends the same timer without repainting each time.
@@ -100,15 +110,7 @@ impl Desktop {
                 cx.background_executor()
                     .timer(until.saturating_duration_since(Instant::now()))
                     .await;
-                let Ok(Some(next)) = view.update(cx, |s, cx| {
-                    let deadline = s.chat_layout.handles_until?;
-                    if deadline > Instant::now() {
-                        return Some(deadline);
-                    }
-                    s.chat_layout.handles_until = None;
-                    cx.notify();
-                    None
-                }) else {
+                let Ok(Some(next)) = view.update(cx, Self::expire_resize_handles) else {
                     break;
                 };
                 until = next;

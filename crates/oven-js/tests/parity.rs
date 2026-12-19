@@ -183,10 +183,10 @@ fn checklist_matches_defaults() {
                     changed,
                 };
                 let a = defaults.evaluate(state());
-                let count = if matches!(phase, Phase::Round) {
-                    if changed { 0 } else { misses.saturating_add(1) }
-                } else {
-                    misses
+                let count = match (phase, changed) {
+                    (Phase::Round, true) => 0,
+                    (Phase::Round, false) => misses.saturating_add(1),
+                    _ => misses,
                 };
                 let due = count >= 5;
                 assert_eq!(

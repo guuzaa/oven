@@ -207,20 +207,21 @@ impl Desktop {
             (evidence, status)
         });
         cx.spawn(async move |view, cx| {
-            if let Ok((expected, status)) = job.await {
-                let _ = view.update(cx, |s, cx| {
-                    let Some(chat) = s.chats.get_mut(&id) else {
-                        return;
-                    };
-                    let n = &mut chat.notes;
-                    if n.selected == Some(index)
-                        && Evidence::from_note(&n.rows[index]) == Some(expected)
-                    {
-                        n.revision = Some(status);
-                        cx.notify();
-                    }
-                });
-            }
+            let Ok((expected, status)) = job.await else {
+                return;
+            };
+            let _ = view.update(cx, |s, cx| {
+                let Some(chat) = s.chats.get_mut(&id) else {
+                    return;
+                };
+                let n = &mut chat.notes;
+                if n.selected == Some(index)
+                    && Evidence::from_note(&n.rows[index]) == Some(expected)
+                {
+                    n.revision = Some(status);
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -238,26 +239,27 @@ impl Desktop {
             cx,
         );
         cx.spawn(async move |view, cx| {
-            if matches!(prompt.await, Ok(1)) {
-                let _ = view.update(cx, |s, cx| {
-                    if s.memory_chat() != Some(id) {
-                        return;
-                    }
-                    let c = s.chats.get_mut(&id).unwrap();
-                    if c.idle()
-                        && c.frame.levels.mode == AgentMode::Agent
-                        && c.command(oven_app::Command::Submit {
-                            input: oven_app::Input::Slash {
-                                name: "compact".into(),
-                                args: String::new(),
-                            },
-                        })
-                    {
-                        c.switch_panel(Panel::Chat);
-                        s.close_settings(cx);
-                    }
-                });
-            }
+            let Ok(1) = prompt.await else {
+                return;
+            };
+            let _ = view.update(cx, |s, cx| {
+                if s.memory_chat() != Some(id) {
+                    return;
+                }
+                let c = s.chats.get_mut(&id).unwrap();
+                if c.idle()
+                    && c.frame.levels.mode == AgentMode::Agent
+                    && c.command(oven_app::Command::Submit {
+                        input: oven_app::Input::Slash {
+                            name: "compact".into(),
+                            args: String::new(),
+                        },
+                    })
+                {
+                    c.switch_panel(Panel::Chat);
+                    s.close_settings(cx);
+                }
+            });
         })
         .detach();
     }

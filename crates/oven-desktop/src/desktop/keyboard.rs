@@ -312,12 +312,12 @@ impl Desktop {
                 cx.notify();
             }
             "enter" if choices > 0 => {
-                if let Some(i) = p.cursor {
-                    if p.section.is_none() {
-                        if let Some(section) = Section::available(has_project).nth(i) {
-                            self.show_section(section, cx);
-                        }
-                    } else if p.section == Some(Section::About) {
+                if let (None, Some(i)) = (p.section, p.cursor) {
+                    if let Some(section) = Section::available(has_project).nth(i) {
+                        self.show_section(section, cx);
+                    }
+                } else if let Some(i) = p.cursor {
+                    if p.section == Some(Section::About) {
                         cx.open_url(preferences::ABOUT_LINKS[i]);
                     } else if p.dropdown.is_some() {
                         self.choose_option(i, cx)

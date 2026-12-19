@@ -207,7 +207,8 @@ impl Desktop {
             );
         }
         let id = self.active.unwrap();
-        let searching = self.chats[&id].model_menu
+        let menu = self.chats[&id].model_menu;
+        let searching = menu
             || !query.is_empty()
             || (!self.preferences.open && self.chats[&id].model_cursor.is_some());
         let expanded_provider = if self.preferences.open {
@@ -216,8 +217,6 @@ impl Desktop {
             self.chats[&id].expanded_provider.as_deref()
         };
         for (index, (name, choices)) in groups.into_iter().enumerate() {
-            let current = choices.iter().find(|m| m.id == active);
-            let expanded = searching || expanded_provider == Some(name);
             let provider = name.to_owned();
             let logo = Icon::provider(name);
             if searching {
@@ -229,49 +228,52 @@ impl Desktop {
                         .child(provider)
                         .child(t.muted(choices.len().to_string())),
                 );
-            } else {
-                rows = rows.child(
-                    t.nav(("model-group", index), logo, provider.clone())
-                        .gap_2()
-                        .px_3()
-                        .aria_expanded(expanded)
-                        .justify_start()
-                        .h(px(38.))
-                        .bg(rgb(t.faint))
-                        .font_weight(FontWeight::MEDIUM)
-                        .when_some(current, |b, m| {
-                            b.child(
-                                t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())
-                                    .truncate(),
-                            )
-                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
-                        })
-                        .child(t.muted(choices.len().to_string()))
-                        .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.active != Some(id) {
-                                return;
-                            }
-                            let next = (!expanded).then(|| provider.clone());
-                            if s.preferences.open {
-                                s.preferences.expanded_provider = next;
-                            } else {
-                                s.chats.get_mut(&id).unwrap().expanded_provider = next;
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            if searching {
-                for model in choices {
-                    let row = self.model_row(model, active, cx);
-                    rows = if self.chats[&id].model_menu {
-                        rows.child(self.menu_row(model, row, cx))
-                    } else {
-                        rows.child(row)
-                    };
+                if menu {
+                    rows = rows.children(
+                        choices
+                            .into_iter()
+                            .map(|m| self.menu_row(m, self.model_row(m, active, cx), cx)),
+                    );
+                } else {
+                    rows =
+                        rows.children(choices.into_iter().map(|m| self.model_row(m, active, cx)));
                 }
-            } else if expanded {
+                continue;
+            }
+            let current = choices.iter().find(|m| m.id == active);
+            let expanded = expanded_provider == Some(name);
+            rows = rows.child(
+                t.nav(("model-group", index), logo, provider.clone())
+                    .gap_2()
+                    .px_3()
+                    .aria_expanded(expanded)
+                    .justify_start()
+                    .h(px(38.))
+                    .bg(rgb(t.faint))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when_some(current, |b, m| {
+                        b.child(
+                            t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())
+                                .truncate(),
+                        )
+                        .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                    })
+                    .child(t.muted(choices.len().to_string()))
+                    .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active != Some(id) {
+                            return;
+                        }
+                        let next = (!expanded).then(|| provider.clone());
+                        if s.preferences.open {
+                            s.preferences.expanded_provider = next;
+                        } else {
+                            s.chats.get_mut(&id).unwrap().expanded_provider = next;
+                        }
+                        cx.notify();
+                    })),
+            );
+            if expanded {
                 rows = rows.child(
                     column()
                         .pl_3()

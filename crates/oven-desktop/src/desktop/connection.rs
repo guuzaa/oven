@@ -183,6 +183,18 @@ impl Desktop {
         .detach();
     }
 
+    fn schedule_notice_expiry(i: ChatId, cx: &mut Context<Self>) {
+        cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(NOTICE_DURATION).await;
+            let _ = view.update(cx, |s, cx| {
+                if s.active == Some(i) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach()
+    }
+
     pub(super) fn apply_frame(&mut self, i: ChatId, frame: Frame, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.get_mut(&i) else {
             return;
@@ -214,15 +226,7 @@ impl Desktop {
         self.promote_pin(i, cx);
         self.trim_chats(cx);
         if notify {
-            cx.spawn(async move |view, cx| {
-                cx.background_executor().timer(NOTICE_DURATION).await;
-                let _ = view.update(cx, |s, cx| {
-                    if s.active == Some(i) {
-                        cx.notify();
-                    }
-                });
-            })
-            .detach()
+            Self::schedule_notice_expiry(i, cx);
         }
         // Background token deltas change no visible rows. Keep processing
         // their snapshots, but repaint only on a sidebar or active chat change.

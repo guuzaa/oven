@@ -1,9 +1,19 @@
-use super::{Frame, Prompt, Row, RowKind, history::HistoryCache, live};
+use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::Key;
 use oven_app::{
     AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput, TurnEvent,
 };
 use std::{sync::Arc, time::Instant};
+
+fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Row>)]) -> Arc<History> {
+    let mut history = base.clone();
+    for (at, row) in interrupted.iter().rev() {
+        if *at <= history.rows.len() {
+            history.rows.insert(*at, row.clone());
+        }
+    }
+    Arc::new(history)
+}
 
 pub struct Projection {
     frame: Frame,
@@ -237,13 +247,7 @@ impl Projection {
             if self.interrupted.is_empty() {
                 frame.history = base;
             } else if frame.levels.phase.is_active() || cancelled || !Arc::ptr_eq(&old, &base) {
-                let mut history = (*base).clone();
-                for (at, row) in self.interrupted.iter().rev() {
-                    if *at <= history.rows.len() {
-                        history.rows.insert(*at, row.clone());
-                    }
-                }
-                frame.history = Arc::new(history);
+                frame.history = with_interruptions(&base, &self.interrupted);
             }
         }
         if starting && let Some((_, row)) = self.submitted.take() {

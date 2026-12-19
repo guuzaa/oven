@@ -2,6 +2,18 @@ use super::*;
 use crate::model::{Row, RowKind};
 use oven_llm::ImageRef;
 
+fn clipboard_image(image: ImageRef) -> Result<ClipboardEntry, String> {
+    let format = if image.media_type == "image/png" {
+        ImageFormat::Png
+    } else {
+        ImageFormat::Jpeg
+    };
+    Ok(ClipboardEntry::Image(Image::from_bytes(
+        format,
+        image.read()?.to_vec(),
+    )))
+}
+
 pub(super) struct Draft {
     pub text: String,
     pub images: Vec<ImageRef>,
@@ -127,17 +139,7 @@ impl Desktop {
             let job = cx.background_executor().spawn(async move {
                 images
                     .into_iter()
-                    .map(|image| {
-                        let format = if image.media_type == "image/png" {
-                            ImageFormat::Png
-                        } else {
-                            ImageFormat::Jpeg
-                        };
-                        Ok(ClipboardEntry::Image(Image::from_bytes(
-                            format,
-                            image.read()?.to_vec(),
-                        )))
-                    })
+                    .map(clipboard_image)
                     .collect::<Result<Vec<_>, String>>()
             });
             Self::on_task(job, cx, |s, result, cx| match result {

@@ -382,6 +382,32 @@ mod tests {
         }
     }
 
+    async fn dispatch_sample(mode: trace::TraceMode) -> std::time::Duration {
+        let root = tempdir::TempDir::new("oven-bus").unwrap();
+        let bus = EventBus::new().with_trace(TraceSettings {
+            mode,
+            keep: 0,
+            ..Default::default()
+        });
+        bus.start_trace(root.path(), root.path(), None);
+        let mut rx = bus.subscribers.subscribe();
+        let start = std::time::Instant::now();
+        for _ in 0..25_000 {
+            bus.emit_agent(
+                AgentId(1),
+                TurnId(1),
+                AgentEvent::Stream(StreamEvent::TextDelta {
+                    text: "hello".into(),
+                }),
+            );
+        }
+        for _ in 0..25_000 {
+            rx.recv().await.unwrap();
+        }
+        bus.finish_trace().await;
+        start.elapsed()
+    }
+
     #[tokio::test]
     #[ignore = "manual timing of event dispatch and trace drain"]
     async fn bench_event_loop_dispatch() {
@@ -392,29 +418,7 @@ mod tests {
         ] {
             let mut samples = Vec::new();
             for _ in 0..7 {
-                let root = tempdir::TempDir::new("oven-bus").unwrap();
-                let bus = EventBus::new().with_trace(TraceSettings {
-                    mode,
-                    keep: 0,
-                    ..Default::default()
-                });
-                bus.start_trace(root.path(), root.path(), None);
-                let mut rx = bus.subscribers.subscribe();
-                let start = std::time::Instant::now();
-                for _ in 0..25_000 {
-                    bus.emit_agent(
-                        AgentId(1),
-                        TurnId(1),
-                        AgentEvent::Stream(StreamEvent::TextDelta {
-                            text: "hello".into(),
-                        }),
-                    );
-                }
-                for _ in 0..25_000 {
-                    rx.recv().await.unwrap();
-                }
-                bus.finish_trace().await;
-                samples.push(start.elapsed());
+                samples.push(dispatch_sample(mode).await);
             }
             samples.sort();
             eprintln!("{mode:?}, 25k deltas: {:?}", samples[3]);

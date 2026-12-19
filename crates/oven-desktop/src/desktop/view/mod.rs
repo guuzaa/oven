@@ -172,6 +172,29 @@ impl Desktop {
             )
     }
 
+    fn select_header_tab(
+        &mut self,
+        chat: ChatId,
+        target: Panel,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active != Some(chat) || selected {
+            return;
+        }
+        if target == Panel::Trace {
+            self.load_trace(chat, cx);
+        } else {
+            self.open_panel(target, cx);
+        }
+    }
+
+    fn retry_open(&mut self, cx: &mut Context<Self>) {
+        if let Some(request) = self.failed_open.take() {
+            self.start_open(request, cx)
+        }
+    }
+
     fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let visible = self.visible_sidebar(w);
@@ -240,14 +263,7 @@ impl Desktop {
                     .child(icon.draw(15.).text_color(rgb(color)))
                     .when(!compact, |b| b.child(label))
                     .on_click(cx.listener(move |s, _, _, cx| {
-                        if s.active != Some(chat) || selected {
-                            return;
-                        }
-                        if target == Panel::Trace {
-                            s.load_trace(chat, cx);
-                        } else {
-                            s.open_panel(target, cx);
-                        }
+                        s.select_header_tab(chat, target, selected, cx);
                     }));
                 head = head.child(tab.with_spring(
                     id,
@@ -482,11 +498,7 @@ impl Render for Desktop {
                     .when(self.failed_open.is_some(), |b| {
                         b.child(
                             t.button("retry", self.t(Key::Retry), false)
-                                .on_click(cx.listener(|s, _, _, cx| {
-                                    if let Some(request) = s.failed_open.take() {
-                                        s.start_open(request, cx)
-                                    }
-                                })),
+                                .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
                         )
                     })
                     .child(

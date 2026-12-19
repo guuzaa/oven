@@ -42,14 +42,12 @@ impl Desktop {
                 self.t(Key::Configured)
             } else if custom {
                 self.t(Key::CustomHint)
+            } else if let Some(hint) = connection.model.or(connection.endpoint) {
+                hint
+            } else if connection.protocol.is_some() {
+                self.t(Key::NeedsEndpoint)
             } else {
-                connection.model.or(connection.endpoint).unwrap_or_else(|| {
-                    self.t(if connection.protocol.is_some() {
-                        Key::NeedsEndpoint
-                    } else {
-                        Key::ProxyHint
-                    })
-                })
+                self.t(Key::ProxyHint)
             };
             list = list.child(
                 self.bind_action(
@@ -161,30 +159,28 @@ impl Desktop {
         form = form
             .child(field(Key::ApiCredential, &setup.key))
             .child(field(Key::ModelId, &setup.model));
-        {
-            let provider = ProviderName::from(setup.provider.read(cx).text.trim());
-            let query = setup.model.read(cx).text.trim();
-            let query = if catalog.connection(&provider).model == Some(query) {
-                ""
-            } else {
-                query
-            };
-            let models = catalog.suggestions(&provider, query);
-            if !models.is_empty() {
-                let mut choices = bar().flex_wrap().gap_1();
-                for (i, id) in models.into_iter().enumerate() {
-                    choices = choices.child(
-                        self.action(("suggest", i), id.clone(), false, cx, move |c, cx| {
-                            c.setup.model.update(cx, |f, cx| f.set(id.clone(), cx));
-                        })
-                        .bg(rgb(t.surface))
-                        .text_size(px(12.))
-                        .h(px(28.))
-                        .px_2(),
-                    );
-                }
-                form = form.child(choices);
+        let provider = ProviderName::from(setup.provider.read(cx).text.trim());
+        let query = setup.model.read(cx).text.trim();
+        let query = if catalog.connection(&provider).model == Some(query) {
+            ""
+        } else {
+            query
+        };
+        let models = catalog.suggestions(&provider, query);
+        if !models.is_empty() {
+            let mut choices = bar().flex_wrap().gap_1();
+            for (i, id) in models.into_iter().enumerate() {
+                choices = choices.child(
+                    self.action(("suggest", i), id.clone(), false, cx, move |c, cx| {
+                        c.setup.model.update(cx, |f, cx| f.set(id.clone(), cx));
+                    })
+                    .bg(rgb(t.surface))
+                    .text_size(px(12.))
+                    .h(px(28.))
+                    .px_2(),
+                );
             }
+            form = form.child(choices);
         }
         form = form.child(field(Key::BaseUrl, &setup.endpoint));
         if custom {

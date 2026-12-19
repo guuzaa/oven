@@ -342,51 +342,51 @@ impl Sidebar {
                 }
                 let expanded = self.expanded.contains(root) || !query.is_empty();
                 let folder_match = query.is_empty() || label.to_lowercase().contains(&query);
-                let mut chats = vec![];
-                if expanded {
-                    for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
-                        if active != Some(i) && !self.draft_pinned(i) && c.unused_composer(cx) {
-                            continue;
-                        }
-                        let title = self.title(c, lang);
-                        if folder_match || title.to_lowercase().contains(&query) {
-                            chats.push(std::rc::Rc::new(Item {
-                                target: Target::Live(i),
-                                pinned: self.pinned(i, c),
-                                title: title.into(),
-                                modified: c.modified,
-                            }))
-                        }
-                    }
-                    let limit = query.is_empty().then(|| self.session_limit(root));
-                    let saved = self.saved.get(root).into_iter().flat_map(|history| {
-                        saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
-                    });
-                    for (id, item) in saved {
-                        let title = self.titles.get(id).unwrap_or(&item.title);
-
-                        if folder_match || title.to_lowercase().contains(&query) {
-                            chats.push(std::rc::Rc::new(Item {
-                                target: Target::Saved(root.clone(), id.clone()),
-                                pinned: self.pins.saved.contains(id),
-                                title: title.clone().into(),
-                                modified: Some(item.modified),
-                            }))
-                        }
-                    }
-                }
-                sort_chats(&mut chats, |id| {
-                    live[&id].frame.levels.session.id.as_deref()
-                });
-                if !folder_match && chats.is_empty() {
-                    return None;
-                }
-                Some(Group {
+                let mut group = Group {
                     root: root.clone(),
                     name: label.into(),
                     expanded,
-                    chats,
-                })
+                    chats: Vec::new(),
+                };
+                if !expanded {
+                    return Some(group);
+                }
+                let chats = &mut group.chats;
+                for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
+                    if active != Some(i) && !self.draft_pinned(i) && c.unused_composer(cx) {
+                        continue;
+                    }
+                    let title = self.title(c, lang);
+                    if folder_match || title.to_lowercase().contains(&query) {
+                        chats.push(std::rc::Rc::new(Item {
+                            target: Target::Live(i),
+                            pinned: self.pinned(i, c),
+                            title: title.into(),
+                            modified: c.modified,
+                        }))
+                    }
+                }
+                let limit = query.is_empty().then(|| self.session_limit(root));
+                let saved = self.saved.get(root).into_iter().flat_map(|history| {
+                    saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
+                });
+                for (id, item) in saved {
+                    let title = self.titles.get(id).unwrap_or(&item.title);
+
+                    if folder_match || title.to_lowercase().contains(&query) {
+                        chats.push(std::rc::Rc::new(Item {
+                            target: Target::Saved(root.clone(), id.clone()),
+                            pinned: self.pins.saved.contains(id),
+                            title: title.clone().into(),
+                            modified: Some(item.modified),
+                        }))
+                    }
+                }
+                sort_chats(chats, |id| live[&id].frame.levels.session.id.as_deref());
+                if !folder_match && chats.is_empty() {
+                    return None;
+                }
+                Some(group)
             })
             .collect()
     }

@@ -1326,6 +1326,16 @@ async fn batches_preserve_thought_order_and_agent_boundaries() {
     ui.app.shutdown().await;
 }
 
+fn apply_layout_events(ui: &mut Ui, events: &[Arc<AppEvent>], batch: usize) {
+    for group in events.chunks(batch) {
+        if batch == 1 {
+            ui.apply_event(&group[0]);
+        } else {
+            ui.apply_batch(group);
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "manual timing of a backlog of thinking deltas"]
 async fn bench_event_loop_layout() {
@@ -1339,13 +1349,7 @@ async fn bench_event_loop_layout() {
             ui.transcript = Transcript::new();
             terminal.draw(|f| ui.draw(f)).unwrap();
             let start = Instant::now();
-            for group in events.chunks(batch) {
-                if batch == 1 {
-                    ui.apply_event(&group[0]);
-                } else {
-                    ui.apply_batch(group);
-                }
-            }
+            apply_layout_events(&mut ui, &events, batch);
             samples.push(start.elapsed());
             terminal.draw(|f| ui.draw(f)).unwrap();
             assert!(buffer_text(terminal.backend().buffer()).contains("test test"));

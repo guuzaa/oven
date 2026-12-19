@@ -47,14 +47,14 @@ fn terms(text: &str) -> Vec<String> {
         if part.chars().count() > 2 {
             let mut prev = None;
             for c in part.chars() {
-                if ('\u{3400}'..='\u{9fff}').contains(&c) {
-                    if let Some(p) = prev {
-                        words.push(format!("{p}{c}"));
-                    }
-                    prev = Some(c);
-                } else {
-                    prev = None
+                if !('\u{3400}'..='\u{9fff}').contains(&c) {
+                    prev = None;
+                    continue;
                 }
+                if let Some(p) = prev {
+                    words.push(format!("{p}{c}"));
+                }
+                prev = Some(c);
             }
         }
     }

@@ -536,10 +536,7 @@ impl Desktop {
                     if enabled {
                         s.confirm_plugin_off(id, &name, w, cx);
                     } else {
-                        s.chat_action(id, cx, |chat, _| {
-                            chat.slash("plugins", format!("enable {name} {digest:.12}"));
-                        });
-                        cx.notify();
+                        s.run_plugin_command(id, format!("enable {name} {digest:.12}"), cx);
                     }
                 }));
             bar()
@@ -549,6 +546,13 @@ impl Desktop {
                 .child(summary)
                 .child(toggle)
         }))
+    }
+
+    fn run_plugin_command(&mut self, id: ChatId, args: String, cx: &mut Context<Self>) {
+        self.chat_action(id, cx, |chat, _| {
+            chat.slash("plugins", args);
+        });
+        cx.notify();
     }
 
     fn confirm_plugin_off(&self, id: ChatId, name: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -572,10 +576,7 @@ impl Desktop {
                     && s.preferences.open
                     && s.preferences.section == Some(Section::Plugins)
                 {
-                    s.chat_action(id, cx, |chat, _| {
-                        chat.slash("plugins", args);
-                    });
-                    cx.notify();
+                    s.run_plugin_command(id, args, cx);
                 }
             });
         })

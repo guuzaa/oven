@@ -289,6 +289,23 @@ impl Desktop {
         )
     }
 
+    fn search_result_row(
+        &self,
+        i: usize,
+        group: &Group,
+        start: usize,
+        row: usize,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if row == start {
+            self.project_folder(i, group, cx)
+        } else if let Some(item) = group.chats.get(row - start - 1) {
+            self.session_row(row, item.clone(), cx)
+        } else {
+            self.new_project_chat(group.root.clone(), cx)
+        }
+    }
+
     fn search_results(&self, groups: &[Group], cx: &Context<Self>) -> impl IntoElement + use<> {
         let count = groups.iter().map(|group| 1 + group.result_count()).sum();
         uniform_list(
@@ -304,13 +321,7 @@ impl Desktop {
                     }
                     let end = start + 1 + group.result_count();
                     for row in start.max(range.start)..end.min(range.end) {
-                        let content = if row == start {
-                            s.project_folder(i, group, cx)
-                        } else if let Some(item) = group.chats.get(row - start - 1) {
-                            s.session_row(row, item.clone(), cx)
-                        } else {
-                            s.new_project_chat(group.root.clone(), cx)
-                        };
+                        let content = s.search_result_row(i, group, start, row, cx);
                         rows.push(
                             column()
                                 .id(("result", row))
@@ -347,39 +358,40 @@ impl Desktop {
 
         for (i, group) in groups.iter().enumerate() {
             let mut folder = self.project_folder(i, group, cx);
-            if group.expanded {
-                if group.chats.is_empty() {
-                    folder = folder.child(self.new_project_chat(group.root.clone(), cx));
-                }
-                let limit = self.sidebar.session_limit(&group.root);
-                let mut shown = 0;
-                for (j, item) in visible_sessions(&group.chats, limit, |item| {
-                    matches!(item.target, Target::Live(id) if self.active == Some(id)
+            if !group.expanded {
+                tree = tree.child(folder);
+                continue;
+            }
+            if group.chats.is_empty() {
+                folder = folder.child(self.new_project_chat(group.root.clone(), cx));
+            }
+            let limit = self.sidebar.session_limit(&group.root);
+            let mut shown = 0;
+            for (j, item) in visible_sessions(&group.chats, limit, |item| {
+                matches!(item.target, Target::Live(id) if self.active == Some(id)
                         || self.chats[&id].frame.levels.phase.is_active()
                         || self.chats[&id].pending().is_some())
-                }) {
-                    folder = folder.child(self.session_row(j, item.clone(), cx));
-                    shown += 1;
-                }
-                if shown < group.chats.len() {
-                    let root = group.root.clone();
-                    folder = folder.child(
-                        t.control("more-sessions")
-                            .justify_start()
-                            .px_2()
-                            .gap_2()
-                            .text_color(rgb(t.muted))
-                            .child(Icon::Down.draw(17.))
-                            .child(self.t(Key::More))
-                            .on_click(cx.listener(move |s, _, _, cx| {
-                                s.sidebar.show_more(root.clone(), shown);
-                                cx.notify();
-                            })),
-                    );
-                }
-                folder = folder.pb_2()
+            }) {
+                folder = folder.child(self.session_row(j, item.clone(), cx));
+                shown += 1;
             }
-            tree = tree.child(folder);
+            if shown < group.chats.len() {
+                let root = group.root.clone();
+                folder = folder.child(
+                    t.control("more-sessions")
+                        .justify_start()
+                        .px_2()
+                        .gap_2()
+                        .text_color(rgb(t.muted))
+                        .child(Icon::Down.draw(17.))
+                        .child(self.t(Key::More))
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            s.sidebar.show_more(root.clone(), shown);
+                            cx.notify();
+                        })),
+                );
+            }
+            tree = tree.child(folder.pb_2());
         }
         tree.into_any_element()
     }

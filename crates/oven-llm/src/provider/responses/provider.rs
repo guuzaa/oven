@@ -509,15 +509,9 @@ mod tests {
         let mut collector = StreamCollector::new();
         let mut saw_message_stop = false;
         while let Some(event) = event_stream.next().await {
-            match event {
-                Ok(stream_event) => {
-                    if matches!(stream_event, StreamEvent::MessageStop) {
-                        saw_message_stop = true;
-                    }
-                    collector.push(&stream_event);
-                }
-                Err(err) => panic!("unexpected stream error: {err:?}"),
-            }
+            let stream_event = event.expect("unexpected stream error");
+            saw_message_stop |= matches!(stream_event, StreamEvent::MessageStop);
+            collector.push(&stream_event);
         }
 
         assert!(saw_message_stop);

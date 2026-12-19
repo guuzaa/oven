@@ -229,9 +229,7 @@ impl Desktop {
                             .when(active, |d| d.bg(rgb(t.selected)))
                             .hover(|s| s.bg(rgb(t.hover)))
                             .on_click(move |_, _, cx| {
-                                let _ = view.update(cx, |s, cx| {
-                                    s.activate_trace_row(id, row, cx);
-                                });
+let _ = view.update(cx, |s, cx| s.activate_trace_row(id, row, cx));
                             })
                     })
                     .collect()

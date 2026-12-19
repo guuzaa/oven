@@ -1,5 +1,5 @@
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
-use oven_llm::{ContentBlock, Role};
+use oven_llm::{ContentBlock, Role, ToolUse};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +30,25 @@ impl Row {
         Self {
             images,
             ..Self::new(RowKind::User, text)
+        }
+    }
+
+    fn text(role: Role, text: &str) -> Self {
+        let kind = if role == Role::User {
+            RowKind::User
+        } else {
+            RowKind::Assistant
+        };
+        Self::new(kind, text)
+    }
+
+    fn tool_use(call: &ToolUse) -> Self {
+        if call.name() == AnswerTool::NAME
+            && let Ok(q) = AnswerTool::parse(call.input())
+        {
+            Self::question(q)
+        } else {
+            Self::tool(present_tool(call.name(), call.input()))
         }
     }
 
@@ -264,23 +283,10 @@ impl History {
                         )));
                     }
                     ContentBlock::Text { text } if !text.trim().is_empty() => {
-                        self.rows.push(Arc::new(Row::new(
-                            if msg.role == Role::User {
-                                RowKind::User
-                            } else {
-                                RowKind::Assistant
-                            },
-                            text,
-                        )))
+                        self.rows.push(Arc::new(Row::text(msg.role, text)));
                     }
                     ContentBlock::ToolUse(call) => {
-                        let row = if call.name() == AnswerTool::NAME
-                            && let Ok(q) = AnswerTool::parse(call.input())
-                        {
-                            Row::question(q)
-                        } else {
-                            Row::tool(present_tool(call.name(), call.input()))
-                        };
+                        let row = Row::tool_use(call);
                         calls.insert(call.id(), (call, self.rows.len()));
                         self.rows.push(Arc::new(row));
                     }

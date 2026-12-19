@@ -601,6 +601,16 @@ impl EntityInputHandler for Field {
         Some(self.text[..self.index(p)].encode_utf16().count())
     }
 }
+
+fn reveal_cursor(scroll: &ScrollHandle, y: Pixels, w: &mut Window) {
+    let viewport = scroll.bounds();
+    let dy = (viewport.top() - y).max(px(0.)) + (viewport.bottom() - y - px(22.)).min(px(0.));
+    if dy != px(0.) {
+        scroll.set_offset(scroll.offset() + point(px(0.), dy));
+        w.refresh()
+    }
+}
+
 impl Render for Field {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::current(_w, cx);
@@ -721,13 +731,7 @@ impl Render for Field {
                                 rgb(theme.accent),
                             ));
                             if reveal {
-                                let viewport = scroll.bounds();
-                                let dy = (viewport.top() - p.y).max(px(0.))
-                                    + (viewport.bottom() - p.y - px(22.)).min(px(0.));
-                                if dy != px(0.) {
-                                    scroll.set_offset(scroll.offset() + point(px(0.), dy));
-                                    w.refresh()
-                                }
+                                reveal_cursor(&scroll, p.y, w);
                             }
                         }
                         entity.update(cx, |s, _| s.layout = Some(layout));

@@ -5,7 +5,7 @@ mod storage;
 use super::Runtime;
 use futures::FutureExt;
 pub(super) use host::Active;
-use oven_plugin::Runtime as PluginRuntime;
+use oven_plugin::{Registration, Runtime as PluginRuntime};
 use oven_proto::{AppEventKind, Input, PluginInfo, QueuedInput, TurnId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -94,12 +94,14 @@ impl Plugins {
                 candidate.info.description =
                     std::fs::read_to_string(candidate.description_path(home)).unwrap_or_default();
                 let id = candidate.info.id.clone();
-                if let Some(first) = entries.get_mut(&id) {
-                    if first.info.origin != candidate.info.origin {
+                match entries.get_mut(&id) {
+                    Some(first) if first.info.origin != candidate.info.origin => {
                         first.info.error = Some(format!("duplicate plugin ID: {id}"));
                     }
-                } else {
-                    entries.insert(id, candidate);
+                    Some(_) => {}
+                    None => {
+                        entries.insert(id, candidate);
+                    }
                 }
             }
         }
@@ -107,7 +109,32 @@ impl Plugins {
     }
 }
 
+fn collect_subcommands(
+    r: &Registration,
+    subcommands: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    let mut children = std::collections::HashSet::new();
+    for (name, hint) in &r.subcommands {
+        if r.kind != "command" || !oven_plugin::valid_name(name) || !children.insert(name) {
+            return Err(format!(
+                "invalid or duplicate subcommand /{} {name}",
+                r.name
+            ));
+        }
+        subcommands.push((format!("{} {name}", r.name), hint.clone()));
+    }
+    Ok(())
+}
+
 impl Candidate {
+    fn toggle_command(&self) -> String {
+        if self.handle.is_some() {
+            format!("disable {}", self.info.id)
+        } else {
+            format!("enable {} {}", self.info.id, &self.info.digest[..12])
+        }
+    }
+
     fn deactivate(&mut self) {
         if let Some(h) = self.handle.take() {
             h.disable()
@@ -421,19 +448,7 @@ impl Runtime {
                     if !names.insert(r.name.clone()) {
                         return Err(format!("command already registered: /{}", r.name));
                     }
-                    let mut children = std::collections::HashSet::new();
-                    for (name, hint) in &r.subcommands {
-                        if r.kind != "command"
-                            || !oven_plugin::valid_name(name)
-                            || !children.insert(name)
-                        {
-                            return Err(format!(
-                                "invalid or duplicate subcommand /{} {name}",
-                                r.name
-                            ));
-                        }
-                        subcommands.push((format!("{} {name}", r.name), hint.clone()));
-                    }
+                    collect_subcommands(r, &mut subcommands)?;
                     commands.push((r.name.clone(), r.description.clone()));
                 }
                 "tool" => {
@@ -510,13 +525,7 @@ impl Runtime {
                                 .get(id)
                                 .or_else(|| self.plugins.entries.get(id))
                         })
-                        .map(|p| {
-                            if p.handle.is_some() {
-                                format!("disable {}", p.info.id)
-                            } else {
-                                format!("enable {} {}", p.info.id, &p.info.digest[..12])
-                            }
-                        })
+                        .map(Candidate::toggle_command)
                 } else {
                     None
                 };

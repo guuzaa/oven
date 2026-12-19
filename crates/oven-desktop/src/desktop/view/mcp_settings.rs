@@ -46,6 +46,13 @@ impl Desktop {
         body.child(t.muted(self.t(Key::McpAdvancedHint)))
     }
 
+    fn cancel_server_removal(&mut self, cx: &mut Context<Self>) {
+        if let Some(ext) = &mut self.preferences.extension {
+            ext.removing = None;
+            cx.notify();
+        }
+    }
+
     pub(super) fn server_list(&self, ext: &Extensions, buttons: Div, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut list = column().gap_3().child(
@@ -118,12 +125,7 @@ impl Desktop {
                 row = row
                     .child(
                         t.button(("cancel-remove", i), self.t(Key::CancelDelete), false)
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                if let Some(ext) = &mut s.preferences.extension {
-                                    ext.removing = None;
-                                    cx.notify();
-                                }
-                            })),
+                            .on_click(cx.listener(|s, _, _, cx| s.cancel_server_removal(cx))),
                     )
                     .child(
                         t.button(("confirm-remove", i), self.t(Key::McpConfirm), false)

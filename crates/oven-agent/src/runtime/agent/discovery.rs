@@ -394,41 +394,38 @@ impl Agent {
                 .keys()
                 .any(|name| !self.selection.allows(name) || !options.allows(name))
         });
-        if state.window.is_some() {
+        if let Some(window) = &state.window {
             for (name, stamp) in &registry {
-                match state.last.get(name) {
+                let previous = match state.last.get(name) {
                     None => {
-                        if let Some(old) = state.window.as_ref().and_then(|w| w.initial.get(name))
-                            && old.version != stamp.version
-                        {
-                            changed.push(name.clone())
-                        }
                         added = true;
-                        state.pending.push(format!("added {name}"))
+                        state.pending.push(format!("added {name}"));
+                        window.initial.get(name)
                     }
                     Some(old) if old != stamp => {
                         state.pending.push(format!("updated {name}"));
-                        if old.version != stamp.version {
-                            changed.push(name.clone())
-                        }
+                        Some(old)
                     }
-                    _ => {}
+                    _ => continue,
+                };
+                if previous.is_some_and(|old| old.version != stamp.version) {
+                    changed.push(name.clone());
                 }
             }
             for (name, old) in &state.last {
-                if !registry.contains_key(name) {
-                    // Removed QuickJS registrations can represent a revoked grant.
-                    if (old.version.0.starts_with("js:")
-                        && !registry.values().any(|s| s.version.0 == old.version.0))
-                        || self.tools.iter().any(|t| {
-                            t.name() == name
-                                && (t.available() || !old.version.0.starts_with("mcp:"))
-                        })
-                    {
-                        restricted = true;
-                    } else {
-                        state.pending.push(format!("unavailable {name}"))
-                    }
+                if registry.contains_key(name) {
+                    continue;
+                }
+                // Removed QuickJS registrations can represent a revoked grant.
+                if (old.version.0.starts_with("js:")
+                    && !registry.values().any(|s| s.version.0 == old.version.0))
+                    || self.tools.iter().any(|t| {
+                        t.name() == name && (t.available() || !old.version.0.starts_with("mcp:"))
+                    })
+                {
+                    restricted = true;
+                } else {
+                    state.pending.push(format!("unavailable {name}"))
                 }
             }
         }

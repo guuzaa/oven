@@ -98,6 +98,13 @@ impl Desktop {
         )
     }
 
+    fn refresh_timestamps(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.timestamps_visible() {
+            self.sidebar.revision += 1;
+            cx.notify();
+        }
+    }
+
     pub fn new(
         owner: Arc<Workers>,
         startup: runtime::Startup,
@@ -153,15 +160,7 @@ impl Desktop {
                 cx.background_executor()
                     .timer(Duration::from_secs(60))
                     .await;
-                if view
-                    .update(cx, |s, cx| {
-                        if s.sidebar.timestamps_visible() {
-                            s.sidebar.revision += 1;
-                            cx.notify()
-                        }
-                    })
-                    .is_err()
-                {
+                if view.update(cx, Self::refresh_timestamps).is_err() {
                     break;
                 }
             }

@@ -18,6 +18,15 @@ pub(crate) struct Check {
     pub advance: Advance,
 }
 
+fn notify_on_catalog_update(ready: tokio::sync::oneshot::Receiver<()>, cx: &mut Context<Desktop>) {
+    cx.spawn(async move |view, cx| {
+        if ready.await.is_ok() {
+            let _ = view.update(cx, |_, cx| cx.notify());
+        }
+    })
+    .detach();
+}
+
 pub(crate) fn run(
     project: Option<PathBuf>,
     check: Option<Check>,
@@ -122,12 +131,7 @@ pub(crate) fn run(
                 cx.new(move |cx| {
                     let mut desktop = Desktop::new(owner, startup, pins, w, cx);
                     desktop.load_titles(titles);
-                    cx.spawn(async move |view, cx| {
-                        if catalog_ready.await.is_ok() {
-                            let _ = view.update(cx, |_, cx| cx.notify());
-                        }
-                    })
-                    .detach();
+                    notify_on_catalog_update(catalog_ready, cx);
                     if let Some(check) = check {
                         (check.start)(
                             &mut desktop,

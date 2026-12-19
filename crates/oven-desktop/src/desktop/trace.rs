@@ -90,6 +90,7 @@ impl TracePanel {
                 _ => unreachable!(),
             });
         } else {
+            let end_ms = |s: &timeline::Span| s.start_ms.saturating_add(s.duration_ms);
             for (task, (index, indices)) in groups.into_iter().enumerate() {
                 let turn = index.map(|i| &run.spans[i]);
                 if indices.is_empty()
@@ -99,15 +100,12 @@ impl TracePanel {
                 }
                 // A live or partial turn may only have completed child events.
                 let (start, end) = if let Some(s) = turn {
-                    (s.start_ms, s.start_ms.saturating_add(s.duration_ms))
+                    (s.start_ms, end_ms(s))
                 } else {
                     let start = run.spans[indices[0]].start_ms;
                     let end = indices
                         .iter()
-                        .map(|&i| {
-                            let s = &run.spans[i];
-                            s.start_ms.saturating_add(s.duration_ms)
-                        })
+                        .map(|&i| end_ms(&run.spans[i]))
                         .max()
                         .unwrap_or(start);
                     (start, end)

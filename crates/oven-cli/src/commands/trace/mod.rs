@@ -176,22 +176,24 @@ async fn stats(dir: &Path, temporary: &Path) -> Result<String, AppError> {
                     .await
                     .map(|t| vec![t])
             };
-            match result {
-                Ok(traces) => {
-                    for trace in traces {
-                        let id = trace
-                            .run
-                            .as_ref()
-                            .map_or(file.id.as_str(), trace::TraceRun::id);
-                        let at = trace.run.as_ref().map(trace::TraceRun::started_at);
-                        let mut row = format!("{id} · {}", render::summary(&trace));
-                        if trace.damaged > 0 {
-                            row.push_str(&format!(" · {} damaged", trace.damaged));
-                        }
-                        rows.push((at, row));
-                    }
+            let traces = match result {
+                Ok(traces) => traces,
+                Err(error) => {
+                    rows.push((file.started_at, format!("{} · {error}", file.id)));
+                    continue;
                 }
-                Err(error) => rows.push((file.started_at, format!("{} · {error}", file.id))),
+            };
+            for trace in traces {
+                let id = trace
+                    .run
+                    .as_ref()
+                    .map_or(file.id.as_str(), trace::TraceRun::id);
+                let at = trace.run.as_ref().map(trace::TraceRun::started_at);
+                let mut row = format!("{id} · {}", render::summary(&trace));
+                if trace.damaged > 0 {
+                    row.push_str(&format!(" · {} damaged", trace.damaged));
+                }
+                rows.push((at, row));
             }
         }
     }

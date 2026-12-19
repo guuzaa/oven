@@ -257,14 +257,16 @@ impl Runtime {
                     Vec::new()
                 };
                 if !pending.is_empty() {
-                    if let Err(error) = store.append_records(pending).await {
+                    let result = store.append_records(pending).await;
+                    if let Err(error) = finish_history_write(
+                        store,
+                        result,
+                        &mut self.persisted_messages,
+                        self.agent.history().len(),
+                    )
+                    .await
+                    {
                         errors.push(error.to_string());
-                    } else {
-                        store.mark_content(true);
-                        self.persisted_messages = self.agent.history().len();
-                        if let Err(error) = record_recent_path(store).await {
-                            errors.push(error.to_string());
-                        }
                     }
                 }
                 if should_persist_todos(self.agent.todos(), self.agent.todo_written_this_turn())
@@ -405,27 +407,25 @@ impl Runtime {
                 }
             }
         };
-        let mut saved = Vec::new();
-        let outcome = match outcome {
-            Ok((stats, candidates)) => {
-                if let Some(store) = &self.memory {
-                    let source = self.session.as_ref().map(SessionStore::current_id);
-                    for candidate in candidates {
-                        if let Some(id) = self
-                            .control
-                            .drive(save_candidate(&self.root, store, candidate, source.clone()))
-                            .await
-                        {
-                            saved.push(format!("workspace/{id}"));
-                        }
-                    }
-                }
-                self.switch_session(next);
-                Ok(stats)
-            }
-            Err(err) => Err(err),
+        let (stats, candidates) = match outcome {
+            Ok(result) => result,
+            Err(err) => return self.finish_compaction(Err(err), Vec::new()).await,
         };
-        self.finish_compaction(outcome, saved).await;
+        let mut saved = Vec::new();
+        if let Some(store) = &self.memory {
+            let source = self.session.as_ref().map(SessionStore::current_id);
+            for candidate in candidates {
+                if let Some(id) = self
+                    .control
+                    .drive(save_candidate(&self.root, store, candidate, source.clone()))
+                    .await
+                {
+                    saved.push(format!("workspace/{id}"));
+                }
+            }
+        }
+        self.switch_session(next);
+        self.finish_compaction(Ok(stats), saved).await;
     }
 
     async fn finish_compaction(
@@ -481,15 +481,16 @@ impl Runtime {
                 let mut errors = Vec::new();
                 if let Some(store) = &self.session {
                     let recs = self.agent.history_records();
-                    match store.overwrite(recs).await {
-                        Ok(()) => {
-                            store.mark_content(true);
-                            self.persisted_messages = self.agent.history().len();
-                            if let Err(e) = record_recent_path(store).await {
-                                errors.push(e.to_string());
-                            }
-                        }
-                        Err(e) => errors.push(e.to_string()),
+                    let result = store.overwrite(recs).await;
+                    if let Err(error) = finish_history_write(
+                        store,
+                        result,
+                        &mut self.persisted_messages,
+                        self.agent.history().len(),
+                    )
+                    .await
+                    {
+                        errors.push(error.to_string());
                     }
                     if !self.agent.todos().is_empty()
                         && let Err(e) = persist_todo_snapshot(store, self.agent.todos()).await
@@ -876,6 +877,18 @@ pub(crate) async fn persist_todo_snapshot(
 
 pub(crate) fn should_persist_todos(todos: &TodoList, written_this_turn: bool) -> bool {
     written_this_turn || !todos.is_empty()
+}
+
+async fn finish_history_write(
+    store: &SessionStore,
+    result: Result<(), SessionError>,
+    persisted: &mut usize,
+    count: usize,
+) -> Result<(), SessionError> {
+    result?;
+    store.mark_content(true);
+    *persisted = count;
+    record_recent_path(store).await
 }
 
 pub(crate) async fn record_recent_path(store: &SessionStore) -> Result<(), SessionError> {

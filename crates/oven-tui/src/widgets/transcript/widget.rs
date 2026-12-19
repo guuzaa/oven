@@ -231,18 +231,7 @@ impl Transcript {
         for (m, ts, thinking_ms) in messages {
             match m.role {
                 Role::User => self.seed_user(m, *ts, &mut turn_started_at),
-                Role::Tool => {
-                    for block in &m.content {
-                        if let ContentBlock::ToolResult {
-                            tool_use_id,
-                            content,
-                            is_error,
-                        } = block
-                        {
-                            self.note_seed_result(tool_use_id, *is_error, content);
-                        }
-                    }
-                }
+                Role::Tool => self.seed_tool(m),
                 Role::Assistant => self.seed_assistant(m, *ts, *thinking_ms, turn_started_at),
                 Role::System => {}
             }
@@ -250,6 +239,19 @@ impl Transcript {
         self.pending_questions.clear();
         self.seal_activity();
         self.close_changes();
+    }
+
+    fn seed_tool(&mut self, m: &Message) {
+        for block in &m.content {
+            if let ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } = block
+            {
+                self.note_seed_result(tool_use_id, *is_error, content);
+            }
+        }
     }
 
     fn seed_user(&mut self, m: &Message, ts: u64, turn_started_at: &mut Option<u64>) {

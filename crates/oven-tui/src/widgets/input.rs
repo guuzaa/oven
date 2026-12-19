@@ -292,6 +292,29 @@ impl InputView {
 }
 
 impl InputView {
+    fn submit_slash_command(&mut self, text: String) -> KeyResult {
+        if setup_opens(&text) {
+            self.setup.open();
+            self.set_text("/setup ");
+            return KeyResult::Action(Action::QuietSubmit(text));
+        }
+        // `/model` (with at most one fragment) opens the picker
+        // instead of submitting; two or more args keep the manual
+        // fast path. Bare `/model` still runs so the Reply
+        // (current model) can show below the status bar.
+        if let Some(filter) = model_filter_from(&text) {
+            self.model_picker.open(&filter);
+            self.sync_picker_line();
+            return if filter.is_empty() {
+                KeyResult::Action(Action::QuietSubmit(text))
+            } else {
+                KeyResult::Handled
+            };
+        }
+        self.clear();
+        submit_command(text)
+    }
+
     pub(crate) fn handle_key(&mut self, key: KeyEvent, state: &State) -> KeyResult {
         if self.setup.is_open() {
             return match self.setup.handle_key(key) {
@@ -336,28 +359,7 @@ impl InputView {
                     self.set_text(&text);
                     KeyResult::Handled
                 }
-                SlashCommandPopupAction::Submit(text) => {
-                    if setup_opens(&text) {
-                        self.setup.open();
-                        self.set_text("/setup ");
-                        return KeyResult::Action(Action::QuietSubmit(text));
-                    }
-                    // `/model` (with at most one fragment) opens the picker
-                    // instead of submitting; two or more args keep the manual
-                    // fast path. Bare `/model` still runs so the Reply
-                    // (current model) can show below the status bar.
-                    if let Some(filter) = model_filter_from(&text) {
-                        self.model_picker.open(&filter);
-                        self.sync_picker_line();
-                        return if filter.is_empty() {
-                            KeyResult::Action(Action::QuietSubmit(text))
-                        } else {
-                            KeyResult::Handled
-                        };
-                    }
-                    self.clear();
-                    submit_command(text)
-                }
+                SlashCommandPopupAction::Submit(text) => self.submit_slash_command(text),
             };
         }
 
