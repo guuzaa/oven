@@ -151,6 +151,7 @@ catalog! {
     NoteConfirm:"保存并标记为过期","Save and mark as outdated","保存して古い情報としてマーク","저장하고 오래된 정보로 표시";
     NoteChanged:"原文已更新。请复制要保留的内容，取消编辑后重新加载。","This note changed. Copy your edits, cancel and reload.","元の内容が変更されました。編集内容をコピーし、キャンセルして再読み込みしてください。","원본이 변경되었습니다. 수정 내용을 복사하고 취소한 후 다시 불러오세요.";
     About:"关于 Oven","About Oven","Oven について","Oven 정보";
+    Slogan:"轻量设计，天生就快。","Lightweight by design. Fast by default.","軽量設計。はじめから高速。","가볍게 설계하고, 처음부터 빠르게.";
     Version:"版本","Version","バージョン","버전";
     Website:"官方网站","Website","公式サイト","공식 웹사이트";
     General:"通用设置","General","一般設定","일반 설정";

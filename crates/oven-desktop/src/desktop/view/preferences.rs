@@ -2,6 +2,8 @@ use super::*;
 use crate::desktop::preferences::{ABOUT_LINKS, GeneralControl};
 use runtime::preferences::{Appearance, General};
 
+const SETTINGS_HEADER_HEIGHT: f32 = 44.;
+
 impl Desktop {
     pub(super) fn settings_overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
@@ -45,7 +47,7 @@ impl Desktop {
             },
         };
         let header = bar()
-            .h(px(ui::HEADER))
+            .h(px(SETTINGS_HEADER_HEIGHT))
             .px_4()
             .border_b_1()
             .border_color(rgb(t.line))
@@ -190,8 +192,8 @@ impl Desktop {
                     .child(
                         column()
                             .gap_1()
-                            .child(heading("Oven"))
-                            .child(t.muted(version)),
+                            .child(bar().child(heading("Oven")).child(t.muted(version)))
+                            .child(t.muted(self.t(Key::Slogan)).text_size(px(ui::LABEL))),
                     ),
             )
             .children(ABOUT_LINKS.into_iter().enumerate().map(|(i, url)| {
