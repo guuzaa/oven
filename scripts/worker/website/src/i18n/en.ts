@@ -63,13 +63,16 @@ export default {
   roadmap: {
     title: "Roadmap",
     description:
-      "See what’s coming to Oven, from native desktop apps to JavaScript plugins, project knowledge and task recovery.",
+      "See what’s coming to Oven, from native desktop apps to JavaScript plugins, shared sessions, project knowledge and task recovery.",
     desktop: "Native desktop",
     desktopBody:
       "Open a project, approve actions, inspect file changes and resume a chat on macOS or Windows.",
     plugins: "JavaScript plugins",
     pluginsBody:
       "Use JavaScript to add commands, register tools and run checks before a tool call or a final answer. Inspect the code and permissions in either app before enabling a plugin.",
+    sessions: "Shared sessions across terminal and desktop",
+    sessionsBody:
+      "Start a task in the terminal, then open the desktop app to follow live output, approve actions and continue the conversation. Oven starts a local server on demand to keep tasks running as you switch clients.",
     knowledge: "Project knowledge",
     knowledgeBody:
       "Carry decisions between models and conversations. Inspect where a memory came from and flag outdated guidance.",

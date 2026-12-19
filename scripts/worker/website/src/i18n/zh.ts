@@ -58,12 +58,15 @@ export default {
   },
   roadmap: {
     title: "路线图",
-    description: "了解 Oven 的后续计划，包括原生桌面应用、JavaScript 插件、项目知识和任务恢复。",
+    description: "了解 Oven 的后续计划，包括原生桌面应用、JavaScript 插件、跨端会话、项目知识和任务恢复。",
     desktop: "原生桌面应用",
     desktopBody: "在 macOS 或 Windows 上打开项目、批准操作、检查文件改动并继续对话。",
     plugins: "JavaScript 插件",
     pluginsBody:
       "用 JavaScript 添加命令、注册工具，或通过钩子在调用工具和输出最终回答前执行检查。在终端或桌面版中查看源码和权限后再启用插件。",
+    sessions: "终端与桌面版共享会话",
+    sessionsBody:
+      "在终端发起任务，打开桌面版就能看到实时输出、处理审批并继续对话。Oven 会按需启动本地服务，统一管理会话。切换客户端时，任务可以继续运行。",
     knowledge: "项目知识",
     knowledgeBody: "跨模型和对话保留决策。查看记忆来源，标记过时的指导。",
     roles: "模型角色和预算",
