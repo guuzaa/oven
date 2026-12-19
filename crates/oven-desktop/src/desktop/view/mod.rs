@@ -169,6 +169,9 @@ impl Desktop {
             })
             .border_b_1()
             .border_color(rgb(t.line));
+        if cfg!(windows) && !self.sidebar.open {
+            head = head.child(self.app_button(cx));
+        }
         if !self.sidebar.open {
             head = head.child(
                 t.icon_button(
@@ -200,7 +203,7 @@ impl Desktop {
                             .truncate()
                             .text_size(px(ui::LABEL))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(c.title(self.lang)),
+                            .child(self.sidebar.title(c, self.lang)),
                     )
                     .when_some(c.notice(), |b, notice| {
                         b.child(t.muted(notice.to_owned()).truncate().line_height(px(17.)))
@@ -510,6 +513,7 @@ impl Render for Desktop {
             .text_size(px(14.))
             .line_height(px(21.))
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::app_menu_key))
             .capture_key_down(cx.listener(Self::menu_key))
             .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
@@ -538,6 +542,7 @@ impl Render for Desktop {
             });
         #[cfg(test)]
         let root = root.children(probe);
+        let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
         root.when_some(self.preview.clone(), |root, image| {
             root.child(
                 ui::backdrop(0x000000dd)

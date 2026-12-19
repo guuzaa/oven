@@ -30,6 +30,9 @@ impl Reading {
         let ((row, _, _), a, b, s) = self.selection.as_ref()?;
         (*row == index && a != b).then(|| &s[*a.min(b)..*a.max(b)])
     }
+    pub fn has_selection(&self) -> bool {
+        self.selection.as_ref().is_some_and(|(_, a, b, _)| a != b)
+    }
     pub fn copy(&self, cx: &mut App) {
         if let Some((_, a, b, s)) = &self.selection
             && a != b

@@ -30,6 +30,39 @@ macro_rules! catalog {
 }
 
 catalog! {
+    MenuFile:"文件","File","ファイル","파일";
+    MenuEdit:"编辑","Edit","編集","편집";
+    MenuView:"显示","View","表示","보기";
+    MenuChat:"对话","Chat","チャット","채팅";
+    MenuWindow:"窗口","Window","ウインドウ","윈도우";
+    MenuHelp:"帮助","Help","ヘルプ","도움말";
+    MenuUpdates:"检查更新…","Check for Updates…","アップデートを確認…","업데이트 확인…";
+    MenuServices:"服务","Services","サービス","서비스";
+    MenuHide:"隐藏 Oven","Hide Oven","Oven を非表示","Oven 가리기";
+    MenuHideOthers:"隐藏其他","Hide Others","ほかを非表示","기타 가리기";
+    MenuShowAll:"全部显示","Show All","すべてを表示","모두 보기";
+    MenuQuit:"退出 Oven","Quit Oven","Oven を終了","Oven 종료";
+    MenuRecent:"打开最近项目","Open Recent","最近のプロジェクト","최근 프로젝트";
+    AppMenu:"主菜单","Main menu","メインメニュー","기본 메뉴";
+    MenuExplorer:"在资源管理器中显示项目","Show Project in File Explorer","エクスプローラーで表示","파일 탐색기에서 보기";
+    MenuFinder:"在访达中显示项目","Reveal Project in Finder","Finder でプロジェクトを表示","Finder에서 프로젝트 보기";
+    MenuTerminal:"在终端中打开","Open in Terminal","ターミナルで開く","터미널에서 열기";
+    MenuClose:"关闭窗口","Close Window","ウインドウを閉じる","윈도우 닫기";
+    MenuUndo:"撤销","Undo","取り消す","실행 취소";
+    MenuRedo:"重做","Redo","やり直す","실행 복귀";
+    MenuSelectAll:"全选","Select All","すべてを選択","모두 선택";
+    MenuEmoji:"表情与符号","Emoji & Symbols","絵文字と記号","이모티콘 및 기호";
+    MenuFull:"进入全屏幕","Enter Full Screen","フルスクリーンにする","전체 화면 시작";
+    MenuExitFull:"退出全屏幕","Exit Full Screen","フルスクリーンを解除","전체 화면 종료";
+    RenameChat:"重命名对话","Rename Chat","チャット名を変更","채팅 이름 변경";
+    RenameHint:"仅在本机显示，留空可恢复原标题。","Leave blank to restore the original title. This name is local to this device.","このデバイスでのみ表示します。空欄にすると元のタイトルに戻ります。","이 기기에만 표시됩니다. 원래 제목으로 되돌리려면 비워 두세요.";
+    MenuMode:"对话模式","Mode","モード","모드";
+    MenuMinimize:"最小化","Minimize","最小化","최소화";
+    MenuZoom:"缩放","Zoom","拡大／縮小","확대/축소";
+    MenuFront:"前置全部窗口","Bring All to Front","すべてを手前に移動","모두 앞으로 가져오기";
+    MenuDocs:"Oven 使用指南","Oven Help","Oven ヘルプ","Oven 도움말";
+    MenuReleases:"版本说明","Release Notes","リリースノート","릴리스 노트";
+    MenuIssue:"反馈问题…","Report an Issue…","問題を報告…","문제 신고…";
     AddImage:"添加图片","Attach image","画像を添付","이미지 첨부";
     Plugins:"插件","Plugins","プラグイン","플러그인";
     NoPlugins:"这个项目没有插件","No plugins for this project","このプロジェクトにはプラグインがありません","현재 프로젝트에 플러그인이 없습니다";

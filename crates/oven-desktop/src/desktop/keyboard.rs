@@ -55,13 +55,8 @@ impl Desktop {
         {
             return;
         }
-        if let Some(editor) = &self.editor {
-            if k.key == "escape" && !editor.field.read(cx).composing() {
-                self.editor = None;
-                self.refocus = true;
-                cx.notify();
-            }
-            cx.stop_propagation();
+        if self.editor.is_some() {
+            self.editor_key(k, cx);
             return;
         }
         let cmd = if cfg!(target_os = "macos") {
@@ -170,6 +165,24 @@ impl Desktop {
             return;
         }
         self.chat_key(k, cmd, w, cx);
+    }
+    fn editor_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        if editor.field.read(cx).composing() {
+            return;
+        }
+        match k.key.as_str() {
+            "enter" if matches!(editor.target, branch::EditTarget::Title(_)) => {
+                self.save_editor(cx)
+            }
+            "escape" => {
+                self.editor = None;
+                self.refocus = true;
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
     fn search_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
         if !(matches!(k.key.as_str(), "up" | "down" | "enter")
@@ -321,6 +334,15 @@ impl Desktop {
         }
         cx.stop_propagation();
     }
+    pub(super) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if self.sidebar.open {
+            self.clear_search(cx);
+        }
+        self.sidebar.open = !self.sidebar.open;
+        self.refocus = !self.sidebar.open && self.sidebar.search.read(cx).focus.is_focused(w);
+        cx.notify();
+    }
+
     fn chat_key(&mut self, k: &Keystroke, cmd: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
@@ -330,14 +352,7 @@ impl Desktop {
                     let root = c.root.clone();
                     self.open(root, None, cx)
                 }
-                "b" => {
-                    if self.sidebar.open {
-                        self.clear_search(cx);
-                    }
-                    self.sidebar.open = !self.sidebar.open;
-                    self.refocus =
-                        !self.sidebar.open && self.sidebar.search.read(cx).focus.is_focused(w);
-                }
+                "b" => self.toggle_sidebar(w, cx),
                 "c" => self.reading_mut().copy(cx),
                 _ => return,
             }

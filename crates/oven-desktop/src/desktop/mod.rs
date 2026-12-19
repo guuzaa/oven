@@ -4,6 +4,8 @@ mod branch;
 mod chat;
 mod connection;
 use connection::OpenRequest;
+mod app_menu;
+pub(crate) mod commands;
 mod extensions;
 #[cfg(test)]
 mod gpui_tests;
@@ -37,6 +39,7 @@ use crate::{
 use activity::{Activity, Item};
 mod panels;
 mod patch;
+mod titles;
 mod trace;
 mod usage;
 use chat::Chat;
@@ -51,6 +54,8 @@ const NOTICE_DURATION: Duration = Duration::from_secs(4);
 
 impl Global for Locale {}
 pub struct Desktop {
+    bar: Option<commands::Bar>,
+    app_menu: Option<app_menu::Popup>,
     workers: Arc<Workers>,
     focus: FocusHandle,
     chats: std::collections::BTreeMap<ChatId, Chat>,
@@ -104,6 +109,8 @@ impl Desktop {
             usage: None,
             preferences: Default::default(),
             failed_open: None,
+            bar: None,
+            app_menu: None,
             workers: owner,
             focus,
             chats: Default::default(),

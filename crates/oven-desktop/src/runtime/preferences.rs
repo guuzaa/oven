@@ -28,14 +28,18 @@ fn system() -> Option<String> {
     #[cfg(not(target_os = "macos"))]
     std::env::var("LANG").ok()
 }
-fn pins_path() -> std::io::Result<PathBuf> {
+fn state_path(name: &str) -> std::io::Result<PathBuf> {
     oven_app::dirs::config_home()
-        .map(|dir| dir.join("desktop-pins.json"))
+        .map(|dir| dir.join(name))
         .ok_or(std::io::ErrorKind::NotFound.into())
 }
 
 pub fn pins() -> std::collections::BTreeSet<String> {
-    pins_path()
+    load_state("desktop-pins.json")
+}
+
+fn load_state<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+    state_path(name)
         .ok()
         .and_then(|path| std::fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -43,11 +47,25 @@ pub fn pins() -> std::collections::BTreeSet<String> {
 }
 
 pub async fn save_pins(ids: &std::collections::BTreeSet<String>) -> std::io::Result<()> {
-    let path = pins_path()?;
+    save_state("desktop-pins.json", ids).await
+}
+
+pub type Titles = std::collections::BTreeMap<String, String>;
+
+pub fn titles() -> Titles {
+    load_state("desktop-titles.json")
+}
+
+pub async fn save_titles(titles: &Titles) -> std::io::Result<()> {
+    save_state("desktop-titles.json", titles).await
+}
+
+async fn save_state(name: &str, value: &impl serde::Serialize) -> std::io::Result<()> {
+    let path = state_path(name)?;
     let parent = path.parent().unwrap();
     tokio::fs::create_dir_all(parent).await?;
     let temp = tempfile::NamedTempFile::new_in(parent)?;
-    tokio::fs::write(temp.path(), serde_json::to_vec(ids)?).await?;
+    tokio::fs::write(temp.path(), serde_json::to_vec(value)?).await?;
     temp.persist(path)?;
     Ok(())
 }

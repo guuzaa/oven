@@ -7,8 +7,12 @@ pub(super) struct Draft {
     pub images: Vec<ImageRef>,
 }
 
+pub(super) enum EditTarget {
+    Branch(usize),
+    Title(String),
+}
 pub(super) struct Editor {
-    pub index: usize,
+    pub target: EditTarget,
     pub field: Entity<Field>,
 }
 
@@ -162,9 +166,25 @@ impl Desktop {
             let field = Field::new(Key::NoteBody, false, cx);
             field.update(cx, |f, cx| f.set(row.body.clone(), cx));
             field.read(cx).focus.clone().focus(w, cx);
-            self.editor = Some(Editor { index, field });
+            self.editor = Some(Editor {
+                target: EditTarget::Branch(index),
+                field,
+            });
         } else {
             self.branch(index, None, cx);
+        }
+    }
+
+    pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        let text = editor.field.read(cx).text.clone();
+        match &editor.target {
+            EditTarget::Branch(index) => {
+                if !text.trim().is_empty() {
+                    self.branch(*index, Some(text), cx)
+                }
+            }
+            EditTarget::Title(id) => self.save_title(id.clone(), text, cx),
         }
     }
 

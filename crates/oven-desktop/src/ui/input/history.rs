@@ -20,6 +20,9 @@ struct Snapshot {
 }
 
 impl History {
+    pub fn can_restore(&self, redo: bool) -> bool {
+        !(if redo { &self.redo } else { &self.undo }).is_empty()
+    }
     pub fn boundary(&mut self) {
         self.typing = None;
     }

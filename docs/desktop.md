@@ -11,6 +11,26 @@ Oven v0.3.0 includes [JavaScript plugins](plugins.md). Enter `/plugins` in the c
 
 The default members keep GPUI out of CLI builds on other targets.
 
+## Desktop menus
+
+On macOS, use the system menu bar. On Windows, select **Oven** in the
+upper-left corner or press **F10**. Use ↑ and ↓ to move, Enter to choose
+and Esc to go back. Menus follow the language selected in Settings.
+
+- **File** opens projects, lists up to 12 recent projects and opens the current
+  folder in Finder, File Explorer or a terminal.
+- **Edit** acts on the focused field or selected text.
+- **View** controls the sidebar, usage panel, appearance and full screen.
+- **Chat** switches models and modes, attaches images and stops generation.
+  To rename a saved conversation, choose **Rename Chat** here or right-click
+  the chat in the sidebar. A blank name restores the original title.
+  Custom names stay in the local `desktop-titles.json` file in the Oven
+  configuration directory. The conversation history stays unchanged.
+- **Window** manages the application window. **Help** links to the guide,
+  website, repository, release notes and issue tracker.
+
+**Oven → Check for Updates** opens GitHub Releases. Installation is manual.
+
 ## Token usage
 
 Select the chart icon beside Settings at the bottom of the sidebar.
@@ -194,6 +214,11 @@ and requests confirmation for command execution.
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Open a folder | ⌘O | Ctrl+O |
+| Reveal project in Finder or File Explorer | ⇧⌘R | Ctrl+Shift+R |
+| Select a model | ⌘L | Ctrl+L |
+| Attach an image | ⇧⌘I | Ctrl+Shift+I |
+| Toggle full screen | ⌃⌘F | F11 |
+| Open help | ⇧⌘/ | F1 |
 | Open settings | ⌘, | Ctrl+, |
 | Save in Settings → User configuration | ⌘S | Ctrl+S |
 | New chat in the current project | ⌘N | Ctrl+N |

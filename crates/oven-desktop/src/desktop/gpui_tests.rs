@@ -1,6 +1,7 @@
 mod conversation;
 mod events;
 mod fixture;
+mod menus;
 mod providers;
 mod questions;
 mod reading;
@@ -28,6 +29,7 @@ fn ready<T>(value: T) -> oneshot::Receiver<T> {
 }
 
 fn desktop(cx: &mut TestAppContext) -> (Entity<Desktop>, VisualTestContext) {
+    cx.update(super::commands::install);
     cx.set_global(Locale::En);
     cx.set_global(runtime::preferences::General::default());
     // Supply empty startup results without reading the user's projects or preferences.

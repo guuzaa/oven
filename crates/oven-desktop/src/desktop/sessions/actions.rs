@@ -33,9 +33,9 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn toggle_pin(&mut self, item: &Item, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn toggle_pin(&mut self, target: &Target, cx: &mut Context<Self>) {
         self.menu = None;
-        if self.sidebar.toggle_pin(&item.target, &self.chats) {
+        if self.sidebar.toggle_pin(target, &self.chats) {
             self.save_pins(cx);
         }
         self.trim_chats(cx);
@@ -126,6 +126,7 @@ impl Desktop {
         let job = self.workers.delete(id.clone(), prior);
         Self::on_result(job, cx, move |s, result, cx| match result {
             Ok(()) => {
+                s.forget_titles(std::slice::from_ref(&id), cx);
                 if s.sidebar.forget(&root, &id) {
                     s.save_pins(cx);
                 }
@@ -230,6 +231,7 @@ impl Desktop {
             s.deleting = None;
             match result {
                 Ok(ids) => {
+                    s.forget_titles(&ids, cx);
                     s.sidebar.forget_project(&root, ids);
                     s.save_pins(cx);
                     s.persist(runtime::Preference::Forget(root), Key::RecentFailed, cx);

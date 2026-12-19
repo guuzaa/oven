@@ -12,6 +12,7 @@ pub enum Preference {
     Language(Locale),
     Project(PathBuf),
     Forget(PathBuf),
+    Titles(preferences::Titles),
     Pins(std::collections::BTreeSet<String>),
 }
 type Save = (Preference, oneshot::Sender<std::io::Result<()>>);
@@ -43,6 +44,7 @@ impl Workers {
                 let saved = match change {
                     Preference::General(general) => preferences::save(None, Some(general)).await,
                     Preference::Language(lang) => preferences::save(Some(lang), None).await,
+                    Preference::Titles(titles) => preferences::save_titles(&titles).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
                     Preference::Project(root) => super::projects::update_recent(root, true).await,
                     Preference::Forget(root) => super::projects::update_recent(root, false).await,

@@ -85,9 +85,10 @@ pub(super) struct Sidebar {
     saved: runtime::ProjectHistory,
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
-    recent: Vec<PathBuf>,
+    pub(super) recent: Arc<Vec<PathBuf>>,
     loading_history: bool,
     expanded: HashSet<PathBuf>,
+    pub(super) titles: runtime::preferences::Titles,
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
     session_limits: HashMap<PathBuf, usize>,
@@ -121,11 +122,12 @@ impl Sidebar {
             search,
             open: true,
             filtering: false,
-            recent: vec![],
+            recent: Default::default(),
             loading_history: true,
             saved: Default::default(),
             removed: Default::default(),
             expanded: Default::default(),
+            titles: Default::default(),
             pins: Pins {
                 saved,
                 ..Default::default()
@@ -148,7 +150,7 @@ impl Sidebar {
         self.invalidate();
         for root in roots {
             if !self.recent.contains(&root) {
-                self.recent.push(root)
+                Arc::make_mut(&mut self.recent).push(root)
             }
         }
     }
@@ -172,7 +174,7 @@ impl Sidebar {
         if self.recent.contains(root) {
             return false;
         }
-        self.recent.insert(0, root.clone());
+        Arc::make_mut(&mut self.recent).insert(0, root.clone());
         // The startup scan also covers an explicit command-line project.
         !self.loading_history && !self.saved.contains_key(root)
     }
@@ -235,14 +237,36 @@ impl Sidebar {
         self.saved.remove(root);
         self.expanded.remove(root);
         self.session_limits.remove(root);
-        self.recent.retain(|p| p != root);
+        Arc::make_mut(&mut self.recent).retain(|p| p != root);
         for id in ids {
             self.pins.saved.remove(&id);
             self.removed.insert(id);
         }
     }
+    pub fn title(&self, chat: &Chat, lang: Locale) -> String {
+        if let Some(title) = chat
+            .frame
+            .levels
+            .session
+            .id
+            .as_ref()
+            .and_then(|id| self.titles.get(id))
+        {
+            return title.clone();
+        }
+        chat.title(lang)
+    }
     pub fn saved_pins(&self) -> runtime::Preference {
         runtime::Preference::Pins(self.pins.saved.clone())
+    }
+    pub fn pinned(&self, id: ChatId, c: &Chat) -> bool {
+        self.draft_pinned(id)
+            || c.frame
+                .levels
+                .session
+                .id
+                .as_ref()
+                .is_some_and(|key| self.pins.saved.contains(key))
     }
     pub fn draft_pinned(&self, id: ChatId) -> bool {
         self.pins.drafts.contains(&id)
@@ -294,7 +318,7 @@ impl Sidebar {
             .filter_map(|c| c.frame.levels.session.id.as_deref())
             .collect();
         let mut counts = HashMap::new();
-        for path in &self.recent {
+        for path in self.recent.iter() {
             *counts.entry(path.file_name()).or_insert(0usize) += 1;
         }
         self.recent
@@ -309,17 +333,11 @@ impl Sidebar {
                 let mut chats = vec![];
                 if expanded {
                     for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
-                        let title = c.title(lang);
+                        let title = self.title(c, lang);
                         if folder_match || title.to_lowercase().contains(&query) {
                             chats.push(std::rc::Rc::new(Item {
                                 target: Target::Live(i),
-                                pinned: self.pins.drafts.contains(&i)
-                                    || c.frame
-                                        .levels
-                                        .session
-                                        .id
-                                        .as_ref()
-                                        .is_some_and(|key| self.pins.saved.contains(key)),
+                                pinned: self.pinned(i, c),
                                 title: title.into(),
                                 modified: c.modified,
                             }))
@@ -330,11 +348,13 @@ impl Sidebar {
                         saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
                     });
                     for (id, item) in saved {
-                        if folder_match || item.title.to_lowercase().contains(&query) {
+                        let title = self.titles.get(id).unwrap_or(&item.title);
+
+                        if folder_match || title.to_lowercase().contains(&query) {
                             chats.push(std::rc::Rc::new(Item {
                                 target: Target::Saved(root.clone(), id.clone()),
                                 pinned: self.pins.saved.contains(id),
-                                title: item.title.clone().into(),
+                                title: title.clone().into(),
                                 modified: Some(item.modified),
                             }))
                         }

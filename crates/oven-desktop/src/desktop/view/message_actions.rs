@@ -4,7 +4,10 @@ impl Desktop {
     pub(super) fn message_editor(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
         let editor = self.editor.as_ref()?;
         let t = self.theme;
-        let index = editor.index;
+        let (title, hint, save) = match &editor.target {
+            branch::EditTarget::Branch(_) => (Key::EditBranch, Key::BranchHint, Key::CreateBranch),
+            branch::EditTarget::Title(_) => (Key::RenameChat, Key::RenameHint, Key::NoteSave),
+        };
         let field = editor.field.clone();
         Some(
             ui::overlay().bg(rgba(0x00000055)).occlude().child(
@@ -13,12 +16,8 @@ impl Desktop {
                     .rounded_xl()
                     .p_4()
                     .gap_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t(Key::EditBranch)),
-                    )
-                    .child(t.muted(self.t(Key::BranchHint)))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(title)))
+                    .child(t.muted(self.t(hint)))
                     .child(t.field(&field, w, cx))
                     .child(
                         bar()
@@ -32,13 +31,8 @@ impl Desktop {
                                     })),
                             )
                             .child(
-                                t.button("save-edit", self.t(Key::CreateBranch), true)
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        let text = field.read(cx).text.clone();
-                                        if !text.trim().is_empty() {
-                                            s.branch(index, Some(text), cx);
-                                        }
-                                    })),
+                                t.button("save-edit", self.t(save), true)
+                                    .on_click(cx.listener(|s, _, _, cx| s.save_editor(cx))),
                             ),
                     ),
             ),

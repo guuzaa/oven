@@ -330,6 +330,47 @@ impl Field {
         Some(super::popup(pos, menu, t))
     }
 
+    pub(crate) fn select_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.anchor = 0;
+        self.select(self.text.len(), true, w, cx)
+    }
+    fn restore(&mut self, redo: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .history
+            .restore(redo, &mut self.text, &mut self.anchor, &mut self.cursor)
+        {
+            self.changed(w, cx);
+        }
+    }
+    fn edit_actions(&self, field: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        use crate::desktop::commands;
+        let selected = !self.secret && !self.selection().is_empty();
+        field.when(!self.composing(), |d| {
+            d.on_action(cx.listener(|s, _: &commands::Paste, w, cx| s.clipboard(Key::Paste, w, cx)))
+                .on_action(|_: &commands::Emoji, w, _| w.show_character_palette())
+                .when(!self.text.is_empty(), |d| {
+                    d.on_action(
+                        cx.listener(|s, _: &commands::SelectAll, w, cx| s.select_all(w, cx)),
+                    )
+                })
+                .when(selected, |d| {
+                    d.on_action(
+                        cx.listener(|s, _: &commands::Cut, w, cx| s.clipboard(Key::Cut, w, cx)),
+                    )
+                    .on_action(
+                        cx.listener(|s, _: &commands::CopyText, w, cx| {
+                            s.clipboard(Key::Copy, w, cx)
+                        }),
+                    )
+                })
+                .when(self.history.can_restore(false), |d| {
+                    d.on_action(cx.listener(|s, _: &commands::Undo, w, cx| s.restore(false, w, cx)))
+                })
+                .when(self.history.can_restore(true), |d| {
+                    d.on_action(cx.listener(|s, _: &commands::Redo, w, cx| s.restore(true, w, cx)))
+                })
+        })
+    }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.composing() {
             return;
@@ -369,19 +410,9 @@ impl Field {
         };
         match (cmd, k.key.as_str()) {
             (true, "z" | "y") if k.key == "z" || !cfg!(target_os = "macos") => {
-                if self.history.restore(
-                    shift || k.key == "y",
-                    &mut self.text,
-                    &mut self.anchor,
-                    &mut self.cursor,
-                ) {
-                    self.changed(w, cx);
-                }
+                self.restore(shift || k.key == "y", w, cx)
             }
-            (true, "a") => {
-                self.anchor = 0;
-                self.select(self.text.len(), true, w, cx)
-            }
+            (true, "a") => self.select_all(w, cx),
             (true, "v") => self.clipboard(Key::Paste, w, cx),
             (true, "c" | "x") if !sel.is_empty() && !self.secret => {
                 self.clipboard(if k.key == "x" { Key::Cut } else { Key::Copy }, w, cx)
@@ -601,8 +632,9 @@ impl Render for Field {
         let cursor = self.visual(self.cursor);
         let reveal = std::mem::take(&mut self.reveal);
         let scroll = self.scroll.clone();
-        div()
-            .id("field")
+        let field = div().id("field");
+        let field = self.edit_actions(field, cx);
+        field
             .role(if self.secret {
                 Role::PasswordInput
             } else {

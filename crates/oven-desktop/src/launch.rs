@@ -65,7 +65,8 @@ pub(crate) fn run(
         }
         let settings = runtime::preferences::load();
         let _ = configured.send(());
-        (settings, runtime::preferences::pins())
+        let titles = runtime::preferences::titles();
+        (settings, runtime::preferences::pins(), titles)
     });
     // GPUI enumerates Metal devices when it opens the first native window.
     // Start driver discovery alongside AppKit initialization, without picking
@@ -84,7 +85,7 @@ pub(crate) fn run(
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             let app_ready = started.elapsed();
-            let ((lang, general), pins) = owner
+            let ((lang, general), pins, titles) = owner
                 .rt
                 .block_on(preferences)
                 .expect("load desktop preferences");
@@ -92,6 +93,7 @@ pub(crate) fn run(
             owner
                 .rt
                 .spawn_blocking(move || ui::prewarm_text(&text, lang));
+            crate::desktop::commands::install(cx);
             cx.set_global(lang);
             cx.set_global(general);
             let shutdown = owner.clone();
@@ -115,6 +117,7 @@ pub(crate) fn run(
                 w.set_window_title("Oven");
                 cx.new(move |cx| {
                     let mut desktop = Desktop::new(owner, startup, pins, w, cx);
+                    desktop.load_titles(titles);
                     cx.spawn(async move |view, cx| {
                         if catalog_ready.await.is_ok() {
                             let _ = view.update(cx, |_, cx| cx.notify());

@@ -225,7 +225,7 @@ impl Snapshot for HeaderKey {
             sidebar: s.sidebar.open,
             settings: s.in_settings(),
             width: w.viewport_size().width,
-            title: c.title(s.lang),
+            title: s.sidebar.title(c, s.lang),
             notice: c.notice().map(str::to_owned),
             files: c.frame.history.files.len(),
         }

@@ -40,6 +40,7 @@ impl Desktop {
             .child(
                 bar()
                     .h(px(ui::HEADER))
+                    .when(cfg!(windows), |b| b.child(self.app_button(cx)))
                     .child(
                         div()
                             .flex_1()

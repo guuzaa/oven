@@ -104,7 +104,7 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
             true
         });
         assert!(valid);
-        desktop.branch(editor.index, Some(editor.field.read(cx).text.clone()), cx);
+        desktop.save_editor(cx);
         Some(())
     })?;
     run.step(

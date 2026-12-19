@@ -274,6 +274,11 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
     for line in traces.iter().flat_map(|trace| trace.lines()) {
         serde_json::from_str::<serde_json::Value>(line).unwrap();
     }
+    let titles = preferences::Titles::from([(id.clone(), "本地名称".to_owned())]);
+    preferences::save_titles(&titles).await.unwrap();
+    assert_eq!(preferences::titles(), titles);
+    preferences::save_titles(&Default::default()).await.unwrap();
+    assert!(preferences::titles().is_empty());
     let pins = std::collections::BTreeSet::from([id.clone()]);
     preferences::save_pins(&pins).await.unwrap();
     assert_eq!(preferences::pins(), pins);

@@ -1,0 +1,123 @@
+use super::*;
+use crate::desktop::commands;
+use oven_app::AgentMode;
+use runtime::preferences::{Appearance, General};
+
+#[gpui::test]
+fn menus_follow_language_and_project_availability(cx: &mut TestAppContext) {
+    let (d, mut cx) = desktop(cx);
+    for lang in Locale::ALL {
+        d.update(&mut cx, |d, cx| {
+            d.switch_language(lang, cx);
+            cx.notify()
+        });
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            let menus = cx.get_menus().unwrap();
+            assert_eq!(menus.len(), 7);
+            assert_eq!(menus[1].name.as_ref(), lang.get(Key::MenuFile));
+            assert!(!w.is_action_available(&commands::NewChat, cx));
+            assert!(!w.is_action_available(&commands::Terminal, cx));
+            assert!(w.is_action_available(&commands::Usage, cx));
+        });
+    }
+    cx.dispatch_action(commands::About);
+    d.read_with(&cx, |d, _| {
+        assert_eq!(d.preferences.section, Some(Section::About))
+    });
+}
+
+#[gpui::test]
+fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|_, w, cx| {
+        assert!(w.is_action_available(&commands::NewChat, cx));
+        assert!(!w.is_action_available(&commands::Stop, cx));
+        assert!(!w.is_action_available(&commands::Rename, cx));
+    });
+    ui.cx.simulate_keystrokes("secondary-b");
+    ui.step(|d, _, _| assert!(!d.sidebar.open));
+    ui.cx.dispatch_action(commands::Pin);
+    ui.step(|d, _, _| assert!(d.sidebar.draft_pinned(d.active.unwrap())));
+    ui.cx
+        .dispatch_action(commands::ThemeChoice(Appearance::Dark));
+    ui.step(|_, _, cx| assert_eq!(cx.global::<General>().appearance, Appearance::Dark));
+    ui.cx.simulate_keystrokes("secondary-l");
+    ui.chat(|c, _, _| assert!(c.model_menu));
+    ui.cx.simulate_keystrokes("escape secondary-shift-u");
+    ui.step(|d, w, cx| {
+        assert!(d.usage.is_some());
+        assert!(!w.is_action_available(&commands::NewChat, cx));
+    });
+    ui.cx.simulate_keystrokes("escape");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|c, _, _| c.tx = tx);
+    ui.cx.dispatch_action(commands::Mode(AgentMode::Plan));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(Command::SetMode {
+            mode: AgentMode::Plan
+        })
+    ));
+}
+
+#[gpui::test]
+fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|c, _, _| c.frame.levels.session.id = Some("saved".into()));
+    ui.step(|_, _, _| {});
+    ui.cx.dispatch_action(commands::Rename);
+    ui.step(|d, _, _| assert!(d.editor.is_some()));
+    ui.cx.simulate_input("my title");
+    ui.step(|d, _, cx| assert_eq!(d.editor.as_ref().unwrap().field.read(cx).text, "my title"));
+    ui.cx.dispatch_action(commands::SelectAll);
+    ui.step(|_, _, _| {});
+    ui.cx.dispatch_action(commands::Cut);
+    ui.step(|d, _, cx| assert!(d.editor.as_ref().unwrap().field.read(cx).text.is_empty()));
+    ui.cx.dispatch_action(commands::Undo);
+    ui.cx.simulate_keystrokes("enter");
+    ui.step(|d, _, _| {
+        assert!(d.editor.is_none());
+        let chat = &d.chats[&d.active.unwrap()];
+        assert_eq!(d.sidebar.title(chat, d.lang), "my title");
+        assert_ne!(chat.title(d.lang), "my title");
+    });
+}
+
+#[gpui::test]
+fn window_menu_navigates_back_and_dispatches_to_the_focused_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.toggle_app_menu(cx));
+    ui.cx
+        .simulate_keystrokes("down enter left down down down enter down enter");
+    ui.step(|d, _, _| {
+        assert!(d.app_menu.is_none());
+        assert!(!d.sidebar.open);
+    });
+}
+
+#[gpui::test]
+fn recent_projects_with_the_same_name_are_distinguishable(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        d.sidebar
+            .merge_recent(vec!["one/oven".into(), "two/oven".into()]);
+        cx.notify();
+    });
+    ui.step(|_, _, cx| {
+        use gpui::OwnedMenuItem;
+        let menus = cx.get_menus().unwrap();
+        let OwnedMenuItem::Submenu(recent) = &menus[1].items[2] else {
+            panic!()
+        };
+        let names: Vec<_> = recent
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                OwnedMenuItem::Action { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names, ["fixture", "one/oven", "two/oven"]);
+    });
+}

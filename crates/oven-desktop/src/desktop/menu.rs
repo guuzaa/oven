@@ -16,6 +16,7 @@ pub(super) struct Menu {
 
 impl Desktop {
     pub(super) fn show_menu(&mut self, position: Point<Pixels>, subject: Subject) {
+        self.app_menu = None;
         self.menu = Some(Menu {
             position,
             subject,
@@ -23,6 +24,12 @@ impl Desktop {
         });
     }
 
+    fn session_id(&self, target: &sessions::Target) -> Option<String> {
+        match target {
+            sessions::Target::Live(id) => self.chats.get(id)?.frame.levels.session.id.clone(),
+            sessions::Target::Saved(_, id) => Some(id.clone()),
+        }
+    }
     fn menu_items(&self, subject: &Subject) -> Vec<(Key, Icon)> {
         let mut items = vec![];
         match subject {
@@ -62,6 +69,9 @@ impl Desktop {
                 {
                     items.push((Key::Handoff, Icon::Forward));
                 }
+                if self.session_id(&item.target).is_some() {
+                    items.push((Key::RenameChat, Icon::Chat));
+                }
                 items.push((Key::DeleteChat, Icon::Trash));
             }
             Subject::Project(_) => {
@@ -99,8 +109,13 @@ impl Desktop {
                         self.handoff(id, cx)
                     }
                 }
+                Key::RenameChat => {
+                    if let Some(id) = self.session_id(&item.target) {
+                        self.edit_title(id, item.title.to_string(), w, cx);
+                    }
+                }
                 Key::DeleteChat => self.confirm_delete(item, w, cx),
-                _ => self.toggle_pin(&item, cx),
+                _ => self.toggle_pin(&item.target, cx),
             },
         }
     }
