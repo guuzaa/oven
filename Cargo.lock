@@ -4483,7 +4483,7 @@ dependencies = [
 
 [[package]]
 name = "oven-agent"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4506,7 +4506,7 @@ dependencies = [
 
 [[package]]
 name = "oven-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4545,7 +4545,7 @@ dependencies = [
 
 [[package]]
 name = "oven-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "crossterm",
@@ -4562,7 +4562,7 @@ dependencies = [
 
 [[package]]
 name = "oven-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4596,7 +4596,7 @@ dependencies = [
 
 [[package]]
 name = "oven-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "async-trait",
@@ -4620,14 +4620,14 @@ dependencies = [
 
 [[package]]
 name = "oven-icons"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "oven-js"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "oven-plugin",
@@ -4662,7 +4662,7 @@ dependencies = [
 
 [[package]]
 name = "oven-mem"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "oven-host",
@@ -4677,7 +4677,7 @@ dependencies = [
 
 [[package]]
 name = "oven-models"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "oven-llm",
@@ -4690,7 +4690,7 @@ dependencies = [
 
 [[package]]
 name = "oven-plugin"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -4699,7 +4699,7 @@ dependencies = [
 
 [[package]]
 name = "oven-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "oven-llm",
  "serde",
@@ -4708,7 +4708,7 @@ dependencies = [
 
 [[package]]
 name = "oven-tui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ansi-to-tui",
  "arboard",

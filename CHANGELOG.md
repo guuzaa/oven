@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0] - 2026-12-19
+
+### JavaScript plugins
+- Add commands, prompts, tools and hooks to both clients with [JavaScript plugins](docs/plugins.md). QuickJS is bundled, so no Node.js installation is required.
+- Inspect source and capabilities before approval. Review changes on reload, revoke access with `/plugins disable` or start with `OVEN_NO_PLUGINS=1` to skip external plugins and user scripts.
+- Run `/loop <goal>` to alternate implementation and review. Customize the [runtime profile](docs/runtime.md) and test plugin callbacks with local fixtures.
+- Inspect plugins and read usage reports with `oven -Q` before configuring a provider. Both clients offer completions for bundled subcommands.
+
+### Desktop
+- Browse the conversation outline, resize panels and inspect execution time, token counts and estimated cost by turn.
+- Manage plugins in Settings. Open **About Oven** for the installed version, website and GitHub repository, even before opening a project.
+
+### Usage and traces
+- See input, output and cached tokens by model across retained projects with `oven usage`, `/usage` or the desktop sidebar. Choose the last 7, 30 or 365 days, or all history.
+- Attribute usage and cost to the model selected for each request when switching models mid-turn. Older traces use the model recorded at the start of the turn.
+- Keep execution history in `~/.oven/traces/` by session. Opening the desktop trace or starting a new turn imports matching records from the old project directory. Deleting a session removes its stored history. Automatic pruning applies only to temporary runs.
+
+### Models and TUI
+- Share cached models.dev metadata between desktop and terminal. Explicit settings take precedence. The last valid cache remains available offline.
+- Keep selected items visible in small terminals and show keyboard shortcuts for the current picker, question or approval.
+
+### Build and API changes
+- Build the terminal executable with `cargo build --release --locked -p oven-cli`. The `oven-tui` crate provides the interactive interface.
+- `TurnEvent::StepStarted` now includes an optional `model` field. Rust consumers can match `StepStarted { index, .. }` if they only need the step number.
+
 ## [0.2.0] - 2026-12-14
 
 ### Desktop
