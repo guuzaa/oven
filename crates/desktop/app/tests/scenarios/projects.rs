@@ -86,7 +86,7 @@ fn remove_an_old_project_without_deleting_source_files(cx: &mut TestAppContext) 
     isolated(cx, module_path!(), common::remove_project, remove);
 }
 
-fn remove(run: &mut Scenario) -> anyhow::Result<()> {
+fn open_archive(run: &mut Scenario) -> anyhow::Result<(ChatId, std::path::PathBuf)> {
     let home = fixture_home(".settings-test")?.canonicalize()?;
     let archive = home.join("旧项目").canonicalize()?;
     anyhow::ensure!(
@@ -96,11 +96,47 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
     let original = run.step(
         "Given a current project and an old project with saved chats",
         |d, _, cx| {
+            assert_eq!(d.git_branch.as_deref()?, "current");
             let id = d.active?;
             d.open(archive.clone(), Some("archived".into()), cx);
             Some(id)
         },
     )?;
+    run.step("show archived branch", |d, _, _| {
+        assert_eq!(d.git_branch.as_deref()?, "archived");
+        Some(())
+    })?;
+    Ok((original, archive))
+}
+
+#[gpui::test]
+fn deleting_the_last_chat_restores_the_previous_project_and_branch(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::remove_chat, |run| {
+        let (original, archive) = open_archive(run)?;
+        let label = run.step("delete active conversation", |d, w, cx| {
+            let group = d.groups(cx).iter().find(|g| g.root == archive)?;
+            let item = group
+                .chats
+                .iter()
+                .find(|i| i.target == crate::desktop::sessions::Target::Live(d.active.unwrap()))?
+                .clone();
+            d.confirm_delete(item, w, cx);
+            Some(d.lang.get(Key::DeleteChat))
+        })?;
+        run.app.simulate_prompt_answer(label);
+        run.step("return to the previous repository", |d, _, _| {
+            if d.active != Some(original) {
+                return None;
+            }
+            assert!(d.sidebar.contains(&archive));
+            assert_eq!(d.git_branch.as_deref()?, "current");
+            Some(())
+        })
+    });
+}
+
+fn remove(run: &mut Scenario) -> anyhow::Result<()> {
+    let (original, archive) = open_archive(run)?;
     for confirm in [false, true] {
         let action = if confirm {
             "When confirming Delete Project"
@@ -156,6 +192,7 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
                 return None;
             }
             assert_eq!(d.active, Some(original));
+            assert_eq!(d.git_branch.as_deref()?, "current");
             assert!(d.chats.values().all(|c| c.root != archive));
             Some(())
         },

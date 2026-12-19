@@ -180,6 +180,7 @@ impl Desktop {
         if action == Key::Edit {
             let field = Field::new(Key::NoteBody, false, cx);
             field.update(cx, |f, cx| f.set(row.body.clone(), cx));
+            self.remember_workspace_focus(w, cx);
             field.read(cx).focus.clone().focus(w, cx);
             self.editor = Some(Editor {
                 target: EditTarget::Branch(index),

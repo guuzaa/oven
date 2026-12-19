@@ -113,14 +113,11 @@ impl Desktop {
             drop(chat.tx);
             self.navigation.track_shutdown(saved.clone(), chat.done);
             if self.active == Some(i) {
-                self.active = self
+                let next = self
                     .navigation
                     .most_recent(|key| self.chats[&key].root == root)
                     .or_else(|| self.navigation.most_recent(|_| true));
-                if let Some(next) = self.active {
-                    self.navigation.touch(next);
-                }
-                self.refocus = true;
+                self.set_active(next, cx);
             }
         }
         cx.notify();
@@ -236,8 +233,7 @@ impl Desktop {
             }
         }
         if self.active.is_none() {
-            self.active = self.navigation.most_recent(|_| true);
-            self.refocus = true;
+            self.set_active(self.navigation.most_recent(|_| true), cx);
         }
         for (id, _) in self.sidebar.history(&root).into_iter().flatten() {
             if let Some(done) = self.navigation.take_shutdown(Some(id)) {
@@ -267,12 +263,11 @@ impl Desktop {
                     }
                     if s.active == fallback
                         && !s.navigation.loading()
+                        && previous != fallback
                         && let Some(id) = previous.filter(|id| s.chats.contains_key(id))
                     {
-                        s.active = Some(id);
-                        s.refocus = true;
-                    }
-                    if let Some(id) = s.active {
+                        s.set_active(Some(id), cx);
+                    } else if let Some(id) = s.active {
                         s.navigation.touch(id);
                     }
                     s.sidebar.invalidate();

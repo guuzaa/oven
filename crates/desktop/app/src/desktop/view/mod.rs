@@ -354,6 +354,14 @@ impl Desktop {
         if !std::mem::take(&mut self.refocus) {
             return;
         }
+        let returning = if self.usage.is_some() || self.in_settings() {
+            self.remember_workspace_focus(w, cx);
+            None
+        } else {
+            self.workspace_return
+                .take()
+                .and_then(|focus| focus.upgrade())
+        };
         if self.usage.is_some() {
             self.focus.focus(w, cx);
             return;
@@ -378,6 +386,16 @@ impl Desktop {
             return;
         };
         let c = &self.chats[&i];
+        if c.panel() == Panel::Chat
+            && c.dock.open
+            && !c.model_menu
+            && c.mode_cursor.is_none()
+            && let Some(focus) = returning
+            && (focus == c.dock.focus || focus == c.dock.target(cx))
+        {
+            focus.focus(w, cx);
+            return;
+        }
         if c.panel() == Panel::Chat
             && c.dock.open
             && c.pending().is_some()

@@ -184,6 +184,10 @@ impl Field {
         self.cursor = 0;
         self.anchor = 0;
     }
+    pub(crate) fn snapshot_for_save(&mut self) -> String {
+        self.history.boundary();
+        self.text.clone()
+    }
     pub fn caret(&self) -> Option<usize> {
         (!self.composing() && self.cursor == self.anchor).then_some(self.cursor)
     }

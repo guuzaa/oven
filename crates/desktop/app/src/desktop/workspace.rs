@@ -125,6 +125,20 @@ impl Dock {
 }
 
 impl Desktop {
+    pub(super) fn remember_workspace_focus(&mut self, w: &Window, cx: &App) {
+        let Some(c) = self.active.and_then(|id| self.chats.get(&id)) else {
+            return;
+        };
+        let Some(focus) = w.focused(cx) else { return };
+        if c.dock.open && c.dock.focus.contains(&focus, w) {
+            self.workspace_return = Some(focus.downgrade());
+        } else if focus == c.composer.draft.read(cx).focus
+            || focus == c.prompt.answer.read(cx).focus
+        {
+            self.workspace_return = None;
+        }
+    }
+
     pub(super) fn confirm_window_close(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let paths: Vec<_> = self
             .chats

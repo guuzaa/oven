@@ -95,10 +95,96 @@ fn approval_only_receives_keys_after_leaving_the_document(cx: &mut TestAppContex
     );
     ui.cx.simulate_keystrokes("up enter");
     assert!(rx.try_recv().is_err());
+    ui.cx.simulate_keystrokes("secondary-,");
+    ui.step(|s, _, _| assert!(s.preferences.open));
+    ui.cx.simulate_keystrokes("escape up enter");
+    assert!(rx.try_recv().is_err(), "editor keys answered an approval");
+    ui.chat(|c, w, cx| {
+        assert_eq!(c.pending().unwrap().id, request_id);
+        assert!(
+            c.dock.docs[Path::new(DOCUMENT)]
+                .field
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
     ui.cx.simulate_keystrokes("secondary-shift-b up enter");
     assert!(matches!(rx.try_recv(), Ok(Command::Respond {
         request_id: id, response: UserResponse::Approval(ApprovalDecision::Approved)
     }) if id == request_id));
+}
+
+#[gpui::test]
+fn temporary_panels_return_to_the_document_without_sending_the_draft(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    ui.chat(|c, _, _| {
+        c.tx = tx;
+        c.frame.levels.provider.has_api_key = true;
+    });
+    ui.cx.simulate_input("unsent");
+    let _dir = open_file(&mut ui, "");
+    for width in [1080., 780., 1440.] {
+        ui.cx.simulate_resize(gpui::size(px(width), px(760.)));
+        for shortcut in ["secondary-,", "secondary-shift-u", "secondary-f"] {
+            ui.cx.simulate_keystrokes(shortcut);
+            ui.step(|s, _, _| assert!(s.in_settings() || s.usage.is_some() || s.sidebar.filtering));
+            ui.cx.simulate_keystrokes("escape x enter");
+            assert!(
+                rx.try_recv().is_err(),
+                "{shortcut} at {width} sent a command"
+            );
+            ui.chat(|c, w, cx| {
+                let file = c.dock.docs[Path::new(DOCUMENT)].field.read(cx);
+                assert!(file.focus.is_focused(w));
+                assert!(file.text.ends_with("x\n"));
+                assert_eq!(c.composer.draft.read(cx).text, "unsent");
+            });
+        }
+    }
+    ui.chat(|c, _, _| c.frame.levels.session.id = Some("saved".into()));
+    ui.step(|_, _, _| {});
+    ui.cx.dispatch_action(crate::desktop::commands::Rename);
+    ui.step(|s, _, _| assert!(s.editor.is_some()));
+    ui.cx.simulate_keystrokes("escape");
+    ui.chat(|c, w, cx| assert!(c.dock.target(cx).is_focused(w)));
+    #[cfg(debug_assertions)]
+    {
+        click(&mut ui, "toggle-sidebar");
+        ui.step(|s, _, _| assert!(!s.sidebar.open));
+        ui.cx.simulate_keystrokes("y enter");
+        assert!(rx.try_recv().is_err());
+        ui.chat(|c, _, cx| {
+            assert!(
+                c.dock.docs[Path::new(DOCUMENT)]
+                    .field
+                    .read(cx)
+                    .text
+                    .ends_with("y\n")
+            )
+        });
+    }
+}
+
+#[gpui::test]
+fn returning_to_the_draft_supersedes_the_prior_document_focus(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let _dir = open_file(&mut ui, "original");
+    for keys in ["escape x", "secondary-, escape y"] {
+        ui.chat(|c, w, cx| c.dock.target(cx).focus(w, cx));
+        ui.cx.simulate_keystrokes("secondary-f");
+        ui.chat(|c, w, cx| c.composer.draft.read(cx).focus.clone().focus(w, cx));
+        ui.cx.simulate_keystrokes(keys);
+    }
+    ui.chat(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).text, "xy");
+        assert_eq!(
+            c.dock.docs[Path::new(DOCUMENT)].field.read(cx).text,
+            "original"
+        );
+    });
 }
 
 #[gpui::test]
@@ -321,6 +407,20 @@ fn workspace_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
     ui.cx.dispatch_action(crate::desktop::commands::Close);
     assert!(ui.cx.has_pending_prompt());
     ui.cx.simulate_prompt_answer("Cancel");
+    ui.cx.simulate_keystrokes("secondary-z");
+    ui.chat(|c, _, cx| {
+        let doc = &c.dock.docs[&path];
+        assert!(!doc.dirty(cx));
+        assert!(!doc.confirm);
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-z");
+    ui.chat(|c, _, cx| {
+        let doc = &c.dock.docs[&path];
+        assert!(doc.dirty(cx));
+        assert!(!doc.confirm);
+    });
+    ui.step(|s, w, cx| s.close_tool(tool.clone(), false, w, cx));
+    ui.chat(|c, _, _| assert!(c.dock.docs[&path].confirm));
     ui.step(|s, w, cx| s.close_tool(tool, true, w, cx));
     ui.chat(|c, _, _| assert!(c.dock.docs.is_empty()));
 }

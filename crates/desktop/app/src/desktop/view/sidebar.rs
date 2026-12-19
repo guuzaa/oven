@@ -73,12 +73,7 @@ impl Desktop {
             .top(px((ui::HEADER - ui::CONTROL) / 2.))
             .w(px(TOGGLE_WIDTH))
             .occlude()
-            .on_click(cx.listener(|s, _, w, cx| {
-                s.toggle_sidebar(w, cx);
-                if !s.sidebar.open {
-                    s.refocus = true;
-                }
-            }))
+            .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(w, cx)))
     }
 
     pub(super) fn sidebar_frame(&self, w: &Window, visible: Pixels, cx: &Context<Self>) -> Div {
@@ -166,11 +161,7 @@ impl Desktop {
                             )
                             .w(px(24.))
                             .h(px(28.))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.clear_search(cx);
-                                s.refocus = true;
-                                cx.notify()
-                            })),
+                            .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
                         ),
                 )
             })
@@ -252,13 +243,12 @@ impl Desktop {
                             t.muted
                         })))
                         .child(div().flex_1().truncate().child(group.name.clone()))
-                        .on_click(cx.listener(move |s, _, _, cx| {
+                        .on_click(cx.listener(move |s, _, w, cx| {
                             let searching = !s.sidebar.search.read(cx).text.trim().is_empty();
-                            s.clear_search(cx);
+                            s.dismiss_search(w, cx);
                             if s.sidebar.toggle_folder(&toggle, searching) {
                                 s.load_history(vec![toggle.clone()], cx);
                             }
-                            s.refocus = true;
                             cx.notify()
                         })),
                 )

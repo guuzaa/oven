@@ -17,6 +17,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.remember_workspace_focus(w, cx);
         let field = Field::new(Key::RenameChat, false, cx);
         field.update(cx, |f, cx| {
             f.set(title, cx);

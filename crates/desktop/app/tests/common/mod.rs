@@ -153,10 +153,18 @@ impl Fixture {
         Ok(())
     }
 
-    async fn remove_project(&self, test: &str) -> Result<()> {
+    async fn remove_archived_chat(&self, test: &str, forget_project: bool) -> Result<()> {
         // Given a second project with its own source file and saved chat.
         let archive = self.home.path().join("旧项目");
         fs::create_dir(&archive)?;
+        for (root, branch) in [(&self.project, "current"), (&archive, "archived")] {
+            let status = Command::new("git")
+                .current_dir(root)
+                .args(["init", "-q", "-b", branch])
+                .status()
+                .await?;
+            ensure!(status.success(), "could not initialize {branch} repository");
+        }
         let source = archive.join("main.rs");
         fs::write(&source, "fn main() {}")?;
         let saved = self.session.with_file_name("archived.jsonl");
@@ -168,16 +176,14 @@ impl Fixture {
             format!("{meta}\n{}\n", rows.collect::<Vec<_>>().join("\n")),
         )?;
 
-        // When the user first cancels, then confirms removal.
         self.check(test, false).await?;
 
-        // Then only the old project's chat and recent entry are removed.
         assert!(!saved.try_exists()?);
         assert_eq!(fs::read_to_string(source)?, "fn main() {}");
         let recent: Vec<PathBuf> = serde_json::from_slice(&fs::read(
             self.home.path().join(".oven/desktop-projects.json"),
         )?)?;
-        assert!(!recent.contains(&archive.canonicalize()?));
+        assert_eq!(recent.contains(&archive.canonicalize()?), !forget_project);
         self.verify()
     }
 }
@@ -203,7 +209,11 @@ pub async fn benchmark(test: &str) -> Result<()> {
 }
 
 pub async fn remove_project(test: &str) -> Result<()> {
-    Fixture::new()?.remove_project(test).await
+    Fixture::new()?.remove_archived_chat(test, true).await
+}
+
+pub async fn remove_chat(test: &str) -> Result<()> {
+    Fixture::new()?.remove_archived_chat(test, false).await
 }
 
 pub async fn invalid_project(test: &str) -> Result<()> {

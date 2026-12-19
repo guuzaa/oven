@@ -85,6 +85,7 @@ pub struct Desktop {
     theme: crate::ui::Theme,
     failed_open: Option<OpenRequest>,
     refocus: bool,
+    workspace_return: Option<WeakFocusHandle>,
     preview: Option<oven_llm::ImageRef>,
 }
 impl Desktop {
@@ -150,6 +151,7 @@ impl Desktop {
             error: None,
             preview: None,
             refocus: false,
+            workspace_return: None,
         };
         #[cfg(target_os = "macos")]
         if !cx.is_test() {
@@ -295,7 +297,6 @@ impl Desktop {
         if chat.pending().is_some() {
             chat.switch_panel(Panel::Chat);
         }
-        let root = chat.root.clone();
         self.leave_memory();
         self.navigation.cancel();
         if let Some(previous) = self.active {
@@ -305,24 +306,34 @@ impl Desktop {
         }
         self.preferences.dropdown = None;
         self.preferences.open = false;
-        self.navigation.touch(i);
-        if self.sidebar.activate(&root) {
-            self.load_history(vec![root.clone()], cx);
-        }
-        if self.active.is_none_or(|j| self.chats[&j].root != root) {
-            self.persist(runtime::Preference::Project(root), Key::RecentFailed, cx);
-        }
         self.clear_search(cx);
         self.editor = None;
         self.menu = None;
-        self.active = Some(i);
-        self.git_branch = None;
-        self.refresh_branch(i, cx);
+        self.set_active(Some(i), cx);
         self.trim_chats(cx);
-        self.refocus = true;
         self.error = None;
         self.failed_open = None;
         cx.notify();
+    }
+
+    fn set_active(&mut self, next: Option<ChatId>, cx: &mut Context<Self>) {
+        let previous = std::mem::replace(&mut self.active, next);
+        self.workspace_return = None;
+        self.refocus = true;
+        self.git_branch = None;
+        let Some(id) = next else { return };
+        self.navigation.touch(id);
+        let root = self.chats[&id].root.clone();
+        if self.sidebar.activate(&root) {
+            self.load_history(vec![root.clone()], cx);
+        }
+        if previous
+            .and_then(|i| self.chats.get(&i))
+            .is_none_or(|c| c.root != root)
+        {
+            self.persist(runtime::Preference::Project(root), Key::RecentFailed, cx);
+        }
+        self.refresh_branch(id, cx);
     }
 
     fn refresh_branch(&mut self, i: ChatId, cx: &mut Context<Self>) {

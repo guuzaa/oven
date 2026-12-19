@@ -125,7 +125,21 @@ impl Desktop {
         let c = self.chats.get_mut(&id).unwrap();
         let root = c.root.clone();
         let field = Field::new(Key::FileContents, false, cx);
-        cx.observe(&field, |_, _, cx| cx.notify()).detach();
+        let observed = path.clone();
+        cx.observe(&field, move |s, field, cx| {
+            if let Some(doc) = s
+                .chats
+                .get_mut(&id)
+                .and_then(|c| c.dock.docs.get_mut(&observed))
+                && doc.field == field
+                && doc.confirm
+                && !doc.dirty(cx)
+            {
+                doc.confirm = false;
+            }
+            cx.notify();
+        })
+        .detach();
         c.dock.docs.insert(
             path.clone(),
             Document {
@@ -180,7 +194,7 @@ impl Desktop {
         doc.error = None;
         let field = doc.field.clone();
         let original = doc.original.clone().unwrap();
-        let text = field.read(cx).text.clone();
+        let text = field.update(cx, |f, _| f.snapshot_for_save());
         let root = c.root.clone();
         let relative = path.clone();
         let job =

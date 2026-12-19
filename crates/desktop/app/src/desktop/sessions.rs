@@ -183,6 +183,7 @@ impl Desktop {
         });
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.remember_workspace_focus(w, cx);
         if let Some(i) = self.active {
             self.chats.get_mut(&i).unwrap().close_pickers();
         }
@@ -201,6 +202,19 @@ impl Desktop {
                 .search
                 .update(cx, |f, cx| f.set(String::new(), cx));
         }
+    }
+    pub(super) fn dismiss_search(&mut self, w: &Window, cx: &mut Context<Self>) {
+        if !self.sidebar.filtering {
+            return;
+        }
+        if self.sidebar.search.read(cx).focus.is_focused(w) {
+            self.refocus = true;
+        } else {
+            // Search can stay visible while the user moves to another field.
+            self.workspace_return = None;
+        }
+        self.clear_search(cx);
+        cx.notify();
     }
     pub(super) fn groups(&self, cx: &App) -> &[Group] {
         self.sidebar.groups(&self.chats, self.active, self.lang, cx)

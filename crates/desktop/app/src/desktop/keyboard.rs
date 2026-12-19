@@ -88,9 +88,7 @@ impl Desktop {
             return;
         }
         if self.sidebar.filtering && k.key == "escape" && !self.preferences.open {
-            self.clear_search(cx);
-            self.refocus = true;
-            cx.notify();
+            self.dismiss_search(w, cx);
             cx.stop_propagation();
             return;
         }
@@ -348,11 +346,10 @@ impl Desktop {
     }
     pub(super) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
         if self.sidebar.open {
-            self.clear_search(cx);
+            self.dismiss_search(w, cx);
         }
         self.sidebar.open = !self.sidebar.open;
         self.remember_layout(cx, |layout| layout.sidebar_open = self.sidebar.open);
-        self.refocus = !self.sidebar.open && self.sidebar.search.read(cx).focus.is_focused(w);
         cx.notify();
     }
 
