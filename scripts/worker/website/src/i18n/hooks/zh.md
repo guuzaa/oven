@@ -46,7 +46,7 @@
 
 <h3 id="try-a-hook">试用钩子</h3>
 
-将任意示例保存为 `.oven/plugins/<plugin-id>.lua`。执行 `/plugins reload`，检查并批准插件。每个钩子声明一次。本轮钩子共享 `ctx.turn.id`、`ctx.mode` 和插件自己的 `ctx.turn.state`。
+将任意示例保存为 `.oven/plugins/<plugin-id>.js`。执行 `/plugins reload`，检查并批准插件。每个钩子声明一次。本轮钩子共享 `ctx.turn.id`、`ctx.mode` 和插件自己的 `ctx.turn.state`。
 
 ### 1. session_start
 
@@ -74,7 +74,7 @@
 
 ### 5. before_tool_call
 
-**解析每次调用后**、检查权限和批准之前触发。用 Lua 条件匹配名称和参数。
+**解析每次调用后**、检查权限和批准之前触发。用 JavaScript 条件匹配名称和参数。
 
 <pre data-example="before_tool_call"></pre>
 
@@ -82,7 +82,7 @@
 - `file_write` 搭配 `path = "README.md"` → 阻止。
 - `file_write` 搭配 `path = "./README.md"` 或调用 `file_edit` → 正常检查。这里只按字面匹配。
 
-返回 `nil` 或 `{block = false}` 会继续检查。任何插件都可否决调用。无效 JSON 或未知工具可能在钩子前就失败。
+返回 `null` 或 `{block = false}` 会继续检查。任何插件都可否决调用。无效 JSON 或未知工具可能在钩子前就失败。
 
 ### 6. after_tool_call
 
@@ -102,7 +102,7 @@
 
 <pre data-example="before_finish"></pre>
 
-- 返回 `nil` 表示**接受**。
+- 返回 `null` 表示**接受**。
 - **继续**时必须为下一次请求提供非空指令。多项请求在本轮预算内合并为一步。
 - 返回 `{action = "abort", reason = "Missing evidence"}` 表示**中止**。中止优先于继续，并丢弃草稿。
 

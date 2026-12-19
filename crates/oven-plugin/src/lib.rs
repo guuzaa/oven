@@ -10,7 +10,7 @@ pub const MAX_HOST_REQUESTS: usize = 32;
 
 pub type Result<T> = std::result::Result<T, String>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Registration {
     pub exposure: String,
     pub keywords: Vec<String>,
@@ -18,17 +18,49 @@ pub struct Registration {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    #[serde(default)]
+    pub subcommands: Vec<(String, String)>,
+    #[serde(default)]
+    pub command_only: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub enum Kv {
+    Get(String),
+    Set(String, Value),
+    Delete(String),
+    Increment(String, i64),
+    Keys,
+    Clear,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum Request {
     Get(String),
     Set(String, Value),
     Delete(String),
+    Increment(String, i64),
+    Keys,
+    Clear,
+    GlobalKv(Kv),
     Emit(String, Value),
     Status(Option<String>),
     Tool(String, Value),
     Read(String, Value),
+}
+
+// Preserve the existing workspace request variants for native plugin hosts.
+impl From<Kv> for Request {
+    fn from(op: Kv) -> Self {
+        match op {
+            Kv::Get(k) => Self::Get(k),
+            Kv::Set(k, v) => Self::Set(k, v),
+            Kv::Delete(k) => Self::Delete(k),
+            Kv::Increment(k, delta) => Self::Increment(k, delta),
+            Kv::Keys => Self::Keys,
+            Kv::Clear => Self::Clear,
+        }
+    }
 }
 
 /// Only valid during the invocation. Dropping the invocation cancels outstanding work.
@@ -49,7 +81,7 @@ pub trait Instance: Send + Sync + std::fmt::Debug {
 
 #[async_trait]
 pub trait Runtime: Send + Sync {
-    /// Stable namespace for approvals and stored data. The built-in runtime owns "lua".
+    /// Stable namespace for approvals and stored data. The built-in runtime owns "js".
     fn id(&self) -> &'static str;
     /// Discovery may read source files, but must never execute plugin code.
     fn supports(&self, path: &std::path::Path) -> bool;

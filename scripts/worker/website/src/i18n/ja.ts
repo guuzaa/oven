@@ -34,8 +34,8 @@ export default {
     plugins: "プラグイン",
     pluginsTitle: "レビュー項目を\nコマンドに。",
     pluginsBody:
-      "Lua ファイル一つで両方のアプリに /review を追加できます。有効化の前にコードと権限を確認してください。プレビューには plugin ブランチのビルドが必要です。",
-    pluginsLink: "Lua プラグインの使い方と作り方",
+      "JavaScript ファイル一つでターミナルとデスクトップアプリに /review を追加できます。どちらも QuickJS を内蔵しているため、Node.js は不要です。プレビューはソースからビルドしてお試しください。",
+    pluginsLink: "JavaScript プラグインの使い方と作り方",
     source: "· ソース版プレビュー",
     example: "例",
     compatible: "OpenAI 互換",
@@ -63,13 +63,13 @@ export default {
   roadmap: {
     title: "ロードマップ",
     description:
-      "ネイティブアプリ、Lua プラグイン、プロジェクト知識、タスク復旧など、Oven の今後の予定をご覧ください。",
+      "ネイティブアプリ、JavaScript プラグイン、プロジェクト知識、タスク復旧など、Oven の今後の予定をご覧ください。",
     desktop: "ネイティブデスクトップアプリ",
     desktopBody:
       "macOS と Windows でプロジェクトを開き、操作の承認、ファイル変更の確認、会話の再開ができます。",
-    plugins: "Lua プラグイン",
+    plugins: "JavaScript プラグイン",
     pluginsBody:
-      "Lua で /review コマンドの追加、タスク別のプロンプト調整、ツール登録ができます。ターミナルとデスクトップで権限の確認やプラグイン管理ができます。",
+      "JavaScript でコマンドやツールを追加し、フックでツールの呼び出し前や最終回答の送信前にチェックを実行できます。どちらのアプリでも有効化の前にコードと権限を確認できます。",
     knowledge: "プロジェクトの知識",
     knowledgeBody: "モデルや会話をまたいで決定事項を引き継ぎ、メモの出典を調べ、古い指針に印を付けます。",
     roles: "モデルの役割と予算",
@@ -81,7 +81,7 @@ export default {
     planned: "計画中",
     preview: "プレビュー",
     intro: "予定は変更される場合があります。現在の機能は[リリースノート](/releases)をご覧ください。",
-    tryPlugins: "Lua プレビューを試す",
+    tryPlugins: "JavaScript プラグインを試す",
   },
   install: {
     os: "OS",
@@ -163,11 +163,11 @@ export default {
     readmeResult: "使用例でプロジェクトのファイルを一覧表示できました。",
     readmeSummary: "リポジトリのルートで cargo install --path . を実行し、tiny ls を使います。",
     review: "レビューコマンドの追加",
-    reviewPrompt: "変更をレビューする Lua コマンドを作って。",
+    reviewPrompt: "変更をレビューする JavaScript コマンドを作って。",
     reviewPlan: "レビュー時にファイル名と行番号を示すよう指示するプラグインを追加します。",
     reviewNote: "このプロジェクトの変更をレビューするプロンプトを追加しました。",
-    reviewResult: "Lua の構文チェックに合格しました。",
-    reviewSummary: "プラグイン対応版で内容を確認し、有効にしてから /review を入力します。",
+    reviewResult: "JavaScript の構文チェックに合格しました。",
+    reviewSummary: "/plugins reload を実行し、review を確認して有効にしてから /review を入力します。",
     memory: "メモリの使い方を記載",
     memoryPrompt: "保存したメモリを使わずに Oven を起動する方法を説明して。",
     memoryPlan: "CLI のヘルプを確認し、ガイドに使用例を追加します。",
@@ -227,7 +227,7 @@ export default {
     subagents: "サブエージェント",
     memory: "メモリ",
     ending: "ターンの終了",
-    plugins: "Lua プラグイン",
+    plugins: "JavaScript プラグイン",
     use: "プラグインの利用",
     write: "プラグインの作成",
     hooks: "フックの実行タイミング",
@@ -271,13 +271,14 @@ export default {
     ask: "入力欄の下にあるモードメニューで **Ask** を選び、次の質問を送ります。",
     traceIntro:
       "`tiny ls` の出力を別のプログラムで読み込めるように、Plan モードで `--json` オプションを追加します。再生ボタンで一連の流れを、左右の矢印キーで一場面ずつ確認できます。",
-    pluginHost: "プラグインの仕様は oven-plugin で定義し、Lua コールバックは oven-lua で実行します。",
+    pluginHost:
+      "両クライアントとも QuickJS で既定のプロファイル、組み込みツール、コマンド、プラグインを実行します。oven-plugin がプラグイン API を定義し、oven-js が JavaScript コールバックを実行します。",
     effort:
       "最初はモデルの既定値で十分です。難しいバグでもっと時間をかけて考えてほしいときは、プロバイダーを選んで調整できる範囲を確認しましょう。",
     toolsIntro:
       "ファイルの読み書きやテストの実行に使うツールを一覧にまとめました。モードを切り替えると、承認が必要な操作がわかります。",
     discovery:
-      '多数の Lua・MCP ツールを初回リクエストから省き、モデルは `tool_search` でスキーマを検索し `tool_invoke` で実行できます。モード制限、プラグインのフィルター、承認は有効です。`~/.oven/config.toml` の `[runtime]` にある `discovery` に `"auto"`（既定）、`"always"`、`"off"`（直接呼び出しのみ）を指定します。',
+      '多数の JavaScript・MCP ツールを初回リクエストから省き、モデルは `tool_search` でスキーマを検索し `tool_invoke` で実行できます。モード制限、プラグインのフィルター、承認は有効です。`~/.oven/config.toml` の `[runtime]` にある `discovery` に `"auto"`（既定）、`"always"`、`"off"`（直接呼び出しのみ）を指定します。',
     parallel:
       "2 件のファイル編集は順番に進みます。その間にも検索やチェックは進みます。実行して、完了した順番と履歴に並ぶ順番を比べてみてください。",
     planIntro:
@@ -421,7 +422,7 @@ export default {
     intro:
       "変更点やテスト漏れの確認をよく頼むなら、`/review` にまとめておくと便利です。**v0.2.0 の配布版**はプラグイン未対応です。[Oven のソースコード](https://github.com/guuzaa/oven)を入手し、リポジトリのルートで次のどちらかを実行してください。",
     installBody:
-      "[review.lua](#write-plugins) をこのプロジェクトの `.oven/plugins/` または全体の `~/.oven/plugins/` に保存します。必要ならフォルダーを作成し、`/plugins reload` の後に `/plugins` で検出を確認します。",
+      "[review.js](#write-plugins) をこのプロジェクトの `.oven/plugins/` または全体の `~/.oven/plugins/` に保存します。必要ならフォルダーを作成し、`/plugins reload` の後に `/plugins` で検出を確認します。",
     inspect:
       "`/plugins inspect review` でパス、ソース、機能（`command` と `prompt`）を確認します。信頼できるコードだけを承認してください。フックはツールの引数と回答の下書きを参照できます。",
     approveBody:
@@ -431,24 +432,28 @@ export default {
     updateBody:
       "編集後に `/plugins reload` を実行し、差分を調べて新しいスナップショットを承認します。承認はパスごとです。更新に失敗したら `/plugins` で有効なバージョンを確認します。",
     remove:
-      "`/plugins disable review` で承認を取り消します。削除するにはファイルを消して再読み込みします。開いている他のクライアントも再読み込みしてください。`OVEN_NO_PLUGINS=1` で起動すると外部プラグインとユーザー設定の Lua を読み込みません。",
+      "`/plugins disable review` で承認を取り消します。削除するにはファイルを消して再読み込みします。開いている他のクライアントも再読み込みしてください。`OVEN_NO_PLUGINS=1` で起動すると外部プラグインとユーザー設定の JavaScript を読み込みません。",
     builtIn:
       "外部プラグインを無効にしても既定の設定には `/loop` があります。目標と繰り返せる確認方法を指定します。",
     retry:
       "同じモデルが実装、テスト、レビューを行います。次のサイクルを要求するのは `loop_retry` だけです。通常の回答、再試行の停滞、予算切れで終了します。",
-    save: "[review.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.lua) を保存して[承認](#plugins)すると `/review` が追加されます。",
+    forge:
+      "複数のターンにわたる作業には [Forge](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge) をインストールします。`/forge <目標>` で開始し、`/forge status` で進捗を確認します。`/forge resume` で保存済みのチェックポイントから再開できます。",
+    save: "[review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js) を保存して[承認](#plugins)すると `/review` が追加されます。",
+    profileBody:
+      "プラグインは既定の設定で使えます。プロファイルを変更するには、`~/.oven/config.toml` の `[runtime]` に `js` を設定し、新しいセッションを開始します。プロジェクトの `.oven.toml` に JavaScript は記述できません。スクリプトを共有する場合は `.oven/plugins/` に置き、各自で確認して承認します。",
     header:
       'ヘッダーで ID、API、機能を設定します。`/review` は既定値を使います。`/review tests` では `args` が `"tests"` になります。`instructions` の追加には `prompt` が必要です。',
     cases:
-      "リポジトリのルートで [2 件のテスト](https://github.com/guuzaa/oven/blob/master/examples/lua-tests/commands.json)を実行します。API キーは不要です。",
+      "リポジトリのルートで [2 件のテスト](https://github.com/guuzaa/oven/blob/master/examples/js-tests/commands.json)を実行します。API キーは不要です。",
     testBody:
-      "`examples/plugins/review.lua` の既定値を変更し、2 件目の `expect.user_input` を更新します。再実行、コピー、再読み込み、承認を行います。",
+      "`examples/plugins/review.js` の既定値を変更し、2 件目の `expect.user_input` を更新します。再実行、コピー、再読み込み、承認を行います。",
     package:
-      "まとめて配布するには [review パッケージ](https://github.com/guuzaa/oven/tree/master/examples/plugins/review)を参照してください。`plugin.toml` で ID、バージョン、API、機能を宣言し、`init.lua` が `lua/` のモジュールと同梱のプロンプトやスキルを読み込みます。両方の例の ID が同じなので一度に一つだけ導入します。",
+      "まとめて配布するには [review パッケージ](https://github.com/guuzaa/oven/tree/master/examples/plugins/review)を参照してください。`plugin.toml` で ID、バージョン、API、機能を宣言し、`init.js` が `js/` のモジュールと同梱のプロンプトやスキルを読み込みます。両方の例の ID が同じなので一度に一つだけ導入します。",
     permissions:
-      "プラグインは権限を確認するホスト API を使います。Lua はシェル、ネットワーク、ファイルシステムに自由にアクセスできません。フックの結果、保存、状態ラベル、制限は [API リファレンス](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1)を参照してください。組み込みツールや役割、モードは[ランタイム設定](https://github.com/guuzaa/oven/blob/master/docs/runtime.md)を編集して新しいセッションを開きます。",
+      "プラグインは権限を確認するホスト API を使います。JavaScript はシェル、ネットワーク、ファイルシステムに自由にアクセスできません。フックの結果、保存、状態ラベル、制限は [API リファレンス](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1)を参照してください。組み込みツールや役割、モードは[ランタイム設定](https://github.com/guuzaa/oven/blob/master/docs/runtime.md)を編集して新しいセッションを開きます。",
     toolBody:
-      "`tool` を宣言し、名前、説明、`parameters` のオブジェクトスキーマ、`execute(args, ctx)` コールバックを指定して `oven.register_tool` を呼びます。テキストか JSON 互換値を返します。[find-context.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.lua) は前後の行を読むため `fs` と `search` も宣言します。",
+      "`tool` を宣言し、名前、説明、`parameters` のオブジェクトスキーマ、`execute(args, ctx)` コールバックを指定して `oven.registerTool` を呼びます。テキストか JSON 互換値を返します。[find-context.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.js) は前後の行を読むため `fs` と `search` も宣言します。",
     hookBody:
       "フック名を宣言し `oven.on` で登録します。[ツールをブロック](#5-before_tool_call)したり[下書きを一度確認](#8-before_finish)したりできます。",
     templateBody:
@@ -456,8 +461,8 @@ export default {
     tool: "ツール",
     hook: "フック",
     template: "テンプレート",
-    use: "Lua プラグインを使う",
-    write: "Lua プラグインを作る",
+    use: "JavaScript プラグインを使う",
+    write: "JavaScript プラグインを作る",
     tryReview: "プロジェクトで /review を試す",
     install: "ファイルを配置",
     approve: "確認して承認",

@@ -1,4 +1,4 @@
-use super::{records, run, window};
+use super::{launch, records, test_home, window};
 use anyhow::{Result, ensure};
 use axum::{
     Router,
@@ -14,7 +14,6 @@ use std::{
     convert::Infallible,
     fmt::Write,
     fs,
-    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
@@ -28,7 +27,7 @@ const PROMPT: &str = "首次对话测试";
 #[derive(Default)]
 struct Model {
     rejected: AtomicUsize,
-    turns: AtomicUsize,
+    requests: std::sync::Mutex<Vec<Value>>,
 }
 
 fn authorized(headers: &HeaderMap) -> bool {
@@ -57,14 +56,84 @@ async fn reply(
     body: String,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, StatusCode> {
     let request: Value = serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !authorized(&headers) || request["stream"] != true {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let wire_model = request["model"].clone();
+    let turn = {
+        let mut requests = model.requests.lock().unwrap();
+        requests.push(request);
+        requests.len()
+    };
+    // The reviewer requests the saved file through Oven's real workspace tool.
+    if turn == 3 {
+        let call = json!({
+            "id": "review", "model": wire_model,
+            "choices": [{"index":0, "finish_reason":"tool_calls", "delta":{"tool_calls":[{
+                "index":0, "id":"read-css", "type":"function",
+                "function":{"name":"file_read","arguments":json!({"path":"button.css"}).to_string()}
+            }]}}]
+        });
+        return Ok(Sse::new(
+            stream::iter([call.to_string(), "[DONE]".into()])
+                .map(|part| Ok(Event::default().data(part)))
+                .boxed(),
+        ));
+    }
+    let parts = match (turn, wire_model.as_str()) {
+        (1, Some("first")) => ["按钮文字", "对比度太低", "", "[DONE]"],
+        (1, _) => ["流式", "回复", "", "[DONE]"],
+        (2, _) => ["把文字颜色", "改成 #222222", "", "[DONE]"],
+        _ => [
+            "button.css 已使用 #222222，",
+            "建议补充按钮对比度回归测试",
+            "",
+            "[DONE]",
+        ],
+    };
+    let chunks = stream::iter(parts).then(move |part| {
+        let wire_model = wire_model.clone();
+        async move {
+            // Leave time for the driver to observe an incomplete response.
+            if part == "回复" {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+            if part == "[DONE]" {
+                return Ok(Event::default().data(part));
+            }
+            let chunk = json!({
+                "id": "reply",
+                "model": wire_model,
+                "choices": [{
+                    "index": 0,
+                    "delta": {"content": part},
+                    "finish_reason": part.is_empty().then_some("stop")
+                }]
+            });
+            Ok(Event::default().data(chunk.to_string()))
+        }
+    });
+    Ok(Sse::new(chunks.boxed()))
+}
+
+pub async fn first_chat(test: &str) -> Result<()> {
+    let (dir, model) = run_chat(test, false).await?;
+    let home = dir.path();
+    let requests = model.requests.lock().unwrap();
+    ensure!(
+        model.rejected.load(Relaxed) == 1 && requests.len() == 1,
+        "expected one rejection and one reply"
+    );
+    let request = &requests[0];
     let messages = request["messages"]
         .as_array()
-        .ok_or(StatusCode::BAD_REQUEST)?;
+        .ok_or_else(|| anyhow::anyhow!("missing messages"))?;
     let users: Vec<_> = messages.iter().filter(|m| m["role"] == "user").collect();
     let text = request["messages"].to_string();
-    let last = messages.last().ok_or(StatusCode::BAD_REQUEST)?;
-    if !authorized(&headers)
-        || request["model"] != "second"
+    let last = messages
+        .last()
+        .ok_or_else(|| anyhow::anyhow!("missing messages"))?;
+    if request["model"] != "second"
         || request["stream"] != true
         || users.len() != 1
         || !users[0]["content"].to_string().contains(PROMPT)
@@ -74,41 +143,38 @@ async fn reply(
         || last["role"] != "system"
         || !last["content"].to_string().contains(NOTE)
     {
-        return Err(StatusCode::BAD_REQUEST);
+        anyhow::bail!("unexpected review request: {messages:?}");
     }
-    model.turns.fetch_add(1, Relaxed);
-    let chunks = stream::iter(["流式", "回复", "", "[DONE]"]).then(|part| async move {
-        // Leave time for the native driver to observe an incomplete response.
-        if part == "回复" {
-            tokio::time::sleep(Duration::from_millis(800)).await;
-        }
-        if part == "[DONE]" {
-            return Ok(Event::default().data(part));
-        }
-        let chunk = json!({
-            "id": "reply",
-            "model": "second",
-            "choices": [{
-                "index": 0,
-                "delta": {"content": part},
-                "finish_reason": part.is_empty().then_some("stop")
-            }]
-        });
-        Ok(Event::default().data(chunk.to_string()))
-    });
-    Ok(Sse::new(chunks))
+    let mut saved = false;
+    for path in records(&home.join(".oven/sessions"))? {
+        let data = fs::read_to_string(path)?;
+        ensure!(
+            !data.contains(NOTE) && !data.contains("/review 首次对话测试"),
+            "plugin instructions persisted"
+        );
+        saved |= data.contains("流式回复") && data.contains(PROMPT);
+    }
+    ensure!(saved, "first chat not saved");
+    Ok(())
 }
 
-pub async fn first_chat(exe: &Path) -> Result<()> {
-    let dir = tempfile::Builder::new().prefix("oven-chat-").tempdir()?;
+async fn run_chat(test: &str, with_stylesheet: bool) -> Result<(tempfile::TempDir, Arc<Model>)> {
+    // Given an approved review plugin and a loopback model.
+    let dir = test_home(".first-chat-test")?;
     let home = dir.path();
-    fs::write(home.join(".package-test"), "")?;
     let project = home.join("首次 对话");
-    let plugin = project.join(".oven/plugins/review.lua");
+    let plugin = project.join(".oven/plugins/review.js");
     fs::create_dir_all(plugin.parent().unwrap())?;
-    let source = include_bytes!("../../../../examples/plugins/review.lua");
+    if with_stylesheet {
+        fs::write(
+            project.join("button.css"),
+            ".save { background: #e6e6e6; color: #dedede; }\n",
+        )?;
+    }
+    let source = include_bytes!("../../../../examples/plugins/review.js");
     fs::write(&plugin, source)?;
     let digest = Sha256::new()
+        .chain_update(b"\0js\0")
         .chain_update(plugin.canonicalize()?.to_string_lossy().as_bytes())
         .chain_update([0])
         .chain_update(source)
@@ -129,29 +195,96 @@ pub async fn first_chat(exe: &Path) -> Result<()> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let server = tokio::spawn(axum::serve(listener, router).into_future());
-    let result = run(
-        window(exe, home, &project)
-            .arg("--first-chat")
-            .env("OVEN_TEST_PORT", port.to_string()),
-        40,
-        0,
-    )
-    .await;
+
+    // When the desktop runs the requested conversation.
+    let mut cmd = window(test, home, &project)?;
+    cmd.env("OVEN_TEST_PORT", port.to_string());
+    let result = launch(&mut cmd, home, false).await;
     server.abort();
     result?;
-    ensure!(
-        model.rejected.load(Relaxed) == 1 && model.turns.load(Relaxed) == 1,
-        "expected one rejection and one reply"
+
+    Ok((dir, model))
+}
+
+pub async fn image_review(test: &str) -> Result<()> {
+    let (_dir, model) = run_chat(test, true).await?;
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 4);
+    let conversation = |index: usize| {
+        requests[index]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] != "system")
+            .collect::<Vec<_>>()
+    };
+
+    // Then the first model sees the question and one embedded PNG.
+    assert_eq!(requests[0]["model"], "first");
+    let first = conversation(0);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["role"], "user");
+    let parts = first[0]["content"].as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    assert!(
+        parts
+            .iter()
+            .any(|p| p["type"] == "text" && p["text"] == "保存按钮上的字几乎看不见，是什么原因？")
     );
-    let mut saved = false;
-    for path in records(&home.join(".oven/sessions"))? {
-        let data = fs::read_to_string(path)?;
-        ensure!(
-            !data.contains(NOTE) && !data.contains("/review 首次对话测试"),
-            "plugin instructions persisted"
-        );
-        saved |= data.contains("流式回复") && data.contains(PROMPT);
-    }
-    ensure!(saved, "first chat not saved");
+    assert!(parts.iter().any(|p| {
+        p["type"] == "image_url"
+            && p["image_url"]["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+    }));
+    assert!(!requests[0]["messages"].to_string().contains(NOTE));
+
+    // The follow-up relies on the screenshot without attaching it again.
+    assert_eq!(requests[1]["model"], "first");
+    let second = conversation(1);
+    assert_eq!(second.len(), 3);
+    assert_eq!(second[0], first[0]);
+    assert_eq!(second[1]["role"], "assistant");
+    assert!(
+        second[1]["content"]
+            .to_string()
+            .contains("按钮文字对比度太低")
+    );
+    assert_eq!(second[2]["role"], "user");
+    assert_eq!(second[2]["content"], "背景色要保留，文字换成什么颜色？");
+    assert!(!requests[1]["messages"].to_string().contains(NOTE));
+
+    // Switching models preserves both exchanges and invokes the plugin once.
+    assert_eq!(requests[2]["model"], "second");
+    let review = conversation(2);
+    assert_eq!(review.len(), 5);
+    assert_eq!(review[..3], second);
+    assert_eq!(review[3]["role"], "assistant");
+    assert!(review[3]["content"].to_string().contains("#222222"));
+    assert_eq!(review[4]["role"], "user");
+    assert_eq!(
+        review[4]["content"],
+        "我改了 button.css，帮我检查保存按钮的颜色和测试覆盖"
+    );
+    let messages = &requests[2]["messages"];
+    let instructions = messages.as_array().unwrap().last().unwrap();
+    assert_eq!(instructions["role"], "system");
+    assert!(instructions["content"].to_string().contains(NOTE));
+    assert_eq!(messages.to_string().matches(NOTE).count(), 1);
+
+    // The tool result must contain the edited file, not the original CSS.
+    assert_eq!(requests[3]["model"], "second");
+    let result = conversation(3)
+        .into_iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap();
+    assert_eq!(result["tool_call_id"], "read-css");
+    assert!(
+        result["content"]
+            .to_string()
+            .contains("background: #e6e6e6; color: #222222"),
+        "{result}"
+    );
     Ok(())
 }

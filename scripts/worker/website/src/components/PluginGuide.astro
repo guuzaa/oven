@@ -3,7 +3,7 @@ import { typesafeI18nObject } from "typesafe-i18n";
 import { locale } from "../i18n";
 import Rich from "./Rich.astro";
 import { compiledContent as originalGuide } from "../../../../../docs/hooks.md";
-import review from "../../../../../examples/plugins/review.lua?raw";
+import review from "../../../../../examples/plugins/review.js?raw";
 const { messages, lang } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.plugins);
 const guides = import.meta.glob<{ compiledContent: () => Promise<string> }>("../i18n/hooks/*.md");
@@ -12,7 +12,7 @@ const translatedGuide = await new Map(Object.entries(guides)).get(
 )?.();
 const original = await originalGuide();
 
-// Share the highlighted Lua examples with docs/hooks.md, keyed by hook name.
+// Share the highlighted JavaScript examples with docs/hooks.md, keyed by hook name.
 const examples = new Map(
   Array.from(
     original.matchAll(/<h3 id="\d+-(\w+)">[^<]+<\/h3>\s*<p>.*?<\/p>\s*(<pre\b.*?<\/pre>)/gs),
@@ -22,7 +22,7 @@ const examples = new Map(
 const guide = translatedGuide
   ? (await translatedGuide.compiledContent()).replace(/<pre data-example="(\w+)"><\/pre>/g, (_, hook) => {
       const example = examples.get(hook);
-      if (!example) throw new Error("Missing Lua example: " + hook);
+      if (!example) throw new Error("Missing JavaScript example: " + hook);
       return example;
     })
   : original;
@@ -77,6 +77,9 @@ cargo run --locked -p oven-desktop</code></pre>
   <p>
     <Rich text={m.retry()} />
   </p>
+  <p class="mt-3">
+    <Rich text={m.forge()} />
+  </p>
 </section>
 
 <section id="write-plugins">
@@ -88,11 +91,14 @@ cargo run --locked -p oven-desktop</code></pre>
   <p>
     <Rich text={m.header()} />
   </p>
+  <p class="mt-3">
+    <Rich text={m.profileBody()} />
+  </p>
   <h3 class="doc-sub">{m.test()}</h3>
   <p>
     <Rich text={m.cases()} />
   </p>
-  <pre><code>cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/commands.json</code></pre>
+  <pre><code>cargo run --locked -p oven-js --example js_test -- examples/js-tests/commands.json</code></pre>
   <p>
     <Rich text={m.testBody()} />
   </p>

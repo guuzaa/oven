@@ -1,24 +1,115 @@
+//! File-backed plugin storage. The host owns namespace selection and commit.
+use oven_agent::CancellationToken;
 use oven_plugin::{Request, Result, valid_name};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File, TryLockError},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 const LIMIT: usize = 64 * 1024;
 const LOCK_WAIT: Duration = Duration::from_millis(250);
+const MAX_SAFE: i64 = (1 << 53) - 1;
 
-pub(super) fn store(path: &Path, request: Request) -> Result<Value> {
-    let key = match &request {
-        Request::Get(k) | Request::Set(k, _) | Request::Delete(k) => k,
-        _ => return Err("expected a storage request".into()),
-    };
-    if !valid_name(key) {
-        return Err("invalid storage key".into());
+#[derive(Debug)]
+pub(super) struct Storage {
+    workspace: PathBuf,
+    global: PathBuf,
+}
+
+impl Storage {
+    pub(super) fn new(home: &Path, root: &Path, origin: &str, runtime: &str, id: &str) -> Self {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        // Preserve existing workspace filenames. Global files have their own prefix.
+        let path = |prefix: &str, scope: &[u8]| {
+            let digest = Sha256::new()
+                .chain_update(runtime)
+                .chain_update([0])
+                .chain_update(scope)
+                .chain_update([0])
+                .chain_update(origin)
+                .chain_update([0])
+                .chain_update(id)
+                .finalize();
+            home.join("plugin-data")
+                .join(format!("{prefix}{digest:x}.json"))
+        };
+        Self {
+            workspace: path("", root.as_os_str().as_encoded_bytes()),
+            global: path("global-", &[]),
+        }
     }
+
+    pub(super) async fn request(
+        &self,
+        request: Request,
+        cancel: CancellationToken,
+    ) -> Result<Value> {
+        let (path, request) = match request {
+            Request::GlobalKv(op) => (self.global.clone(), op.into()),
+            other => (self.workspace.clone(), other),
+        };
+        // Dropping the host future (timeout, disable, worker exit) signals the
+        // blocking task even when it is already waiting for the file lock.
+        let _guard = cancel.clone().drop_guard();
+        tokio::task::spawn_blocking(move || store(&path, request, &cancel))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub(super) async fn manage(&self, id: &str, args: &[&str]) -> Result<String> {
+        let (scope, path, args) = match args {
+            ["global", rest @ ..] => ("global", self.global.clone(), rest),
+            _ => ("workspace", self.workspace.clone(), args),
+        };
+        let clear = match args {
+            [] => false,
+            ["clear"] => true,
+            _ => return Err("Expected /plugins storage <id> [global] [clear]".into()),
+        };
+        let label = format!("{id} ({scope})");
+        let cancel = CancellationToken::new();
+        let _guard = cancel.clone().drop_guard();
+        tokio::task::spawn_blocking(move || {
+            if clear {
+                store(&path, Request::Clear, &cancel)?;
+                return Ok(format!("Cleared plugin storage for {label}"));
+            }
+            locked(&path, &cancel, || {
+                let (data, bytes) = read(&path)?;
+                let keys = data
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Ok(format!(
+                    "{label} · {bytes}/{LIMIT} bytes · {} keys\n{keys}",
+                    data.len()
+                ))
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+fn check(cancel: &CancellationToken) -> Result<()> {
+    if cancel.is_cancelled() {
+        return Err("plugin storage cancelled".into());
+    }
+    Ok(())
+}
+
+fn locked<T>(
+    path: &Path,
+    cancel: &CancellationToken,
+    access: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    check(cancel)?;
     let dir = path.parent().ok_or("missing plugin data directory")?;
     let io = |e: std::io::Error| e.to_string();
     fs::create_dir_all(dir).map_err(io)?;
@@ -31,6 +122,7 @@ pub(super) fn store(path: &Path, request: Request) -> Result<Value> {
         .map_err(io)?;
     let deadline = Instant::now() + LOCK_WAIT;
     loop {
+        check(cancel)?;
         match lock.try_lock() {
             Ok(()) => break,
             Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
@@ -40,39 +132,82 @@ pub(super) fn store(path: &Path, request: Request) -> Result<Value> {
             Err(TryLockError::Error(e)) => return Err(io(e)),
         }
     }
-    let result = access(dir, path, request);
-    // Release explicitly even when a child process briefly inherits the descriptor.
+    let result = check(cancel).and_then(|_| access());
     lock.unlock().map_err(io)?;
     result
 }
 
-fn access(dir: &Path, path: &Path, request: Request) -> Result<Value> {
-    let io = |e: std::io::Error| e.to_string();
-    let mut data: BTreeMap<String, Value> = match File::open(path) {
-        Ok(f) => {
-            let mut bytes = Vec::new();
-            f.take((LIMIT + 1) as u64)
-                .read_to_end(&mut bytes)
-                .map_err(io)?;
-            if bytes.len() > LIMIT {
-                return Err("plugin data exceeds 64 KiB".into());
-            }
-            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+fn read(path: &Path) -> Result<(BTreeMap<String, Value>, usize)> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((BTreeMap::new(), 0)),
         Err(e) => return Err(e.to_string()),
     };
+    let mut bytes = Vec::new();
+    file.take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > LIMIT {
+        return Err("plugin data exceeds 64 KiB".into());
+    }
+    let data = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok((data, bytes.len()))
+}
+
+fn store(path: &Path, request: Request, cancel: &CancellationToken) -> Result<Value> {
+    match &request {
+        Request::Get(k) | Request::Set(k, _) | Request::Delete(k) | Request::Increment(k, _) => {
+            if !valid_name(k) {
+                return Err("invalid storage key".into());
+            }
+        }
+        Request::Keys | Request::Clear => {}
+        _ => return Err("expected a storage request".into()),
+    }
+    locked(path, cancel, || access(path, request, cancel))
+}
+
+fn access(path: &Path, request: Request, cancel: &CancellationToken) -> Result<Value> {
+    // Explicit clear works even if the existing JSON is corrupt or oversized.
+    if matches!(request, Request::Clear) {
+        check(cancel)?;
+        return match fs::remove_file(path) {
+            Ok(()) => Ok(Value::Null),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
+            Err(e) => Err(e.to_string()),
+        };
+    }
+    let (mut data, _) = read(path)?;
+    let mut result = Value::Null;
     match request {
         Request::Get(key) => {
             return Ok(data
-                .get(&key)
+                .remove(&key)
                 .map_or_else(|| json!({}), |v| json!({"value":v})));
         }
+        Request::Keys => return Ok(Value::Array(data.into_keys().map(Value::String).collect())),
         Request::Set(key, value) => {
             data.insert(key, value);
         }
         Request::Delete(key) => {
-            data.remove(&key);
+            if data.remove(&key).is_none() {
+                return Ok(Value::Null);
+            }
+        }
+        Request::Increment(key, delta) => {
+            let current = match data.get(&key) {
+                None => 0,
+                Some(v) => v.as_i64().ok_or("expected a safe integer counter")?,
+            };
+            let next = current.checked_add(delta).ok_or("counter overflow")?;
+            if [current, delta, next]
+                .iter()
+                .any(|v| !(-MAX_SAFE..=MAX_SAFE).contains(v))
+            {
+                return Err("counter exceeds JavaScript safe integer range".into());
+            }
+            result = json!(next);
+            data.insert(key, result.clone());
         }
         _ => unreachable!(),
     }
@@ -80,75 +215,14 @@ fn access(dir: &Path, path: &Path, request: Request) -> Result<Value> {
     if bytes.len() > LIMIT {
         return Err("plugin data exceeds 64 KiB".into());
     }
-    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
-    file.write_all(&bytes).map_err(io)?;
+    let dir = path.parent().ok_or("missing plugin data directory")?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    // Cancellation after this commit point cannot roll back the replacement.
+    check(cancel)?;
     file.persist(path).map_err(|e| e.to_string())?;
-    Ok(Value::Null)
+    Ok(result)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::store;
-    use oven_plugin::Request;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn failed_updates_leave_corrupt_or_oversized_storage_intact() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("data.json");
-        for data in [b"{broken".to_vec(), vec![b' '; super::LIMIT + 1]] {
-            std::fs::write(&path, &data).unwrap();
-            assert!(store(&path, Request::Set("key".into(), json!(1))).is_err());
-            assert_eq!(std::fs::read(&path).unwrap(), data);
-        }
-        assert!(store(&path.join("nested"), Request::Get("key".into())).is_err());
-        let directory = dir.path().join("directory.json");
-        std::fs::create_dir(&directory).unwrap();
-        assert!(store(&directory, Request::Get("key".into())).is_err());
-        assert!(directory.is_dir());
-    }
-
-    #[test]
-    fn concurrent_writers_preserve_other_keys() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("data.json");
-        std::thread::scope(|scope| {
-            let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
-            for i in 0..4 {
-                let barrier = barrier.clone();
-                let path = &path;
-                scope.spawn(move || {
-                    barrier.wait();
-                    store(path, Request::Set(i.to_string(), json!(i))).unwrap();
-                });
-            }
-        });
-        for i in 0..4 {
-            assert_eq!(
-                store(&path, Request::Get(i.to_string())).unwrap(),
-                json!({"value":i})
-            );
-        }
-    }
-
-    #[test]
-    fn storage_rejects_invalid_keys_and_preserves_prior_values_on_quota_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("data.json");
-        assert!(store(&path, Request::Get("bad/key".into())).is_err());
-        store(&path, Request::Set("key".into(), Value::Null)).unwrap();
-        assert!(
-            store(
-                &path,
-                Request::Set("key".into(), Value::String("x".repeat(65536)))
-            )
-            .is_err()
-        );
-        assert_eq!(
-            store(&path, Request::Get("key".into())).unwrap(),
-            json!({"value":null})
-        );
-        store(&path, Request::Delete("key".into())).unwrap();
-        assert_eq!(store(&path, Request::Get("key".into())).unwrap(), json!({}));
-    }
-}
+mod tests;

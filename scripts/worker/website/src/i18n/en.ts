@@ -34,8 +34,8 @@ export default {
     plugins: "Your plugins",
     pluginsTitle: "Turn a review checklist into a command.",
     pluginsBody:
-      "One Lua file adds /review to both apps. Check its code and permissions before enabling it. The preview requires building the plugin branch from source.",
-    pluginsLink: "Use and write Lua plugins",
+      "Add /review to the terminal and desktop app with one JavaScript file. Both embed QuickJS, so plugins run without Node.js. Build from source to try the preview.",
+    pluginsLink: "Use and write JavaScript plugins",
     source: "· Source preview",
     example: "Example",
     compatible: "OpenAI-compatible",
@@ -63,13 +63,13 @@ export default {
   roadmap: {
     title: "Roadmap",
     description:
-      "See what’s coming to Oven, from native desktop apps to Lua plugins, project knowledge and task recovery.",
+      "See what’s coming to Oven, from native desktop apps to JavaScript plugins, project knowledge and task recovery.",
     desktop: "Native desktop",
     desktopBody:
       "Open a project, approve actions, inspect file changes and resume a chat on macOS or Windows.",
-    plugins: "Lua plugins",
+    plugins: "JavaScript plugins",
     pluginsBody:
-      "Write a Lua file to add a /review command, tailor the prompt for a task or register a tool. Review permissions and manage plugins in the terminal and desktop app.",
+      "Use JavaScript to add commands, register tools and run checks before a tool call or a final answer. Inspect the code and permissions in either app before enabling a plugin.",
     knowledge: "Project knowledge",
     knowledgeBody:
       "Carry decisions between models and conversations. Inspect where a memory came from and flag outdated guidance.",
@@ -83,7 +83,7 @@ export default {
     planned: "Planned",
     preview: "Preview",
     intro: "See [release notes](/releases) for what’s available today. Our plans may change.",
-    tryPlugins: "Try the Lua preview",
+    tryPlugins: "Try JavaScript plugins",
   },
   install: {
     os: "Operating system",
@@ -165,11 +165,11 @@ export default {
     readmeResult: "The example listed the project files successfully.",
     readmeSummary: "Run cargo install --path . from the repository root, then use tiny ls.",
     review: "Add a review command",
-    reviewPrompt: "Create a Lua command that reviews my changes.",
+    reviewPrompt: "Create a JavaScript command that reviews my changes.",
     reviewPlan: "I’ll add a project plugin that asks for a review with file and line references.",
     reviewNote: "Added a review prompt for changes in this project.",
-    reviewResult: "The Lua syntax check passed.",
-    reviewSummary: "In a plugin build, inspect and enable the plugin, then type /review.",
+    reviewResult: "The JavaScript syntax check passed.",
+    reviewSummary: "Run /plugins reload, inspect and enable review, then type /review.",
     memory: "Document memory",
     memoryPrompt: "Explain how to start Oven without saved memories.",
     memoryPlan: "I’ll check the CLI help and add an example to the usage guide.",
@@ -229,7 +229,7 @@ export default {
     subagents: "Subagents",
     memory: "Memory",
     ending: "Ending a turn",
-    plugins: "Lua plugins",
+    plugins: "JavaScript plugins",
     use: "Use plugins",
     write: "Write a plugin",
     hooks: "Hook timing",
@@ -273,13 +273,14 @@ export default {
     ask: "Choose **Ask** from the mode menu below the input and send this question.",
     traceIntro:
       "How could another program read the file list from `tiny ls`? Play this Plan mode example to see Oven add a `--json` flag. Use the left and right arrow keys to go at your own pace.",
-    pluginHost: "The app uses oven-plugin for the plugin contract and oven-lua to run Lua callbacks.",
+    pluginHost:
+      "Both clients use QuickJS to run the default profile, built-in tools, commands and plugins. oven-plugin defines the plugin API and oven-js runs JavaScript callbacks.",
     effort:
       "Start with the model’s default. For a tricky bug, you might want the model to spend more time reasoning. Pick a provider to see which settings its models support.",
     toolsIntro:
       "Which tools can read files, edit code or run tests? Open the list and switch modes to see what needs approval.",
     discovery:
-      'The runtime can keep large Lua and MCP tool sets out of the initial request. The model uses `tool_search` to find matching schemas and `tool_invoke` to call a result. Mode restrictions, plugin filters and approvals still apply. In `~/.oven/config.toml`, set `discovery` under `[runtime]` to `"auto"` (default), `"always"` or `"off"` for direct calls only.',
+      'The runtime can keep large JavaScript and MCP tool sets out of the initial request. The model uses `tool_search` to find matching schemas and `tool_invoke` to call a result. Mode restrictions, plugin filters and approvals still apply. In `~/.oven/config.toml`, set `discovery` under `[runtime]` to `"auto"` (default), `"always"` or `"off"` for direct calls only.',
     parallel:
       "The two file edits take turns. The search and other checks can run at the same time. Run the example to compare the finish order with the order in the chat history.",
     planIntro:
@@ -424,7 +425,7 @@ export default {
     intro:
       "If you often ask Oven to review changes and spot missing tests, save that request as `/review`. The **v0.2.0 downloads** predate plugins. Get the [Oven source](https://github.com/guuzaa/oven) and run one of these commands from the repository root.",
     installBody:
-      "Save [review.lua](#write-plugins) in `.oven/plugins/` for this project or `~/.oven/plugins/` for all projects. Create the folder if needed. Run `/plugins reload`, then `/plugins` to confirm discovery.",
+      "Save [review.js](#write-plugins) in `.oven/plugins/` for this project or `~/.oven/plugins/` for all projects. Create the folder if needed. Run `/plugins reload`, then `/plugins` to confirm discovery.",
     inspect:
       "Run `/plugins inspect review`. Check the path, source and capabilities ( `command` and `prompt`). Only approve trusted code. Hooks can see tool arguments and draft answers.",
     approveBody:
@@ -434,24 +435,28 @@ export default {
     updateBody:
       "After edits, run `/plugins reload`, inspect the diff and approve the new snapshot. Approval is path-specific. If an update fails, check `/plugins` for the active version.",
     remove:
-      "Run `/plugins disable review` to revoke approval. To uninstall, remove the file and reload. Reload other open clients to apply the revocation there. Launch with `OVEN_NO_PLUGINS=1` to skip external plugins and user profile Lua.",
+      "Run `/plugins disable review` to revoke approval. To uninstall, remove the file and reload. Reload other open clients to apply the revocation there. Launch with `OVEN_NO_PLUGINS=1` to skip external plugins and user profile JavaScript.",
     builtIn:
       "The default profile includes `/loop` even with external plugins disabled. Give it a goal and a check you can repeat.",
     retry:
       "The same model implements, tests and reviews the change. Only `loop_retry` requests another cycle. A plain answer, stalled retries or an exhausted budget end the loop.",
-    save: "Save [review.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.lua) and [approve it](#plugins) to add `/review`.",
+    forge:
+      "For work that spans several turns, install [Forge](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge). Start with `/forge <goal>`, check progress with `/forge status` and continue from a saved checkpoint with `/forge resume`.",
+    save: "Save [review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js) and [approve it](#plugins) to add `/review`.",
+    profileBody:
+      "Plugins work with the default profile. To customize it, set `js` under `[runtime]` in `~/.oven/config.toml` and start a new session. Project configuration (`.oven.toml`) cannot supply JavaScript. Share scripts through `.oven/plugins/` so each person can inspect and approve them.",
     header:
       'The header sets the ID, API and capabilities. `/review` uses the fallback. With `/review tests`, `args` is `"tests"`. Adding `instructions` requires `prompt`.',
     cases:
-      "Run [both cases](https://github.com/guuzaa/oven/blob/master/examples/lua-tests/commands.json) from the repository root. No API key needed.",
+      "Run [both cases](https://github.com/guuzaa/oven/blob/master/examples/js-tests/commands.json) from the repository root. No API key needed.",
     testBody:
-      "Change the fallback in `examples/plugins/review.lua` and update the second case’s `expect.user_input`. Rerun, copy, reload and approve.",
+      "Change the fallback in `examples/plugins/review.js` and update the second case’s `expect.user_input`. Rerun, copy, reload and approve.",
     package:
-      "To distribute them together, see the [review package](https://github.com/guuzaa/oven/tree/master/examples/plugins/review). Its `plugin.toml` declares the ID, version, API and capabilities. `init.lua` loads local modules from `lua/` alongside packaged prompts and skills. Install only one review example at a time because both declare the same ID.",
+      "To distribute them together, see the [review package](https://github.com/guuzaa/oven/tree/master/examples/plugins/review). Its `plugin.toml` declares the ID, version, API and capabilities. `init.js` loads local modules from `js/` alongside packaged prompts and skills. Install only one review example at a time because both declare the same ID.",
     permissions:
-      "Plugins use host APIs subject to permission checks. Lua has no general shell, network or filesystem access. See the [API reference](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1) for hook results, storage, status labels and limits. For built-in tools, roles and modes, edit the [runtime profile](https://github.com/guuzaa/oven/blob/master/docs/runtime.md) and start a new session.",
+      "Plugins use host APIs subject to permission checks. JavaScript has no general shell, network or filesystem access. See the [API reference](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1) for hook results, storage, status labels and limits. For built-in tools, roles and modes, edit the [runtime profile](https://github.com/guuzaa/oven/blob/master/docs/runtime.md) and start a new session.",
     toolBody:
-      "Declare `tool` and call `oven.register_tool` with a name, description, object schema in `parameters` and an `execute(args, ctx)` callback. Return text or a JSON-compatible value. [find-context.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.lua) also declares `fs` and `search` to read lines around a match.",
+      "Declare `tool` and call `oven.registerTool` with a name, description, object schema in `parameters` and an `execute(args, ctx)` callback. Return text or a JSON-compatible value. [find-context.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.js) also declares `fs` and `search` to read lines around a match.",
     hookBody:
       "Declare the hook name and register it with `oven.on`. Try [blocking a tool](#5-before_tool_call) or [checking a draft once](#8-before_finish).",
     templateBody:
@@ -459,8 +464,8 @@ export default {
     tool: "Tool",
     hook: "Hook",
     template: "Template",
-    use: "Use Lua plugins",
-    write: "Write a Lua plugin",
+    use: "Use JavaScript plugins",
+    write: "Write a JavaScript plugin",
     tryReview: "Try /review in a project",
     install: "Install the file",
     approve: "Review and approve",

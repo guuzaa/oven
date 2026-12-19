@@ -30,8 +30,8 @@ export default {
     plugins: "插件",
     pluginsTitle: "用一条命令\n执行审查清单。",
     pluginsBody:
-      "一个 Lua 文件就能为两个客户端添加 /review。启用前请检查代码和权限。预览版需要从 plugin 分支构建。",
-    pluginsLink: "使用和编写 Lua 插件",
+      "用一个 JavaScript 文件就能给终端和桌面版添加 /review 命令。两个客户端都内置 QuickJS，无需安装 Node.js。请从源码构建以试用插件。",
+    pluginsLink: "使用和编写 JavaScript 插件",
     source: "· 源码预览",
     example: "示例",
     compatible: "兼容 OpenAI",
@@ -58,12 +58,12 @@ export default {
   },
   roadmap: {
     title: "路线图",
-    description: "了解 Oven 的后续计划，包括原生桌面应用、Lua 插件、项目知识和任务恢复。",
+    description: "了解 Oven 的后续计划，包括原生桌面应用、JavaScript 插件、项目知识和任务恢复。",
     desktop: "原生桌面应用",
     desktopBody: "在 macOS 或 Windows 上打开项目、批准操作、检查文件改动并继续对话。",
-    plugins: "Lua 插件",
+    plugins: "JavaScript 插件",
     pluginsBody:
-      "编写 Lua 文件来添加 /review 命令、定制任务提示词或注册工具。在终端和桌面应用中检查权限并管理插件。",
+      "用 JavaScript 添加命令、注册工具，或通过钩子在调用工具和输出最终回答前执行检查。在终端或桌面版中查看源码和权限后再启用插件。",
     knowledge: "项目知识",
     knowledgeBody: "跨模型和对话保留决策。查看记忆来源，标记过时的指导。",
     roles: "模型角色和预算",
@@ -75,7 +75,7 @@ export default {
     planned: "计划中",
     preview: "预览版",
     intro: "计划可能调整。已上线的功能请查看[更新日志](/releases)。",
-    tryPlugins: "试用 Lua 预览版",
+    tryPlugins: "试用 JavaScript 插件",
   },
   install: {
     os: "操作系统",
@@ -157,11 +157,11 @@ export default {
     readmeResult: "示例成功列出了项目文件。",
     readmeSummary: "在仓库根目录运行 cargo install --path .，再用 tiny ls。",
     review: "添加审查命令",
-    reviewPrompt: "用 Lua 编写一条审查改动的命令。",
+    reviewPrompt: "用 JavaScript 编写一条审查改动的命令。",
     reviewPlan: "我会添加项目插件，要求审查时注明文件和行号。",
     reviewNote: "添加了用于审查本项目改动的提示词。",
-    reviewResult: "Lua 语法检查通过。",
-    reviewSummary: "在支持插件的构建中检查并启用插件，再输入 /review。",
+    reviewResult: "JavaScript 语法检查通过。",
+    reviewSummary: "运行 /plugins reload，检查并启用 review 插件，再输入 /review。",
     memory: "编写记忆说明",
     memoryPrompt: "说明如何在不使用已有记忆的情况下启动 Oven。",
     memoryPlan: "我会查看 CLI 帮助并在指南中添加示例。",
@@ -221,7 +221,7 @@ export default {
     subagents: "子智能体",
     memory: "记忆",
     ending: "结束一轮对话",
-    plugins: "Lua 插件",
+    plugins: "JavaScript 插件",
     use: "使用插件",
     write: "编写插件",
     hooks: "钩子触发时机",
@@ -262,12 +262,13 @@ export default {
     ask: "在输入框下方选 **Ask**，把下面这句话发给 Oven。",
     traceIntro:
       "想把 `tiny ls` 列出的文件交给另一个程序处理？点播放，看看 Oven 怎样在 Plan 模式下加上 `--json` 选项。也可以用左右方向键一步步看。",
-    pluginHost: "应用通过 oven-plugin 定义插件接口，通过 oven-lua 运行 Lua 回调。",
+    pluginHost:
+      "终端和桌面版都用 QuickJS 运行默认配置脚本、内置工具、命令和插件。oven-plugin 定义插件接口，oven-js 执行 JavaScript 回调。",
     effort:
       "先用默认设置。碰到难查的错误，可以试着调高推理强度，让模型多想一会儿。选一个服务商，看看它支持哪些设置。",
     toolsIntro: "Oven 读文件、改代码、跑测试，各用什么工具？展开清单，切换模式，就能看到哪些操作需要你同意。",
     discovery:
-      '运行时可省略首个请求中的大型 Lua 和 MCP 工具集。模型用 `tool_search` 查找匹配的定义，用 `tool_invoke` 调用。模式限制、插件过滤和批准规则仍生效。在 `~/.oven/config.toml` 的 `[runtime]` 下将 `discovery` 设为 `"auto"`（默认）、`"always"` 或 `"off"`（仅直接调用）。',
+      '运行时可省略首个请求中的大型 JavaScript 和 MCP 工具集。模型用 `tool_search` 查找匹配的定义，用 `tool_invoke` 调用。模式限制、插件过滤和批准规则仍生效。在 `~/.oven/config.toml` 的 `[runtime]` 下将 `discovery` 设为 `"auto"`（默认）、`"always"` 或 `"off"`（仅直接调用）。',
     parallel:
       "下面两次 `file_edit` 要排队，搜索和检查却可以同时跑。点一下运行，看看最先完成的调用，排在记录里的第几位。",
     planIntro:
@@ -397,7 +398,7 @@ export default {
     intro:
       "经常让 Oven 检查改动、找出漏测的地方？把这段要求存成 `/review`，下次输入命令就能用。**v0.2.0 下载版**还不支持插件。请先下载 [Oven 源码](https://github.com/guuzaa/oven)，在仓库根目录运行下方对应的命令。",
     installBody:
-      "将 [review.lua](#write-plugins) 存入项目的 `.oven/plugins/` 或全局的 `~/.oven/plugins/`。必要时创建目录。运行 `/plugins reload`，再用 `/plugins` 确认已发现插件。",
+      "将 [review.js](#write-plugins) 存入项目的 `.oven/plugins/` 或全局的 `~/.oven/plugins/`。必要时创建目录。运行 `/plugins reload`，再用 `/plugins` 确认已发现插件。",
     inspect:
       "运行 `/plugins inspect review`，核对路径、源码和能力（`command`、`prompt`）。只批准可信代码。钩子能看到工具参数和回答草稿。",
     approveBody:
@@ -407,23 +408,27 @@ export default {
     updateBody:
       "修改后运行 `/plugins reload`，检查差异并批准新快照。批准与路径绑定。更新失败时用 `/plugins` 检查当前版本。",
     remove:
-      "运行 `/plugins disable review` 撤销批准。卸载时删除文件并重新加载。其他已打开的客户端也要重新加载才能应用撤销。用 `OVEN_NO_PLUGINS=1` 启动可跳过外部插件和用户配置中的 Lua。",
+      "运行 `/plugins disable review` 撤销批准。卸载时删除文件并重新加载。其他已打开的客户端也要重新加载才能应用撤销。用 `OVEN_NO_PLUGINS=1` 启动可跳过外部插件和用户配置中的 JavaScript。",
     builtIn: "即使禁用外部插件，默认配置仍提供 `/loop`。给它一个目标和可重复的检查方法。",
     retry:
       "同一模型负责实现、测试和审查。只有 `loop_retry` 会请求下一轮循环。普通回答、重试无进展或预算耗尽都会结束循环。",
-    save: "保存 [review.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.lua) 并[批准插件](#plugins) 即可添加 `/review`。",
+    forge:
+      "跨多轮的任务可以使用 [Forge 插件](https://github.com/guuzaa/oven/tree/master/examples/plugins/forge)。安装后用 `/forge <目标>` 开始任务，用 `/forge status` 查看进度，用 `/forge resume` 从已保存的检查点继续。",
+    save: "保存 [review.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/review.js) 并[批准插件](#plugins) 即可添加 `/review`。",
+    profileBody:
+      "使用插件无需修改默认配置。如需自定义运行时，请在 `~/.oven/config.toml` 的 `[runtime]` 下设置 `js`，然后新建会话。项目配置 `.oven.toml` 不允许写入 JavaScript。要与团队共享脚本，请将它放入 `.oven/plugins/`，由每位成员检查并批准。",
     header:
       '文件头设置 ID、API 和能力。`/review` 使用默认内容。运行 `/review tests` 时，`args` 为 `"tests"`。添加 `instructions` 需要 `prompt`。',
     cases:
-      "在仓库根目录运行[两个用例](https://github.com/guuzaa/oven/blob/master/examples/lua-tests/commands.json)，无需 API 密钥。",
+      "在仓库根目录运行[两个用例](https://github.com/guuzaa/oven/blob/master/examples/js-tests/commands.json)，无需 API 密钥。",
     testBody:
-      "修改 `examples/plugins/review.lua` 的默认内容，更新第二个用例的 `expect.user_input`。重新运行、复制、加载并批准。",
+      "修改 `examples/plugins/review.js` 的默认内容，更新第二个用例的 `expect.user_input`。重新运行、复制、加载并批准。",
     package:
-      "一起分发时可参考 [review 包](https://github.com/guuzaa/oven/tree/master/examples/plugins/review)。`plugin.toml` 声明 ID、版本、API 和能力。`init.lua` 从 `lua/` 加载本地模块以及包内的提示词和技能。两个 review 示例 ID 相同，一次只能安装一个。",
+      "一起分发时可参考 [review 包](https://github.com/guuzaa/oven/tree/master/examples/plugins/review)。`plugin.toml` 声明 ID、版本、API 和能力。`init.js` 从 `js/` 加载本地模块以及包内的提示词和技能。两个 review 示例 ID 相同，一次只能安装一个。",
     permissions:
-      "插件通过受权限检查的宿主 API 工作。Lua 无通用 shell、网络或文件系统访问权。钩子结果、存储、状态标签和限制见 [API 参考](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1)。要修改内置工具、角色和模式，编辑[运行时配置](https://github.com/guuzaa/oven/blob/master/docs/runtime.md) 并开始新会话。",
+      "插件通过受权限检查的宿主 API 工作。JavaScript 无通用 shell、网络或文件系统访问权。钩子结果、存储、状态标签和限制见 [API 参考](https://github.com/guuzaa/oven/blob/master/docs/plugins.md#api-1)。要修改内置工具、角色和模式，编辑[运行时配置](https://github.com/guuzaa/oven/blob/master/docs/runtime.md) 并开始新会话。",
     toolBody:
-      "声明 `tool`，调用 `oven.register_tool`，提供名称、描述、`parameters` 中的对象结构和 `execute(args, ctx)` 回调。返回文本或兼容 JSON 的值。[find-context.lua](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.lua) 还声明 `fs` 和 `search` 来读取匹配行附近的内容。",
+      "声明 `tool`，调用 `oven.registerTool`，提供名称、描述、`parameters` 中的对象结构和 `execute(args, ctx)` 回调。返回文本或兼容 JSON 的值。[find-context.js](https://github.com/guuzaa/oven/blob/master/examples/plugins/find-context.js) 还声明 `fs` 和 `search` 来读取匹配行附近的内容。",
     hookBody:
       "声明钩子名称，用 `oven.on` 注册。试试[阻止工具调用](#5-before_tool_call) 或[检查一次草稿](#8-before_finish)。",
     templateBody:
@@ -431,8 +436,8 @@ export default {
     tool: "工具",
     hook: "钩子",
     template: "模板",
-    use: "使用 Lua 插件",
-    write: "编写 Lua 插件",
+    use: "使用 JavaScript 插件",
+    write: "编写 JavaScript 插件",
     tryReview: "在项目中试用 /review",
     install: "安装文件",
     approve: "检查并批准",

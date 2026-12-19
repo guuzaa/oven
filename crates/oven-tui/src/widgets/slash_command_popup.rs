@@ -49,6 +49,7 @@ impl SlashCommandPopup {
     /// Re-evaluate visibility and selection from the input text.
     pub(crate) fn refresh(&mut self, text: &str) {
         let was_open = self.open;
+        let was_child = self.open && self.token().contains(' ');
         self.text = text.to_string();
         self.open = text.trim_start().starts_with('/');
         if !self.open {
@@ -56,10 +57,11 @@ impl SlashCommandPopup {
             return;
         }
         let matches = self.matches();
-        if !was_open {
+        let token = self.token();
+        if !was_open || was_child != token.contains(' ') {
             self.selected = matches
                 .iter()
-                .position(|&i| self.commands[i].0.to_lowercase() == self.token())
+                .position(|&i| self.commands[i].0.eq_ignore_ascii_case(&token))
                 .unwrap_or(0);
         }
         list::clamp_selected(&mut self.selected, matches.len());
@@ -72,10 +74,12 @@ impl SlashCommandPopup {
 
     /// Indices of commands matching the current input token.
     pub(crate) fn matches(&self) -> Vec<usize> {
-        complete::select(
-            self.commands.iter().map(|(name, _)| name.as_str()),
-            &self.token(),
-        )
+        let token = self.token();
+        self.commands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (name, _))| complete::slash_matches(name, &token).then_some(i))
+            .collect()
     }
 
     pub(crate) fn height(&self) -> u16 {
@@ -144,15 +148,50 @@ impl SlashCommandPopup {
         if !trimmed.starts_with('/') {
             return String::new();
         }
-        trimmed[1..]
-            .trim_start()
-            .split(char::is_whitespace)
-            .next()
-            .unwrap_or("")
-            .to_lowercase()
+        let input = trimmed[1..].trim_start();
+        if input.contains(' ')
+            && self
+                .commands
+                .iter()
+                .any(|(name, _)| complete::slash_matches(name, input))
+        {
+            return input.to_lowercase();
+        }
+        input.split_whitespace().next().unwrap_or("").to_lowercase()
     }
 
     fn fill_text(&self, idx: usize) -> String {
         format!("/{} ", self.commands[idx].0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyModifiers;
+
+    #[test]
+    fn children_only_appear_after_the_root_and_preserve_arguments() {
+        let mut menu = SlashCommandPopup::new(
+            ["forge", "forge status", "forge resume", "forge run"]
+                .map(|name| (name.into(), String::new()))
+                .to_vec(),
+        );
+        menu.refresh("/for");
+        assert_eq!(menu.matches(), [0]);
+        menu.refresh("/forge ");
+        assert_eq!(menu.matches(), [1, 2, 3]);
+        menu.refresh("/forge re");
+        assert!(
+            matches!(menu.handle_key(KeyEvent::new(KeyCode::Tab,KeyModifiers::NONE)),
+            Some(SlashCommandPopupAction::Fill(s)) if s == "/forge resume ")
+        );
+        for line in ["/forge resume", "/forge run review files", "/forge fix it"] {
+            menu.refresh(line);
+            assert!(
+                matches!(menu.handle_key(KeyEvent::new(KeyCode::Enter,KeyModifiers::NONE)),
+                Some(SlashCommandPopupAction::Submit(s)) if s == line)
+            );
+        }
     }
 }

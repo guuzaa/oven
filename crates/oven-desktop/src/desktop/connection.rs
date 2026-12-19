@@ -184,7 +184,7 @@ impl Desktop {
         .detach();
     }
 
-    fn apply_frame(&mut self, i: ChatId, frame: Frame, cx: &mut Context<Self>) {
+    pub(super) fn apply_frame(&mut self, i: ChatId, frame: Frame, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.get_mut(&i) else {
             return;
         };

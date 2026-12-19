@@ -168,7 +168,7 @@ impl Desktop {
         )
     }
 
-    pub(super) fn plugin_review(
+    fn plugin_review(
         &self,
         footer: Div,
         c: &Chat,
@@ -200,12 +200,13 @@ impl Desktop {
         }
         let mut panel = column()
             .id("plugin-inspector")
+            .debug_selector(|| "plugin-inspector".into())
             .max_h(px(240.))
             .overflow_y_scroll()
             .gap_1()
             .p_2()
             .bg(rgb(t.page));
-        if review.action.is_none() {
+        if !review.display_only && review.action.is_none() {
             for (i, plugin) in c.frame.plugins.iter().enumerate() {
                 let id = plugin.id.clone();
                 panel = panel.child(self.action(
@@ -239,7 +240,8 @@ impl Desktop {
                     .child(oven_app::workflow_label(&c.frame.plugin_status)),
             );
         }
-        if pending.is_none()
+        if !self.in_settings()
+            && pending.is_none()
             && c.composer.images.is_empty()
             && let Some(review) = &c.frame.plugin_review
         {

@@ -28,7 +28,7 @@ const TRACE = [
     text: m.startBody(),
     lanes: ["app", "mem", "host"],
     events: ["AppState { levels: { phase: Idle, mode: Plan, … } }"],
-    where: ["runtime/init.lua", "crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
+    where: ["runtime/js/profile.js", "crates/oven-app/src/api/builder.rs", "crates/oven-mem/src/store.rs"],
     log: [["d", m.introLog()]],
     status: m.planIdle(),
   },
@@ -93,7 +93,7 @@ const TRACE = [
       "Tool(Finished { task: Success })",
       "TodosChanged { 3 items }",
     ],
-    where: ["crates/oven-agent/src/runtime/agent/step.rs", "runtime/tools/todo_write.lua"],
+    where: ["crates/oven-agent/src/runtime/agent/step.rs", "runtime/tools/todo_write.js"],
     log: [
       ["t", m.planLog()],
       ["t", m.exploreLog()],
@@ -111,7 +111,7 @@ const TRACE = [
     text: m.exploreBody(),
     lanes: ["app", "agent", "host"],
     events: ["explore#1 · Turn(Started)", "explore#1 · Tool(Started { grep })", "wake → AppState.subagents"],
-    where: ["runtime/tools/task.lua", "crates/oven-app/src/capabilities/subagent.rs"],
+    where: ["runtime/tools/task.js", "crates/oven-app/src/capabilities/subagent.rs"],
     strip: m.strip(),
   },
   {
@@ -136,7 +136,7 @@ const TRACE = [
       "Tool(Finished { file_edit })",
       "TodosChanged { … }",
     ],
-    where: ["runtime/tools/file_edit.lua", "crates/oven-host/src/filesystem.rs"],
+    where: ["runtime/tools/file_edit.js", "crates/oven-host/src/filesystem.rs"],
     log: [
       ["t", m.editLog()],
       ["+", "  + #[arg(long)] json: bool,"],
@@ -161,7 +161,7 @@ const TRACE = [
       ["~", m.test()],
     ],
     events: ["TodosChanged { … }", "Tool(Started { bash })", "Tool(Finished { bash: Success })"],
-    where: ["runtime/tools/bash.lua", "crates/oven-host/src/command.rs"],
+    where: ["runtime/tools/bash.js", "crates/oven-host/src/command.rs"],
     log: [
       ["t", m.testLog()],
       ["o", "  test ls::prints_json ... ok"],
@@ -182,7 +182,7 @@ const TRACE = [
       "Tool(Finished { todo_write })",
       "TodosChanged { all completed }",
     ],
-    where: ["runtime/tools/todo_write.lua"],
+    where: ["runtime/tools/todo_write.js"],
     log: [["t", m.completedLog()]],
     todos: [
       ["x", m.find()],
@@ -197,7 +197,7 @@ const TRACE = [
     text: m.rememberBody(),
     lanes: ["agent", "mem", "host"],
     events: ["Tool(Finished { memory_write: created })"],
-    where: ["runtime/tools/memory_write.lua", "crates/oven-mem/src/store.rs"],
+    where: ["runtime/tools/memory_write.js", "crates/oven-mem/src/store.rs"],
     log: [["t", m.memoryLog()]],
   },
   {

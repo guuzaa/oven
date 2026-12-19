@@ -1,5 +1,9 @@
 name: Desktop preview package
 description: Build and verify a macOS bundle or Windows installer.
+inputs:
+  native-check:
+    description: Launch the packaged app using the native window driver.
+    default: "true"
 runs:
   using: composite
   steps:
@@ -13,8 +17,9 @@ runs:
       shell: pwsh
       run: ./crates/oven-desktop/package/windows.ps1
 
-    - name: Check a separate native package with the E2E driver
+    - name: Verify the packaged application in a temporary workspace
+      if: inputs.native-check == 'true'
       shell: bash
       env:
         RUNNER_ENVIRONMENT: ${{ runner.environment }}
-      run: cargo test --release --locked -p oven-desktop --features e2e --test window -- --ignored packaged_window
+      run: cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window

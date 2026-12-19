@@ -33,10 +33,11 @@ catalog! {
     AddImage:"添加图片","Attach image","画像を添付","이미지 첨부";
     Plugins:"插件","Plugins","プラグイン","플러그인";
     NoPlugins:"这个项目没有插件","No plugins for this project","このプロジェクトにはプラグインがありません","현재 프로젝트에 플러그인이 없습니다";
-    PluginActive:"已启用","Enabled","有効","사용 중";
-    PluginInactive:"未启用","Inactive","無効","사용 안 함";
     Outline:"对话目录","Chat outline","チャットの目次","채팅 목차";
     ResizeChat:"拖动调整对话宽度","Drag to resize chat","ドラッグしてチャットの幅を調整","드래그하여 채팅 너비 조절";
+    TurnOnPlugin:"启用","Enable","有効にする","사용";
+    ConfirmPluginOff:"关闭插件？","Disable plugin?","プラグインを無効にしますか？","플러그인을 비활성화할까요?";
+    TurnOffPlugin:"关闭","Disable","無効にする","사용 중지";
     EnablePlugin:"批准并启用","Approve and enable","承認して有効にする","승인 후 사용";
     DisablePlugin:"停用","Disable","無効にする","사용 중지";
     InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";

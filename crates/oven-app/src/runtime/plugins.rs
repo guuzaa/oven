@@ -3,6 +3,7 @@ mod adapters;
 mod host;
 mod storage;
 use super::Runtime;
+use futures::FutureExt;
 pub(super) use host::Active;
 use oven_plugin::Runtime as PluginRuntime;
 use oven_proto::{AppEventKind, Input, PluginInfo, QueuedInput, TurnId};
@@ -82,13 +83,16 @@ impl Plugins {
                 if path.is_symlink() || !backend.supports(&path) {
                     continue;
                 }
-                let candidate = match Candidate::read(backend, &path) {
+                let mut candidate = match Candidate::read(backend, &path) {
                     Ok(candidate) => candidate,
                     Err(e) => {
                         errors.push(format!("{}: {e}", path.display()));
                         continue;
                     }
                 };
+                // Never execute a disabled plugin just to populate its list entry.
+                candidate.info.description =
+                    std::fs::read_to_string(candidate.description_path(home)).unwrap_or_default();
                 let id = candidate.info.id.clone();
                 if let Some(first) = entries.get_mut(&id) {
                     if first.info.origin != candidate.info.origin {
@@ -109,6 +113,7 @@ impl Candidate {
             h.disable()
         }
         self.info.commands.clear();
+        self.info.subcommands.clear();
         self.info.tools.clear();
         self.info.hooks.clear();
         self.info.generation = None;
@@ -121,14 +126,10 @@ impl Candidate {
         if !oven_plugin::valid_name(backend.id()) || !oven_plugin::valid_name(&manifest.id) {
             return Err("invalid runtime or plugin name".into());
         }
-        // Keep the pre-existing Lua digest. Other runtimes have separate grants
-        // even for a byte-identical snapshot at the same origin.
         let mut hasher = Sha256::new();
-        if backend.id() != "lua" {
-            hasher.update([0]);
-            hasher.update(backend.id());
-            hasher.update([0]);
-        }
+        hasher.update([0]);
+        hasher.update(backend.id());
+        hasher.update([0]);
         let digest = format!(
             "{:x}",
             hasher
@@ -148,6 +149,9 @@ impl Candidate {
             source,
             handle: None,
         })
+    }
+    fn description_path(&self, home: &Path) -> PathBuf {
+        home.join("plugin-descriptions").join(&self.info.digest)
     }
     fn grant(&self, home: &Path) -> PathBuf {
         home.join("plugin-grants").join(&self.info.digest)
@@ -175,6 +179,31 @@ impl Candidate {
 }
 
 impl Runtime {
+    pub(super) fn retire_stopped_plugins(&mut self) {
+        let mut stopped = Vec::new();
+        for (id, candidate) in &mut self.plugins.entries {
+            if candidate.handle.as_ref().is_some_and(|h| h.stopped()) {
+                candidate.deactivate();
+                candidate.info.error = Some("worker stopped".into());
+                stopped.push(id.clone());
+            }
+        }
+        if stopped.is_empty() {
+            return;
+        }
+        self.publish_plugins();
+        self.shared.state.send_modify(|state| {
+            for id in &stopped {
+                Arc::make_mut(&mut state.plugin_status).remove(id);
+            }
+            state.plugin_notice = Some(Arc::new(format!(
+                "Plugin stopped: {}. To review and re-enable, run /plugins inspect {}.",
+                stopped.join(", "),
+                stopped[0]
+            )));
+        });
+    }
+
     fn publish_plugins(&mut self) {
         self.agent.set_extension_tools(self.plugins.tools(None));
         *self
@@ -197,24 +226,16 @@ impl Runtime {
         self.shared.state.send_modify(|s| s.plugins = plugins);
     }
 
-    // Recognize the original installable example even as the built-in evolves.
-    // Keep edited copies visible for inspection. Never alter the user's files.
+    // Hide exact copies of enabled commands, but keep edited copies visible.
     fn skip_bundled_copies(&self, entries: &mut BTreeMap<String, Candidate>) {
-        if self.plugins.backend.id() != "lua" {
-            return;
+        if self.plugins.backend.id() == "js" {
+            let state = self.shared.state.borrow();
+            entries.retain(|id, candidate| {
+                candidate.info.error.is_some()
+                    || !state.has_bundled_command(id)
+                    || oven_js::command_source(id) != Some(candidate.source.as_str())
+            });
         }
-        const LEGACY_LOOP_SHA256: &str =
-            "4c882907f20fd148695eb2c5dcfa7357f1f10d5a644f5d5b769e3cfac5332da5";
-        let state = self.shared.state.borrow();
-        entries.retain(|id, candidate| {
-            if !state.has_bundled_command(id) || candidate.info.error.is_some() {
-                return true;
-            }
-            let source = candidate.source.as_str();
-            let legacy =
-                id == "loop" && format!("{:x}", Sha256::digest(source)) == LEGACY_LOOP_SHA256;
-            !legacy && oven_lua::commands::source(id) != Some(source)
-        });
     }
 
     pub(super) async fn load_plugins(&mut self) {
@@ -296,48 +317,7 @@ impl Runtime {
         Ok(())
     }
 
-    async fn activate(&mut self, id: &str, save: bool) -> Result<(), String> {
-        if self.shared.state.borrow().has_bundled_command(id) {
-            return Err(format!(
-                "Plugin ID {id} is reserved by the bundled /{id} command"
-            ));
-        }
-        let p = self.plugins.entries.get(id).ok_or("unknown plugin")?;
-        if p.info
-            .error
-            .as_ref()
-            .is_some_and(|e| e.starts_with("duplicate plugin ID"))
-        {
-            return Err("duplicate plugin ID".into());
-        }
-        if p.handle.is_some() {
-            return Ok(());
-        }
-        let state = self.shared.state.clone();
-        let handle = self
-            .control
-            .drive(self.plugins.backend.load(
-                p.source.clone(),
-                Box::new(move |text| state.send_modify(|s| s.plugin_notice = Some(Arc::new(text)))),
-            ))
-            .await?;
-        if handle.manifest().id != p.info.id
-            || !handle
-                .manifest()
-                .capabilities
-                .iter()
-                .eq(&p.info.capabilities)
-        {
-            return Err("plugin manifest changed during activation".into());
-        }
-        let handle = Active::new(
-            handle,
-            &self.shared,
-            self.plugins.home.as_deref().ok_or("plugins disabled")?,
-            &self.plugins.root,
-            &p.info.origin,
-            self.plugins.backend.id(),
-        );
+    fn reserved_command_names(&self) -> std::collections::HashSet<String> {
         let mut names = self
             .shared
             .slash
@@ -370,7 +350,56 @@ impl Runtime {
                 .iter()
                 .map(|(name, _)| name.clone()),
         );
+        names
+    }
+
+    async fn activate(&mut self, id: &str, save: bool) -> Result<(), String> {
+        if self.shared.state.borrow().has_bundled_command(id) {
+            return Err(format!(
+                "Plugin ID {id} is reserved by the bundled /{id} command"
+            ));
+        }
+        let p = self.plugins.entries.get(id).ok_or("unknown plugin")?;
+        if p.info
+            .error
+            .as_ref()
+            .is_some_and(|e| e.starts_with("duplicate plugin ID"))
+        {
+            return Err("duplicate plugin ID".into());
+        }
+        if p.handle.is_some() {
+            return Ok(());
+        }
+        let state = self.shared.state.clone();
+        let load = self.plugins.backend.load(
+            p.source.clone(),
+            Box::new(move |text| state.send_modify(|s| s.plugin_notice = Some(Arc::new(text)))),
+        );
+        let handle = self
+            .control
+            .drive(std::panic::AssertUnwindSafe(load).catch_unwind())
+            .await
+            .map_err(|_| format!("plugin {id} panicked during initialization"))??;
+        if handle.manifest().id != p.info.id
+            || !handle
+                .manifest()
+                .capabilities
+                .iter()
+                .eq(&p.info.capabilities)
+        {
+            return Err("plugin manifest changed during activation".into());
+        }
+        let handle = Active::new(
+            handle,
+            &self.shared,
+            self.plugins.home.as_deref().ok_or("plugins disabled")?,
+            &self.plugins.root,
+            &p.info.origin,
+            self.plugins.backend.id(),
+        );
+        let mut names = self.reserved_command_names();
         let mut commands = vec![];
+        let mut subcommands = vec![];
         let mut tools = vec![];
         let mut seen = std::collections::HashSet::new();
         for r in handle.registrations() {
@@ -381,6 +410,8 @@ impl Runtime {
             };
             if !handle.manifest().capabilities.contains(cap)
                 || !oven_plugin::valid_name(&r.name)
+                || (r.command_only
+                    && (r.kind != "tool" || !handle.manifest().capabilities.contains("command")))
                 || !seen.insert((&r.kind, &r.name))
             {
                 return Err(format!("invalid registration {} {}", r.kind, r.name));
@@ -389,6 +420,19 @@ impl Runtime {
                 "command" | "prompt" => {
                     if !names.insert(r.name.clone()) {
                         return Err(format!("command already registered: /{}", r.name));
+                    }
+                    let mut children = std::collections::HashSet::new();
+                    for (name, hint) in &r.subcommands {
+                        if r.kind != "command"
+                            || !oven_plugin::valid_name(name)
+                            || !children.insert(name)
+                        {
+                            return Err(format!(
+                                "invalid or duplicate subcommand /{} {name}",
+                                r.name
+                            ));
+                        }
+                        subcommands.push((format!("{} {name}", r.name), hint.clone()));
                     }
                     commands.push((r.name.clone(), r.description.clone()));
                 }
@@ -423,7 +467,14 @@ impl Runtime {
         self.plugins.generation += 1;
         let p = self.plugins.entries.get_mut(id).unwrap();
         p.info.generation = Some(self.plugins.generation);
+        p.info.description = commands
+            .iter()
+            .filter(|(_, text)| !text.trim().is_empty())
+            .min_by_key(|(name, _)| name != id)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default();
         p.info.commands = commands;
+        p.info.subcommands = subcommands;
         p.info.tools = tools;
         p.info.hooks = handle
             .registrations()
@@ -469,10 +520,11 @@ impl Runtime {
                 } else {
                     None
                 };
-                let show = matches!(action, "list" | "inspect");
+                let show = matches!(action, "list" | "inspect" | "storage");
                 self.shared.state.send_modify(|s| {
                     s.plugin_review = show.then(|| {
                         Arc::new(oven_proto::PluginReview {
+                            display_only: action == "storage",
                             text: message.clone(),
                             action: button,
                         })
@@ -575,10 +627,21 @@ impl Runtime {
                 .collect::<Vec<_>>()
                 .join("\n");
             return Ok(format!(
-                "{list}\n/plugins inspect <id> · /plugins disable <id>"
+                "{list}\n/plugins inspect <id> · /plugins disable <id> · /plugins storage <id> [global] [clear]"
             ));
         }
         let id = words.next().ok_or("expected plugin ID")?;
+        if action == "storage" {
+            let candidate = self.plugins.entries.get(id).ok_or("unknown plugin")?;
+            let storage = storage::Storage::new(
+                &home,
+                &self.plugins.root,
+                &candidate.info.origin,
+                self.plugins.backend.id(),
+                id,
+            );
+            return storage.manage(id, &words.collect::<Vec<_>>()).await;
+        }
         if action == "enable"
             && let Some(candidate) = self.plugins.pending.remove(id)
         {
@@ -637,6 +700,8 @@ impl Runtime {
             }
             "disable" => {
                 let grant = p.grant(&home);
+                let path = p.description_path(&home);
+                let description = p.info.description.clone();
                 p.deactivate();
                 self.publish_plugins();
                 if let Err(e) = tokio::fs::remove_file(grant).await
@@ -644,14 +709,27 @@ impl Runtime {
                 {
                     return Err(e.to_string());
                 }
+                // Cache only display text, separately from approvals and keyed by snapshot.
+                if !description.is_empty()
+                    && tokio::fs::create_dir_all(path.parent().unwrap())
+                        .await
+                        .is_ok()
+                {
+                    let _ = tokio::fs::write(path, description).await;
+                }
             }
-            _ => return Err("Expected list, inspect, enable or disable".into()),
+            _ => return Err("Expected list, inspect, storage, enable or disable".into()),
         }
         self.publish_plugins();
         Ok(self.plugins.entries[id].summary())
     }
 
-    pub(super) async fn run_lua_command(&mut self, name: &str, args: &str, queued: &QueuedInput) {
+    pub(super) async fn run_plugin_command(
+        &mut self,
+        name: &str,
+        args: &str,
+        queued: &QueuedInput,
+    ) {
         let generation = queued.plugin_generation;
         // A bundled command is instantiated only on dequeue. It never joins the
         // installed plugin registry or receives callbacks on other turns.
@@ -668,13 +746,14 @@ impl Runtime {
             };
             handle
         } else {
-            let Some(source) = oven_lua::commands::source(name) else {
+            let Some(source) = oven_js::command_source(name) else {
                 self.emit_error(format!("Unknown bundled command /{name}"));
                 return;
             };
+            let backend = oven_js::JsRuntime;
             match self
                 .control
-                .drive(oven_lua::PluginHandle::load(source.into(), |_| {}))
+                .drive(backend.load(source.into(), Box::new(|_| {})))
                 .await
             {
                 Ok(handle) => Active::bundled_command(handle, &self.shared, &self.root),
@@ -707,13 +786,33 @@ impl Runtime {
             .control
             .drive(plugin.call(&key, json!({"turn":{"id":turn_id.0}}), json!(args), None))
             .await;
+        self.retire_stopped_plugins();
         let output = match result {
             Ok(v) => v,
             Err(e) => {
-                self.emit_error(e);
+                self.emit_error(format!("plugin {}: {e}", plugin.manifest().id));
                 return;
             }
         };
+        if reg.kind == "command" && output["type"] == "display" {
+            plugin.release_turn();
+            let Some(content) = output["content"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
+            else {
+                self.emit_error("Expected nonempty display content up to 64 KiB");
+                return;
+            };
+            self.shared.state.send_modify(|state| {
+                state.plugin_review = Some(Arc::new(oven_proto::PluginReview {
+                    display_only: true,
+                    text: format!("/{name}\n{content}"),
+                    action: None,
+                }));
+            });
+            self.shared.notify(content.to_owned());
+            return;
+        }
         let input = output.as_str().or_else(|| output["user_input"].as_str());
         let Some(input) = input.filter(|s| !s.trim().is_empty() && s.len() <= 65536) else {
             self.emit_error("Expected a nonempty plugin prompt up to 64 KiB");
@@ -742,7 +841,8 @@ impl Runtime {
             instructions,
             serde_json::from_value(output.get("prefer_tools").cloned().unwrap_or_default())
                 .unwrap_or_default(),
-            generation.is_none().then_some(plugin),
+            (generation.is_none() || plugin.registrations().iter().any(|r| r.command_only))
+                .then_some(plugin),
         )
         .await;
     }

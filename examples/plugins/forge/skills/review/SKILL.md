@@ -1,0 +1,1 @@
+Review the current task against its acceptance check, the goal and observed evidence. Read the changed source, look for incorrect behavior and missing tests, and distinguish reported evidence from independently inspected facts. Call forge_checkpoint with accept and a justification, or issue and one specific repair with file and line. Do not edit.

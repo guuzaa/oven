@@ -7,8 +7,8 @@ long-lived task driven by commands, and publishes facts back as events. It makes
 and owns no presentation state: `oven-tui` is a client of this crate, so the
 same runtime also serves the desktop client and headless runs.
 
-The app loads the [runtime profile](runtime.md) and manages [Lua plugins](plugins.md) through
-`oven-plugin` and its default `oven-lua` backend. Discovery captures source for review.
+The app loads the [runtime profile](runtime.md) and manages [JavaScript plugins](plugins.md) through
+`oven-plugin` and its default `oven-js` backend. Discovery captures source for review.
 An approval binds to the path and snapshot. The app checks permissions again when
 a callback requests a host service.
 
@@ -56,8 +56,8 @@ pending reply. The frontend receives snapshots and events.
 | `src/runtime/snapshot.rs` | revisioned state publication |
 | `src/commands/mod.rs` | `SlashRegistry`, `CommandContext`, `CommandOutcome`; one module per built-in. |
 | `src/runtime/plugins.rs` | plugin discovery, approvals and lifecycle. |
-| `runtime/tools/*.lua` at the repository root | tool declarations, execution, display and output. |
-| `src/capabilities/lua.rs` | mounts a workspace selection and drives Lua tool coroutines. |
+| `runtime/tools/` at the repository root | tool declarations, execution, display and output. |
+| `src/capabilities/js.rs` | mounts a workspace selection and drives JavaScript tool callbacks. |
 | `src/capabilities/services.rs` | connects session services and approvals to `oven-host`. |
 | `src/capabilities/skills.rs` | skills: named guidance merged into the system prompt, and the registry that discovers them. |
 | `src/capabilities/subagent.rs` | delegated runs — the registry, the concurrency cap, one task per subagent. |
@@ -439,7 +439,7 @@ can show the setup wizard rather than an error.
 `config.example.toml` on first run) with a project-level `.oven.toml`, project
 settings taking precedence for providers. Unset fields fall back to
 `OVEN_MODEL`, `OVEN_BASE_URL` and `OVEN_API_KEY`. The loader rejects project
-`runtime.lua` scripts and preserves a user's `runtime.defaults = false`.
+`runtime.js` scripts and preserves a user's `runtime.defaults = false`.
 Known vendor names are canonicalized (`grok` → `xai`, `kimi` → `moonshot`), unknown
 vendors require a `base_url`, and per-model metadata can be declared in
 `[providers.<slug>.models.<wire-id>]` — context window, output limit and the
@@ -477,9 +477,9 @@ subagents holding the old router finish their requests on it.
 
 ## Tools, MCP and skills
 
-[Lua declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in [lua/compat.rs](../crates/oven-app/src/capabilities/lua/compat.rs) offer access to the same Lua tools. Application startup resolves the Lua catalog directly.
+[JavaScript declarations](../runtime/tools/) define the tools. The [runtime profile](runtime.md) selects the default set, roles, mode order and prompt sections. The builder attaches skill sources, memory after `load_memory`, and delegation when enabled. The public named constructors and `BUILTIN_TOOLS` in [js/compat.rs](../crates/oven-app/src/capabilities/js/compat.rs) offer access to the same JavaScript tools. Application startup resolves the JavaScript catalog directly.
 
-The execution adapter resumes a Lua coroutine until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation in Ask mode carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
+The execution adapter runs a JavaScript callback until it returns output or requests an operation. `oven-host::Workspace` asks the session to authorize the operation, then executes it or calls back into the session for live resources. Each process invocation in Ask mode carries the actual command to the approval channel. Workspace file edits use versioned snapshots and atomic publication.
 
 `answer` is how the model asks the user something: it publishes a `Question`
 (optionally with the answers to choose from) on the turn's question channel and
@@ -570,7 +570,7 @@ blocks the UI thread. It never touches the agent.
 
 Unit tests live in-file (`core/session.rs`, `core/config.rs`,
 `core/provider.rs`, `runtime/shared.rs`, `runtime/mailbox.rs`, `commands/*`,
-`capabilities/lua.rs`, `capabilities/services.rs`, `capabilities/notes.rs`, `platform/*`,
+`capabilities/js.rs`, `capabilities/services.rs`, `capabilities/notes.rs`, `platform/*`,
 `capabilities/mcp/registry.rs`, `capabilities/mcp/client_test.rs`). The
 runtime's behaviour — input ordering, queued commands, mid-turn model switches,
 compaction, rewinds, session switching, approval and loop-limit handling,

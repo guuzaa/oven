@@ -1915,8 +1915,8 @@ impl Provider for CaptureTools {
     }
 }
 
-fn checklist_policy() -> oven_lua::profile::Todo {
-    oven_lua::profile::load(true, "")
+fn checklist_policy() -> oven_js::profile::Todo {
+    oven_js::profile::load(true, "")
         .unwrap()
         .checklist
         .clone()

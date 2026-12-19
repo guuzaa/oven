@@ -1,0 +1,199 @@
+use super::*;
+
+#[gpui::test]
+fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppContext) {
+    // Given a reader partway through a thousand messages.
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        crate::desktop::sample_history::populate(chat, cx);
+    });
+
+    // When more text arrives at the end.
+    ui.chat(|chat, _, cx| {
+        chat.list.bounds_for_item(400).unwrap();
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0])
+            .body
+            .push_str(&"继续输出\n".repeat(40));
+        chat.update(frame, cx);
+    });
+    // Then the viewport stays on the same message.
+    let target = ui.step(|desktop, _, _| {
+        let chat = &desktop.chats[&desktop.active.unwrap()];
+        assert!(!chat.list.is_following_tail());
+        assert_eq!(chat.list.logical_scroll_top().item_ix, 400);
+        let rail = desktop.chat_layout.scroll.0.borrow().base_handle.bounds();
+        assert!(rail.size.height >= px(60.));
+        assert!(rail.right() <= chat.list.viewport_bounds().left());
+        rail.center() - point(px(0.), px(24.))
+    });
+
+    // When a reader jumps via the outline and drags the left edge inward.
+    ui.cx.simulate_click(target, Default::default());
+    let (mut position, width) = ui.chat(|chat, _, _| {
+        let item = chat.list.logical_scroll_top().item_ix;
+        assert_ne!(item, 400);
+        assert!(item.is_multiple_of(2));
+        let bounds = chat.list.viewport_bounds();
+        (
+            point(bounds.left() + px(5.), bounds.center().y),
+            bounds.size.width,
+        )
+    });
+    let button = gpui::MouseButton::Left;
+    ui.cx
+        .simulate_mouse_down(position, button, Default::default());
+    // Stay above the minimum chat width even with the outline and sidebar visible.
+    let inset = px(8.);
+    position.x += inset;
+    ui.cx
+        .simulate_mouse_move(position, button, Default::default());
+    ui.cx
+        .simulate_mouse_up(position, button, Default::default());
+
+    // Then both margins grow equally and tail following can resume.
+    ui.chat(|chat, w, _| {
+        let bounds = chat.list.viewport_bounds();
+        assert_eq!(bounds.size.width, width - inset * 2.);
+        assert!(bounds.right() <= w.viewport_size().width);
+        chat.list.set_follow_mode(gpui::FollowMode::Tail);
+    });
+    ui.chat(|chat, _, _| {
+        assert!(chat.list.is_following_tail());
+        chat.list
+            .bounds_for_item(chat.list.item_count() - 1)
+            .unwrap();
+    });
+}
+
+#[gpui::test]
+fn streaming_keeps_an_earlier_page_visible(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    // Given a reader on an earlier page of a long reply.
+    let page = ui.chat(|chat, _, cx| {
+        crate::desktop::sample_history::populate(chat, cx);
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0])
+            .body
+            .push_str(&"\n\n继续输出 **测试** `let n = 1;`".repeat(500));
+        chat.update(frame, cx);
+        let page = chat.list.item_count().checked_sub(12).unwrap();
+        assert!(matches!(chat.activity.item(page), Item::Page(_, _)));
+        chat.list.scroll_to(gpui::ListOffset {
+            item_ix: page,
+            offset_in_item: px(0.),
+        });
+        page
+    });
+    // When more paragraphs arrive.
+    ui.chat(|chat, _, cx| {
+        chat.list.bounds_for_item(page).unwrap();
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0])
+            .body
+            .push_str(&"\n\n继续输出 **测试** `let n = 1;`".repeat(16));
+        chat.update(frame, cx);
+    });
+    ui.chat(|chat, _, _| {
+        assert!(!chat.list.is_following_tail());
+        // Then the first visible page is unchanged.
+        assert_eq!(chat.list.logical_scroll_top().item_ix, page);
+        assert!(chat.list.bounds_for_item(page).is_some());
+    });
+}
+
+#[gpui::test]
+fn file_patch_and_cached_trace_header_tabs(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Idle;
+        frame.live.clear();
+        // Given a failed edit between two successful edits.
+        let mut file = crate::model::FileChange {
+            path: "示例 文件.rs".into(),
+            ..Default::default()
+        };
+        file.append("- old\n+ new", false);
+        file.append("目标内容不唯一", true);
+        file.append("- new\n+ final", false);
+        Arc::make_mut(&mut frame.history).files = Arc::new(vec![file]);
+        chat.update(frame, cx);
+        chat.files.toggle("示例 文件.rs", &chat.frame.history.files);
+        chat.switch_panel(Panel::Files);
+    });
+    ui.chat(|chat, _, _| {
+        chat.files.state.bounds_for_item(2).unwrap();
+        assert_eq!(chat.files.state.item_count(), 4);
+        chat.switch_panel(Panel::Patch);
+        chat.patch
+            .loaded(Ok(vec!["- 原内容\n+ 新内容\n".repeat(24); 120]));
+    });
+    ui.step(|desktop, _, _| {
+        let active = desktop.active.unwrap();
+        let chat = desktop.chats.get_mut(&active).unwrap();
+        chat.patch.list.bounds_for_item(0).unwrap();
+        assert_eq!(chat.patch.list.item_count(), 120);
+        use crate::model::timeline::{Kind, Run, Span};
+        chat.trace = crate::desktop::trace::TracePanel::from_runs(vec![Run {
+            id: "trace-fixture".into(),
+            at: 0,
+            total: Default::default(),
+            models: Default::default(),
+            stats: oven_app::trace::TraceStats {
+                elapsed_ms: 250,
+                steps: 1,
+                ..Default::default()
+            },
+            damaged: 0,
+            tasks: Arc::new(vec![Default::default()]),
+            spans: Arc::new(vec![Span {
+                event: 0,
+                task: 0,
+                kind: Kind::Step(1),
+                start_ms: 10,
+                duration_ms: 240,
+                status: None,
+            }]),
+        }]);
+        chat.switch_panel(Panel::Trace);
+    });
+    // When the header is cached, click its compact tabs at the minimum width.
+    ui.cx.update(|window, _| window.refresh());
+    for (x, expected) in [
+        (658., Panel::Chat),
+        (701., Panel::Files),
+        (744., Panel::Trace),
+    ] {
+        ui.cx
+            .simulate_click(point(px(x), px(28.)), Default::default());
+        // Then each click reaches its own panel.
+        ui.chat(|chat, _, _| assert_eq!(chat.panel(), expected));
+    }
+}
+
+#[gpui::test]
+fn search_wraps_between_visible_results_in_large_history(cx: &mut TestAppContext) {
+    use crate::desktop::{sample_history, sessions::Target, sidebar::SearchTarget};
+    // Given more matching results than the sidebar can render at once.
+    let mut ui = Ui::new(cx);
+    ui.step(sample_history::search);
+
+    for (key, index) in [("up", sample_history::COUNT - 1), ("down", 0)] {
+        // When keyboard navigation wraps across the list boundary.
+        ui.cx.simulate_keystrokes(key);
+
+        // Then the selected chat is fully visible below the project heading.
+        ui.step(|d, _, _| {
+            let Some(SearchTarget::Chat(Target::Saved(_, id))) = &d.sidebar.search_target else {
+                panic!("expected a saved chat")
+            };
+            assert_eq!(id, &format!("fixture-{index:04}"));
+            let scroll = d.sidebar.result_scroll.0.borrow();
+            let size = scroll.last_item_size.unwrap();
+            let height = size.contents.height / (sample_history::COUNT + 1) as f32;
+            let top = scroll.base_handle.offset().y + height * (index + 1) as f32;
+            assert!(top >= px(-1.) && top + height <= size.item.height + px(1.));
+        });
+    }
+}

@@ -1,0 +1,8 @@
+[plugin]
+id = "forge"
+api = 1
+version = "0.1.0"
+capabilities = [
+    "command", "tool", "fs", "kv", "kv_global", "status", "emit",
+    "before_step", "after_tool_call", "after_step", "before_finish",
+]

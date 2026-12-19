@@ -1,5 +1,7 @@
 # Oven v0.3.0 Lua 插件开发报告
 
+> 这份报告记录了发布前的 Lua 原型。当前仅内置 QuickJS，详见 [D30 决策记录](plugin-decisions.md) 和 [JavaScript 插件指南](quickjs.md)。
+
 2026-12-14 · `plugin` 分支 · 对照版本 `9c4b40d`（v0.2.0）
 
 ## 结论
@@ -73,7 +75,7 @@ done
 python3 scripts/profile-plugins.py "$base/target/release" target/release
 cargo run --release --locked -p oven-lua --example profile -- 32
 python3 crates/oven-desktop/package/package_check.py target/release --cli-only
-cargo test --release --locked -p oven-desktop --features e2e --test window
+cargo test --release --locked -p oven-desktop scenarios::
 ```
 
 ## 验证与发布边界

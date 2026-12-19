@@ -14,7 +14,7 @@ pub use overlay::{backdrop, overlay, popup};
 pub use theme::Theme;
 
 pub const HEADER: f32 = 56.;
-pub const CONTENT: f32 = 768.;
+pub const CONTENT: f32 = 880.;
 pub const CONTROL: f32 = 34.;
 pub const LABEL: f32 = 13.;
 pub const BODY: f32 = 15.;

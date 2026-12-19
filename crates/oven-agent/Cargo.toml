@@ -26,6 +26,6 @@ tokio-util = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-oven-lua.workspace = true
+oven-js.workspace = true
 mockall = { workspace = true }
 tempdir = { workspace = true }

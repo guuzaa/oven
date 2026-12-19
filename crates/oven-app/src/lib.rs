@@ -31,7 +31,7 @@ pub use capabilities::compat::{
     GlobTool, GrepTool, ListModelsTool, SkillReadTool, TaskOutputTool, TaskTool, TodoWriteTool,
     WebFetchTool,
 };
-pub use capabilities::lua::ToolRegistry;
+pub use capabilities::js::ToolRegistry;
 pub use capabilities::mcp;
 pub use capabilities::skills::{SKILL_FILE, Skill, SkillRegistry};
 pub use capabilities::view::present_tool;
@@ -43,6 +43,7 @@ pub use core::provider::{provider_catalog, provider_models, verify};
 pub use core::session;
 pub use core::{complete, config};
 pub use oven_agent::{CancellationToken, NOTICE_MARK, RoleSpec};
+pub use oven_js::init_plugin_processes;
 pub use oven_plugin as plugin;
 pub use oven_proto::{
     AgentError, AgentEvent, AgentEventEnvelope, AgentId, AgentMode, AnswerResponse, AppEvent,

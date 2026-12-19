@@ -1,0 +1,218 @@
+use super::*;
+
+#[gpui::test]
+fn review_a_fix_after_discussing_an_image(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::image_review, review);
+}
+
+fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
+    let home = fixture_home(".first-chat-test")?;
+    let project = home.join("首次 对话").canonicalize()?;
+    let url = format!(
+        "http://127.0.0.1:{}/v1",
+        std::env::var("OVEN_TEST_PORT")?.parse::<u16>()?
+    );
+    run.step(
+        "Given a new user who wants to ask about a screenshot",
+        |d, _, cx| {
+            assert_eq!(d.chats[&d.active?].root.canonicalize().unwrap(), project);
+            assert!(d.chats[&d.active?].frame.levels.provider.needs_setup());
+            d.show_settings(cx);
+            d.show_section(Section::Models, cx);
+            d.open_panel(Panel::Providers, cx);
+            assert_eq!(d.chats[&d.active?].panel(), Panel::Providers);
+            Some(())
+        },
+    )?;
+    run.step(
+        "When they add their first model through custom provider setup",
+        |d, w, cx| {
+            d.key(&key("up"), w, cx);
+            d.key(&key("enter"), w, cx);
+            let chat = d.chats.get_mut(&d.active?)?;
+            assert_eq!(chat.panel(), Panel::Setup);
+            for (field, value) in [
+                (&chat.setup.provider, "fixture"),
+                (&chat.setup.endpoint, url.as_str()),
+                (&chat.setup.model, "first"),
+                (&chat.setup.key, "corrected"),
+            ] {
+                field.update(cx, |f, cx| f.set(value.to_owned(), cx));
+            }
+            chat.send(cx);
+            Some(())
+        },
+    )?;
+    run.step(
+        "Then the new model is ready in the conversation",
+        |d, _, _| {
+            let chat = &d.chats[&d.active?];
+            if !chat.idle() {
+                return None;
+            }
+            assert_eq!(chat.panel(), Panel::Chat);
+            assert_eq!(chat.frame.levels.model, "fixture/first");
+            assert!(
+                chat.frame
+                    .levels
+                    .models
+                    .iter()
+                    .any(|m| m.id == "fixture/first")
+            );
+            Some(())
+        },
+    )
+}
+
+fn review(run: &mut Scenario) -> anyhow::Result<()> {
+    add_model(run)?;
+    run.step(
+        "When they paste a screenshot alongside a question",
+        |d, _, cx| {
+            let id = d.active?;
+            d.chats[&id].composer.draft.update(cx, |f, cx| {
+                f.set("保存按钮上的字几乎看不见，是什么原因？".into(), cx)
+            });
+            d.paste_image(id, include_bytes!("button.png").to_vec(), cx);
+            Some(())
+        },
+    )?;
+    let image = run.step(
+        "When they send the question after the preview appears",
+        |d, _, cx| {
+            let chat = &d.chats[&d.active?];
+            if chat.composer.importing {
+                return None;
+            }
+            assert_eq!(chat.composer.images.len(), 1);
+            let image = chat.composer.images[0].clone();
+            assert!(chat.can_submit_message(cx));
+            d.chat_action(d.active?, cx, crate::desktop::Chat::send);
+            Some(image)
+        },
+    )?;
+    let session = run.step(
+        "Then the reply and screenshot stay together and the composer clears",
+        |d, _, cx| {
+            let chat = &d.chats[&d.active?];
+            if !chat.idle() {
+                return None;
+            }
+            assert!(chat.error().is_none());
+            assert!(chat.composer.images.is_empty());
+            assert!(chat.composer.draft.read(cx).text.is_empty());
+            let rows = &chat.frame.history.rows;
+            assert_eq!(rows[0].images.as_slice(), std::slice::from_ref(&image));
+            assert_eq!(rows.last()?.body, "按钮文字对比度太低");
+            chat.frame.levels.session.id.clone()
+        },
+    )?;
+    run.step(
+        "When they ask how to fix the contrast without changing the background",
+        |d, _, cx| {
+            let id = d.active?;
+            d.chats[&id].composer.draft.update(cx, |f, cx| {
+                f.set("背景色要保留，文字换成什么颜色？".into(), cx)
+            });
+            d.chat_action(id, cx, crate::desktop::Chat::send);
+            Some(())
+        },
+    )?;
+    let stylesheet = run.step(
+        "Then the same chat suggests a darker foreground",
+        |d, _, _| {
+            let chat = &d.chats[&d.active?];
+            if !chat.idle() || chat.frame.history.rows.len() < 4 {
+                return None;
+            }
+            assert_eq!(chat.frame.levels.session.id.as_ref(), Some(&session));
+            assert_eq!(
+                chat.frame.history.rows.last()?.body,
+                "把文字颜色改成 #222222"
+            );
+            Some(chat.root.join("button.css"))
+        },
+    )?;
+
+    // The developer saves the suggested edit in their external editor.
+    let before = std::fs::read_to_string(&stylesheet)?;
+    assert!(before.contains("color: #dedede"));
+    std::fs::write(
+        &stylesheet,
+        before.replace("color: #dedede", "color: #222222"),
+    )?;
+    review_fix(run, &session)
+}
+
+fn review_fix(run: &mut Scenario, session: &str) -> anyhow::Result<()> {
+    let follow_up = "/review 我改了 button.css，帮我检查保存按钮的颜色和测试覆盖";
+    run.step(
+        "Given a draft asking the review plugin to check the fix",
+        |d, _, cx| {
+            let chat = d.chats.get_mut(&d.active?)?;
+            chat.composer
+                .draft
+                .update(cx, |f, cx| f.set(follow_up.into(), cx));
+            chat.open_model_menu(cx);
+            chat.model.update(cx, |f, cx| f.set("second".into(), cx));
+            d.refocus = true;
+            Some(())
+        },
+    )?;
+    run.step(
+        "When they switch to another model before sending",
+        |d, w, cx| {
+            if !d.chats[&d.active?].model.read(cx).focus.is_focused(w) {
+                return None;
+            }
+            d.key(&key("enter"), w, cx);
+            Some(())
+        },
+    )?;
+    run.step(
+        "Then the draft can be sent unchanged to the second model",
+        |d, _, cx| {
+            let chat = &d.chats[&d.active?];
+            if !chat.idle() {
+                return None;
+            }
+            assert_eq!(chat.frame.levels.model, "fixture/second");
+            assert_eq!(chat.composer.draft.read(cx).text, follow_up);
+            assert!(chat.can_submit_message(cx));
+            d.chat_action(d.active?, cx, crate::desktop::Chat::send);
+            Some(())
+        },
+    )?;
+    run.step(
+        "Then the review follows the original answer in the same chat",
+        |d, _, _| {
+            let chat = &d.chats[&d.active?];
+            if !chat.idle() {
+                return None;
+            }
+            assert_eq!(chat.error(), None);
+            let rows = &chat.frame.history.rows;
+            let messages = rows
+                .iter()
+                .filter(|r| matches!(r.kind, RowKind::User | RowKind::Assistant))
+                .collect::<Vec<_>>();
+            if messages.len() < 6 {
+                return None;
+            }
+            assert_eq!(chat.frame.levels.session.id.as_deref(), Some(session));
+            assert_eq!(
+                messages.iter().map(|r| r.body.as_str()).collect::<Vec<_>>(),
+                [
+                    "保存按钮上的字几乎看不见，是什么原因？",
+                    "按钮文字对比度太低",
+                    "背景色要保留，文字换成什么颜色？",
+                    "把文字颜色改成 #222222",
+                    "我改了 button.css，帮我检查保存按钮的颜色和测试覆盖",
+                    "button.css 已使用 #222222，建议补充按钮对比度回归测试"
+                ]
+            );
+            assert!(messages[2..].iter().all(|r| r.images.is_empty()));
+            Some(())
+        },
+    )
+}

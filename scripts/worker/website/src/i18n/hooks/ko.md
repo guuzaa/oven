@@ -46,7 +46,7 @@
 
 <h3 id="try-a-hook">훅 체험</h3>
 
-예시를 `.oven/plugins/<plugin-id>.lua`로 저장하고 `/plugins reload`를 실행한 뒤 검토하고 승인하세요. 각 훅은 한 번만 선언합니다. 턴 훅은 `ctx.turn.id`, `ctx.mode`과 플러그인 자체 `ctx.turn.state`를 공유합니다.
+예시를 `.oven/plugins/<plugin-id>.js`로 저장하고 `/plugins reload`를 실행한 뒤 검토하고 승인하세요. 각 훅은 한 번만 선언합니다. 턴 훅은 `ctx.turn.id`, `ctx.mode`과 플러그인 자체 `ctx.turn.state`를 공유합니다.
 
 ### 1. session_start
 
@@ -74,7 +74,7 @@
 
 ### 5. before_tool_call
 
-**각 호출 분석 후** 권한 검사와 승인 전입니다. Lua 조건으로 이름과 인수를 대조합니다.
+**각 호출 분석 후** 권한 검사와 승인 전입니다. JavaScript 조건으로 이름과 인수를 대조합니다.
 
 <pre data-example="before_tool_call"></pre>
 
@@ -82,7 +82,7 @@
 - `file_write`에서 `path = "README.md"`이면 차단합니다.
 - `file_write`에서 `path = "./README.md"`이거나 `file_edit`이면 일반 검사를 진행합니다. 문자열이 정확히 일치할 때만 적용됩니다.
 
-`nil` 또는 `{block = false}`을 반환하면 검사를 계속합니다. 모든 플러그인이 거부할 수 있습니다. 잘못된 JSON이나 알 수 없는 도구는 훅 전에 실패할 수 있습니다.
+`null` 또는 `{block = false}`을 반환하면 검사를 계속합니다. 모든 플러그인이 거부할 수 있습니다. 잘못된 JSON이나 알 수 없는 도구는 훅 전에 실패할 수 있습니다.
 
 ### 6. after_tool_call
 
@@ -102,7 +102,7 @@
 
 <pre data-example="before_finish"></pre>
 
-- `nil`로 **수락**합니다.
+- `null`로 **수락**합니다.
 - **계속**하려면 다음 요청에 비어 있지 않은 지침을 줍니다. 여러 요청은 턴 예산 내에서 한 단계로 합칩니다.
 - `{action = "abort", reason = "Missing evidence"}`로 **중단**합니다. 계속보다 우선하며 초안을 폐기합니다.
 

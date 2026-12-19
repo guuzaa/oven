@@ -1308,7 +1308,8 @@ async fn plugin_review_shortcut_requires_enter_and_preserves_the_snapshot() {
     let root = tempdir::TempDir::new("oven-ui-plugin").unwrap();
     let mut ui = test_ui(&root).await;
     ui.review = Some(Arc::new(oven_app::PluginReview {
-        text: "review.lua".into(),
+        display_only: false,
+        text: "review.js".into(),
         action: Some("enable review 123456abcdef".into()),
     }));
     ui.handle_key(key(KeyCode::Char('y'), KeyModifiers::CONTROL));

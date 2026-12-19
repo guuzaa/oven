@@ -1,7 +1,7 @@
 //! What an agent can reach: bundled tools, skills, subagents and MCP servers.
 
-pub(crate) use lua::compat;
-pub(crate) mod lua;
+pub(crate) use js::compat;
+pub(crate) mod js;
 pub mod mcp;
 mod notes;
 pub(crate) mod report;

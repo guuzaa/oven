@@ -404,58 +404,108 @@ impl Desktop {
 
     fn plugin_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut content = column().gap_3().child(heading(self.t(Key::Plugins)));
+        let content = column().gap_3().child(heading(self.t(Key::Plugins)));
         let Some(id) = self.active else {
             return content.child(t.muted(self.t(Key::ChooseHint)));
         };
-        let c = &self.chats[&id];
-        content = content.child(t.muted(c.root.display().to_string()).truncate());
-        if let Some(review) = &c.frame.plugin_review {
-            return self.plugin_review(content, c, review, cx);
-        }
-        if c.frame.plugins.is_empty() {
+        let plugins = &self.chats[&id].frame.plugins;
+        if plugins.is_empty() {
             return content.child(t.muted(self.t(Key::NoPlugins)));
         }
-        for (i, plugin) in c.frame.plugins.iter().enumerate() {
-            let id = plugin.id.clone();
+        content.children(plugins.iter().enumerate().map(|(i, plugin)| {
             let enabled = plugin.generation.is_some();
-            content = content.child(
-                column()
-                    .gap_1()
-                    .pb_3()
-                    .border_b_1()
-                    .border_color(rgb(t.line))
-                    .child(
-                        bar()
-                            .child(div().flex_1().min_w_0().truncate().child(id.clone()))
-                            .child(
-                                t.muted(self.t(if enabled {
-                                    Key::PluginActive
-                                } else {
-                                    Key::PluginInactive
-                                }))
-                                .when(enabled, |b| b.text_color(rgb(t.good))),
-                            )
-                            .child(
-                                self.action(
-                                    ("plugin-details", i),
-                                    self.t(Key::InspectPlugin),
-                                    false,
-                                    cx,
-                                    move |chat, _| {
-                                        chat.slash("plugins", format!("inspect {id}"));
-                                    },
-                                )
-                                .bg(rgb(t.faint)),
-                            ),
+            let summary = column()
+                .flex_1()
+                .gap_1()
+                .when(!enabled, |row| row.text_color(rgb(t.muted)).opacity(0.72))
+                .child(div().truncate().child(plugin.id.clone()))
+                .when(!plugin.description.is_empty(), |row| {
+                    row.child(
+                        t.muted(plugin.description.clone())
+                            .debug_selector(|| "plugin-description".into()),
                     )
-                    .child(t.muted(plugin.origin.clone()).truncate())
-                    .when_some(plugin.error.clone(), |b, error| {
-                        b.child(t.muted(error).text_color(rgb(t.bad)))
-                    }),
-            );
-        }
-        content
+                });
+            let (key, selector) = if enabled {
+                (Key::TurnOffPlugin, "plugin-off")
+            } else {
+                (Key::TurnOnPlugin, "plugin-on")
+            };
+            let name = plugin.id.clone();
+            let digest = plugin.digest.clone();
+            let toggle = t
+                .control((selector, i))
+                .role(Role::Switch)
+                .aria_toggled(enabled.into())
+                .aria_label(format!("{} {}", self.t(key), name))
+                .debug_selector(|| selector.into())
+                .px_1()
+                .child(
+                    bar()
+                        .w(px(38.))
+                        .h(px(22.))
+                        .px(px(3.))
+                        .rounded_full()
+                        .bg(rgb(if enabled { t.good } else { t.line }))
+                        .when(enabled, |track| track.justify_end())
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .rounded_full()
+                                .bg(rgb(0xffffff))
+                                .shadow_sm(),
+                        ),
+                )
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    if s.active != Some(id) {
+                        return;
+                    }
+                    if enabled {
+                        s.confirm_plugin_off(id, &name, w, cx);
+                    } else {
+                        s.chat_action(id, cx, |chat, _| {
+                            chat.slash("plugins", format!("enable {name} {digest:.12}"));
+                        });
+                        cx.notify();
+                    }
+                }));
+            bar()
+                .pb_3()
+                .border_b_1()
+                .border_color(rgb(t.line))
+                .child(summary)
+                .child(toggle)
+        }))
+    }
+
+    fn confirm_plugin_off(&self, id: ChatId, name: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            self.t(Key::ConfirmPluginOff),
+            Some(name),
+            &[
+                PromptButton::cancel(self.t(Key::CancelDelete)),
+                PromptButton::new(self.t(Key::TurnOffPlugin)),
+            ],
+            cx,
+        );
+        let args = format!("disable {name}");
+        cx.spawn(async move |view, cx| {
+            if !matches!(answer.await, Ok(1)) {
+                return;
+            }
+            let _ = view.update(cx, |s, cx| {
+                if s.active == Some(id)
+                    && s.preferences.open
+                    && s.preferences.section == Some(Section::Plugins)
+                {
+                    s.chat_action(id, cx, |chat, _| {
+                        chat.slash("plugins", args);
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {

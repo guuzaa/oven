@@ -126,7 +126,7 @@ impl Debug for ReadTools {
 pub struct TurnContext {
     /// Set on the private context passed to each running tool.
     pub call_id: Option<ToolCallId>,
-    /// Shared only by clones of a single running call. A Lua error with
+    /// Shared only by clones of a single running call. A QuickJS error with
     /// the same text as a refusal cannot manufacture a rejected event.
     pub(crate) rejection: Option<Arc<OnceLock<String>>>,
     pub session_id: Option<String>,

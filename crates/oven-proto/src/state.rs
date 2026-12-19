@@ -21,15 +21,21 @@ pub struct HistoryEntry {
     pub thinking_ms: Option<u64>,
 }
 
-/// Metadata only. A client never needs a Lua handle or plugin source to render a list.
+/// Metadata only. A client never needs a QuickJS handle or plugin source to render a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginInfo {
     pub id: String,
+    /// Display metadata retained when the plugin's commands are unregistered.
+    #[serde(default)]
+    pub description: String,
     pub origin: String,
     pub digest: String,
     pub capabilities: Vec<String>,
     pub generation: Option<u64>,
     pub commands: Vec<(String, String)>,
+    /// Completion-only entries, stored as "command subcommand" and description.
+    #[serde(default)]
+    pub subcommands: Vec<(String, String)>,
     pub tools: Vec<String>,
     #[serde(default)]
     pub hooks: Vec<String>,
@@ -38,6 +44,8 @@ pub struct PluginInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginReview {
+    #[serde(default)]
+    pub display_only: bool,
     pub text: String,
     pub action: Option<String>,
 }

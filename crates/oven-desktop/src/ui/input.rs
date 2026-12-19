@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod gpui_tests;
 mod history;
 use super::Theme;
 use crate::i18n::{Key, Locale};

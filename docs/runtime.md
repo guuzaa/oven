@@ -1,8 +1,8 @@
 # Configure the Oven runtime
 
-[The default profile](../runtime/init.lua) ships inside the CLI and desktop executables. It selects tools, commands, mode order, agent roles, checklist rules and prompt sections. [Tool definitions](../runtime/tools/) supply a schema, description, view and executable Lua function. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
+[The default profile](../runtime/js/profile.js) ships inside the CLI and desktop executables. It selects tools, commands, mode order, agent roles, checklist rules and prompt sections. Each [built-in tool](../runtime/tools/) defines its schema, description, operation grants, preview and execution in one JavaScript file. A function can combine multiple host operations. Editing bundled files requires rebuilding. For local changes, edit `~/.oven/config.toml` and start a new session. Plugin reload only refreshes [plugins](plugins.md).
 
-Only the user config accepts a `runtime.lua` script. Oven rejects such scripts in a project's `.oven.toml`. If the user sets `runtime.defaults = false`, the project cannot re-enable defaults or replace the user's tool selection. To share Lua with a project, put a [plugin](plugins.md) in `.oven/plugins/` for each user to inspect and approve.
+Only the user config accepts a `runtime.js` script. Oven rejects such scripts in a project's `.oven.toml`. If the user sets `runtime.defaults = false`, the project cannot re-enable defaults or replace the user's tool selection. To share JavaScript with a project, put a [plugin](plugins.md) in `.oven/plugins/` for each user to inspect and approve.
 
 ## Keep the defaults and remove individual entries
 
@@ -23,7 +23,7 @@ A disabled operation is also unavailable through profile aliases. These filters 
 defaults = false
 ```
 
-This removes the default prompt, workspace context, built-in tools and commands, roles, mode overlays and checklist workflow. With no declared modes, the session uses `agent` unless explicitly disabled. Disabling every declared mode causes a configuration error, including when the project disables the last user-defined mode. Existing conversation history, explicit MCP connections and approved plugins remain independent. To skip external plugins and the user Lua script at startup, set `OVEN_NO_PLUGINS=1`. The TOML switches still apply.
+This removes the default prompt, workspace context, built-in tools and commands, roles, mode overlays and checklist workflow. With no declared modes, the session uses `agent` unless explicitly disabled. Disabling every declared mode causes a configuration error, including when the project disables the last user-defined mode. Existing conversation history, explicit MCP connections and approved plugins remain independent. To skip external plugins and the user JavaScript script at startup, set `OVEN_NO_PLUGINS=1`. The TOML switches still apply.
 
 ## Bundled commands
 
@@ -33,10 +33,10 @@ To remove all bundled commands while keeping the other defaults, add this to `~/
 
 ```toml
 [runtime]
-lua = 'oven.set_commands({})'
+js = 'oven.setCommands([])'
 ```
 
-Use `oven.set_commands({"loop"})` to select the command explicitly, including with `defaults = false`. This selects only the command. It grants no additional tools. Oven embeds [command scripts](../runtime/commands/) at build time. `/plugins reload` only refreshes installed plugins.
+Use `oven.setCommands(["loop"])` to select the command explicitly, including with `defaults = false`. This selects only the command. It grants no additional tools. Oven embeds each JavaScript file in [runtime/commands](../runtime/commands/) at build time. Use the filename stem for both the plugin ID and the single registered command name, as in [loop.js](../runtime/commands/loop.js). The command list uses its registered description. Add the name to `oven.setCommands` in the default profile to enable it by default. `/plugins reload` only refreshes installed plugins.
 
 If you installed the old example, Oven skips an identical copy while the bundled command is enabled. Edited copies remain available for inspection. To use a custom version with the same ID or command name, disable the bundled command first, then inspect and approve your plugin.
 
@@ -47,68 +47,47 @@ Replace the previous runtime section with this user configuration. Project confi
 ```toml
 [runtime]
 defaults = false
-lua = '''
-oven.set_prompt({system="Give concise findings with file paths and line numbers."})
-oven.set_tools({"file_read", "glob", "grep", "task"})
-oven.register_tool({
-    name = "file_read",
-    execute = oven.fs.read,
-    render = function(file)
-        return file.path .. "\n" .. table.concat(file.lines)
-    end,
-})
-oven.register_tool({name="save", execute=oven.fs.write})
-oven.register_mode({
-    name="review", instructions="Inspect the requested changes.",
-    tools={"file_read", "glob", "grep"},
-})
-oven.register_mode({name="work"})
-oven.register_agent({
-    name="auditor", description="Inspect source files", read_only=true,
-    instructions="Report relevant evidence.", tools={"file_read", "grep"},
-})
+js = '''
+oven.setPrompt({system:"Give concise findings with file paths and line numbers."});
+oven.setTools(["file_read", "glob", "grep", "task"]);
+oven.registerTool({name:"file_read",execute:oven.fs.read,
+  render:file=>file.path+"\n"+file.lines.join("")});
+oven.registerTool({name:"save",execute:oven.fs.write});
+oven.registerMode({name:"review",instructions:"Inspect the requested changes.",tools:["file_read","glob","grep"]});
+oven.registerMode({name:"work"});
+oven.registerAgent({name:"auditor",description:"Inspect source files",read_only:true,
+  instructions:"Report evidence.",tools:["file_read","grep"]});
 '''
 ```
 
-- `oven.set_tools` replaces the list of bundled tools. `oven.register_tool` adds a binding or overrides a description or formatter. With defaults enabled, use the same name and operation to customize an existing tool. Each registration replaces an earlier entry of the same name in its category.
-- Bindings use `oven.fs.read`, `oven.search.glob`, `oven.search.grep`, `oven.fs.write`, `oven.fs.edit` or `oven.process.run`. When used directly as the value of `execute`, each binding inherits its bundled schema, permissions, concurrency rules and approval preview. Only reads support user formatters. The formatter runs in a fresh restricted Lua state with the same script and receives the structured result. Keep declarations deterministic. Use a plugin for stateful callbacks.
-- A mode’s optional `tools` list restricts model requests and execution. An empty list allows no calls. Omitting it allows all mounted tools subject to host permissions. Custom modes have Agent permissions by default. The built-in Ask restrictions still apply to `ask`. A mode that permits `task` can delegate to available agents according to the host's role rules. Use `read_only=true` on roles meant for inspection.
+- `oven.setTools` replaces the list of bundled tools. `oven.registerTool` adds a binding or overrides a description or formatter. With defaults enabled, use the same name and operation to customize an existing tool. Each registration replaces an earlier entry of the same name in its category.
+- Bindings use `oven.fs.read`, `oven.search.glob`, `oven.search.grep`, `oven.fs.write`, `oven.fs.edit` or `oven.process.run`. When used directly as the value of `execute`, each binding inherits its bundled schema, permissions, concurrency rules and approval preview. Only reads support user formatters. The formatter runs in a fresh restricted JavaScript state with the same script and receives the structured result. Keep declarations deterministic. Use a plugin for stateful callbacks.
+- A mode’s optional `tools` list restricts model requests and execution. An empty list allows no calls. Omitting it allows all mounted tools subject to host permissions. Custom modes have Agent permissions by default. The built-in Ask restrictions still apply to `ask`. A mode that permits `task` can delegate to available agents according to the host's role rules. Use `read_only:true` on roles meant for inspection.
 - Prompt fields include `system`, `main` (driver only), `memory` and `context` (workspace, instructions, skills and role preamble). The profile can use `prompts.system`, `prompts.main`, `prompts.ask`, `prompts.plan` and `prompts.memory`.
-- To offer `todo_write`, include it in the tool set and configure e.g. `oven.checklist({mode="work", after=3, show_changes=true, dismiss_finished=true, reminder="Update the plan."})`. The counter advances once per tool round with a nonempty list. A successful checklist write resets it. Zero disables reminders.
-- The user script is limited to 256 KiB and runs with an 8 MiB Lua heap and a bounded instruction budget. The two-second execution budget pauses during host operations and approval waits. Resuming a callback preserves both remaining time and remaining instructions. The app retains path checks, process execution, approval, cancellation, scheduling and session persistence.
+- To offer `todo_write`, include it in the tool set and configure e.g. `oven.checklist({mode:"work", after:3, show_changes:true, dismiss_finished:true, reminder:"Update the plan."})`. The counter advances once per tool round with a nonempty list. A successful checklist write resets it. Zero disables reminders.
+- The user script is limited to 256 KiB and runs with an 8 MiB JavaScript heap. The two-second execution budget pauses during host operations and approval waits. Resuming a callback preserves the remaining time. The app retains path checks, process execution, approval, cancellation, scheduling and session persistence.
 
-## Write a tool in Lua
+## Write a tool in JavaScript
 
 [examples/runtime.toml](../examples/runtime.toml) defines a single `append` tool with the defaults turned off. Copy its runtime section into the user configuration and start a session. The script only needs permission for two operations.
 
-```lua
-operations = { "fs.snapshot", "fs.write" },
-execute = function(args)
-    assert(type(args.text) == "string", "expected text")
-    local file = oven.fs.snapshot(args.path)
-    oven.fs.write(args.path, {
-        content = file.content .. args.text,
-        expected_version = file.version,
-    })
-    return "Appended " .. #args.text .. " bytes"
-end,
-```
+See [the profile example](quickjs.md#customize-the-profile) for an asynchronous callback. Await each host operation.
 
-Register a name, an object schema in `parameters`, a description, the `operations` list and an `execute(args, ctx)` function. Validate any constraints that the operation needs. Return a string and optionally a second string for the UI detail. The function may issue up to 32 host requests. Each callback gets a fresh restricted VM. The model receives the declared tool schema and the final tool result.
+Register a name, an object schema in `parameters`, a description, the `operations` list and an `execute(args, ctx)` function. Validate any constraints that the operation needs. Return a string. The function may issue up to 32 host requests. Each callback gets a fresh restricted VM. The model receives the declared tool schema and the final tool result.
 
 | Declared operation | Call inside the executor | Result |
 | --- | --- | --- |
-| `fs.read` | `oven.fs.read(path, {offset=1, limit=10})` | Path, offset and lines with line endings. The selected range is limited to 64 KiB of UTF-8 text. Set `allow_partial=true` to receive the prefix with `truncated=true` on overflow. The last line may be incomplete. |
+| `fs.read` | `oven.fs.read(path, {offset:1, limit:10})` | Path, offset and lines with line endings. The selected range is limited to 64 KiB of UTF-8 text. Set `allow_partial=true` to receive the prefix with `truncated=true` on overflow. The last line may be incomplete. |
 | `fs.stat`, `fs.list` | `oven.fs.stat(path)`, `oven.fs.list(path)` | File metadata or entry names |
 | `fs.snapshot` | `oven.fs.snapshot(path)` | Full UTF-8 content, path and version |
 | `fs.write` | `oven.fs.write(path, content)` or the versioned form above | Path and byte count |
 | `search.glob`, `search.grep` | `oven.search.glob(pattern, options)`, `oven.search.grep(pattern, options)` | Matches and limit |
-| `process.run` | `oven.process.run(command, {timeout_secs=30})` | `stdout`, `stderr` and exit `code` |
+| `process.run` | `oven.process.run(command, {timeout_secs:30})` | `stdout`, `stderr` and exit `code` |
 | `http.get` | `oven.http.get(url)` | UTF-8 body and content_type, up to 2 MiB |
-| `text.batch` | `oven.text.batch({text=text, edit=edits})` | Updated text and line numbers, or `oven.null` when sequential handling is required |
-| `memory.list` | `oven.memory.list("workspace", {limit=10})` | Topic entries and next offset, or `oven.null` for a missing topic |
-| `memory.search` | `oven.memory.search(query, {scope="workspace", limit=5})` | Matching summaries with id and scope |
-| `memory.read` | `oven.memory.read(id, {scope="workspace"})` | Note body and metadata |
+| `text.batch` | `oven.text.batch({text:text, edit:edits})` | Updated text and line numbers, or `null` when sequential handling is required |
+| `memory.list` | `oven.memory.list("workspace", {limit:10})` | Topic entries and next offset, or `null` for a missing topic |
+| `memory.search` | `oven.memory.search(query, {scope:"workspace", limit:5})` | Matching summaries with id and scope |
+| `memory.read` | `oven.memory.read(id, {scope:"workspace"})` | Note body and metadata |
 | `skills.read` | `oven.skills.read(id)` | Contents of a registered skill |
 | `models.list` | `oven.models.list()` | Available model slugs and token limits |
 | `agent.reports` | `oven.agent.reports()` or `oven.agent.reports(name)` | Child progress and available reports |
@@ -121,7 +100,7 @@ Snapshot writes reject content changes observed before publication. Oven seriali
 
 ## Shared operations and session access
 
-Bundled tools, user executors and plugin callbacks use the same [argument adapters](../runtime/operations.lua). For example, `oven.fs.read("note", {limit=3})` and `oven.fs.read({path="note",limit=3})` are equivalent. The adapters leave the caller’s options unchanged. `oven.array()` creates an empty JSON array, `oven.is_array(t)` checks for the JSON array marker and `oven.null` represents JSON null.
+Use JSON objects, arrays and null. Calls such as `await oven.fs.read("note", {limit:3})` accept a single options object too.
 
 | Environment | Available operations | Authorization |
 | --- | --- | --- |
@@ -131,28 +110,24 @@ Bundled tools, user executors and plugin callbacks use the same [argument adapte
 
 A user tool that declares any memory, skill, model or report operation runs only on the main agent. The builder resolves its services after creating the child roles. Call `AppBuilder::load_memory()` when embedding Oven to enable memory. Report readers require enabled subagents and a declared role. A missing service leaves the dependent tool unmounted. Memory scopes are `workspace` and `user`. List pages accept 1–30 entries and searches accept 1–20. Reading a note outside Ask mode updates its usage history. In external plugins, `oven.skills` contains packaged skill text only.
 
-Try [review-context.lua](../examples/review-context.lua) as a user executor. It combines a workspace memory search, a note read and a source excerpt in one tool call. Use [the offline fixture](../examples/lua-tests/review.json) to try the same logic without access to a real project or memory store.
+Try [review-context.js](../examples/review-context.js) as a user executor. It combines a workspace memory search, a note read and a source excerpt in one tool call. Use [the offline fixture](../examples/js-tests/review.json) to try the same logic without access to a real project or memory store.
 
-## Test Lua tools
+## Test JavaScript tools
 
-Add [runtime/types](../runtime/types/) to the Lua Language Server setting `Lua.workspace.library` and use Lua 5.4. [oven.lua](../runtime/types/oven.lua) describes the combined API for completion. Actual availability depends on the table above. The declarations are excluded from executable scripts.
+Use [profile declarations](../runtime/types/profile.d.ts) for user scripts and [plugin declarations](../runtime/types/oven.d.ts) for external plugins in separate editor projects.
 
-From the repository root run the standalone fixture runner. It uses the embedded VM and requires no provider, credentials, plugin installation or separate Lua executable.
+From the repository root run the standalone fixture runner. It uses the embedded VM and requires no provider, credentials, plugin installation or separate JavaScript executable.
 
 ```sh
-cargo run --locked -p oven-lua --example lua_test -- examples/lua-tests/commands.json examples/lua-tests/tools.json examples/lua-tests/review.json
+cargo run --locked -p oven-js --example js_test -- examples/js-tests/commands.json examples/js-tests/tools.json examples/js-tests/review.json
 ```
 
-Each JSON file holds a nonempty array of cases. Use `name`, `key`, `args`, optional `context`, ordered `calls` and an exact JSON `expect`. Paths are relative to the suite. Set `plugin` for an API 1 plugin or package, `profile` for a Lua profile or runtime TOML, or omit both for a bundled tool. Use `tool:<name>` for tools. Plugin commands use `command:<name>` and hooks use their hook name. Each case starts fresh. The runner verifies operation names and arguments before supplying each mock reply. Unexpected, missing or mismatched requests and wrong results fail the command.
+Each JSON file holds a nonempty array of cases. Use `name`, `key`, `args`, optional `context`, ordered `calls` and an exact JSON `expect`. Paths are relative to the suite. Set `plugin` for an API 1 plugin or package, `profile` for a JavaScript profile or runtime TOML, or omit both for a bundled tool. Use `tool:<name>` for tools. Plugin commands use `command:<name>` and hooks use their hook name. Each case starts fresh. The runner verifies operation names and arguments before supplying each mock reply. Unexpected, missing or mismatched requests and wrong results fail the command.
 
-The runner reads the named fixtures and scripts locally. Requests made by callbacks never reach real services. Test app policy, approvals, storage and cancellation separately with the workspace integration tests. The [Lua benchmark](../crates/oven-app/benches/profile_lua.rs) exercises real temporary files and three cycles of the review command. Run it with `cargo bench -p oven-app --bench profile_lua`. See [D29](plugin-decisions.md#d29统一-lua-操作与会话读取) for the measurements and their scope.
+The runner reads the named fixtures and scripts locally. Requests made by callbacks never reach real services. Test app policy, approvals, storage and cancellation separately with the workspace integration tests. The [JavaScript benchmark](../crates/oven-app/benches/profile_js.rs) exercises real temporary files and three cycles of the review command. Run it with `cargo bench -p oven-app --bench profile_js`.
 
 ## Add a bundled tool
 
-Add a Lua file under `runtime/tools/` and include its name in `runtime/init.lua` to enable it by default. The build discovers files automatically. Define `operations` and `execute`, and call methods such as `oven.fs.snapshot(path)` to suspend until the host replies. See [file_edit.lua](../runtime/tools/file_edit.lua) for a multi-operation tool and [task.lua](../runtime/tools/task.lua) for a session-backed tool. The built-in scripts are trusted and embedded. A change to them requires a rebuild.
+Create `runtime/tools/<name>.js` following [file_read.js](../runtime/tools/file_read.js). Each file evaluates to an object with `description`, `parameters`, `operations`, `preview` and `execute`. [The build script](../crates/oven-js/build.rs) registers each file under its filename stem. [init.js](../runtime/tools/init.js) provides shared helpers and connects execution to the Rust host. Only put trusted built-in code in this directory.
 
-### Shared Lua helpers
-
-The build loads files from [runtime/lib](../runtime/lib/) before the bundled tools. Each file has its own local scope and can export functions through `lib`. These helpers are private to the bundled runtime.
-
-[web_fetch](../runtime/tools/web_fetch.lua) requests only `http.get`. The [HTML helper](../runtime/lib/html.lua) recognizes HTML responses and scans tags and text into Markdown. It handles common entities, headings, links, lists, simple tables and code blocks. It skips comments, scripts, styles, templates and noscript content. Other response types keep their original text. This lightweight conversion can differ from browser rendering on malformed markup, complex tables and uncommon named entities.
+To enable the tool by default, add its name to [profile.js](../runtime/js/profile.js). Update the contract fixtures in `crates/oven-js/tests` and rebuild both clients.

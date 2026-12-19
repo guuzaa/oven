@@ -1,40 +1,31 @@
 mod model;
 use anyhow::{Context, Result, ensure};
-pub use model::first_chat;
+pub use model::{first_chat, image_review};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Duration,
 };
 use tempfile::TempDir;
 use tokio::process::Command;
 
-pub async fn run(cmd: &mut Command, seconds: u64, expected: i32) -> Result<()> {
-    let mut child = cmd.kill_on_drop(true).spawn()?;
-    let status = match tokio::time::timeout(Duration::from_secs(seconds), child.wait()).await {
-        Ok(result) => result?,
-        Err(_) => {
-            child.kill().await?;
-            anyhow::bail!(
-                "{:?} timed out after {seconds}s",
-                cmd.as_std().get_program()
-            );
-        }
-    };
-    ensure!(
-        status.code() == Some(expected),
-        "{:?} exited with {status}, expected {expected}",
-        cmd.as_std().get_program()
-    );
-    Ok(())
+mod process;
+use process::{check_recent, run};
+
+// The parent owns the directory across child exits, including app restarts.
+fn test_home(marker: &str) -> Result<TempDir> {
+    let home = tempfile::tempdir()?;
+    fs::write(home.path().join(marker), "")?;
+    Ok(home)
 }
 
-fn window(exe: &Path, home: &Path, project: &Path) -> Command {
-    let mut cmd = Command::new(exe);
+fn window(test: &str, home: &Path, project: &Path) -> Result<Command> {
+    let mut cmd = Command::new(std::env::current_exe()?);
     cmd.current_dir(project)
-        .arg("--window-check")
-        .arg(project)
+        .args(["--exact", test, "--nocapture"])
+        .env("OVEN_SCENARIO_HOME", home)
+        .env_remove("OVEN_SCENARIO_RESTART")
+        .env_remove("ITERATIONS")
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("NO_PROXY", "127.0.0.1")
@@ -48,20 +39,21 @@ fn window(exe: &Path, home: &Path, project: &Path) -> Command {
     ] {
         cmd.env_remove(name);
     }
-    cmd
+    Ok(cmd)
 }
 
-pub fn check_recent(home: &Path, project: &Path) -> Result<()> {
-    let paths: Vec<PathBuf> =
-        serde_json::from_slice(&fs::read(home.join(".oven/desktop-projects.json"))?)?;
-    ensure!(
-        paths
-            .first()
-            .context("empty project index")?
-            .canonicalize()?
-            == project.canonicalize()?,
-        "wrong recent project"
-    );
+pub fn receipt(restart: bool) -> &'static str {
+    if restart { ".restarted" } else { ".completed" }
+}
+
+// libtest exits successfully even when an exact filter matches zero tests.
+async fn launch(cmd: &mut Command, home: &Path, restart: bool) -> Result<()> {
+    if restart {
+        cmd.env("OVEN_SCENARIO_RESTART", "1");
+    }
+    let receipt = home.join(receipt(restart));
+    run(cmd, 40, 0).await?;
+    ensure!(receipt.is_file(), "scenario did not run");
     Ok(())
 }
 
@@ -76,20 +68,18 @@ fn records(path: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-pub struct Fixture {
-    root: TempDir,
-    home: PathBuf,
+struct Fixture {
+    home: TempDir,
     project: PathBuf,
     session: PathBuf,
     original: String,
 }
 
 impl Fixture {
-    pub fn new() -> Result<Self> {
-        let root = tempfile::tempdir()?;
-        let home = root.path().join("test home");
-        let project = root.path().join("示例 项目");
-        let settings = home.join(".oven");
+    fn new() -> Result<Self> {
+        let home = test_home(".settings-test")?;
+        let project = home.path().join("示例 项目");
+        let settings = home.path().join(".oven");
         fs::create_dir_all(settings.join("sessions"))?;
         fs::write(settings.join("desktop-language"), "zh-CN")?;
         fs::create_dir_all(project.join(".oven/memory"))?;
@@ -110,7 +100,6 @@ impl Fixture {
             .collect::<String>();
         fs::write(&session, &original)?;
         Ok(Self {
-            root,
             home,
             project,
             session,
@@ -118,26 +107,18 @@ impl Fixture {
         })
     }
 
-    pub async fn check(&self, exe: &Path, upgrade: bool) -> Result<()> {
-        let mut cmd = window(exe, &self.home, &self.project);
-        if upgrade {
-            cmd.arg("--check-upgrade");
-        }
-        run(&mut cmd, 40, 0).await.context("open project")?;
-        // AppKit can terminate before main returns. Require a nonzero exit on failure.
-        let broken = self.root.path().join("broken");
-        fs::create_dir_all(&broken)?;
-        fs::write(broken.join(".oven.toml"), "[broken")?;
-        run(&mut window(exe, &self.home, &broken), 40, 1)
+    async fn check(&self, test: &str, restart: bool) -> Result<()> {
+        let mut cmd = window(test, self.home.path(), &self.project)?;
+        launch(&mut cmd, self.home.path(), restart)
             .await
-            .context("invalid project")?;
-        check_recent(&self.home, &self.project)?;
+            .context("open project")?;
+        check_recent(self.home.path(), &self.project)?;
         ensure!(
             !self.project.join(".oven/trace").exists(),
             "project trace created"
         );
         // Opening a window without a turn creates no history.
-        let traces = self.home.join(".oven/traces");
+        let traces = self.home.path().join(".oven/traces");
         if !traces.exists() {
             return Ok(());
         }
@@ -150,15 +131,85 @@ impl Fixture {
         Ok(())
     }
 
-    pub fn verify(&self) -> Result<()> {
+    fn seed_benchmark_notes(&self) -> Result<()> {
+        let folder = self.project.join(".oven/memory");
+        for i in 1..1000 {
+            fs::copy(
+                folder.join("upgrade.md"),
+                folder.join(format!("note-{i:04}.md")),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn verify(&self) -> Result<()> {
         ensure!(
             fs::read_to_string(&self.session)? == self.original,
             "session changed"
         );
         ensure!(
-            fs::read_to_string(self.home.join(".oven/desktop-language"))? == "zh-CN",
+            fs::read_to_string(self.home.path().join(".oven/desktop-language"))? == "zh-CN",
             "language changed"
         );
         Ok(())
     }
+
+    async fn remove_project(&self, test: &str) -> Result<()> {
+        // Given a second project with its own source file and saved chat.
+        let archive = self.home.path().join("旧项目");
+        fs::create_dir(&archive)?;
+        let source = archive.join("main.rs");
+        fs::write(&source, "fn main() {}")?;
+        let saved = self.session.with_file_name("archived.jsonl");
+        let mut rows = self.original.lines();
+        let mut meta: Value = serde_json::from_str(rows.next().unwrap())?;
+        meta["root"] = json!(archive.canonicalize()?);
+        fs::write(
+            &saved,
+            format!("{meta}\n{}\n", rows.collect::<Vec<_>>().join("\n")),
+        )?;
+
+        // When the user first cancels, then confirms removal.
+        self.check(test, false).await?;
+
+        // Then only the old project's chat and recent entry are removed.
+        assert!(!saved.try_exists()?);
+        assert_eq!(fs::read_to_string(source)?, "fn main() {}");
+        let recent: Vec<PathBuf> = serde_json::from_slice(&fs::read(
+            self.home.path().join(".oven/desktop-projects.json"),
+        )?)?;
+        assert!(!recent.contains(&archive.canonicalize()?));
+        self.verify()
+    }
+}
+
+pub async fn project(test: &str) -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.check(test, false).await?;
+    fixture.verify()
+}
+
+pub async fn restart(test: &str) -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.check(test, false).await?;
+    fixture.check(test, true).await?;
+    fixture.verify()
+}
+
+pub async fn benchmark(test: &str) -> Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.seed_benchmark_notes()?;
+    fixture.check(test, false).await?;
+    fixture.verify()
+}
+
+pub async fn remove_project(test: &str) -> Result<()> {
+    Fixture::new()?.remove_project(test).await
+}
+
+pub async fn invalid_project(test: &str) -> Result<()> {
+    let fixture = Fixture::new()?;
+    fs::write(fixture.project.join(".oven.toml"), "[broken")?;
+    let mut cmd = window(test, fixture.home.path(), &fixture.project)?;
+    launch(&mut cmd, fixture.home.path(), false).await
 }

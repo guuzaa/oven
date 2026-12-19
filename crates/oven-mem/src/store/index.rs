@@ -140,7 +140,7 @@ impl MemoryStore {
             .notes
     }
 
-    /// Legacy text API. The Lua tool consumes the structured page directly.
+    /// Legacy text API. The QuickJS tool consumes the structured page directly.
     pub fn list_topic(
         &self,
         scope: MemoryScope,

@@ -35,14 +35,14 @@ async fn missing_grants_and_disabled_operations_never_write() {
         r#"
 [runtime]
 defaults=false
-lua='''
-oven.register_tool({
-    name="bad", parameters={type="object"}, operations={"fs.stat"},
-    execute=function() oven.fs.write("bad","should not exist") return "bad" end,
+js='''
+oven.registerTool({
+    name:"bad", parameters:{type:"object"}, operations:["fs.stat"],
+    execute:async function() { (await oven.fs.write("bad","should not exist")); return "bad" },
 })
-oven.register_tool({
-    name="save", parameters={type="object"}, operations={"fs.write"},
-    execute=function() oven.fs.write("bad","should not exist") return "bad" end,
+oven.registerTool({
+    name:"save", parameters:{type:"object"}, operations:["fs.write"],
+    execute:async function() { (await oven.fs.write("bad","should not exist")); return "bad" },
 })
 '''
 [tools]
@@ -68,15 +68,15 @@ async fn stale_snapshot_cannot_overwrite_a_later_write() {
         r#"
 [runtime]
 defaults=false
-lua='''
-oven.register_tool({
-    name="change", parameters={type="object"}, operations={"fs.snapshot","fs.write"},
-    execute=function()
-        local old=oven.fs.snapshot("a")
-        oven.fs.write("a","newer")
-        oven.fs.write("a",{content="stale",expected_version=old.version})
+js='''
+oven.registerTool({
+    name:"change", parameters:{type:"object"}, operations:["fs.snapshot","fs.write"],
+    execute:async function() {
+        let old=(await oven.fs.snapshot("a"));
+        (await oven.fs.write("a","newer"));
+        (await oven.fs.write("a",{content:"stale",expected_version:old.version}))
         return "bad"
-    end,
+    },
 })
 '''
 "#,
@@ -118,13 +118,13 @@ async fn custom_executor_can_replace_a_default_read() {
     let cfg = toml::from_str(
         r#"
 [runtime]
-lua='''
-oven.register_tool({
-    name="file_read", description="First line", parameters={type="object"},
-    operations={"fs.read"},
-    execute=function(args)
-        return "line one " .. oven.fs.read(args.path,{limit=1}).lines[1]
-    end,
+js='''
+oven.registerTool({
+    name:"file_read", description:"First line", parameters:{type:"object"},
+    operations:["fs.read"],
+    execute:async function(args) {
+        return "line one " + (await oven.fs.read(args.path,{limit:1})).lines[0]
+    },
 })
 '''
 "#,
@@ -174,15 +174,14 @@ async fn profile_errors_and_request_budget_stop_before_later_side_effects() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = crate::config::AppConfig::default();
     cfg.runtime.defaults = Some(false);
-    cfg.runtime.lua = r#"
-        oven.register_tool({name="probe",parameters={type="object"},operations={"fs.read","fs.write","fs.stat"},
-            execute=function(args)
-                if args.missing then oven.fs.read("missing")
-                else for i=1,32 do oven.fs.stat(".") end end
-                oven.fs.write("bad","bad")
+    cfg.runtime.js = Some(r#"
+        oven.registerTool({name:"probe",parameters:{type:"object"},operations:["fs.read","fs.write","fs.stat"],
+            execute:async function(args) {
+                if(args.missing) await oven.fs.read("missing"); else for(let i=0;i<32;i++) await oven.fs.stat(".");
+                (await oven.fs.write("bad","bad"))
                 return "unexpected"
-            end})
-    "#.into();
+            }})
+    "#.into());
     let app = AppBuilder::new(dir.path()).with_config(cfg).await;
     let tool = app.tools().merged_tools().remove(0);
     for (args, message) in [
@@ -200,14 +199,14 @@ async fn cancelling_a_suspended_executor_does_not_resume_or_publish() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = crate::config::AppConfig::default();
     cfg.runtime.defaults = Some(false);
-    cfg.runtime.lua = r#"
-        oven.register_tool({name="slow",parameters={type="object"},operations={"process.run","fs.write"},
-            execute=function(args)
-                oven.process.run(args.command, {timeout_ms=args.ms})
-                oven.fs.write("late","bad")
+    cfg.runtime.js = Some(r#"
+        oven.registerTool({name:"slow",parameters:{type:"object"},operations:["process.run","fs.write"],
+            execute:async function(args) {
+                (await oven.process.run(args.command, {timeout_ms:args.ms}));
+                (await oven.fs.write("late","bad"))
                 return "unexpected"
-            end})
-    "#.into();
+            }})
+    "#.into());
     let app = AppBuilder::new(dir.path()).with_config(cfg).await;
     let tool = app.tools().merged_tools().remove(0);
     let command = if cfg!(windows) {
@@ -238,4 +237,40 @@ async fn cancelling_a_suspended_executor_does_not_resume_or_publish() {
         );
         assert!(!dir.path().join("late").exists());
     }
+}
+
+#[tokio::test]
+async fn js_profile_checks_operations_and_renders_direct_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a"), "first\nsecond").unwrap();
+    let mut cfg = crate::config::AppConfig::default();
+    cfg.runtime.defaults = Some(false);
+    cfg.runtime.js = Some(
+        r#"
+ oven.registerTool({name:"read",execute:oven.fs.read,render:data=>data.lines.join("")});
+ oven.registerTool({name:"bad",parameters:{type:"object"},operations:["fs.stat"],
+    async execute(){await oven.fs.write("bad","should not exist");return "bad"}});
+ oven.registerTool({name:"save",parameters:{type:"object"},operations:["fs.write"],
+    async execute(){await oven.fs.write("bad","should not exist");return "bad"}});
+ "#
+        .into(),
+    );
+    cfg.runtime.disable_tools.push("file_write".into());
+    let app = AppBuilder::new(dir.path()).with_config(cfg).await;
+    assert_eq!(app.tools().names(), ["bad", "read"]);
+    let tools = app.tools().merged_tools();
+    let error = tools[0].run(&json!({}), &test_context()).await.unwrap_err();
+    assert!(
+        error.message.contains("undeclared operation fs.write"),
+        "{error}"
+    );
+    assert!(!dir.path().join("bad").exists());
+    assert_eq!(
+        tools[1]
+            .run(&json!({"path":"a"}), &test_context())
+            .await
+            .unwrap()
+            .output,
+        "first\nsecond"
+    );
 }

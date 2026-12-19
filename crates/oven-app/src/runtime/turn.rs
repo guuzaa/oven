@@ -96,7 +96,7 @@ impl Runtime {
         prompt: Option<(String, Vec<oven_llm::ImageRef>)>,
         instructions: String,
         prefer_tools: Vec<String>,
-        bundled_command: Option<Arc<super::plugins::Active>>,
+        command_owner: Option<Arc<super::plugins::Active>>,
     ) {
         self.sync_selection();
         tracing::info!(
@@ -117,8 +117,8 @@ impl Runtime {
             .with_selection_updates(self.control.selection_updates())
             .with_inbox(self.shared.inbox() as Arc<dyn PendingInbox>);
 
-        let has_command = bundled_command.is_some();
-        let hooks = self.plugins.prepare_turn(bundled_command, &mut self.agent);
+        let has_command = command_owner.is_some();
+        let hooks = self.plugins.prepare_turn(command_owner, &mut self.agent);
         if let Some(h) = &hooks {
             ctx.hooks = Some(h.clone());
         }
@@ -173,6 +173,7 @@ impl Runtime {
         if has_command {
             self.agent.set_extension_tools(self.plugins.tools(None));
         }
+        self.retire_stopped_plugins();
         self.plugins.release_turn();
         self.shared.state.send_if_modified(|s| {
             if s.plugin_status.is_empty() {

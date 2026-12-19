@@ -11,6 +11,11 @@ pub fn matches(key: &str, query: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(query))
 }
 
+/// Keep child suggestions out of the top-level slash menu.
+pub fn slash_matches(name: &str, input: &str) -> bool {
+    name.contains(' ') == input.contains(' ') && matches(name, input)
+}
+
 /// Indices of the keys `query` selects, in input order.
 pub fn select<'a>(keys: impl IntoIterator<Item = &'a str>, query: &str) -> Vec<usize> {
     keys.into_iter()

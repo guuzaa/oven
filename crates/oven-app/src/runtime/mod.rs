@@ -142,6 +142,18 @@ impl Runtime {
                     continue;
                 }
             };
+            self.retire_stopped_plugins();
+            self.shared.state.send_if_modified(|s| {
+                if s.plugin_review
+                    .as_ref()
+                    .is_some_and(|review| review.display_only)
+                {
+                    s.plugin_review = None;
+                    true
+                } else {
+                    false
+                }
+            });
             match input {
                 Some((input, deferred)) => {
                     if deferred
@@ -198,7 +210,7 @@ impl Runtime {
                 if queued.plugin_generation.is_some()
                     || self.shared.state.borrow().has_bundled_command(name) =>
             {
-                self.run_lua_command(name, args, &queued).await
+                self.run_plugin_command(name, args, &queued).await
             }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
             Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,

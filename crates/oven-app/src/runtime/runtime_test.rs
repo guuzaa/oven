@@ -66,8 +66,8 @@ fn agents_from(agent: Agent) -> AppAgents {
         inbox: Arc::clone(&inbox),
     });
     AppAgents {
-        bundled_commands: oven_lua::profile::load(true, "").unwrap().commands.clone(),
-        plugin_runtime: Arc::new(oven_lua::LuaRuntime),
+        bundled_commands: oven_js::profile::load(true, "").unwrap().commands.clone(),
+        plugin_runtime: Arc::new(oven_js::JsRuntime),
         main: agent,
         subagents,
         events,
@@ -6716,18 +6716,18 @@ OVEN_MEMORY_JSON=[{"id":"fact","description":"verified","body":"output"}]"#;
 }
 
 #[tokio::test]
-async fn lua_review_requires_authorization_and_scopes_instructions_to_one_turn() {
+async fn js_review_requires_authorization_and_scopes_instructions_to_one_turn() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
-    let script = dir.join("review.lua");
-    let source = r#"-- @plugin review
--- @api 1
--- @capabilities command, prompt
-oven.register_prompt({name="verify", template="Check $ARGUMENTS"})
-oven.register_command({name="review", description="Review", run=function(ctx,args)
-  return {user_input=args, instructions={"REVIEW_ONCE"}}
-end})
+    let script = dir.join("review.js");
+    let source = r#"// @plugin review
+// @api 1
+// @capabilities command, prompt
+oven.registerPrompt({name:"verify", template:"Check $ARGUMENTS"})
+oven.registerCommand({name:"review", description:"Review", run:async function(ctx,args) {
+  return {user_input:args, instructions:["REVIEW_ONCE"]}
+}})
 "#;
     std::fs::write(&script, source).unwrap();
     let captured = Arc::new(Mutex::new(Vec::new()));
@@ -6809,38 +6809,38 @@ end})
 }
 
 #[tokio::test]
-async fn lua_tool_and_continuation_share_turn_and_do_not_leak_context() {
+async fn js_tool_and_continuation_share_turn_and_do_not_leak_context() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
-        dir.join("count.lua"),
-        r#"-- @plugin count
--- @api 1
--- @capabilities tool, before_finish, build_context, before_tool_call
-oven.register_tool({ name="count", description="Count UTF-8 characters",
-    parameters={type="object", properties={text={type="string"}}},
-    execute=function(args,ctx) return "characters=" .. utf8.len(args.text) end })
-oven.on("before_tool_call",function(ctx)
-    if ctx.args.text=="deny" then return {block=true,reason="denied_by_plugin"} end
-end)
-oven.on("build_context",function(ctx) return {instruction="temporary_"..ctx.index} end)
-oven.on("before_finish",function(ctx)
-    if ctx.turn.state.checked then return end
+        dir.join("count.js"),
+        r#"// @plugin count
+// @api 1
+// @capabilities tool, before_finish, build_context, before_tool_call
+oven.registerTool({ name:"count", description:"Count UTF-8 characters",
+    parameters:{type:"object", properties:{text:{type:"string"}}},
+    execute:async function(args,ctx) { return "characters=" + [...args.text].length } })
+oven.on("before_tool_call",async function(ctx) {
+    if (ctx.args.text=="deny") { return {block:true,reason:"denied_by_plugin"} }
+})
+oven.on("build_context",async function(ctx) { return {instruction:"temporary_"+ctx.index} })
+oven.on("before_finish",async function(ctx) {
+    if (ctx.turn.state.checked) { return }
     ctx.turn.state.checked=true
-    return {action="continue",instruction="review_candidate"}
-end)"#,
+    return {action:"continue",instruction:"review_candidate"}
+})"#,
     )
     .unwrap();
     std::fs::write(
-        dir.join("second.lua"),
-        r#"-- @plugin second
--- @api 1
--- @capabilities before_finish, after_step
-oven.on("after_step",function() error("non-fatal observation failure") end)
-oven.on("before_finish",function(ctx)
-    if ctx.text=="candidate" then return {action="continue",instruction="second_check",reason="verify"} end
-end)"#,
+        dir.join("second.js"),
+        r#"// @plugin second
+// @api 1
+// @capabilities before_finish, after_step
+oven.on("after_step",async function() { throw Error("non-fatal observation failure") })
+oven.on("before_finish",async function(ctx) {
+    if (ctx.text=="candidate") { return {action:"continue",instruction:"second_check",reason:"verify"} }
+})"#,
     )
     .unwrap();
     let captured = Arc::new(Mutex::new(Vec::new()));
@@ -7006,7 +7006,7 @@ async fn reload_honors_revocation_from_another_client_even_with_discovery_errors
         assert!(matches!(second.classify("/review"), Input::Slash { .. }));
         first.prompt("/plugins disable review").await.unwrap();
         if broken {
-            std::fs::write(dir.join("broken.lua"), "invalid").unwrap();
+            std::fs::write(dir.join("broken.js"), "invalid").unwrap();
         }
         assert_eq!(second.prompt("/plugins reload").await.is_err(), broken);
         assert!(second.state().plugins[0].generation.is_none());
@@ -7025,7 +7025,45 @@ async fn reload_honors_revocation_from_another_client_even_with_discovery_errors
 }
 
 #[tokio::test]
-async fn lua_reload_keeps_last_approved_instance_on_failure() {
+async fn stopped_plugin_releases_commands_and_can_be_enabled_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir(root.join("plugins")).unwrap();
+    std::fs::write(
+        root.join("plugins/check.js"),
+        r#"// @plugin check
+// @api 1
+// @capabilities command
+oven.registerCommand({ name: "check", run(_, arg) {
+    if (arg === "hang") while (true) {}
+    return {user_input: arg};
+}});"#,
+    )
+    .unwrap();
+    let provider = MockProvider::new(vec![
+        text_response("still running"),
+        text_response("recovered"),
+    ]);
+    let app = plugin_app(root, root, agent_from(Box::new(provider))).await;
+    let original = app.state().plugins[0].generation;
+    let error = app.prompt("/check hang").await.unwrap_err();
+    assert!(error.to_string().contains("timed out"), "{error}");
+    assert!(app.state().plugins[0].generation.is_none());
+    assert!(matches!(app.classify("/check hello"), Input::Chat(_)));
+    assert_eq!(app.prompt("hello").await.unwrap(), "still running");
+    app.prompt("/plugins inspect check").await.unwrap();
+    let review = app.state().plugin_review.unwrap();
+    assert!(review.text.contains("worker stopped"));
+    app.prompt(format!("/plugins {}", review.action.as_ref().unwrap()))
+        .await
+        .unwrap();
+    assert_ne!(app.state().plugins[0].generation, original);
+    assert_eq!(app.prompt("/check again").await.unwrap(), "recovered");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn js_reload_keeps_last_approved_instance_on_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
@@ -7047,16 +7085,16 @@ async fn lua_reload_keeps_last_approved_instance_on_failure() {
         .await
         .unwrap();
     let generation = app.state().plugins[0].generation;
-    let broken = dir.join("invalid.lua");
+    let broken = dir.join("invalid.js");
     std::fs::write(&broken, "not a plugin").unwrap();
     assert!(app.prompt("/plugins reload").await.is_err());
     assert_eq!(app.state().plugins[0].generation, generation);
     std::fs::remove_file(broken).unwrap();
     std::fs::remove_file(script).unwrap();
-    let path = dir.join("help.lua");
+    let path = dir.join("help.js");
     std::fs::write(
         &path,
-        "-- @plugin help\n-- @api 1\n-- @capabilities command\nerror('broken')",
+        "// @plugin help\n// @api 1\n// @capabilities command\nthrow Error('broken')",
     )
     .unwrap();
     app.prompt("/plugins reload").await.unwrap();
@@ -7072,7 +7110,7 @@ async fn lua_reload_keeps_last_approved_instance_on_failure() {
     );
     assert_eq!(app.state().plugins[0].generation, generation);
     assert_eq!(app.prompt("/help hello").await.unwrap(), "ok");
-    std::fs::write(path,"-- @plugin help\n-- @api 1\n-- @capabilities prompt\noven.register_prompt({name='verify',template='Verify'})").unwrap();
+    std::fs::write(path,"// @plugin help\n// @api 1\n// @capabilities prompt\noven.registerPrompt({name:'verify',template:'Verify'})").unwrap();
     app.prompt("/plugins reload").await.unwrap();
     app.prompt("/plugins inspect help").await.unwrap();
     let review = app.state().plugin_review.unwrap();
@@ -7086,20 +7124,20 @@ async fn lua_reload_keeps_last_approved_instance_on_failure() {
 }
 
 #[tokio::test]
-async fn lua_plan_execute_example_restricts_planning_and_restores_tools() {
+async fn js_plan_execute_example_restricts_planning_and_restores_tools() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
-        dir.join("plan.lua"),
-        include_str!("../../../../examples/plugins/plan-execute.lua"),
+        dir.join("plan.js"),
+        include_str!("../../../../examples/plugins/plan-execute.js"),
     )
     .unwrap();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/review");
     for file in [
         "plugin.toml",
-        "init.lua",
-        "lua/count.lua",
+        "init.js",
+        "js/count.js",
         "skills/review/SKILL.md",
         "prompts/explain.md",
     ] {
@@ -7152,15 +7190,15 @@ async fn lua_plan_execute_example_restricts_planning_and_restores_tools() {
 }
 
 #[tokio::test]
-async fn lua_abort_discards_candidate_and_preserves_committed_prefix_on_disk() {
+async fn js_abort_discards_candidate_and_preserves_committed_prefix_on_disk() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("plugins");
     std::fs::create_dir(&path).unwrap();
     for (id, action) in [("first", "continue"), ("second", "abort")] {
-        std::fs::write(path.join(format!("{id}.lua")),format!(r#"-- @plugin {id}
--- @api 1
--- @capabilities before_finish
-oven.on("before_finish", function() return {{action="{action}", reason="stop here", instruction="retry"}} end)"#)).unwrap();
+        std::fs::write(path.join(format!("{id}.js")),format!(r#"// @plugin {id}
+// @api 1
+// @capabilities before_finish
+oven.on("before_finish", async function() {{ return {{action:"{action}", reason:"stop here", instruction:"retry"}} }})"#)).unwrap();
     }
     let session = Session::open(&tmp.path().join("sessions"), "abort")
         .await
@@ -7211,7 +7249,7 @@ oven.on("before_finish", function() return {{action="{action}", reason="stop her
         text.contains("keep_prompt") && !text.contains("rejected_candidate"),
         "{text}"
     );
-    std::fs::remove_file(path.join("first.lua")).unwrap();
+    std::fs::remove_file(path.join("first.js")).unwrap();
     let mut agents = agent_from(Box::new(WindowedProvider::new(100000, vec![])));
     agents.main.restore_history(saved);
     let reopened = open(agents).ready().await.unwrap();
@@ -7227,22 +7265,22 @@ oven.on("before_finish", function() return {{action="{action}", reason="stop her
 }
 
 #[tokio::test]
-async fn lua_queued_commands_run_once_unless_disabled_while_waiting() {
+async fn js_queued_commands_run_once_unless_disabled_while_waiting() {
     for disable in [false, true] {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("plugins");
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(
-            dir.join("queued.lua"),
-            r#"-- @plugin queued
--- @api 1
--- @capabilities command, notify
-local calls = 0
-oven.register_command({name="queued",run=function()
+            dir.join("queued.js"),
+            r#"// @plugin queued
+// @api 1
+// @capabilities command, notify
+let calls = 0
+oven.registerCommand({name:"queued",run:async function() {
     calls = calls + 1
-    oven.notify(tostring(calls))
+    oven.notify(String(calls))
     return "from_plugin"
-end})"#,
+}})"#,
         )
         .unwrap();
         let (release, provider) = block_once("blocked", "done");
@@ -7328,18 +7366,18 @@ end})"#,
 }
 
 #[tokio::test]
-async fn lua_diagnostics_and_registration_failure_are_visible_after_startup() {
+async fn js_diagnostics_and_registration_failure_are_visible_after_startup() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("bad.lua"), "-- @api 42\nerror('unreachable')").unwrap();
+    std::fs::write(dir.join("bad.js"), "// @api 42\nerror('unreachable')").unwrap();
     std::fs::write(
-        dir.join("duplicate.lua"),
-        r#"-- @plugin duplicate
--- @api 1
--- @capabilities command, prompt
-oven.register_command({name="partial", run=function() return "partial" end})
-oven.register_prompt({name="clear", template="cannot replace a builtin"})"#,
+        dir.join("duplicate.js"),
+        r#"// @plugin duplicate
+// @api 1
+// @capabilities command, prompt
+oven.registerCommand({name:"partial", run:async function() { return "partial" }})
+oven.registerPrompt({name:"clear", template:"cannot replace a builtin"})"#,
     )
     .unwrap();
     let app = spawn_runtime(
@@ -7354,7 +7392,7 @@ oven.register_prompt({name="clear", template="cannot replace a builtin"})"#,
     .await
     .unwrap();
     assert!(app.state().plugin_notice.is_some());
-    assert!(app.prompt("/plugins").await.unwrap().contains("bad.lua"));
+    assert!(app.prompt("/plugins").await.unwrap().contains("bad.js"));
     let digest = app.state().plugins[0].digest.clone();
     assert!(
         app.prompt(&format!("/plugins enable duplicate {}", &digest[..12]))
@@ -7378,21 +7416,21 @@ oven.register_prompt({name="clear", template="cannot replace a builtin"})"#,
 }
 
 #[tokio::test]
-async fn lua_state_survives_compaction_and_resets_on_clear_and_new_session() {
+async fn js_state_survives_compaction_and_resets_on_clear_and_new_session() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
-        dir.join("state.lua"),
-        r#"-- @plugin state
--- @api 1
--- @capabilities command, notify
-oven.register_command({name="counter",run=function(ctx)
-    local state=ctx.session.state
-    state.n=(state.n or 0)+1
-    oven.notify(tostring(state.n))
+        dir.join("state.js"),
+        r#"// @plugin state
+// @api 1
+// @capabilities command, notify
+oven.registerCommand({name:"counter",run:async function(ctx) {
+    let state=ctx.session.state
+    state.n=(state.n || 0)+1
+    oven.notify(String(state.n))
     return "counted"
-end})"#,
+}})"#,
     )
     .unwrap();
     let open = |id| {
@@ -7442,16 +7480,16 @@ end})"#,
 }
 
 #[tokio::test]
-async fn lua_headless_budget_keeps_intermediate_reply_without_starting_next_step() {
+async fn js_headless_budget_keeps_intermediate_reply_without_starting_next_step() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
-        dir.join("review.lua"),
-        r#"-- @plugin review
--- @api 1
--- @capabilities before_finish
-oven.on("before_finish",function() return {action="continue",instruction="again"} end)"#,
+        dir.join("review.js"),
+        r#"// @plugin review
+// @api 1
+// @capabilities before_finish
+oven.on("before_finish",async function() { return {action:"continue",instruction:"again"} })"#,
     )
     .unwrap();
     let session = Session::open(&tmp.path().join("sessions"), "budget")
@@ -7492,14 +7530,14 @@ async fn failed_step_filters_stop_loop_before_the_next_model_request() {
         let root = tmp.path();
         std::fs::create_dir(root.join("plugins")).unwrap();
         std::fs::write(
-            root.join("plugins/check.lua"),
+            root.join("plugins/check.js"),
             format!(
-                r#"-- @plugin check
--- @api 1
--- @capabilities {hook}
-oven.on("{hook}", function(ctx)
-    if ctx.index == 2 then error("filter failed") end
-end)"#
+                r#"// @plugin check
+// @api 1
+// @capabilities {hook}
+oven.on("{hook}", async function(ctx) {{
+    if (ctx.index == 2) {{ throw Error("filter failed") }}
+}})"#
             ),
         )
         .unwrap();
@@ -7532,19 +7570,19 @@ async fn bundled_loop_without_plugins() {
 }
 
 #[tokio::test]
-async fn lua_loop_can_reach_a_fourth_cycle_with_review_only_retry_tools() {
+async fn js_loop_can_reach_a_fourth_cycle_with_review_only_retry_tools() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
-    let legacy = oven_lua::commands::source("loop").unwrap();
-    std::fs::write(dir.join("loop.lua"), legacy).unwrap();
+    let legacy = oven_js::command_source("loop").unwrap();
+    std::fs::write(dir.join("loop.js"), legacy).unwrap();
     std::fs::write(
-        dir.join("probe.lua"),
-        r#"-- @plugin probe
--- @api 1
--- @capabilities tool
-oven.register_tool({name="probe",description="probe",parameters={type="object"},
-    execute=function() return "probe evidence" end})"#,
+        dir.join("probe.js"),
+        r#"// @plugin probe
+// @api 1
+// @capabilities tool
+oven.registerTool({name:"probe",description:"probe",parameters:{type:"object"},
+    execute:async function() { return "probe evidence" }})"#,
     )
     .unwrap();
     let probe = |id| tool_response(id, "probe", serde_json::json!({}));
@@ -7585,7 +7623,7 @@ oven.register_tool({name="probe",description="probe",parameters={type="object"},
     app.prompt("/plugins reload").await.unwrap();
     assert_eq!(app.state().plugins.len(), 1);
     assert_eq!(
-        std::fs::read_to_string(dir.join("loop.lua")).unwrap(),
+        std::fs::read_to_string(dir.join("loop.js")).unwrap(),
         legacy
     );
     for p in app.state().plugins.iter() {
@@ -7684,12 +7722,14 @@ async fn bundled_loop_cannot_override_a_mode_tool_filter() {
     let tmp = tempfile::tempdir().unwrap();
     let mut config = AppConfig::default();
     config.runtime.defaults = Some(false);
-    config.runtime.lua = r#"
-        oven.set_commands({"loop"})
-        oven.set_tools({"file_read"})
-        oven.register_mode({name="restricted", tools={"file_read"}})
+    config.runtime.js = Some(
+        r#"
+        oven.setCommands(["loop"])
+        oven.setTools(["file_read"])
+        oven.registerMode({name:"restricted", tools:["file_read"]})
     "#
-    .into();
+        .into(),
+    );
     let captured = Arc::new(Mutex::new(Vec::new()));
     let mut provider = WindowedProvider::new(
         100000,
@@ -7786,7 +7826,7 @@ async fn plugin_app(home: &Path, root: &Path, agents: AppAgents) -> App {
 }
 
 #[tokio::test]
-async fn lua_host_delegates_only_step_reads_and_respects_tool_gates() {
+async fn js_host_delegates_only_step_reads_and_respects_tool_gates() {
     use crate::capabilities::compat::{FileReadTool, GlobTool, GrepTool};
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -7794,47 +7834,49 @@ async fn lua_host_delegates_only_step_reads_and_respects_tool_gates() {
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(root.join("note.txt"), "evidence").unwrap();
     std::fs::write(
-        dir.join("gate.lua"),
-        r#"-- @plugin gate
--- @api 1
--- @capabilities before_tool_call, before_step
-oven.on("before_step", function(ctx)
-    if ctx.index == 2 then return {tools={"reader","file_read"}} end
-end)
-oven.on("before_tool_call",function(ctx)
-    if ctx.name=="file_read" and ctx.args.path=="blocked.txt" then
-        return {block=true,reason="gated"}
-    end
-end)"#,
+        dir.join("gate.js"),
+        r#"// @plugin gate
+// @api 1
+// @capabilities before_tool_call, before_step
+oven.on("before_step", async function(ctx) {
+    if (ctx.index == 2) { return {tools:["reader","file_read"]} }
+})
+oven.on("before_tool_call",async function(ctx) {
+    if (ctx.name=="file_read" && ctx.args.path=="blocked.txt") {
+        return {block:true,reason:"gated"}
+    }
+})"#,
     )
     .unwrap();
-    std::fs::write(dir.join("reader.lua"),r#"-- @plugin reader
--- @api 1
--- @capabilities call_tool, fs, search, tool, before_step, after_step, emit
-oven.on("before_step", function(ctx)
-    if ctx.index == 2 then return {tools={"reader","glob"}} end
-end)
-oven.register_tool({name="reader",parameters={type="object"},execute=function()
-    local read = oven.call_tool("file_read",{path="note.txt"})
-    local blocked = oven.call_tool("file_read",{path="blocked.txt"})
-    local recursive = oven.call_tool("reader",{})
-    local write = oven.call_tool("file_write",{})
-    local found = oven.call_tool("glob",{pattern="*.txt"})
-    local grep = oven.call_tool("grep",{pattern="evidence",include="*.txt"})
-    if read.ok then
-        assert(oven.fs.read("note.txt",{limit=1}).lines[1]=="evidence")
-        assert(oven.fs.stat("note.txt").bytes==8)
-        assert(#oven.fs.list(".")>=2)
-        assert(oven.search.glob("*.txt").matches[1]=="note.txt")
-        assert(oven.search.grep("evidence",{include="*.txt"}).matches[1].line==1)
-        assert(oven.fs.write==nil and oven.process==nil)
-    end
-    oven.emit("read",{read=read,blocked=blocked,recursive=recursive.ok,write=write.ok,found=found.ok,grep=grep.ok})
+    std::fs::write(dir.join("reader.js"),r#"// @plugin reader
+// @api 1
+// @capabilities call_tool, fs, search, tool, before_step, after_step, emit
+oven.on("before_step", async function(ctx) {
+    if (ctx.index == 2) { return {tools:["reader","glob"]} }
+})
+oven.registerTool({name:"reader",parameters:{type:"object"},execute:async function() {
+    let read = (await oven.callTool("file_read",{path:"note.txt"}))
+    let blocked = (await oven.callTool("file_read",{path:"blocked.txt"}))
+    let recursive = (await oven.callTool("reader",{}))
+    let write = (await oven.callTool("file_write",{}))
+    let found = (await oven.callTool("glob",{pattern:"*.txt"}))
+    let grep = (await oven.callTool("grep",{pattern:"evidence",include:"*.txt"}))
+    if (read.ok) {
+        check((await oven.fs.read("note.txt",{limit:1})).lines[0]=="evidence")
+        check((await oven.fs.stat("note.txt")).bytes==8)
+        check((await oven.fs.list(".")).length>=2)
+        check((await oven.search.glob("*.txt")).matches[0]=="note.txt")
+        check((await oven.search.grep("evidence",{include:"*.txt"})).matches[0].line==1)
+        check(oven.fs.write==undefined && oven.process==undefined)
+    }
+    (await oven.emit("read",{read:read,blocked:blocked,recursive:recursive.ok,write:write.ok,found:found.ok,grep:grep.ok}))
     return read
-end})
-oven.on("after_step",function(ctx)
-    oven.emit("step",{index=ctx.index,ok=oven.call_tool("file_read",{path="note.txt"}).ok})
-end)"#).unwrap();
+}})
+oven.on("after_step",async function(ctx) {
+    await oven.emit("step",{index:ctx.index,ok:(await oven.callTool("file_read",{path:"note.txt"})).ok})
+})
+function check(ok){ if(!ok) throw Error("assertion failed"); }
+"#).unwrap();
     let mut router = Router::new();
     router.register(Box::new(WindowedProvider::new(
         100000,
@@ -7896,29 +7938,99 @@ end)"#).unwrap();
 }
 
 #[tokio::test]
-async fn lua_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
+async fn plugin_storage_commands_work_while_disabled_and_respect_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("plugins");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(
+        dir.join("counter.js"),
+        r#"// @plugin counter
+// @api 1
+// @capabilities command, kv, kv_global, notify
+oven.registerCommand({name:"countit", async run(ctx, arg) {
+  const local = oven.kv, global = local.global;
+  if (arg === "reset") {
+    await local.clear();
+    if ((await local.keys()).length) throw Error("clear failed");
+  }
+  await local.set("z", "private-value");
+  const n = await local.increment("count");
+  const total = await global.increment("visits", 2);
+  if ((await local.keys()).join(",") !== "count,z") throw Error("bad keys");
+  if ((await global.get("visits")) !== total) throw Error("bad global counter");
+  oven.notify(n + "/" + total);
+  return "ok";
+}});
+"#,
+    )
+    .unwrap();
+    for (project, arg, counts) in [("a", "", "1/2"), ("b", "", "1/4"), ("a", "reset", "1/6")] {
+        let root = home.join(project);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = plugin_app(
+            home,
+            &root,
+            agent_from(Box::new(MockProvider::new(vec![text_response("ok")]))),
+        )
+        .await;
+        app.prompt(format!("/countit {arg}")).await.unwrap();
+        assert_eq!(app.state().plugin_notice.as_deref().unwrap(), counts);
+        if arg == "reset" {
+            app.prompt("/plugins disable counter").await.unwrap();
+            assert!(
+                app.prompt("/plugins storage counter clear extra")
+                    .await
+                    .is_err()
+            );
+            assert!(app.prompt("/plugins storage missing clear").await.is_err());
+            app.prompt("/plugins storage counter").await.unwrap();
+            let review = app.state().plugin_review.unwrap();
+            assert!(review.text.contains("count, z"));
+            assert!(!review.text.contains("private-value"));
+            assert!(review.action.is_none());
+            app.prompt("/plugins storage counter clear").await.unwrap();
+            app.prompt("/plugins storage counter").await.unwrap();
+            assert!(app.state().plugin_review.unwrap().text.contains("0 keys"));
+            app.prompt("/plugins storage counter global").await.unwrap();
+            assert!(app.state().plugin_review.unwrap().text.contains("visits"));
+            app.prompt("/plugins storage counter global clear")
+                .await
+                .unwrap();
+            app.prompt("/plugins storage counter global").await.unwrap();
+            assert!(app.state().plugin_review.unwrap().text.contains("0 keys"));
+            assert!(app.state().plugins[0].generation.is_none());
+        }
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn js_host_storage_survives_reopen_and_is_scoped_to_project_and_plugin() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let dir = home.join("plugins");
     std::fs::create_dir(&dir).unwrap();
     for id in ["one", "two"] {
-        let src = r#"-- @plugin ID
--- @api 1
--- @capabilities kv, command, notify
-assert(not oven.call_tool and not oven.status and not oven.emit)
-oven.register_command({name="ID",run=function(ctx,args)
-    local saved=oven.kv.get("visits")
-    if saved then assert(saved.empty==oven.null) end
-    local count=(saved and saved.count or 0)+1
-    oven.kv.set("visits",{count=count,empty=oven.null})
-    if args=="delete" then
-        oven.kv.delete("visits")
-        assert(oven.kv.get("visits")==nil)
-    end
-    oven.notify(tostring(count))
+        let src = r#"// @plugin ID
+// @api 1
+// @capabilities kv, command, notify
+check(!oven.callTool && !oven.status && !oven.emit && !oven.kv.global)
+oven.registerCommand({name:"ID",run:async function(ctx,args) {
+    let saved=(await oven.kv.get("visits"))
+    if (saved) { check(saved.empty==null) }
+    let count=(saved && saved.count || 0)+1;
+    (await oven.kv.set("visits",{count:count,empty:null}))
+    if (args=="delete") {
+        (await oven.kv.delete("visits"))
+        check((await oven.kv.get("visits"))==null)
+    }
+    oven.notify(String(count))
     return "test"
-end})"#;
-        std::fs::write(dir.join(format!("{id}.lua")), src.replace("ID", id)).unwrap();
+}})
+function check(ok){ if(!ok) throw Error("assertion failed"); }
+"#;
+        std::fs::write(dir.join(format!("{id}.js")), src.replace("ID", id)).unwrap();
     }
     for (project, command, count) in [
         ("a", "/one", "1"),
@@ -7946,17 +8058,17 @@ end})"#;
 }
 
 #[tokio::test]
-async fn lua_workflow_status_clears_on_finish_cancel_and_disable() {
+async fn js_workflow_status_clears_on_finish_cancel_and_disable() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let dir = home.join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
-        dir.join("stage.lua"),
-        r#"-- @plugin stage
--- @api 1
--- @capabilities status, before_step
-oven.on("before_step",function() oven.status("Review 1/3") end)"#,
+        dir.join("stage.js"),
+        r#"// @plugin stage
+// @api 1
+// @capabilities status, before_step
+oven.on("before_step",async function() { (await oven.status("Review 1/3")) })"#,
     )
     .unwrap();
     for action in ["finish", "cancel", "disable"] {
@@ -7990,7 +8102,7 @@ oven.on("before_step",function() oven.status("Review 1/3") end)"#,
 }
 
 #[tokio::test]
-async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
+async fn plugin_backend_runs_without_js_and_has_separate_approvals() {
     use oven_plugin::{Host, Instance, Manifest, Registration, Runtime as Backend};
     use serde_json::{Value, json};
     #[derive(Debug)]
@@ -8023,8 +8135,16 @@ async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
             host: &dyn Host,
         ) -> oven_plugin::Result<Value> {
             assert_eq!(key, "command:fixture");
+            if args == "panic" {
+                panic!("fixture worker failed");
+            }
             assert!(
                 host.request(oven_plugin::Request::Get("undeclared".into()))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                host.request(oven_plugin::Request::GlobalKv(oven_plugin::Kv::Clear))
                     .await
                     .is_err()
             );
@@ -8054,6 +8174,8 @@ async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
             Ok(Arc::new(Fixture {
                 manifest: fixture_manifest(),
                 commands: vec![Registration {
+                    subcommands: vec![],
+                    command_only: false,
                     exposure: "auto".into(),
                     keywords: vec![],
                     kind: "command".into(),
@@ -8080,7 +8202,7 @@ async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
             .with_plugin_runtime(Arc::new(TestRuntime(id)))
             .build_agent_with_provider(Box::new(WindowedProvider::new(
                 100000,
-                vec![text_response("answer")],
+                vec![text_response("answer"), text_response("still running")],
             )))
             .await
             .unwrap();
@@ -8108,6 +8230,10 @@ async fn plugin_backend_runs_without_lua_and_has_separate_approvals() {
         let mut events = app.subscribe();
         assert_eq!(app.prompt("/fixture hello").await.unwrap(), "answer");
         assert!(std::iter::from_fn(||events.try_recv().ok()).any(|e|matches!(&e.kind,AppEventKind::Plugin{plugin_id,name,data,turn_id:Some(_)} if plugin_id=="fixture" && name=="invoked" && data=="hello")));
+        let error = app.prompt("/fixture panic").await.unwrap_err();
+        assert!(error.to_string().contains("panicked"), "{error}");
+        assert!(app.state().plugins[0].generation.is_none());
+        assert_eq!(app.prompt("hello").await.unwrap(), "still running");
         app.shutdown().await;
     }
 }
@@ -8150,9 +8276,9 @@ async fn disabling_last_declared_mode_does_not_restore_agent() {
         r#"
 [runtime]
 defaults=false
-lua="""
-oven.set_tools({"file_read","file_write"})
-oven.register_mode({name="review",tools={"file_read"}})
+js="""
+oven.setTools(["file_read","file_write"])
+oven.registerMode({name:"review",tools:["file_read"]})
 """
 "#,
     )
@@ -8176,15 +8302,15 @@ async fn runtime_profile_mode_filters_request_and_execution() {
     let builder=AppBuilder::new(tmp.path()).with_config(toml::from_str(r#"
 [runtime]
 defaults=false
-lua='''
-oven.set_tools({"file_read","file_write","grep","task"})
-oven.set_prompt({system="custom system",main="custom main"})
-oven.register_mode({name="review",instructions="review carefully",tools={"file_read"}})
-oven.register_mode({name="work"})
-oven.register_mode({name="unused"})
-oven.register_agent({name="auditor",description="audit",read_only=true,tools={"file_read","file_write"},instructions="audit files"})
-oven.register_tool({name="shell",execute=oven.process.run})
-oven.register_tool({name="file_read",execute=oven.fs.read, render=function(data) return "custom:" .. data.lines[1] end})
+js='''
+oven.setTools(["file_read","file_write","grep","task"])
+oven.setPrompt({system:"custom system",main:"custom main"})
+oven.registerMode({name:"review",instructions:"review carefully",tools:["file_read"]})
+oven.registerMode({name:"work"})
+oven.registerMode({name:"unused"})
+oven.registerAgent({name:"auditor",description:"audit",read_only:true,tools:["file_read","file_write"],instructions:"audit files"})
+oven.registerTool({name:"shell",execute:oven.process.run})
+oven.registerTool({name:"file_read",execute:oven.fs.read, render:async function(data) { return "custom:" + data.lines[0] }})
 '''
 [tools]
 disable=["grep"]
@@ -8257,13 +8383,13 @@ async fn blocked_checklist_write_does_not_change_state() {
     let dir = tmp.path().join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
-        dir.join("gate.lua"),
-        r#"-- @plugin gate
--- @api 1
--- @capabilities before_tool_call
-oven.on("before_tool_call",function(ctx)
-    if ctx.name=="todo_write" then return {block=true,reason="blocked"} end
-end)"#,
+        dir.join("gate.js"),
+        r#"// @plugin gate
+// @api 1
+// @capabilities before_tool_call
+oven.on("before_tool_call",async function(ctx) {
+    if (ctx.name=="todo_write") { return {block:true,reason:"blocked"} }
+})"#,
     )
     .unwrap();
     let provider = WindowedProvider::new(
@@ -8289,15 +8415,15 @@ end)"#,
 }
 
 #[tokio::test]
-async fn lua_find_context_composes_host_primitives_without_call_tool() {
+async fn js_find_context_composes_host_primitives_without_call_tool() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let dir = root.join("plugins");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(root.join("note.txt"), "skip\nbefore\nneedle\nafter\nskip").unwrap();
     std::fs::write(
-        dir.join("find-context.lua"),
-        include_str!("../../../../examples/plugins/find-context.lua"),
+        dir.join("find-context.js"),
+        include_str!("../../../../examples/plugins/find-context.js"),
     )
     .unwrap();
     let captured = Arc::new(Mutex::new(vec![]));
@@ -8381,7 +8507,7 @@ async fn runtime_profile_shell_alias_keeps_ask_approval() {
             toml::from_str(
                 r#"
 [runtime]
-lua='oven.register_tool({name="shell", execute=oven.process.run})'
+js='oven.registerTool({name:"shell", execute:oven.process.run})'
 "#,
             )
             .unwrap(),
@@ -8419,16 +8545,16 @@ async fn profile_executor_rechecks_each_actual_command_in_ask_mode() {
         r#"
 [runtime]
 defaults=false
-lua='''
-oven.register_mode({name="ask"})
-oven.register_tool({
-    name="inspect", description="inspect", parameters={type="object"},
-    operations={"process.run"},
-    execute=function()
-        oven.process.run("echo first")
-        oven.process.run("echo second > unapproved.txt")
+js='''
+oven.registerMode({name:"ask"})
+oven.registerTool({
+    name:"inspect", description:"inspect", parameters:{type:"object"},
+    operations:["process.run"],
+    execute:async function() {
+        (await oven.process.run("echo first"));
+        (await oven.process.run("echo second > unapproved.txt"))
         return "ran both"
-    end,
+    },
 })
 '''
 "#,
@@ -8482,25 +8608,25 @@ oven.register_tool({
 }
 
 #[tokio::test]
-async fn policy_gate_checks_actual_path_inside_lua_executor() {
+async fn policy_gate_checks_actual_path_inside_js_executor() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let dir = root.join("plugins");
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("gate.lua"),r#"-- @plugin gate
--- @api 1
--- @capabilities before_tool_call
-oven.on("before_tool_call",function(ctx)
-    if ctx.name=="file_write" and ctx.args.path=="restricted" then return {block=true,reason="restricted target"} end
-end)"#).unwrap();
+    std::fs::write(dir.join("gate.js"),r#"// @plugin gate
+// @api 1
+// @capabilities before_tool_call
+oven.on("before_tool_call",async function(ctx) {
+    if (ctx.name=="file_write" && ctx.args.path=="restricted") { return {block:true,reason:"restricted target"} }
+})"#).unwrap();
     let cfg = toml::from_str(
         r#"
 [runtime]
 defaults=false
-lua='''
-oven.register_tool({
-    name="save", parameters={type="object"}, operations={"fs.write"},
-    execute=function() oven.fs.write("restricted","changed") return "ok" end,
+js='''
+oven.registerTool({
+    name:"save", parameters:{type:"object"}, operations:["fs.write"],
+    execute:async function() { (await oven.fs.write("restricted","changed")); return "ok" },
 })
 '''
 "#,
@@ -8549,21 +8675,23 @@ async fn profile_composes_session_reads_without_default_tools() {
     std::fs::write(root.join("note"), "workspace note").unwrap();
     let mut cfg = AppConfig::default();
     cfg.runtime.defaults = Some(false);
-    cfg.runtime.lua = r#"
-        oven.register_agent({name="review", read_only=true, description="review", instructions="review"})
-        oven.register_tool({name="summary", parameters={type="object"},
-            operations={"fs.read","memory.list","memory.search","memory.read","skills.read","models.list","agent.reports"},
-            execute=function()
-                local scope = {scope="workspace"}
-                local hits = oven.memory.search("Cargo",scope)
-                assert(scope.query==nil and scope.limit==nil)
-                local id = hits[1].id
-                local page = oven.memory.list("workspace")
-                assert(page.entries[1].id==id)
-                assert(type(oven.models.list())=="table" and #oven.agent.reports()==0)
-                return oven.memory.read(id,scope).body .. oven.skills.read("local") .. oven.fs.read("note").lines[1]
-            end})
-    "#.into();
+    cfg.runtime.js = Some(r#"
+        oven.registerAgent({name:"review", read_only:true, description:"review", instructions:"review"})
+        oven.registerTool({name:"summary", parameters:{type:"object"},
+            operations:["fs.read","memory.list","memory.search","memory.read","skills.read","models.list","agent.reports"],
+            execute:async function() {
+                let scope = {scope:"workspace"}
+                let hits = (await oven.memory.search("Cargo",scope))
+                check(scope.query==undefined && scope.limit==undefined)
+                let id = hits[0].id
+                let page = (await oven.memory.list("workspace"))
+                check(page.entries[0].id==id)
+                check(Array.isArray((await oven.models.list())) && (await oven.agent.reports()).length==0)
+                return (await oven.memory.read(id,scope)).body + (await oven.skills.read("local")) + (await oven.fs.read("note")).lines[0]
+            }})
+
+function check(ok){ if(!ok) throw Error("assertion failed"); }
+"#.into());
     let mut builder = AppBuilder::new(root).with_config(cfg).await;
     builder.load_memory().await;
     let captured = Arc::new(Mutex::new(vec![]));
@@ -8588,25 +8716,25 @@ async fn profile_composes_session_reads_without_default_tools() {
 }
 
 #[tokio::test]
-async fn discovery_lua_reload_and_revocation() {
+async fn discovery_js_reload_and_revocation() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let dir = root.join("plugins");
     std::fs::create_dir(&dir).unwrap();
-    let script = dir.join("review.lua");
-    let source = r#"-- @plugin review
--- @api 1
--- @capabilities tool, command, before_tool_call, before_step
-oven.register_command({name="review",run=function(ctx,args) return {user_input=args,prefer_tools={"git_log"}} end})
-oven.on("before_step",function(ctx) return {prefer_tools={"git_log","secret"},tools={"git_log"}} end)
-oven.on("before_tool_call",function(ctx)
-    return {block=ctx.name=="git_log" and ctx.args.n==3,reason="blocked target"}
-end)
-oven.register_tool({name="secret",parameters={type="object"},execute=function() return "hidden" end})
-oven.register_tool({name="git_log", description="Read commit history", exposure="deferred", keywords={"提交记录","commits"},
-    parameters={type="object",properties={n={type="integer"}},required={"n"}},
-    execute=function(a) return "version-one-"..a.n end})
+    let script = dir.join("review.js");
+    let source = r#"// @plugin review
+// @api 1
+// @capabilities tool, command, before_tool_call, before_step
+oven.registerCommand({name:"review",run:async function(ctx,args) { return {user_input:args,prefer_tools:["git_log"]} }})
+oven.on("before_step",async function(ctx) { return {prefer_tools:["git_log","secret"],tools:["git_log"]} })
+oven.on("before_tool_call",async function(ctx) {
+    return {block:ctx.name=="git_log" && ctx.args.n==3,reason:"blocked target"}
+})
+oven.registerTool({name:"secret",parameters:{type:"object"},execute:async function() { return "hidden" }})
+oven.registerTool({name:"git_log", description:"Read commit history", exposure:"deferred", keywords:["提交记录","commits"],
+    parameters:{type:"object",properties:{n:{type:"integer"}},required:["n"]},
+    execute:async function(a) { return "version-one-"+a.n }})
 "#;
     std::fs::write(&script, source).unwrap();
     let search = |id| tool_response(id, "tool_search", json!({"query":"提交记录"}));
@@ -8670,7 +8798,7 @@ oven.register_tool({name="git_log", description="Read commit history", exposure=
             .collect::<Vec<_>>(),
         ["tool_search", "tool_invoke"]
     );
-    assert!(first.messages[0].text().contains("lua:review: git_log"));
+    assert!(first.messages[0].text().contains("js:review: git_log"));
     assert!(
         first
             .messages
@@ -8700,12 +8828,12 @@ oven.register_tool({name="git_log", description="Read commit history", exposure=
         "{after}"
     );
     assert!(requests[9].tools.is_empty());
-    assert!(!requests[9].messages[0].text().contains("lua:review"));
+    assert!(!requests[9].messages[0].text().contains("js:review"));
     assert!(format!("{:?}", requests[10].messages).contains("discovery unavailable"));
 }
 
 #[tokio::test]
-async fn discovery_live_lua_and_mcp_share_the_provider_limit() {
+async fn discovery_live_js_and_mcp_share_the_provider_limit() {
     use crate::capabilities::mcp::{McpCaller, McpConnector, McpRegistry, McpTool};
     use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as Remote};
     use serde_json::json;
@@ -8727,14 +8855,14 @@ async fn discovery_live_lua_and_mcp_share_the_provider_limit() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     std::fs::create_dir(root.join("plugins")).unwrap();
-    std::fs::write(root.join("plugins/projects.lua"),r#"-- @plugin projects
--- @api 1
--- @capabilities tool, command
-oven.register_command({name="recent",run=function() return {user_input="recent",prefer_tools={"project_4"}} end})
-for i=1,40 do
-  oven.register_tool({name="project_"..i,description="Project information",exposure=i==1 and "inline" or "auto",
-    keywords=i==9 and {"项目说明"} or {"record"},parameters={type="object"},execute=function() return "local match "..i end})
-end"#).unwrap();
+    std::fs::write(root.join("plugins/projects.js"),r#"// @plugin projects
+// @api 1
+// @capabilities tool, command
+oven.registerCommand({name:"recent",run:async function() { return {user_input:"recent",prefer_tools:["project_4"]} }})
+for(let i=1;i<=40;i++){
+  oven.registerTool({name:"project_"+i,description:"Project information",exposure:i==1 ? "inline" : "auto",
+    keywords:i==9 ? ["项目说明"] : ["record"],parameters:{type:"object"},execute:async function() { return "local match "+i }})
+}"#).unwrap();
     let requests = Arc::new(Mutex::new(vec![]));
     let mut provider = WindowedProvider::new(
         100000,
@@ -8777,7 +8905,7 @@ end"#).unwrap();
         ["tool_search", "tool_invoke", "project_4", "project_1"]
     );
     let catalog = first.messages[0].text();
-    assert!(catalog.contains("lua:projects") && catalog.contains("mcp:desk"));
+    assert!(catalog.contains("js:projects") && catalog.contains("mcp:desk"));
     assert!(
         reqs.iter()
             .all(|r| r.tools == first.tools && r.messages[0].text() == catalog)
@@ -8831,3 +8959,39 @@ async fn discovery_provider_limits_constrain_native_and_indirect_calls() {
         assert!(!tmp.path().join("forbidden").exists());
     }
 }
+
+#[tokio::test]
+async fn quickjs_is_the_default_for_plugins_and_bundled_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    std::fs::create_dir(home.join("plugins")).unwrap();
+    std::fs::write(
+        home.join("plugins/review.js"),
+        include_str!("../../../../examples/plugins/review.js"),
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("plugins/review.disabled"),
+        "error('wrong backend')",
+    )
+    .unwrap();
+    let agents = AppBuilder::new(home)
+        .build_agent_with_provider(Box::new(WindowedProvider::new(
+            100000,
+            vec![
+                text_response("reviewed"),
+                text_response("implemented"),
+                text_response("verified"),
+            ],
+        )))
+        .await
+        .unwrap();
+    let app = plugin_app(home, home, agents).await;
+    assert_eq!(app.state().plugins.len(), 1);
+    assert_eq!(app.prompt("/review main.rs").await.unwrap(), "reviewed");
+    assert_eq!(app.prompt("/loop verify").await.unwrap(), "verified");
+    app.shutdown().await;
+}
+
+#[path = "forge_test.rs"]
+mod forge;

@@ -519,11 +519,13 @@ async fn write_does_not_change_the_driver_system_prompt() {
 async fn session_profile_tools_are_driver_only_and_honor_disabled_operations() {
     let root = tempfile::tempdir().unwrap();
     let mut cfg = AppConfig::default();
-    cfg.runtime.lua = r#"
-        oven.register_tool({name="summary",parameters={type="object"},
-            operations={"models.list","agent.reports"},execute=function() return "ok" end})
+    cfg.runtime.js = Some(
+        r#"
+        oven.registerTool({name:"summary",parameters:{type:"object"},
+            operations:["models.list","agent.reports"],execute:async function() { return "ok" }})
     "#
-    .into();
+        .into(),
+    );
     let allowed = capture(root.path(), cfg.clone()).await;
     assert!(has_tool(&allowed.driver_tools, "summary"));
     assert!(!has_tool(&allowed.explore_tools, "summary"));

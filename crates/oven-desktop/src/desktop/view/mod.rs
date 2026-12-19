@@ -398,7 +398,7 @@ impl Desktop {
 
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "e2e")]
+        #[cfg(test)]
         let probe = self
             .render_check
             .as_mut()
@@ -497,7 +497,7 @@ impl Render for Desktop {
             .when(self.in_settings(), |root| {
                 root.child(self.settings_overlay(w, cx))
             });
-        #[cfg(feature = "e2e")]
+        #[cfg(test)]
         let root = root.children(probe);
         root.when_some(self.preview.clone(), |root, image| {
             root.child(

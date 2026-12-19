@@ -5,7 +5,7 @@ Apple Silicon macOS and Windows x64. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
 
-For [Lua plugins](plugins.md), run `cargo run --locked -p oven-desktop` from the `plugin` checkout. The v0.2.0 downloads predate plugins. Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
+For [JavaScript plugins](plugins.md), run `cargo run --locked -p oven-desktop` from the `plugin` checkout. The v0.2.0 downloads predate plugins. Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
 
 The default members keep GPUI out of CLI builds on other targets.
 
@@ -340,8 +340,14 @@ contain API keys.
 
 ```sh
 cargo test --locked -p oven-desktop
-cargo test --locked -p oven-desktop --features e2e --test window
+cargo test --locked -p oven-desktop scenarios::
 ```
+
+Run `cargo test --locked -p oven-desktop gpui_tests` for the independent
+`#[gpui::test]` cases. They use virtual windows and a simulated clipboard to
+exercise menu navigation, settings, text editing and scrolling. They also
+run in the default test suite. Set `ITERATIONS=20`
+to repeat them with different GPUI scheduler seeds.
 
 The `runtime::tests::startup` integration test opens an isolated workspace,
 switches modes and verifies a clean shutdown with no persisted session or
@@ -355,32 +361,51 @@ working model intact. It also closes a worker during a streaming response, check
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The [native test](../crates/oven-desktop/tests/window.rs) requires a visible desktop.
-The opt-in `e2e` feature compiles the GPUI driver and enables `--window-check`.
-The test launches a separate first-chat window in a
-temporary home against a local HTTP fixture. It rejects the first setup,
-accepts the correction, advertises a second model and verifies the request
-uses that model. The check requires an intermediate streamed fragment,
-one message submission and a saved final reply. It uses dummy credentials.
+The [desktop scenarios](../crates/oven-desktop/tests/scenarios/mod.rs) use
+`#[gpui::test]` and `TestAppContext`. Each test launches its own copy of the
+Rust test executable with an exact test filter, a temporary home and an
+isolated working directory. This lets real Tokio workers use the filesystem
+and loopback HTTP without changing the environment of other tests.
+Restart scenarios launch the same test twice with the same temporary home.
+Run one scenario with `cargo test -p oven-desktop scenarios::language`.
 
-For a native redraw benchmark, run the following from the repository root
-with a visible desktop. On Windows add `.exe` to the binary path.
+| Test | What it verifies |
+| --- | --- |
+| `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history and branching |
+| `restore_session_memory_and_handoff` | Loading a format-2 conversation, retaining unsaved note edits across sections and opening a handoff draft |
+| `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |
+| `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a chat |
+| `review_a_fix_after_discussing_an_image` | Image history, a follow-up, model switching and a plugin review that reads the edited CSS |
+| `remove_an_old_project_without_deleting_source_files` | Cancel and confirm deletion, preserving project files and unrelated conversations |
+| `default_mode_applies_to_new_chats_after_restart` | A new chat uses the saved default mode |
+| `switch_interface_languages_without_translating_user_content` | Switching languages preserves a draft, cancellation and restart preserve the selected language |
+
+The first-chat server listens on loopback and uses dummy credentials.
+The native `--window-check` entry point only verifies that a packaged app
+opens its project and shuts down its workers.
+
+Run `cargo test --locked -p oven-desktop benchmark_scenes` to exercise the
+[render benchmark](../crates/oven-desktop/benches/render/mod.rs) in a
+virtual window without publishing timing data.
+
+The standalone native benchmark requires Python 3 and a visible desktop.
+Cargo builds the benchmark executable, which invokes the Python sampler.
+The sampler starts a fresh process of that executable for the measurement.
 
 ```sh
-cargo build --release --locked -p oven-desktop --features e2e
-python3 -B crates/oven-desktop/package/render_check.py target/release/oven-desktop
+cargo bench --locked -p oven-desktop --bench render
+cargo bench --locked -p oven-desktop --bench render -- --language ja
 ```
 
 The script creates a temporary home and project. It requests 24 redraws
 100 ms apart for each scene. The `draft` scene keeps a 500-line multilingual
-draft in the input and checks that the caret stays visible at the end.
+draft in the input. A separate GPUI test checks caret visibility.
 In `reading`, a reply grows by 20 paragraphs
 per update while the viewport stays at message index 400 of 1,000. The
 check then jumps to the end of the 500-paragraph reply for `chat`, appends
 one paragraph per update for `stream`, and opens 1,000 workspace notes for
-`notes`. Between these last two measurements, it scrolls up within the live
-reply, appends 16 more paragraphs and checks that the reader stays on the
-same page. The final `search` scene switches between the first and last of
+`notes`. The GPUI pagination test separately verifies that appending 16 paragraphs
+keeps an earlier page visible. The final `search` scene switches between the first and last of
 5,000 matching chats. It verifies both the selection and the scroll position.
 These chats exist only in the test window. Keep the window visible and avoid
 mouse movement during the run.
@@ -436,30 +461,13 @@ scene-only sprite updates.
 macOS also reports peak RSS for the entire window check.
 Pass multiple instrumented binaries to run them sequentially.
 
-The standalone window check requires a directory and uses the minimum window size
-of 780 × 580. It checks that long errors and notices leave room for answers,
-expands a file with a failed edit between two successful edits, and tests
-Esc with a search, an open panel and a running turn. It opens the project, changes mode
-and waits for the worker update. It verifies that opening the mode menu leaves
-the input in place and pressing ↑ on the first mode brings the last mode into view.
-It then renders an in-memory conversation in the native window,
-checks the height of the single-line reasoning preview and expands a folded
-group containing reasoning and a tool call. It verifies separate scrolling
-for a long question and its answer choices. It switches between two chats,
-simulates IME updates, cancellation and confirmation through GPUI, and
-checks undo, redo and reverse selection after multiline paste. It supplies
-paste text directly to leave the system clipboard untouched. It checks single submission
-and explicit approval, and verifies the reading position during an update
-to a 1,000-message conversation. It also opens a 5,760-line simulated patch
-and displays the trace panel. At minimum width, it redraws the header
-before clicking the chat, files and trace tabs to verify their positions
-after GPUI caches the layout. It checks multilingual message wrapping,
-keyboard navigation through each settings category and focus restoration
-when the dialog closes. The setup check captures form
-submissions locally, simulates a rejected key and a successful retry, and
-checks focus, scrolling and draft retention. This sends no model request and
-does not save the simulated chat. Use a clean directory since startup loads
-project configuration, records it in recent projects and creates a trace.
+The [interaction tests](../crates/oven-desktop/src/desktop/gpui_tests.rs)
+exercise the minimum 780 × 580 layout, including menu placement, nested
+settings navigation, provider validation and focus restoration. They cover
+multilingual message wrapping, folded activity, questions, explicit approval
+and cancellation. The [input tests](../crates/oven-desktop/src/ui/input/gpui_tests.rs)
+use a virtual clipboard. The [shared fixtures](../crates/oven-desktop/tests/common/sample_history.rs)
+provide 1,000 messages and 5,000 search results without touching the session store.
 
 On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
@@ -487,12 +495,13 @@ timestamps and expected signer. Keep the private key in the signing environment.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) runs Clippy on
 Windows and tests `oven-desktop` and `oven-llm` on Windows x64 and macOS.
-It also builds the release executable and runs the native window check on
-both platforms using the Cargo `window` integration test.
-Both workflows build the preview artifacts without the test driver. The
-[package test](../crates/oven-desktop/tests/package/mod.rs) runs the same packaging
-scripts in a temporary directory with the driver enabled. It exercises that
-separate build, so the uploaded archive and installer contain no test driver.
+It runs the GPUI scenarios as part of the default test suite and compiles
+the standalone render benchmark on both platforms. Pushes and pull requests
+build packages without launching them. Manual Desktop smoke runs and
+Release CI also run the [package test](../crates/oven-desktop/tests/package/mod.rs).
+It stages the regular executable in a temporary directory and starts the
+packaged application with `--window-check` to verify startup and shutdown.
+The application excludes the GPUI test harness and benchmark scenes.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 for the Rust toolchain, Cargo cache and Windows shader compiler.
 Desktop smoke uses a separate cache and builds with optimization level 1
@@ -507,18 +516,15 @@ includes `Oven-macOS.zip` (Apple Silicon) and `Oven-Windows-x64.exe` alongside
 the CLI archives. CI uses an ad hoc macOS signature and an unsigned Windows
 installer.
 
-The [window fixture](../crates/oven-desktop/tests/common/mod.rs)
-opens a temporary project whose name includes Chinese characters and a
-space, checks that invalid TOML fails, and validates recent projects and
-traces after exit. On macOS it extracts the archive, verifies its signature and launches the
-bundle through Launch Services with a minimal PATH and a separate test home.
-It checks the selected project and waits for the worker shutdown marker.
-On hosted Windows runners it installs the package twice, checks each launch
-and runs the uninstaller. The package checker seeds a format-2 session in
-the temporary home. The app must reopen both Chinese messages, and the
-original session must remain byte-for-byte intact after the checks, including
-Windows uninstall. For a local macOS package check, run
-`cargo test --release --locked -p oven-desktop --features e2e --test window -- --ignored packaged_window`.
+The [headless fixtures](../crates/oven-desktop/tests/common/mod.rs)
+check recent projects and trace records after exit and require the original
+session to remain byte-for-byte intact. The native package check uses a
+separate temporary home and a project path containing spaces and Chinese
+characters. On macOS it verifies the signature, launches the bundle through
+Launch Services with a minimal PATH and checks the worker shutdown marker.
+On hosted Windows runners it installs and upgrades the package, launches
+it once and runs the uninstaller. For a local macOS package check, run
+`cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window`.
 
 Distribution signing, notarization,
 clean installation, upgrades, real provider calls and interactive input

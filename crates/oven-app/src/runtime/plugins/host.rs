@@ -1,17 +1,18 @@
 //! Services are scoped to one approved instance. The runtime only borrows a host
 //! while the application is awaiting a callback.
 use super::super::shared::Shared;
+use super::storage::Storage;
 use async_trait::async_trait;
+use futures::FutureExt;
 use oven_agent::TurnContext;
 use oven_plugin::{Host, Instance, Request, Result, valid_name};
 use oven_proto::{AppEventKind, TurnId};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Weak,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -19,7 +20,8 @@ use std::{
 pub(in crate::runtime) struct Active {
     instance: Arc<dyn Instance>,
     shared: Weak<Shared>,
-    storage: Option<PathBuf>,
+    disabled: AtomicBool,
+    storage: Option<Storage>,
     workspace: oven_host::Workspace,
 }
 
@@ -40,21 +42,18 @@ impl Active {
         runtime_id: &str,
     ) -> Arc<Self> {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-        let digest = Sha256::new()
-            .chain_update(runtime_id)
-            .chain_update([0])
-            .chain_update(root.as_os_str().as_encoded_bytes())
-            .chain_update([0])
-            .chain_update(origin)
-            .chain_update([0])
-            .chain_update(&instance.manifest().id)
-            .finalize();
+        let storage = Storage::new(home, &root, origin, runtime_id, &instance.manifest().id);
         Arc::new(Self {
             instance,
             shared: Arc::downgrade(shared),
+            disabled: AtomicBool::new(false),
             workspace: oven_host::Workspace::new(root),
-            storage: Some(home.join("plugin-data").join(format!("{digest:x}.json"))),
+            storage: Some(storage),
         })
+    }
+
+    pub(super) fn is_bundled(&self) -> bool {
+        self.storage.is_none()
     }
 
     pub(super) fn bundled_command(
@@ -65,9 +64,23 @@ impl Active {
         Arc::new(Self {
             instance,
             shared: Arc::downgrade(shared),
+            disabled: AtomicBool::new(false),
             workspace: oven_host::Workspace::new(root),
             storage: None,
         })
+    }
+
+    pub(in crate::runtime) fn disable(&self) {
+        self.disabled.store(true, Ordering::Release);
+        self.instance.disable();
+    }
+
+    pub(super) fn disabled_by_user(&self) -> bool {
+        self.disabled.load(Ordering::Acquire)
+    }
+
+    pub(super) fn stopped(&self) -> bool {
+        !self.active() && !self.disabled_by_user()
     }
 
     pub(super) async fn call(
@@ -85,7 +98,19 @@ impl Active {
                 || matches!(key, "after_tool_call" | "after_step" | "before_finish"),
             requests: AtomicUsize::new(0),
         };
-        self.invoke(key, ctx, args, &host).await
+        match std::panic::AssertUnwindSafe(self.invoke(key, ctx, args, &host))
+            .catch_unwind()
+            .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.instance.disable();
+                Err(format!(
+                    "plugin {} panicked during {key}",
+                    self.manifest().id
+                ))
+            }
+        }
     }
 }
 
@@ -102,7 +127,13 @@ impl Host for Invocation<'_> {
     async fn request(&self, request: Request) -> Result<Value> {
         use oven_host::Operation::*;
         let (cap, read) = match &request {
-            Request::Get(_) | Request::Set(..) | Request::Delete(_) => ("kv", None),
+            Request::Get(_)
+            | Request::Set(..)
+            | Request::Delete(_)
+            | Request::Increment(..)
+            | Request::Keys
+            | Request::Clear => ("kv", None),
+            Request::GlobalKv(_) => ("kv_global", None),
             Request::Emit(..) => ("emit", None),
             Request::Status(_) => ("status", None),
             Request::Tool(..) => ("call_tool", None),
@@ -177,8 +208,7 @@ impl Host for Invocation<'_> {
                         return Err("expected a read request".into());
                     }
                     if matches!(op, Glob | Grep) {
-                        let spec =
-                            oven_lua::bundled::definition(oven_lua::bundled::gate(op.name()));
+                        let spec = oven_js::bundled::definition(oven_js::bundled::gate(op.name()));
                         let default = spec.limit.ok_or("missing search limit")? as u64;
                         input["limit"] =
                             json!(input["limit"].as_u64().unwrap_or(default).min(65536));
@@ -202,14 +232,16 @@ impl Host for Invocation<'_> {
                 });
             }
             request => {
-                let path = self
+                let storage = self
                     .owner
                     .storage
-                    .clone()
+                    .as_ref()
                     .ok_or("bundled command has no plugin storage")?;
-                return tokio::task::spawn_blocking(move || super::storage::store(&path, request))
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let cancel = self.step.map_or_else(
+                    || shared.shutdown.child_token(),
+                    |step| step.cancellation.child_token(),
+                );
+                return storage.request(request, cancel).await;
             }
         }
         Ok(Value::Null)
@@ -223,7 +255,7 @@ impl oven_host::Services for Invocation<'_> {
         if !matches!(op, Read | Stat | List | Glob | Grep) {
             return Err("operation unavailable to plugin".into());
         }
-        let name = oven_lua::bundled::gate(op.name());
+        let name = oven_js::bundled::gate(op.name());
         if self
             .owner
             .shared

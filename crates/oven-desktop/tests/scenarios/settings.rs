@@ -1,0 +1,257 @@
+use super::*;
+
+use crate::desktop::Dropdown;
+
+#[gpui::test]
+fn default_mode_applies_to_new_chats_after_restart(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::restart, |run| {
+        if restarted() {
+            after_restart(run)
+        } else {
+            default_mode(run)
+        }
+    });
+}
+
+#[gpui::test]
+fn settings_and_extensions(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::project, preferences);
+}
+
+fn check_config_draft(desktop: &mut Desktop, cx: &mut Context<Desktop>) -> bool {
+    let Some(form) = &desktop.preferences.config else {
+        return false;
+    };
+    let field = form.fields[0].clone();
+    let original = field.read(cx).text.clone();
+    field.update(cx, |f, cx| f.set("42".into(), cx));
+    desktop.show_section(Section::General, cx);
+    desktop.show_section(Section::Config, cx);
+    let kept = !desktop.preferences.busy
+        && desktop
+            .preferences
+            .config
+            .as_ref()
+            .is_some_and(|form| form.fields[0] == field && field.read(cx).text == "42");
+    field.update(cx, |f, cx| f.set(original, cx));
+    kept
+}
+
+fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
+    fixture_home(".settings-test")?;
+    run.step("Given a project with default settings", |desktop, _, cx| {
+        desktop.show_settings(cx);
+        Some(())
+    })?;
+    run.step("When opening General", |desktop, w, cx| {
+        assert!(desktop.preferences.open);
+        assert!(desktop.preferences.section.is_none());
+        assert!(desktop.preferences.config.is_none());
+        assert!(!desktop.preferences.busy);
+        desktop.key(&key("down"), w, cx);
+        desktop.key(&key("enter"), w, cx);
+        Some(())
+    })?;
+    run.step("When opening the default mode picker", |desktop, w, cx| {
+        assert_eq!(desktop.preferences.section, Some(Section::General));
+        desktop.key(&key("down"), w, cx);
+        desktop.key(&key("enter"), w, cx);
+        Some(())
+    })?;
+    run.step("When choosing Ask", |desktop, _, _| {
+        assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Mode));
+        Some(())
+    })?;
+    run.app
+        .simulate_click(gpui::point(px(650.), px(190.)), Default::default());
+    run.step(
+        "Then the default changes and can be reset",
+        |desktop, w, cx| {
+            assert!(desktop.preferences.dropdown.is_none());
+            assert_eq!(
+                cx.global::<crate::runtime::preferences::General>().mode,
+                Some(AgentMode::Ask)
+            );
+            desktop.key(&key("enter"), w, cx);
+            desktop.key(&key("up"), w, cx);
+            desktop.key(&key("enter"), w, cx);
+            assert_eq!(
+                cx.global::<crate::runtime::preferences::General>().mode,
+                None
+            );
+            desktop.key(&key("down"), w, cx);
+            desktop.key(&key("enter"), w, cx);
+            Some(())
+        },
+    )?;
+    run.step("When navigating language choices", |desktop, w, cx| {
+        assert_eq!(desktop.preferences.dropdown, Some(Dropdown::Language));
+        desktop.key(&key("down"), w, cx);
+        desktop.key(&key("up"), w, cx);
+        assert!(
+            desktop
+                .preferences
+                .cursor
+                .map(|i| crate::desktop::Locale::ALL[i])
+                == Some(desktop.lang)
+        );
+        desktop.key(&key("enter"), w, cx);
+        assert!(desktop.preferences.dropdown.is_none());
+        desktop.key(&key("escape"), w, cx);
+        desktop.key(&key("down"), w, cx);
+        desktop.key(&key("down"), w, cx);
+        desktop.key(&key("enter"), w, cx);
+        Some(())
+    })?;
+    run.step(
+        "Then config edits survive section changes",
+        |desktop, w, cx| {
+            if desktop.preferences.busy {
+                return None;
+            }
+            assert_eq!(desktop.preferences.section, Some(Section::Config));
+            assert!(check_config_draft(desktop, cx));
+            desktop.key(&key("escape"), w, cx);
+            desktop.key(&key("tab"), w, cx);
+            desktop.key(&key("enter"), w, cx);
+            Some(())
+        },
+    )?;
+    run.step("When navigating past Plugins", |desktop, w, cx| {
+        assert_eq!(desktop.preferences.section, Some(Section::Plugins));
+        desktop.key(&key("escape"), w, cx);
+        desktop.key(&key("down"), w, cx);
+        desktop.key(&key("enter"), w, cx);
+        Some(())
+    })?;
+    extensions(run)
+}
+
+fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
+    for section in [Section::Mcp, Section::Skills] {
+        run.step("Given a loaded extension catalog", |desktop, _, cx| {
+            assert_eq!(desktop.preferences.section, Some(section));
+            let ext = desktop.preferences.extension.as_ref()?;
+            if ext.busy {
+                return None;
+            }
+            assert!(ext.status.is_none());
+            if section == Section::Mcp {
+                desktop.edit_server(None, cx);
+            } else {
+                desktop.edit_extension(true, cx);
+            }
+            Some(())
+        })?;
+        if section == Section::Mcp {
+            run.step(
+                "When switching from local to remote MCP",
+                |desktop, w, cx| {
+                    let ext = desktop.preferences.extension.as_ref()?;
+                    assert!(!ext.server.as_ref()?.remote);
+                    assert!(ext.fields[0].read(cx).focus.is_focused(w));
+                    desktop.key(&key("tab"), w, cx);
+                    assert!(
+                        desktop.preferences.extension.as_ref()?.fields[1]
+                            .read(cx)
+                            .focus
+                            .is_focused(w)
+                    );
+                    Some(())
+                },
+            )?;
+            run.app
+                .simulate_click(gpui::point(px(600.), px(157.)), Default::default());
+            run.step("Then Tab focuses the URL field", |desktop, w, cx| {
+                let ext = desktop.preferences.extension.as_ref()?;
+                assert!(ext.server.as_ref()?.remote);
+                desktop.key(&key("tab"), w, cx);
+                assert!(
+                    desktop.preferences.extension.as_ref()?.fields[3]
+                        .read(cx)
+                        .focus
+                        .is_focused(w)
+                );
+                Some(())
+            })?;
+            run.step("Then an unnamed server is rejected", |desktop, w, cx| {
+                desktop.save_extension(cx);
+                assert_eq!(
+                    desktop.preferences.extension.as_ref()?.status,
+                    Some(Key::McpBadName)
+                );
+                desktop.key(&key("escape"), w, cx);
+                desktop.edit_extension(true, cx);
+                Some(())
+            })?;
+        }
+        run.step("Then the editor receives focus", |desktop, w, cx| {
+            let ext = desktop.preferences.extension.as_ref()?;
+            assert!(ext.editing);
+            assert!(ext.fields[0].read(cx).focus.is_focused(w));
+            desktop.key(&key("escape"), w, cx);
+            desktop.key(&key("escape"), w, cx);
+            desktop.key(&key("down"), w, cx);
+            if section == Section::Mcp {
+                desktop.key(&key("enter"), w, cx);
+            } else {
+                desktop.close_settings(cx);
+            }
+            Some(())
+        })?;
+    }
+    Ok(())
+}
+
+fn default_mode(run: &mut Scenario) -> anyhow::Result<()> {
+    fixture_home(".settings-test")?;
+    run.step(
+        "Given a user who wants to plan before making changes",
+        |d, _, cx| {
+            assert_eq!(
+                cx.global::<crate::runtime::preferences::General>().mode,
+                None
+            );
+            d.show_settings(cx);
+            d.show_section(Section::General, cx);
+            d.open_dropdown(Dropdown::Mode, cx);
+            Some(())
+        },
+    )?;
+    run.step(
+        "When they choose Plan as the default and close settings",
+        |d, w, cx| {
+            for name in ["down", "down", "enter"] {
+                d.key(&key(name), w, cx);
+            }
+            assert!(d.preferences.dropdown.is_none());
+            d.close_settings(cx);
+            Some(())
+        },
+    )?;
+    run.step(
+        "Then the preference is saved for future conversations",
+        |_, _, _| {
+            (crate::runtime::preferences::load().1.mode == Some(AgentMode::Plan)).then_some(())
+        },
+    )
+}
+
+fn after_restart(run: &mut Scenario) -> anyhow::Result<()> {
+    run.step(
+        "Then a fresh chat starts in Plan after restarting Oven",
+        |d, _, cx| {
+            let chat = &d.chats[&d.active?];
+            if !chat.idle() {
+                return None;
+            }
+            assert_eq!(
+                cx.global::<crate::runtime::preferences::General>().mode,
+                Some(AgentMode::Plan)
+            );
+            assert!(chat.show_empty_chat());
+            assert_eq!(chat.frame.levels.mode, AgentMode::Plan);
+            Some(())
+        },
+    )
+}

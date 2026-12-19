@@ -15,7 +15,7 @@ fn turn() -> TurnContext {
     )
 }
 
-async fn store(user: bool) -> (tempdir::TempDir, LuaTool) {
+async fn store(user: bool) -> (tempdir::TempDir, JsTool) {
     let tmp = tempdir::TempDir::new("memory-read-tool").unwrap();
     let workspace = tmp.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();

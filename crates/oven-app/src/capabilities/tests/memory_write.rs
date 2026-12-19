@@ -18,7 +18,7 @@ fn turn() -> TurnContext {
     )
 }
 
-async fn tool(source: Option<&str>) -> (tempdir::TempDir, LuaTool) {
+async fn tool(source: Option<&str>) -> (tempdir::TempDir, JsTool) {
     let tmp = tempdir::TempDir::new("memory-write-tool").unwrap();
     let workspace = tmp.path().join("workspace");
     let loaded = MemoryStore::load(MemoryRoots {
