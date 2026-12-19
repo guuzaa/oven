@@ -28,8 +28,8 @@ It can edit files, run shell commands, delegate tasks to
 ## Install
 
 The [desktop preview](docs/desktop.md#install-the-desktop-preview) includes
-the CLI on Apple Silicon Macs, Windows x64 and ARM64, and Ubuntu x64.
-To install just the CLI, including on Intel Macs, other Linux distributions
+the CLI on Apple Silicon Macs and Windows x64 and ARM64.
+To install just the CLI, including on Intel Macs, Linux
 and headless machines, run the command for your platform.
 
 **macOS and Linux**

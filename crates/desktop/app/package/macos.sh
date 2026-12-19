@@ -25,11 +25,10 @@ case "${1:-}" in
     *) echo "Usage: $0 [--distribution]" >&2; exit 2 ;;
 esac
 if [[ "${1:-}" != "--smoke-test" ]]; then
-    cargo build -p oven-cli --release --locked --target-dir "$target"
-    cargo build -p oven-desktop --release --locked --target-dir "$target"
+    cargo build --release --locked -p oven-desktop -p oven-cli --target-dir "$target"
 fi
-lipo -verify_arch arm64 "$target/release/oven"
-lipo -verify_arch arm64 "$target/release/oven-desktop"
+lipo "$target/release/oven" -verify_arch arm64
+lipo "$target/release/oven-desktop" -verify_arch arm64
 # Stage from scratch so local files cannot leak into a signed bundle.
 stage=$(mktemp -d "$target/release/oven-bundle.XXXXXX")
 trap 'rm -rf "$stage"' EXIT

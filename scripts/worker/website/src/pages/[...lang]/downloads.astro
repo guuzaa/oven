@@ -28,7 +28,7 @@ export function getStaticPaths() {
           {m.preview()}
         </span>
       </div>
-      <div class="grid gap-5 md:grid-cols-2">
+      <div class="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
         {desktopPackages.map((pkg) => {
           const Icon = pkg.os === "macOS" ? Laptop : Monitor;
           return (

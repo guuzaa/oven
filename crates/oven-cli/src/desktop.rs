@@ -64,13 +64,17 @@ pub(crate) fn launch(project: &Path) -> ExitCode {
     match discover() {
         Some(exe) => open(&exe, project),
         None => {
-            if MAC || WINDOWS || LINUX {
+            if MAC || WINDOWS {
                 eprintln!(
                     "error: Oven Desktop not found. Install it from https://github.com/guuzaa/oven/releases or run oven tui"
                 );
+            } else if LINUX {
+                eprintln!(
+                    "error: Oven Desktop not found. Set OVEN_DESKTOP to a local build or run oven tui"
+                );
             } else {
                 eprintln!(
-                    "error: Oven Desktop is packaged for Apple Silicon Macs, Windows x64/ARM64 and Ubuntu x64. Use oven tui on this platform"
+                    "error: Oven Desktop is packaged for Apple Silicon Macs and Windows x64/ARM64. Use oven tui on this platform"
                 );
             }
             ExitCode::FAILURE

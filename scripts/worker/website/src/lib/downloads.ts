@@ -29,15 +29,15 @@ function renderDesktop(apps: ReturnType<typeof files>) {
     action.hidden = false;
     state.hidden = true;
     card.querySelector<HTMLElement>("[data-size]")!.textContent = " · " + size(file.size);
-    if (os === card.dataset.os || (card.dataset.os === "Ubuntu" && /Ubuntu/.test(navigator.userAgent))) {
+    if (os === card.dataset.os) {
       action.classList.remove("outline-action");
       card.classList.add("border-brand!");
     }
   }
 }
 
-// The standalone CLI also covers Linux distributions without a desktop package.
-if (hero && os === "Linux" && !/Ubuntu/.test(navigator.userAgent)) {
+// Offer the standalone CLI first on Linux.
+if (hero && os === "Linux") {
   const cli = hero.parentElement?.querySelector<HTMLAnchorElement>('a[href="#install"]');
   if (cli) {
     hero.before(cli);

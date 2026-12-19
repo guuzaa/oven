@@ -43,7 +43,7 @@ export default {
     fast: "はじめから高速",
     desktop: "デスクトップ版を入手",
     cli: "CLI をインストール",
-    platforms: "デスクトップ版 ·\n Apple シリコン搭載 Mac、Windows x64/ARM64、Ubuntu x64",
+    platforms: "デスクトップ版 ·\n Apple シリコン搭載 Mac、Windows x64/ARM64",
     systems: "CLI · macOS、Linux、Windows",
     providers: "対応プロバイダー",
     note: "プロジェクトメモ · CLI",
@@ -101,12 +101,11 @@ export default {
   download: {
     title: "ダウンロード",
     description:
-      "Apple シリコン搭載 Mac、Windows x64/ARM64、Ubuntu x64 用の Oven デスクトップ版を入手するか、macOS、Windows、Linux 用 CLI をインストールできます。",
+      "Apple シリコン搭載 Mac、Windows x64/ARM64 用の Oven デスクトップ版を入手するか、macOS、Windows、Linux 用 CLI をインストールできます。",
     forOS: "{os:string} 版をダウンロード",
     mac: "展開して Oven.app を「アプリケーション」に移動します。",
     signed: "アドホック署名済み",
     windows: "インストーラーを開き、手順に従います。",
-    ubuntu: "Ubuntu 20.04 以降で、ダウンロードした DEB をシステムのインストーラーで開きます。",
     unsigned: "未署名のインストーラー",
     preview: "プレビュー",
     checking: "提供状況を確認中…",
@@ -268,7 +267,7 @@ export default {
     heading: "Oven ドキュメント",
     intro: "初めて見るコード、どこから読む？ まずは Oven にプログラムの入口を探してもらいましょう。",
     getDesktop:
-      "[Oven デスクトップ版](/downloads#desktop)をダウンロードします。対応機種は Apple シリコン搭載 Mac、Windows x64/ARM64、Ubuntu x64 です。起動したら**プロジェクトを開く**をクリックし、信頼できるフォルダを選びます。",
+      "[Oven デスクトップ版](/downloads#desktop)をダウンロードします。対応機種は Apple シリコン搭載 Mac、Windows x64/ARM64 です。起動したら**プロジェクトを開く**をクリックし、信頼できるフォルダを選びます。",
     getCli:
       "[CLI をインストール](/downloads#install)したら、ターミナルを開き直してプロジェクトのディレクトリに移動します。",
     setupDesktop:

@@ -1,7 +1,8 @@
 # Oven desktop preview
 
 [oven-desktop](../crates/desktop/app/) is a GPUI client for
-Apple Silicon Macs, Windows x64 and ARM64, and Ubuntu x64. It shares the agent, provider settings,
+Apple Silicon Macs and Windows x64 and ARM64. Ubuntu x64 builds are available
+from source. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
 
@@ -114,7 +115,6 @@ for terminal use on a wider range of platforms.
 | macOS on Apple Silicon | `Oven-macOS-arm64.zip` | Extract the ZIP and move Oven.app to Applications. |
 | Windows x64 | `Oven-Windows-x64.exe` | Run the per-user installer and launch Oven from Start. |
 | Windows ARM64 | `Oven-Windows-arm64.exe` | Choose the native ARM64 installer on Arm PCs. |
-| Ubuntu x86-64 | `Oven-Ubuntu-x64.deb` | Run `sudo apt install ./Oven-Ubuntu-x64.deb` in the download directory. |
 
 On macOS add the following line to `~/.zshrc` to use the bundled CLI.
 
@@ -123,17 +123,13 @@ export PATH="/Applications/Oven.app/Contents/Helpers:$PATH"
 ```
 
 On Windows leave **Add the Oven CLI to my PATH** checked. The default CLI
-location is `%LOCALAPPDATA%\Programs\Oven\bin\oven.exe`. Ubuntu installs
-`/usr/bin/oven`, `/usr/bin/oven-desktop` and an application menu entry.
+location is `%LOCALAPPDATA%\Programs\Oven\bin\oven.exe`.
 Reopen the terminal and run `oven --version`. From a project directory,
 `oven desktop` opens the desktop app and `oven tui` opens the terminal chat.
 See [launch options](oven-cli.md#mode-selection) for custom installations.
 
-Ubuntu packages target 20.04 and later. Desktop needs X11 or Wayland and
-a graphics driver supported by GPUI. Ubuntu 20.04's stock Mesa 21.2
-software renderer failed to create a window in our virtual display tests.
-Use a supported GPU driver or `oven tui`. Run `/usr/bin/oven-desktop` directly
-to see window startup errors in the terminal.
+On Linux, download the [standalone CLI](../README.md#install) or build
+the desktop client from source. See [Desktop prerequisites](#desktop-prerequisites).
 
 Preview builds may have an ad hoc macOS signature or an unsigned installer.
 The OS may block them. Use a trusted signed distribution or build from source.
@@ -144,7 +140,7 @@ After upgrading, open the same project and check an existing conversation
 and its attachments. Updates are manual.
 
 **Uninstall.** Quit Oven. On macOS remove Oven.app and its PATH line.
-On Windows use Installed apps. On Ubuntu run `sudo apt remove oven-desktop`.
+On Windows use Installed apps.
 Removing the desktop package also removes the bundled CLI. Keep the user
 and project data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
 
@@ -658,19 +654,11 @@ user's certificate store and pass `-Distribution`. It signs both executables, th
 uninstaller and checks the executables and installer for valid signatures,
 timestamps and expected signer. Keep the private key in the signing environment.
 
-On Ubuntu x64 install the build dependencies in
-[desktop setup](../.github/actions/desktop-setup/action.yml). For a local
-build run `cargo build --locked -p oven-desktop -p oven-cli` and then
-`target/debug/oven desktop`. The [packaging action](../.github/actions/desktop-package/action.yml)
-uses `cargo zigbuild --target x86_64-unknown-linux-gnu.2.28` for both
-executables. It checks their glibc symbol requirements before building
-the DEB with xz compression for Ubuntu 20.04 compatibility.
-
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) tests `oven-desktop`,
 `oven-ui`, `oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
 debug settings. This enables GPUI's element selectors for layout and click
 tests. The workflow also runs Clippy on Windows and compiles the render
-benchmark on both platforms without launching it. Pushes, pull requests
+benchmark on all three platforms without launching it. Pushes, pull requests
 and manual runs all skip packaging.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
@@ -680,9 +668,11 @@ packaged application with `--window-check` to verify startup and shutdown.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 with separate debug and release caches.
 
-Release CI builds all four packages, including native Windows ARM64.
-It checks installation, dynamic linking, the bundled CLI and removal
-on Ubuntu 20.04 and 24.04, and opens a window under Xvfb on 24.04.
+Each desktop job builds `oven-desktop` and `oven-cli` (including the TUI)
+in one Cargo invocation. The macOS ARM64 and Windows x64 and ARM64 jobs
+also archive that CLI for standalone downloads. Standalone Linux builds
+use Zig to target glibc 2.28 or musl. Intel macOS has a separate CLI build.
+
 Each package is uploaded as a workflow artifact for diagnosis. Publication
 requires all desktop checks and standalone CLI builds to pass.
 
@@ -712,6 +702,11 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
 - [Windows](https://gpui.rs/docs/platforms/windows/) needs MSVC and the
   Windows SDK with fxc.exe for release builds. Test on a Direct3D 11
   capable machine.
+- Ubuntu x64 builds from source need X11 or Wayland and a GPU driver supported by
+  GPUI. Install the [build dependencies](../.github/actions/desktop-setup/action.yml),
+  run `cargo build --locked -p oven-desktop -p oven-cli`, then run
+  `target/debug/oven desktop`. Ubuntu 20.04's Mesa 21.2 software renderer
+  failed to create a window in our virtual display tests.
 
 ## Attaching a window
 

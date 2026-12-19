@@ -22,7 +22,7 @@
 - Use `oven -s ID` or `oven -c` to follow saved messages in read-only mode while another terminal or Desktop writes to the session. Press `q` to exit and reopen the session after the writer closes to resume editing.
 
 ### Downloads and documentation
-- Desktop packages now include the matching CLI. Added packages for Windows ARM64 and Ubuntu x64.
+- Desktop packages now include the matching CLI. Added a Windows ARM64 installer.
 - Use `oven desktop -C <directory>` to launch the desktop app without waiting for it to exit. Use `oven tui` for terminal chat.
 
 ## [0.3.0] - 2026-12-19

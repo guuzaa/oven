@@ -23,14 +23,6 @@ export const desktopPackages = [
     instructions: "windows",
     signing: "unsigned",
   },
-  {
-    name: "Oven-Ubuntu-x64.deb",
-    os: "Ubuntu",
-    arch: "x64",
-    format: "DEB",
-    instructions: "ubuntu",
-    signing: "unsigned",
-  },
 ] as const;
 
 export function desktopName(name: string) {

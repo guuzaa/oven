@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { describe, files, platform } from "../src/lib/assets.ts";
+import { describe, desktopPackages, files, platform } from "../src/lib/assets.ts";
 
 test("Desktop packages and CLI archives stay separate", () => {
   assert.equal(describe("Oven-macOS.zip").label, "macOS · Apple Silicon");
   assert.equal(describe("Oven-macOS-arm64.zip").label, "macOS · Apple Silicon");
   assert.equal(describe("Oven-Windows-x64.exe").group, "Desktop");
   assert.equal(describe("Oven-Windows-arm64.exe").label, "Windows · ARM64");
-  assert.equal(describe("Oven-Ubuntu-x64.deb").label, "Ubuntu · x64");
+  assert.equal(describe("oven-v0.3.1-x86_64-unknown-linux-gnu.tar.gz").label, "Linux · x64 · glibc");
   assert.equal(describe("oven-v0.1.7-x86_64-apple-darwin.tar.gz").label, "macOS · Intel");
   assert.equal(
     describe("oven-v0.1.7-aarch64-unknown-linux-musl.tar.gz").label,
@@ -32,12 +32,11 @@ test("mobile devices and iPad desktop mode get all downloads", () => {
 });
 
 test("desktop links are pinned to the release and only include published platforms", () => {
-  const packages = [
-    "Oven-macOS-arm64.zip",
-    "Oven-Windows-x64.exe",
-    "Oven-Windows-arm64.exe",
-    "Oven-Ubuntu-x64.deb",
-  ];
+  const packages = ["Oven-macOS-arm64.zip", "Oven-Windows-x64.exe", "Oven-Windows-arm64.exe"];
+  assert.deepEqual(
+    desktopPackages.map((pkg) => pkg.name),
+    packages,
+  );
   for (const names of [[], packages.slice(0, 1), packages.slice(1), packages]) {
     const assets = [...names, "oven-v0.2.0-x86_64-pc-windows-msvc.zip"].map((name) => ({
       name,
