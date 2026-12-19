@@ -40,5 +40,25 @@ pub struct ResponseMetrics {
 }
 
 pub fn chat_title(text: &str) -> String {
-    text.chars().take(48).collect()
+    text.split(['\r', '\n'])
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```") && !line.starts_with("~~~"))
+        .unwrap_or_default()
+        .chars()
+        .take(48)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chat_title;
+
+    #[test]
+    fn title_skips_fence_markers_and_stays_on_one_line() {
+        assert_eq!(
+            chat_title("解释这段代码\n```rs\nfn main() {}\n```"),
+            "解释这段代码"
+        );
+        assert_eq!(chat_title("~~~py\r\n\r\nprint('🦀')\r\n~~~"), "print('🦀')");
+    }
 }

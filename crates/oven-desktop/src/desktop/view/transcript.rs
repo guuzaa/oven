@@ -3,6 +3,7 @@ use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, co
 use crate::{desktop::activity::Page, ui};
 mod files;
 mod selection;
+mod syntax;
 pub use files::FileList;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
@@ -202,7 +203,7 @@ impl Reading {
                         b.child(self.text(
                             (index, 0, 0),
                             row.body.clone(),
-                            vec![],
+                            syntax::user_message(&row.body, t),
                             (style, false),
                             bubble,
                             view,
@@ -211,6 +212,60 @@ impl Reading {
             )
             .into_any_element()
     }
+    fn code_block(
+        &self,
+        id: BlockId,
+        language: String,
+        mut code: markdown::RichText,
+        style: TranscriptContext,
+        view: WeakEntity<crate::Desktop>,
+    ) -> Div {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let (index, _, part) = id;
+        let source = code.text.clone();
+        // Keep the final newline for copying without laying out an extra line.
+        if code.text.ends_with('\n') {
+            code.text.pop();
+        }
+        syntax::highlight(&code.text, &language, 0, t, &mut code.styles);
+        let copy = t
+            .button(("copy-code", part), lang.get(Key::Copy), false)
+            .debug_selector(move || format!("copy-code-{index}-{part}"))
+            .h(px(24.))
+            .px_2()
+            .gap_1()
+            .text_size(px(12.))
+            .text_color(rgb(t.muted))
+            .child(Icon::Copy.draw(13.))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(source.clone()))
+            });
+        let header = bar()
+            .h(px(28.))
+            .line_height(px(16.))
+            .pl_3()
+            .pr_1()
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .child(
+                t.muted(language)
+                    .font_weight(FontWeight::MEDIUM)
+                    .flex_1()
+                    .truncate(),
+            )
+            .child(copy);
+        let body = self
+            .selectable(id, code.text, code.styles, (style, true), div(), view)
+            .pt_1()
+            .pb_2();
+        markdown::code_block(column().w_full(), t)
+            .debug_selector(move || format!("code-block-{index}-{part}"))
+            .border_1()
+            .border_color(rgb(t.line))
+            .child(header)
+            .child(body)
+    }
+
     fn assistant_message(
         &self,
         index: usize,
@@ -242,8 +297,9 @@ impl Reading {
                 .w_full()
                 .text_size(px(t.chat_size))
                 .line_height(px(t.chat_size + 10.));
-            let (language, block) = match block {
-                Block::Text(text) => (None, text),
+            let id = (index, page.start, part);
+            let block = match block {
+                Block::Text(text) => text,
                 Block::Heading(level, text) => {
                     use pulldown_cmark::HeadingLevel::*;
                     let size = match level {
@@ -255,60 +311,29 @@ impl Reading {
                     container = markdown::heading(container, size)
                         .line_height(px(size + 8.))
                         .when(!first || part > 0, |b| b.mt_2());
-                    (None, text)
+                    text
                 }
-                Block::Code(language, text) => (Some(language), text),
+                Block::Code(language, text) => {
+                    message =
+                        message.child(self.code_block(id, language, text, style, view.clone()));
+                    part += 1;
+                    continue;
+                }
                 Block::Table(table) => {
                     let count = table.rows.len() * table.columns.len();
-                    message = message.child(self.table(
-                        (index, page.start, part),
-                        table,
-                        style,
-                        view.clone(),
-                    ));
+                    message = message.child(self.table(id, table, style, view.clone()));
                     part += count;
                     continue;
                 }
             };
-            let id = (index, page.start, part);
-            if let Some(language) = language {
-                let source = block.text.clone();
-                container =
-                    markdown::code_block(container.flex().flex_col().min_h_0().min_w_0(), t).child(
-                        bar()
-                            .pl_3()
-                            .pr_1()
-                            .child(t.muted(language).flex_1().truncate())
-                            .child(
-                                t.button(("copy-code", part), lang.get(Key::Copy), false)
-                                    .child(Icon::Copy.draw(14.))
-                                    .on_click(move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            source.clone(),
-                                        ))
-                                    }),
-                            ),
-                    );
-                message = message.child(self.text(
-                    id,
-                    block.text,
-                    block.styles,
-                    (style, true),
-                    container,
-                    view.clone(),
-                ));
-            } else {
-                // Ordinary paragraphs and headings need just one layout node
-                // for both typography and selection. Code keeps its toolbar.
-                message = message.child(self.selectable(
-                    id,
-                    block.text,
-                    block.styles,
-                    (style, false),
-                    container,
-                    view.clone(),
-                ));
-            }
+            message = message.child(self.selectable(
+                id,
+                block.text,
+                block.styles,
+                (style, false),
+                container,
+                view.clone(),
+            ));
             part += 1;
         }
         if let RowKind::Question(options) = &row.kind {

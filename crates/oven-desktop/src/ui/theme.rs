@@ -1,7 +1,9 @@
 use gpui::WindowAppearance;
+use limn::TokenKind;
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
+    dark: bool,
     pub chat_size: f32,
     pub page: u32,
     pub surface: u32,
@@ -26,6 +28,23 @@ pub struct Theme {
     pub removed: u32,
 }
 impl Theme {
+    pub fn syntax_color(self, kind: TokenKind) -> Option<u32> {
+        use TokenKind as K;
+        let (light, dark) = match kind {
+            K::Plain | K::Punctuation | K::Operator => return None,
+            K::Keyword => (0x7135a5, 0xe1baff),
+            K::Func | K::Section => (0x165692, 0x9dd4ff),
+            K::Type | K::Property => (0x005e69, 0xabe6eb),
+            K::String => (0x16613e, 0x90e3c4),
+            K::Variable => (0x334777, 0xcedcfa),
+            K::Number | K::Constant | K::Escape => (0x8b4407, 0xffcb94),
+            K::Comment => (0x555963, 0xbec1cb),
+            K::Inserted => return Some(self.good),
+            K::Deleted | K::Error => return Some(self.bad),
+        };
+        Some(if self.dark { dark } else { light })
+    }
+
     #[cfg(any(target_os = "macos", test))]
     pub fn glass_tint(self) -> gpui::Rgba {
         gpui::rgb(self.surface).opacity(0.76)
@@ -54,6 +73,7 @@ impl Theme {
         use WindowAppearance::*;
         match appearance {
             Dark | VibrantDark => Self {
+                dark: true,
                 chat_size: super::BODY,
                 page: 0x202022,
                 surface: 0x19191b,
@@ -78,6 +98,7 @@ impl Theme {
                 removed: 0x42282b,
             },
             Light | VibrantLight => Self {
+                dark: false,
                 chat_size: super::BODY,
                 page: 0xffffff,
                 surface: 0xf7f7f7,
@@ -139,6 +160,18 @@ mod tests {
                 let bg = u32::from(gpui::rgb(behind).blend(t.glass_tint())) >> 8;
                 for text in [t.ink, t.muted, t.accent] {
                     check(text, bg);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn syntax_stays_readable_in_code_bubbles_and_selections() {
+        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+            let t = Theme::new(appearance);
+            for kind in TokenKind::all_semantic() {
+                for bg in [t.faint, t.bubble, t.highlight] {
+                    check(t.syntax_color(kind).unwrap_or(t.ink), bg);
                 }
             }
         }

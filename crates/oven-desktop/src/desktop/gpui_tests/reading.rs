@@ -1,5 +1,42 @@
 use super::*;
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let mut source = String::new();
+    let mut heights = Vec::new();
+    for (chunk, fence) in [
+        ("    let msg = \"你好", ""),
+        ("🦀\";\n    println!(\"{msg}\");", ""),
+        ("\n", "```"),
+        ("\n", "```"),
+    ] {
+        source.push_str(chunk);
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            frame.live = vec![Arc::new(Row::new(
+                RowKind::Assistant,
+                format!("```rust\n{source}{fence}"),
+            ))];
+            chat.update(frame, cx);
+        });
+        let block = ui.cx.debug_bounds("code-block-0-0").unwrap();
+        heights.push(block.size.height);
+        let copy = ui.cx.debug_bounds("copy-code-0-0").unwrap();
+        ui.cx.simulate_click(copy.center(), Default::default());
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(source.as_str())
+        );
+    }
+    // The fence's newline costs no height. A deliberate blank line still does.
+    let line = heights[1] - heights[0];
+    assert!(line > px(0.));
+    assert_eq!(heights[2], heights[1]);
+    assert_eq!(heights[3], heights[2] + line);
+}
+
 #[gpui::test]
 fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppContext) {
     // Given a reader partway through a thousand messages.

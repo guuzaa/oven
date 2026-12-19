@@ -92,9 +92,11 @@ pub(crate) fn run(
                 .block_on(preferences)
                 .expect("load desktop preferences");
             let text = cx.text_system().clone();
-            owner
-                .rt
-                .spawn_blocking(move || ui::prewarm_text(&text, lang));
+            owner.rt.spawn_blocking(move || {
+                ui::prewarm_text(&text, lang);
+                // Build the shared grammar registry off the first code block's render path.
+                let _ = limn::lang::all();
+            });
             crate::desktop::commands::install(cx);
             cx.set_global(lang);
             cx.set_global(general);
