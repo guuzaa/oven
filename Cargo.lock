@@ -5116,11 +5116,13 @@ dependencies = [
  "oven-llm",
  "oven-server",
  "oven-tui",
+ "portable-pty",
  "tempdir",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "tracing",
  "unicode-width",
+ "vt100",
 ]
 
 [[package]]

@@ -227,4 +227,42 @@ mod tests {
         assert_eq!(m.close_at(true), Some(Instant::now() + GRACE));
         assert_eq!(m.close_at(false), Some(Instant::now()));
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn expiry_wins_over_a_join_already_queued_at_the_deadline() {
+        use oven_proto::{AppPhase, TurnId};
+        let root = tempfile::tempdir().unwrap();
+        let seed = oven_app::AppBuilder::new(root.path())
+            .open_interactive()
+            .await
+            .unwrap();
+        let mut state = seed.state();
+        seed.shutdown().await;
+        state.levels.phase = AppPhase::Awaiting { turn_id: TurnId(1) };
+        state.levels.session.id = Some("waiting".into());
+        let (app, mut bridge) = App::connected(root.path().to_owned(), state, None, Vec::new());
+        let (tx, rx) = mpsc::channel(4);
+        let actor = tokio::spawn(run(app, rx, crate::Directory::default()));
+        let (first, mut updates) = mpsc::channel(4);
+        tx.send(Request::Join(1, first)).await.unwrap();
+        updates.recv().await.unwrap();
+        tx.send(Request::Leave(1)).await.unwrap();
+        while updates.recv().await.is_some() {}
+        tokio::time::advance(GRACE - Duration::from_secs(1)).await;
+        let (second, mut resumed) = mpsc::channel(4);
+        tx.send(Request::Join(2, second)).await.unwrap();
+        resumed.recv().await.unwrap();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(!actor.is_finished());
+        tx.send(Request::Leave(2)).await.unwrap();
+        while resumed.recv().await.is_some() {}
+        tokio::time::advance(GRACE).await;
+        let (late, mut replies) = mpsc::channel(4);
+        let _ = tx.try_send(Request::Join(3, late));
+        let (action, reply) = bridge.calls.recv().await.unwrap();
+        assert!(matches!(action, Action::Detach));
+        reply.send(Ok(CommandResult::Applied)).unwrap();
+        actor.await.unwrap();
+        assert!(replies.recv().await.is_none());
+    }
 }

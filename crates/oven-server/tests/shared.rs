@@ -130,10 +130,25 @@ async fn run() {
             panic!("{message}")
         }
     };
+    let oven_app::CommandResult::Accepted(queued) = a
+        .apply(Command::Schedule {
+            input: Input::Chat("queued during approval".into()),
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("input must queue during approval")
+    };
+    a.watch_state()
+        .wait_for(|s| s.queued_inputs.iter().any(|row| row.id == queued))
+        .await
+        .unwrap();
     let b = oven_client::open(&root, Some(&id), false).await.unwrap();
     let _events = b.subscribe();
     assert!(b.is_read_only());
     assert!(b.state().pending_request.is_some());
+    assert!(b.state().queued_inputs.iter().any(|row| row.id == queued));
     assert!(b.apply(Command::Rewind).await.is_err());
     // Rename travels through the transport even from a read-only client.
     assert!(b.rename_session(&id, Some("denied".into())).await.is_err());
@@ -143,6 +158,10 @@ async fn run() {
         .wait_for(|s| !s.levels.session.read_only)
         .await
         .unwrap();
+    assert!(matches!(
+        b.apply(Command::Withdraw { id: queued }).await.unwrap(),
+        oven_app::CommandResult::Withdrawn(_)
+    ));
     let returning = oven_client::open(&root, Some(&id), false).await.unwrap();
     assert!(returning.is_read_only());
     returning.shutdown().await;
@@ -222,6 +241,9 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     let socket = directory().unwrap().join("sessions");
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
     let server = tokio::spawn(async move {
+        let (mut incompatible, _) = listener.accept().await.unwrap();
+        send(&mut incompatible, &(VERSION + 1)).await.unwrap();
+        assert!(read::<_, Open>(&mut incompatible).await.is_err());
         for seq in [10, 12] {
             let (mut io, _) = listener.accept().await.unwrap();
             send(&mut io, &VERSION).await.unwrap();
@@ -246,6 +268,10 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
             }
         }
     });
+    let Err(error) = oven_client::open(root, Some(id), false).await else {
+        panic!("incompatible endpoint accepted")
+    };
+    assert!(error.to_string().contains("incompatible"));
     let client = oven_client::open(root, Some(id), false).await.unwrap();
     let mut events = client.subscribe();
     assert!(client.rewind().await.is_err());

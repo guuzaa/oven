@@ -28,3 +28,5 @@ unicode-width = { workspace = true, features = ["cjk"] }
 [dev-dependencies]
 tempdir = { workspace = true }
 toml = { workspace = true }
+portable-pty = "0.9"
+vt100 = "0.16.2"

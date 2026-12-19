@@ -112,6 +112,31 @@ mod tests {
     }
 
     #[test]
+    fn thinking_and_text_replay_in_emission_order() {
+        let mut stream = Stream::default();
+        for text in ["consider", " this"] {
+            let AppEventKind::Agent(mut env) = delta(1, text) else {
+                unreachable!()
+            };
+            env.event = AgentEvent::Stream(StreamEvent::ThinkingDelta { text: text.into() });
+            stream.push(&AppEventKind::Agent(env), true);
+        }
+        stream.push(&delta(1, "answer"), true);
+        let replay = stream.snapshot().unwrap();
+        assert_eq!(replay.len(), 2);
+        let AppEventKind::Agent(first) = &replay[0] else {
+            unreachable!()
+        };
+        assert_eq!(
+            first.event,
+            AgentEvent::Stream(StreamEvent::ThinkingDelta {
+                text: "consider this".into()
+            })
+        );
+        assert_eq!(replay[1], delta(1, "answer"));
+    }
+
+    #[test]
     fn replay_preserves_turn_boundaries_and_never_renumbers_events() {
         let mut stream = Stream::default();
         stream.push(&delta(1, "a"), true);
