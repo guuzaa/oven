@@ -658,23 +658,24 @@ timestamps and expected signer. Keep the private key in the signing environment.
 `oven-ui`, `oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
 debug settings. This enables GPUI's element selectors for layout and click
 tests. The workflow also runs Clippy on Windows and compiles the render
-benchmark on all three platforms without launching it. Pushes, pull requests
-and manual runs all skip packaging.
+benchmark on all three platforms without launching it. Packaging is off by
+default. On manual runs, select `check-package` to run the
+[package test](../crates/desktop/app/tests/package/mod.rs) on macOS and
+Windows x64. It launches the packaged application with `--window-check`
+to verify startup and shutdown.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
 packages on version tags using the workspace release profile with ThinLTO.
-The [package test](../crates/desktop/app/tests/package/mod.rs) launches the
-packaged application with `--window-check` to verify startup and shutdown.
-Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
-with separate debug and release caches.
+The release workflow skips window tests. Each workflow configures its own
+build environment and Cargo cache.
 
 Each desktop job builds `oven-desktop` and `oven-cli` (including the TUI)
 in one Cargo invocation. The macOS ARM64 and Windows x64 and ARM64 jobs
 also archive that CLI for standalone downloads. Standalone Linux builds
 use Zig to target glibc 2.28 or musl. Intel macOS has a separate CLI build.
 
-Each package is uploaded as a workflow artifact for diagnosis. Publication
-requires all desktop checks and standalone CLI builds to pass.
+Publication requires all three desktop packages and all nine CLI archives
+to build and upload successfully.
 
 The [headless fixtures](../crates/desktop/app/tests/common/mod.rs)
 check recent projects and trace records after exit and require the original
@@ -703,7 +704,7 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
   Windows SDK with fxc.exe for release builds. Test on a Direct3D 11
   capable machine.
 - Ubuntu x64 builds from source need X11 or Wayland and a GPU driver supported by
-  GPUI. Install the [build dependencies](../.github/actions/desktop-setup/action.yml),
+  GPUI. Install the [build dependencies](../.github/workflows/desktop-smoke.yml),
   run `cargo build --locked -p oven-desktop -p oven-cli`, then run
   `target/debug/oven desktop`. Ubuntu 20.04's Mesa 21.2 software renderer
   failed to create a window in our virtual display tests.

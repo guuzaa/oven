@@ -2,6 +2,11 @@ name: Desktop smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      check-package:
+        description: Build and launch the packaged app on macOS and Windows
+        type: boolean
+        default: false
   push:
     branches: [master]
     paths:
@@ -12,7 +17,6 @@ on:
         "Cargo.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
-        ".github/actions/desktop-setup/**",
         ".github/workflows/desktop-smoke.yml",
       ]
   pull_request:
@@ -24,7 +28,6 @@ on:
         "Cargo.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
-        ".github/actions/desktop-setup/**",
         ".github/workflows/desktop-smoke.yml",
       ]
 
@@ -46,13 +49,56 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/desktop-setup
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          profile: debug
+          toolchain: "1.100.1"
+          components: clippy
+
+      - name: Cache Cargo registry for desktop smoke
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/registry
+          key: desktop-debug-${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            desktop-debug-${{ runner.os }}-${{ runner.arch }}-cargo-
+
+      - name: Install Ubuntu desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libx11-xcb-dev
+
+      - name: Locate Windows SDK shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $architectures = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64', 'x64' } else { 'x64' }
+          foreach ($arch in $architectures) {
+            $fxc = Get-ChildItem -ErrorAction SilentlyContinue "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$arch\fxc.exe" |
+              Sort-Object FullName | Select-Object -Last 1
+            if ($fxc) { break }
+          }
+          if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+          $fxc.DirectoryName >> $env:GITHUB_PATH
+
       - name: Lint Windows desktop code and tests
         if: runner.os == 'Windows'
         run: cargo clippy --locked -p oven-desktop -p oven-ui -p oven-icons --all-targets -- -D warnings
+
       - name: Test desktop scenarios and model encoders
         run: cargo test --locked -p oven-desktop -p oven-ui -p oven-icons -p oven-llm
+
       - name: Compile the native render benchmark without opening a window
         run: cargo test --locked -p oven-desktop --bench render --no-run
+
+      - name: Verify the packaged application in a temporary workspace
+        if: inputs.check-package && runner.os != 'Linux'
+        shell: bash
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          cargo build --release --locked -p oven-cli
+          cargo test --release --locked -p oven-desktop --test window -- --ignored packaged_window

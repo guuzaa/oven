@@ -62,7 +62,7 @@ jobs:
           path: ~/.cargo/registry
           key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-              release-${{ matrix.target }}-
+            release-${{ matrix.target }}-
 
       - name: Install Zig
         if: runner.os == 'Linux'
@@ -95,10 +95,18 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo build -p oven-cli --locked --release --target ${{ matrix.target }}
 
-      - uses: ./.github/actions/cli-package
+      - name: Archive CLI
+        shell: bash
+        run: |
+          mkdir -p "dist/oven-$BUILD_TARGET"
+          cp "target/$BUILD_TARGET/release/oven" "dist/oven-$BUILD_TARGET/"
+          tar -C dist -czf "oven-$GITHUB_REF_NAME-$BUILD_TARGET.tar.gz" "oven-$BUILD_TARGET"
+
+      - uses: actions/upload-artifact@v4
         with:
-          target: ${{ matrix.target }}
-          bin-dir: target/${{ matrix.target }}/release
+          name: oven-${{ matrix.target }}
+          path: oven-*-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
 
   build-desktop:
     needs: verify-version
@@ -127,22 +135,75 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/desktop-setup
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache Cargo dependencies and desktop release builds
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target/desktop/release/build
+            target/desktop/release/deps
+            target/desktop/release/.fingerprint
+          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Locate Windows SDK shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $architectures = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64', 'x64' } else { 'x64' }
+          foreach ($arch in $architectures) {
+            $fxc = Get-ChildItem -ErrorAction SilentlyContinue "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$arch\fxc.exe" |
+              Sort-Object FullName | Select-Object -Last 1
+            if ($fxc) { break }
+          }
+          if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+          $fxc.DirectoryName >> $env:GITHUB_PATH
 
       - name: Build Windows desktop and CLI
         if: runner.os == 'Windows'
         run: cargo build --release --locked -p oven-desktop -p oven-cli
 
-      - uses: ./.github/actions/desktop-package
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: ./crates/desktop/app/package/windows.ps1
 
-      - uses: ./.github/actions/cli-package
-        with:
-          target: ${{ matrix.target }}
-          bin-dir: target/desktop/release
+      - name: Build macOS CLI and app bundle
+        if: runner.os == 'macOS'
+        run: crates/desktop/app/package/macos.sh
 
-      # Keep the package available for diagnosis even if the window check fails.
+      - name: Archive Windows CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "dist/oven-$env:BUILD_TARGET"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "$env:CARGO_TARGET_DIR/release/oven.exe" "$dir/oven.exe"
+          Compress-Archive -Path $dir -DestinationPath "oven-$env:GITHUB_REF_NAME-$env:BUILD_TARGET.zip"
+
+      - name: Archive macOS CLI
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p "dist/oven-$BUILD_TARGET"
+          cp "$CARGO_TARGET_DIR/release/oven" "dist/oven-$BUILD_TARGET/"
+          tar -C dist -czf "oven-$GITHUB_REF_NAME-$BUILD_TARGET.tar.gz" "oven-$BUILD_TARGET"
+
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
+        with:
+          name: oven-${{ matrix.target }}
+          path: oven-*-${{ matrix.target }}.*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
         with:
           name: oven-desktop-${{ runner.os }}-${{ runner.arch }}
           path: target/desktop/release/${{ matrix.package }}
