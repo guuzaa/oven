@@ -10,12 +10,12 @@ runs:
     - name: Bundle macOS app
       if: runner.os == 'macOS'
       shell: bash
-      run: crates/oven-desktop/package/macos.sh
+      run: crates/desktop/app/package/macos.sh
 
     - name: Build Windows installer
       if: runner.os == 'Windows'
       shell: pwsh
-      run: ./crates/oven-desktop/package/windows.ps1
+      run: ./crates/desktop/app/package/windows.ps1
 
     - uses: mlugg/setup-zig@v2
       if: runner.os == 'Linux'
@@ -43,7 +43,7 @@ runs:
           echo "$exe requires ${versions##*$'\n'}"
           printf '%s\n' "$versions" GLIBC_2.28 | sort -Vc
         done
-        crates/oven-desktop/package/ubuntu.sh
+        crates/desktop/app/package/ubuntu.sh
 
     - name: Verify Ubuntu 20.04 compatibility and launch a window on 24.04
       if: runner.os == 'Linux' && inputs.native-check == 'true'
@@ -51,7 +51,7 @@ runs:
       run: |
         for version in 20.04 24.04; do
           docker run --rm -i -v "$CARGO_TARGET_DIR/release/Oven-Ubuntu-x64.deb:/tmp/oven.deb:ro" \
-            "ubuntu:$version" bash < crates/oven-desktop/package/ubuntu-check.sh
+            "ubuntu:$version" bash < crates/desktop/app/package/ubuntu-check.sh
         done
 
     - name: Verify the packaged application in a temporary workspace

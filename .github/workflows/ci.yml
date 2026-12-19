@@ -61,7 +61,7 @@ jobs:
         run: ./target/debug/oven -h && ./target/debug/oven -V
 
       - name: Verify embedded JavaScript with a local model
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/oven-desktop/package/package_check.py target/debug
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} crates/desktop/app/package/package_check.py target/debug
 
       - name: Run offline JavaScript fixtures
         run: cargo run --locked -p oven-js --example js_test -- examples/js-tests/commands.json examples/js-tests/tools.json examples/js-tests/review.json

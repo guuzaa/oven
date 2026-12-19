@@ -1,0 +1,600 @@
+//! Compile-time multilingual catalog. Only the presentation layer resolves text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Locale {
+    Zh,
+    En,
+    Ja,
+    Ko,
+}
+impl gpui::Global for Locale {}
+
+macro_rules! catalog {
+    ($($key:ident: $zh:literal, $en:literal, $ja:literal, $ko:literal;)+) => {
+        #[derive(Clone,Copy,Debug,PartialEq,Eq)]
+        pub enum Key { $($key,)+ }
+        impl Locale {
+            pub fn get(self,key:Key)->&'static str{
+                match key {
+                    $(Key::$key => match self {
+                        Self::Zh => $zh, Self::En => $en, Self::Ja => $ja, Self::Ko => $ko,
+                    },)+
+                }
+            }
+        }
+        #[cfg(test)]
+        #[test]
+        fn catalog_has_no_empty_strings(){
+            for key in [$(Key::$key,)+] {
+                for lang in Locale::ALL {assert!(!lang.get(key).trim().is_empty());}
+            }
+        }
+    }
+}
+
+catalog! {
+    Workspace:"工作区","Workspace","ワークスペース","작업 공간";
+    OpenTool:"打开工具","Open a tool","ツールを開く","도구 열기";
+    MaximizeTool:"最大化工作区","Maximize workspace","ワークスペースを最大化","작업 공간 최대화";
+    RestoreTool:"还原工作区","Restore workspace","元に戻す","작업 공간 복원";
+    ResizeTool:"调整工作区宽度","Resize workspace","幅を調整","작업 공간 너비 조절";
+    CloseTab:"关闭标签页","Close tab","タブを閉じる","탭 닫기";
+    Explorer:"文件","Files","ファイル","파일";
+    Terminal:"终端","Terminal","ターミナル","터미널";
+    Browser:"浏览器","Browser","ブラウザ","브라우저";
+    WebAddress:"输入网址","Enter a URL","URL を入力","URL 입력";
+    WebGo:"访问","Go","移動","이동";
+    ExternalBrowser:"在系统浏览器中打开","Open in browser","ブラウザで開く","브라우저에서 열기";
+    InvalidAddress:"请输入 HTTP 或 HTTPS 网址","Enter an HTTP or HTTPS URL","HTTP または HTTPS の URL を入力","HTTP 또는 HTTPS URL을 입력하세요";
+    FileContents:"文件内容","File contents","ファイルの内容","파일 내용";
+    DiscardEdits:"放弃更改","Discard edits","変更を破棄","변경 삭제";
+    UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";
+    NoTasks:"暂无任务","No tasks yet","タスクはありません","작업 없음";
+    ToolOutput:"工具输出","Tool output","ツール出力","도구 출력";
+    InsertCommand:"填入空白草稿","Insert into empty draft","空の下書きに挿入","빈 초안에 삽입";
+    ShellExited:"终端会话已结束","Shell exited","シェルが終了しました","셸 종료됨";
+    RestartShell:"重新启动终端","Restart terminal","ターミナルを再起動","터미널 다시 시작";
+    MenuFile:"文件","File","ファイル","파일";
+    MenuEdit:"编辑","Edit","編集","편집";
+    MenuView:"显示","View","表示","보기";
+    MenuChat:"对话","Chat","チャット","채팅";
+    MenuWindow:"窗口","Window","ウインドウ","윈도우";
+    MenuHelp:"帮助","Help","ヘルプ","도움말";
+    MenuUpdates:"检查更新…","Check for Updates…","アップデートを確認…","업데이트 확인…";
+    MenuServices:"服务","Services","サービス","서비스";
+    MenuHide:"隐藏 Oven","Hide Oven","Oven を非表示","Oven 가리기";
+    MenuHideOthers:"隐藏其他","Hide Others","ほかを非表示","기타 가리기";
+    MenuShowAll:"全部显示","Show All","すべてを表示","모두 보기";
+    MenuQuit:"退出 Oven","Quit Oven","Oven を終了","Oven 종료";
+    MenuRecent:"打开最近项目","Open Recent","最近のプロジェクト","최근 프로젝트";
+    AppMenu:"主菜单","Main menu","メインメニュー","기본 메뉴";
+    MenuExplorer:"在资源管理器中显示项目","Show Project in File Explorer","エクスプローラーで表示","파일 탐색기에서 보기";
+    MenuFinder:"在访达中显示项目","Reveal Project in Finder","Finder でプロジェクトを表示","Finder에서 프로젝트 보기";
+    MenuTerminal:"在终端中打开","Open in Terminal","ターミナルで開く","터미널에서 열기";
+    MenuClose:"关闭窗口","Close Window","ウインドウを閉じる","윈도우 닫기";
+    MenuUndo:"撤销","Undo","取り消す","실행 취소";
+    MenuRedo:"重做","Redo","やり直す","실행 복귀";
+    MenuSelectAll:"全选","Select All","すべてを選択","모두 선택";
+    MenuEmoji:"表情与符号","Emoji & Symbols","絵文字と記号","이모티콘 및 기호";
+    MenuFull:"进入全屏幕","Enter Full Screen","フルスクリーンにする","전체 화면 시작";
+    MenuExitFull:"退出全屏幕","Exit Full Screen","フルスクリーンを解除","전체 화면 종료";
+    RenameChat:"重命名对话","Rename Chat","チャット名を変更","채팅 이름 변경";
+    RenameHint:"仅在本机显示，留空可恢复原标题。","Leave blank to restore the original title. This name is local to this device.","このデバイスでのみ表示します。空欄にすると元のタイトルに戻ります。","이 기기에만 표시됩니다. 원래 제목으로 되돌리려면 비워 두세요.";
+    MenuMode:"对话模式","Mode","モード","모드";
+    MenuMinimize:"最小化","Minimize","最小化","최소화";
+    MenuZoom:"缩放","Zoom","拡大／縮小","확대/축소";
+    MenuFront:"前置全部窗口","Bring All to Front","すべてを手前に移動","모두 앞으로 가져오기";
+    MenuDocs:"Oven 使用指南","Oven Help","Oven ヘルプ","Oven 도움말";
+    MenuReleases:"版本说明","Release Notes","リリースノート","릴리스 노트";
+    MenuIssue:"反馈问题…","Report an Issue…","問題を報告…","문제 신고…";
+    AddAttachment:"添加附件","Attach files","ファイルを添付","파일 첨부";
+    Plugins:"插件","Plugins","プラグイン","플러그인";
+    NoPlugins:"这个项目没有插件","No plugins for this project","このプロジェクトにはプラグインがありません","현재 프로젝트에 플러그인이 없습니다";
+    Outline:"对话目录","Chat outline","チャットの目次","채팅 목차";
+    ResizeChat:"拖动调整对话宽度","Drag to resize chat","ドラッグしてチャットの幅を調整","드래그하여 채팅 너비 조절";
+    TurnOnPlugin:"启用","Enable","有効にする","사용";
+    ConfirmPluginOff:"关闭插件？","Disable plugin?","プラグインを無効にしますか？","플러그인을 비활성화할까요?";
+    TurnOffPlugin:"关闭","Disable","無効にする","사용 중지";
+    EnablePlugin:"批准并启用","Approve and enable","承認して有効にする","승인 후 사용";
+    DisablePlugin:"停用","Disable","無効にする","사용 중지";
+    InspectPlugin:"查看插件","Inspect plugin","プラグインを確認","플러그인 확인";
+    Trace:"执行记录","Trace","実行履歴","실행 기록";
+    Effort:"推理强度","Reasoning","推論の強度","추론 강도";
+    GenericEffort:"通用推理强度","Reasoning (generic)","推論の強度（汎用）","일반 추론 강도";
+    GenericEffortHint:"模型未列出可选的推理强度。服务商可能忽略此设置或拒绝请求。","The model doesn’t list supported reasoning levels. The provider may ignore this setting or reject the request.","対応する推論の強度が不明です。この設定が無視されたり、リクエストが拒否されたりすることがあります。","모델이 지원하는 추론 강도를 알 수 없습니다. 제공업체가 이 설정을 무시하거나 요청을 거부할 수 있습니다.";
+    EffortOn:"开启","On","オン","켜기";
+    EffortOff:"关闭","Off","オフ","끄기";
+    EffortMinimal:"最低","Minimal","最小","최소";
+    EffortLow:"低","Low","低","낮음";
+    EffortMedium:"中","Medium","中","중간";
+    EffortHigh:"高","High","高","높음";
+    EffortExtra:"极高","Extra high","非常に高い","매우 높음";
+    EffortMax:"最高","Max","最大","최대";
+    ModelKeys:"↑ ↓ 选择模型，Enter 切换","↑ ↓ to select a model, Enter to switch","↑ ↓ でモデルを選択、Enter で切り替え","↑ ↓ 모델 선택, Enter 전환";
+    EditModelKeys:"↑ ↓ 选择模型，Enter 编辑配置","↑ ↓ to select a model, Enter to edit settings","↑ ↓ でモデルを選択、Enter で設定を編集","↑ ↓ 모델 선택, Enter 설정 편집";
+    NoteStart:"还没有项目记忆。可以导入项目指令或参考资料。","No project notes yet. Import project instructions or reference material.","プロジェクトメモはまだありません。指示や参考資料を取り込めます。","프로젝트 메모가 없습니다. 프로젝트 지침이나 참고 자료를 가져올 수 있습니다.";
+    Image:"图片","Image","画像","이미지";
+    ImageMissing:"图片不可用","Image unavailable","画像を表示できません","이미지를 표시할 수 없습니다";
+    Importing:"正在添加附件…","Adding attachments…","ファイルを添付中…","첨부 파일 추가 중…";
+    Cut:"剪切","Cut","切り取り","잘라내기";
+    Paste:"粘贴","Paste","貼り付け","붙여넣기";
+    Fork:"从这里创建分支","Branch from here","ここから分岐","여기서 분기";
+    DeleteProject:"删除本项目所有对话","Delete all project chats","プロジェクトのすべてのチャットを削除","프로젝트 채팅 삭제";
+    ConfirmProject:"永久删除本项目的全部对话、分支、附件和草稿，并从最近项目中移除？此操作无法撤销。项目文件会保留。","Permanently delete all chats, branches, attachments and drafts in this project? This cannot be undone. Oven will remove the project from Recents and keep its files.","全チャット、分岐、添付ファイル、下書きを削除しますか？元に戻せません。最近の一覧から削除されますが、プロジェクトファイルは保持されます。","프로젝트의 모든 채팅, 분기, 첨부 파일 및 초안을 삭제할까요? 취소할 수 없습니다. 최근 목록에서 제거되며 프로젝트 파일은 유지됩니다.";
+    WorkedFor:"用时","Worked for","所要時間","소요 시간";
+    Activity:"处理过程","Activity","処理履歴","작업 내역";
+    Preferences:"设置","Settings","設定","설정";
+    Handoff:"交接到新对话","Hand off to new chat","新しいチャットに引き継ぐ","새 채팅으로 넘기기";
+    HandoffRequests:"任务要求和限制（摘录）","User requests and constraints (excerpts)","ユーザーの要望と制約（抜粋）","사용자 요청 및 제약 사항 (발췌)";
+    HandoffReply:"上次回复（摘录，待核对）","Previous reply (excerpt, please verify)","前回の回答（抜粋、要確認）","이전 답변 (발췌, 확인 필요)";
+    HandoffFailures:"次失败","failed edits","件の編集に失敗","건 편집 실패";
+    HandoffVerify:"先检查代码，确认还有哪些任务没做。验证已有改动后再继续。","Check the current code and outstanding tasks. Verify existing changes before continuing.","現在のコードと未完了の作業を確認し、既存の変更を検証してから続けてください。","현재 코드와 남은 작업을 확인하고 기존 변경 사항을 검증한 후 계속하세요.";
+    Memory:"项目记忆","Project memory","プロジェクトメモ","프로젝트 메모";
+    NoteInstruction:"导入项目指令","Import instructions","指示をインポート","지침 가져오기";
+    NoteReference:"导入历史资料","Import reference","資料をインポート","참고 자료 가져오기";
+    NotePreference:"偏好与指令","Preferences and instructions","設定と指示","환경설정 및 지침";
+    NoteFact:"项目信息与资料","Project details and references","プロジェクト情報と資料","프로젝트 정보 및 자료";
+    NoteReview:"保存前请核对来源和正文。正文最多 4,000 字。","Check the source and text before saving. The text can be up to 4,000 characters.","保存前に出典と本文を確認してください。本文は4,000文字以内です。","저장하기 전에 출처와 본문을 확인하세요. 본문은 4,000자까지 입력할 수 있습니다.";
+    CompactNotes:"压缩对话并提取记忆","Summarize and extract notes","チャットを要約してメモを抽出","채팅 요약 및 메모 추출";
+    ConfirmCompact:"用当前模型生成摘要可能会产生费用。原对话会保留，接下来的对话会用这份摘要。已核实的项目信息可能会存入项目记忆。","Summarizing this chat with the current model may incur charges. You’ll continue from the summary and keep the original chat. Oven may save verified details to project memory.","現在のモデルを呼び出すため、料金が発生する場合があります。元のチャットを残し、要約からチャットを続けます。確認済みの事実がプロジェクトメモに保存される場合があります。","현재 모델을 호출하므로 비용이 발생할 수 있습니다. 기존 채팅은 그대로 두고 요약을 바탕으로 대화를 이어갑니다. 확인된 프로젝트 정보는 프로젝트 메모에 저장될 수 있습니다.";
+    CodeChanged:"相关代码已改动。请核对这条记忆，更新内容或标记为过期。","The code has changed. Update this note or mark it as outdated.","関連するコードが変わりました。メモを更新するか、古い情報としてマークしてください。","관련 코드가 변경되었습니다. 메모를 수정하거나 오래된 정보로 표시하세요.";
+    CodeMatches:"关联文件与记录的版本一致。","Referenced files match the recorded revision.","関連ファイルは記録済みのバージョンと一致します。","관련 파일이 기록된 버전과 일치합니다.";
+    CodeUnknown:"无法核对关联版本，请手动检查。","Could not compare the recorded revision. Review it manually.","バージョンを照合できません。手動で確認してください。","버전을 비교할 수 없습니다. 직접 확인하세요.";
+    NoteAll:"全部","All","すべて","전체";
+    NoteCurrent:"有效","Current","有効","유효";
+    NoteSearch:"搜索 ID、摘要、正文或来源","Search ID, summary, text or source","ID、要約、本文、出典を検索","ID, 요약, 본문 또는 출처 검색";
+    NoteSummary:"摘要","Summary","要約","요약";
+    NoteBody:"正文","Note text","本文","본문";
+    NoteSave:"保存","Save","保存","저장";
+    NoteEmpty:"没有匹配的项目记忆","No matching project notes","該当するメモがありません","일치하는 메모 없음";
+    NoteBusy:"正在处理项目记忆…","Updating project notes…","メモを更新中…","메모 업데이트 중…";
+    NoteSource:"来源","Source","出典","출처";
+    NoteOld:"已过期","Outdated","古い情報","오래된 정보";
+    NoteExpire:"标记为过期","Mark as outdated","古い情報としてマーク","오래된 정보로 표시";
+    NoteConfirm:"保存并标记为过期","Save and mark as outdated","保存して古い情報としてマーク","저장하고 오래된 정보로 표시";
+    NoteChanged:"原文已更新。请复制要保留的内容，取消编辑后重新加载。","This note changed. Copy your edits, cancel and reload.","元の内容が変更されました。編集内容をコピーし、キャンセルして再読み込みしてください。","원본이 변경되었습니다. 수정 내용을 복사하고 취소한 후 다시 불러오세요.";
+    About:"关于 Oven","About Oven","Oven について","Oven 정보";
+    Slogan:"轻量设计，天生就快。","Lightweight by design. Fast by default.","軽量設計。はじめから高速。","가볍게 설계하고, 처음부터 빠르게.";
+    Version:"版本","Version","バージョン","버전";
+    Website:"官方网站","Website","公式サイト","공식 웹사이트";
+    General:"通用设置","General","一般設定","일반 설정";
+    DefaultMode:"新对话的默认模式","Default chat mode","新規チャットのモード","새 채팅 모드";
+    DefaultModeHint:"Ask 只读，Agent 和 Plan 可修改文件","Ask is read-only. Agent and Plan can edit files.","Ask は読み取り専用、Agent と Plan は編集可能","Ask는 읽기 전용이며 Agent와 Plan은 편집 가능";
+    AutoMode:"默认","Default","既定","기본";
+    Appearance:"外观","Appearance","外観","테마";
+    Light:"浅色","Light","ライト","라이트";
+    Dark:"深色","Dark","ダーク","다크";
+    System:"跟随系统","System","システム","시스템";
+    DecreaseFont:"减小字号","Decrease font size","文字を小さくする","글꼴 크기 줄이기";
+    IncreaseFont:"增大字号","Increase font size","文字を大きくする","글꼴 크기 늘리기";
+    FontSize:"字号","Font size","文字サイズ","글꼴 크기";
+    ChatOnly:"只调整对话消息的字号","Applies to chat messages only","チャット本文のみに適用","채팅 내용에만 적용";
+    Steps:"任务步骤","Work steps","作業ステップ","작업 단계";
+    FoldAfter:"回答结束后收起","Collapse after reply","回答後に折りたたむ","답변 후 접기";
+    KeepOpen:"保持展开","Keep expanded","展開したまま","펼친 상태 유지";
+    FoldedReplies:"收起后显示的回复","Replies when collapsed","折りたたみ時の表示","접었을 때 표시";
+    FinalOnly:"最终回复","Final reply","最後の回答","최종 답변";
+    AllReplies:"全部回复","All replies","すべての回答","모든 답변";
+    Language:"界面语言","Language","表示言語","표시 언어";
+    Mcp:"MCP 服务器","MCP servers","MCP サーバー","MCP 서버";
+    Skills:"技能","Skills","スキル","스킬";
+    SkillHint:"新技能从下次对话起生效。项目的 .oven/skills 里有同名技能时，优先使用项目版本。","New skills take effect in new chats. A skill with the same name in the project’s .oven/skills folder takes priority.","新しいスキルは次のチャットから使えます。プロジェクトの .oven/skills に同名のスキルがある場合は、そちらが優先されます。","새 스킬은 다음 채팅부터 쓸 수 있습니다. 프로젝트의 .oven/skills 폴더에 같은 이름의 스킬이 있으면 프로젝트 스킬이 우선합니다.";
+    SkillName:"技能名称","Skill name","スキル名","스킬 이름";
+    BadSkill:"请填写全部内容。名称只允许字母、数字、连字符和下划线。","Complete all fields. Use letters, numbers, hyphens or underscores in names.","全項目を入力してください。名前には文字、数字、ハイフン、下線が使えます。","모든 항목을 입력하세요. 이름에는 문자, 숫자, 하이픈, 밑줄만 허용됩니다.";
+    SkillExists:"已有同名技能目录。请换个名字。","A skill folder with this name already exists. Choose another name.","同じ名前のスキルフォルダがあります。別の名前を入力してください。","같은 이름의 스킬 폴더가 있습니다. 다른 이름을 입력하세요.";
+    AddSkill:"新建技能","Create skill","スキルを作成","스킬 만들기";
+    McpHint:"这里只能编辑用户配置里的 [mcps]。清空后保存会移除这一节里的所有服务器。","Edit the [mcps] section of your settings here. Clearing it and saving removes all servers in this section.","ここではユーザー設定の [mcps] だけを編集できます。空のまま保存すると、ここに登録したサーバーがすべて削除されます。","여기서는 사용자 설정의 [mcps]만 편집할 수 있습니다. 내용을 모두 지우고 저장하면 여기에 등록한 서버가 모두 삭제됩니다.";
+    BadMcp:"请检查 TOML 格式。每个 [mcps.名称] 都要指定 command 或 url。地址须以 http:// 或 https:// 开头。","Check the TOML syntax. Each [mcps.name] needs a command or a url starting with http:// or https://.","TOML の書式を確認してください。各 [mcps.名前] に command または url を指定します。url は http:// か https:// で始めてください。","TOML 문법을 확인하세요. 각 [mcps.이름]에 command 또는 url을 지정하세요. url은 http:// 또는 https://로 시작해야 합니다.";
+    EditMcp:"高级配置 · TOML","Advanced · TOML","詳細設定 · TOML","고급 설정 · TOML";
+    McpAdd:"添加服务器","Add server","サーバーを追加","서버 추가";
+    McpIntro:"连接本地工具或远程服务。新对话会使用这些设置。","Connect local tools or remote services. Changes apply to new chats.","ローカルツールやリモートサービスに接続します。新しいチャットから適用されます。","로컬 도구나 원격 서비스를 연결합니다. 새 채팅부터 적용됩니다.";
+    McpEmpty:"尚未添加 MCP 服务器","No MCP servers yet","MCP サーバーはまだありません","아직 MCP 서버가 없습니다";
+    McpLocal:"本地命令","Local command","ローカルコマンド","로컬 명령";
+    McpRemote:"远程地址","Remote URL","リモート URL","원격 URL";
+    McpName:"服务器名称","Server name","サーバー名","서버 이름";
+    McpNameExample:"例如 docs","e.g. docs","例　docs","예시 docs";
+    McpCommand:"启动命令","Command","起動コマンド","실행 명령";
+    McpCommandExample:"例如 npx 或可执行文件路径","e.g. npx or an executable path","例　npx または実行ファイルのパス","예시 npx 또는 실행 파일 경로";
+    McpArgs:"启动参数（可选，每行一个）","Arguments (optional, one per line)","引数（任意、1 行に 1 つ）","인수 (선택 사항, 한 줄에 하나씩)";
+    McpToml:"[mcps.docs]\ncommand = \"example\"","[mcps.docs]\ncommand = \"example\"","[mcps.docs]\ncommand = \"example\"","[mcps.docs]\ncommand = \"example\"";
+    McpArgsExample:"例如 -y","e.g. -y","例　-y","예시 -y";
+    McpUrl:"https://example.org/mcp","https://example.org/mcp","https://example.org/mcp","https://example.org/mcp";
+    McpProject:"项目配置","Project settings","プロジェクト設定","프로젝트 설정";
+    McpDuplicate:"已有同名服务器。请换个名字。","A server already uses this name.","同じ名前のサーバーがあります。","같은 이름의 서버가 있습니다.";
+    McpBadName:"请填写服务器名称。","Enter a server name.","サーバー名を入力してください。","서버 이름을 입력하세요.";
+    McpBadCommand:"启动命令只能写一行。参数填在「启动参数」里。","Enter the command on one line. Put arguments in the Arguments field.","起動コマンドは 1 行で入力してください。引数は「引数」欄に入力します。","실행 명령은 한 줄로 입력하세요. 인수는 인수란에 따로 입력하세요.";
+    McpBadUrl:"请输入完整的 HTTP 或 HTTPS 地址。","Enter a full HTTP or HTTPS URL.","完全な HTTP または HTTPS URL を入力してください。","전체 HTTP 또는 HTTPS URL을 입력하세요.";
+    McpRemove:"移除服务器","Remove server","サーバーを削除","서버 삭제";
+    McpConfirm:"确认移除","Confirm removal","削除を確定","삭제 확인";
+    McpAdvancedHint:"环境变量和请求头可在高级配置中编辑。","Edit environment variables and headers in advanced settings.","環境変数とヘッダーは詳細設定で編集できます。","환경 변수 및 헤더는 고급 설정에서 편집하세요.";
+    UserConfig:"用户配置","User configuration","ユーザー設定","사용자 설정";
+    EditConfig:"打开 config.toml","Open config.toml","config.toml を開く","config.toml 열기";
+    Reveal:"显示位置","Show in folder","フォルダで表示","폴더에서 보기";
+    Reload:"重新加载","Reload","再読み込み","새로고침";
+    Timeout:"请求超时（秒）","Request timeout (seconds)","タイムアウト（秒）","요청 제한 시간(초)";
+    Retries:"失败重试次数","Retry limit","再試行回数","재시도 횟수";
+    Iterations:"每轮最大步数","Step limit per turn","1ターンの最大ステップ数","턴당 최대 단계 수";
+    ConfigHint:"新对话会使用这些设置。项目的 .oven.toml 可覆盖这些值。","Applies to new chats. Project .oven.toml settings can override these values.","新しいチャットに適用されます。プロジェクトの .oven.toml が優先されます。","새 채팅에 적용됩니다. 프로젝트의 .oven.toml 설정이 우선합니다.";
+    ConfigSaved:"已保存，下次对话生效。","Saved for new chats.","保存しました。新しいチャットから適用されます。","저장했습니다. 새 채팅부터 적용됩니다.";
+    BadConfig:"无法读取配置，请打开 config.toml 检查。","Cannot read settings. Check config.toml.","設定を読み込めません。config.toml を確認してください。","설정을 읽을 수 없습니다. config.toml을 확인하세요.";
+    BadNumbers:"请输入整数。超时和步数至少为 1，重试次数可以为 0。","Enter whole numbers. Timeout and step limit must be at least 1. Retries can be 0.","整数を入力してください。タイムアウトとステップ数は 1 以上、再試行回数は 0 以上です。","정수를 입력하세요. 제한 시간과 단계 수는 1 이상이어야 합니다. 재시도 횟수는 0으로 설정할 수 있습니다.";
+    ConfigChanged:"配置已在其他地方更改，请重新加载后再保存。","Settings changed elsewhere. Reload before saving.","設定が外部で変更されました。保存前に再読み込みしてください。","다른 곳에서 설정이 변경되었습니다. 저장하기 전에 다시 불러오세요.";
+    ConfigFailed:"无法写入用户配置，请检查文件权限。","Cannot save settings. Check file permissions.","設定を保存できません。ファイルの権限を確認してください。","설정을 저장할 수 없습니다. 파일 권한을 확인하세요.";
+    RecentFailed:"无法保存最近项目","Could not save recent projects","最近のプロジェクトを保存できません","최근 프로젝트를 저장할 수 없습니다";
+    ModelHint:"先打开项目，再选择模型或设置服务商。","Open a project to select a model and configure a provider.","モデル選択とプロバイダー設定にはプロジェクトを開いてください。","프로젝트를 열어 모델을 선택하고 제공업체를 설정하세요.";
+    Open:"打开项目","Open project","プロジェクトを開く","프로젝트 열기";
+    ProjectRequired:"打开项目以开始对话","Open a project to start chatting","プロジェクトを開いてチャットを開始","프로젝트를 열어 채팅을 시작하세요";
+    ChooseHint:"只打开你信任的文件夹。Oven 可以在其中读写文件、运行命令。","Only open folders you trust. Oven can read and write files and run commands there.","信頼できるフォルダだけを開いてください。Oven はその中でファイルの読み書きやコマンドの実行ができます。","신뢰하는 폴더만 여세요. Oven은 이 폴더에서 파일을 읽고 쓰거나 명령을 실행할 수 있습니다.";
+    Conversation:"对话","Conversation","チャット","채팅";
+    New:"新建对话","New chat","新しいチャット","새 채팅";
+    PinChat:"置顶对话","Pin chat","チャットを固定","채팅 고정";
+    UnpinChat:"取消置顶","Unpin chat","固定を解除","고정 해제";
+    DeleteChat:"删除对话","Delete chat","チャットを削除","채팅 삭제";
+    ConfirmDelete:"永久删除这条对话及其草稿？此操作无法撤销，项目文件不受影响。","Permanently delete this chat and its draft? This cannot be undone. Project files will be kept.","このチャットと下書きを完全に削除しますか？元に戻せません。プロジェクトのファイルは保持されます。","이 채팅과 초안을 영구 삭제할까요? 취소할 수 없습니다. 프로젝트 파일은 유지됩니다.";
+    CancelDelete:"取消","Cancel","キャンセル","취소";
+    ChatBusy:"等这次回复结束后再删除对话。","Wait for the current task to finish before deleting this chat.","作業が終わってからチャットを削除してください。","작업이 끝나면 채팅을 삭제할 수 있습니다.";
+    ShowSidebar:"展开侧栏","Show sidebar","サイドバーを表示","사이드바 표시";
+    HideSidebar:"收起侧栏","Hide sidebar","サイドバーを隠す","사이드바 숨기기";
+    ProjectActions:"项目操作","Project actions","プロジェクト操作","프로젝트 메뉴";
+    EditBranch:"在新分支中修改","Edit in a new branch","新しい分岐で編集","새 분기에서 수정";
+    BranchHint:"原对话会保留。改好的消息会存为草稿，等你发送。","Your edit opens as a draft. The original chat stays unchanged.","編集したメッセージは下書きになります。元のチャットはそのまま残ります。","수정한 메시지는 초안으로 열립니다. 원래 채팅은 그대로 남습니다.";
+    CreateBranch:"创建分支","Create branch","分岐を作成","분기 만들기";
+    ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
+    Queued:"待发送","Queued","送信待ち","전송 대기";
+    Unqueue:"取消排队","Remove from queue","送信待ちから削除","대기열에서 제거";
+    RemoveAttachment:"移除附件","Remove attachment","添付ファイルを削除","첨부 파일 제거";
+    NoModels:"还没有可用的模型。添加服务商，或直接输入模型 ID。","No models available. Add a provider or enter a model ID.","利用できるモデルがありません。プロバイダーを追加するか、モデル ID を入力してください。","사용할 수 있는 모델이 없습니다. 제공업체를 추가하거나 모델 ID를 입력하세요.";
+    NoModelMatch:"没找到匹配的模型。输入完整的模型 ID 也能切换。","No matches. Enter the full model ID to switch.","該当するモデルがありません。モデル ID をすべて入力して切り替えられます。","일치하는 모델이 없습니다. 모델 ID 전체를 입력하면 전환할 수 있습니다.";
+    Projects:"项目","Projects","プロジェクト","프로젝트";
+
+    SearchLabel:"搜索","Search","検索","검색";
+    Search:"搜索项目或对话","Search projects and chats","プロジェクトやチャットを検索","프로젝트 및 채팅 검색";
+    NoMatch:"未找到匹配的项目或对话","No matching projects or chats","該当する項目がありません","검색 결과 없음";
+    Opening:"正在打开项目…","Opening project…","プロジェクトを開いています…","프로젝트 여는 중…";
+    NoDirectory:"项目目录不可用","Project folder is unavailable","プロジェクトフォルダを利用できません","프로젝트 폴더를 사용할 수 없습니다";
+    NoStore:"找不到保存对话的目录","Session storage is unavailable","チャットの保存先が見つかりません","채팅 저장소를 찾을 수 없습니다";
+    ReadOnlySession:"会话只读","Read-only","読み取り専用","읽기 전용";
+    ReadOnlyDraftHint:"可以先写草稿。关闭其他终端或窗口中的此会话，再切回这里发送。","You can draft a message here. Close this chat in the other terminal or window, then switch back to send.","下書きは入力できます。別の端末やウィンドウでこのチャットを閉じてから、ここに戻ると送信できます。","초안은 작성할 수 있습니다. 다른 터미널이나 창에서 이 채팅을 닫고 여기로 돌아오면 전송할 수 있습니다.";
+    Closed:"对话已关闭","Session closed","セッション終了","세션 종료됨";
+    Expired:"这条请求已失效","This request has expired.","このリクエストは期限切れです。","요청이 만료되었습니다.";
+    SaveFailed:"无法保存语言偏好","Could not save your language preference","言語設定を保存できません","언어 설정을 저장할 수 없습니다";
+    Providers:"选择服务商","Choose a provider","プロバイダーを選択","제공업체 선택";
+    CustomProvider:"自定义服务商","Custom provider","カスタムプロバイダー","사용자 지정 제공업체";
+    CustomHint:"使用兼容 OpenAI 的服务地址","Use an OpenAI-compatible endpoint","OpenAI 互換の接続先を使用","OpenAI 호환 주소 사용";
+    ProxyHint:"需要兼容 OpenAI 的代理地址","Requires an OpenAI-compatible proxy","OpenAI 互換プロキシが必要です","OpenAI 호환 프록시 필요";
+    Configured:"已配置","Configured","設定済み","설정됨";
+    Protocol:"接口协议","API protocol","API プロトコル","API 프로토콜";
+    ModelId:"模型 ID","Model ID","モデル ID","모델 ID";
+    Optional:"可选","Optional","任意","선택 사항";
+    WindowLimit:"上下文窗口（tokens）","Context window (tokens)","コンテキスト長（トークン）","컨텍스트 크기(토큰)";
+    OutputLimit:"最大输出（tokens）","Max output (tokens)","最大出力（トークン）","최대 출력(토큰)";
+    ReservedProvider:"这个名称已被内置服务商占用。请从列表中选择它，或换个名称。","This name belongs to a built-in provider. Select it from the list or use another name.","組み込みプロバイダーの名前です。一覧から選ぶか、別の名前を入力してください。","기본 제공업체의 이름입니다. 목록에서 선택하거나 다른 이름을 입력하세요.";
+    InvalidModel:"请输入此服务商的模型 ID，不要包含空格。","Enter a model ID for this provider without spaces.","スペースを含まないモデル ID を入力してください。","공백 없이 모델 ID를 입력하세요.";
+    InvalidLimits:"Token 限制必须为正整数，最大输出不能超过上下文窗口。","Token limits must be positive integers. Output cannot exceed the context window.","トークン上限は正の整数で、最大出力はコンテキスト長以下にしてください。","토큰 한도는 양의 정수여야 하며 최대 출력은 컨텍스트 크기를 초과할 수 없습니다.";
+    SaveModel:"保存并使用","Save and use","保存して使用","저장 후 사용";
+    SavedDefaults:"留空的模型和地址沿用已保存的配置。","Blank model and URL fields keep saved values.","モデルと URL は空欄にすると保存済みの値を使用します。","모델과 URL을 비워 두면 저장된 값을 사용합니다.";
+    BaseUrl:"服务地址","Base URL","ベース URL","기본 URL";
+    SetupHint:"桌面端和命令行共用这份配置。","The desktop app and CLI share these settings.","この設定はデスクトップアプリと CLI で共通です。","데스크톱 앱과 CLI에서 이 설정을 함께 사용합니다.";
+    Provider:"例如 my-proxy","e.g. my-proxy","例：my-proxy","예: my-proxy";
+    ApiCredential:"API Key","API key","API キー","API 키";
+    Endpoint:"https://…/v1","https://…/v1","https://…/v1","https://…/v1";
+    InvalidProvider:"请填写服务商名称，不能包含空格、/、: 或 =。","Enter a provider name without spaces, /, : or =.","スペース、/、:、= を含まないプロバイダー名を入力してください。","공백, /, :, = 없이 제공업체 이름을 입력하세요.";
+    InvalidCredential:"请输入不含空格的 API Key。","Enter an API key without spaces.","スペースを含まない API キーを入力してください。","공백 없이 API 키를 입력하세요.";
+    InvalidUrl:"请填写有效的 HTTP 或 HTTPS 服务地址，不能包含查询参数或片段。","Enter a valid HTTP or HTTPS base URL without a query or fragment.","クエリやフラグメントを含まない有効な HTTP または HTTPS URL を入力してください。","쿼리나 프래그먼트가 없는 유효한 HTTP 또는 HTTPS 주소를 입력하세요.";
+    Connecting:"正在连接模型服务…","Connecting to provider…","プロバイダーに接続中…","제공업체에 연결 중…";
+    WaitForTurn:"本轮结束后可保存","Save when the turn finishes","ターン終了後に保存できます","턴 종료 후 저장 가능";
+    Save:"保存配置","Save settings","設定を保存","설정 저장";
+    Settings:"模型设置","Model settings","モデル設定","모델 설정";
+    Models:"选择模型","Select a model","モデルを選択","모델 선택";
+    Switch:"使用输入的 ID","Use typed ID","入力した ID を使用","입력한 ID 사용";
+    Configure:"添加模型","Add model","モデルを追加","모델 추가";
+    GoBack:"返回","Back","戻る","뒤로";
+    Back:"返回对话","Back to chat","チャットに戻る","채팅으로 돌아가기";
+    Dismiss:"关闭","Dismiss","閉じる","닫기";
+    Restore:"恢复输入","Restore draft","下書きを復元","초안 복원";
+    TraceEvent:"事件","Event","イベント","이벤트";
+    TraceStart:"起点","Start","開始","시작";
+    TraceDuration:"耗时","Duration","所要時間","소요 시간";
+    TraceTitle:"时间线","Timeline","タイムライン","타임라인";
+    TraceEmpty:"暂无执行记录","No activity yet","実行履歴はまだありません","아직 실행 기록이 없습니다";
+    TraceEmptyHint:"任务结束后，点击「重新加载」查看执行记录。","Reload after the task finishes to see its activity.","タスクが終わったら再読み込みして履歴を確認してください。","작업이 끝나면 새로고침하여 실행 기록을 확인하세요.";
+    ByModel:"按模型","By model","モデル別","모델별";
+    ByTurn:"按轮次","By turn","ターン別","턴별";
+    TraceLoading:"正在读取执行记录…","Loading traces…","実行記録を読み込み中…","실행 기록 불러오는 중…";
+    TracePartial:"部分记录不完整","Some records are incomplete","一部の記録が不完全です","일부 기록이 불완전합니다";
+    UsageScope:"所有项目 · 本地记录","All projects · Local history","全プロジェクト · ローカル履歴","모든 프로젝트 · 로컬 기록";
+    UsageWeek:"近 7 天","7 days","過去7日","최근 7일";
+    UsageMonth:"近 30 天","30 days","過去30日","최근 30일";
+    UsageYear:"近一年","Last year","過去1年","최근 1년";
+    UsageEmpty:"这段时间没有用量记录","No usage recorded for this period","この期間の使用記録はありません","이 기간에 사용 기록이 없습니다";
+    UsageCached:"缓存命中","Cached","キャッシュ","캐시 적중";
+    UsageCacheHint:"已计入输入的上下文缓存 token","Cached context tokens included in input","入力に含まれるキャッシュ済みトークン","입력에 포함된 캐시된 컨텍스트 토큰";
+    UsageCachePartial:"部分请求未报告缓存用量","Some requests omitted cache usage","一部のリクエストでキャッシュ使用量が不明です","일부 요청의 캐시 사용량이 누락되었습니다";
+    UsageTokens:"Token 总量","Total tokens","合計トークン","전체 토큰";
+    TraceUsage:"用量统计","Usage","使用量","사용량";
+    TraceIssues:"仅失败","Failures","失敗のみ","실패만";
+    TraceClean:"没有失败或被拒绝的事件","No failed or rejected events","失敗・拒否されたイベントはありません","실패하거나 거부된 이벤트 없음";
+    TraceSlow:"耗时排行","Slowest","時間順","소요 시간순";
+    TraceOther:"其他","Other","その他","기타";
+    TraceTotal:"合计","Total","合計","합계";
+    TraceTools:"工具调用","Tools","ツール","도구";
+    TraceInput:"输入","Input","入力","입력";
+    TraceOutput:"输出","Output","出力","출력";
+    TraceCost:"预估费用","Est. cost","推定費用","예상 비용";
+    TraceMissing:"详情不可用","Details unavailable","詳細なし","세부 정보 없음";
+    TraceChild:"子代理轮次","Subagent turn","サブエージェントのターン","하위 에이전트 턴";
+    UnknownCost:"费用未知","Cost unknown","費用不明","비용 알 수 없음";
+    TraceTurn:"对话轮次","Turn","ターン","턴";
+    TraceModel:"模型请求","Model","モデル要求","모델 요청";
+    TraceRejected:"已拒绝","Rejected","拒否済み","거부됨";
+    TracePending:"还没有步骤执行完毕","No steps completed yet","完了したステップはありません","아직 완료된 단계가 없습니다";
+    GitDiff:"Git 差异","Git diff","Git 差分","Git 차이";
+    GitScope:"这里显示项目中所有已跟踪文件相对 HEAD 的改动，也包括这次对话之外的修改。","Shows tracked files that differ from HEAD, including changes made outside this chat.","プロジェクト内で Git が追跡しているファイルと HEAD との差分です。このチャット以外での変更も含みます。","프로젝트에서 Git이 추적하는 파일을 HEAD와 비교합니다. 이 채팅 밖에서 수정한 내용도 포함됩니다.";
+    GitLoading:"正在读取 Git 差异…","Reading Git diff…","Git 差分を読み込み中…","Git 차이 불러오는 중…";
+    Changes:"文件变更","Changes","ファイルの変更","파일 변경 사항";
+    NoChanges:"暂无文件变更","No changes yet","変更はまだありません","변경 사항 없음";
+    Edit:"修改","Edit","編集","수정";
+    NoDetail:"无详细内容","No details","詳細なし","세부 정보 없음";
+    ChangesHint:"这里会按文件列出写入、修改和失败原因。","Writes, edits and errors appear here, grouped by file.","書き込みや編集の内容、失敗の原因をファイルごとに表示します。","파일별로 쓰기와 수정 내역, 실패 원인을 표시합니다.";
+    Start:"新建对话","New chat","新しいチャット","새 채팅";
+    StartHint:"在下方输入任务，也可以先切换模式。","Type a task below or switch modes first.","下に依頼内容を入力してください。必要に応じてモードを切り替えられます。","아래에 할 일을 입력하세요. 먼저 모드를 바꿔도 됩니다.";
+    AgentHelp:"直接执行任务，可以修改文件、运行命令。","Runs tasks directly. Can edit files and run commands.","すぐに作業を始めます。ファイルの編集やコマンドの実行ができます。","바로 작업을 시작합니다. 파일을 수정하고 명령을 실행할 수 있습니다.";
+    PlanHelp:"先列步骤，再跟踪进度。可以修改文件、运行命令。","Lists the steps and tracks progress. Can edit files and run commands.","手順を整理し、進捗を記録します。ファイルの編集やコマンドの実行もできます。","작업 순서를 정하고 진행 상황을 기록합니다. 파일 수정과 명령 실행도 가능합니다.";
+    AskHelp:"查看项目并回答问题。运行命令前会先征得你的同意。","Reads the project to answer questions. Asks before running commands.","プロジェクトを調べて質問に答えます。コマンドの実行前に許可を求めます。","프로젝트를 살펴보고 질문에 답합니다. 명령을 실행하기 전에 허락을 구합니다.";
+    Draft:"描述任务，用 @ 引用文件…","Describe a task or type @ to reference a file…","依頼内容を入力。@ でファイルを指定…","할 일을 입력하세요. @로 파일을 참조할 수 있습니다…";
+    ManagePlugins:"查看和管理插件","View and manage plugins","プラグインを表示・管理","플러그인 보기 및 관리";
+    CommandKeys:"↑ ↓ 选择   ·   Tab 补全   ·   Esc 关闭","↑ ↓ select   ·   Tab complete   ·   Esc dismiss","↑ ↓ 選択   ·   Tab 補完   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab 완성   ·   Esc 닫기";
+    MentionKeys:"↑ ↓ 选择   ·   Tab / Enter 插入   ·   Esc 关闭","↑ ↓ select   ·   Tab / Enter insert   ·   Esc dismiss","↑ ↓ 選択   ·   Tab / Enter 挿入   ·   Esc 閉じる","↑ ↓ 선택   ·   Tab / Enter 삽입   ·   Esc 닫기";
+    FindingFiles:"正在查找文件…","Finding files…","ファイルを検索中…","파일 찾는 중…";
+    NoFiles:"没有匹配的文件","No matching files","該当するファイルなし","일치하는 파일 없음";
+    AnswerHint:"输入其他回答…","Type a different answer…","別の回答を入力…","다른 답변 입력…";
+    Latest:"回到最新消息","Jump to latest","最新のメッセージへ","최신 메시지로";
+    More:"加载更多","More","さらに表示","더 보기";
+    Running:"执行中…","Working…","実行中…","실행 중…";
+    Checklist:"任务清单","Checklist","タスク一覧","작업 목록";
+    TodoDone:"已完成","Done","完了","완료";
+    TodoActive:"进行中","In progress","進行中","진행 중";
+    TodoPending:"待办","Pending","未着手","대기 중";
+    TodoCancelled:"已取消","Cancelled","キャンセル済み","취소됨";
+    Recovering:"有些内容没收到，回复结束后会自动刷新","Part of the reply is missing. The chat will refresh when the reply finishes.","返信の一部を受信できませんでした。返信が終わると自動で更新します。","답변 일부를 받지 못했습니다. 답변이 끝나면 자동으로 새로고침합니다.";
+    WaitingModel:"等待模型响应","Waiting for model","モデルの応答待ち","모델 응답 대기 중";
+    Thought:"思考过程","Reasoning","推論過程","추론 과정";
+    Thinking:"正在思考","Thinking","思考中","생각 중";
+    Generating:"正在回复","Writing a reply","返信を作成中","답변 작성 중";
+    Stopping:"正在停止…","Stopping…","停止中…","중지 중…";
+    Stop:"停止","Stop","停止","중지";
+    Reject:"拒绝","Reject","拒否","거부";
+    Approve:"允许本次","Allow once","今回のみ許可","한 번 허용";
+    Skip:"跳过","Skip","スキップ","건너뛰기";
+    Skipped:"已跳过此问题","Question skipped","質問をスキップしました","질문을 건너뛰었습니다";
+    Question:"提问","Question","質問","질문";
+    End:"结束","End","終了","종료";
+    Continue:"继续","Continue","続ける","계속";
+    Answer:"回答","Reply","回答","답변";
+    Send:"发送","Send","送信","전송";
+    Keys:"Enter 发送   ·   Shift + Enter 换行","Enter to send   ·   Shift + Enter for a new line","Enter で送信   ·   Shift + Enter で改行","Enter 전송   ·   Shift + Enter 줄바꿈";
+    Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm","↑ ↓ 選択   ·   Enter 確定","↑ ↓ 선택   ·   Enter 확인";
+    CopyError:"复制完整错误信息","Copy full error","エラー全文をコピー","전체 오류 복사";
+    Copy:"复制","Copy","コピー","복사";
+    Expand:"展开","Expand","展開","펼치기";
+    Collapse:"收起","Collapse","折りたたむ","접기";
+    Failed:"失败","Failed","失敗","실패";
+    Stopped:"已停止","Stopped","停止済み","중지됨";
+    Tool:"工具结果","Tool result","ツール結果","도구 결과";
+    Waiting:"等待回答","Needs input","入力待ち","입력 대기 중";
+
+    Retry:"重试","Retry","再試行","다시 시도";
+    ProviderName:"服务商","Provider","プロバイダー","제공업체";
+    NotSelected:"未选择","None selected","未選択","선택 안 함";
+    ActiveModel:"当前模型","Current model","使用中のモデル","현재 모델";
+    FreeAnswer:"也可以在下方输入回答","Or type your own answer below","下に回答を入力することもできます","아래에 직접 답변을 입력해도 됩니다";
+    Review:"确认请求","Review request","リクエストを確認","요청 검토";
+    AskQuestion:"需要你回答","Question","回答が必要です","답변 필요";
+    FilterProviders:"搜索全部服务商","Search all providers","すべてのプロバイダーを検索","모든 제공업체 검색";
+    NeedsEndpoint:"需填写服务地址","Endpoint required","接続先が必要です","서비스 주소 필요";
+    FilterModels:"搜索或输入模型 ID","Search or enter a model ID","モデル ID を検索または入力","모델 ID 검색 또는 입력";
+}
+
+impl Locale {
+    pub const ALL: [Self; 4] = [Self::Zh, Self::En, Self::Ja, Self::Ko];
+
+    pub fn parse(tag: &str) -> Option<Self> {
+        match tag
+            .trim()
+            .split(['-', '_', '.'])
+            .next()?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "zh" => Some(Self::Zh),
+            "en" => Some(Self::En),
+            "ja" => Some(Self::Ja),
+            "ko" => Some(Self::Ko),
+            _ => None,
+        }
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Zh => "zh-CN",
+            Self::En => "en",
+            Self::Ja => "ja",
+            Self::Ko => "ko",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Zh => "简体中文",
+            Self::En => "English",
+            Self::Ja => "日本語",
+            Self::Ko => "한국어",
+        }
+    }
+    pub fn age(self, seconds: u64) -> String {
+        let (n, zh, en, ja, ko) = match seconds {
+            0..60 => {
+                return match self {
+                    Self::Zh => "刚刚",
+                    Self::En => "now",
+                    Self::Ja => "たった今",
+                    Self::Ko => "방금",
+                }
+                .into();
+            }
+            60..3600 => (seconds / 60, "分钟", "m", "分", "분"),
+            3600..86400 => (seconds / 3600, "小时", "h", "時間", "시간"),
+            86400..2592000 => (seconds / 86400, "天", "d", "日", "일"),
+            2592000..31536000 => (seconds / 2592000, "个月", "mo", "か月", "개월"),
+            _ => (seconds / 31536000, "年", "y", "年", "년"),
+        };
+        format!(
+            "{n}{}",
+            match self {
+                Self::Zh => zh,
+                Self::En => en,
+                Self::Ja => ja,
+                Self::Ko => ko,
+            }
+        )
+    }
+    pub fn edits(self, n: usize) -> String {
+        match self {
+            Self::Zh => format!("{n} 次修改"),
+            Self::En if n == 1 => "1 edit".into(),
+            Self::En => format!("{n} edits"),
+            Self::Ja => format!("変更 {n} 件"),
+            Self::Ko => format!("수정 {n}건"),
+        }
+    }
+}
+
+// Keep dynamic labels unresolved while the user switches languages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Caption {
+    Local(Key),
+    Original(String),
+    Approval(String, String),
+    Limit(usize),
+    Step(usize, Key),
+    Process(usize, usize, usize, usize),
+}
+impl From<String> for Caption {
+    fn from(v: String) -> Self {
+        Self::Original(v)
+    }
+}
+impl From<Key> for Caption {
+    fn from(v: Key) -> Self {
+        Self::Local(v)
+    }
+}
+impl Caption {
+    pub fn render(&self, lang: Locale) -> String {
+        match self {
+            Self::Local(key) => lang.get(*key).into(),
+            Self::Original(s) => s.clone(),
+            Self::Approval(name, body) => match lang {
+                Locale::Zh => format!("允许执行 {name} 吗？\n{body}"),
+                Locale::En => format!("Allow {name}?\n{body}"),
+                Locale::Ja => format!("{name} を許可しますか？\n{body}"),
+                Locale::Ko => format!("{name} 실행을 허용할까요?\n{body}"),
+            },
+            Self::Limit(n) => match lang {
+                Locale::Zh => format!("已达到 {n} 步的上限。要继续吗？"),
+                Locale::En => format!("Reached the step limit ({n}). Continue?"),
+                Locale::Ja => format!("上限の {n} ステップに達しました。続けますか？"),
+                Locale::Ko => format!("단계 한도({n})에 도달했습니다. 계속할까요?"),
+            },
+            Self::Process(thoughts, tools, messages, failed) => {
+                let mut parts = Vec::new();
+                if *thoughts > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{thoughts} 段思考"),
+                        Locale::En if *thoughts == 1 => "1 reasoning step".into(),
+                        Locale::En => format!("{thoughts} reasoning steps"),
+                        Locale::Ja => format!("推論 {thoughts} 件"),
+                        Locale::Ko => format!("추론 {thoughts}회"),
+                    });
+                }
+                if *tools > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{tools} 次工具调用"),
+                        Locale::En if *tools == 1 => "1 tool call".into(),
+                        Locale::En => format!("{tools} tool calls"),
+                        Locale::Ja => format!("ツール呼び出し {tools} 回"),
+                        Locale::Ko => format!("도구 호출 {tools}회"),
+                    });
+                }
+                if *messages > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{messages} 条消息"),
+                        Locale::En if *messages == 1 => "1 message".into(),
+                        Locale::En => format!("{messages} messages"),
+                        Locale::Ja => format!("メッセージ {messages} 件"),
+                        Locale::Ko => format!("메시지 {messages}개"),
+                    });
+                }
+                if *failed > 0 {
+                    parts.push(match lang {
+                        Locale::Zh => format!("{failed} 次失败"),
+                        Locale::En => format!("{failed} failed"),
+                        Locale::Ja => format!("失敗 {failed} 件"),
+                        Locale::Ko => format!("실패 {failed}회"),
+                    });
+                }
+                parts.join(" · ")
+            }
+            Self::Step(n, stage) => match lang {
+                Locale::Zh => format!("第 {n} 步 · {}", lang.get(*stage)),
+                Locale::En => format!("Step {n} · {}", lang.get(*stage)),
+                Locale::Ja => format!("ステップ {n} · {}", lang.get(*stage)),
+                Locale::Ko => format!("단계 {n} · {}", lang.get(*stage)),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn activity_counts_use_natural_english_plurals() {
+        assert_eq!(
+            Caption::Process(1, 2, 1, 0).render(Locale::En),
+            "1 reasoning step · 2 tool calls · 1 message"
+        );
+        assert_eq!(
+            Caption::Process(0, 1, 3, 1).render(Locale::En),
+            "1 tool call · 3 messages · 1 failed"
+        );
+    }
+
+    #[test]
+    fn compact_sidebar_times() {
+        assert_eq!(Locale::Zh.age(59), "刚刚");
+        assert_eq!(Locale::En.age(60), "1m");
+        assert_eq!(Locale::En.age(30 * 86400), "1mo");
+        assert_eq!(Locale::Zh.age(30 * 86400), "1个月");
+    }
+    #[test]
+    fn regional_tags_and_dynamic_labels() {
+        assert_eq!(Locale::parse("zh_Hans_CN.UTF-8"), Some(Locale::Zh));
+        assert_eq!(Locale::parse("EN-us"), Some(Locale::En));
+        for lang in Locale::ALL {
+            assert_eq!(Locale::parse(lang.code()), Some(lang));
+        }
+        assert_eq!(Locale::parse("ja_JP.UTF-8"), Some(Locale::Ja));
+        assert_eq!(Locale::parse("KO-kr"), Some(Locale::Ko));
+        assert_eq!(Locale::parse("de-DE"), None);
+        let caption = Caption::Approval("example".into(), "用户文本".into());
+        assert_eq!(caption.render(Locale::En), "Allow example?\n用户文本");
+        assert_eq!(
+            caption.render(Locale::Ja),
+            "example を許可しますか？\n用户文本"
+        );
+        assert_eq!(
+            caption.render(Locale::Ko),
+            "example 실행을 허용할까요?\n用户文本"
+        );
+        assert_eq!(Locale::En.edits(1), "1 edit");
+        assert_eq!(Locale::En.edits(3), "3 edits");
+    }
+}

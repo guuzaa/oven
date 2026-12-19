@@ -61,7 +61,9 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | `oven-mem` | Durable memory: `Memory`, limits, id validation, file format, `MemoryStore`, catalog rendering |
 | `oven-plugin` | Plugin runtime, instance and host contracts |
 | `oven-js` | Embedded QuickJS, source snapshots, profiles and callback execution |
-| `oven-desktop` | Native macOS and Windows UI, project navigation and plugin reviews |
+| [`oven-desktop`](../crates/desktop/app/) | Native desktop application, project navigation, plugin reviews and packaging |
+| [`oven-ui`](../crates/desktop/ui/) | Shared GPUI components, theme and translations |
+| [`oven-icons`](../crates/desktop/icons/) | Embedded desktop icons and provider logos |
 | `oven-app` | Plugin approvals, registration and host services, `App`, `AppBuilder`, the app runtime actor, session persistence, local-shell orchestration, subagent supervision, memory tools, `/memory`, tracing subscriber install, the tracing projection of the agent event stream |
 | [`oven-cli`](oven-cli.md) | Build the `oven` executable, select the run mode, open sessions and handle `oven model`, `oven mem` and `oven trace` |
 | `oven-tui` | Render events and state, handle terminal input and send commands |

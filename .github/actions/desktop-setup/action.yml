@@ -21,7 +21,7 @@ runs:
           target/desktop/${{ inputs.profile }}/build
           target/desktop/${{ inputs.profile }}/deps
           target/desktop/${{ inputs.profile }}/.fingerprint
-        key: desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml') }}
+        key: desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
         restore-keys: |
           desktop-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
     - name: Install Ubuntu desktop build dependencies

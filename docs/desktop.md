@@ -1,6 +1,6 @@
 # Oven desktop preview
 
-[oven-desktop](../crates/oven-desktop/) is a GPUI client for
+[oven-desktop](../crates/desktop/app/) is a GPUI client for
 Apple Silicon Macs, Windows x64 and ARM64, and Ubuntu x64. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
@@ -434,6 +434,17 @@ contain API keys.
 
 ## Source layout
 
+The root Cargo workspace groups three crates under [`crates/desktop/`](../crates/desktop/).
+
+- [`app/`](../crates/desktop/app/) (`oven-desktop`) owns the native application,
+  its tests and platform packaging scripts.
+- [`ui/`](../crates/desktop/ui/) (`oven-ui`) provides shared GPUI components,
+  the theme and translations. Add Chinese, English, Japanese and Korean labels
+  in [`ui/src/i18n.rs`](../crates/desktop/ui/src/i18n.rs).
+- [`icons/`](../crates/desktop/icons/) (`oven-icons`) embeds icon assets for the UI.
+
+Within `app/`, the source is organized by responsibility.
+
 - `src/main.rs` starts GPUI and arranges shutdown.
 - `src/runtime/` owns Tokio workers, project lookup and preference storage.
   Each worker publishes command results and the first update after an idle
@@ -444,13 +455,12 @@ contain API keys.
   changes and requests without GPUI dependencies.
 - `src/desktop/` manages focus, navigation, per-chat state and commands.
   Its `view/` modules render the sidebar, conversation, settings and diffs.
-- `src/ui/` provides shared input, icons and theme primitives.
-  Add Chinese, English, Japanese and Korean labels in `src/i18n.rs`.
+- `src/ui/` connects the input field and native preferences to the shared theme.
 
 ## Build and test
 
 ```sh
-cargo test --locked -p oven-desktop
+cargo test --locked -p oven-desktop -p oven-ui -p oven-icons
 cargo test --locked -p oven-desktop scenarios::
 ```
 
@@ -472,7 +482,7 @@ working model intact. It also closes a worker during a streaming response, check
 trace and reopens the saved session. The lag test overflows the bounded
 event queue and checks resubscription and history recovery.
 
-The [desktop scenarios](../crates/oven-desktop/tests/scenarios/mod.rs) use
+The [desktop scenarios](../crates/desktop/app/tests/scenarios/mod.rs) use
 `#[gpui::test]` and `TestAppContext`. Scenarios with workers launch a copy of the
 Rust test executable with an exact test filter, a temporary home and an
 isolated working directory. This lets real Tokio workers use the filesystem
@@ -482,13 +492,13 @@ Run one scenario with `cargo test -p oven-desktop scenarios::language`.
 
 Run `cargo test --locked -p oven-desktop scenarios::stability` in the default
 debug profile. GPUI records element selectors only with debug assertions.
-Most [stability tests](../crates/oven-desktop/tests/scenarios/stability.rs)
+Most [stability tests](../crates/desktop/app/tests/scenarios/stability.rs)
 drive an in-memory chat through controlled updates. File suggestions use an
 isolated project and the real file index. The resize test covers 780 × 580,
 1080 × 760 and 1440 × 900 in Chinese and English with both themes.
 
 For a jump that disappears before the next action, start a
-[recording](../crates/oven-desktop/tests/scenarios/observation.rs) before
+[recording](../crates/desktop/app/tests/scenarios/observation.rs) before
 the action. Call `stable` to compare the draft bounds on each GPUI paint
 with a one-pixel tolerance, or `take` to check an intentional transition.
 Use `debug_bounds` at checkpoints for individual buttons and menus.
@@ -514,7 +524,7 @@ The native `--window-check` entry point only verifies that a packaged app
 opens its project and shuts down its workers.
 
 Run `cargo test --locked -p oven-desktop benchmark_scenes` to exercise the
-[render benchmark](../crates/oven-desktop/benches/render/mod.rs) in a
+[render benchmark](../crates/desktop/app/benches/render/mod.rs) in a
 virtual window without publishing timing data.
 
 The standalone native benchmark requires Python 3 and a visible desktop.
@@ -590,20 +600,20 @@ scene-only sprite updates.
 macOS also reports peak RSS for the entire window check.
 Pass multiple instrumented binaries to run them sequentially.
 
-The [interaction tests](../crates/oven-desktop/src/desktop/gpui_tests.rs)
+The [interaction tests](../crates/desktop/app/src/desktop/gpui_tests.rs)
 exercise the minimum 780 × 580 layout, including menu placement, nested
 settings navigation, provider validation and focus restoration. They cover
 multilingual message wrapping, folded activity, questions, explicit approval
-and cancellation. The [input tests](../crates/oven-desktop/src/ui/input/gpui_tests.rs)
-use a virtual clipboard. The [shared fixtures](../crates/oven-desktop/tests/common/sample_history.rs)
+and cancellation. The [input tests](../crates/desktop/app/src/ui/input/gpui_tests.rs)
+use a virtual clipboard. The [shared fixtures](../crates/desktop/app/tests/common/sample_history.rs)
 provide 1,000 messages and 5,000 search results without touching the session store.
 
-On macOS run `crates/oven-desktop/package/macos.sh` from the repository root.
+On macOS run `crates/desktop/app/package/macos.sh` from the repository root.
 The default output is `target/release/Oven.app` and
 `Oven-macOS-arm64.zip`. Open the bundle from Finder. Local builds use an ad hoc
 signature. For distribution, set `OVEN_SIGN_IDENTITY` to the Developer ID
 Application identity and `OVEN_NOTARY_PROFILE` to the notarytool keychain
-profile. Run `crates/oven-desktop/package/macos.sh --distribution` to require
+profile. Run `crates/desktop/app/package/macos.sh --distribution` to require
 both. It builds a fresh bundle, signs, notarizes, staples and checks Gatekeeper
 before replacing the local preview archive.
 
@@ -612,7 +622,7 @@ Use Inno Setup 6 to produce a per-user installer with a Start menu shortcut.
 
 ```powershell
 cargo build --release --locked -p oven-desktop -p oven-cli
-./crates/oven-desktop/package/windows.ps1
+./crates/desktop/app/package/windows.ps1
 ```
 
 The script uses `CARGO_TARGET_DIR` or the workspace target directory.
@@ -631,7 +641,7 @@ executables. It checks their glibc symbol requirements before building
 the DEB with xz compression for Ubuntu 20.04 compatibility.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) tests `oven-desktop`,
-`oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
+`oven-ui`, `oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
 debug settings. This enables GPUI's element selectors for layout and click
 tests. The workflow also runs Clippy on Windows and compiles the render
 benchmark on both platforms without launching it. Pushes, pull requests
@@ -639,7 +649,7 @@ and manual runs all skip packaging.
 
 [Release CI](../.github/workflows/release.yml) builds the desktop preview
 packages on version tags using the workspace release profile with ThinLTO.
-The [package test](../crates/oven-desktop/tests/package/mod.rs) launches the
+The [package test](../crates/desktop/app/tests/package/mod.rs) launches the
 packaged application with `--window-check` to verify startup and shutdown.
 Both workflows use the same [desktop setup](../.github/actions/desktop-setup/action.yml)
 with separate debug and release caches.
@@ -650,7 +660,7 @@ on Ubuntu 20.04 and 24.04, and opens a window under Xvfb on 24.04.
 Each package is uploaded as a workflow artifact for diagnosis. Publication
 requires all desktop checks and standalone CLI builds to pass.
 
-The [headless fixtures](../crates/oven-desktop/tests/common/mod.rs)
+The [headless fixtures](../crates/desktop/app/tests/common/mod.rs)
 check recent projects and trace records after exit and require the original
 session to remain byte-for-byte intact. The native package check uses a
 separate temporary home and a project path containing spaces and Chinese
@@ -668,7 +678,7 @@ method checks remain release gates.
 ## Desktop prerequisites
 
 Use the Rust version in [rust-toolchain.toml](../rust-toolchain.toml).
-The desktop crate pins the GPUI packages in its [manifest](../crates/oven-desktop/Cargo.toml).
+The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app/Cargo.toml).
 
 - [macOS](https://gpui.rs/docs/platforms/macos/) needs Xcode and Metal.
   The client uses font-kit and runtime shaders so it can build without

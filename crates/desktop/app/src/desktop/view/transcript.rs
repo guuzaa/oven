@@ -1,0 +1,740 @@
+use super::markdown::{self, Block, Styles, Table, markdown};
+use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use crate::{desktop::activity::Page, ui};
+mod files;
+mod selection;
+mod syntax;
+pub use files::FileList;
+use gpui::{prelude::*, *};
+use std::collections::HashSet;
+
+const ACTIVITY_INSET: f32 = 52.;
+
+fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
+    let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
+    Some(
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap_1()
+            .line_height(px(16.))
+            .invisible()
+            .group_hover("chat-message", |b| b.visible())
+            .child(
+                t.muted(time)
+                    .debug_selector(move || format!("message-time-{index}"))
+                    .flex_shrink_0()
+                    .whitespace_nowrap(),
+            )
+            .when_some(
+                row.model.as_deref().filter(|m| !m.is_empty()),
+                |b, model| {
+                    let model = SharedString::from(model.to_owned());
+                    b.child(t.muted("·")).child(
+                        t.muted(model.clone())
+                            .id(("reply-model", index))
+                            .debug_selector(move || format!("reply-model-{index}"))
+                            .min_w_0()
+                            .truncate()
+                            .tooltip(ui::hint(t, model)),
+                    )
+                },
+            ),
+    )
+}
+
+fn activity_label(row: &Row, lang: crate::i18n::Locale) -> String {
+    match &row.kind {
+        RowKind::Thinking(Some(ms)) if *ms < 1000 => {
+            format!("{} · {ms} ms", lang.get(Key::Thought))
+        }
+        RowKind::Thinking(Some(ms)) => {
+            format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
+        }
+        RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
+        RowKind::Tool(s) => Activity::tool_label(s, lang),
+        _ => lang.get(Key::Tool).to_owned(),
+    }
+}
+
+fn current_line(text: &str) -> &str {
+    text.rsplit(['\n', '\r']).next().unwrap_or_default()
+}
+
+pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
+    let t = style.theme;
+    bar()
+        .w_full()
+        .h(px(40.))
+        .pl(px(ACTIVITY_INSET + 8.))
+        .pr_6()
+        .gap_2()
+        .overflow_hidden()
+        .child(
+            div()
+                .debug_selector(|| "thought-dot".into())
+                .size(px(6.))
+                .rounded_full()
+                .bg(rgb(t.accent)),
+        )
+        .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
+                .text_size(px(ui::LABEL))
+                .text_color(rgb(t.muted))
+                .child(current_line(text).to_owned()),
+        )
+        .into_any_element()
+}
+
+pub(super) fn diff(source: &str, t: Theme) -> Styles {
+    let mut start = 0;
+    source
+        .split_inclusive('\n')
+        .filter_map(|line| {
+            let range = start..start + line.len();
+            start += line.len();
+            let color = match line.as_bytes().first()? {
+                b'+' => t.added,
+                b'-' => t.removed,
+                _ => return None,
+            };
+            Some((
+                range,
+                HighlightStyle {
+                    background_color: Some(rgb(color).into()),
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect()
+}
+
+// Logical message, source page offset and block (or table cell) within the page.
+type BlockId = (usize, usize, usize);
+
+#[derive(Default)]
+pub struct Reading {
+    pub(super) revision: u64,
+    expanded: HashSet<usize>,
+    selection: Option<(BlockId, usize, usize, SharedString)>,
+}
+impl Reading {
+    pub fn end_turn(&mut self, start: usize) {
+        self.revision += 1;
+        self.expanded.retain(|&i| i < start);
+    }
+
+    fn branch_button(
+        index: usize,
+        key: Key,
+        target: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+    ) -> Stateful<Div> {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let (id, icon) = if key == Key::Edit {
+            ("edit", Icon::New)
+        } else {
+            ("branch", Icon::Fork)
+        };
+        let label = lang.get(if key == Key::Edit {
+            Key::EditBranch
+        } else {
+            key
+        });
+        t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
+            .debug_selector(move || format!("{id}-{index}"))
+            .w(px(28.))
+            .on_click(move |_, w, cx| {
+                let _ = target.update(cx, |s, cx| {
+                    if style.current(s).is_some() {
+                        s.message_action(index, key, w, cx);
+                    }
+                });
+            })
+    }
+
+    pub(super) fn row(
+        &self,
+        index: usize,
+        row: &Row,
+        (position, page): (usize, Page),
+        view: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+        can_branch: bool,
+    ) -> AnyElement {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        if page.end < row.body.len() {
+            return self.assistant_message(index, row, page, view, style, None);
+        }
+        let mut actions = bar().gap_0();
+        if can_branch && let Some(key) = row.branch_action() {
+            actions = actions.child(Self::branch_button(index, key, view.clone(), style));
+        }
+        let copy_view = view.clone();
+        let copy = t
+            .icon_button(
+                ("copy", index),
+                lang.get(Key::Copy),
+                Icon::Copy.draw(15.).text_color(rgb(t.muted)),
+            )
+            .w(px(30.))
+            .on_click(move |_, _, cx| {
+                let _ = copy_view.update(cx, |s, cx| {
+                    if style.current(s).is_some() {
+                        s.copy_message(index, false, cx);
+                    }
+                });
+            });
+        match &row.kind {
+            RowKind::User | RowKind::Reply | RowKind::Skipped => {
+                let message = if row.kind == RowKind::Skipped {
+                    bar()
+                        .justify_end()
+                        .px_6()
+                        .py_2()
+                        .child(t.muted(lang.get(Key::Skipped)))
+                } else {
+                    self.user_message(index, row, view, style, actions.child(copy))
+                };
+                message
+                    .group("chat-message")
+                    .when_some(message_details(index, row, t), |b, time| {
+                        b.pb(px(20.)).child(time.absolute().right_6().bottom_0())
+                    })
+                    .into_any_element()
+            }
+            RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
+                let actions = actions
+                    .child(copy)
+                    .when_some(message_details(index, row, t), |b, details| {
+                        b.child(details.ml_2())
+                    });
+                self.assistant_message(index, row, page, view, style, Some(actions))
+            }
+            RowKind::Thinking(_) | RowKind::Tool(_) => {
+                self.activity_row(index, row, position, view, style, copy)
+            }
+        }
+    }
+    fn user_message(
+        &self,
+        index: usize,
+        row: &Row,
+        view: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+        actions: Div,
+    ) -> Div {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let bubble = t
+            .user_bubble()
+            .debug_selector(move || format!("user-bubble-{index}"));
+        bar()
+            .w_full()
+            .justify_end()
+            .items_end()
+            .px_6()
+            .py_3()
+            .gap_1()
+            .child(actions)
+            .child(
+                column()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .max_w(relative(0.82))
+                    .items_end()
+                    .gap_2()
+                    .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
+                        crate::desktop::images::image_thumbnail(
+                            ("history-image", index * 4 + i),
+                            image,
+                            size(px(220.), px(144.)),
+                            lang,
+                            style.chat,
+                            view.clone(),
+                        )
+                    }))
+                    .when(!row.body.is_empty(), |b| {
+                        b.child(self.text(
+                            (index, 0, 0),
+                            row.body.clone(),
+                            syntax::user_message(&row.body, t),
+                            (style, false),
+                            bubble,
+                            view,
+                        ))
+                    }),
+            )
+    }
+    fn code_block(
+        &self,
+        id: BlockId,
+        language: String,
+        mut code: markdown::RichText,
+        style: TranscriptContext,
+        view: WeakEntity<crate::Desktop>,
+    ) -> Div {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let (index, _, part) = id;
+        let source = code.text.clone();
+        // Keep the final newline for copying without laying out an extra line.
+        if code.text.ends_with('\n') {
+            code.text.pop();
+        }
+        syntax::highlight(&code.text, &language, 0, t, &mut code.styles);
+        let copy = t
+            .button(("copy-code", part), lang.get(Key::Copy), false)
+            .debug_selector(move || format!("copy-code-{index}-{part}"))
+            .h(px(24.))
+            .px_2()
+            .gap_1()
+            .text_size(px(12.))
+            .text_color(rgb(t.muted))
+            .child(Icon::Copy.draw(13.))
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(source.clone()))
+            });
+        let header = bar()
+            .h(px(28.))
+            .line_height(px(16.))
+            .pl_3()
+            .pr_1()
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .child(
+                t.muted(language)
+                    .font_weight(FontWeight::MEDIUM)
+                    .flex_1()
+                    .truncate(),
+            )
+            .child(copy);
+        let body = self
+            .selectable(id, code.text, code.styles, (style, true), div(), view)
+            .pt_1()
+            .pb_2();
+        markdown::code_block(column().w_full(), t)
+            .debug_selector(move || format!("code-block-{index}-{part}"))
+            .border_1()
+            .border_color(rgb(t.line))
+            .child(header)
+            .child(body)
+    }
+
+    fn assistant_message(
+        &self,
+        index: usize,
+        row: &Row,
+        page: Page,
+        view: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+        actions: Option<Div>,
+    ) -> AnyElement {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let first = page.start == 0;
+        let last = actions.is_some();
+        let mut message = column().id(("message", index)).w_full().flex_1().gap_3();
+        if first && row.kind != RowKind::Assistant {
+            let header = bar()
+                .gap_2()
+                .when(matches!(row.kind, RowKind::Question(_)), |b| {
+                    b.child(t.muted(lang.get(Key::Question)))
+                })
+                .when(row.kind == RowKind::Stopped, |b| {
+                    b.child(t.muted(lang.get(Key::Stopped)))
+                });
+            message = message.child(header);
+        }
+        // Allocate one selection ID per text block or table cell.
+        let mut part = 0;
+        for block in markdown(&row.body[page.start..page.end], t) {
+            let mut container = div()
+                .w_full()
+                .text_size(px(t.chat_size))
+                .line_height(px(t.chat_size + 10.));
+            let id = (index, page.start, part);
+            let block = match block {
+                Block::Text(text) => text,
+                Block::Heading(level, text) => {
+                    use pulldown_cmark::HeadingLevel::*;
+                    let size = match level {
+                        H1 => 21.,
+                        H2 => 19.,
+                        _ => 17.,
+                    } + t.chat_size
+                        - ui::BODY;
+                    container = markdown::heading(container, size)
+                        .line_height(px(size + 8.))
+                        .when(!first || part > 0, |b| b.mt_2());
+                    text
+                }
+                Block::Code(language, text) => {
+                    message =
+                        message.child(self.code_block(id, language, text, style, view.clone()));
+                    part += 1;
+                    continue;
+                }
+                Block::Table(table) => {
+                    let count = table.rows.len() * table.columns.len();
+                    message = message.child(self.table(id, table, style, view.clone()));
+                    part += count;
+                    continue;
+                }
+            };
+            message = message.child(self.selectable(
+                id,
+                block.text,
+                block.styles,
+                (style, false),
+                container,
+                view.clone(),
+            ));
+            part += 1;
+        }
+        if let RowKind::Question(options) = &row.kind {
+            for option in options {
+                message = message.child(
+                    div()
+                        .rounded(px(ui::RADIUS))
+                        .bg(rgb(t.faint))
+                        .py_1()
+                        .px_3()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(option.label.clone()),
+                        )
+                        .when_some(option.description.clone(), |b, text| b.child(t.muted(text))),
+                );
+            }
+        }
+        bar()
+            .w_full()
+            .group("chat-message")
+            .items_start()
+            .px_6()
+            .when(first, |b| b.pt_2())
+            .when(!first, |b| b.pt_3())
+            .when(last, |b| b.pb_2())
+            .gap_3()
+            .child(div().w(px(24.)).flex_shrink_0().when(first, |b| {
+                b.child(Icon::Oven.draw(24.).text_color(rgb(t.ink)))
+            }))
+            .child(message.children(actions))
+            .into_any_element()
+    }
+    fn activity_row(
+        &self,
+        index: usize,
+        row: &Row,
+        position: usize,
+        view: WeakEntity<crate::Desktop>,
+        style: TranscriptContext,
+        copy: Stateful<Div>,
+    ) -> AnyElement {
+        let TranscriptContext { theme: t, lang, .. } = style;
+        let thinking = matches!(row.kind, RowKind::Thinking(_));
+        let expanded = self.expanded.contains(&index);
+        let toggle = view.clone();
+        let label = activity_label(row, lang);
+        let inspect = view.clone();
+        let inspect_tool = move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
+            let _ = inspect.update(cx, |app, cx| {
+                if style.current(app).is_some() {
+                    app.inspect_tool(index, w, cx);
+                }
+            });
+        };
+        let header = bar()
+            .gap_1()
+            .text_size(px(ui::LABEL))
+            .text_color(rgb(if row.failed { t.bad } else { t.muted }))
+            .child(
+                t.control(("expand", index))
+                    .debug_selector(|| "activity-toggle".into())
+                    .aria_expanded(expanded)
+                    .flex_1()
+                    .min_w_0()
+                    .justify_start()
+                    .px_2()
+                    .when(row.running && !thinking, |b| {
+                        b.child(lang.get(Key::Running))
+                    })
+                    .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+                    .when(!thinking && !row.failed && !row.running, |b| {
+                        b.child(Icon::Check.draw(14.).text_color(rgb(t.good)))
+                    })
+                    .child(div().min_w_0().truncate().child(label))
+                    .child(
+                        if expanded { Icon::Up } else { Icon::Down }
+                            .draw(13.)
+                            .text_color(rgb(t.muted)),
+                    )
+                    .on_click(move |_, _, cx| {
+                        let _ = toggle.update(cx, |app, cx| {
+                            let Some(chat) = style.current(app) else {
+                                return;
+                            };
+                            chat.reading.revision += 1;
+                            let open = &mut chat.reading.expanded;
+                            if !open.remove(&index) {
+                                open.insert(index);
+                            }
+                            chat.list.remeasure_items(position..position + 1);
+                            cx.notify()
+                        });
+                    }),
+            )
+            .when(!thinking && !row.running, |b| {
+                b.child(
+                    t.icon_button(
+                        ("inspect-tool", index),
+                        lang.get(Key::Workspace),
+                        Icon::RightPanel.draw(15.),
+                    )
+                    .w(px(26.))
+                    .invisible()
+                    .group_hover("activity-row", |b| b.visible())
+                    .on_click(inspect_tool),
+                )
+            })
+            .child(
+                copy.invisible()
+                    .group_hover("activity-row", |b| b.visible()),
+            );
+        let block = column()
+            .group("activity-row")
+            .w_full()
+            .pl(px(ACTIVITY_INSET))
+            .pr_6()
+            .child(header);
+        if !expanded {
+            return block
+                .when(row.failed, |b| {
+                    b.child(
+                        t.muted(row.body.lines().next().unwrap_or_default().to_owned())
+                            .px_2()
+                            .truncate(),
+                    )
+                })
+                .into_any_element();
+        }
+        let mut content = block;
+        if thinking {
+            return content
+                .child(
+                    self.text(
+                        (index, 0, 0),
+                        row.body.clone(),
+                        vec![(
+                            0..row.body.len(),
+                            HighlightStyle {
+                                color: Some(rgb(t.muted).into()),
+                                ..Default::default()
+                            },
+                        )],
+                        (style, false),
+                        div()
+                            .w_full()
+                            .ml_2()
+                            .pl_3()
+                            .border_l_2()
+                            .border_color(rgb(t.line)),
+                        view,
+                    ),
+                )
+                .into_any_element();
+        }
+        if let RowKind::Tool(summary) = &row.kind
+            && !summary.is_empty()
+        {
+            content = content.child(div().px_2().text_size(px(ui::LABEL)).child(summary.clone()));
+        }
+        if let Some(detail) = &row.detail {
+            content = content.child(self.text(
+                (index, 0, 1),
+                detail.clone(),
+                diff(detail, t),
+                (style, true),
+                div().w_full(),
+                view.clone(),
+            ));
+        }
+        if !row.body.is_empty() {
+            content = content
+                .child(t.muted(lang.get(Key::Tool)).px_2().pt_1())
+                .child(self.text(
+                    (index, 0, 0),
+                    row.body.clone(),
+                    vec![],
+                    (style, true),
+                    div().w_full(),
+                    view,
+                ));
+        }
+        content.into_any_element()
+    }
+    fn table(
+        &self,
+        (index, page, first): (usize, usize, usize),
+        table: Table,
+        style: TranscriptContext,
+        view: WeakEntity<crate::Desktop>,
+    ) -> Stateful<Div> {
+        use pulldown_cmark::Alignment;
+
+        let t = style.theme;
+        let columns = table.columns.len();
+        // Keep all rows in a single scroll viewport so the header stays aligned.
+        let mut grid = column().w_full().min_w(px(120. * columns as f32));
+        for (r, cells) in table.rows.into_iter().enumerate() {
+            let mut row = markdown::table_row(r)
+                .w_full()
+                .id(("row", r))
+                .role(Role::Row)
+                .when(r == 0, |d| d.bg(rgb(t.surface)))
+                .when(r > 0, |d| d.border_t_1().border_color(rgb(t.line)))
+                .when(r > 0 && r % 2 == 0, |d| d.bg(rgb(t.faint)));
+            for (c, (cell, align)) in cells.into_iter().zip(&table.columns).enumerate() {
+                let slot = markdown::table_cell()
+                    .id(("cell", c))
+                    .role(if r == 0 {
+                        Role::ColumnHeader
+                    } else {
+                        Role::Cell
+                    })
+                    .overflow_hidden()
+                    .when(c > 0, |d| d.border_l_1().border_color(rgb(t.line)));
+                let content = div().w_full().px_3().py_2().text_align(match align {
+                    Alignment::Center => TextAlign::Center,
+                    Alignment::Right => TextAlign::Right,
+                    Alignment::None | Alignment::Left => TextAlign::Left,
+                });
+                row = row.child(slot.child(self.text(
+                    (index, page, first + r * columns + c),
+                    cell.text,
+                    cell.styles,
+                    (style, false),
+                    content,
+                    view.clone(),
+                )));
+            }
+            grid = grid.child(row);
+        }
+        div()
+            .id(("table", first))
+            .role(Role::Table)
+            .w_full()
+            .my_2()
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded(px(ui::RADIUS))
+            .overflow_x_scroll()
+            .child(grid)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{Block, diff, markdown};
+
+    #[test]
+    fn missing_and_invalid_message_times_stay_hidden() {
+        let theme = super::Theme::new(gpui::WindowAppearance::Light);
+        let mut row = super::Row::new(super::RowKind::User, "Hello");
+        for timestamp in [None, Some(0), Some(u64::MAX)] {
+            row.timestamp_ms = timestamp;
+            assert!(super::message_details(0, &row, theme).is_none());
+        }
+    }
+
+    #[test]
+    fn right_click_selection_stays_in_its_message_and_block() {
+        let reading = super::Reading {
+            selection: Some(((4, 0, 1), 7, 1, "a中文b".into())),
+            ..Default::default()
+        };
+        assert_eq!(reading.selected(4), Some("中文"));
+        assert_eq!(reading.selected(3), None);
+        assert!(reading.contains((4, 0, 1), Some(4)));
+        assert!(!reading.contains((4, 0, 2), Some(4)));
+        assert!(!reading.contains((4, 425, 1), Some(4)));
+        assert!(!reading.contains((4, 0, 1), Some(0)));
+    }
+
+    #[test]
+    fn thinking_preview_follows_stream_until_a_line_break() {
+        let mut body = String::new();
+        for (delta, expected) in [
+            ("第一句。", "第一句。"),
+            ("第二句！", "第一句。第二句！"),
+            ("\r", ""),
+            ("\n下一", "下一"),
+            ("行", "下一行"),
+            ("\n\n第三行\n第四行", "第四行"),
+            ("\n", ""),
+        ] {
+            body.push_str(delta);
+            assert_eq!(super::current_line(&body), expected);
+        }
+        let long = "👩‍💻".repeat(80);
+        assert_eq!(super::current_line(&long), long);
+    }
+
+    #[test]
+    fn finished_turn_closes_only_its_own_details() {
+        let mut r = super::Reading::default();
+        r.expanded.extend([1, 4, 6]);
+        r.end_turn(4);
+        assert_eq!(r.expanded.into_iter().collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn selection_preserves_markdown_inside_and_outside_the_range() {
+        let t = super::Theme::new(gpui::WindowAppearance::Light);
+        let Block::Text(block) = markdown("**中文** 和 `code` *end*", t).remove(0) else {
+            panic!("expected text")
+        };
+        let start = block.text.find('文').unwrap();
+        let end = block.text.find("de").unwrap();
+        let styles = super::selection::selection_styles(block.styles, start..end, t);
+        let spans: Vec<_> = styles.iter().map(|(r, _)| &block.text[r.clone()]).collect();
+        assert_eq!(spans, ["中", "文", " 和 ", "co", "de", "end"]);
+        for (range, style) in &styles {
+            if (start..end).contains(&range.start) {
+                assert_eq!(style.background_color, Some(gpui::rgb(t.highlight).into()));
+            }
+        }
+        assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::BOLD));
+        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.brand).into()));
+        assert_eq!(
+            styles[4].1.background_color,
+            Some(gpui::rgb(t.faint).into())
+        );
+        assert_eq!(styles[5].1.font_style, Some(gpui::FontStyle::Italic));
+    }
+
+    #[test]
+    fn formatted_ranges_preserve_unicode() {
+        let t = super::Theme::new(gpui::WindowAppearance::Light);
+        let blocks = markdown(
+            "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
+            t,
+        );
+        let Block::Text(block) = &blocks[1] else {
+            panic!("expected text")
+        };
+        let text = &block.text;
+        let ranges = &block.styles;
+        assert!(text.contains("中文 和 code"));
+        assert!(ranges.iter().any(|(r, _)| &text[r.clone()] == "中文"));
+        let edits = "- 旧\n+ 新";
+        let colors = diff(edits, t);
+        assert_eq!(colors.len(), 2);
+        assert_eq!(&edits[colors[1].0.clone()], "+ 新");
+    }
+}

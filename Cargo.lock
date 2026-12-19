@@ -5137,10 +5137,10 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "oven-app",
- "oven-icons",
  "oven-llm",
  "oven-mem",
  "oven-models",
+ "oven-ui",
  "portable-pty",
  "pulldown-cmark",
  "serde",
@@ -5289,6 +5289,15 @@ dependencies = [
  "tokio",
  "tui-textarea-2",
  "unicode-width",
+]
+
+[[package]]
+name = "oven-ui"
+version = "0.3.0"
+dependencies = [
+ "gpui",
+ "limn-hl",
+ "oven-icons",
 ]
 
 [[package]]

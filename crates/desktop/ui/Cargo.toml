@@ -1,0 +1,15 @@
+[package]
+name = "oven-ui"
+description = "Shared GPUI components, theme and translations for Oven Desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true
+oven-icons.workspace = true
+limn.workspace = true

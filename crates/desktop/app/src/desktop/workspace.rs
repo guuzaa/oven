@@ -1,0 +1,354 @@
+//! Per-conversation workspace. A tab identifies a resource, never a layout position.
+mod browser;
+mod files;
+mod terminal;
+
+use super::*;
+use crate::ui::Icon;
+use std::collections::BTreeMap;
+
+pub(super) use crate::ui::workspace::{Entry, Tool};
+
+impl Chat {
+    pub(super) fn tools(&self, lang: Locale) -> Vec<Entry> {
+        let mut entries = Entry::builtins(lang);
+        for plugin in self.frame.plugins.iter().filter(|p| p.generation.is_some()) {
+            for (command, title) in &plugin.panels {
+                entries.push(Entry {
+                    tool: Tool::Plugin {
+                        id: plugin.id.clone(),
+                        command: command.clone(),
+                    },
+                    title: format!("{title} · {}", plugin.id),
+                    icon: Icon::Plug,
+                    key: "",
+                });
+            }
+        }
+        entries
+    }
+
+    pub(super) fn shows(&self, panel: Panel) -> bool {
+        self.panel() == panel
+            || (self.panel() == Panel::Chat
+                && self.dock.open
+                && matches!(
+                    (&self.dock.active, panel),
+                    (Some(Tool::Changes), Panel::Files) | (Some(Tool::Patch), Panel::Patch)
+                ))
+    }
+}
+
+pub(super) struct Dock {
+    pub open: bool,
+    pub maximized: bool,
+    pub width: Pixels,
+    /// Distance from the divider to the initial pointer, while resizing.
+    pub drag_offset: Option<Pixels>,
+    pub focus: FocusHandle,
+    pub tabs: Vec<Tool>,
+    pub active: Option<Tool>,
+    pub cursor: Option<usize>,
+    pub scroll: ScrollHandle,
+    pub choices: ScrollHandle,
+    pub selection: Panel,
+    pub explorer: files::Explorer,
+    pub docs: BTreeMap<PathBuf, files::Document>,
+    pub browser: browser::Browser,
+    pub terminal: Option<Entity<terminal::Terminal>>,
+    pub output: Option<(String, SharedString)>,
+}
+
+impl Dock {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            open: false,
+            maximized: false,
+            width: px(400.),
+            drag_offset: None,
+            focus: cx.focus_handle(),
+            tabs: vec![],
+            active: None,
+            cursor: None,
+            scroll: ScrollHandle::new(),
+            choices: ScrollHandle::new(),
+            selection: Panel::Chat,
+            explorer: Default::default(),
+            docs: Default::default(),
+            browser: browser::Browser::new(cx),
+            terminal: None,
+            output: None,
+        }
+    }
+
+    pub fn unsaved(&self, cx: &App) -> bool {
+        self.docs.values().any(|doc| doc.dirty(cx) || doc.saving)
+    }
+
+    pub fn select(&mut self, tool: Option<Tool>) {
+        self.open = true;
+        self.cursor = None;
+        self.selection = Panel::Chat;
+        if let Some(t) = &tool {
+            let index = self
+                .tabs
+                .iter()
+                .position(|entry| entry == t)
+                .unwrap_or_else(|| {
+                    self.tabs.push(t.clone());
+                    self.tabs.len() - 1
+                });
+            self.scroll.scroll_to_item(index);
+        }
+        self.active = tool;
+    }
+
+    pub fn target(&self, cx: &App) -> FocusHandle {
+        match &self.active {
+            Some(Tool::Document(path))
+                if let Some(doc) = self.docs.get(path)
+                    && doc.original.is_some() =>
+            {
+                doc.field.read(cx).focus.clone()
+            }
+            Some(Tool::Browser) => self.browser.address.read(cx).focus.clone(),
+            Some(Tool::Terminal) if let Some(term) = &self.terminal => term.read(cx).focus.clone(),
+            _ => self.focus.clone(),
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn confirm_window_close(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let paths: Vec<_> = self
+            .chats
+            .values()
+            .flat_map(|c| {
+                c.dock
+                    .docs
+                    .iter()
+                    .filter(|(_, doc)| doc.dirty(cx) || doc.saving)
+                    .map(|(path, _)| c.root.join(path).display().to_string())
+            })
+            .collect();
+        if paths.is_empty() {
+            return true;
+        }
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            self.lang.get(Key::UnsavedEdits),
+            Some(&paths.join("\n")),
+            &[
+                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
+                PromptButton::new(self.lang.get(Key::DiscardEdits)),
+            ],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = view.update_in(cx, |_, w, _| w.remove_window());
+            }
+        })
+        .detach();
+        false
+    }
+
+    pub(super) fn inspect_tool(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let c = self.chats.get_mut(&self.active.unwrap()).unwrap();
+        let Some(row) = Activity::row(&c.frame, index) else {
+            return;
+        };
+        let crate::model::RowKind::Tool(label) = &row.kind else {
+            return;
+        };
+        let tool = match &row.file {
+            Some((path, true)) if c.frame.history.files.iter().any(|f| f.path == *path) => {
+                c.changes.clear_selection();
+                c.files.reveal(path, &c.frame.history.files);
+                Tool::Changes
+            }
+            Some((path, false)) if !row.failed => {
+                let path = std::path::Path::new(path);
+                Tool::Document(path.strip_prefix(&c.root).unwrap_or(path).to_owned())
+            }
+            _ => {
+                c.dock.output = Some((label.clone(), row.body.clone().into()));
+                Tool::Output
+            }
+        };
+        self.select_tool(Some(tool), w, cx)
+    }
+
+    pub(super) fn toggle_dock(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.in_settings() || self.usage.is_some() || self.editor.is_some() {
+            return;
+        }
+        let Some(c) = self
+            .active
+            .and_then(|id| self.chats.get_mut(&id))
+            .filter(|c| c.panel() == Panel::Chat)
+        else {
+            return;
+        };
+        c.close_pickers();
+        c.dock.open = !c.dock.open;
+        c.dock.drag_offset = None;
+        c.dock.selection = Panel::Chat;
+        self.refocus = !c.dock.open;
+        if c.dock.open {
+            c.dock.target(cx).focus(w, cx);
+        }
+        cx.notify()
+    }
+
+    pub(super) fn select_tool(
+        &mut self,
+        tool: Option<Tool>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active else { return };
+        let c = self.chats.get_mut(&id).unwrap();
+        c.close_pickers();
+        let fresh = tool.as_ref().is_some_and(|t| !c.dock.tabs.contains(t));
+        c.dock.select(tool.clone());
+        if fresh {
+            match tool {
+                Some(Tool::Trace) => self.load_trace(id, cx),
+                Some(Tool::Patch) => self.load_patch(id, cx),
+                Some(Tool::Files) => self.browse_dir(PathBuf::new(), cx),
+                Some(Tool::Document(path)) => self.read_document(path, w, cx),
+                Some(Tool::Terminal) => {
+                    c.dock.terminal = Some(terminal::Terminal::start(c.root.clone(), cx))
+                }
+                _ => {}
+            }
+        }
+        self.refocus = false;
+        self.chats[&id].dock.target(cx).focus(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_tool(
+        &mut self,
+        tool: Tool,
+        discard: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = self.active.and_then(|id| self.chats.get_mut(&id)) else {
+            return;
+        };
+        let dock = &mut c.dock;
+        let Some(index) = dock.tabs.iter().position(|t| t == &tool) else {
+            return;
+        };
+        match &tool {
+            Tool::Document(path) => {
+                if let Some(doc) = dock.docs.get_mut(path) {
+                    if doc.saving {
+                        return;
+                    }
+                    if !discard && doc.dirty(cx) {
+                        doc.confirm = true;
+                        dock.select(Some(tool));
+                        dock.target(cx).focus(w, cx);
+                        cx.notify();
+                        return;
+                    }
+                }
+                dock.docs.remove(path);
+            }
+            Tool::Terminal => dock.terminal = None,
+            Tool::Browser => dock.browser = browser::Browser::new(cx),
+            Tool::Patch => c.patch = Default::default(),
+            Tool::Output => dock.output = None,
+            _ => {}
+        }
+        dock.tabs.remove(index);
+        if dock.active.as_ref() == Some(&tool) {
+            dock.select(dock.tabs.get(index).or_else(|| dock.tabs.last()).cloned());
+            dock.target(cx).focus(w, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn dock_key(
+        &mut self,
+        k: &Keystroke,
+        cmd: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(c) = self.active.and_then(|id| self.chats.get(&id)) else {
+            return false;
+        };
+        let dock = &c.dock;
+        if c.panel() != Panel::Chat || !dock.open || !dock.focus.contains_focused(w, cx) {
+            return false;
+        }
+        if match &dock.active {
+            Some(Tool::Document(path)) => dock.docs[path].field.read(cx).composing(),
+            Some(Tool::Browser) => dock.browser.address.read(cx).composing(),
+            _ => false,
+        } {
+            return true;
+        }
+        if k.key == "tab" && k.modifiers.control && !dock.tabs.is_empty() {
+            let index = dock
+                .active
+                .as_ref()
+                .and_then(|active| dock.tabs.iter().position(|t| t == active));
+            if let Some(next) = keyboard::next_index(dock.tabs.len(), index, k.modifiers.shift) {
+                self.select_tool(Some(dock.tabs[next].clone()), w, cx);
+            }
+            return true;
+        }
+        if k.key == "escape" && !cmd {
+            self.toggle_dock(w, cx);
+            return true;
+        }
+        match &dock.active {
+            None if !cmd
+                && !k.modifiers.alt
+                && !k.modifiers.control
+                && dock.focus.is_focused(w) =>
+            {
+                let tools = c.tools(self.lang);
+                if matches!(k.key.as_str(), "up" | "down" | "tab") {
+                    let next = keyboard::next_index(
+                        tools.len(),
+                        dock.cursor,
+                        k.key == "up" || k.modifiers.shift,
+                    );
+                    if let Some(index) = next {
+                        dock.choices.scroll_to_item(index);
+                    }
+                    self.chats
+                        .get_mut(&self.active.unwrap())
+                        .unwrap()
+                        .dock
+                        .cursor = next;
+                    cx.notify();
+                } else {
+                    let choice = if k.key == "enter" {
+                        dock.cursor.and_then(|i| tools.get(i))
+                    } else {
+                        tools
+                            .iter()
+                            .find(|t| !t.key.is_empty() && k.key.eq_ignore_ascii_case(t.key))
+                    };
+                    if let Some(entry) = choice {
+                        self.select_tool(Some(entry.tool.clone()), w, cx);
+                    }
+                }
+            }
+            Some(Tool::Document(path)) if cmd && k.key == "s" => {
+                self.save_document(path.clone(), cx)
+            }
+            Some(Tool::Browser) if k.key == "enter" => self.navigate_browser(w, cx),
+            _ => {}
+        }
+        true
+    }
+}

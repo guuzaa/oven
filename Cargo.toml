@@ -3,8 +3,9 @@ members = [
     "crates/oven-agent",
     "crates/oven-app",
     "crates/oven-cli",
-    "crates/oven-desktop",
-    "crates/oven-icons",
+    "crates/desktop/app",
+    "crates/desktop/ui",
+    "crates/desktop/icons",
     "crates/oven-host",
     "crates/oven-llm",
     "crates/oven-js",
@@ -43,7 +44,8 @@ type_complexity = "warn"
 
 [workspace.dependencies]
 oven-models = { path = "./crates/oven-models" }
-oven-icons = { path = "./crates/oven-icons" }
+oven-ui = { path = "./crates/desktop/ui" }
+oven-icons = { path = "./crates/desktop/icons" }
 oven-plugin = { path = "./crates/oven-plugin" }
 oven-js = { path = "./crates/oven-js" }
 oven-tui = { path = "./crates/oven-tui" }
