@@ -9,20 +9,31 @@ Before configuring a provider, run `oven -Q "/plugins inspect review"` to inspec
 
 ## Mode selection
 
-`Cli` has these flags: `--cd/-C` (workspace root, global so it may follow a
-subcommand), `--session/-s` and `--continue/-c` (mutually exclusive session
-selection; an explicit id wins, otherwise the newest session for this root),
-`--query/-Q`, `--amnesia` (skip loading durable memory for this run, in
-both interactive and headless modes; `oven mem` is unaffected).
-
-`Cli::run` dispatches to one of four modes:
-
-| Condition | Behavior |
+| Invocation | Behavior |
 | --- | --- |
-| a subcommand is present | run it and exit; no session, no TUI (`oven model …`) |
-| `--query QUERY` present | headless: `AppBuilder::query`, print the response, exit. No TUI is started. |
-| `--query` absent and stdin/stdout are both TTYs | interactive: `oven_tui::run(app)` |
-| `--query` absent and either side is not a TTY | print usage, exit code `2` |
+| `oven`, `oven -C DIR` or `oven tui [PROJECT]` | Start the terminal chat. Both stdin and stdout must be terminals. |
+| `oven PROJECT`, including `oven .` | Open the installed desktop app when available. Otherwise start the TUI. |
+| `oven desktop [PROJECT]` | Start a new desktop process even from a non-interactive shell. Report a missing app or display as an error. |
+| `oven -Q QUERY` | Print one response and exit. |
+| `oven model`, `oven mem`, `oven trace`, `oven usage` | Run the requested management command and exit. |
+
+`--desktop` and `--tui` are aliases for the corresponding subcommands.
+`-C DIR` sets the base for relative project paths and can appear before or
+after a subcommand. Pass one existing directory. Use `./model` to open a
+directory whose name matches a command. Desktop returns control to the
+shell after spawning. Use `oven desktop -w .` or `--wait` to wait for exit.
+
+`--session/-s` (also `OVEN_SESSION`), `--continue/-c` and `--amnesia` keep
+a project launch in the terminal. The first two are mutually exclusive.
+Amnesia skips durable memory for the run, including one-shot queries.
+Desktop opens a new chat and rejects these session options.
+
+The CLI launches a separate executable without linking GPUI. It looks
+beside the CLI and in the [desktop install locations](desktop.md#install-the-desktop-preview).
+For a custom installation, set `OVEN_DESKTOP` to the absolute path of the
+desktop executable. On Linux a non-empty `WAYLAND_DISPLAY` or `DISPLAY`
+is required. If the selected executable fails to start, the CLI reports
+the error. With no terminal available the TUI exits with status 2.
 
 Warnings from config loading and session resolution go to stderr and never abort
 startup. On interactive exit the resolved session id is printed as

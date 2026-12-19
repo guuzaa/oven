@@ -1,6 +1,6 @@
 [package]
 name = "oven-cli"
-description = "Oven is an open-source coding agent for the terminal. Lightweight by design. Fast by default."
+description = "Oven is an open-source coding agent for the terminal and desktop. Lightweight by design. Fast by default."
 version = { workspace = true }
 edition = { workspace = true }
 rust-version = { workspace = true }
