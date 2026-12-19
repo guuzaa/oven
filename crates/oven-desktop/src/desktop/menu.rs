@@ -71,7 +71,10 @@ impl Desktop {
                 if self.session_id(&item.target).is_some() {
                     items.push((Key::RenameChat, Icon::Chat));
                 }
-                items.push((Key::DeleteChat, Icon::Trash));
+                if !matches!(item.target, sessions::Target::Live(id) if self.chats.get(&id).is_some_and(Chat::read_only))
+                {
+                    items.push((Key::DeleteChat, Icon::Trash));
+                }
             }
             Subject::Project(_) => {
                 items.push((Key::New, Icon::New));

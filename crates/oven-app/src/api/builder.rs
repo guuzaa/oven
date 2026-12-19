@@ -8,9 +8,9 @@ use oven_agent::{
 use oven_js::profile::{self, Profile};
 #[cfg(test)]
 use oven_llm::Provider;
-use oven_llm::{Role, Router};
+use oven_llm::Router;
 use oven_mem::MemoryStore;
-use oven_proto::{AgentId, Record, ToolPermission};
+use oven_proto::{AgentId, ToolPermission};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -600,7 +600,8 @@ impl AppBuilder {
     /// Start with a persisted session under the platform data dir. `Some(id)`
     /// resumes that session when its file exists; otherwise (or for `None`) a
     /// new session is started with an auto-generated uuid v7 id that the
-    /// caller never has to provide.
+    /// caller never has to provide. An existing session held by another
+    /// writer opens as a read-only view of its persisted history.
     pub async fn open_session(&self, session_id: Option<&str>) -> Result<App, AppError> {
         let Some(dir) = dirs::sessions_dir() else {
             return self.open_interactive().await;
@@ -614,10 +615,38 @@ impl AppBuilder {
         sessions_dir: &Path,
         session_id: Option<&str>,
     ) -> Result<App, AppError> {
-        let session = Session::resolve(sessions_dir, session_id)
-            .await?
-            .lock_writer()
-            .await?;
+        let candidate = Session::resolve(sessions_dir, session_id).await?;
+        let session = match candidate.clone().lock_writer().await {
+            Ok(writer) => writer,
+            Err(crate::core::session::SessionError::Busy(_))
+                if session_id == Some(candidate.id()) =>
+            {
+                return App::open_reader(candidate, self.root.clone(), &self.config).await;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.open_locked_session(session).await
+    }
+
+    /// Retry a reader's writer lock without creating a new session or a
+    /// second reader if the original was deleted or is still busy.
+    pub async fn try_resume_writer(&self, id: &str) -> Result<Option<App>, AppError> {
+        let Some(dir) = dirs::sessions_dir() else {
+            return Ok(None);
+        };
+        let session = Session::open(&dir, id).await?;
+        let session = match session.lock_writer().await {
+            Ok(writer) => writer,
+            Err(crate::core::session::SessionError::Busy(_)) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if !session.path().is_file() {
+            return Ok(None);
+        }
+        self.open_locked_session(session).await.map(Some)
+    }
+
+    async fn open_locked_session(&self, session: Session) -> Result<App, AppError> {
         let span = session_span(Some(session.id()));
         async {
             let prior = session.load_records().await?;
@@ -633,14 +662,6 @@ impl AppBuilder {
                 session_format_version(&prior),
             );
             let mut agents = self.build_interactive_agent(Some(sessions)).await?;
-            let records: Vec<_> = prior
-                .iter()
-                .filter(
-                    |r| !matches!(r, Record::Message { message, .. } if message.role == Role::System),
-                )
-                .cloned()
-                .collect();
-            agents.main.restore_history(records);
             hydrate_session(&mut agents.main, &prior);
             agents.main.ensure_session_meta(canonical_root(&self.root));
             self.log_open(&agents.main);

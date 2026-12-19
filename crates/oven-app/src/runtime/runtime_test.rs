@@ -115,12 +115,6 @@ async fn spawn_app_session(app: &AppBuilder, provider: Box<dyn Provider>, sessio
         .build_agent_with_provider_session(provider, Some(sessions))
         .await
         .unwrap();
-    let records: Vec<_> = prior
-        .iter()
-        .filter(|r| !matches!(r, Record::Message { message, .. } if message.role == Role::System))
-        .cloned()
-        .collect();
-    agents.main.restore_history(records);
     hydrate_session(&mut agents.main, &prior);
     agents.main.ensure_session_meta(canonical_root(app.root()));
     spawn_runtime(
@@ -1314,15 +1308,103 @@ async fn session_writer_is_released_on_shutdown() {
     write_session_with_working_dir(&dir, "shared", Some(&canonical_root(tmp.path())));
     let builder = AppBuilder::new(tmp.path());
     let handle = builder.open_session_in(&dir, Some("shared")).await.unwrap();
-    let error = builder
-        .open_session_in(&dir, Some("shared"))
-        .await
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("already open for writing"));
+    assert!(!handle.is_read_only());
+    let first = builder.open_session_in(&dir, Some("shared")).await.unwrap();
+    let second = builder.open_session_in(&dir, Some("shared")).await.unwrap();
+    for reader in [&first, &second] {
+        assert!(reader.is_read_only());
+        assert!(reader.state().levels.session.read_only);
+        assert_eq!(reader.session_id().as_deref(), Some("shared"));
+        for command in [
+            Command::Submit {
+                input: Input::Chat("no write".into()),
+            },
+            Command::Rewind,
+            Command::SetMode {
+                mode: AgentMode::Plan,
+            },
+        ] {
+            assert!(matches!(
+                reader.apply(command).await,
+                Err(crate::AppError::Session(SessionError::ReadOnly))
+            ));
+        }
+    }
+    first.shutdown().await;
+    handle.set_mode(AgentMode::Plan).await.unwrap();
     handle.shutdown().await;
     let again = builder.open_session_in(&dir, Some("shared")).await.unwrap();
+    assert!(!again.is_read_only());
+    assert!(second.rewind().await.is_err());
+    second.shutdown().await;
     again.shutdown().await;
+}
+
+#[tokio::test]
+async fn session_reader_follows_append_and_rewind_without_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sessions");
+    let writer = Session::open(&dir, "shared")
+        .await
+        .unwrap()
+        .lock_writer()
+        .await
+        .unwrap();
+    let record = |text: &str| Record::Message {
+        timestamp: 1,
+        message: Message::user_text(text),
+        model: None,
+    };
+    writer.append_records(&[record("first")]).await.unwrap();
+    let open = AppBuilder::new(tmp.path());
+    let reader = open.open_session_in(&dir, Some("shared")).await.unwrap();
+    let mut rx = reader.watch_state();
+    assert!(reader.is_read_only());
+    assert_eq!(reader.state().history.len(), 1);
+    let wait = |n| move |s: &AppState| s.history.len() == n;
+    writer.append_records(&[record("second")]).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), rx.wait_for(wait(2)))
+        .await
+        .unwrap()
+        .unwrap();
+    writer.overwrite(&[record("rewound")]).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), rx.wait_for(wait(1)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(reader.prompt("/clear").await.is_err());
+    reader.shutdown().await;
+    assert_eq!(writer.load_records().await.unwrap().len(), 1);
+    assert!(!dir.join("cwd_latest.json").exists());
+    assert!(!dir.join("shared.plugins.json").exists());
+    assert!(!tmp.path().join("traces").exists());
+}
+
+#[tokio::test]
+async fn live_session_reader_tolerates_an_incomplete_last_record_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let writer = Session::open(tmp.path(), "busy")
+        .await
+        .unwrap()
+        .lock_writer()
+        .await
+        .unwrap();
+    std::fs::write(writer.path(), b"{\"type\":").unwrap();
+    assert!(writer.load_records().await.is_err());
+    let builder = AppBuilder::new(tmp.path());
+    let reader = builder
+        .open_session_in(tmp.path(), Some("busy"))
+        .await
+        .unwrap();
+    assert!(reader.is_read_only());
+    reader.shutdown().await;
+    std::fs::write(writer.path(), b"{\"type\":\n").unwrap();
+    assert!(
+        builder
+            .open_session_in(tmp.path(), Some("busy"))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

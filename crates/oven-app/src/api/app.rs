@@ -19,6 +19,14 @@ use crate::core::event::Subscribers;
 use crate::runtime::mailbox::Mailbox;
 use crate::runtime::shared::Shared;
 
+mod reader;
+
+#[derive(Clone)]
+struct Driver {
+    mailbox: Mailbox,
+    shared: Arc<Shared>,
+}
+
 /// The handle a frontend talks to.
 ///
 /// Cloneable, so a server can hand the same session to several
@@ -27,11 +35,10 @@ use crate::runtime::shared::Shared;
 #[derive(Clone)]
 pub struct App {
     id: AppId,
-    mailbox: Mailbox,
+    driver: Option<Driver>,
     subscribers: Subscribers,
     join: Arc<Mutex<Option<JoinHandle<()>>>>,
     root: PathBuf,
-    shared: Arc<Shared>,
     state: watch::Receiver<AppState>,
     /// What the app noticed while opening the session.
     startup_notice: Option<String>,
@@ -59,22 +66,34 @@ impl App {
     ) -> Self {
         Self {
             id,
-            mailbox,
             subscribers,
             join: Arc::new(Mutex::new(Some(join))),
             root,
             state: shared.state.subscribe(),
-            shared,
+            driver: Some(Driver { mailbox, shared }),
             startup_notice: None,
         }
     }
 
     pub(crate) async fn ready(self) -> Result<Self, AppError> {
-        let mut rx = self.shared.plugins_ready.clone();
+        let Some(driver) = &self.driver else {
+            return Ok(self);
+        };
+        let mut rx = driver.shared.plugins_ready.clone();
         rx.wait_for(|ready| *ready)
             .await
             .map_err(|_| AppError::ChannelClosed)?;
         Ok(self)
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.driver.is_none()
+    }
+
+    fn post(&self, command: Command) {
+        if let Some(driver) = &self.driver {
+            driver.mailbox.post(command);
+        }
     }
 
     pub fn id(&self) -> AppId {
@@ -114,7 +133,10 @@ impl App {
                 };
             }
         }
-        input::classify(text, &self.shared.slash)
+        match &self.driver {
+            Some(driver) => input::classify(text, &driver.shared.slash),
+            None => Input::Chat(text.into()),
+        }
     }
 
     /// Queues an input for the driver: it runs as a turn of its own.
@@ -134,14 +156,14 @@ impl App {
 
     /// Cancels `turn_id` if it is still the running turn.
     pub fn cancel(&self, turn_id: TurnId) {
-        self.mailbox.post(Command::Cancel { turn_id });
+        self.post(Command::Cancel { turn_id });
     }
 
     /// Aborts a compaction in progress. A second call while it is already
     /// stopping, or a call when nothing is compacting, does nothing.
     pub fn cancel_compaction(&self) {
         if let oven_proto::AppPhase::Compacting { id } = self.state.borrow().levels.phase {
-            self.mailbox.post(Command::CancelCompaction { id });
+            self.post(Command::CancelCompaction { id });
         }
     }
 
@@ -164,11 +186,11 @@ impl App {
     }
 
     pub fn stop_subagent(&self, id: AgentId) {
-        self.mailbox.post(Command::StopSubagent { id });
+        self.post(Command::StopSubagent { id });
     }
 
     pub fn stop_subagents(&self) {
-        self.mailbox.post(Command::StopSubagents);
+        self.post(Command::StopSubagents);
     }
 
     /// Subscribes to the events a frontend can see.
@@ -188,7 +210,10 @@ impl App {
     }
 
     pub fn slash_commands(&self) -> Vec<(String, String)> {
-        let mut commands = self.shared.slash.commands();
+        let Some(driver) = &self.driver else {
+            return Vec::new();
+        };
+        let mut commands = driver.shared.slash.commands();
         commands.push((
             "mode".into(),
             "List modes or switch with /mode <name>".into(),
@@ -224,7 +249,9 @@ impl App {
     /// for discovered models that have not yet been selected.
     pub fn model_metadata(&self, slug: &str) -> Option<oven_models::ModelMetadata> {
         let id = oven_llm::ModelId::from(slug);
-        if let Some(info) = self.shared.router_snapshot().resolve_model(&id) {
+        if let Some(driver) = &self.driver
+            && let Some(info) = driver.shared.router_snapshot().resolve_model(&id)
+        {
             return Some(oven_models::ModelMetadata::from_info(info));
         }
         oven_models::snapshot()
@@ -295,24 +322,34 @@ impl App {
     /// Applies one protocol command. The single entry a frontend needs: a
     /// transport turns what it received into a [`Command`] and hands it here.
     pub async fn apply(&self, command: Command) -> Result<CommandResult, AppError> {
-        self.mailbox.request(command).await
+        let driver = self
+            .driver
+            .as_ref()
+            .ok_or(crate::core::session::SessionError::ReadOnly)?;
+        driver.mailbox.request(command).await
     }
 
     /// Shuts the runtime down and reports how many queued prompts were
     /// dropped without ever running, so a frontend can say so.
     pub async fn shutdown(&self) -> usize {
-        self.shared.shutdown.cancel();
+        if let Some(driver) = &self.driver {
+            driver.shared.shutdown.cancel();
+        }
         let join = self
             .join
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(join) = join {
+            if self.is_read_only() {
+                join.abort();
+            }
             let _ = join.await;
         }
         // The runtime has stopped, so nothing else will be published: the
         // trace of the run is whole once its writer has finished.
-        self.shared.events.finish_trace().await;
-        self.shared.inbox().unsent()
+        let Some(driver) = &self.driver else { return 0 };
+        driver.shared.events.finish_trace().await;
+        driver.shared.inbox().unsent()
     }
 }

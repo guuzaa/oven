@@ -89,8 +89,14 @@ On Windows use Installed apps. On Ubuntu run `sudo apt remove oven-desktop`.
 Removing the desktop package also removes the bundled CLI. Keep the user
 and project data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
 
-**Known limits.** One writer can open a saved conversation at a time.
-Unsent drafts and partial responses survive only in the running window.
+**Shared conversations.** The first terminal or desktop window to open a
+saved conversation can write to it. Additional readers follow saved history.
+In-flight responses and approvals stay in the writing window. You can draft
+a message and attach images in a read-only chat. Send stays disabled until
+the writer closes and you switch back to the chat. Your draft stays local
+and waits for you to send it.
+
+**Known limits.**
 Windows, clean-machine installation, native IME behavior and real-provider
 onboarding still need release acceptance.
 
@@ -631,9 +637,9 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/oven-deskto
 ## Attaching a window
 
 1. Use `AppBuilder::open_interactive()` for provider setup. Open a saved
-   conversation with `open_session`. Share one live App per session across
-   windows. Opening a persisted session acquires a nonblocking OS lock
-   on a sibling .lock file before reading history. The file remains after
+   conversation with `open_session`. Opening a persisted session attempts
+   a nonblocking OS lock on a sibling .lock file before reading history.
+   A busy lock opens a read-only view. The file remains after
    shutdown. The OS releases the lock when the writer closes. Both clients
    need the locking implementation for mutual exclusion.
 2. Call `subscribe_bounded()` before reading `state()`, which includes `pending_request`.

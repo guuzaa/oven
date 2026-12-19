@@ -90,7 +90,7 @@ impl Desktop {
         };
         self.failed_open = None;
         if self.branching
-            || live.is_some_and(|i| !self.chats[&i].idle())
+            || live.is_some_and(|i| self.chats[&i].read_only() || !self.chats[&i].idle())
             || saved
                 .as_ref()
                 .is_some_and(|id| self.navigation.opening.contains_key(id))

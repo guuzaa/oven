@@ -29,6 +29,11 @@ starts. Its exit status reports whether the process started successfully.
 `--amnesia` skips durable memory for the run, including one-shot queries.
 Desktop opens a new chat and rejects these session options.
 
+If another terminal or Desktop already has the session open for writing,
+`oven -s ID` and `oven -c` open a read-only view. Scroll with the arrow keys
+or Page Up and Page Down. Press End to follow the latest saved messages.
+Press `q` to exit. After the writer closes, run `oven -s ID` again to write.
+
 The CLI launches a separate executable without linking GPUI. It looks
 beside the CLI and in the [desktop install locations](desktop.md#install-the-desktop-preview).
 For a custom installation, set `OVEN_DESKTOP` to the absolute path of the

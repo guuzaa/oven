@@ -26,6 +26,7 @@ impl std::error::Error for OpenError {}
 
 pub struct Connection {
     pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
+    pub retry_writer: std::sync::Arc<tokio::sync::Notify>,
     pub send: mpsc::UnboundedSender<Command>,
     pub frames: watch::Receiver<Frame>,
 }
@@ -41,17 +42,19 @@ pub async fn connect(
         let mut builder = AppBuilder::new(root);
         builder.load_config().await?;
         builder.load_memory().await;
-        let memory = builder.memory_store();
-        Ok((builder.open_session(id.as_deref()).await?, memory))
+        Ok((builder.open_session(id.as_deref()).await?, builder))
     }
     .await;
-    let (app, memory) = match result {
+    let (mut app, builder) = match result {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
+    let memory = builder.memory_store();
+    let mut reader = id.filter(|_| app.is_read_only()).map(|id| (builder, id));
+    let retry_writer = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut events = app.subscribe_bounded();
     let mut state = app.watch_state();
     let initial = state.borrow_and_update().clone();
@@ -59,6 +62,7 @@ pub async fn connect(
     let (send, mut commands) = mpsc::unbounded_channel();
     let (tx, frames) = watch::channel(projection.snapshot());
     let _ = ready.send(Ok(Connection {
+        retry_writer: retry_writer.clone(),
         send,
         frames,
         memory,
@@ -72,6 +76,24 @@ pub async fn connect(
         tokio::select! {
             _ = quit.changed() => break,
             _ = tx.closed() => break,
+            _ = retry_writer.notified(), if reader.is_some() => {
+                let Some((builder, id)) = &reader else { continue };
+                match builder.try_resume_writer(id).await {
+                    Ok(None) => continue,
+                    Err(e) => projection.event(&AppEventKind::Error { message: e.to_string() }),
+                    Ok(Some(writer)) => {
+                        // Keep the window's connection and draft. Only the
+                        // backend and its subscriptions change ownership.
+                        app.shutdown().await;
+                        app = writer;
+                        reader = None;
+                        events = app.subscribe_bounded();
+                        state = app.watch_state();
+                        projection = Projection::new(state.borrow_and_update().clone(), app.startup_notice());
+                    }
+                }
+                pending = false;
+            }
             command = commands.recv() => {
                 let Some(command) = command else { break };
                 let command = classify_command(&app, command);

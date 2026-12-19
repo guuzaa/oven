@@ -103,7 +103,9 @@ impl Ui {
         let commands = Self::commands(&app);
         let mut input = InputView::new(commands, snapshot.levels.provider.clone()).with_root(&root);
         input.sync(&snapshot.levels);
-        if snapshot.levels.configured_providers.is_empty() && snapshot.levels.provider.needs_setup()
+        if !app.is_read_only()
+            && snapshot.levels.configured_providers.is_empty()
+            && snapshot.levels.provider.needs_setup()
         {
             input.open_setup();
         }
@@ -345,6 +347,10 @@ impl Ui {
             self.todos.sync(&state.levels);
             Arc::clone(&state.levels.subagents)
         };
+        if self.app.is_read_only() {
+            self.transcript
+                .refresh_saved(&self.state_rx.borrow().history_timed_shared());
+        }
         if commands_changed {
             self.input.update_commands(Self::commands(&self.app));
         }

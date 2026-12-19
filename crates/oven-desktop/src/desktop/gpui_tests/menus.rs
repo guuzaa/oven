@@ -62,6 +62,60 @@ fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|c, _, _| {
+        c.frame.levels.session.id = Some("shared".into());
+        c.frame.levels.session.read_only = true;
+        c.retry_writer = Some(Default::default());
+        c.tx = tx;
+    });
+    ui.step(|d, _, cx| d.activate(d.active.unwrap(), cx));
+    ui.cx.simulate_input("keep my draft");
+    ui.step(|d, w, cx| {
+        let chat = &d.chats[&d.active.unwrap()];
+        assert!(!chat.can_submit_message(cx));
+        assert!(!d.can_branch(chat));
+        assert!(!w.is_action_available(&commands::Model, cx));
+        assert!(w.is_action_available(&commands::Attach, cx));
+        assert!(w.is_action_available(&commands::NewChat, cx));
+    });
+    #[cfg(debug_assertions)]
+    {
+        let notice = ui.cx.debug_bounds("read-only-session").unwrap();
+        let composer = ui.cx.debug_bounds("composer").unwrap();
+        assert!(notice.size.height > px(0.) && notice.bottom() <= composer.top());
+        let send = ui.cx.debug_bounds("send").unwrap();
+        ui.cx.simulate_click(send.center(), Default::default());
+    }
+    ui.cx.simulate_keystrokes("enter secondary-l");
+    ui.chat(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).text, "keep my draft");
+        assert!(!c.model_menu);
+        assert!(!c.command(Command::Rewind));
+    });
+    ui.step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let signal = d.chats[&id].retry_writer.clone().unwrap();
+        let mut notified = std::pin::pin!(signal.notified());
+        assert!(!notified.as_mut().enable());
+        fixture::add_chat(d, cx);
+        d.select_session(super::super::sessions::Target::Live(id), cx);
+        assert!(notified.as_mut().enable());
+        assert_eq!(d.chats[&id].composer.draft.read(cx).text, "keep my draft");
+    });
+    ui.chat(|c, _, _| c.frame.levels.session.read_only = false);
+    ui.chat(|c, _, cx| {
+        assert_eq!(c.composer.draft.read(cx).text, "keep my draft");
+        assert!(c.can_submit_message(cx));
+    });
+    #[cfg(debug_assertions)]
+    assert!(ui.cx.debug_bounds("read-only-session").is_none());
+    assert!(rx.try_recv().is_err());
+}
+
+#[gpui::test]
 fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|c, _, _| c.frame.levels.session.id = Some("saved".into()));

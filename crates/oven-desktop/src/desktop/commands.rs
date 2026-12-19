@@ -321,7 +321,7 @@ impl Desktop {
                 project && chat.is_some_and(|c| c.frame.levels.session.id.is_some()),
                 |r| r.on_action(cx.listener(|s, _: &Rename, w, cx| s.rename_chat(w, cx))),
             )
-            .when(composer, |r| {
+            .when(composer && chat.is_some_and(|c| !c.read_only()), |r| {
                 r.on_action(cx.listener(|s, _: &Model, _, cx| {
                     if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i)) {
                         chat.open_model_menu(cx);

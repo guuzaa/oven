@@ -88,10 +88,16 @@ App::open(root)     ─▶ builder + load_config + load_memory + open; a broken 
 no memory tools and adds nothing to the system prompt.
 
 `open_interactive` and `open_session` build the interactive router for setup.
-`open` uses the non-interactive router. A persisted session holds an exclusive
-writer lock until shutdown. Reuse the same App when switching views. `open_session(Some(id))` resumes that session when
-its file exists; `None` — or an id that has none — starts a fresh one with a
-uuid v7 id the caller never supplies. Resolving *which* recent session a root
+`open` uses the non-interactive router. `open_session(Some(id))` resumes an
+existing session. The first opener holds the exclusive writer lock. Other
+openers get an App with `is_read_only()` and `levels.session.read_only` set
+to true. Readers follow saved messages, usage and todos via `watch_state()`.
+They check file size and modification time every 500 ms and reload changed
+history, including rewinds. They have no command driver, tools or trace writer.
+Commands return `SessionError::ReadOnly`. Reopen to request the writer lock again.
+
+Passing `None` or an ID without a file starts a fresh session with a generated
+UUID v7. Resolving *which* recent session a root
 used belongs to the caller: `oven --continue` reads `session::recent_session_id`
 before it opens. `AppBuilder::with_config` bypasses the filesystem entirely,
 which is how the tests build an app.

@@ -62,6 +62,9 @@ impl Ui {
     }
 
     fn paste(&mut self, text: &str) {
+        if self.app.is_read_only() {
+            return;
+        }
         self.esc_confirm = None;
         if let Some(answer) = self.prompt.as_mut().and_then(OverlayPrompt::answer_mut) {
             answer.paste(text);
@@ -102,7 +105,11 @@ impl Ui {
             }
             // The composer is not drawn while a viewer is open, so there is
             // nothing under the mouse there to hand the event to either.
-            KeyResult::Ignored if self.views.focused_id().is_none() && self.prompt.is_none() => {
+            KeyResult::Ignored
+                if !self.app.is_read_only()
+                    && self.views.focused_id().is_none()
+                    && self.prompt.is_none() =>
+            {
                 self.input.handle_mouse(mouse, &self.state);
             }
             _ => {}
@@ -110,6 +117,21 @@ impl Ui {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
+        if self.app.is_read_only() {
+            match key.code {
+                KeyCode::Char('q') | KeyCode::Esc => return true,
+                KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    return true;
+                }
+                KeyCode::Up | KeyCode::Down => {
+                    self.transcript.scroll_lines(key.code == KeyCode::Up, 1)
+                }
+                _ => {
+                    self.transcript.handle_key(key, &self.state);
+                }
+            }
+            return false;
+        }
         let pending = self
             .esc_confirm
             .take()

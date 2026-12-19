@@ -130,10 +130,9 @@ impl Desktop {
                 .or_else(|| Some(std::time::SystemTime::now())),
         };
         let frame = conn.frames.borrow_and_update().clone();
-        self.chats.insert(
-            i,
-            Chat::new(root, modified, frame, conn.send, conn.memory, done, cx),
-        );
+        let mut chat = Chat::new(root, modified, frame, conn.send, conn.memory, done, cx);
+        chat.retry_writer = Some(conn.retry_writer);
+        self.chats.insert(i, chat);
         if id.is_none()
             && let Some(mode) = cx.global::<runtime::preferences::General>().mode
         {
@@ -150,7 +149,7 @@ impl Desktop {
                 .draft
                 .update(cx, |f, cx| f.set(text, cx));
         }
-        self.activate(i, cx);
+        self.show_chat(i, cx);
         Self::watch_frames(i, conn.frames, cx);
     }
 

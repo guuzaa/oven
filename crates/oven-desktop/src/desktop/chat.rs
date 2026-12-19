@@ -63,6 +63,7 @@ pub(super) struct Chat {
     pub(super) modified: Option<std::time::SystemTime>,
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
+    pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
     pub(super) provider_filter: Entity<Field>,
@@ -133,6 +134,7 @@ impl Chat {
             modified,
             root,
             tx,
+            retry_writer: None,
             done,
             trace: Default::default(),
             patch: Default::default(),
@@ -342,7 +344,13 @@ impl Chat {
         }
         self.frame = frame;
     }
+    pub(super) fn read_only(&self) -> bool {
+        self.frame.levels.session.read_only
+    }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
+        if self.read_only() {
+            return false;
+        }
         self.dismiss_error();
         if self.tx.send(cmd).is_err() {
             self.setup.configuring = false;
@@ -445,6 +453,9 @@ impl Chat {
         }
     }
     pub(super) fn open_model_menu(&mut self, cx: &mut App) {
+        if self.read_only() {
+            return;
+        }
         self.switch_panel(Panel::Chat);
         self.model.update(cx, |f, cx| f.set(String::new(), cx));
         self.model_scroll.set_offset(Default::default());
@@ -471,6 +482,9 @@ impl Chat {
     }
 
     pub(super) fn send(&mut self, cx: &mut App) {
+        if self.read_only() {
+            return;
+        }
         match self.panel() {
             Panel::Setup => self.submit_setup(cx),
             Panel::Models => self.select_model(self.model.read(cx).text.trim().to_owned()),
@@ -519,7 +533,8 @@ impl Chat {
     }
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
-        if !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
+        if self.read_only()
+            || !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
             || self.frame.pending.is_some()
             || self.composer.draft.read(cx).composing()
         {

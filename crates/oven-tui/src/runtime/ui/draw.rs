@@ -16,7 +16,9 @@ impl Ui {
             preview.draw(f);
             return;
         }
-        let (input_h, overlay_height) = if let Some(prompt) = &mut self.prompt {
+        let (input_h, overlay_height) = if self.app.is_read_only() {
+            (1, 0)
+        } else if let Some(prompt) = &mut self.prompt {
             let height = prompt
                 .answer_mut()
                 .map_or(1, |answer| answer.height(area.width));
@@ -67,6 +69,18 @@ impl Ui {
         if self.views.focused_id().is_some() && self.prompt.is_none() {
             self.views
                 .draw_hint(f, regions.input, self.esc_action(), self.esc_armed());
+            self.status.draw_bar(f, regions.status, &self.state);
+            self.status.draw_reply_overlay(f, regions.transcript);
+            return;
+        }
+        if self.app.is_read_only() {
+            f.render_widget(
+                Line::styled(
+                    "Read-only · q exit · reopen after the writer closes",
+                    theme::dim(),
+                ),
+                regions.input,
+            );
             self.status.draw_bar(f, regions.status, &self.state);
             self.status.draw_reply_overlay(f, regions.transcript);
             return;

@@ -257,6 +257,19 @@ impl Desktop {
         let t = self.theme;
         let pending = c.pending();
         let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
+        if c.read_only() {
+            footer = footer.child(
+                bar()
+                    .debug_selector(|| "read-only-session".into())
+                    .child(
+                        t.muted(self.t(Key::ReadOnlySession))
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(t.accent)),
+                    )
+                    .child(t.muted(self.t(Key::ReadOnlyDraftHint)).flex_1().min_w_0()),
+            );
+        }
         if matches!(c.background_panel(), Panel::Files | Panel::Trace) {
             return footer;
         }
@@ -377,11 +390,13 @@ impl Desktop {
     fn composer_action(&self, c: &Chat, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
-        if !stop && c.frame.levels.provider.needs_setup() {
+        if !c.read_only() && !stop && c.frame.levels.provider.needs_setup() {
             return self.action("send", self.t(Key::Providers), true, cx, Self::send_draft);
         }
-        let enabled = stop || c.can_submit_message(cx);
-        let (id, label, hint, icon) = if stop {
+        let enabled = !c.read_only() && (stop || c.can_submit_message(cx));
+        let (id, label, hint, icon) = if c.read_only() {
+            ("send", Key::Send, Key::ReadOnlySession, Icon::Send)
+        } else if stop {
             ("cancel", Key::Stop, Key::Stop, Icon::Stop)
         } else {
             ("send", Key::Send, Key::Keys, Icon::Send)
@@ -467,6 +482,9 @@ impl Desktop {
                                 }
                                 let Some(i) = session else { return };
                                 let c = s.chats.get_mut(&i).unwrap();
+                                if c.read_only() {
+                                    return;
+                                }
                                 if matches!(c.panel(), Panel::Files | Panel::Trace) {
                                     c.switch_panel(Panel::Chat);
                                 }
@@ -495,7 +513,8 @@ impl Desktop {
             );
         }
         if phase.is_idle() || phase.is_active() {
-            let stop = phase.is_active()
+            let stop = !c.read_only()
+                && phase.is_active()
                 && (pending.is_some()
                     || !c.can_submit_message(cx)
                     || levels.provider.needs_setup());

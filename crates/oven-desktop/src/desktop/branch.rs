@@ -89,7 +89,8 @@ impl Desktop {
     pub(super) fn can_branch(&self, chat: &Chat) -> bool {
         // Only rows in the saved prefix carry a message_index. A later turn
         // can keep streaming while we copy that prefix into a new session.
-        !self.branching
+        !chat.read_only()
+            && !self.branching
             && self.deleting.is_none()
             && chat.frame.levels.session.id.is_some()
             && !matches!(

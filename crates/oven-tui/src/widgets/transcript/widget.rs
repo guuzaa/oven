@@ -218,6 +218,14 @@ impl Transcript {
         self.seed_timed(&timed_messages(messages));
     }
 
+    /// Preserve the reader's scroll position while another client adds turns.
+    pub(crate) fn refresh_saved(&mut self, messages: &[(Arc<Message>, u64, Option<u64>)]) {
+        let top = self.top;
+        *self = Self::new();
+        self.seed_timed(messages);
+        self.top = top;
+    }
+
     pub fn seed_timed(&mut self, messages: &[(Arc<Message>, u64, Option<u64>)]) {
         let mut turn_started_at: Option<u64> = None;
         for (m, ts, thinking_ms) in messages {

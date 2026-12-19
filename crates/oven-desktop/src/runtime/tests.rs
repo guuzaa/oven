@@ -258,8 +258,11 @@ fn conversation() {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let builder = AppBuilder::new(std::env::current_dir().unwrap())
                 .with_trace_mode(trace::TraceMode::Quiet);
-            let err = builder.open_session(id.to_str()).await.err().unwrap();
-            assert!(err.to_string().contains("already open for writing"));
+            let reader = builder.open_session(id.to_str()).await.unwrap();
+            assert!(reader.is_read_only());
+            assert!(!reader.state().history.is_empty());
+            assert!(reader.rewind().await.is_err());
+            reader.shutdown().await;
         });
         return;
     }

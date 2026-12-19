@@ -50,6 +50,8 @@ pub enum SessionError {
         "session {0} is already open for writing. Close it in the other window or terminal first."
     )]
     Busy(String),
+    #[error("session is read-only. Reopen it after the other writer closes.")]
+    ReadOnly,
     #[error("session io {0}: {1}")]
     Io(PathBuf, #[source] std::io::Error),
     #[error("session parse {0} line {1}: {2}")]
@@ -225,10 +227,19 @@ impl Session {
     /// comes first: the file is refused when its meta is read, before the
     /// records behind it are read at all.
     pub async fn load_records(&self) -> Result<Vec<Record>, SessionError> {
+        self.read_records(false).await
+    }
+
+    /// A live writer may still be appending the last JSONL record.
+    pub(crate) async fn load_live_records(&self) -> Result<Vec<Record>, SessionError> {
+        self.read_records(true).await
+    }
+
+    async fn read_records(&self, live: bool) -> Result<Vec<Record>, SessionError> {
         let session = self.clone();
         tokio::task::spawn_blocking(move || {
             let mut out = Vec::new();
-            session.read_until(|mut record| {
+            session.read_until(live, |mut record| {
                 if let Record::Message { message, .. } = &mut record {
                     crate::images::bind(&session.path, &mut message.content);
                 }
@@ -242,14 +253,18 @@ impl Session {
     }
 
     // Use the same version checks and legacy decoding for previews and resume.
-    fn read_until(&self, mut stop: impl FnMut(Record) -> bool) -> Result<(), SessionError> {
+    fn read_until(
+        &self,
+        live: bool,
+        mut stop: impl FnMut(Record) -> bool,
+    ) -> Result<(), SessionError> {
         let file = match std::fs::File::open(&self.path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(SessionError::Io(self.path.clone(), e)),
         };
         let mut reader = BufReader::new(file);
-        let mut line = String::new();
+        let mut line = Vec::new();
         let mut first = true;
         let mut line_no = 0usize;
         // Same rule as `session_format_version`: the first record names the
@@ -258,18 +273,31 @@ impl Session {
         loop {
             line.clear();
             if reader
-                .read_line(&mut line)
+                .read_until(b'\n', &mut line)
                 .map_err(|e| SessionError::Io(self.path.clone(), e))?
                 == 0
             {
                 break;
             }
             line_no += 1;
+            let line = match std::str::from_utf8(&line) {
+                Ok(line) => line,
+                Err(e) if live && e.error_len().is_none() => break,
+                Err(e) => {
+                    return Err(SessionError::Io(
+                        self.path.clone(),
+                        std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+                    ));
+                }
+            };
             if line.trim().is_empty() {
                 continue;
             }
             let parse_error = |e| SessionError::Parse(self.path.clone(), line_no, e);
-            let value: serde_json::Value = serde_json::from_str(&line).map_err(parse_error)?;
+            let value: serde_json::Value = match serde_json::from_str(line) {
+                Err(e) if live && !line.ends_with('\n') && e.is_eof() => break,
+                result => result.map_err(parse_error)?,
+            };
             // Peek the version before deserializing, so an unknown format is
             // refused as such rather than as a parse error. Any meta can
             // refuse the file.
@@ -513,7 +541,7 @@ fn scan_directory(
         };
         let mut root = None;
         let mut text = None;
-        let result = session.read_until(|record| match record {
+        let result = session.read_until(false, |record| match record {
             Record::SessionMeta(meta) => {
                 // Legacy metadata can carry only the original project root.
                 root = meta

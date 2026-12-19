@@ -250,6 +250,17 @@ impl Desktop {
     }
 
     fn activate(&mut self, i: ChatId, cx: &mut Context<Self>) {
+        if self.active != Some(i)
+            && let Some(chat) = self.chats.get(&i)
+            && chat.read_only()
+            && let Some(retry) = &chat.retry_writer
+        {
+            retry.notify_one();
+        }
+        self.show_chat(i, cx);
+    }
+
+    fn show_chat(&mut self, i: ChatId, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.get_mut(&i) else {
             return;
         };

@@ -764,6 +764,12 @@ fn format_compacted(before_tokens: u32, after_tokens: u32) -> String {
 }
 
 pub(crate) fn hydrate_session(agent: &mut Agent, prior: &[Record]) {
+    let records = prior
+        .iter()
+        .filter(|r| !matches!(r, Record::Message { message, .. } if message.role == oven_llm::Role::System))
+        .cloned()
+        .collect();
+    agent.restore_history(records);
     agent.set_todos(TodoList::restore(prior, agent.history()));
 }
 
@@ -800,7 +806,13 @@ pub(crate) fn spawn_runtime(
         let has_content = agents.main.history().len() != 0;
         store.mark_content(has_content);
         let id = store.session_id();
-        (Some(store), SessionState { id })
+        (
+            Some(store),
+            SessionState {
+                id,
+                read_only: false,
+            },
+        )
     } else {
         match session {
             Some(s) => {
@@ -813,10 +825,13 @@ pub(crate) fn spawn_runtime(
                         has_content,
                         SESSION_FORMAT_VERSION,
                     )),
-                    SessionState { id },
+                    SessionState {
+                        id,
+                        read_only: false,
+                    },
                 )
             }
-            None => (None, SessionState { id: None }),
+            None => (None, SessionState::default()),
         }
     };
     let mut state = app_state(&agents.main, provider, configured_providers, session_state);

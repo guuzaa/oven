@@ -905,24 +905,70 @@ async fn a_quiet_submit_is_sent_without_a_transcript_row() {
     ui.app.shutdown().await;
 }
 
+// Set a private HOME in a subprocess before Tokio starts. The model switch
+// saves the provider selection, and session tests need the real lock path.
+fn run_in_private_home(test: &str) -> bool {
+    if std::env::var_os("OVEN_UI_TEST_CHILD").is_some() {
+        return true;
+    }
+    let home = tempdir::TempDir::new("oven-ui-home").unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env("OVEN_UI_TEST_CHILD", "1")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(!home.path().join(".oven/traces").exists());
+    false
+}
+
+#[tokio::test]
+async fn a_busy_session_displays_history_without_a_composer() {
+    if !run_in_private_home(
+        "runtime::ui::ui_test::a_busy_session_displays_history_without_a_composer",
+    ) {
+        return;
+    }
+    let root = tempdir::TempDir::new("oven-ui-reader").unwrap();
+    let dir = oven_app::dirs::sessions_dir().unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shared.jsonl");
+    let message = serde_json::to_string(&oven_llm::Message::user_text("saved prompt")).unwrap();
+    std::fs::write(&path, format!("{message}\n")).unwrap();
+    let builder =
+        oven_app::AppBuilder::new(root.path()).with_trace_mode(oven_app::trace::TraceMode::Quiet);
+    let writer = builder.open_session(Some("shared")).await.unwrap();
+    let mut ui = Ui::new(builder.open_session(Some("shared")).await.unwrap());
+    ui.reload_history();
+    let mut terminal = Terminal::new(TestBackend::new(90, 14)).unwrap();
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let text = buffer_text(terminal.backend().buffer());
+    assert!(
+        text.contains("saved prompt") && text.contains("Read-only"),
+        "{text}"
+    );
+    ui.handle_term_event(crossterm::event::Event::Paste("ignored".into()))
+        .unwrap();
+    for code in [
+        KeyCode::Char('a'),
+        KeyCode::Enter,
+        KeyCode::Tab,
+        KeyCode::PageUp,
+    ] {
+        assert!(!ui.handle_key(key(code, KeyModifiers::NONE)));
+    }
+    assert!(ui.input.is_blank() && ui.outbox.is_empty());
+    assert!(ui.handle_key(key(KeyCode::Char('q'), KeyModifiers::NONE)));
+    ui.app.shutdown().await;
+    assert!(!writer.is_read_only());
+    writer.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_model_switch_typed_mid_turn_jumps_the_queue() {
-    // /model persists the provider selection on shutdown. Run it with a
-    // private home without changing the environment of parallel tests.
-    if std::env::var_os("OVEN_MODEL_SWITCH_TEST_CHILD").is_none() {
-        let home = tempdir::TempDir::new("oven-ui-model-home").unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "runtime::ui::ui_test::a_model_switch_typed_mid_turn_jumps_the_queue",
-            ])
-            .env("OVEN_MODEL_SWITCH_TEST_CHILD", "1")
-            .env("HOME", home.path())
-            .env("USERPROFILE", home.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
-        assert!(!home.path().join(".oven/traces").exists());
+    if !run_in_private_home("runtime::ui::ui_test::a_model_switch_typed_mid_turn_jumps_the_queue") {
         return;
     }
     let root = tempdir::TempDir::new("oven-ui-model-busy").unwrap();

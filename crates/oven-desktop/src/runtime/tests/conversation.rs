@@ -289,11 +289,47 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
         assert_eq!(preferences::load().0, lang);
     }
 }
+async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path, id: &str) {
+    let mut builder = AppBuilder::new(root);
+    builder.load_config().await.unwrap();
+    let writer = builder.open_session(Some(id)).await.unwrap();
+    assert!(!writer.is_read_only());
+    let (tx, ready) = tokio::sync::oneshot::channel();
+    let (_quit, rx) = watch::channel(false);
+    let task = tokio::spawn(connect(root.to_owned(), Some(id.to_owned()), rx, tx));
+    let mut reader = ready.await.unwrap().unwrap();
+    assert!(reader.frames.borrow().levels.session.read_only);
+    assert_eq!(
+        reader.frames.borrow().history.rows.last().unwrap().body,
+        "已收到"
+    );
+    reader.send.send(Command::Rewind).unwrap();
+    reader.frames.wait_for(|f| f.error.is_some()).await.unwrap();
+    assert!(!writer.state().history.is_empty());
+    assert!(builder.try_resume_writer(id).await.unwrap().is_none());
+    writer.shutdown().await;
+    reader.retry_writer.notify_one();
+    reader
+        .frames
+        .wait_for(|f| !f.levels.session.read_only)
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.frames.borrow().levels.session.id.as_deref(),
+        Some(id)
+    );
+    assert!(builder.try_resume_writer(id).await.unwrap().is_none());
+    drop(reader);
+    task.await.unwrap();
+}
+
 async fn resume_and_cancel(root: PathBuf, id: String) {
+    desktop_observes_a_session_open_in_the_terminal(&root, &id).await;
     let (tx, ready) = tokio::sync::oneshot::channel();
     let (quit, rx) = watch::channel(false);
     let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
     let mut conn = ready.await.unwrap().unwrap();
+    assert!(!conn.frames.borrow().levels.session.read_only);
     assert_eq!(
         conn.frames.borrow().history.rows.last().unwrap().body,
         "已收到"

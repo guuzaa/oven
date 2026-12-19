@@ -223,6 +223,9 @@ impl AppPhase {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionState {
     pub id: Option<String>,
+    /// Another client owns the writer. This view follows persisted history.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// Why the conversation history was replaced, so a view can rebuild itself
