@@ -387,6 +387,7 @@ impl Chat {
 
     // Release the writer while retaining local fields, attachments and workspace tabs.
     pub(super) fn disconnect(&mut self) -> tokio::sync::oneshot::Receiver<()> {
+        self.visible = None;
         self.tx = mpsc::unbounded_channel().0;
         std::mem::replace(&mut self.done, tokio::sync::oneshot::channel().1)
     }

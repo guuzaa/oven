@@ -1,7 +1,7 @@
 //! Connect an interactive frontend to the local session owner.
 pub mod wire;
 use anyhow::{Result, bail, ensure};
-use oven_app::{App, AppEventKind, Bridge};
+use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
 use oven_proto::local::{Action, Open, Update, VERSION};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -145,18 +145,68 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
     else {
         bail!("no session snapshot")
     };
-    let (app, mut bridge) = App::connected(root, *state, notice, slash);
+    let (app, mut bridge) = App::connected(root.clone(), *state, notice, slash);
     tokio::spawn(async move {
-        if let Err(error) = pump(socket, &mut bridge, seq, live).await {
+        let mut next = (socket, seq, live);
+        let mut resumed = false;
+        while let Err(error) = pump(next.0, &mut bridge, next.1, next.2, resumed).await {
+            // Resync once with a live runtime. Never send an environment or
+            // repeat an unacknowledged call during recovery.
             bridge
                 .state
                 .send_modify(|s| s.levels.session.read_only = true);
+            if !resumed
+                && let Ok(Ok((
+                    socket,
+                    Update::Ready {
+                        live, state, seq, ..
+                    },
+                ))) = timeout(Duration::from_secs(3), resume(&root, &bridge)).await
+            {
+                bridge.state.send_replace(*state);
+                bridge.event(AppEventKind::HistoryChanged {
+                    reason: HistoryChangeReason::External,
+                });
+                next = (socket, seq, live);
+                resumed = true;
+                continue;
+            }
             bridge.event(AppEventKind::Error {
-                message: format!("Oven connection lost: {error}. Reopen the session."),
+                message: format!("Oven connection lost: {error}. Work may have been interrupted. Reopen saved history and check tool results before retrying."),
             });
+            break;
         }
     });
     Ok(app)
+}
+
+async fn resume(root: &Path, bridge: &Bridge) -> Result<(Stream, Update)> {
+    let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
+        bail!("no active session")
+    };
+    let mut socket = wire::connect().await?;
+    ensure!(
+        read::<_, u32>(&mut socket).await? == VERSION,
+        "server changed"
+    );
+    send(
+        &mut socket,
+        &Open::Session {
+            root: root.to_owned(),
+            id: Some(id),
+            amnesia: false,
+        },
+    )
+    .await?;
+    let update = read(&mut socket).await?;
+    Ok((socket, update))
+}
+
+fn is_exit(action: &Action) -> bool {
+    let Action::Apply(Command::Submit { input } | Command::Schedule { input, .. }) = action else {
+        return false;
+    };
+    matches!(input, Input::Slash{name,..} if name=="exit")
 }
 
 async fn pump(
@@ -164,6 +214,7 @@ async fn pump(
     bridge: &mut Bridge,
     mut seq: u64,
     mut live: Vec<AppEventKind>,
+    mut subscribed: bool,
 ) -> Result<()> {
     let (mut reader, mut writer) = tokio::io::split(socket);
     let (tx, mut incoming) = mpsc::channel(32);
@@ -180,44 +231,47 @@ async fn pump(
         }
     });
     let mut pending = None;
-    let mut subscribed = false;
     loop {
+        if subscribed {
+            for event in live.drain(..) {
+                bridge.event(event);
+            }
+        }
         tokio::select! {
             biased;
-            _=bridge.subscribed.notified(),if !subscribed=>{
-                subscribed=true;
-                for event in live.drain(..){bridge.event(event);}
-            },
-            call=bridge.calls.recv(),if pending.is_none()=>{
-                let Some((action,reply))=call else{return Ok(())};
-                if matches!(&action,Action::Apply(oven_app::Command::Submit{input:oven_app::Input::Slash{name,..}}|oven_app::Command::Schedule{input:oven_app::Input::Slash{name,..},..}) if name=="exit"){
+            _ = bridge.subscribed.notified(), if !subscribed => subscribed = true,
+            call = bridge.calls.recv(), if pending.is_none() => {
+                let Some((action, reply)) = call else { return Ok(()) };
+                if is_exit(&action) {
                     bridge.event(AppEventKind::Exited);
-                    let _=reply.send(Ok(oven_app::CommandResult::Applied));
+                    let _ = reply.send(Ok(CommandResult::Applied));
                     continue;
                 }
-                if !subscribed {
-                    subscribed = true;
-                    for event in live.drain(..) { bridge.event(event); }
-                }
+                subscribed = true;
                 send(&mut writer, &action).await?;
-                if matches!(action,Action::Detach){let _=reply.send(Ok(oven_app::CommandResult::Applied));return Ok(())}
-                pending=Some(reply);
+                if matches!(action, Action::Detach) {
+                    let _ = reply.send(Ok(CommandResult::Applied));
+                    return Ok(());
+                }
+                pending = Some(reply);
             }
-            msg=incoming.recv(),if subscribed=>match msg{
-                Some(Update::Event{seq:next,event})=>{
-                    ensure!(next==seq+1,"session event gap");
-                    seq=next;
+            msg = incoming.recv(), if subscribed => match msg {
+                Some(Update::Event { seq: next, event }) => {
+                    ensure!(next == seq + 1, "session event gap");
+                    seq = next;
                     bridge.event(event);
                 }
-                Some(Update::State{mut state,same_history})=>{
-                    if same_history {state.history=bridge.state.borrow().history.clone();}
+                Some(Update::State { mut state, same_history }) => {
+                    if same_history { state.history = bridge.state.borrow().history.clone(); }
                     bridge.state.send_replace(*state);
                 }
-                Some(Update::Echo(input))=>bridge.event(AppEventKind::InputStarted(input)),
-                Some(Update::Reply(result))=>if let Some(reply)=pending.take(){let _=reply.send(result);},
-                Some(Update::Closed)=>return Ok(()),
-                Some(Update::Error(err))=>bail!(err),
-                _=>bail!("session disconnected"),
+                Some(Update::Echo(input)) => bridge.event(AppEventKind::InputStarted(input)),
+                Some(Update::Reply(result)) => if let Some(reply) = pending.take() {
+                    let _ = reply.send(result);
+                },
+                Some(Update::Closed) => return Ok(()),
+                Some(Update::Error(err)) => bail!(err),
+                _ => bail!("session disconnected"),
             }
         }
     }

@@ -199,26 +199,22 @@ impl ProviderBuilder {
         };
 
         match kind {
-            ProviderKind::Completions => Ok(Box::new(
-                CompletionsProvider::with_models(
-                    base_url,
-                    provider_name,
-                    api_key,
-                    models,
-                    self.extra_headers,
-                )
-                .with_client(self.client),
-            )),
-            ProviderKind::Responses => Ok(Box::new(
-                ResponsesProvider::with_models(
-                    base_url,
-                    provider_name,
-                    api_key,
-                    models,
-                    self.extra_headers,
-                )
-                .with_client(self.client),
-            )),
+            ProviderKind::Completions => Ok(Box::new(CompletionsProvider::with_client(
+                base_url,
+                provider_name,
+                api_key,
+                models,
+                self.extra_headers,
+                self.client.unwrap_or_default(),
+            ))),
+            ProviderKind::Responses => Ok(Box::new(ResponsesProvider::with_client(
+                base_url,
+                provider_name,
+                api_key,
+                models,
+                self.extra_headers,
+                self.client.unwrap_or_default(),
+            ))),
             ProviderKind::Messages => Err(ProviderError::UnsupportedProvider {
                 kind,
                 name: provider_name,

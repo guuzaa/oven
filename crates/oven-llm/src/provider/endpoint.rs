@@ -21,7 +21,7 @@ pub(crate) struct Endpoint {
     pub api_key: SecretString,
     pub extra_headers: HeaderMap,
     model_catalog: HashMap<ModelId, ModelInfo>,
-    pub(super) client: reqwest::Client,
+    client: reqwest::Client,
 }
 
 impl Endpoint {
@@ -31,6 +31,7 @@ impl Endpoint {
         api_key: impl Into<SecretString>,
         known_models: Vec<ModelInfo>,
         extra_headers: HeaderMap,
+        client: reqwest::Client,
     ) -> Self {
         let model_catalog = known_models
             .into_iter()
@@ -42,7 +43,7 @@ impl Endpoint {
             api_key: api_key.into(),
             extra_headers,
             model_catalog,
-            client: reqwest::Client::new(),
+            client,
         }
     }
 

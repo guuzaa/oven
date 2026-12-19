@@ -152,19 +152,31 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
             _ = async {
                 if let Some(deadline) = expires { tokio::time::sleep_until(deadline).await }
             }, if expires.is_some() => break,
-            Some(event)=events.recv()=>{
-                let update=stream.push(&event.kind,app.state().levels.phase.is_active());
+            Some(event) = events.recv() => {
+                // Frontends rebuild on HistoryChanged. Publish the replacement
+                // history first, even when the watch notification is still queued.
+                if matches!(event.kind, AppEventKind::HistoryChanged { .. }) {
+                    let state = snapshot(&app, false);
+                    members.state(&state, false);
+                    stream.clear();
+                    directory.publish(&app, &state);
+                    last = state;
+                }
+                let update = stream.push(&event.kind, changes.borrow().levels.phase.is_active());
                 members.broadcast(update);
             }
-            result=changes.changed()=>{
-                if result.is_err(){break}
-                changed=true;
+            result = changes.changed() => {
+                if result.is_err() { break }
+                changed = true;
             }
-            request=rx.recv()=>match request {
-                None=>break,
-                Some(Request::Join(id,out))=>{started=true;members.join(id,out,&app,&stream)},
-                Some(Request::Leave(id))=>members.remove(id),
-                Some(Request::Call(id,action))=>members.call(id,&app,action,&mut stream).await,
+            request = rx.recv() => match request {
+                None => break,
+                Some(Request::Join(id, out)) => {
+                    started = true;
+                    members.join(id, out, &app, &stream);
+                }
+                Some(Request::Leave(id)) => members.remove(id),
+                Some(Request::Call(id, action)) => members.call(id, &app, action, &mut stream).await,
             },
         }
         if changed || previous != members.controller() {

@@ -79,6 +79,15 @@ impl Projection {
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
+            AppEventKind::HistoryChanged {
+                reason: oven_app::HistoryChangeReason::External,
+            } => {
+                self.frame.live.clear();
+                self.submitted = None;
+                self.frame.awaiting_turn = false;
+                self.frame.step = None;
+                self.turn = Default::default();
+            }
             AppEventKind::InputStarted(queued) => {
                 // Deferred inputs are echoed only when the scheduler starts them.
                 // The watch channel can skip the idle frame between two turns.
