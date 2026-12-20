@@ -1,76 +1,114 @@
 pub use oven_ui::i18n::{Caption, Key, Locale};
-pub fn token_usage(
-    lang: Locale,
-    usage: oven_llm::Usage,
-    window: Option<u32>,
-    provider_ms: u64,
-) -> (String, String) {
-    fn percent(part: u32, total: u32) -> String {
-        if total == 0 {
-            return "—".into();
-        }
+
+pub struct UsageMeter {
+    pub label: &'static str,
+    pub fraction: f32,
+    pub details: String,
+}
+
+impl UsageMeter {
+    fn new(label: &'static str, part: u32, total: u32) -> Self {
         let tenths = u64::from(part) * 1000 / u64::from(total);
-        if part > 0 && tenths == 0 {
+        let percent = if part > 0 && tenths == 0 {
             "<0.1%".into()
         } else if tenths.is_multiple_of(10) {
             format!("{}%", tenths / 10)
         } else {
             format!("{}.{}%", tenths / 10, tenths % 10)
+        };
+        Self {
+            label,
+            fraction: (part as f32 / total as f32).min(1.),
+            details: format!("{label} {percent}  ·  {part} / {total} tokens"),
         }
     }
-    let context = percent(
-        usage.input_tokens.saturating_add(usage.output_tokens),
-        window.unwrap_or_default(),
-    );
-    let cache = usage
-        .cache_read_tokens
-        .map_or_else(|| "—".into(), |read| percent(read, usage.input_tokens));
-    let speed = if provider_ms == 0 || usage.output_tokens == 0 {
-        "—".into()
-    } else {
-        format!(
-            "{:.1}",
-            f64::from(usage.output_tokens) * 1000. / provider_ms as f64
-        )
-    };
+}
+
+pub fn token_usage(
+    lang: Locale,
+    usage: oven_llm::Usage,
+    window: Option<u32>,
+    provider_ms: u64,
+) -> (Option<UsageMeter>, Option<UsageMeter>) {
     let (label, hit) = match lang {
         Locale::Zh => ("上下文", "缓存命中"),
         Locale::En => ("Context", "Cache hit"),
         Locale::Ja => ("コンテキスト", "キャッシュヒット"),
         Locale::Ko => ("컨텍스트", "캐시 적중"),
     };
-    let summary = format!("{label} {context}");
-    let details = format!("{summary}  ·  {hit} {cache}  ·  {speed} tokens/s");
-    (summary, details)
+    let used = usage.input_tokens.saturating_add(usage.output_tokens);
+    let context = window.filter(|&limit| limit > 0 && used > 0).map(|limit| {
+        let mut meter = UsageMeter::new(label, used, limit);
+        if provider_ms > 0 && usage.output_tokens > 0 {
+            let speed = f64::from(usage.output_tokens) * 1000. / provider_ms as f64;
+            meter.details.push_str(&format!("  ·  {speed:.1} tokens/s"));
+        }
+        meter
+    });
+    let cache = usage
+        .cache_read_tokens
+        .filter(|_| usage.input_tokens > 0)
+        .map(|read| UsageMeter::new(hit, read, usage.input_tokens));
+    (context, cache)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oven_llm::Usage;
+
     #[test]
     fn token_usage_uses_response_time_and_does_not_double_count_cache() {
-        let usage = oven_llm::Usage {
+        let usage = Usage {
             input_tokens: 80,
             output_tokens: 20,
             cache_read_tokens: Some(50),
             reasoning_tokens: 8,
         };
+        let (context, cache) = token_usage(Locale::Zh, usage, Some(400), 500);
+        let context = context.unwrap();
+        let cache = cache.unwrap();
+        assert_eq!(context.fraction, 0.25);
         assert_eq!(
-            token_usage(Locale::Zh, usage, Some(400), 500).1,
-            "上下文 25%  ·  缓存命中 62.5%  ·  40.0 tokens/s"
+            context.details,
+            "上下文 25%  ·  100 / 400 tokens  ·  40.0 tokens/s"
         );
-        assert_eq!(
-            token_usage(Locale::En, usage, None, 0).1,
-            "Context —  ·  Cache hit 62.5%  ·  — tokens/s"
-        );
+        assert_eq!(cache.fraction, 0.625);
+        assert_eq!(cache.details, "缓存命中 62.5%  ·  50 / 80 tokens");
+    }
+
+    #[test]
+    fn missing_metrics_are_hidden_independently_of_measured_cache_misses() {
+        let mut usage = Usage::default();
+        let (context, cache) = token_usage(Locale::En, usage, Some(8192), 0);
+        assert!(context.is_none() && cache.is_none());
+        usage.input_tokens = 80;
+        let (context, cache) = token_usage(Locale::En, usage, Some(8192), 0);
+        assert!(context.is_some() && cache.is_none());
+        usage.cache_read_tokens = Some(0);
+        for window in [None, Some(0)] {
+            let (context, cache) = token_usage(Locale::En, usage, window, 0);
+            assert!(context.is_none());
+            let cache = cache.unwrap();
+            assert_eq!(cache.fraction, 0.);
+            assert_eq!(cache.details, "Cache hit 0%  ·  0 / 80 tokens");
+        }
+        usage.input_tokens = 0;
+        assert!(token_usage(Locale::En, usage, None, 0).1.is_none());
+    }
+
+    #[test]
+    fn percentages_preserve_small_and_almost_complete_values() {
         assert!(
-            token_usage(Locale::En, usage, Some(200000), 500)
-                .0
+            UsageMeter::new("Context", 1, 200000)
+                .details
                 .contains("<0.1%")
         );
-        assert_eq!(
-            token_usage(Locale::Zh, Default::default(), Some(8192), 0).1,
-            "上下文 0%  ·  缓存命中 —  ·  — tokens/s"
+        assert!(
+            UsageMeter::new("Cache hit", 9999, 10000)
+                .details
+                .contains("99.9%")
         );
+        assert_eq!(UsageMeter::new("Context", 401, 400).fraction, 1.);
     }
 }

@@ -1,9 +1,12 @@
 mod model_menu;
 mod model_picker;
 mod request;
+mod usage;
 
 use super::*;
 use crate::desktop::chat::attachments::FileAttachment;
+
+const USAGE_HEIGHT: f32 = 21.;
 
 fn file_tile(
     t: Theme,
@@ -715,37 +718,11 @@ impl Desktop {
                         }
                     }),
             )
-            .child(
-                self.regions
-                    .usage
-                    .element(self, w, cx, div().h(px(21.)).flex_shrink_0()),
-            )
-    }
-
-    pub(super) fn usage_bar(&self) -> Div {
-        let t = self.theme;
-        let c = self.active_chat().unwrap();
-        let levels = &c.frame.levels;
-        let (context, usage) = crate::i18n::token_usage(
-            self.lang,
-            c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
-            levels.context_window,
-            c.frame.response.map_or(0, |r| r.provider_ms),
-        );
-        bar()
-            .w_full()
-            .px_1()
-            .gap_1()
-            .when_some(self.git_branch.clone(), |b, branch| {
-                b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
-                    .child(t.muted(branch).min_w_0().truncate())
-            })
-            .child(div().flex_1())
-            .child(
-                t.muted(context)
-                    .id("context-usage")
-                    .flex_shrink_0()
-                    .tooltip(ui::hint(t, usage)),
-            )
+            .child(self.regions.usage.element(
+                self,
+                w,
+                cx,
+                div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
+            ))
     }
 }

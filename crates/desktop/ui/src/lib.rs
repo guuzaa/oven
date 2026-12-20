@@ -53,6 +53,7 @@ struct Hint(Theme, SharedString);
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+            .debug_selector(|| "hint".into())
             .rounded(px(RADIUS))
             .px_3()
             .py_1()

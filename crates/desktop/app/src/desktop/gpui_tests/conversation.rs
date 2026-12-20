@@ -719,3 +719,74 @@ fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
     ui.step(|_, _, _| {});
     assert!(ui.cx.debug_bounds("choose-provider").is_some());
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut TestAppContext) {
+    use crate::model::ResponseMetrics;
+    use crate::runtime::preferences::{Appearance, General};
+    use oven_llm::Usage;
+
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, _| {
+        d.git_branch = Some("feature/very-long-branch".repeat(8));
+        d.active_chat_mut().unwrap().frame.levels.context_window = Some(400);
+    });
+    assert!(ui.cx.debug_bounds("context-usage").is_none());
+    assert!(ui.cx.debug_bounds("cache-hit").is_none());
+
+    ui.chat(|chat, _, cx| {
+        start_streaming(chat, cx);
+        chat.frame.levels.last_turn_usage.input_tokens = 100;
+    });
+    assert!(ui.cx.debug_bounds("context-usage").is_some());
+    assert!(ui.cx.debug_bounds("cache-hit").is_none());
+    ui.chat(|chat, _, _| {
+        chat.frame.response = Some(ResponseMetrics {
+            usage: Usage {
+                input_tokens: 80,
+                output_tokens: 20,
+                cache_read_tokens: Some(50),
+                ..Default::default()
+            },
+            provider_ms: 500,
+        });
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let composer = ui.cx.debug_bounds("composer").unwrap();
+            let context = ui.cx.debug_bounds("context-usage").unwrap();
+            let cache = ui.cx.debug_bounds("cache-hit").unwrap();
+            assert!(context.top() >= composer.bottom());
+            assert!(context.right() < cache.left() && cache.right() <= composer.right());
+            assert!(cache.bottom() <= size.height);
+        }
+    }
+    for id in ["context-usage", "cache-hit"] {
+        let bounds = ui.cx.debug_bounds(id).unwrap();
+        assert!(ui.cx.debug_bounds("hint").is_none());
+        ui.cx
+            .simulate_mouse_move(bounds.center(), None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(ui.cx.debug_bounds("hint").is_some(), "{id}");
+        ui.cx
+            .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(ui.cx.debug_bounds("hint").is_none());
+    }
+    ui.chat(|chat, _, _| chat.frame.levels.context_window = None);
+    assert!(ui.cx.debug_bounds("context-usage").is_none());
+    assert!(ui.cx.debug_bounds("cache-hit").is_some());
+    ui.chat(|chat, _, _| chat.frame.response = None);
+    assert!(ui.cx.debug_bounds("cache-hit").is_none());
+}
