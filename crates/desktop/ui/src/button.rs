@@ -70,7 +70,7 @@ impl Theme {
             .justify_start()
             .px_2()
             .gap_3()
-            .child(icon.draw(17.).text_color(rgb(self.muted)))
+            .child(icon.draw(16.).text_color(rgb(self.ink)))
             .child(div().flex_1().min_w_0().truncate().child(label))
     }
 }

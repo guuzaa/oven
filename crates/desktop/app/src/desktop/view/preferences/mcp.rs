@@ -72,7 +72,7 @@ impl Desktop {
                     .rounded(px(ui::RADIUS))
                     .border_1()
                     .border_color(rgb(t.line))
-                    .child(Icon::Fork.draw(24.))
+                    .child(Icon::Server.draw(24.))
                     .child(t.muted(self.t(Key::McpEmpty))),
             );
         }

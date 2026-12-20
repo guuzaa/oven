@@ -126,12 +126,12 @@ impl Desktop {
             .border_color(rgb(t.line));
         for (i, section) in Section::available(self.active.is_some()).enumerate() {
             let icon = match section {
-                Section::About => Icon::Oven,
-                Section::General => Icon::Settings,
+                Section::About => Icon::About,
+                Section::General => Icon::Gear,
                 Section::Models => Icon::Agent,
-                Section::Config => Icon::Files,
-                Section::Mcp => Icon::Fork,
-                Section::Skills => Icon::Plan,
+                Section::Config => Icon::Settings,
+                Section::Mcp => Icon::Server,
+                Section::Skills => Icon::Skill,
                 Section::Memory => Icon::Book,
                 Section::Plugins => Icon::Plug,
             };
