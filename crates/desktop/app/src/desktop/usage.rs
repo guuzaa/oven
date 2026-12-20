@@ -1,4 +1,5 @@
-use super::*;
+use super::Desktop;
+use gpui::{Context, Keystroke, Task};
 use oven_app::trace::{UsageSummary, usage_summaries};
 
 pub(super) struct UsagePanel {

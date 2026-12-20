@@ -304,7 +304,7 @@ fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
         chat.patch.list.bounds_for_item(0).unwrap();
         assert_eq!(chat.patch.list.item_count(), 120);
         use crate::model::timeline::{Kind, Run, Span};
-        chat.trace = crate::desktop::trace::TracePanel::from_runs(vec![Run {
+        chat.trace = crate::desktop::chat::trace::TracePanel::from_runs(vec![Run {
             id: "trace-fixture".into(),
             at: 0,
             total: Default::default(),

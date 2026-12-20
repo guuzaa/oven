@@ -1,6 +1,7 @@
-use super::*;
+use crate::desktop::{ChatId, Desktop, Panel, Reading, runtime};
+use gpui::{Context, ListAlignment, ListState, px};
 
-pub(super) struct Patch {
+pub(in crate::desktop) struct Patch {
     pub list: ListState,
     pub reading: Reading,
     request: std::rc::Rc<()>,
@@ -18,7 +19,7 @@ impl Default for Patch {
 }
 
 impl Patch {
-    pub(super) fn loaded(&mut self, result: anyhow::Result<Vec<String>>) {
+    pub(in crate::desktop) fn loaded(&mut self, result: anyhow::Result<Vec<String>>) {
         if let Ok(chunks) = &result {
             self.list.reset(chunks.len());
         }
@@ -27,7 +28,7 @@ impl Patch {
 }
 
 impl Desktop {
-    pub(super) fn load_patch(&mut self, id: ChatId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn load_patch(&mut self, id: ChatId, cx: &mut Context<Self>) {
         if self.active != Some(id) {
             return;
         }

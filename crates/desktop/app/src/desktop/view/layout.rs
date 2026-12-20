@@ -56,6 +56,31 @@ impl Drag {
     }
 }
 
+pub(super) fn resize_overlay(
+    cx: &Context<Desktop>,
+    resize: impl Fn(&mut Desktop, Pixels, &Window, &mut Context<Desktop>) + 'static,
+    finish: impl Fn(&mut Desktop, &mut Context<Desktop>) + Copy + 'static,
+) -> Div {
+    let end =
+        move |s: &mut Desktop, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Desktop>| {
+            finish(s, cx);
+        };
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .cursor_col_resize()
+        .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
+            if e.dragging() {
+                resize(s, e.position.x, w, cx);
+            } else {
+                finish(s, cx);
+            }
+        }))
+        .on_mouse_up(MouseButton::Left, cx.listener(end))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(end))
+}
+
 impl Desktop {
     pub(super) fn advance_sidebar(&mut self, w: &mut Window, cx: &App) {
         let welcome = self.active.is_none() && !self.navigation.loading();
@@ -204,26 +229,14 @@ impl Desktop {
 
     pub(super) fn resize_layer(&self, cx: &Context<Self>) -> Option<Div> {
         let drag = self.chat_layout.drag?;
-        let end = |s: &mut Desktop, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Desktop>| {
-            s.finish_chat_resize(cx);
-        };
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .cursor_col_resize()
-                .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
-                    if e.dragging() {
-                        s.chat_layout.width = drag.resized(e.position.x, s.available_width(w));
-                        cx.notify();
-                    } else {
-                        s.finish_chat_resize(cx);
-                    }
-                }))
-                .on_mouse_up(MouseButton::Left, cx.listener(end))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(end)),
-        )
+        Some(resize_overlay(
+            cx,
+            move |s, x, w, cx| {
+                s.chat_layout.width = drag.resized(x, s.available_width(w));
+                cx.notify();
+            },
+            Self::finish_chat_resize,
+        ))
     }
 
     fn outline(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Option<Div> {

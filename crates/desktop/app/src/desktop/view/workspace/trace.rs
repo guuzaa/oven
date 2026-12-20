@@ -1,9 +1,9 @@
 use super::*;
-use crate::desktop::trace::{Row as TraceRow, TracePanel};
+use crate::desktop::chat::trace::{Row as TraceRow, TracePanel};
 use crate::model::timeline::{Kind, Run, Span, Totals};
 
 impl Desktop {
-    pub(super) fn trace_panel(&self, chat: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn trace_panel(&self, chat: &Chat, cx: &Context<Self>) -> Div {
         let state = &chat.trace;
         let t = self.theme;
         let lang = self.lang;

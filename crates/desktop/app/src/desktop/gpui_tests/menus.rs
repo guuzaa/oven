@@ -1,7 +1,34 @@
 use super::*;
-use crate::desktop::commands;
+use crate::desktop::{commands, sessions::Target};
 use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
+
+#[gpui::test]
+fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let chat = d.chats.get_mut(&id).unwrap();
+        chat.frame.levels.session.id = Some("saved".into());
+        chat.frame.levels.session.persisted = true;
+        chat.frame.levels.session.title = Some("Custom title".into());
+        d.sidebar.activate(&chat.root);
+        d.toggle_pin(&Target::Live(id), cx);
+        let row = d.groups(cx)[0].chats[0].clone();
+        assert!(row.pinned);
+        assert_eq!(row.title.as_str(), "Custom title");
+
+        d.show_header_menu(Default::default());
+        assert!(d.header_menu_open());
+        let menu::Subject::Session(item) = &d.menu.as_ref().unwrap().subject else {
+            panic!("expected a session menu");
+        };
+        assert!(item.target == row.target);
+        assert_eq!(item.title, row.title);
+        assert_eq!(item.pinned, row.pinned);
+        d.show_menu(Default::default(), menu::Subject::Session(row));
+        assert!(!d.header_menu_open());
+    });
+}
 
 #[cfg(debug_assertions)]
 #[gpui::test]
@@ -224,7 +251,7 @@ fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
         let mut notified = std::pin::pin!(signal.notified());
         assert!(!notified.as_mut().enable());
         fixture::add_chat(d, cx);
-        d.select_session(super::super::sessions::Target::Live(id), cx);
+        d.select_session(Target::Live(id), cx);
         assert!(notified.as_mut().enable());
         assert_eq!(d.chats[&id].composer.draft.read(cx).text, "keep my draft");
     });

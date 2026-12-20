@@ -1,13 +1,25 @@
-use super::attachments::Attachments;
-use super::panels::{Panel, PanelNavigation};
-use super::provider::ProviderForm;
-use super::{Activity, Field, FileList, Reading};
+pub(super) mod activity;
+pub(super) mod attachments;
+pub(super) mod images;
+mod mentions;
+pub(super) mod panels;
+mod patch;
+pub(super) mod trace;
+
+use super::preferences::{memory::Notes, provider::ProviderForm};
+use super::{
+    Desktop, Dock, Field, FileList, NOTICE_DURATION, Reading, Tool, runtime,
+    view::conversation::Transcript,
+};
 use crate::{
     i18n::{Caption, Key, Locale},
     model::{Frame, Prompt, RowKind},
 };
+use activity::Activity;
+use attachments::Attachments;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
+use panels::{Panel, PanelNavigation};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
 
@@ -47,7 +59,7 @@ pub(super) struct PromptState {
 pub(super) struct Composer {
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
-    pub(super) mentions: super::mentions::Mentions,
+    pub(super) mentions: mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
     pub(super) attachments: Attachments,
@@ -56,8 +68,8 @@ pub(super) struct Composer {
     submission: Option<u64>,
 }
 pub(super) struct Chat {
-    pub(super) dock: super::Dock,
-    pub(super) notes: super::memory::Notes,
+    pub(super) dock: Dock,
+    pub(super) notes: Notes,
     pub(super) setup: ProviderForm,
     pub(super) prompt: PromptState,
     pub(super) composer: Composer,
@@ -68,7 +80,7 @@ pub(super) struct Chat {
     pub(super) visible: Option<tokio::sync::watch::Sender<bool>>,
     pub(super) reconnecting: bool,
     pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
-    pub(super) rename: Option<mpsc::UnboundedSender<super::runtime::Rename>>,
+    pub(super) rename: Option<mpsc::UnboundedSender<runtime::Rename>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
     pub(super) model: Entity<Field>,
     pub(super) provider_filter: Entity<Field>,
@@ -81,11 +93,11 @@ pub(super) struct Chat {
     feedback: Feedback,
     commands_sent: u64,
     pub(super) list: ListState,
-    pub(super) transcript: Entity<super::view::conversation::Transcript>,
+    pub(super) transcript: Entity<Transcript>,
     pub(super) activity: Activity,
-    pub(super) patch: super::patch::Patch,
+    pub(super) patch: patch::Patch,
     pub(super) files: FileList,
-    pub(super) trace: super::trace::TracePanel,
+    pub(super) trace: trace::TracePanel,
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     panels: PanelNavigation,
@@ -100,7 +112,7 @@ impl Chat {
         tx: mpsc::UnboundedSender<Command>,
         memory: Option<Arc<oven_mem::MemoryStore>>,
         done: tokio::sync::oneshot::Receiver<()>,
-        cx: &mut gpui::Context<super::Desktop>,
+        cx: &mut gpui::Context<Desktop>,
     ) -> Self {
         let activity = Activity::new(&frame, cx.global());
         let list = ListState::new(activity.len(), ListAlignment::Top, px(300.));
@@ -111,7 +123,7 @@ impl Chat {
         });
         let provider_filter = Field::new(Key::FilterProviders, false, cx);
         cx.observe(&provider_filter, |s, field, cx| {
-            if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
+            if let Some(chat) = s.active_chat_mut()
                 && chat.provider_filter == field
             {
                 chat.provider_cursor = None;
@@ -125,7 +137,7 @@ impl Chat {
         cx.observe(&setup.provider, |_, _, cx| cx.notify()).detach();
         let model = Field::new(Key::FilterModels, false, cx);
         cx.observe(&model, |s, field, cx| {
-            if let Some(chat) = s.active.and_then(|id| s.chats.get_mut(&id))
+            if let Some(chat) = s.active_chat_mut()
                 && chat.model == field
             {
                 chat.model_cursor = None;
@@ -135,7 +147,7 @@ impl Chat {
         })
         .detach();
         Self {
-            dock: super::Dock::new(cx),
+            dock: Dock::new(cx),
             modified,
             root,
             tx,
@@ -149,7 +161,7 @@ impl Chat {
             files: FileList::new(&frame.history.files),
             frame,
             list,
-            transcript: super::view::conversation::Transcript::new(cx),
+            transcript: Transcript::new(cx),
             activity,
             panels: PanelNavigation::new(Panel::Chat),
             model,
@@ -166,7 +178,7 @@ impl Chat {
             commands_sent: 0,
             reading: Reading::default(),
             changes: Reading::default(),
-            notes: super::memory::Notes::new(memory, cx),
+            notes: Notes::new(memory, cx),
             setup,
             prompt: PromptState {
                 answer: Field::new(Key::AnswerHint, false, cx),
@@ -221,7 +233,7 @@ impl Chat {
     }
     pub(super) fn notice(&self) -> Option<&str> {
         let (text, time) = self.frame.notice.as_ref()?;
-        if self.error().is_some() || time.elapsed() >= super::NOTICE_DURATION {
+        if self.error().is_some() || time.elapsed() >= NOTICE_DURATION {
             return None;
         }
         text.lines().map(str::trim).find(|line| !line.is_empty())
@@ -264,6 +276,10 @@ impl Chat {
         self.background_panel() == Panel::Chat
             && self.saved_id().is_none()
             && self.show_empty_chat()
+    }
+
+    pub(super) fn unsent_draft(&self) -> bool {
+        self.saved_id().is_none() && self.show_empty_chat() && self.composer.last.is_empty()
     }
 
     pub(super) fn show_empty_chat(&self) -> bool {
@@ -368,7 +384,7 @@ impl Chat {
         }
         if !Arc::ptr_eq(&self.frame.plugins, &frame.plugins) {
             self.dock.tabs.retain(|tab| match tab {
-                super::Tool::Plugin { id, command } => frame.plugins.iter().any(|p| {
+                Tool::Plugin { id, command } => frame.plugins.iter().any(|p| {
                     p.generation.is_some()
                         && p.id == *id
                         && p.panels.iter().any(|(name, _)| name == command)
@@ -405,7 +421,7 @@ impl Chat {
 
     pub(super) fn reconnect(
         &mut self,
-        conn: super::runtime::Connection,
+        conn: runtime::Connection,
     ) -> tokio::sync::watch::Receiver<Frame> {
         self.commands_sent = 0;
         self.feedback = Feedback::default();

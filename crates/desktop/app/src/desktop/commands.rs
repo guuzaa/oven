@@ -1,5 +1,9 @@
 //! Shared desktop menu actions. GPUI validates each action against the focused element's
 //! dispatch path, so unavailable commands have no listener on that path.
+pub(super) mod app_menu;
+pub(super) mod keyboard;
+pub(super) mod menu;
+
 use super::*;
 use gpui::MenuItem as M;
 use oven_app::AgentMode;
@@ -363,14 +367,14 @@ impl Desktop {
             )
             .when(composer && chat.is_some_and(|c| !c.read_only()), |r| {
                 r.on_action(cx.listener(|s, _: &Model, _, cx| {
-                    if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i)) {
+                    if let Some(chat) = s.active_chat_mut() {
                         chat.open_model_menu(cx);
                         s.refocus = true;
                         cx.notify();
                     }
                 }))
                 .on_action(cx.listener(|s, a: &Mode, _, cx| {
-                    if let Some(chat) = s.active.and_then(|i| s.chats.get_mut(&i))
+                    if let Some(chat) = s.active_chat_mut()
                         && chat.frame.modes.contains(&a.0)
                     {
                         chat.close_pickers();

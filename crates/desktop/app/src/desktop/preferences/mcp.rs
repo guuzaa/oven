@@ -1,12 +1,12 @@
 //! Edit one user server without rebuilding the other MCP tables or their secrets.
-use super::{Desktop, Field, Key};
+use crate::desktop::{Desktop, Field, Key};
 use gpui::Context;
 use oven_app::McpServerConfig;
 use std::path::PathBuf;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Server {
+pub(in crate::desktop) struct Server {
     pub name: String,
     pub config: McpServerConfig,
     pub project: Option<PathBuf>,
@@ -21,7 +21,7 @@ impl Server {
     }
 }
 
-pub(super) struct Form {
+pub(in crate::desktop) struct Form {
     pub original: Option<String>,
     pub remote: bool,
 }
@@ -121,7 +121,7 @@ pub(super) fn remove(source: &str, name: &str) -> Result<String, Key> {
 }
 
 impl Desktop {
-    pub(super) fn edit_server(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn edit_server(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
         let Some(ext) = &mut self.preferences.extension else {
             return;
         };

@@ -1,17 +1,18 @@
-use super::{Desktop, Field, Key, Section, mcp};
+use super::{Section, mcp};
+use crate::desktop::{Desktop, Field, Key};
 use crate::runtime::settings;
 use gpui::{Context, Entity};
 use oven_app::{SkillRegistry, config::AppConfig, dirs};
 use std::path::PathBuf;
 
 #[derive(Default)]
-pub(super) struct Catalog {
+pub(in crate::desktop) struct Catalog {
     pub mcp: String,
     pub servers: Vec<mcp::Server>,
     pub rows: Vec<(String, PathBuf)>,
 }
 
-pub(super) struct Extensions {
+pub(in crate::desktop) struct Extensions {
     pub fields: Vec<Entity<Field>>,
     pub catalog: Catalog,
     pub busy: bool,
@@ -78,7 +79,7 @@ async fn catalog(
 }
 
 impl Desktop {
-    pub(super) fn load_extensions(&mut self, section: Section, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn load_extensions(&mut self, section: Section, cx: &mut Context<Self>) {
         let labels: &[Key] = if section == Section::Mcp {
             &[Key::McpToml]
         } else {
@@ -98,7 +99,7 @@ impl Desktop {
         });
         self.extension_task(false, None, cx);
     }
-    pub(super) fn edit_extension(&mut self, editing: bool, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn edit_extension(&mut self, editing: bool, cx: &mut Context<Self>) {
         let Some(ext) = &mut self.preferences.extension else {
             return;
         };
@@ -126,10 +127,10 @@ impl Desktop {
         self.refocus = true;
         cx.notify();
     }
-    pub(super) fn save_extension(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn save_extension(&mut self, cx: &mut Context<Self>) {
         self.extension_task(true, None, cx);
     }
-    pub(super) fn remove_server(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn remove_server(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(ext) = &mut self.preferences.extension else {
             return;
         };

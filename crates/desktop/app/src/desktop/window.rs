@@ -1,0 +1,194 @@
+mod focus;
+#[cfg(target_os = "macos")]
+mod macos;
+
+use super::{Desktop, Key, Locale, Workers, runtime, sidebar, view};
+use gpui::{Context, PromptButton, PromptLevel, Window};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+impl Desktop {
+    pub(crate) fn project_ready(&self) -> Option<bool> {
+        if self.navigation.loading() || self.refocus {
+            return None;
+        }
+        Some(
+            self.error.is_none()
+                && self
+                    .active
+                    .is_some_and(|id| self.chats[&id].error().is_none()),
+        )
+    }
+
+    pub(super) fn confirm_warning(
+        &self,
+        title: Key,
+        detail: &str,
+        action: Key,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        confirm: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            self.lang.get(title),
+            Some(detail),
+            &[
+                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
+                PromptButton::new(self.lang.get(action)),
+            ],
+            cx,
+        );
+        cx.spawn_in(w, async move |view, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = view.update_in(cx, confirm);
+            }
+        })
+        .detach();
+    }
+
+    fn follow_directory(&self, cx: &mut Context<Self>) {
+        let (tx, directory) = tokio::sync::watch::channel(Vec::new());
+        self.workers.rt.spawn(async move {
+            while !tx.is_closed() {
+                if oven_client::directory(tx.clone()).await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        Self::watch(directory, cx, |s, list, cx| {
+            let roots = s.sidebar.directory(list);
+            s.mark_active_read();
+            s.sync_saved_chats(cx);
+            s.load_history(roots, cx);
+            cx.notify();
+        });
+    }
+
+    fn refresh_timestamps(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.timestamps_visible() {
+            self.sidebar.revision += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn new(
+        owner: Arc<Workers>,
+        startup: runtime::Startup,
+        pins: BTreeSet<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let view = cx.weak_entity();
+        w.on_window_should_close(cx, move |w, cx| {
+            view.update(cx, |s, cx| s.confirm_window_close(w, cx))
+                .unwrap_or(true)
+        });
+        let focus = cx.focus_handle();
+        focus.focus(w, cx);
+        let mut desktop = Desktop {
+            theme: crate::ui::current_theme(w, cx),
+            lang: *cx.global::<Locale>(),
+            usage: None,
+            preferences: Default::default(),
+            failed_open: None,
+            bar: None,
+            app_menu: None,
+            workers: owner,
+            focus,
+            chats: Default::default(),
+            active: None,
+            git_branch: None,
+            branch_revision: 0,
+            navigation: Default::default(),
+            #[cfg(test)]
+            render_check: None,
+            regions: view::Regions::new(cx),
+            sidebar: sidebar::Sidebar::new(pins, cx),
+            #[cfg(target_os = "macos")]
+            glass: None,
+            chat_layout: view::layout::ChatLayout::new(cx.global()),
+            deleting: None,
+            branching: false,
+            editor: None,
+            menu: None,
+            error: None,
+            preview: None,
+            refocus: false,
+            workspace_return: None,
+        };
+        #[cfg(target_os = "macos")]
+        if !cx.is_test() {
+            desktop.sync_display_options(w, cx);
+            cx.observe_window_activation(w, |s, w, cx| {
+                if w.is_window_active() {
+                    s.sync_display_options(w, cx);
+                }
+            })
+            .detach();
+        }
+        if !cx.is_test() {
+            desktop.follow_directory(cx);
+        }
+        // Relative timestamps should advance even when all chats are idle.
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if view.update(cx, Self::refresh_timestamps).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let runtime::Startup {
+            mut opening,
+            mut recent,
+            mut history,
+        } = startup;
+        // When the project is ready, paint it in the first frame. Slow
+        // lookups remain cancellable through the normal navigation path.
+        if let Ok(project) = opening.try_recv() {
+            if let Some(project) = project {
+                let id = desktop.navigation.begin(None).unwrap();
+                desktop.resume_open(id, project, cx);
+            }
+        } else {
+            let id = desktop.navigation.begin(None).unwrap();
+            Self::on_task(opening, cx, move |s, result, cx| {
+                if let Ok(Some(project)) = result {
+                    s.resume_open(id, project, cx);
+                } else {
+                    s.navigation.finish(id, None);
+                }
+            });
+        }
+
+        if let Ok(roots) = recent.try_recv() {
+            desktop.sidebar.merge_recent(roots);
+        } else {
+            Self::on_task(recent, cx, |s, result, _| {
+                s.sidebar.merge_recent(result.unwrap_or_default());
+            });
+        }
+        if let Ok(result) = history.try_recv() {
+            desktop.finish_startup_history(result, cx);
+        } else {
+            Self::on_result(history, cx, Self::finish_startup_history);
+        }
+        desktop
+    }
+
+    fn finish_startup_history(
+        &mut self,
+        result: anyhow::Result<runtime::ProjectHistory>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.sidebar.finish_startup_history(result) {
+            Ok(missing) if !missing.is_empty() => self.load_history(missing, cx),
+            Ok(_) => {}
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
+    }
+}

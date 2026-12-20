@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::memory::Notes;
+use crate::desktop::preferences::memory::Notes;
 use oven_app::memory::Evidence;
 use oven_mem::{Memory, MemoryKind};
 fn excerpt(body: &str, query: &str) -> String {
@@ -66,7 +66,7 @@ fn preview_body(text: &str, t: Theme) -> Div {
 }
 
 impl Chat {
-    pub(super) fn can_compact_notes(&self) -> bool {
+    pub(in crate::desktop::view) fn can_compact_notes(&self) -> bool {
         self.idle()
             && self.frame.levels.mode == AgentMode::Agent
             && !self.frame.history.rows.is_empty()

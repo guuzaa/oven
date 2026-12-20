@@ -1,4 +1,4 @@
-use super::{ChatId, Desktop, Key};
+use crate::desktop::{ChatId, Desktop, Key};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
 use oven_llm::ImageRef;
@@ -9,12 +9,12 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct Attachments {
+pub(in crate::desktop) struct Attachments {
     pub images: Vec<ImageRef>,
     pub files: Vec<FileAttachment>,
 }
 
-pub(super) struct FileAttachment {
+pub(in crate::desktop) struct FileAttachment {
     pub path: PathBuf,
     pub bytes: u64,
 }
@@ -107,7 +107,7 @@ impl Attachments {
 }
 
 impl Desktop {
-    pub(super) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -134,7 +134,7 @@ impl Desktop {
         .detach();
     }
 
-    pub(super) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         self.import_attachments(id, move || Attachments::load(paths), cx);
     }
@@ -175,7 +175,7 @@ mod tests {
     use oven_app::{Input, images};
     use std::{fs, path::PathBuf};
 
-    const SCREENSHOT: &[u8] = include_bytes!("../../tests/scenarios/button.png");
+    const SCREENSHOT: &[u8] = include_bytes!("../../../tests/scenarios/button.png");
 
     #[test]
     fn mixed_batch_keeps_images_and_references_local_and_external_files() {

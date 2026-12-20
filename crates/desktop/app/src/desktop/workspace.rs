@@ -126,7 +126,7 @@ impl Dock {
 
 impl Desktop {
     pub(super) fn remember_workspace_focus(&mut self, w: &Window, cx: &App) {
-        let Some(c) = self.active.and_then(|id| self.chats.get(&id)) else {
+        let Some(c) = self.active_chat() else {
             return;
         };
         let Some(focus) = w.focused(cx) else { return };
@@ -154,22 +154,14 @@ impl Desktop {
         if paths.is_empty() {
             return true;
         }
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            self.lang.get(Key::UnsavedEdits),
-            Some(&paths.join("\n")),
-            &[
-                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
-                PromptButton::new(self.lang.get(Key::DiscardEdits)),
-            ],
+        self.confirm_warning(
+            Key::UnsavedEdits,
+            &paths.join("\n"),
+            Key::DiscardEdits,
+            w,
             cx,
+            |_, w, _| w.remove_window(),
         );
-        cx.spawn_in(w, async move |view, cx| {
-            if matches!(answer.await, Ok(1)) {
-                let _ = view.update_in(cx, |_, w, _| w.remove_window());
-            }
-        })
-        .detach();
         false
     }
 
@@ -260,7 +252,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(c) = self.active.and_then(|id| self.chats.get_mut(&id)) else {
+        let Some(c) = self.active_chat_mut() else {
             return;
         };
         let dock = &mut c.dock;
@@ -304,7 +296,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(c) = self.active.and_then(|id| self.chats.get(&id)) else {
+        let Some(c) = self.active_chat() else {
             return false;
         };
         let dock = &c.dock;

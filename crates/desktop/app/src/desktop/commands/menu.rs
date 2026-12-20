@@ -1,14 +1,20 @@
-use super::*;
+use super::keyboard;
+use crate::desktop::{Activity, Chat, Desktop, EditTarget, Key, sessions};
 use crate::ui::{Icon, column};
+use gpui::{
+    AnyElement, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window, div, prelude::*, px,
+    rgb,
+};
+use std::path::PathBuf;
 use std::rc::Rc;
 
-pub(super) enum Subject {
+pub(in crate::desktop) enum Subject {
     Message(usize),
     Session(Rc<sessions::Item>),
     Project(PathBuf),
 }
 
-pub(super) struct Menu {
+pub(in crate::desktop) struct Menu {
     position: Point<Pixels>,
     from_header: bool,
     pub subject: Subject,
@@ -16,29 +22,22 @@ pub(super) struct Menu {
 }
 
 impl Desktop {
-    pub(super) fn header_menu_open(&self) -> bool {
+    pub(in crate::desktop) fn header_menu_open(&self) -> bool {
         self.menu.as_ref().is_some_and(|menu| menu.from_header)
     }
 
-    pub(super) fn show_header_menu(&mut self, position: Point<Pixels>) {
+    pub(in crate::desktop) fn show_header_menu(&mut self, position: Point<Pixels>) {
         let Some(id) = self.active else { return };
         let chat = &self.chats[&id];
-        let item = sessions::Item {
-            target: sessions::Target::Live(id),
-            pinned: self.sidebar.pinned(id, chat),
-            title: chat.title(self.lang).into(),
-            modified: chat.modified,
-        };
-        self.app_menu = None;
-        self.menu = Some(Menu {
-            position,
-            from_header: true,
-            subject: Subject::Session(Rc::new(item)),
-            selected: None,
-        });
+        let item = self.sidebar.live_item(id, chat, self.lang);
+        self.open_menu(position, Subject::Session(Rc::new(item)), true);
     }
 
-    pub(super) fn show_menu(&mut self, position: Point<Pixels>, subject: Subject) {
+    pub(in crate::desktop) fn show_menu(&mut self, position: Point<Pixels>, subject: Subject) {
+        self.open_menu(position, subject, false);
+    }
+
+    fn open_menu(&mut self, position: Point<Pixels>, subject: Subject, from_header: bool) {
         self.app_menu = None;
         if let Subject::Session(item) = &subject
             && let sessions::Target::Saved(root, id) = &item.target
@@ -49,23 +48,21 @@ impl Desktop {
         }
         self.menu = Some(Menu {
             position,
-            from_header: false,
+            from_header,
             subject,
             selected: None,
         });
     }
 
-    fn session_id(&self, target: &sessions::Target) -> Option<String> {
-        match target {
-            sessions::Target::Live(id) => self.chats.get(id)?.saved_id().map(str::to_owned),
-            sessions::Target::Saved(_, id) => Some(id.clone()),
-        }
+    fn session_id<'a>(&'a self, target: &'a sessions::Target) -> Option<&'a str> {
+        target.saved_id(|id| self.chats.get(&id)?.saved_id())
     }
+
     fn menu_items(&self, subject: &Subject) -> Vec<(Key, Icon)> {
         let mut items = vec![];
         match subject {
             Subject::Message(index) => {
-                let Some(chat) = self.active.and_then(|id| self.chats.get(&id)) else {
+                let Some(chat) = self.active_chat() else {
                     return items;
                 };
                 let row = Activity::row(&chat.frame, *index);
@@ -135,7 +132,12 @@ impl Desktop {
                 }
                 Key::RenameChat => {
                     if let Some(id) = self.session_id(&item.target) {
-                        self.edit_title(id, item.title.to_string(), w, cx);
+                        self.open_editor(
+                            EditTarget::Title(id.to_owned()),
+                            item.title.to_string(),
+                            w,
+                            cx,
+                        );
                     }
                 }
                 Key::DeleteChat => self.confirm_delete(item, w, cx),
@@ -145,7 +147,12 @@ impl Desktop {
         }
     }
 
-    pub(super) fn menu_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn menu_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(menu) = &self.menu else { return };
         let k = &e.keystroke;
         cx.notify();
@@ -153,7 +160,7 @@ impl Desktop {
             "up" | "down" | "tab" => {
                 let items = self.menu_items(&menu.subject);
                 let current = items.iter().position(|x| Some(x.0) == menu.selected);
-                let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+                let reverse = keyboard::backwards(k);
                 if let Some(i) = keyboard::next_index(items.len(), current, reverse) {
                     self.menu.as_mut().unwrap().selected = Some(items[i].0);
                 }
@@ -174,7 +181,7 @@ impl Desktop {
         cx.stop_propagation();
     }
 
-    pub(super) fn popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(in crate::desktop) fn popup(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let t = self.theme;
         let mut content = column().on_mouse_down_out(cx.listener(|s, _, _, cx| {

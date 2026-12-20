@@ -1,0 +1,87 @@
+use crate::desktop::{Desktop, Panel};
+use gpui::{Context, Window, px};
+
+impl Desktop {
+    pub(in crate::desktop) fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.refocus) {
+            return;
+        }
+        let returning = if self.usage.is_some() || self.in_settings() {
+            self.remember_workspace_focus(w, cx);
+            None
+        } else {
+            self.workspace_return
+                .take()
+                .and_then(|focus| focus.upgrade())
+        };
+        if self.usage.is_some() {
+            self.focus.focus(w, cx);
+            return;
+        }
+        if self.preferences.open {
+            if let Some(id) = self.memory_chat()
+                && let Some(field) = self.chats[&id].notes.focus()
+            {
+                field.read(cx).focus.clone().focus(w, cx);
+            } else if let Some(ext) = &self.preferences.extension
+                && ext.editing
+                && !ext.busy
+            {
+                ext.fields[0].read(cx).focus.clone().focus(w, cx);
+            } else {
+                self.focus.focus(w, cx);
+            }
+            return;
+        }
+        let Some(c) = self.active_chat() else {
+            self.focus.focus(w, cx);
+            return;
+        };
+        if c.panel() == Panel::Chat
+            && c.dock.open
+            && !c.model_menu
+            && c.mode_cursor.is_none()
+            && let Some(focus) = returning
+            && (focus == c.dock.focus || focus == c.dock.target(cx))
+        {
+            focus.focus(w, cx);
+            return;
+        }
+        if c.panel() == Panel::Chat
+            && c.dock.open
+            && c.pending().is_some()
+            && c.dock.focus.contains_focused(w, cx)
+        {
+            // A background request must not turn workspace keystrokes into a response.
+            return;
+        }
+        if c.panel() == Panel::Chat && c.dock.open && self.dock_reserved(w) == px(0.) {
+            c.dock.target(cx).focus(w, cx);
+            return;
+        }
+        let input = match c.panel() {
+            Panel::Setup => {
+                if let Some(field) = &c.setup.invalid {
+                    c.setup.reveal(field, w);
+                    Some(field)
+                } else {
+                    c.setup.fields().first().copied()
+                }
+            }
+            Panel::Chat if c.model_menu => Some(&c.model),
+            Panel::Models => Some(&c.model),
+            Panel::Providers => Some(&c.provider_filter),
+            Panel::Files | Panel::Patch | Panel::Trace => None,
+            Panel::Chat if c.mode_cursor.is_some() => None,
+            Panel::Chat => match c.pending() {
+                Some(p) if p.free => Some(&c.prompt.answer),
+                Some(_) => None,
+                None => Some(&c.composer.draft),
+            },
+        };
+        input
+            .map(|e| e.read(cx).focus.clone())
+            .unwrap_or_else(|| self.focus.clone())
+            .focus(w, cx)
+    }
+}

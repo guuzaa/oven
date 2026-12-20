@@ -1,9 +1,13 @@
-use super::*;
+use crate::desktop::{Caption, ChatId, Desktop, Field, Key, Panel, runtime};
+use gpui::{
+    App, ClipboardItem, Context, Entity, PathPromptOptions, UniformListScrollHandle, Window,
+};
 use oven_app::{AgentMode, memory::Evidence};
 use oven_mem::{Memory, MemoryKind, MemoryStore};
 use runtime::memory::{load, preview, save};
+use std::sync::Arc;
 #[derive(Default)]
-pub(super) struct Results {
+pub(in crate::desktop) struct Results {
     pub revision: u64,
     pub current: Option<bool>,
     pub query: String,
@@ -58,25 +62,28 @@ fn matches(note: &Memory, query: &str) -> bool {
     .any(|s| query.is_empty() || s.to_lowercase().contains(query))
 }
 
-pub(super) struct Notes {
+pub(in crate::desktop) struct Notes {
     pub results: Results,
     pub scroll: UniformListScrollHandle,
-    pub(super) store: Option<Arc<MemoryStore>>,
+    pub(in crate::desktop) store: Option<Arc<MemoryStore>>,
     pub rows: Vec<Memory>,
     pub search: Entity<Field>,
     pub description: Entity<Field>,
     pub body: Entity<Field>,
     pub selected: Option<usize>,
     pub busy: bool,
-    pub(super) revision: Option<Key>,
+    pub(in crate::desktop) revision: Option<Key>,
     pub editing: bool,
-    pub(super) confirm: bool,
-    pub(super) importing: bool,
-    pub(super) error: Option<Caption>,
+    pub(in crate::desktop) confirm: bool,
+    pub(in crate::desktop) importing: bool,
+    pub(in crate::desktop) error: Option<Caption>,
 }
 
 impl Notes {
-    pub(super) fn new(store: Option<Arc<MemoryStore>>, cx: &mut Context<Desktop>) -> Self {
+    pub(in crate::desktop) fn new(
+        store: Option<Arc<MemoryStore>>,
+        cx: &mut Context<Desktop>,
+    ) -> Self {
         let search = Field::new(Key::NoteSearch, false, cx);
         cx.observe(&search, |s, field, cx| {
             if let Some(chat) = s.chats.values_mut().find(|c| c.notes.search == field) {
@@ -108,7 +115,7 @@ impl Notes {
         }
     }
 
-    pub(super) fn focus(&self) -> Option<&Entity<Field>> {
+    pub(in crate::desktop) fn focus(&self) -> Option<&Entity<Field>> {
         if self.selected.is_none() {
             Some(&self.search)
         } else {
@@ -116,7 +123,7 @@ impl Notes {
         }
     }
 
-    pub(super) fn back(&mut self, cx: &mut App) -> bool {
+    pub(in crate::desktop) fn back(&mut self, cx: &mut App) -> bool {
         let Some(index) = self.selected else {
             return false;
         };
@@ -132,7 +139,7 @@ impl Notes {
         true
     }
 
-    pub(super) fn select(&mut self, index: Option<usize>, cx: &mut App) {
+    pub(in crate::desktop) fn select(&mut self, index: Option<usize>, cx: &mut App) {
         if self.importing && index.is_none() {
             self.rows.pop();
             self.importing = false;
@@ -151,13 +158,13 @@ impl Notes {
         }
     }
 
-    pub(super) fn filter(&mut self, current: Option<bool>) {
+    pub(in crate::desktop) fn filter(&mut self, current: Option<bool>) {
         self.results.current = current;
         self.results.rebuild(&self.rows);
         self.scroll = UniformListScrollHandle::new();
     }
 
-    pub(super) fn release_list(&mut self) {
+    pub(in crate::desktop) fn release_list(&mut self) {
         // Reopening rescans the store. Keep any in-flight operation or draft.
         if !self.busy && self.selected.is_none() {
             self.rows = Vec::new();
@@ -167,13 +174,13 @@ impl Notes {
         }
     }
 
-    pub(super) fn copy(&self, cx: &mut App) {
+    pub(in crate::desktop) fn copy(&self, cx: &mut App) {
         if let Some(i) = self.selected {
             cx.write_to_clipboard(ClipboardItem::new_string(self.rows[i].body.clone()));
         }
     }
 
-    pub(super) fn edit(&mut self, cx: &mut App) {
+    pub(in crate::desktop) fn edit(&mut self, cx: &mut App) {
         let Some(i) = self.selected else { return };
         self.editing = true;
         let row = &self.rows[i];
@@ -184,7 +191,7 @@ impl Notes {
 }
 
 impl Desktop {
-    pub(super) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();
         let n = &mut chat.notes;
@@ -226,45 +233,37 @@ impl Desktop {
         .detach();
     }
 
-    pub(super) fn compact_notes(&self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn compact_notes(&self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let prompt = w.prompt(
-            PromptLevel::Warning,
-            self.lang.get(Key::CompactNotes),
-            Some(self.lang.get(Key::ConfirmCompact)),
-            &[
-                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
-                PromptButton::new(self.lang.get(Key::CompactNotes)),
-            ],
+        self.confirm_warning(
+            Key::CompactNotes,
+            self.lang.get(Key::ConfirmCompact),
+            Key::CompactNotes,
+            w,
             cx,
-        );
-        cx.spawn(async move |view, cx| {
-            let Ok(1) = prompt.await else {
-                return;
-            };
-            let _ = view.update(cx, |s, cx| {
+            move |s, _, cx| {
                 if s.memory_chat() != Some(id) {
                     return;
                 }
                 let c = s.chats.get_mut(&id).unwrap();
                 if c.idle()
                     && c.frame.levels.mode == AgentMode::Agent
-                    && c.command(oven_app::Command::Submit {
-                        input: oven_app::Input::Slash {
-                            name: "compact".into(),
-                            args: String::new(),
-                        },
-                    })
+                    && c.slash("compact", String::new())
                 {
                     c.switch_panel(Panel::Chat);
                     s.close_settings(cx);
                 }
-            });
-        })
-        .detach();
+            },
+        );
     }
 
-    pub(super) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
+    fn finish_note_task(&mut self, id: ChatId) -> Option<&mut Notes> {
+        let notes = &mut self.chats.get_mut(&id)?.notes;
+        notes.busy = false;
+        Some(notes)
+    }
+
+    pub(in crate::desktop) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();
         if chat.notes.busy || chat.notes.selected.is_some() {
@@ -289,11 +288,9 @@ impl Desktop {
                 .map(Some)
         };
         Self::on_task(job, cx, move |s, result, cx| {
-            let Some(chat) = s.chats.get_mut(&id) else {
+            let Some(n) = s.finish_note_task(id) else {
                 return;
             };
-            let n = &mut chat.notes;
-            n.busy = false;
             match result {
                 Ok(Some(note)) => {
                     n.rows.push(note);
@@ -309,7 +306,7 @@ impl Desktop {
         });
     }
 
-    pub(super) fn reload_notes(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn reload_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();
         if chat.notes.busy || chat.notes.selected.is_some() {
@@ -320,26 +317,24 @@ impl Desktop {
         let job = self.workers.rt.spawn(load(chat.root.clone()));
         Self::on_result(job, cx, move |s, result, _| {
             let visible = s.memory_chat() == Some(id);
-            let Some(chat) = s.chats.get_mut(&id) else {
+            let Some(n) = s.finish_note_task(id) else {
                 return;
             };
-            chat.notes.busy = false;
             if !visible {
-                chat.notes.release_list();
+                n.release_list();
                 return;
             }
             match result {
                 Ok(rows) => {
-                    let n = &mut chat.notes;
                     n.results.rebuild(&rows);
                     n.rows = rows;
                 }
-                Err(e) => chat.notes.error = Some(e.to_string().into()),
+                Err(e) => n.error = Some(e.to_string().into()),
             }
         });
     }
 
-    pub(super) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();
         let n = &mut chat.notes;
@@ -372,11 +367,9 @@ impl Desktop {
         });
         Self::on_result(job, cx, move |s, result, cx| {
             let visible = s.memory_chat() == Some(id);
-            let Some(chat) = s.chats.get_mut(&id) else {
+            let Some(n) = s.finish_note_task(id) else {
                 return;
             };
-            let n = &mut chat.notes;
-            n.busy = false;
             match result {
                 Ok((store, Some(note))) => {
                     n.store = Some(store);
@@ -405,7 +398,8 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Results, load, matches};
+
     #[tokio::test]
     async fn filters_workspace_notes_by_body_or_source() {
         let root = tempfile::tempdir().unwrap();

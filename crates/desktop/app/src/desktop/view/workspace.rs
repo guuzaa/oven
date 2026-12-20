@@ -1,3 +1,7 @@
+mod patch;
+mod progress;
+mod trace;
+
 use super::*;
 use crate::desktop::workspace::Entry;
 
@@ -6,12 +10,11 @@ const RESIZE_INSET: f32 = 5.;
 
 impl Desktop {
     fn visible_dock(&self) -> Option<&Chat> {
-        self.active
-            .map(|id| &self.chats[&id])
+        self.active_chat()
             .filter(|c| c.dock.open && c.background_panel() == Panel::Chat)
     }
 
-    pub(super) fn dock_reserved(&self, w: &Window) -> Pixels {
+    pub(in crate::desktop) fn dock_reserved(&self, w: &Window) -> Pixels {
         let Some(c) = self.visible_dock() else {
             return px(0.);
         };
@@ -33,11 +36,7 @@ impl Desktop {
             return;
         }
         if c.model_menu || c.mode_cursor.is_some() {
-            self.chats
-                .get_mut(&self.active.unwrap())
-                .unwrap()
-                .dock
-                .set_open(false);
+            self.active_chat_mut().unwrap().dock.set_open(false);
             self.refocus = true;
         } else if !self.refocus
             && (c.composer.draft.read(cx).focus.is_focused(w)
@@ -51,7 +50,7 @@ impl Desktop {
 
     pub(super) fn dock_toggle(&self, selector: &'static str, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
-        let open = self.chats[&self.active.unwrap()].dock.open;
+        let open = self.active_chat().unwrap().dock.open;
         let (icon, label) = if open {
             (Icon::RightPanelOpen, Key::HideWorkspace)
         } else {
@@ -114,38 +113,27 @@ impl Desktop {
                     .into_any_element(),
             );
         };
-        let finish = move |s: &mut Desktop, cx: &mut Context<Desktop>| {
-            if let Some(c) = s.chats.get_mut(&id) {
-                c.dock.drag_offset = None;
-                let width = c.dock.width.into();
-                s.remember_layout(cx, |layout| layout.workspace_width = width);
-                cx.notify()
-            }
-        };
-        let end_drag =
-            move |s: &mut Desktop, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Desktop>| {
-                finish(s, cx);
-            };
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .cursor_col_resize()
-                .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, w, cx| {
-                    if !e.dragging() {
-                        return finish(s, cx);
-                    }
+            layout::resize_overlay(
+                cx,
+                move |s, x, w, cx| {
                     let available = w.viewport_size().width - s.visible_sidebar(w);
                     if let Some(chat) = s.chats.get_mut(&id) {
-                        let width = w.viewport_size().width - e.position.x + offset;
+                        let width = w.viewport_size().width - x + offset;
                         chat.dock.width = geometry(available, width, false).0;
                         cx.notify()
                     }
-                }))
-                .on_mouse_up(MouseButton::Left, cx.listener(end_drag))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(end_drag))
-                .into_any_element(),
+                },
+                move |s, cx| {
+                    if let Some(c) = s.chats.get_mut(&id) {
+                        c.dock.drag_offset = None;
+                        let width = c.dock.width.into();
+                        s.remember_layout(cx, |layout| layout.workspace_width = width);
+                        cx.notify()
+                    }
+                },
+            )
+            .into_any_element(),
         )
     }
 

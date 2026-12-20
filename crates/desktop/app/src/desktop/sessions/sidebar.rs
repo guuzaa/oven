@@ -1,14 +1,16 @@
-use super::{
-    sessions::{Group, Item, Pins, Target, sort_chats},
-    *,
-};
+use super::{ChatId, Group, Item, Pins, Target, sort_chats};
+use crate::desktop::{Chat, Desktop, Field, Key, Locale, runtime};
+use gpui::{App, Context, Entity, Point, ScrollHandle, UniformListScrollHandle};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    time::SystemTime,
 };
 
-pub(super) const SESSION_PAGE: usize = 6;
+pub(in crate::desktop) const SESSION_PAGE: usize = 6;
 
 // History arrives newest first. Include one extra saved row for “Show more”
 // and keep all live rows so running and selected chats are always reachable.
@@ -38,7 +40,7 @@ fn saved_rows<'a>(
 }
 
 #[derive(PartialEq, Eq)]
-pub(super) enum SearchTarget {
+pub(in crate::desktop) enum SearchTarget {
     Chat(Target),
     NewChat(PathBuf),
 }
@@ -73,7 +75,10 @@ impl Group {
 }
 
 // Keyboard navigation skips headers unless the project has no matching chats.
-pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group, usize)> {
+pub(in crate::desktop) fn result_at(
+    groups: &[Group],
+    index: usize,
+) -> Option<(usize, &Group, usize)> {
     let mut local = index;
     let mut row = 0;
     for group in groups {
@@ -90,7 +95,7 @@ pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group
     None
 }
 
-pub(super) struct Sidebar {
+pub(in crate::desktop) struct Sidebar {
     pub revision: u64,
     remote: Vec<oven_client::Summary>,
     unread: HashSet<String>,
@@ -99,7 +104,7 @@ pub(super) struct Sidebar {
     last_scan: HashMap<PathBuf, u64>,
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
-    pub(super) recent: Arc<Vec<PathBuf>>,
+    pub(in crate::desktop) recent: Arc<Vec<PathBuf>>,
     loading_history: bool,
     expanded: HashSet<PathBuf>,
     pins: Pins,
@@ -112,7 +117,7 @@ pub(super) struct Sidebar {
     pub search: Entity<Field>,
     pub open: bool,
 }
-pub(super) fn name(path: &Path) -> String {
+pub(in crate::desktop) fn name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
@@ -208,7 +213,11 @@ impl Sidebar {
             self.revision += 1;
         }
     }
-    pub(super) fn unread(&self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> bool {
+    pub(in crate::desktop) fn unread(
+        &self,
+        target: &Target,
+        live: &BTreeMap<ChatId, Chat>,
+    ) -> bool {
         match target {
             Target::Saved(_, id) => self.unread.contains(id),
             Target::Live(i) => live[i]
@@ -236,14 +245,12 @@ impl Sidebar {
                 .is_none_or(|id| self.remote_status(&chat.root, id).is_none())
     }
 
-    pub(super) fn can_evict(&self, chat: &Chat, cx: &App) -> bool {
+    pub(in crate::desktop) fn can_evict(&self, chat: &Chat, cx: &App) -> bool {
         self.idle(chat) && chat.can_drop_local_state(cx)
     }
 
     pub(super) fn project_draft(&self, chat: &Chat) -> bool {
-        chat.saved_id().is_none()
-            && chat.show_empty_chat()
-            && chat.composer.last.is_empty()
+        chat.unsent_draft()
             && chat.submission().is_none()
             && !chat.frame.awaiting_turn
             && chat.frame.queued_inputs.is_empty()
@@ -254,17 +261,14 @@ impl Sidebar {
     }
 
     pub(super) fn unused_composer(&self, chat: &Chat, cx: &App) -> bool {
-        chat.saved_id().is_none()
-            && chat.show_empty_chat()
-            && chat.composer.last.is_empty()
-            && self.can_evict(chat, cx)
+        chat.unsent_draft() && self.can_evict(chat, cx)
     }
 
     fn remote_session(&self, root: &Path, id: &str) -> Option<&oven_client::Summary> {
         self.remote.iter().find(|s| s.root == root && s.id == id)
     }
 
-    pub(super) fn remote_draft(&self, root: &Path, id: &str) -> bool {
+    pub(in crate::desktop) fn remote_draft(&self, root: &Path, id: &str) -> bool {
         self.remote_session(root, id).is_some_and(|s| !s.persisted)
     }
 
@@ -277,7 +281,11 @@ impl Sidebar {
             }
         })
     }
-    pub(super) fn status(&self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> Option<Key> {
+    pub(in crate::desktop) fn status(
+        &self,
+        target: &Target,
+        live: &BTreeMap<ChatId, Chat>,
+    ) -> Option<Key> {
         let chat = match target {
             Target::Saved(root, id) => return self.remote_status(root, id),
             Target::Live(i) => &live[i],
@@ -425,6 +433,15 @@ impl Sidebar {
     pub fn saved_pins(&self) -> runtime::Preference {
         runtime::Preference::Pins(self.pins.saved.clone())
     }
+    pub(in crate::desktop) fn live_item(&self, id: ChatId, chat: &Chat, lang: Locale) -> Item {
+        Item {
+            target: Target::Live(id),
+            pinned: self.pinned(id, chat),
+            title: chat.title(lang).into(),
+            modified: chat.modified,
+        }
+    }
+
     pub fn pinned(&self, id: ChatId, c: &Chat) -> bool {
         self.draft_pinned(id)
             || c.saved_id()
@@ -487,7 +504,12 @@ impl Sidebar {
     }
     // Status, selection and relative timestamps are rendered from live state.
     // Streaming text alone does not change project membership or titles.
-    pub(super) fn groups(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> &[Group] {
+    pub(in crate::desktop) fn groups(
+        &self,
+        live: &BTreeMap<ChatId, Chat>,
+        lang: Locale,
+        cx: &App,
+    ) -> &[Group] {
         self.groups
             .get_or_init(|| self.build_groups(live, lang, cx))
     }
@@ -517,6 +539,7 @@ impl Sidebar {
                     return Some(group);
                 }
                 let chats = &mut group.chats;
+                let matches = |title: &str| folder_match || title.to_lowercase().contains(&query);
                 let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
                     if self.project_draft(c) {
@@ -525,45 +548,41 @@ impl Sidebar {
                     if let Some(id) = c.frame.levels.session.id.as_deref() {
                         live_ids.insert(id);
                     }
-                    let title = c.title(lang);
-                    if folder_match || title.to_lowercase().contains(&query) {
-                        chats.push(std::rc::Rc::new(Item {
-                            target: Target::Live(i),
-                            pinned: self.pinned(i, c),
-                            title: title.into(),
-                            modified: c.modified,
-                        }))
+                    let item = self.live_item(i, c, lang);
+                    if matches(&item.title) {
+                        chats.push(Rc::new(item));
                     }
                 }
+                let mut add_saved = |id: &str, title: &str, modified| {
+                    if matches(title) {
+                        chats.push(Rc::new(Item {
+                            target: Target::Saved(root.clone(), id.to_owned()),
+                            pinned: self.pins.saved.contains(id),
+                            title: title.to_owned().into(),
+                            modified: Some(modified),
+                        }));
+                    }
+                };
                 for remote in self.remote.iter().filter(|s| &s.root == root && s.active) {
                     if !live_ids.insert(&remote.id) {
                         continue;
                     }
-                    let title = remote.title.as_deref().unwrap_or(&remote.id);
-                    if folder_match || title.to_lowercase().contains(&query) {
-                        chats.push(std::rc::Rc::new(Item {
-                            target: Target::Saved(root.clone(), remote.id.clone()),
-                            pinned: self.pins.saved.contains(&remote.id),
-                            title: title.to_owned().into(),
-                            modified: Some(std::time::SystemTime::now()),
-                        }));
-                    }
+                    add_saved(
+                        &remote.id,
+                        remote.title.as_deref().unwrap_or(&remote.id),
+                        SystemTime::now(),
+                    );
                 }
                 let limit = query.is_empty().then(|| self.session_limit(root));
                 let saved = self.saved.get(root).into_iter().flat_map(|history| {
                     saved_rows(history, &self.pins, &live_ids, &self.removed, limit)
                 });
                 for (id, item) in saved {
-                    let title = item.custom_title.as_ref().unwrap_or(&item.title);
-
-                    if folder_match || title.to_lowercase().contains(&query) {
-                        chats.push(std::rc::Rc::new(Item {
-                            target: Target::Saved(root.clone(), id.clone()),
-                            pinned: self.pins.saved.contains(id),
-                            title: title.clone().into(),
-                            modified: Some(item.modified),
-                        }))
-                    }
+                    add_saved(
+                        id,
+                        item.custom_title.as_ref().unwrap_or(&item.title),
+                        item.modified,
+                    );
                 }
                 sort_chats(chats, |id| live[&id].saved_id());
                 if !folder_match && chats.is_empty() {

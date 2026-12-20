@@ -3,14 +3,14 @@ use oven_app::ModelChoice;
 use oven_llm::{ModelId, ProviderName};
 use std::collections::BTreeMap;
 
-pub(super) struct ModelPicker<'a> {
+pub(in crate::desktop::view) struct ModelPicker<'a> {
     pub active: &'a str,
     pub query: &'a str,
     pub groups: Vec<(&'a str, Vec<&'a ModelChoice>)>,
 }
 
 impl Chat {
-    pub(super) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
+    pub(in crate::desktop::view) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
         let levels = &self.frame.levels;
         ModelPicker::new(&levels.models, &levels.model, query)
     }
@@ -51,7 +51,7 @@ impl Desktop {
     pub(in crate::desktop) fn picker_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.active else { return false };
         let c = self.chats.get_mut(&id).unwrap();
-        let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+        let reverse = keyboard::backwards(k);
         let confirm = k.key == "enter";
         if !matches!(k.key.as_str(), "up" | "down" | "tab" | "enter")
             || (confirm && k.modifiers.shift)
@@ -59,7 +59,7 @@ impl Desktop {
             return false;
         }
         if c.panel() == Panel::Providers && !c.setup.configuring {
-            let choices = settings::providers(c, &oven_models::snapshot(), cx);
+            let choices = preferences::provider_choices(c, &oven_models::snapshot(), cx);
             let current = choices
                 .iter()
                 .position(|p| Some(p) == c.provider_cursor.as_ref());
@@ -187,7 +187,11 @@ impl Desktop {
             .overflow_y_scroll()
     }
 
-    pub(super) fn model_groups(&self, picker: ModelPicker<'_>, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn model_groups(
+        &self,
+        picker: ModelPicker<'_>,
+        cx: &Context<Self>,
+    ) -> Div {
         let ModelPicker {
             groups,
             active,
@@ -285,7 +289,7 @@ impl Desktop {
         rows
     }
 
-    pub(super) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let levels = &c.frame.levels;
         let picker = c.model_picker(&c.model.read(cx).text);

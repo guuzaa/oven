@@ -5,8 +5,8 @@ impl Desktop {
         let editor = self.editor.as_ref()?;
         let t = self.theme;
         let (title, hint, save) = match &editor.target {
-            branch::EditTarget::Branch(_) => (Key::EditBranch, Key::BranchHint, Key::CreateBranch),
-            branch::EditTarget::Title(_) => (Key::RenameChat, Key::RenameHint, Key::NoteSave),
+            EditTarget::Branch(_) => (Key::EditBranch, Key::BranchHint, Key::CreateBranch),
+            EditTarget::Title(_) => (Key::RenameChat, Key::RenameHint, Key::NoteSave),
         };
         let field = editor.field.clone();
         Some(
@@ -24,11 +24,7 @@ impl Desktop {
                             .justify_end()
                             .child(
                                 t.button("cancel-edit", self.t(Key::CancelDelete), false)
-                                    .on_click(cx.listener(|s, _, _, cx| {
-                                        s.editor = None;
-                                        s.refocus = true;
-                                        cx.notify();
-                                    })),
+                                    .on_click(cx.listener(|s, _, _, cx| s.close_editor(cx))),
                             )
                             .child(
                                 t.button("save-edit", self.t(save), true)

@@ -1,7 +1,11 @@
 use super::*;
 use oven_llm::{ProviderKind, ProviderName};
 
-pub(super) fn providers(c: &Chat, catalog: &oven_models::Catalog, cx: &App) -> Vec<ProviderName> {
+pub(in crate::desktop::view) fn provider_choices(
+    c: &Chat,
+    catalog: &oven_models::Catalog,
+    cx: &App,
+) -> Vec<ProviderName> {
     let mut choices = catalog.choices(
         &c.frame.levels.configured_providers,
         &c.provider_filter.read(cx).text,
@@ -11,7 +15,12 @@ pub(super) fn providers(c: &Chat, catalog: &oven_models::Catalog, cx: &App) -> V
 }
 
 impl Desktop {
-    pub(super) fn providers(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn providers(
+        &self,
+        w: &Window,
+        c: &Chat,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
         if c.setup.configuring {
             return column()
@@ -27,7 +36,7 @@ impl Desktop {
             .overflow_y_scroll()
             .gap_1();
         let catalog = oven_models::snapshot();
-        let providers = providers(c, &catalog, cx);
+        let providers = provider_choices(c, &catalog, cx);
         for (i, provider) in providers.into_iter().enumerate() {
             let focused = c.provider_cursor.as_ref() == Some(&provider);
             let custom = provider.slug().is_empty();
@@ -86,7 +95,7 @@ impl Desktop {
             )
     }
 
-    pub(super) fn setup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn setup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let setup = &c.setup;
         let preset = setup.preset.as_ref();

@@ -1,7 +1,16 @@
 mod actions;
-use super::*;
-pub(super) use actions::Pins;
-use std::{cmp::Reverse, collections::HashMap, time::SystemTime};
+mod branch;
+mod connection;
+mod editor;
+mod navigation;
+pub(super) mod sidebar;
+
+use super::{Desktop, runtime};
+use actions::Pins;
+pub(super) use connection::OpenRequest;
+pub(super) use editor::{EditTarget, Editor};
+use gpui::{App, Context, SharedString, Window};
+use std::{cmp::Reverse, collections::HashMap, path::PathBuf, rc::Rc, time::SystemTime};
 use tokio::sync::oneshot;
 
 const MAX_LIVE_CHATS: usize = 5;
@@ -89,6 +98,18 @@ pub(super) enum Target {
     Saved(PathBuf, String),
 }
 
+impl Target {
+    pub(super) fn saved_id<'a, 'b: 'a>(
+        &'a self,
+        live_id: impl FnOnce(ChatId) -> Option<&'b str>,
+    ) -> Option<&'a str> {
+        match self {
+            Self::Saved(_, id) => Some(id),
+            Self::Live(id) => live_id(*id),
+        }
+    }
+}
+
 pub(super) struct Item {
     pub target: Target,
     pub title: SharedString,
@@ -99,32 +120,31 @@ pub(super) struct Group {
     pub root: PathBuf,
     pub name: SharedString,
     pub expanded: bool,
-    pub chats: Vec<std::rc::Rc<Item>>,
+    pub chats: Vec<Rc<Item>>,
 }
 
 // Use the persistent ID to break timestamp ties so opening a saved item
 // cannot move it relative to another chat with the same modification time.
-pub(super) fn sort_chats<'a>(
-    items: &mut [std::rc::Rc<Item>],
-    saved_id: impl Fn(ChatId) -> Option<&'a str>,
-) {
-    fn key<'a, 'b: 'a>(
-        item: &'a Item,
-        saved_id: &impl Fn(ChatId) -> Option<&'b str>,
-    ) -> Option<&'a str> {
-        match &item.target {
-            Target::Saved(_, id) => Some(id.as_str()),
-            Target::Live(id) => saved_id(*id),
-        }
-    }
+fn sort_chats<'a>(items: &mut [Rc<Item>], saved_id: impl Fn(ChatId) -> Option<&'a str>) {
     items.sort_by(|a, b| {
         Reverse((a.pinned, a.modified))
             .cmp(&Reverse((b.pinned, b.modified)))
-            .then_with(|| key(a, &saved_id).cmp(&key(b, &saved_id)))
+            .then_with(|| {
+                a.target
+                    .saved_id(&saved_id)
+                    .cmp(&b.target.saved_id(&saved_id))
+            })
     });
 }
 
 impl Desktop {
+    // A live session may already have an ID before its first write.
+    fn live_chat_id(&self, session: &str) -> Option<ChatId> {
+        self.chats.iter().find_map(|(&id, chat)| {
+            (chat.frame.levels.session.id.as_deref() == Some(session)).then_some(id)
+        })
+    }
+
     pub(super) fn trim_chats(&mut self, cx: &App) {
         // Keep other projects available for project navigation and deletion fallback.
         // Retry on frame updates in case a startup command was still pending.
@@ -190,8 +210,8 @@ impl Desktop {
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.remember_workspace_focus(w, cx);
-        if let Some(i) = self.active {
-            self.chats.get_mut(&i).unwrap().close_pickers();
+        if let Some(chat) = self.active_chat_mut() {
+            chat.close_pickers();
         }
         self.navigation.cancel();
         self.sidebar.filtering = true;

@@ -1,15 +1,17 @@
-use super::*;
-use std::{collections::BTreeSet, rc::Rc};
+use super::{ChatId, Item, Target};
+use crate::desktop::{Desktop, Key, runtime};
+use gpui::{Context, Window};
+use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 
 #[derive(Default)]
-pub(in crate::desktop) struct Pins {
+pub(super) struct Pins {
     pub saved: BTreeSet<String>,
     pub drafts: BTreeSet<ChatId>,
 }
 
 impl Pins {
     // Only save the pin once the session can be restored from disk.
-    pub(in crate::desktop) fn promote(&mut self, chat: ChatId, saved: Option<&str>) -> bool {
+    pub(super) fn promote(&mut self, chat: ChatId, saved: Option<&str>) -> bool {
         if let Some(id) = saved
             && self.drafts.remove(&chat)
         {
@@ -20,7 +22,7 @@ impl Pins {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn save_pins(&self, cx: &mut Context<Self>) {
+    pub(super) fn save_pins(&self, cx: &mut Context<Self>) {
         self.persist(self.sidebar.saved_pins(), Key::SaveFailed, cx);
     }
 
@@ -52,22 +54,17 @@ impl Desktop {
     ) {
         self.menu = None;
         cx.notify();
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            self.lang.get(Key::ConfirmDelete),
-            Some(item.title.as_str()),
-            &[
-                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
-                PromptButton::new(self.lang.get(Key::DeleteChat)),
-            ],
+        let title = item.title.clone();
+        self.confirm_warning(
+            Key::ConfirmDelete,
+            &title,
+            Key::DeleteChat,
+            w,
             cx,
+            move |s, _, cx| {
+                s.delete_chat(&item.target, cx);
+            },
         );
-        cx.spawn(async move |view, cx| {
-            if matches!(answer.await, Ok(1)) {
-                let _ = view.update(cx, |s, cx| s.delete_chat(&item.target, cx));
-            }
-        })
-        .detach();
     }
 
     fn delete_chat(&mut self, target: &Target, cx: &mut Context<Self>) {
@@ -87,10 +84,7 @@ impl Desktop {
                 if self.sidebar.remote_draft(root, id) {
                     return;
                 }
-                let live = self.chats.iter().find_map(|(&i, c)| {
-                    (c.frame.levels.session.id.as_ref() == Some(id)).then_some(i)
-                });
-                (live, root.clone(), Some(id.clone()))
+                (self.live_chat_id(id), root.clone(), Some(id.clone()))
             }
         };
         if live.is_some_and(|i| self.chats[&i].dock.unsaved(cx)) {
@@ -155,22 +149,14 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            self.lang.get(Key::ConfirmProject),
-            Some(&root.display().to_string()),
-            &[
-                PromptButton::cancel(self.lang.get(Key::CancelDelete)),
-                PromptButton::new(self.lang.get(Key::DeleteProject)),
-            ],
+        self.confirm_warning(
+            Key::ConfirmProject,
+            &root.display().to_string(),
+            Key::DeleteProject,
+            w,
             cx,
-        );
-        cx.spawn(async move |view, cx| {
-            let Ok(1) = answer.await else {
-                return;
-            };
-            let path = root.clone();
-            let _ = view.update(cx, |s, cx| {
+            move |s, _, cx| {
+                let path = root.clone();
                 let check = s.workers.rt.spawn(async move {
                     let dir =
                         oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
@@ -181,9 +167,8 @@ impl Desktop {
                     Ok(()) => s.delete_project(root, cx),
                     Err(error) => s.error = Some(error.to_string().into()),
                 });
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn delete_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {

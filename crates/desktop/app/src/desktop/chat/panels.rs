@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Panel {
+pub(in crate::desktop) enum Panel {
     Chat,
     Providers,
     Setup,
@@ -9,7 +9,7 @@ pub(super) enum Panel {
     Trace,
 }
 
-pub(super) struct PanelNavigation {
+pub(in crate::desktop) struct PanelNavigation {
     current: Panel,
     // The first entry is the panel beneath settings, followed by nested pages.
     settings_path: Vec<Panel>,

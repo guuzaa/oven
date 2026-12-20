@@ -1,4 +1,10 @@
-use super::*;
+pub(super) mod extensions;
+pub(super) mod mcp;
+pub(super) mod memory;
+pub(super) mod provider;
+
+use super::{ChatId, Desktop, Field, Key, Locale, Panel, runtime};
+use gpui::{Context, Entity};
 use runtime::preferences::{Appearance, General};
 use runtime::settings::{self, Values};
 
@@ -113,7 +119,7 @@ pub(super) struct ConfigForm {
 
 #[derive(Default)]
 pub(super) struct Preferences {
-    pub extension: Option<super::extensions::Extensions>,
+    pub extension: Option<extensions::Extensions>,
     pub section: Option<Section>,
     pub cursor: Option<usize>,
     pub dropdown: Option<Dropdown>,
@@ -194,15 +200,17 @@ impl Desktop {
     }
 
     pub(super) fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        let Some(i) = self.active else { return };
-        let chat = self.chats.get_mut(&i).unwrap();
+        let preferences_open = self.preferences.open;
+        let Some(chat) = self.active_chat_mut() else {
+            return;
+        };
         if panel == Panel::Providers {
             chat.provider_filter
                 .update(cx, |f, cx| f.set(String::new(), cx));
             chat.provider_cursor = None;
             chat.provider_scroll.set_offset(Default::default());
         }
-        chat.open_panel(panel, self.preferences.open);
+        chat.open_panel(panel, preferences_open);
         self.close_dropdown(cx);
         self.preferences.extension = None;
         self.preferences.open = false;
@@ -292,8 +300,8 @@ impl Desktop {
         self.preferences.cursor = None;
         self.preferences.expanded_provider = None;
         self.refocus = true;
-        if let Some(i) = self.active {
-            self.chats.get_mut(&i).unwrap().close_pickers()
+        if let Some(chat) = self.active_chat_mut() {
+            chat.close_pickers()
         }
         // A new dialog reads fresh values on first use. Section changes
         // within this dialog keep the same fields and any unsaved edits.
@@ -305,8 +313,8 @@ impl Desktop {
     }
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.leave_memory();
-        if let Some(i) = self.active {
-            self.chats.get_mut(&i).unwrap().leave_settings(cx);
+        if let Some(chat) = self.active_chat_mut() {
+            chat.leave_settings(cx);
         }
         self.close_dropdown(cx);
         self.preferences.extension = None;
@@ -372,5 +380,59 @@ impl Desktop {
                 s.preferences.status = Some(key);
             }
         });
+    }
+
+    pub(super) fn switch_language(&mut self, lang: Locale, cx: &mut Context<Self>) {
+        if self.lang == lang {
+            return;
+        }
+        self.sidebar.invalidate();
+        self.lang = lang;
+        cx.set_global(self.lang);
+        for chat in self.chats.values() {
+            chat.list.remeasure();
+            chat.files.state.remeasure();
+        }
+        self.persist(
+            runtime::Preference::Language(self.lang),
+            Key::SaveFailed,
+            cx,
+        );
+        cx.refresh_windows();
+        cx.notify()
+    }
+    // Only explicit layout changes should become defaults for future chats.
+    pub(super) fn remember_layout(
+        &self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut runtime::preferences::Layout),
+    ) {
+        let previous = *cx.global::<runtime::preferences::Layout>();
+        let mut layout = previous;
+        change(&mut layout);
+        if layout != previous {
+            cx.set_global(layout);
+            self.persist(
+                runtime::Preference::Layout {
+                    previous,
+                    current: layout,
+                },
+                Key::SaveFailed,
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn persist(&self, change: runtime::Preference, error: Key, cx: &mut Context<Self>) {
+        let save = self.workers.save(change);
+        cx.spawn(async move |view, cx| {
+            if !matches!(save.await, Ok(Ok(()))) {
+                let _ = view.update(cx, |s, cx| {
+                    s.error = Some(error.into());
+                    cx.notify()
+                });
+            }
+        })
+        .detach();
     }
 }

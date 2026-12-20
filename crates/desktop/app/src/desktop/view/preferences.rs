@@ -1,3 +1,9 @@
+mod mcp;
+mod memory;
+mod providers;
+
+pub(super) use providers::provider_choices;
+
 use super::*;
 use crate::desktop::preferences::{ABOUT_LINKS, GeneralControl};
 use runtime::preferences::{Appearance, General};
@@ -7,10 +13,7 @@ const SETTINGS_HEADER_HEIGHT: f32 = 44.;
 impl Desktop {
     pub(super) fn settings_overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let nested = self
-            .active
-            .map(|i| &self.chats[&i])
-            .filter(|c| c.in_settings());
+        let nested = self.active_chat().filter(|c| c.in_settings());
         let (title, content) = match nested {
             None if matches!(self.preferences.section, None | Some(Section::General))
                 && self.preferences.dropdown.is_none() =>
@@ -559,31 +562,22 @@ impl Desktop {
     }
 
     fn confirm_plugin_off(&self, id: ChatId, name: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            self.t(Key::ConfirmPluginOff),
-            Some(name),
-            &[
-                PromptButton::cancel(self.t(Key::CancelDelete)),
-                PromptButton::new(self.t(Key::TurnOffPlugin)),
-            ],
-            cx,
-        );
         let args = format!("disable {name}");
-        cx.spawn(async move |view, cx| {
-            if !matches!(answer.await, Ok(1)) {
-                return;
-            }
-            let _ = view.update(cx, |s, cx| {
+        self.confirm_warning(
+            Key::ConfirmPluginOff,
+            name,
+            Key::TurnOffPlugin,
+            w,
+            cx,
+            move |s, _, cx| {
                 if s.active == Some(id)
                     && s.preferences.open
                     && s.preferences.section == Some(Section::Plugins)
                 {
                     s.run_plugin_command(id, args, cx);
                 }
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {

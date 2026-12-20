@@ -150,7 +150,7 @@ fn notes_loaded(desktop: &Desktop, active: ChatId, w: &Window, cx: &Context<Desk
         && chat.notes.rows[0].source.as_deref() == Some("fixture")
 }
 
-fn check_note_list(notes: &mut crate::desktop::memory::Notes) -> bool {
+fn check_note_list(notes: &mut crate::desktop::preferences::memory::Notes) -> bool {
     let count = notes.rows.len();
     if count == 0 || notes.results.cursor != Some(count - 1) {
         return false;

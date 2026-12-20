@@ -1,6 +1,20 @@
-use super::*;
+use crate::desktop::{ChatId, Desktop, Key, Locale, Panel};
+use gpui::{
+    App, Asset, Context, Div, ElementId, Image, ImageCacheError, ImageFormat, Img, KeyDownEvent,
+    ObjectFit, Pixels, RenderImage, Role, Size, Stateful, WeakEntity, Window, div, img, prelude::*,
+};
 use oven_llm::ImageRef;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+
+pub(in crate::desktop) fn original(image: &ImageRef) -> Result<Image, String> {
+    let format = if image.media_type == "image/png" {
+        ImageFormat::Png
+    } else {
+        ImageFormat::Jpeg
+    };
+    Ok(Image::from_bytes(format, image.read()?.to_vec()))
+}
 
 #[derive(Clone)]
 struct Picture(ImageRef, bool);
@@ -22,15 +36,10 @@ impl Asset for Picture {
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
         async move {
-            let bytes = image.read().map_err(anyhow::Error::msg)?;
-            let format = if image.media_type == "image/png" {
-                ImageFormat::Png
-            } else {
-                ImageFormat::Jpeg
-            };
             let image = if full {
-                Image::from_bytes(format, bytes.to_vec())
+                original(&image).map_err(anyhow::Error::msg)?
             } else {
+                let bytes = image.read().map_err(anyhow::Error::msg)?;
                 let thumb = oven_app::images::thumbnail(&bytes, 440).map_err(anyhow::Error::msg)?;
                 Image::from_bytes(ImageFormat::Png, thumb)
             };
@@ -39,14 +48,14 @@ impl Asset for Picture {
     }
 }
 
-pub(super) fn picture(image: ImageRef, full: bool, lang: Locale) -> Img {
+pub(in crate::desktop) fn picture(image: ImageRef, full: bool, lang: Locale) -> Img {
     let source = Picture(image, full);
     img(move |w: &mut Window, cx: &mut App| w.use_asset::<Picture>(&source, cx))
         .object_fit(ObjectFit::Contain)
         .with_fallback(move || div().child(lang.get(Key::ImageMissing)).into_any_element())
 }
 
-pub(super) fn image_thumbnail(
+pub(in crate::desktop) fn image_thumbnail(
     id: impl Into<ElementId>,
     image: ImageRef,
     dimensions: Size<Pixels>,
@@ -75,7 +84,12 @@ pub(super) fn image_thumbnail(
 }
 
 impl Desktop {
-    pub(super) fn image_key(&mut self, e: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn image_key(
+        &mut self,
+        e: &KeyDownEvent,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let k = &e.keystroke;
         if self.preview.is_some() {
             if k.key == "escape" {
@@ -86,7 +100,12 @@ impl Desktop {
         }
     }
 
-    pub(super) fn paste_image(&mut self, id: ChatId, bytes: Vec<u8>, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn paste_image(
+        &mut self,
+        id: ChatId,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) {
         if self.active == Some(id)
             && !self.preferences.open
             && self.chats[&id].panel() == Panel::Chat

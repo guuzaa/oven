@@ -209,7 +209,7 @@ impl Desktop {
 
     pub(super) fn project_picker(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let root = &self.chats[&self.active.unwrap()].root;
+        let root = &self.active_chat().unwrap().root;
         let project = crate::desktop::sidebar::name(root);
         bar().w_full().px_6().child(
             t.control("chat-project")

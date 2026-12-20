@@ -1,7 +1,20 @@
-use super::preferences::GeneralControl;
-use super::*;
+use super::menu;
+use crate::desktop::preferences::GeneralControl;
+use crate::desktop::{
+    Chat, Desktop, Dropdown, EditTarget, Field, Locale, MODES, Panel, Section, preferences,
+    runtime, sidebar,
+};
+use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
 
-pub(super) fn next_index(len: usize, current: Option<usize>, reverse: bool) -> Option<usize> {
+pub(in crate::desktop) fn backwards(k: &Keystroke) -> bool {
+    k.key == "up" || (k.key == "tab" && k.modifiers.shift)
+}
+
+pub(in crate::desktop) fn next_index(
+    len: usize,
+    current: Option<usize>,
+    reverse: bool,
+) -> Option<usize> {
     if len == 0 {
         return None;
     }
@@ -25,7 +38,12 @@ fn cycle_focus(
 }
 
 impl Desktop {
-    pub(super) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let k = &e.keystroke;
         if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
             return;
@@ -35,7 +53,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if let Some(c) = self.active.and_then(|i| self.chats.get(&i))
+        if let Some(c) = self.active_chat()
             && [
                 &c.composer.draft,
                 &c.prompt.answer,
@@ -73,7 +91,7 @@ impl Desktop {
         if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
             return;
         }
-        if let Some(c) = self.active.and_then(|id| self.chats.get_mut(&id))
+        if let Some(c) = self.active_chat_mut()
             && c.model_menu
             && !cmd
         {
@@ -174,14 +192,8 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
-            "enter" if matches!(editor.target, branch::EditTarget::Title(_)) => {
-                self.save_editor(cx)
-            }
-            "escape" => {
-                self.editor = None;
-                self.refocus = true;
-                cx.notify();
-            }
+            "enter" if matches!(editor.target, EditTarget::Title(_)) => self.save_editor(cx),
+            "escape" => self.close_editor(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -301,7 +313,7 @@ impl Desktop {
             "escape" if p.dropdown.is_some() => self.close_dropdown(cx),
             "escape" => self.navigate_back(cx),
             "up" | "down" | "tab" if choices > 0 => {
-                let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+                let reverse = backwards(k);
                 let mut next = next_index(choices, p.cursor, reverse);
                 if p.section == Some(Section::General) && p.dropdown.is_none() {
                     let g = *cx.global::<runtime::preferences::General>();
@@ -344,7 +356,7 @@ impl Desktop {
         }
         cx.stop_propagation();
     }
-    pub(super) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
         if self.sidebar.open {
             self.dismiss_search(w, cx);
         }

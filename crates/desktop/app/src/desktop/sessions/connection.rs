@@ -1,54 +1,59 @@
-use super::*;
+use super::branch::Draft;
+use crate::desktop::{Chat, ChatId, Desktop, NOTICE_DURATION, Panel, runtime};
 use crate::model::Frame;
-use tokio::sync::{oneshot, watch};
+use gpui::Context;
+use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use tokio::sync::oneshot;
 
-pub(super) struct OpenRequest {
+pub(in crate::desktop) struct OpenRequest {
     root: PathBuf,
     id: Option<String>,
-    draft: Option<branch::Draft>,
+    draft: Option<Draft>,
 }
 
 impl Desktop {
-    pub(super) fn open(&mut self, root: PathBuf, id: Option<String>, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn open(
+        &mut self,
+        root: PathBuf,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.open_with_draft(root, id, None, cx)
     }
     pub(super) fn open_with_draft(
         &mut self,
         root: PathBuf,
         id: Option<String>,
-        draft: Option<branch::Draft>,
+        draft: Option<Draft>,
         cx: &mut Context<Self>,
     ) {
         self.start_open(OpenRequest { root, id, draft }, cx)
     }
 
-    pub(super) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
-        let OpenRequest { root, id, draft } = request;
-        if self.deleting.as_ref() == Some(&root) {
+    pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
+        let OpenRequest { root, id, draft } = &request;
+        if self.deleting.as_ref() == Some(root) {
             return;
         }
         if id.is_none()
             && draft.is_none()
             && let Some(i) = self.navigation.most_recent(|i| {
                 let chat = &self.chats[&i];
-                chat.root == root && self.sidebar.project_draft(chat)
+                &chat.root == root && self.sidebar.project_draft(chat)
             })
         {
             self.chats.get_mut(&i).unwrap().switch_panel(Panel::Chat);
             self.activate(i, cx);
             return;
         }
-        if let Some(id) = &id
-            && let Some(i) = self
-                .chats
-                .iter()
-                .find_map(|(&i, c)| (c.frame.levels.session.id.as_ref() == Some(id)).then_some(i))
-        {
-            self.activate(i, cx);
-            return;
-        }
-        if id.as_ref().is_some_and(|key| self.sidebar.removed(key)) {
-            return;
+        if let Some(id) = id {
+            if let Some(i) = self.live_chat_id(id) {
+                self.activate(i, cx);
+                return;
+            }
+            if self.sidebar.removed(id) {
+                return;
+            }
         }
         self.failed_open = None;
         self.error = None;
@@ -58,10 +63,10 @@ impl Desktop {
         };
         let prior = self.navigation.take_shutdown(id.as_deref());
         let (rx, done) = self.workers.open(root.clone(), id.clone(), prior);
-        self.wait_for_open(i, OpenRequest { root, id, draft }, rx, done, cx);
+        self.wait_for_open(i, request, rx, done, cx);
     }
 
-    pub(super) fn resume_open(
+    pub(in crate::desktop) fn resume_open(
         &mut self,
         i: ChatId,
         project: runtime::Opening,
@@ -92,11 +97,10 @@ impl Desktop {
         let apply = move |s: &mut Self,
                           result: anyhow::Result<runtime::Connection>,
                           cx: &mut Context<Self>| {
-            let OpenRequest { root, id, draft } = request;
-            if !s.navigation.finish(i, id.as_deref()) {
+            if !s.navigation.finish(i, request.id.as_deref()) {
                 if result.is_ok() {
                     drop(result);
-                    s.navigation.track_shutdown(id, done);
+                    s.navigation.track_shutdown(request.id, done);
                 }
                 return;
             }
@@ -108,12 +112,12 @@ impl Desktop {
                         Some(error) => error.0.into(),
                         None => e.to_string().into(),
                     });
-                    s.failed_open = Some(OpenRequest { root, id, draft });
+                    s.failed_open = Some(request);
                     return;
                 }
             };
 
-            s.attach_chat(i, OpenRequest { root, id, draft }, conn, done, cx);
+            s.attach_chat(i, request, conn, done, cx);
         };
         if let Ok(result) = rx.try_recv() {
             apply(self, result, cx);
@@ -131,39 +135,41 @@ impl Desktop {
     ) {
         let OpenRequest { root, id, draft } = request;
         // A new branch may open before its first background history scan.
-        let modified = match &id {
-            None => Some(std::time::SystemTime::now()),
-            Some(id) => self
-                .sidebar
-                .history(&root)
-                .and_then(|entries| entries.get(id))
-                .map(|item| item.modified)
-                .or_else(|| Some(std::time::SystemTime::now())),
-        };
+        let modified = id
+            .as_ref()
+            .and_then(|id| self.sidebar.history(&root)?.get(id))
+            .map(|item| item.modified)
+            .unwrap_or_else(SystemTime::now);
         let frame = conn.frames.borrow_and_update().clone();
-        let mut chat = Chat::new(root, modified, frame, conn.send, conn.memory, done, cx);
+        let mut chat = Chat::new(
+            root,
+            Some(modified),
+            frame,
+            conn.send,
+            conn.memory,
+            done,
+            cx,
+        );
         chat.visible = Some(conn.visible);
         chat.retry_writer = Some(conn.retry_writer);
         chat.rename = Some(conn.rename);
-        self.chats.insert(i, chat);
         if id.is_none()
             && let Some(mode) = cx.global::<runtime::preferences::General>().mode
+            && chat.frame.modes.contains(&mode)
         {
-            let chat = self.chats.get_mut(&i).unwrap();
-            if chat.frame.modes.contains(&mode) {
-                chat.select_mode(mode);
-            }
+            chat.select_mode(mode);
         }
+        self.chats.insert(i, chat);
         self.observe_composer(i, cx);
-        if let Some(branch::Draft { text, images }) = draft {
-            self.chats.get_mut(&i).unwrap().composer.attachments.images = images;
-            self.chats[&i]
-                .composer
-                .draft
-                .update(cx, |f, cx| f.set(text, cx));
+        if let Some(Draft { text, images }) = draft {
+            let composer = &mut self.chats.get_mut(&i).unwrap().composer;
+            composer.attachments.images = images;
+            composer.draft.update(cx, |f, cx| f.set(text, cx));
         }
         self.show_chat(i, cx);
-        Self::watch_frames(i, conn.frames, cx);
+        Self::watch(conn.frames, cx, move |s, frame, cx| {
+            s.apply_frame(i, frame, cx)
+        });
     }
 
     fn observe_composer(&self, i: ChatId, cx: &mut Context<Self>) {
@@ -203,26 +209,11 @@ impl Desktop {
                     conn.visible.send_replace(s.active == Some(i));
                     let mut frames = chat.reconnect(conn);
                     s.apply_frame(i, frames.borrow_and_update().clone(), cx);
-                    Self::watch_frames(i, frames, cx);
+                    Self::watch(frames, cx, move |s, frame, cx| s.apply_frame(i, frame, cx));
                 }
                 Err(e) => chat.local_error(e.to_string()),
             }
         });
-    }
-
-    fn watch_frames(i: ChatId, mut frames: watch::Receiver<Frame>, cx: &mut Context<Self>) {
-        cx.spawn(async move |view, cx| {
-            while frames.changed().await.is_ok() {
-                let frame = frames.borrow_and_update().clone();
-                if view
-                    .update(cx, |s, cx| s.apply_frame(i, frame, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 
     fn schedule_notice_expiry(i: ChatId, cx: &mut Context<Self>) {
@@ -237,7 +228,12 @@ impl Desktop {
         .detach()
     }
 
-    pub(super) fn apply_frame(&mut self, i: ChatId, frame: Frame, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn apply_frame(
+        &mut self,
+        i: ChatId,
+        frame: Frame,
+        cx: &mut Context<Self>,
+    ) {
         let Some(chat) = self.chats.get_mut(&i) else {
             return;
         };
@@ -259,13 +255,13 @@ impl Desktop {
         {
             self.sidebar.mark_finished(id);
         }
-        let status_changed = was_running != chat.frame.levels.phase.is_active()
-            || pending != chat.pending().map(|p| p.id);
+        let pending_changed = pending != chat.pending().map(|p| p.id);
+        let status_changed = was_running != chat.frame.levels.phase.is_active() || pending_changed;
         if self.active == Some(i)
             && !self.preferences.open
             && self.editor.is_none()
             && !self.sidebar.filtering
-            && (old != chat.panel() || pending != chat.pending().map(|p| p.id))
+            && (old != chat.panel() || pending_changed)
         {
             self.refocus = true
         }

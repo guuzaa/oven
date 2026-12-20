@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::{extensions::Extensions, mcp::Form};
+use crate::desktop::preferences::{extensions::Extensions, mcp::Form};
 
 impl Desktop {
     pub(super) fn server_form(

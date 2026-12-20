@@ -1,21 +1,13 @@
 mod composer;
 pub(super) mod conversation;
+mod header;
 pub(super) mod layout;
 mod markdown;
-mod mcp_settings;
-mod memory;
 mod message_actions;
-mod model_menu;
-mod model_picker;
-mod patch;
 mod preferences;
-mod progress;
 mod regions;
 pub(super) use regions::Regions;
-mod request;
-mod settings;
 mod sidebar;
-mod trace;
 pub(in crate::desktop) mod transcript;
 mod usage;
 mod workspace;
@@ -24,51 +16,6 @@ use super::*;
 use crate::model::{Row, RowKind};
 use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
-
-#[cfg(windows)]
-impl Desktop {
-    fn caption_buttons(&self, w: &Window) -> Div {
-        use WindowControlArea::{Close, Max, Min};
-        let zoom = if w.is_maximized() {
-            "\u{e923}"
-        } else {
-            "\u{e922}"
-        };
-        let hover = self.theme.hover;
-        let buttons = [
-            ("window-minimize", Min, Key::MenuMinimize, "\u{e921}"),
-            ("window-zoom", Max, Key::MenuZoom, zoom),
-            ("window-close", Close, Key::MenuClose, "\u{e8bb}"),
-        ];
-        // GPUI dispatches native non-client clicks, including WM_CLOSE.
-        bar()
-            .h_full()
-            .gap_0()
-            .children(buttons.into_iter().map(|(id, area, label, glyph)| {
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .aria_label(self.t(label))
-                    .occlude()
-                    .window_control_area(area)
-                    .w(px(46.))
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .font_family("Segoe MDL2 Assets")
-                    .text_size(px(10.))
-                    .hover(move |b| {
-                        if matches!(area, Close) {
-                            b.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
-                        } else {
-                            b.bg(rgb(hover))
-                        }
-                    })
-                    .child(glyph)
-            }))
-    }
-}
 
 fn local_timestamp(ms: u64, format: &str) -> Option<String> {
     // Legacy history entries use zero when the timestamp is unknown.
@@ -213,171 +160,68 @@ impl Desktop {
         }
     }
 
-    fn header_space(&self, c: &Chat) -> Div {
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
-            .when_some(c.notice(), |b, notice| {
-                b.child(
-                    self.theme
-                        .muted(notice.to_owned())
-                        .truncate()
-                        .line_height(px(17.)),
-                )
-            })
-    }
-
-    fn with_chat_title(&self, head: Div, c: &Chat, cx: &Context<Self>) -> Div {
+    fn error_bar(
+        &self,
+        id: &'static str,
+        copy_id: &'static str,
+        message: String,
+        max_height: f32,
+    ) -> Div {
         let t = self.theme;
-        let title = c.title(self.lang);
-        let open = self.header_menu_open();
-        let anchor = std::rc::Rc::new(std::cell::Cell::new(Point::default()));
-        let position = anchor.clone();
-        head.when(cfg!(windows), |b| b.pl(px(8.)))
-            .on_children_prepainted(move |children, _, _| {
-                if let Some(button) = children.first() {
-                    anchor.set(button.bottom_left() + point(px(0.), px(4.)));
-                }
-            })
-            .child(
-                t.control("chat-title")
-                    .debug_selector(|| "chat-title".into())
-                    .aria_label(title.clone())
-                    .aria_expanded(open)
-                    .when(c.notice().is_some(), |b| b.max_w(relative(0.55)))
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .rounded_full()
-                    .h(px(30.))
-                    .gap_2()
-                    .px_2()
-                    .when(open, |b| b.bg(rgb(t.hover)))
-                    .when(!open, |b| {
-                        b.tooltip(ui::hint(t, format!("{title}\n{}", c.root.display())))
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(ui::LABEL))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(Icon::Down.draw(13.).text_color(rgb(t.ink)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, _, _, cx| {
-                            if !open {
-                                s.show_header_menu(position.get());
-                                cx.notify();
-                            }
-                        }),
-                    ),
-            )
-    }
-
-    fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        let visible = self.visible_sidebar(w);
-        let panel = c.background_panel();
-        let head = t.chat_header(sidebar::header_padding(w, visible));
-        if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
-            let head = head
-                .when(!c.is_new_conversation(), |b| self.with_chat_title(b, c, cx))
-                .child(self.header_space(c));
-            if panel != Panel::Chat {
-                return head.child(self.panel_button(
-                    "conversation",
-                    self.t(Key::Conversation),
-                    Panel::Chat,
-                    cx,
-                ));
-            }
-            let count = c.frame.history.files.len();
-            head.when(count > 0, |b| {
-                b.child(
-                    t.control("open-changes")
-                        .gap_1()
-                        .px_2()
-                        .aria_label(self.t(Key::Changes))
-                        .tooltip(ui::hint(t, self.t(Key::Changes)))
-                        .child(Icon::Diff.draw(15.).text_color(rgb(t.muted)))
-                        .child(t.muted(count.to_string()))
-                        .on_click(
-                            cx.listener(|s, _, w, cx| s.select_tool(Some(Tool::Changes), w, cx)),
-                        ),
-                )
-            })
-            .when(!c.dock.open, |b| {
-                b.child(self.dock_toggle("toggle-workspace", cx))
-            })
-        } else {
-            let label = if panel == Panel::Setup {
-                Key::Providers
-            } else {
-                Key::Back
-            };
-            head.when(!self.in_settings(), |head| {
-                head.child(
-                    t.button("close", self.t(label), false)
-                        .flex_row_reverse()
-                        .gap_2()
-                        .child(Icon::Back.draw(16.))
-                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
-                    .px_2()
-                    .when_some(c.notice(), |slot, text| {
-                        slot.child(
-                            t.muted(text.to_owned())
-                                .text_color(rgb(t.accent))
-                                .truncate(),
-                        )
-                    }),
-            )
-            .when(!self.in_settings(), |head| head.child(t.muted("Esc")))
-        }
-    }
-
-    fn copy_error(&self, id: &'static str, message: String) -> Stateful<Div> {
-        self.theme
-            .icon_button(id, self.t(Key::CopyError), Icon::Copy.draw(15.))
-            .w(px(30.))
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
-            })
-    }
-
-    fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
-        let t = self.theme;
-        let message = c.error()?.render(self.lang);
-        let mut alert = bar()
-            .mx_5()
-            .px_3()
-            .py_1()
-            .rounded_lg()
+        bar()
             .bg(rgb(t.removed))
             .text_color(rgb(t.bad))
             .child(
                 div()
-                    .id("issue")
+                    .id(id)
                     .flex_1()
                     .min_w_0()
                     .overflow_y_scroll()
-                    .max_h(px(if c.pending().is_some() { 34. } else { 64. }))
+                    .max_h(px(max_height))
                     .child(message.clone()),
             )
-            .child(self.copy_error("copy-issue", message));
+            .child(
+                t.icon_button(copy_id, self.t(Key::CopyError), Icon::Copy.draw(15.))
+                    .w(px(30.))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
+                    }),
+            )
+    }
+
+    fn open_error(&self, cx: &Context<Self>) -> Option<Div> {
+        let t = self.theme;
+        let message = self.error.as_ref()?.render(self.lang);
+        Some(
+            self.error_bar("open-error", "copy-open-error", message, 60.)
+                .p_2()
+                .when(self.failed_open.is_some(), |b| {
+                    b.child(
+                        t.button("retry", self.t(Key::Retry), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
+                    )
+                })
+                .child(
+                    t.icon_button("dismiss", self.t(Key::Dismiss), Icon::Close.draw(16.))
+                        .w(px(30.))
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.error = None;
+                            s.failed_open = None;
+                            cx.notify()
+                        })),
+                ),
+        )
+    }
+
+    fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
+        let message = c.error()?.render(self.lang);
+        let max_height = if c.pending().is_some() { 34. } else { 64. };
+        let mut alert = self
+            .error_bar("issue", "copy-issue", message, max_height)
+            .mx_5()
+            .px_3()
+            .py_1()
+            .rounded_lg();
         if !c.composer.last.is_empty()
             && c.panel() == Panel::Chat
             && c.idle()
@@ -442,90 +286,6 @@ impl Desktop {
             .items_center()
             .child(content.w_full().max_w(px(900.)))
     }
-
-    fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.refocus) {
-            return;
-        }
-        let returning = if self.usage.is_some() || self.in_settings() {
-            self.remember_workspace_focus(w, cx);
-            None
-        } else {
-            self.workspace_return
-                .take()
-                .and_then(|focus| focus.upgrade())
-        };
-        if self.usage.is_some() {
-            self.focus.focus(w, cx);
-            return;
-        }
-        if self.preferences.open {
-            if let Some(id) = self.memory_chat()
-                && let Some(field) = self.chats[&id].notes.focus()
-            {
-                field.read(cx).focus.clone().focus(w, cx);
-            } else if let Some(ext) = &self.preferences.extension
-                && ext.editing
-                && !ext.busy
-            {
-                ext.fields[0].read(cx).focus.clone().focus(w, cx);
-            } else {
-                self.focus.focus(w, cx);
-            }
-            return;
-        }
-        let Some(i) = self.active else {
-            self.focus.focus(w, cx);
-            return;
-        };
-        let c = &self.chats[&i];
-        if c.panel() == Panel::Chat
-            && c.dock.open
-            && !c.model_menu
-            && c.mode_cursor.is_none()
-            && let Some(focus) = returning
-            && (focus == c.dock.focus || focus == c.dock.target(cx))
-        {
-            focus.focus(w, cx);
-            return;
-        }
-        if c.panel() == Panel::Chat
-            && c.dock.open
-            && c.pending().is_some()
-            && c.dock.focus.contains_focused(w, cx)
-        {
-            // A background request must not turn workspace keystrokes into a response.
-            return;
-        }
-        if c.panel() == Panel::Chat && c.dock.open && self.dock_reserved(w) == px(0.) {
-            c.dock.target(cx).focus(w, cx);
-            return;
-        }
-        let input = match c.panel() {
-            Panel::Setup => {
-                if let Some(field) = &c.setup.invalid {
-                    c.setup.reveal(field, w);
-                    Some(field)
-                } else {
-                    c.setup.fields().first().copied()
-                }
-            }
-            Panel::Chat if c.model_menu => Some(&c.model),
-            Panel::Models => Some(&c.model),
-            Panel::Providers => Some(&c.provider_filter),
-            Panel::Files | Panel::Patch | Panel::Trace => None,
-            Panel::Chat if c.mode_cursor.is_some() => None,
-            Panel::Chat => match c.pending() {
-                Some(p) if p.free => Some(&c.prompt.answer),
-                Some(_) => None,
-                None => Some(&c.composer.draft),
-            },
-        };
-        input
-            .map(|e| e.read(cx).focus.clone())
-            .unwrap_or_else(|| self.focus.clone())
-            .focus(w, cx)
-    }
 }
 
 impl Render for Desktop {
@@ -541,7 +301,7 @@ impl Render for Desktop {
         self.sync_workspace_focus(w, cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
-        let active = self.active.map(|i| &self.chats[&i]);
+        let active = self.active_chat();
         let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
         if active.is_some() {
             main = main.child(self.regions.header.element(
@@ -554,38 +314,7 @@ impl Render for Desktop {
         if self.navigation.loading() || self.branching {
             main = main.child(t.muted(self.t(Key::Opening)).p_3());
         }
-        if let Some(error) = &self.error {
-            main = main.child(
-                bar()
-                    .bg(rgb(t.removed))
-                    .text_color(rgb(t.bad))
-                    .p_2()
-                    .child(
-                        div()
-                            .id("open-error")
-                            .max_h(px(60.))
-                            .overflow_y_scroll()
-                            .flex_1()
-                            .child(error.render(self.lang)),
-                    )
-                    .child(self.copy_error("copy-open-error", error.render(self.lang)))
-                    .when(self.failed_open.is_some(), |b| {
-                        b.child(
-                            t.button("retry", self.t(Key::Retry), false)
-                                .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
-                        )
-                    })
-                    .child(
-                        t.icon_button("dismiss", self.t(Key::Dismiss), Icon::Close.draw(16.))
-                            .w(px(30.))
-                            .on_click(cx.listener(|s, _, _, cx| {
-                                s.error = None;
-                                s.failed_open = None;
-                                cx.notify()
-                            })),
-                    ),
-            );
-        }
+        main = main.children(self.open_error(cx));
         if let Some(chat) = active {
             if !chat.in_settings() {
                 main = main.children(self.alert(chat, cx));

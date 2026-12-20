@@ -1,13 +1,21 @@
 //! GPUI stores the menu tree on Windows but doesn't draw it. Keep the original
 //! focus while browsing so Edit actions still target the selected text.
-use super::*;
+use super::keyboard;
+use crate::desktop::{Desktop, Key};
 use crate::ui::{self, Icon, column};
+use gpui::{
+    AnyElement, App, Context, KeyDownEvent, MouseDownEvent, Pixels, Window, div, point, prelude::*,
+    px, rgb,
+};
 
-pub(super) const TITLE_HEIGHT: f32 = 36.;
 use gpui::OwnedMenuItem as Entry;
+#[cfg(windows)]
+use gpui::{Div, Stateful};
+
+pub(in crate::desktop) const TITLE_HEIGHT: f32 = 36.;
 
 #[derive(Default)]
-pub(super) struct Popup {
+pub(in crate::desktop) struct Popup {
     anchor: Option<Pixels>,
     path: Vec<usize>,
     cursor: Option<usize>,
@@ -41,7 +49,7 @@ impl Popup {
     }
 }
 impl Desktop {
-    pub(super) fn toggle_app_menu(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn toggle_app_menu(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.app_menu = self.app_menu.is_none().then(Popup::default);
         cx.notify();
@@ -81,7 +89,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn app_menu_key(
+    pub(in crate::desktop) fn app_menu_key(
         &mut self,
         e: &KeyDownEvent,
         w: &mut Window,
@@ -111,7 +119,7 @@ impl Desktop {
                     .filter_map(|(i, item)| Popup::enabled(item, w, cx).then_some(i))
                     .collect();
                 let pos = selectable.iter().position(|&i| Some(i) == popup.cursor);
-                let reverse = k.key == "up" || (k.key == "tab" && k.modifiers.shift);
+                let reverse = keyboard::backwards(k);
                 popup.cursor =
                     keyboard::next_index(selectable.len(), pos, reverse).map(|i| selectable[i]);
                 cx.notify();
@@ -125,7 +133,11 @@ impl Desktop {
         cx.stop_propagation();
     }
 
-    pub(super) fn app_popup(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(in crate::desktop) fn app_popup(
+        &self,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let popup = self.app_menu.as_ref()?;
         let t = self.theme;
         let mut list = column().on_mouse_down_out(cx.listener(|s, _: &MouseDownEvent, _, cx| {
@@ -192,7 +204,7 @@ impl Desktop {
     }
 
     #[cfg(windows)]
-    pub(super) fn menu_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+    pub(in crate::desktop) fn menu_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
         let t = self.theme;
         let mut left = px(40.); // Sidebar toggle including its margins.
         cx.get_menus()

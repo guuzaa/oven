@@ -1,6 +1,10 @@
 use super::*;
 impl Desktop {
-    pub(super) fn patch_button(&self, label: &'static str, cx: &Context<Self>) -> Stateful<Div> {
+    pub(in crate::desktop::view) fn patch_button(
+        &self,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let id = self.active.unwrap();
         self.theme
             .button("git-diff", label, false)
@@ -18,7 +22,7 @@ impl Desktop {
             }))
     }
 
-    pub(super) fn patch_panel(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn patch_panel(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let style = TranscriptContext {
             chat: self.active.unwrap(),

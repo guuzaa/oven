@@ -1,8 +1,8 @@
-use super::{Chat, Field, Key, Panel};
+use crate::desktop::{Chat, Field, Key, Panel};
 use gpui::{App, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
 
-pub(super) struct ProviderForm {
+pub(in crate::desktop) struct ProviderForm {
     pub preset: Option<ProviderName>,
     pub provider: Entity<Field>,
     pub key: Entity<Field>,
@@ -159,7 +159,7 @@ fn limit(value: &str) -> Result<Option<u32>, Key> {
 }
 
 impl Chat {
-    pub(super) fn configure(&mut self, provider: ProviderName, cx: &mut App) {
+    pub(in crate::desktop) fn configure(&mut self, provider: ProviderName, cx: &mut App) {
         if self.setup.configuring {
             return;
         }
@@ -167,7 +167,7 @@ impl Chat {
         self.open_panel(Panel::Setup, false);
     }
 
-    pub(super) fn prepare_setup(
+    pub(in crate::desktop) fn prepare_setup(
         &mut self,
         provider: ProviderName,
         selected: Option<&str>,

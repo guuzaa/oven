@@ -5,11 +5,11 @@ use crate::{
     model::{Frame, Row, RowKind},
 };
 use gpui::ListState;
-pub(super) use pages::Page;
+pub(in crate::desktop) use pages::Page;
 use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Item {
+pub(in crate::desktop) enum Item {
     Row(usize),
     Page(usize, Page),
     Summary {
@@ -24,14 +24,14 @@ pub(super) enum Item {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Turn {
+pub(in crate::desktop) struct Turn {
     pub item: usize,
     pub user: usize,
     pub reply: Option<usize>,
 }
 
 #[derive(Default)]
-pub(super) struct Activity {
+pub(in crate::desktop) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
     live: Vec<Item>,
@@ -101,67 +101,71 @@ impl Activity {
         self.turns.clear();
         let mut start = 0;
         for turn in rows.chunk_by(|_, next| next.kind != RowKind::User) {
-            let first = usize::from(turn[0].kind == RowKind::User);
-            // A final answer can span several text blocks and precede tool or thinking rows.
-            let answer = turn
-                .iter()
-                .rposition(|r| matches!(r.kind, RowKind::Assistant | RowKind::Stopped));
-            let visible = |i: usize| {
-                (self.all_replies && turn[i].kind == RowKind::Assistant)
-                    || answer.is_some_and(|last| {
-                        i == last
-                            || (turn[i].kind == RowKind::Assistant
-                                && turn[i].message_index.is_some()
-                                && turn[i].message_index == turn[last].message_index)
-                    })
-            };
-            if first == 1 {
-                self.turns.push(Turn {
-                    item: self.items.len(),
-                    user: start,
-                    reply: answer.map(|i| start + i),
-                });
-                self.items.push(Item::Row(start));
-            }
-            let mut begin = first;
-            while begin < turn.len() {
-                let end = if self.all_replies {
-                    let shown = visible(begin);
-                    (begin + 1..turn.len())
-                        .find(|&i| visible(i) != shown)
-                        .unwrap_or(turn.len())
-                } else {
-                    turn.len()
-                };
-                let mut folded = (begin..end).filter(|&i| !visible(i)).peekable();
-                let mut open = false;
-                if let Some(&index) = folded.peek() {
-                    let duration = (first == 1 && !self.all_replies)
-                        .then(|| turn_duration_ms(turn))
-                        .flatten();
-                    open = self.expand_steps ^ self.toggled.contains(&(start + index));
-                    self.items.push(summary(
-                        start + index,
-                        folded.map(|i| &turn[i]),
-                        duration,
-                        open,
-                    ));
-                }
-                for i in (begin..end).filter(|&i| open || visible(i)) {
-                    let index = start + i;
-                    if pages::candidate(&turn[i]) {
-                        let parts = self
-                            .pages
-                            .entry(index)
-                            .or_insert_with(|| pages::split(index, &turn[i].body));
-                        self.items.extend_from_slice(parts);
-                    } else {
-                        self.items.push(Item::Row(index));
-                    }
-                }
-                begin = end;
-            }
+            self.push_turn(start, turn);
             start += turn.len();
+        }
+    }
+
+    fn push_turn(&mut self, start: usize, turn: &[Arc<Row>]) {
+        let first = usize::from(turn[0].kind == RowKind::User);
+        // A final answer can span several text blocks and precede tool or thinking rows.
+        let answer = turn
+            .iter()
+            .rposition(|r| matches!(r.kind, RowKind::Assistant | RowKind::Stopped));
+        let visible = |i: usize| {
+            (self.all_replies && turn[i].kind == RowKind::Assistant)
+                || answer.is_some_and(|last| {
+                    i == last
+                        || (turn[i].kind == RowKind::Assistant
+                            && turn[i].message_index.is_some()
+                            && turn[i].message_index == turn[last].message_index)
+                })
+        };
+        if first == 1 {
+            self.turns.push(Turn {
+                item: self.items.len(),
+                user: start,
+                reply: answer.map(|i| start + i),
+            });
+            self.items.push(Item::Row(start));
+        }
+        let mut begin = first;
+        while begin < turn.len() {
+            let end = if self.all_replies {
+                let shown = visible(begin);
+                (begin + 1..turn.len())
+                    .find(|&i| visible(i) != shown)
+                    .unwrap_or(turn.len())
+            } else {
+                turn.len()
+            };
+            let mut folded = (begin..end).filter(|&i| !visible(i)).peekable();
+            let mut open = false;
+            if let Some(&index) = folded.peek() {
+                let duration = (first == 1 && !self.all_replies)
+                    .then(|| turn_duration_ms(turn))
+                    .flatten();
+                open = self.expand_steps ^ self.toggled.contains(&(start + index));
+                self.items.push(summary(
+                    start + index,
+                    folded.map(|i| &turn[i]),
+                    duration,
+                    open,
+                ));
+            }
+            for i in (begin..end).filter(|&i| open || visible(i)) {
+                let index = start + i;
+                if pages::candidate(&turn[i]) {
+                    let parts = self
+                        .pages
+                        .entry(index)
+                        .or_insert_with(|| pages::split(index, &turn[i].body));
+                    self.items.extend_from_slice(parts);
+                } else {
+                    self.items.push(Item::Row(index));
+                }
+            }
+            begin = end;
         }
     }
 

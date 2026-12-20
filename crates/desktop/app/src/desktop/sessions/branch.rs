@@ -1,31 +1,13 @@
-use super::*;
+use super::EditTarget;
+use crate::desktop::{Activity, Chat, Desktop, Key, Panel, images, runtime};
 use crate::model::{Row, RowKind};
+use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use oven_llm::ImageRef;
-
-fn clipboard_image(image: ImageRef) -> Result<ClipboardEntry, String> {
-    let format = if image.media_type == "image/png" {
-        ImageFormat::Png
-    } else {
-        ImageFormat::Jpeg
-    };
-    Ok(ClipboardEntry::Image(Image::from_bytes(
-        format,
-        image.read()?.to_vec(),
-    )))
-}
+use std::sync::Arc;
 
 pub(super) struct Draft {
     pub text: String,
     pub images: Vec<ImageRef>,
-}
-
-pub(super) enum EditTarget {
-    Branch(usize),
-    Title(String),
-}
-pub(super) struct Editor {
-    pub target: EditTarget,
-    pub field: Entity<Field>,
 }
 
 struct Branch {
@@ -35,7 +17,7 @@ struct Branch {
 }
 
 impl Row {
-    pub(super) fn branch_action(&self) -> Option<Key> {
+    pub(in crate::desktop) fn branch_action(&self) -> Option<Key> {
         self.message_index?;
         match self.kind {
             RowKind::User | RowKind::Reply => Some(Key::Edit),
@@ -98,7 +80,7 @@ impl Branch {
 }
 
 impl Desktop {
-    pub(super) fn can_branch(&self, chat: &Chat) -> bool {
+    pub(in crate::desktop) fn can_branch(&self, chat: &Chat) -> bool {
         // Only rows in the saved prefix carry a message_index. A later turn
         // can keep streaming while we copy that prefix into a new session.
         !chat.read_only()
@@ -111,13 +93,13 @@ impl Desktop {
             )
     }
 
-    pub(super) fn copy_message(
+    pub(in crate::desktop) fn copy_message(
         &mut self,
         index: usize,
         use_selection: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(c) = self.active.and_then(|id| self.chats.get(&id)) else {
+        let Some(c) = self.active_chat() else {
             return;
         };
         if use_selection && let Some(text) = c.reading.selected(index) {
@@ -138,8 +120,8 @@ impl Desktop {
             let images = row.images.clone();
             let job = cx.background_executor().spawn(async move {
                 images
-                    .into_iter()
-                    .map(clipboard_image)
+                    .iter()
+                    .map(|image| images::original(image).map(ClipboardEntry::Image))
                     .collect::<Result<Vec<_>, String>>()
             });
             Self::on_task(job, cx, |s, result, cx| match result {
@@ -153,7 +135,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn message_action(
+    pub(in crate::desktop) fn message_action(
         &mut self,
         index: usize,
         action: Key,
@@ -178,33 +160,18 @@ impl Desktop {
             return;
         }
         if action == Key::Edit {
-            let field = Field::new(Key::NoteBody, false, cx);
-            field.update(cx, |f, cx| f.set(row.body.clone(), cx));
-            self.remember_workspace_focus(w, cx);
-            field.read(cx).focus.clone().focus(w, cx);
-            self.editor = Some(Editor {
-                target: EditTarget::Branch(index),
-                field,
-            });
+            self.open_editor(EditTarget::Branch(index), row.body.clone(), w, cx);
         } else {
             self.branch(index, None, cx);
         }
     }
 
-    pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(editor) = &self.editor else { return };
-        let text = editor.field.read(cx).text.clone();
-        match &editor.target {
-            EditTarget::Branch(index) => {
-                if !text.trim().is_empty() {
-                    self.branch(*index, Some(text), cx)
-                }
-            }
-            EditTarget::Title(id) => self.save_title(id.clone(), text, cx),
-        }
-    }
-
-    pub(super) fn branch(&mut self, index: usize, edited: Option<String>, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn branch(
+        &mut self,
+        index: usize,
+        edited: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];
         if !self.can_branch(c) {
@@ -219,9 +186,7 @@ impl Desktop {
         let root = c.root.clone();
         let path = root.clone();
         self.branching = true;
-        self.editor = None;
-        self.refocus = true;
-        cx.notify();
+        self.close_editor(cx);
         let task = self.workers.background(async move {
             let dir = oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
             if let Some(draft) = &mut branch.draft {

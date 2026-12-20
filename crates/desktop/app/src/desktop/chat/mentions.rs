@@ -1,6 +1,11 @@
-use super::*;
+use crate::desktop::{Chat, ChatId, Desktop, Key, Locale, Panel, keyboard};
+use gpui::{App, Context, KeyDownEvent, ScrollHandle, Task, Window};
 use oven_app::FileMentions;
-use std::{ops::Range, sync::Mutex};
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 struct Token {
@@ -57,7 +62,7 @@ impl Token {
 }
 
 #[derive(Default)]
-pub(super) struct Mentions {
+pub(in crate::desktop) struct Mentions {
     token: Option<Token>,
     index: Arc<Mutex<Option<FileMentions>>>,
     task: Option<Task<()>>,
@@ -82,7 +87,11 @@ impl Mentions {
 }
 
 impl Chat {
-    pub(super) fn command_suggestions(&self, lang: Locale, cx: &App) -> Vec<(&str, &str)> {
+    pub(in crate::desktop) fn command_suggestions(
+        &self,
+        lang: Locale,
+        cx: &App,
+    ) -> Vec<(&str, &str)> {
         let field = self.composer.draft.read(cx);
         let Some(prefix) = field.text.strip_prefix('/') else {
             return vec![];
@@ -120,7 +129,7 @@ impl Chat {
 }
 
 impl Desktop {
-    pub(super) fn fill_command(
+    pub(in crate::desktop) fn fill_command(
         &mut self,
         id: ChatId,
         name: &str,
@@ -178,7 +187,7 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn refresh_mentions(&mut self, id: ChatId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn refresh_mentions(&mut self, id: ChatId, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.get_mut(&id) else {
             return;
         };
@@ -236,7 +245,7 @@ impl Desktop {
         }));
     }
 
-    pub(super) fn fill_mention(
+    pub(in crate::desktop) fn fill_mention(
         &mut self,
         id: ChatId,
         path: &str,
@@ -274,7 +283,12 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn mention_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn mention_key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = self.active else { return };
         let c = self.chats.get_mut(&id).unwrap();
         let field = c.composer.draft.read(cx);

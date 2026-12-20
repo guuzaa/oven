@@ -2,6 +2,22 @@ use super::{Desktop, Key};
 use gpui::Context;
 
 impl Desktop {
+    pub(super) fn watch<T: Clone + 'static>(
+        mut updates: tokio::sync::watch::Receiver<T>,
+        cx: &mut Context<Self>,
+        apply: impl Fn(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn(async move |view, cx| {
+            while updates.changed().await.is_ok() {
+                let value = updates.borrow_and_update().clone();
+                if view.update(cx, |s, cx| apply(s, value, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     // Both Tokio join handles and tracked writes return a nested Result.
     // The callback owns any session/request identity checks.
     pub(super) fn on_result<

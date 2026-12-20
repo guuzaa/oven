@@ -1,9 +1,11 @@
-use super::*;
+use crate::desktop::{ChatId, Desktop, Key, Panel};
 use crate::model::timeline::{self, Kind, Run};
+use gpui::Context;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
-pub(super) enum Row {
+pub(in crate::desktop) enum Row {
     Turn {
         task: usize,
         index: Option<usize>,
@@ -15,13 +17,13 @@ pub(super) enum Row {
     Event(usize),
 }
 
-pub(super) struct Detail {
+pub(in crate::desktop) struct Detail {
     pub index: usize,
     pub body: Option<Option<String>>,
 }
 
 #[derive(Default)]
-pub(super) struct TracePanel {
+pub(in crate::desktop) struct TracePanel {
     pub loading: bool,
     pub error: Option<String>,
     pub runs: Vec<Run>,
@@ -37,7 +39,7 @@ pub(super) struct TracePanel {
 }
 
 impl TracePanel {
-    pub(super) fn from_runs(runs: Vec<Run>) -> Self {
+    pub(in crate::desktop) fn from_runs(runs: Vec<Run>) -> Self {
         let mut panel = Self {
             selected: runs.len().saturating_sub(1),
             runs,
@@ -47,21 +49,21 @@ impl TracePanel {
         panel
     }
 
-    pub(super) fn select(&mut self, index: usize) {
+    pub(in crate::desktop) fn select(&mut self, index: usize) {
         self.selected = index;
         self.history = false;
         self.collapsed.clear();
         self.rebuild();
     }
 
-    pub(super) fn toggle(&mut self, task: usize) {
+    pub(in crate::desktop) fn toggle(&mut self, task: usize) {
         if !self.collapsed.remove(&task) {
             self.collapsed.insert(task);
         }
         self.rebuild();
     }
 
-    pub(super) fn rebuild(&mut self) {
+    pub(in crate::desktop) fn rebuild(&mut self) {
         self.detail = None;
         let Some(run) = self.runs.get(self.selected) else {
             return;
@@ -129,7 +131,7 @@ impl TracePanel {
 }
 
 impl Desktop {
-    pub(super) fn load_trace(&mut self, chat_id: ChatId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn load_trace(&mut self, chat_id: ChatId, cx: &mut Context<Self>) {
         if self.active != Some(chat_id) {
             return;
         }
@@ -171,7 +173,12 @@ impl Desktop {
 }
 
 impl Desktop {
-    pub(super) fn activate_trace_row(&mut self, id: ChatId, row: Row, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn activate_trace_row(
+        &mut self,
+        id: ChatId,
+        row: Row,
+        cx: &mut Context<Self>,
+    ) {
         if self.active != Some(id) {
             return;
         }

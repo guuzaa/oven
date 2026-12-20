@@ -1,5 +1,9 @@
+mod model_menu;
+mod model_picker;
+mod request;
+
 use super::*;
-use crate::desktop::attachments::FileAttachment;
+use crate::desktop::chat::attachments::FileAttachment;
 
 fn file_tile(
     t: Theme,
@@ -718,7 +722,7 @@ impl Desktop {
 
     pub(super) fn usage_bar(&self) -> Div {
         let t = self.theme;
-        let c = &self.chats[&self.active.unwrap()];
+        let c = self.active_chat().unwrap();
         let levels = &c.frame.levels;
         let (context, usage) = crate::i18n::token_usage(
             self.lang,

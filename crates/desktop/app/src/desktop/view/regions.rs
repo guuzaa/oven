@@ -20,19 +20,17 @@ impl Regions {
     pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Self {
         Self {
             modes: Region::new(cx, |s, w, cx| {
-                s.modes(w, &s.chats[&s.active.unwrap()], cx)
-                    .into_any_element()
+                s.modes(w, s.active_chat().unwrap(), cx).into_any_element()
             }),
             project: Region::new(cx, |s, _, cx| s.project_picker(cx).into_any_element()),
             usage: Region::new(cx, |s, _, _| s.usage_bar().into_any_element()),
             controls: Region::new(cx, |s, _, cx| {
-                s.composer_controls(&s.chats[&s.active.unwrap()], cx)
+                s.composer_controls(s.active_chat().unwrap(), cx)
                     .into_any_element()
             }),
             sidebar: Region::new(cx, |s, w, cx| s.sidebar(w, cx).into_any_element()),
             header: Region::new(cx, |s, w, cx| {
-                s.header(w, &s.chats[&s.active.unwrap()], cx)
-                    .into_any_element()
+                s.header(w, s.active_chat().unwrap(), cx).into_any_element()
             }),
             general: Region::new(cx, |s, w, cx| s.preferences_view(w, cx).into_any_element()),
             outline: Region::new(cx, |s, _, cx| s.turn_rail(cx).into_any_element()),
@@ -74,7 +72,7 @@ pub(super) struct UsageKey {
 
 impl Snapshot for UsageKey {
     fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
-        let frame = &s.chats[&s.active.unwrap()].frame;
+        let frame = &s.active_chat().unwrap().frame;
         Self {
             theme: s.theme,
             lang: s.lang,
@@ -314,7 +312,7 @@ impl Snapshot for OutlineKey {
             current: s.chat_layout.current.get(),
             visible: s.chat_layout.visible_turns.get(),
             hovered: s.chat_layout.hovered_turn,
-            count: s.chats[&s.active.unwrap()].activity.turns.len(),
+            count: s.active_chat().unwrap().activity.turns.len(),
             offset: s.chat_layout.scroll.0.borrow().base_handle.offset(),
         }
     }
