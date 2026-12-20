@@ -216,6 +216,7 @@ async fn run() {
         .unwrap();
     check_images(&root, &mut gates).await;
     queued_image_after_detach(&root, &mut gates).await;
+    rejected_image_ends_preparation(&root).await;
     #[cfg(unix)]
     queued_shell_replay(&root).await;
     let Err(error) = oven_client::open(&root, Some(&id), true).await else {
@@ -425,6 +426,38 @@ async fn queued_image_after_detach(
     let data = std::fs::read_to_string(root.join(format!(".oven/sessions/{id}.jsonl"))).unwrap();
     assert_eq!(data.matches("after detach").count(), 1);
     resumed.shutdown().await;
+}
+
+async fn rejected_image_ends_preparation(root: &std::path::Path) {
+    use oven_app::AppEventKind;
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    let mut events = app.subscribe();
+    // Block creation of the asset directory after validation succeeds.
+    std::fs::write(root.join(format!(".oven/sessions/{id}.assets")), "blocked").unwrap();
+    app.submit(Input::Images {
+        text: "reject me".into(),
+        images: vec![oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()],
+    })
+    .await
+    .unwrap();
+    loop {
+        if let AppEventKind::ImagesRejected { text, .. } = &events.recv().await.unwrap().kind {
+            assert_eq!(text, "reject me");
+            break;
+        }
+    }
+    let observer = oven_client::open(root, Some(&id), true).await.unwrap();
+    assert!(observer.state().levels.phase.is_idle());
+    let mut events = observer.subscribe();
+    // The next echo must be first. The rejected input is no longer live.
+    app.submit(Input::Shell(String::new())).await.unwrap();
+    assert!(
+        matches!(&events.recv().await.unwrap().kind, AppEventKind::InputStarted(input)
+        if matches!(input.input, Input::Shell(_)))
+    );
+    observer.shutdown().await;
+    app.shutdown().await;
 }
 
 #[cfg(unix)]
