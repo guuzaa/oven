@@ -179,12 +179,7 @@ impl Desktop {
                     ),
             )
             .child(self.project_tree(cx));
-        side.child(
-            self.utility_buttons(cx)
-                .pt_2()
-                .border_t_1()
-                .border_color(rgb(t.line)),
-        )
+        side.child(self.utility_buttons(cx))
     }
 
     fn project_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
@@ -202,10 +197,12 @@ impl Desktop {
         let current = self.active.is_some_and(|j| self.chats[&j].root == path);
         column().id(("project", i)).flex_shrink_0().child(
             bar()
+                .group("project-row")
                 .gap_0()
                 .h(px(ui::CONTROL))
                 .rounded(px(ui::RADIUS))
-                .hover(move |b| b.bg(rgb(t.hover)))
+                .when(current, |b| b.bg(rgb(t.selected)))
+                .when(!current, |b| b.hover(move |b| b.bg(rgb(t.hover))))
                 .child(
                     bar()
                         .id("toggle")
@@ -239,6 +236,8 @@ impl Desktop {
                 )
                 .child(
                     t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
+                        .invisible()
+                        .group_hover("project-row", |b| b.visible())
                         .w(px(28.))
                         .h(px(28.))
                         .text_color(rgb(t.muted))
@@ -260,6 +259,9 @@ impl Desktop {
                     .w(px(28.))
                     .h(px(28.))
                     .aria_selected(highlighted)
+                    .when(!highlighted, |b| {
+                        b.invisible().group_hover("project-row", |b| b.visible())
+                    })
                     .when(highlighted, |b| {
                         b.bg(rgb(t.selected)).border_1().border_color(rgb(t.accent))
                     })
@@ -365,7 +367,7 @@ impl Desktop {
                         })),
                 );
             }
-            tree = tree.child(folder.pb_2());
+            tree = tree.child(folder.pb_1());
         }
         tree.into_any_element()
     }
@@ -418,7 +420,7 @@ impl Desktop {
                 }),
             )
             .justify_start()
-            .pl_4()
+            .pl(px(33.))
             .pr_1()
             .gap_1()
             .text_color(rgb(if selected { t.ink } else { t.muted }))

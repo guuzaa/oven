@@ -24,11 +24,7 @@ pub fn prewarm_text(text: &TextSystem, lang: crate::i18n::Locale) {
         ..normal.clone()
     });
     text.prewarm_fonts(&fonts);
-    let samples = [
-        (Key::StartHint, 12.),
-        (Key::Preferences, 14.),
-        (Key::Start, 20.),
-    ];
+    let samples = [(Key::Start, 28.), (Key::Preferences, 14.), (Key::New, 20.)];
     for (font, (label, size)) in fonts.iter().zip(samples) {
         if let Some(ch) = lang.get(label).chars().next() {
             text.layout_width(text.resolve_font(font), px(size), ch);

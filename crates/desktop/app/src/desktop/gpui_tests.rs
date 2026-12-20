@@ -199,6 +199,10 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
     let settings = ui.cx.debug_bounds("settings-nav").unwrap();
     assert_eq!(settings.center().y, nav.center().y);
     assert!(settings.right() < nav.left());
+    let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
+    assert!(settings.left() > sidebar.center().x);
+    assert_eq!(nav.size, gpui::size(px(34.), px(34.)));
+    assert_eq!(settings.size, nav.size);
     ui.cx.simulate_click(nav.center(), Default::default());
     ui.step(|d, _, _| {
         assert!(!d.in_settings());

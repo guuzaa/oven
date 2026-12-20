@@ -2,7 +2,7 @@ use super::*;
 use crate::i18n::{Key, Locale};
 
 pub fn sidebar_width(width: Pixels) -> Pixels {
-    (width * 0.23).clamp(px(224.), px(288.))
+    (width * 0.21).clamp(px(208.), px(260.))
 }
 
 pub fn sidebar(width: Pixels) -> Div {
@@ -11,7 +11,7 @@ pub fn sidebar(width: Pixels) -> Div {
         .h_full()
         .w(width)
         .flex_shrink_0()
-        .px_4()
+        .px_2()
         .pb_3()
         .gap_2()
 }
@@ -49,9 +49,17 @@ impl Theme {
     }
 
     pub fn composer_card(self, focused: bool) -> Div {
+        let radius = px(22.);
         column()
-            .rounded(px(PANEL_RADIUS))
-            .bg(rgb(self.faint))
+            .rounded(radius)
+            .bg(rgb(self.page))
+            .shadow(vec![BoxShadow {
+                inset: false,
+                color: black().opacity(0.05),
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(24.),
+                spread_radius: px(0.),
+            }])
             .border_1()
             .border_color(gpui::transparent_black())
             // GPUI paints a parent's border last. Paint the outline behind the popover.
@@ -59,9 +67,13 @@ impl Theme {
                 div()
                     .absolute()
                     .inset(px(-1.))
-                    .rounded(px(PANEL_RADIUS))
+                    .rounded(radius)
                     .border_1()
-                    .border_color(rgb(if focused { self.focus } else { self.line })),
+                    .border_color(if focused {
+                        rgb(self.line).blend(rgb(self.focus).opacity(0.32))
+                    } else {
+                        rgb(self.line)
+                    }),
             )
             .p_3()
             .pb_2()
@@ -79,31 +91,42 @@ impl Theme {
     ) -> Div {
         let button = |id: &'static str, icon: Icon, key, shortcut: Option<&str>| {
             let label = lang.get(key);
-            let hint = shortcut.map_or_else(|| label.to_owned(), |s| format!("{label} · {s}"));
-            self.icon_button(id, hint, icon.draw(18.).text_color(rgb(self.muted)))
-                .px_2()
-                .gap(px(6.))
-                .text_color(rgb(self.muted))
-                .child(label)
+            let hint_text = shortcut.map_or_else(|| label.to_owned(), |s| format!("{label} · {s}"));
+            self.control(id)
+                .aria_label(label)
+                .tooltip(hint(self, hint_text))
+                .w(px(CONTROL))
+                .rounded_full()
+                .child(icon.draw(19.).text_color(rgb(self.muted)))
         };
         let settings = button(
             "preferences",
-            Icon::Settings,
+            Icon::Gear,
             Key::Preferences,
             shortcuts.map(|s| s.0),
         )
         .debug_selector(|| "settings-nav".into())
-        .when(in_settings, |b| {
-            b.bg(rgb(self.selected)).text_color(rgb(self.accent))
-        });
+        .when(in_settings, |b| b.bg(rgb(self.selected)));
         let usage = button(
             "usage",
-            Icon::Usage,
+            Icon::PieChart,
             Key::TraceUsage,
             shortcuts.map(|s| s.1),
         )
         .debug_selector(|| "usage-nav".into());
         let (settings, usage) = bind(settings, usage);
-        bar().gap_1().child(settings).child(usage)
+        bar()
+            .pl_2()
+            .gap_1()
+            .child(
+                bar()
+                    .flex_1()
+                    .text_color(rgb(self.muted))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Icon::Oven.draw(20.).text_color(rgb(self.muted)))
+                    .child("Oven"),
+            )
+            .child(settings)
+            .child(usage)
     }
 }

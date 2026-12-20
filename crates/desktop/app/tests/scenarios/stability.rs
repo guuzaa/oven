@@ -81,6 +81,49 @@ fn observe(ui: &mut Ui) -> (Recording, Bounds<Pixels>) {
 }
 
 #[gpui::test]
+fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppContext) {
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for window in [
+            crate::minimum_size(),
+            size(px(1080.), px(760.)),
+            size(px(1920.), px(1080.)),
+        ] {
+            let mut ui = Ui::new(cx);
+            ui.cx.simulate_resize(window);
+            ui.step(|_, _, cx| {
+                cx.set_global(General {
+                    appearance,
+                    ..Default::default()
+                })
+            });
+            ui.chat(|chat, _, _| chat.root = "long-project-name-".repeat(10).into());
+            let intro = bounds(&mut ui.cx, "intro");
+            let card = bounds(&mut ui.cx, "composer");
+            let sidebar = bounds(&mut ui.cx, "sidebar");
+            assert!(sidebar.size.width <= px(260.));
+            assert!(intro.bottom() < card.top());
+            assert!((intro.center().x - card.center().x).abs() <= px(1.));
+            assert!(window.height - card.bottom() <= px(44.));
+            assert!(card.size.width <= px(800.));
+            ui.chat(|chat, _, cx| conversation(chat, "Review", cx));
+            assert!(ui.cx.debug_bounds("intro").is_none());
+            assert_eq!(bounds(&mut ui.cx, "composer"), card);
+            if window.width > px(1600.) {
+                let start = bounds(&mut ui.cx, "chat-right").center();
+                let end = start + gpui::point(px(150.), px(0.));
+                let button = gpui::MouseButton::Left;
+                ui.cx.simulate_mouse_down(start, button, Default::default());
+                ui.cx.simulate_mouse_move(end, button, Default::default());
+                ui.cx.simulate_mouse_up(end, button, Default::default());
+                ui.step(|_, _, _| {});
+                assert!(bounds(&mut ui.cx, "chat-right").center().x > start.x);
+                assert_eq!(bounds(&mut ui.cx, "composer").size.width, px(800.));
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn multiline_grows_up_and_clears(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     let (recording, baseline) = observe(&mut ui);

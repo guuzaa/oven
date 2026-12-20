@@ -211,7 +211,7 @@ impl Desktop {
         let t = self.theme;
         let root = &self.active_chat().unwrap().root;
         let project = crate::desktop::sidebar::name(root);
-        bar().w_full().px_6().child(
+        bar().w_full().child(
             t.control("chat-project")
                 .aria_label(format!("{} · {project}", self.t(Key::Open)))
                 .px_2()
@@ -225,33 +225,32 @@ impl Desktop {
         )
     }
 
-    pub(super) fn empty_chat(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn empty_chat(&self, chat: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
+        let project = crate::desktop::sidebar::name(&chat.root);
         let intro = column()
             .debug_selector(|| "intro".into())
+            .w_full()
+            .px_6()
             .items_center()
-            .gap_2()
-            .pb_4()
-            .child(Icon::Oven.draw(32.).text_color(rgb(t.ink)))
-            .child(heading(self.t(Key::Start)).text_center())
-            .child(t.muted(self.t(Key::StartHint)));
-        column()
-            .flex_1()
-            .child(div().flex_1())
-            .when(
-                chat.composer.attachments.is_empty()
-                    && chat.frame.plugin_review.is_none()
-                    && chat.command_suggestions(self.lang, cx).is_empty(),
-                |b| b.child(ui::reveal(intro, "intro")),
-            )
-            .child(self.regions.project.element(
-                self,
-                w,
-                cx,
-                div().h(px(ui::CONTROL)).flex_shrink_0(),
-            ))
-            .child(self.composer(w, chat, cx))
-            .child(div().flex_1())
+            .gap_6()
+            .child(Icon::Oven.draw(48.).text_color(rgb(t.muted).opacity(0.46)))
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(28.))
+                    .line_height(px(38.))
+                    .font_weight(FontWeight::NORMAL)
+                    .line_clamp(2)
+                    .child(self.t(Key::Start).replace("{project}", &project)),
+            );
+        column().flex_1().justify_center().overflow_hidden().when(
+            chat.composer.attachments.is_empty()
+                && chat.frame.plugin_review.is_none()
+                && chat.command_suggestions(self.lang, cx).is_empty(),
+            |b| b.child(ui::reveal(intro, "intro")),
+        )
     }
 
     pub(super) fn empty_panel(&self, icon: Icon, title: Key, hint: Key) -> Div {

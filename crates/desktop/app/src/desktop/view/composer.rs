@@ -328,7 +328,7 @@ impl Desktop {
     fn composer_footer(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
-        let mut footer = column().px_6().pb_3().pt_2().gap_2().flex_shrink_0();
+        let mut footer = column().pb_3().pt_2().gap_2().flex_shrink_0();
         if c.read_only() {
             footer = footer.child(
                 bar()
@@ -605,7 +605,7 @@ impl Desktop {
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
         let top = self.chat_layout.composer_top.clone();
         let has_popup = c.model_menu || c.mode_cursor.is_some() || c.composer.mentions.open();
-        footer
+        let footer = footer
             .on_children_prepainted(move |children, w, _| {
                 // The composer sits immediately before the usage bar. Its position
                 // changes with wrapping, attachments, and window resizing.
@@ -723,6 +723,23 @@ impl Desktop {
                 w,
                 cx,
                 div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
-            ))
+            ));
+        column().flex_shrink_0().px_6().items_center().child(
+            column()
+                .w_full()
+                .max_w(px(ui::CONTENT))
+                .when(
+                    c.background_panel() == Panel::Chat && c.show_empty_chat(),
+                    |b| {
+                        b.child(self.regions.project.element(
+                            self,
+                            w,
+                            cx,
+                            div().h(px(ui::CONTROL)).flex_shrink_0(),
+                        ))
+                    },
+                )
+                .child(footer),
+        )
     }
 }

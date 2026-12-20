@@ -177,7 +177,7 @@ fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
     assert!(initial.empty, "{samples:?}");
     let docked = samples.last().unwrap().draft.unwrap();
     assert!(
-        docked.top() > initial.draft.unwrap().top() && docked.bottom() <= initial.window.height,
+        initial.matches(docked) && docked.bottom() <= initial.window.height,
         "{samples:?}"
     );
     let first = samples

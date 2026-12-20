@@ -265,11 +265,17 @@ impl Desktop {
                         .child(self.patch_button(self.t(Key::GitDiff), cx)),
                 )
                 .child(self.messages(chat, cx)),
-            Panel::Chat if chat.show_empty_chat() => self.empty_chat(w, chat, cx),
-            Panel::Chat => column()
-                .flex_1()
-                .child(self.messages(chat, cx))
-                .child(self.composer(w, chat, cx)),
+            Panel::Chat => {
+                let body = if chat.show_empty_chat() {
+                    self.empty_chat(chat, cx).into_any_element()
+                } else {
+                    self.messages(chat, cx)
+                };
+                column()
+                    .flex_1()
+                    .child(body)
+                    .child(self.composer(w, chat, cx))
+            }
         };
         let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);
         let content = content.when(
@@ -304,7 +310,21 @@ impl Render for Desktop {
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let active = self.active_chat();
-        let mut main = column().flex_1().bg(rgb(t.page)).overflow_hidden();
+        let mut main = column()
+            .flex_1()
+            .relative()
+            .rounded_tl(px(ui::PANEL_RADIUS))
+            .bg(rgb(t.page))
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_tl(px(ui::PANEL_RADIUS))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_color(rgb(t.line).opacity(0.7)),
+            );
         if active.is_some() {
             main = main.child(self.regions.header.element(
                 self,

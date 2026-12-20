@@ -357,8 +357,7 @@ catalog! {
     Edit:"修改","Edit","編集","수정";
     NoDetail:"无详细内容","No details","詳細なし","세부 정보 없음";
     ChangesHint:"这里会按文件列出写入、修改和失败原因。","Writes, edits and errors appear here, grouped by file.","書き込みや編集の内容、失敗の原因をファイルごとに表示します。","파일별로 쓰기와 수정 내역, 실패 원인을 표시합니다.";
-    Start:"新建对话","New chat","新しいチャット","새 채팅";
-    StartHint:"在下方输入任务，也可以先切换模式。","Type a task below or switch modes first.","下に依頼内容を入力してください。必要に応じてモードを切り替えられます。","아래에 할 일을 입력하세요. 먼저 모드를 바꿔도 됩니다.";
+    Start:"今天想在 {project} 中做什么？","What would you like to do in {project} today?","今日は {project} で何をしますか？","오늘 {project}에서 무엇을 할까요?";
     AgentHelp:"直接执行任务，可以修改文件、运行命令。","Runs tasks directly. Can edit files and run commands.","すぐに作業を始めます。ファイルの編集やコマンドの実行ができます。","바로 작업을 시작합니다. 파일을 수정하고 명령을 실행할 수 있습니다.";
     PlanHelp:"先列步骤，再跟踪进度。可以修改文件、运行命令。","Lists the steps and tracks progress. Can edit files and run commands.","手順を整理し、進捗を記録します。ファイルの編集やコマンドの実行もできます。","작업 순서를 정하고 진행 상황을 기록합니다. 파일 수정과 명령 실행도 가능합니다.";
     AskHelp:"查看项目并回答问题。运行命令前会先征得你的同意。","Reads the project to answer questions. Asks before running commands.","プロジェクトを調べて質問に答えます。コマンドの実行前に許可を求めます。","프로젝트를 살펴보고 질문에 답합니다. 명령을 실행하기 전에 허락을 구합니다.";
