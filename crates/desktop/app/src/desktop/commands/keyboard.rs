@@ -25,7 +25,7 @@ pub(in crate::desktop) fn next_index(
     })
 }
 
-fn cycle_focus(
+pub(in crate::desktop) fn cycle_focus(
     fields: &[&Entity<Field>],
     reverse: bool,
     w: &mut Window,
@@ -46,6 +46,10 @@ impl Desktop {
     ) {
         let k = &e.keystroke;
         if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
+            return;
+        }
+        if self.guide.is_some() {
+            self.guide_key(k, w, cx);
             return;
         }
         if self.usage.is_some() {

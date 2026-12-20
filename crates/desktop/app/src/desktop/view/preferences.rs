@@ -474,10 +474,20 @@ impl Desktop {
             }
             model = model.child(buttons);
         } else {
-            model = model.child(t.muted(self.t(Key::ModelHint))).child(
-                t.nav("settings-open", Icon::Folder, self.t(Key::Open))
-                    .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-            )
+            model = model
+                .child(t.muted(self.t(Key::SetupHint)))
+                .child(
+                    t.nav("settings-guide", Icon::Oven, self.t(Key::RestartGuide))
+                        .debug_selector(|| "settings-guide".into())
+                        .on_click(cx.listener(|s, _, _, cx| {
+                            s.close_settings(cx);
+                            s.start_onboarding(runtime::preferences::Onboarding::Welcome, cx);
+                        })),
+                )
+                .child(
+                    t.nav("settings-open", Icon::Folder, self.t(Key::Open))
+                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+                )
         }
         model
     }

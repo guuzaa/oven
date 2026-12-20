@@ -14,6 +14,7 @@ mod image_review;
 mod language;
 mod memory;
 pub(super) mod observation;
+mod onboarding;
 mod projects;
 mod settings;
 #[cfg(debug_assertions)]
@@ -54,14 +55,19 @@ fn isolated(
     let workers = std::sync::Arc::new(crate::runtime::Workers::new(
         tokio::runtime::Runtime::new().unwrap(),
     ));
-    let (lang, general, layout) = crate::runtime::preferences::load();
+    let guided = home.join(".guide-test").exists();
+    let ((lang, general, layout), onboarding) = crate::runtime::preferences::load_desktop();
     let pins = crate::runtime::preferences::pins();
-    let startup = workers.startup(Some(project));
+    let startup = workers.startup((!guided).then_some(project));
     cx.set_global(lang);
     cx.set_global(general);
     cx.set_global(layout);
     let window = cx.open_window(crate::minimum_size(), |w, cx| {
-        Desktop::new(workers.clone(), startup, pins, w, cx)
+        let mut desktop = Desktop::new(workers.clone(), startup, pins, w, cx);
+        if guided {
+            desktop.start_onboarding(workers.rt.block_on(onboarding.initial()), cx);
+        }
+        desktop
     });
     let mut run = Scenario {
         app: VisualTestContext::from_window(window.into(), cx),

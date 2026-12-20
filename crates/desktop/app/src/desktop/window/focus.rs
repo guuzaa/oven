@@ -6,6 +6,10 @@ impl Desktop {
         if !std::mem::take(&mut self.refocus) {
             return;
         }
+        if let Some(guide) = &self.guide {
+            guide.focus(&self.focus, w, cx);
+            return;
+        }
         let returning = if self.usage.is_some() || self.in_settings() {
             self.remember_workspace_focus(w, cx);
             None

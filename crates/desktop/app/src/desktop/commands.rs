@@ -297,7 +297,10 @@ impl Desktop {
             self.bar = Some(bar);
         }
 
-        let free = self.editor.is_none() && self.usage.is_none() && self.preview.is_none();
+        let free = self.guide.is_none()
+            && self.editor.is_none()
+            && self.usage.is_none()
+            && self.preview.is_none();
         let workspace = free && !self.in_settings() && !self.branching && self.deleting.is_none();
         let project = workspace && chat.is_some() && !self.navigation.loading();
         let composer = project && chat.is_some_and(|c| c.pending().is_none());
@@ -330,6 +333,9 @@ impl Desktop {
                     s.show_section(Section::About, cx);
                 }))
                 .on_action(cx.listener(|s, _: &Settings, _, cx| s.show_settings(cx)))
+            })
+            .when(self.choosing_project(), |r| {
+                r.on_action(cx.listener(|s, _: &OpenFolder, _, cx| s.choose(cx)))
             })
             .when(workspace, |r| {
                 r.on_action(cx.listener(|s, _: &Usage, _, cx| s.show_usage(cx)))

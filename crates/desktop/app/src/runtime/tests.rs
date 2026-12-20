@@ -403,3 +403,34 @@ fn shared_session_visibility_transfers_control_both_ways() {
         },
     );
 }
+
+#[test]
+fn onboarding_resumes_from_settings_and_skips_existing_installations() {
+    isolated(
+        "runtime::tests::onboarding_resumes_from_settings_and_skips_existing_installations",
+        async {
+            use preferences::Onboarding::*;
+            let state = || preferences::load_desktop().1;
+            assert_eq!(state().initial().await, Welcome);
+            let path = config::AppConfig::default_user_config_path().unwrap();
+            let provider = parse_provider_setup("name=deepseek api_key=fixture").unwrap();
+            config::AppConfig::save_provider_at(&path, &provider)
+                .await
+                .unwrap();
+            assert_eq!(state().initial().await, Project);
+            preferences::save_language(crate::i18n::Locale::Ja)
+                .await
+                .unwrap();
+            assert_eq!(state().initial().await, Done);
+            preferences::save_onboarding(Model).await.unwrap();
+            assert_eq!(state(), Model);
+            assert_eq!(state().initial().await, Project);
+            preferences::save_onboarding(Project).await.unwrap();
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(state().initial().await, Model);
+            preferences::save_onboarding(Done).await.unwrap();
+            assert_eq!(state().initial().await, Done);
+            assert_eq!(preferences::load().0, crate::i18n::Locale::Ja);
+        },
+    );
+}

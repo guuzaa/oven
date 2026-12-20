@@ -4,6 +4,7 @@ mod header;
 pub(super) mod layout;
 mod markdown;
 mod message_actions;
+mod onboarding;
 mod preferences;
 mod regions;
 pub(super) use regions::Regions;
@@ -344,34 +345,38 @@ impl Render for Desktop {
             .text_size(px(14.))
             .line_height(px(21.))
             .track_focus(&self.focus)
-            .capture_key_down(cx.listener(Self::app_menu_key))
-            .capture_key_down(cx.listener(Self::menu_key))
-            .capture_key_down(cx.listener(Self::image_key))
-            .capture_key_down(cx.listener(Self::mention_key))
-            .on_key_down(cx.listener(Self::key))
-            .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, _| {
-                if e.button == MouseButton::Left && app.active.is_some() {
-                    app.reading_mut().end_drag();
-                }
-            }))
-            .when(visible > px(0.), |root| {
-                root.child(self.sidebar_frame(w, visible, cx))
-            })
-            .child(main)
-            .children(dock)
-            .when(!cfg!(windows) && active.is_some(), |root| {
-                root.child(self.sidebar_toggle(w, visible, cx))
-            })
-            .children(self.resize_layer(cx))
-            .children(self.dock_drag_layer(w, cx))
-            .children(self.popup(cx))
-            .children(self.message_editor(w, cx))
-            .when_some(self.usage.as_ref(), |root, panel| {
-                root.child(self.usage_overlay(panel, cx))
-            })
-            .when(self.in_settings(), |root| {
-                root.child(self.settings_overlay(w, cx))
-            });
+            .on_key_down(cx.listener(Self::key));
+        let root = if let Some(guide) = &self.guide {
+            root.child(self.onboarding(w, guide, cx))
+        } else {
+            root.capture_key_down(cx.listener(Self::app_menu_key))
+                .capture_key_down(cx.listener(Self::menu_key))
+                .capture_key_down(cx.listener(Self::image_key))
+                .capture_key_down(cx.listener(Self::mention_key))
+                .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, _| {
+                    if e.button == MouseButton::Left && app.active.is_some() {
+                        app.reading_mut().end_drag();
+                    }
+                }))
+                .when(visible > px(0.), |root| {
+                    root.child(self.sidebar_frame(w, visible, cx))
+                })
+                .child(main)
+                .children(dock)
+                .when(!cfg!(windows) && active.is_some(), |root| {
+                    root.child(self.sidebar_toggle(w, visible, cx))
+                })
+                .children(self.resize_layer(cx))
+                .children(self.dock_drag_layer(w, cx))
+                .children(self.popup(cx))
+                .children(self.message_editor(w, cx))
+                .when_some(self.usage.as_ref(), |root, panel| {
+                    root.child(self.usage_overlay(panel, cx))
+                })
+                .when(self.in_settings(), |root| {
+                    root.child(self.settings_overlay(w, cx))
+                })
+        };
         #[cfg(test)]
         let root = root
             .children(probe)
@@ -389,7 +394,8 @@ impl Render for Desktop {
                 .text_color(rgb(t.muted))
                 .text_size(px(ui::LABEL))
                 .line_height(px(18.));
-            if self.editor.is_none()
+            if self.guide.is_none()
+                && self.editor.is_none()
                 && self.usage.is_none()
                 && self.preview.is_none()
                 && !self.in_settings()

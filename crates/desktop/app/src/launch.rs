@@ -71,8 +71,13 @@ pub(crate) fn run(
                 }
             });
         }
-        let settings = runtime::preferences::load();
-        (settings, runtime::preferences::pins())
+        let (settings, onboarding) = runtime::preferences::load_desktop();
+        let onboarding = if is_check {
+            runtime::preferences::Onboarding::Done
+        } else {
+            handle.block_on(onboarding.initial())
+        };
+        (settings, runtime::preferences::pins(), onboarding)
     });
     // GPUI enumerates Metal devices when it opens the first native window.
     // Start driver discovery alongside AppKit initialization, without picking
@@ -93,7 +98,7 @@ pub(crate) fn run(
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             let app_ready = started.elapsed();
-            let ((lang, general, layout), pins) = owner
+            let ((lang, general, layout), pins, onboarding) = owner
                 .rt
                 .block_on(preferences)
                 .expect("load desktop preferences");
@@ -128,6 +133,7 @@ pub(crate) fn run(
                 w.set_window_title("Oven");
                 cx.new(move |cx| {
                     let mut desktop = Desktop::new(owner, startup, pins, w, cx);
+                    desktop.start_onboarding(onboarding, cx);
                     notify_on_catalog_update(catalog_ready, cx);
                     if let Some(check) = check {
                         (check.start)(

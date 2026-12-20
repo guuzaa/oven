@@ -1,6 +1,6 @@
 mod model;
 use anyhow::{Context, Result, ensure};
-pub use model::{first_chat, image_review};
+pub use model::{first_chat, image_review, onboarding};
 use serde_json::{Value, json};
 use std::{
     fs,

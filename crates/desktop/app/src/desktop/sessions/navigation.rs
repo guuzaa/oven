@@ -38,6 +38,7 @@ impl Desktop {
         self.editor = None;
         self.menu = None;
         self.set_active(Some(i), cx);
+        self.finish_onboarding(cx);
         self.trim_chats(cx);
         cx.notify();
     }

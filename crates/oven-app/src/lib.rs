@@ -37,6 +37,7 @@ pub use capabilities::mcp;
 pub use capabilities::skills::{SKILL_FILE, Skill, SkillRegistry};
 pub use capabilities::view::present_tool;
 pub use client::Headless;
+pub use commands::parse_provider_setup;
 pub use core::config::McpServerConfig;
 pub use core::error::AppError;
 pub use core::event::SessionEvent;

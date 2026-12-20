@@ -308,3 +308,37 @@ pub async fn image_review(test: &str) -> Result<()> {
     );
     Ok(())
 }
+
+pub async fn onboarding(test: &str) -> Result<()> {
+    let dir = test_home(".first-chat-test")?;
+    let home = dir.path();
+    fs::write(home.join(".guide-test"), "")?;
+    let project = home.join("首次 设置");
+    fs::create_dir_all(&project)?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    let check = |headers: HeaderMap, body: String| async move {
+        let request: Value = serde_json::from_str(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if !authorized(&headers) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        if request["model"] != "first" || request["stream"] == true {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        Ok(([("content-type", "application/json")], json!({
+            "id":"test", "model":"first", "object":"chat.completion", "created":123,
+            "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],
+            "usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}
+        }).to_string()))
+    };
+    let router = Router::new().route("/v1/chat/completions", post(check));
+    let server = tokio::spawn(axum::serve(listener, router).into_future());
+    let mut cmd = window(test, home, &project)?;
+    cmd.env("OVEN_TEST_PORT", port.to_string());
+    launch(&mut cmd, home, false).await?;
+    let layout = fs::read_to_string(home.join(".oven/desktop-layout.toml"))?;
+    ensure!(layout.contains("onboarding = \"done\"") && !layout.contains("corrected"));
+    launch(&mut cmd, home, true).await?;
+    server.abort();
+    Ok(())
+}

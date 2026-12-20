@@ -14,6 +14,7 @@ pub enum Preference {
         current: preferences::Layout,
     },
     Language(Locale),
+    Onboarding(preferences::Onboarding),
     Project(PathBuf),
     Forget(PathBuf),
     Pins(std::collections::BTreeSet<String>),
@@ -49,6 +50,7 @@ impl Workers {
                     Preference::Layout { previous, current } => {
                         preferences::save_layout(previous, current).await
                     }
+                    Preference::Onboarding(step) => preferences::save_onboarding(step).await,
                     Preference::Language(lang) => preferences::save_language(lang).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
                     Preference::Project(root) => super::projects::update_recent(root, true).await,

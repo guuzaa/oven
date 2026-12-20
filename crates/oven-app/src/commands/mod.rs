@@ -26,7 +26,7 @@ pub use exit::Exit;
 pub use memory::Memory;
 pub(crate) use model::{Model, ModelDirective};
 pub use plan::Plan;
-pub use setup::Setup;
+pub use setup::{Setup, parse_provider_setup};
 
 /// What a command may reach: the conversation driver it configures, and the
 /// subagents it may list or stop. Commands stay read-mostly — anything that

@@ -173,12 +173,27 @@ impl Chat {
         selected: Option<&str>,
         cx: &mut App,
     ) {
-        let levels = &self.frame.levels;
+        self.setup
+            .prepare(provider, selected, Some(&self.frame.levels), cx);
+        self.dismiss_error();
+    }
+}
+
+impl ProviderForm {
+    pub fn prepare(
+        &mut self,
+        provider: ProviderName,
+        selected: Option<&str>,
+        levels: Option<&oven_app::AppLevels>,
+        cx: &mut App,
+    ) {
         let name = provider.slug();
         let catalog = oven_models::snapshot();
         let connection = catalog.connection(&provider);
-        let active = (levels.provider.name.as_deref() == Some(name)).then_some(&levels.provider);
-        let saved = levels.configured_providers.iter().any(|n| n == name);
+        let active = levels
+            .map(|l| &l.provider)
+            .filter(|p| p.name.as_deref() == Some(name));
+        let saved = levels.is_some_and(|l| l.configured_providers.iter().any(|n| n == name));
         // Don't overwrite another saved provider's endpoint or model with catalog defaults.
         let endpoint = active
             .and_then(|p| p.base_url.as_deref())
@@ -186,27 +201,26 @@ impl Chat {
         let model = selected
             .or_else(|| active.and_then(|p| p.model.as_deref()))
             .or_else(|| connection.model.filter(|_| !saved));
-        let form = &mut self.setup;
-        form.scroll = ScrollHandle::new();
+        self.invalid = None;
+        self.scroll = ScrollHandle::new();
         for (field, value) in [
-            (&form.provider, name),
-            (&form.endpoint, endpoint.unwrap_or_default()),
-            (&form.model, model.unwrap_or_default()),
-            (&form.key, ""),
-            (&form.window, ""),
-            (&form.output, ""),
+            (&self.provider, name),
+            (&self.endpoint, endpoint.unwrap_or_default()),
+            (&self.model, model.unwrap_or_default()),
+            (&self.key, ""),
+            (&self.window, ""),
+            (&self.output, ""),
         ] {
             field.update(cx, |f, cx| f.set(value.to_owned(), cx));
         }
-        form.protocol = active
+        self.protocol = active
             .and_then(|p| p.protocol)
             .or(connection.protocol)
             .unwrap_or(ProviderKind::Completions);
-        form.preset = (!matches!(provider, ProviderName::Custom(_))
+        self.preset = (!matches!(provider, ProviderName::Custom(_))
             || catalog.provider(name).is_some()
             || connection.endpoint.is_some())
         .then_some(provider);
-        self.dismiss_error();
     }
 }
 

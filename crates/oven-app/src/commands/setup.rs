@@ -6,6 +6,11 @@ use crate::core::error::AppError;
 
 pub struct Setup;
 
+/// Parse the same provider options before opening a project as in a chat.
+pub fn parse_provider_setup(args: &str) -> Result<ProviderConfig, AppError> {
+    Setup::parse(args)
+}
+
 impl Setup {
     fn parse(args: &str) -> Result<ProviderConfig, AppError> {
         let mut cfg = ProviderConfig::default();

@@ -98,6 +98,78 @@ impl Desktop {
     pub(in crate::desktop::view) fn setup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let setup = &c.setup;
+        self.provider_form(w, setup, &c.frame.levels.configured_providers, cx)
+            .child(
+                bar()
+                    .border_t_1()
+                    .border_color(rgb(t.line))
+                    .px_6()
+                    .py_3()
+                    .justify_end()
+                    .when(setup.configuring, |b| {
+                        b.child(t.muted(self.t(Key::Connecting)))
+                    })
+                    .when(!c.frame.levels.phase.is_idle(), |b| {
+                        b.child(t.muted(self.t(Key::WaitForTurn)))
+                    })
+                    .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
+                        let label = if c.error().is_some() {
+                            Key::Retry
+                        } else {
+                            Key::SaveModel
+                        };
+                        b.child(self.action("save", self.t(label), true, cx, Chat::send))
+                    }),
+            )
+    }
+
+    fn protocol_button(
+        &self,
+        kind: ProviderKind,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if self.guide.is_none() {
+            return self.action(label, label, false, cx, move |c, _| c.setup.protocol = kind);
+        }
+        self.theme
+            .button(label, label, false)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if let Some(g) = &mut s.guide {
+                    g.form.protocol = kind;
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn protocol_choices(&self, current: ProviderKind, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut protocols = bar().gap_1();
+        for (kind, label) in [
+            (ProviderKind::Completions, "Chat Completions"),
+            (ProviderKind::Responses, "Responses"),
+        ] {
+            protocols = protocols.child(
+                self.protocol_button(kind, label, cx)
+                    .aria_selected(current == kind)
+                    .bg(rgb(t.faint))
+                    .when(current == kind, |b| {
+                        b.bg(rgb(t.selected))
+                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
+                    }),
+            );
+        }
+        protocols
+    }
+
+    pub(in crate::desktop::view) fn provider_form(
+        &self,
+        w: &Window,
+        setup: &crate::desktop::preferences::provider::ProviderForm,
+        configured: &[String],
+        cx: &Context<Self>,
+    ) -> Div {
+        let t = self.theme;
         let preset = setup.preset.as_ref();
         let catalog = oven_models::snapshot();
         let custom = setup.custom_protocol();
@@ -122,22 +194,7 @@ impl Desktop {
             .child(heading(name))
             .child(t.muted(self.t(Key::SetupHint)));
         if custom {
-            let mut protocols = bar().gap_1();
-            for (kind, label) in [
-                (ProviderKind::Completions, "Chat Completions"),
-                (ProviderKind::Responses, "Responses"),
-            ] {
-                let selected = setup.protocol == kind;
-                protocols = protocols.child(
-                    self.action(label, label, false, cx, move |c, _| c.setup.protocol = kind)
-                        .aria_selected(selected)
-                        .bg(rgb(t.faint))
-                        .when(selected, |b| {
-                            b.bg(rgb(t.selected))
-                                .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
-                        }),
-                );
-            }
+            let protocols = self.protocol_choices(setup.protocol, cx);
             if preset.is_none() {
                 form = form.child(field(Key::ProviderName, &setup.provider));
             } else if preset.is_some_and(|p| catalog.connection(p).protocol.is_none()) {
@@ -156,13 +213,7 @@ impl Desktop {
                     .p_2()
                     .rounded(px(ui::RADIUS)),
             );
-        } else if preset.is_some_and(|p| {
-            c.frame
-                .levels
-                .configured_providers
-                .iter()
-                .any(|n| n == p.slug())
-        }) {
+        } else if preset.is_some_and(|p| configured.iter().any(|n| n == p.slug())) {
             form = form.child(t.muted(self.t(Key::SavedDefaults)));
         }
         form = form
@@ -179,14 +230,16 @@ impl Desktop {
         if !models.is_empty() {
             let mut choices = bar().flex_wrap().gap_1();
             for (i, id) in models.into_iter().enumerate() {
+                let model = setup.model.clone();
                 choices = choices.child(
-                    self.action(("suggest", i), id.clone(), false, cx, move |c, cx| {
-                        c.setup.model.update(cx, |f, cx| f.set(id.clone(), cx));
-                    })
-                    .bg(rgb(t.surface))
-                    .text_size(px(12.))
-                    .h(px(28.))
-                    .px_2(),
+                    t.button(("suggest", i), id.clone(), false)
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |f, cx| f.set(id.clone(), cx));
+                        })
+                        .bg(rgb(t.surface))
+                        .text_size(px(12.))
+                        .h(px(28.))
+                        .px_2(),
                 );
             }
             form = form.child(choices);
@@ -200,37 +253,13 @@ impl Desktop {
                     .child(field(Key::OutputLimit, &setup.output).flex_1()),
             );
         }
-        column()
-            .flex_1()
-            .child(
-                div()
-                    .id("setup-scroll")
-                    .track_scroll(&setup.scroll)
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(column().items_center().px_6().py_4().child(form)),
-            )
-            .child(
-                bar()
-                    .border_t_1()
-                    .border_color(rgb(t.line))
-                    .px_6()
-                    .py_3()
-                    .justify_end()
-                    .when(setup.configuring, |b| {
-                        b.child(t.muted(self.t(Key::Connecting)))
-                    })
-                    .when(!c.frame.levels.phase.is_idle(), |b| {
-                        b.child(t.muted(self.t(Key::WaitForTurn)))
-                    })
-                    .when(!setup.configuring && c.frame.levels.phase.is_idle(), |b| {
-                        let label = if c.error().is_some() {
-                            Key::Retry
-                        } else {
-                            Key::SaveModel
-                        };
-                        b.child(self.action("save", self.t(label), true, cx, Chat::send))
-                    }),
-            )
+        column().flex_1().child(
+            div()
+                .id("setup-scroll")
+                .track_scroll(&setup.scroll)
+                .size_full()
+                .overflow_y_scroll()
+                .child(column().items_center().px_6().py_4().child(form)),
+        )
     }
 }

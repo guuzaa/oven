@@ -1,0 +1,374 @@
+use super::{
+    Desktop, Field, Key, Locale, Panel, keyboard, preferences::provider::ProviderForm, runtime,
+};
+use gpui::{App, Context, Entity, FocusHandle, Keystroke, ScrollHandle, Window};
+use oven_app::config::{AppConfig, ProviderConfig};
+use oven_llm::ProviderName;
+use runtime::preferences::Onboarding;
+use std::{path::PathBuf, time::Duration};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    Welcome,
+    Providers,
+    Setup,
+    Project,
+}
+
+pub(super) struct Guide {
+    pub step: Step,
+    pub filter: Entity<Field>,
+    pub scroll: ScrollHandle,
+    pub cursor: Option<usize>,
+    pub language_cursor: Option<usize>,
+    pub form: ProviderForm,
+    pub issue: Option<Key>,
+    pub configured: bool,
+}
+
+impl Guide {
+    fn new(step: Step, cx: &mut Context<Desktop>) -> Self {
+        let filter = Field::new(Key::FilterProviders, false, cx);
+        cx.observe(&filter, |s, field, cx| {
+            if let Some(g) = &mut s.guide
+                && g.filter == field
+            {
+                g.cursor = None;
+                g.scroll.set_offset(Default::default());
+                cx.notify();
+            }
+        })
+        .detach();
+        let form = ProviderForm::new(cx);
+        for input in [&form.model, &form.provider] {
+            cx.observe(input, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            step,
+            filter,
+            scroll: ScrollHandle::new(),
+            cursor: None,
+            language_cursor: None,
+            form,
+            issue: None,
+            configured: step == Step::Project,
+        }
+    }
+
+    pub fn providers(&self, cx: &App) -> Vec<ProviderName> {
+        let mut choices = oven_models::snapshot().choices(&[], &self.filter.read(cx).text);
+        choices.push(ProviderName::Custom(String::new()));
+        choices
+    }
+
+    pub fn focus(&self, root: &FocusHandle, w: &mut Window, cx: &mut App) {
+        let target = match self.step {
+            Step::Providers => Some(&self.filter),
+            Step::Setup if !self.form.configuring => self
+                .form
+                .invalid
+                .as_ref()
+                .or_else(|| self.form.fields().first().copied()),
+            _ => None,
+        };
+        if let Some(field) = target {
+            field.read(cx).focus.clone().focus(w, cx);
+            if self.step == Step::Setup {
+                self.form.reveal(field, w);
+            }
+        } else {
+            root.focus(w, cx);
+        }
+    }
+}
+
+impl Desktop {
+    pub(crate) fn start_onboarding(&mut self, initial: Onboarding, cx: &mut Context<Self>) {
+        let step = match initial {
+            Onboarding::Done => return,
+            Onboarding::Welcome => Step::Welcome,
+            Onboarding::Model => Step::Providers,
+            Onboarding::Project => Step::Project,
+        };
+        self.guide = Some(Box::new(Guide::new(step, cx)));
+        self.refocus = true;
+        if self.active.is_some() {
+            self.finish_onboarding(cx);
+        }
+    }
+
+    // A launch path may have opened synchronously or may still be resolving.
+    // Only retire the guide after the project has actually attached.
+    pub(super) fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
+        let Some(guide) = self.guide.take() else {
+            return;
+        };
+        self.remember_guide(Onboarding::Done, cx);
+        if guide.step != Step::Project
+            && self
+                .active_chat()
+                .is_some_and(|c| c.frame.levels.provider.needs_setup())
+        {
+            self.open_panel(Panel::Providers, cx);
+        }
+    }
+
+    pub(super) fn choosing_project(&self) -> bool {
+        self.guide.as_ref().is_some_and(|g| g.step == Step::Project) && !self.navigation.loading()
+    }
+
+    fn remember_guide(&self, state: Onboarding, cx: &mut Context<Self>) {
+        self.persist(
+            runtime::Preference::Onboarding(state),
+            Key::ConfigFailed,
+            cx,
+        );
+    }
+
+    pub(super) fn guide_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        if g.form.configuring {
+            return;
+        }
+        if self.failed_open.take().is_some()
+            || matches!(self.error, Some(super::Caption::Local(Key::DropFolder)))
+        {
+            self.error = None;
+        }
+        if g.step == Step::Setup {
+            g.form.key.update(cx, |f, cx| f.set(String::new(), cx));
+        }
+        g.step = step;
+        g.issue = None;
+        g.cursor = None;
+        g.language_cursor = None;
+        g.scroll.set_offset(Default::default());
+        let state = match step {
+            Step::Welcome => Onboarding::Welcome,
+            Step::Providers | Step::Setup => Onboarding::Model,
+            Step::Project => Onboarding::Project,
+        };
+        if step != Step::Setup {
+            self.remember_guide(state, cx);
+        }
+        self.refocus = true;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_guide_language(&mut self, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        g.language_cursor = if g.language_cursor.is_some() {
+            None
+        } else {
+            Locale::ALL.iter().position(|&lang| lang == self.lang)
+        };
+        cx.notify();
+    }
+
+    pub(super) fn guide_language(&mut self, lang: Locale, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        g.language_cursor = None;
+        g.cursor = None;
+        cx.notify();
+        if self.lang != lang {
+            // A language-only layout would otherwise look like a pre-guide installation.
+            self.remember_guide(Onboarding::Welcome, cx);
+            self.switch_language(lang, cx);
+        }
+    }
+
+    fn welcome_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        let reverse = keyboard::backwards(k);
+        match (g.language_cursor, k.key.as_str()) {
+            (Some(_), "escape") => self.toggle_guide_language(cx),
+            (Some(i), "enter" | "space") => self.guide_language(Locale::ALL[i], cx),
+            (Some(i), "up" | "down" | "tab") => {
+                g.language_cursor = keyboard::next_index(Locale::ALL.len(), Some(i), reverse);
+                cx.notify();
+            }
+            (None, "escape") => self.skip_guide(cx),
+            (None, "tab") => {
+                g.cursor = keyboard::next_index(3, Some(g.cursor.unwrap_or(0)), reverse);
+                cx.notify();
+            }
+            (None, "enter" | "space") => match g.cursor {
+                Some(2) => self.toggle_guide_language(cx),
+                Some(1) => self.skip_guide(cx),
+                _ => self.guide_step(Step::Providers, cx),
+            },
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    pub(super) fn guide_next(&mut self, cx: &mut Context<Self>) {
+        match self.guide.as_ref().map(|g| g.step) {
+            Some(Step::Providers | Step::Setup) => self.guide_step(Step::Project, cx),
+            _ => self.skip_guide(cx),
+        }
+    }
+
+    pub(super) fn guide_back(&mut self, cx: &mut Context<Self>) {
+        let Some(g) = &self.guide else { return };
+        match g.step {
+            Step::Welcome => self.skip_guide(cx),
+            Step::Providers => self.guide_step(Step::Welcome, cx),
+            Step::Setup | Step::Project => self.guide_step(Step::Providers, cx),
+        }
+    }
+
+    pub(super) fn skip_guide(&mut self, cx: &mut Context<Self>) {
+        if self.guide.as_ref().is_none_or(|g| g.form.configuring) {
+            return;
+        }
+        self.guide = None;
+        if matches!(self.error, Some(super::Caption::Local(Key::DropFolder))) {
+            self.error = None;
+        }
+        self.remember_guide(Onboarding::Done, cx);
+        self.refocus = true;
+        cx.notify();
+    }
+
+    pub(super) fn guide_provider(&mut self, provider: ProviderName, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        if g.step != Step::Providers {
+            return;
+        }
+        g.form.prepare(provider, None, None, cx);
+        self.guide_step(Step::Setup, cx);
+    }
+
+    pub(super) fn guide_verify(&mut self, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        if g.step != Step::Setup || g.form.configuring {
+            return;
+        }
+        self.refocus = true;
+        cx.notify();
+        let args = match g.form.arguments(cx) {
+            Ok(args) => args,
+            Err((issue, field)) => {
+                g.issue = Some(issue);
+                g.form.invalid = Some(field.clone());
+                return;
+            }
+        };
+        let Ok(provider) = oven_app::parse_provider_setup(&args) else {
+            g.issue = Some(Key::InvalidModel);
+            return;
+        };
+        g.issue = None;
+        g.form.invalid = None;
+        g.form.configuring = true;
+        // Network checks are cancellable on quit. Only the file mutation must drain.
+        let job = self.workers.read(async move {
+            oven_app::verify(&provider, Duration::from_secs(12))
+                .await
+                .map(|_| provider)
+                .map_err(|_| Key::VerifyFailed)
+        });
+        Self::on_config(job, cx, |s, checked, cx| {
+            let provider = match checked {
+                Ok(provider) => provider,
+                Err(issue) => return s.guide_result(Err(issue), cx),
+            };
+            let job = s.workers.background(save_provider(
+                provider,
+                AppConfig::default_user_config_path(),
+            ));
+            Self::on_config(job, cx, Self::guide_result);
+        });
+    }
+
+    fn guide_result(&mut self, result: Result<(), Key>, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        g.form.configuring = false;
+        self.refocus = true;
+        match result {
+            Err(issue) => g.issue = Some(issue),
+            Ok(()) => {
+                g.configured = true;
+                self.guide_step(Step::Project, cx);
+            }
+        }
+    }
+
+    pub(super) fn guide_drop(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        if !self.choosing_project() {
+            return;
+        }
+        if let [path] = paths
+            && path.is_dir()
+        {
+            self.switch_project(path.clone(), cx);
+        } else {
+            self.failed_open = None;
+            self.error = Some(Key::DropFolder.into());
+            cx.notify();
+        }
+    }
+
+    pub(super) fn guide_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(g) = &mut self.guide else { return };
+        if g.form.configuring
+            || self.navigation.loading()
+            || k.modifiers.platform
+            || k.modifiers.control
+            || g.form
+                .fields()
+                .into_iter()
+                .chain([&g.filter])
+                .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
+        {
+            return;
+        }
+        let reverse = keyboard::backwards(k);
+        match (g.step, k.key.as_str()) {
+            (Step::Welcome, _) => return self.welcome_key(k, cx),
+            (_, "escape") => self.guide_back(cx),
+            (Step::Providers, "enter") => {
+                if let Some(p) = g.providers(cx).into_iter().nth(g.cursor.unwrap_or(0)) {
+                    self.guide_provider(p, cx);
+                }
+            }
+            (Step::Project, "enter") => {
+                if let Some(path) = g.cursor.and_then(|i| self.sidebar.recent.get(i)).cloned() {
+                    self.switch_project(path, cx);
+                } else {
+                    self.choose(cx);
+                }
+            }
+            (Step::Providers | Step::Project, "tab" | "up" | "down") => {
+                let count = if g.step == Step::Providers {
+                    g.providers(cx).len()
+                } else {
+                    self.sidebar.recent.len()
+                };
+                g.cursor = keyboard::next_index(count, g.cursor, reverse);
+                if let Some(i) = g.cursor
+                    && (g.step == Step::Project || i + 1 < count)
+                {
+                    g.scroll.scroll_to_item(i);
+                }
+                cx.notify();
+            }
+            (Step::Setup, "tab") => {
+                let fields = g.form.fields();
+                if let Some(i) = keyboard::cycle_focus(&fields, reverse, w, cx) {
+                    g.form.reveal(fields[i], w);
+                }
+            }
+            (Step::Setup, "enter") => self.guide_verify(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+}
+
+async fn save_provider(provider: ProviderConfig, path: Option<PathBuf>) -> Result<(), Key> {
+    AppConfig::save_provider_at(&path.ok_or(Key::ConfigFailed)?, &provider)
+        .await
+        .map_err(|_| Key::ConfigFailed)
+}

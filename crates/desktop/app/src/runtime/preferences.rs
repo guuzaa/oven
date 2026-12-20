@@ -121,12 +121,62 @@ impl Default for Layout {
 
 impl gpui::Global for Layout {}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Onboarding {
+    Welcome,
+    Model,
+    Project,
+    Done,
+}
+
+impl Onboarding {
+    fn from_layout(table: &toml::Table, returning: bool) -> Self {
+        match table.get("onboarding").and_then(toml::Value::as_str) {
+            Some("welcome") => Self::Welcome,
+            Some("model") => Self::Model,
+            Some("project") => Self::Project,
+            None if !returning && table.is_empty() => Self::Welcome,
+            _ => Self::Done,
+        }
+    }
+
+    pub async fn initial(self) -> Self {
+        use oven_app::config::AppConfig;
+        if self == Self::Done {
+            return self;
+        }
+        let path = AppConfig::default_user_config_path();
+        match AppConfig::load(path.as_deref(), None).await {
+            Ok(config) if !config.needs_setup() => Self::Project,
+            _ if self == Self::Project => Self::Model,
+            _ => self,
+        }
+    }
+}
+
+pub async fn save_onboarding(step: Onboarding) -> std::io::Result<()> {
+    let value = match step {
+        Onboarding::Welcome => "welcome",
+        Onboarding::Model => "model",
+        Onboarding::Project => "project",
+        Onboarding::Done => "done",
+    };
+    edit(move |table| set(table, "onboarding", value)).await
+}
+
+#[cfg(test)]
 pub fn load() -> (Locale, General, Layout) {
+    load_desktop().0
+}
+
+pub fn load_desktop() -> ((Locale, General, Layout), Onboarding) {
     let table = state_path(LAYOUT)
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| text.parse::<toml::Table>().ok())
         .unwrap_or_default();
+    let returning = state_path("desktop-projects.json").is_ok_and(|path| path.exists());
+    let onboarding = Onboarding::from_layout(&table, returning);
     let language = table
         .get("language")
         .and_then(toml::Value::as_str)
@@ -145,7 +195,7 @@ pub fn load() -> (Locale, General, Layout) {
     if !layout.chat_width.is_finite() || layout.chat_width <= 0. {
         layout.chat_width = Layout::default().chat_width;
     }
-    (language, general, layout)
+    ((language, general, layout), onboarding)
 }
 
 async fn edit(

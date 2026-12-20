@@ -91,6 +91,7 @@ impl Desktop {
             theme: crate::ui::current_theme(w, cx),
             lang: *cx.global::<Locale>(),
             usage: None,
+            guide: None,
             preferences: Default::default(),
             failed_open: None,
             bar: None,

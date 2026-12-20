@@ -32,6 +32,20 @@ macro_rules! catalog {
 }
 
 catalog! {
+    WelcomeOven:"欢迎使用 Oven","Welcome to Oven","Oven へようこそ","Oven에 오신 것을 환영합니다";
+    GuideIntro:"连接模型，选择一个项目，就能和 Oven 一起读写代码。","Connect a model and open a project to start coding with Oven.","モデルを接続してプロジェクトを開くと、Oven と一緒にコードを書けます。","모델을 연결하고 프로젝트를 열어 Oven과 함께 코딩하세요.";
+    BeginSetup:"开始设置","Get started","設定を始める","설정 시작";
+    RestartGuide:"打开设置向导","Open setup guide","セットアップガイドを開く","설정 가이드 열기";
+    Later:"稍后设置","Set up later","あとで設定","나중에 설정";
+    ConnectModel:"连接模型","Connect a model","モデルを接続","모델 연결";
+    ChooseProject:"选择项目","Choose a project","プロジェクトを選択","프로젝트 선택";
+    GuideProvider:"选择提供 API Key 的服务商，也可以使用自己的接口。","Choose the provider that issued your API key or use a custom endpoint.","API キーの発行元を選ぶか、独自のエンドポイントを使います。","API 키를 발급한 제공업체를 선택하거나 직접 엔드포인트를 설정하세요.";
+    GuideVerify:"验证会向服务商发送一条简短请求，可能产生少量费用。","Verification sends a short request to your provider and may incur a small charge.","接続確認のため短いリクエストを送信します。少額の料金が発生する場合があります。","확인을 위해 짧은 요청을 보냅니다. 소액의 요금이 부과될 수 있습니다.";
+    VerifySave:"验证并保存","Verify and save","確認して保存","확인 후 저장";
+    VerifyFailed:"连接失败。请检查网络、API Key、模型 ID 和接口地址，然后重试。","Connection failed. Check your network, API key, model ID and endpoint, then retry.","接続できません。ネットワーク、API キー、モデル ID、接続先を確認して再試行してください。","연결에 실패했습니다. 네트워크, API 키, 모델 ID와 엔드포인트를 확인하고 다시 시도하세요.";
+    DropFolder:"请拖入一个项目文件夹","Drop a single project folder here","プロジェクトフォルダーを 1 つドロップしてください","프로젝트 폴더 하나를 여기에 놓으세요";
+    OrDropFolder:"或将项目文件夹拖到这里","or drop a project folder here","またはプロジェクトフォルダーをここにドロップ","또는 프로젝트 폴더를 여기에 놓으세요";
+    ModelReady:"已配置模型","Model configured","モデル設定済み","모델 설정 완료";
     Workspace:"工作区","Workspace","ワークスペース","작업 공간";
     OpenTool:"打开工具","Open a tool","ツールを開く","도구 열기";
     MaximizeTool:"最大化工作区","Maximize workspace","ワークスペースを最大化","작업 공간 최대화";
@@ -226,7 +240,6 @@ catalog! {
     ConfigChanged:"配置已在其他地方更改，请重新加载后再保存。","Settings changed elsewhere. Reload before saving.","設定が外部で変更されました。保存前に再読み込みしてください。","다른 곳에서 설정이 변경되었습니다. 저장하기 전에 다시 불러오세요.";
     ConfigFailed:"无法写入用户配置，请检查文件权限。","Cannot save settings. Check file permissions.","設定を保存できません。ファイルの権限を確認してください。","설정을 저장할 수 없습니다. 파일 권한을 확인하세요.";
     RecentFailed:"无法保存最近项目","Could not save recent projects","最近のプロジェクトを保存できません","최근 프로젝트를 저장할 수 없습니다";
-    ModelHint:"先打开项目，再选择模型或设置服务商。","Open a project to select a model and configure a provider.","モデル選択とプロバイダー設定にはプロジェクトを開いてください。","프로젝트를 열어 모델을 선택하고 제공업체를 설정하세요.";
     Open:"打开项目","Open project","プロジェクトを開く","프로젝트 열기";
     ProjectRequired:"打开项目以开始对话","Open a project to start chatting","プロジェクトを開いてチャットを開始","프로젝트를 열어 채팅을 시작하세요";
     ChooseHint:"只打开你信任的文件夹。Oven 可以在其中读写文件、运行命令。","Only open folders you trust. Oven can read and write files and run commands there.","信頼できるフォルダだけを開いてください。Oven はその中でファイルの読み書きやコマンドの実行ができます。","신뢰하는 폴더만 여세요. Oven은 이 폴더에서 파일을 읽고 쓰거나 명령을 실행할 수 있습니다.";

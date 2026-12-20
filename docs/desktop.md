@@ -46,7 +46,7 @@ Oven remembers whether you opened or closed the sidebar and workspace, along
 with the widths you chose for the chat and workspace. These defaults apply
 on restart and to newly opened chats. A narrow window can temporarily limit
 the widths. Opening search or the model picker leaves the saved layout alone.
-The welcome screen always shows the sidebar so you can choose a project.
+Outside the setup guide, the sidebar stays visible until you open a project.
 
 Each open chat keeps its own workspace and tabs while it stays in memory.
 On restart, an open workspace shows the tool launcher at normal size.
@@ -174,14 +174,36 @@ onboarding still need release acceptance.
 cargo run --locked -p oven-desktop
 ```
 
+### First launch
+
+Use the language menu in the upper-right corner of the welcome screen,
+then select **Get started**. The remaining steps use your selected language.
+You can change it later in **Settings → General → Language**.
+
+1. Choose a provider or **Custom provider**. Enter your API key and review
+   the model ID and endpoint. **Verify and save** sends a short test request
+   to that endpoint, which may incur a small charge. On success Oven saves
+   the provider in `~/.oven/config.toml`, shared with the CLI. If the request
+   fails, you can correct the values and retry. **Skip** continues to the
+   project picker without saving the form.
+2. Select **Open project** (打开项目), drop a folder or choose a recent
+   project. Use **⌘O** on macOS or **Ctrl+O** on Windows and Linux.
+   Choose a trusted folder where Oven can read and write files and run
+   commands. Canceling the picker keeps this step open.
+
+A configured CLI user starts at project selection. An existing desktop
+installation keeps its normal startup behavior. **Set up later** dismisses
+the guide. Before opening a project you can return through **Settings →
+Model settings → Open setup guide**. Oven remembers the setup step in
+`~/.oven/desktop-layout.toml`. Unsubmitted credentials are discarded on exit.
+
+### Opening a project
+
 Oven starts a new chat in the folder supplied on the command line or the
-most recent available desktop project. When no project is selected, choose
-**Open project** (打开项目) on the welcome screen or press **⌘O** on macOS
-or **Ctrl+O** on Windows. Choose a trusted folder where Oven can read and
-write files and run commands. To switch projects in a new chat, use the
-folder button above the draft. Oven loads
-`~/.oven/config.toml`, the project's `.oven.toml`, memory and configured
-integrations.
+most recent available desktop project. To switch projects in a new chat,
+use the folder button above the draft. Oven loads `~/.oven/config.toml`,
+the project's `.oven.toml`, memory and configured integrations.
+
 If prompted, choose a provider and enter an API key. Review the model ID
 and base URL before choosing **Save and use**. This activates the model
 and updates the user configuration shared with the CLI. Use the model
@@ -550,6 +572,7 @@ colors and GPU flicker in a native window.
 
 | Test | What it verifies |
 | --- | --- |
+| `onboarding_verifies_before_saving_and_restores_project` | First launch, rejected and corrected credentials, project selection and restart |
 | `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history and branching |
 | `restore_session_memory` | Loading a format-2 conversation and retaining unsaved note edits across sections |
 | `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |

@@ -234,3 +234,130 @@ fn search_featured_provider_and_submit_defaults(cx: &mut TestAppContext) {
         assert!(args.contains("protocol=completions"));
     });
 }
+
+#[gpui::test]
+fn onboarding_keyboard_validates_and_clears_secrets_on_back(cx: &mut TestAppContext) {
+    use crate::desktop::onboarding::Step;
+    use runtime::preferences::Onboarding;
+    let (view, mut window) = desktop(cx);
+    view.update(&mut window, |s, cx| {
+        s.start_onboarding(Onboarding::Welcome, cx);
+        cx.notify();
+    });
+    window.simulate_keystrokes("shift-tab enter up escape");
+    view.read_with(&window, |s, _| {
+        assert_eq!(s.lang, Locale::En);
+        assert!(s.guide.as_ref().unwrap().language_cursor.is_none());
+    });
+    window.simulate_keystrokes("enter up enter enter enter enter");
+    view.read_with(&window, |s, _| {
+        assert_eq!(s.lang, Locale::Zh);
+        let g = s.guide.as_ref().unwrap();
+        assert!(g.step == Step::Setup);
+        assert_eq!(g.issue, Some(Key::InvalidCredential));
+        assert!(g.form.invalid.as_ref() == Some(&g.form.key));
+    });
+    window.simulate_input("dummy");
+    window.simulate_keystrokes("tab");
+    window.update(|w, cx| {
+        view.read_with(cx, |s, cx| {
+            let g = s.guide.as_ref().unwrap();
+            assert!(g.form.model.read(cx).focus.is_focused(w));
+            assert_eq!(g.form.key.read(cx).text, "dummy");
+        })
+    });
+    window.simulate_keystrokes("escape");
+    view.read_with(&window, |s, cx| {
+        let g = s.guide.as_ref().unwrap();
+        assert!(g.step == Step::Providers);
+        assert!(g.form.key.read(cx).text.is_empty());
+    });
+    window.simulate_keystrokes("escape tab enter");
+    view.read_with(&window, |s, _| assert!(s.guide.is_none()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn onboarding_minimum_window_skip_cancel_and_reopen(cx: &mut TestAppContext) {
+    use runtime::preferences::Onboarding;
+    for lang in Locale::ALL {
+        let (view, mut window) = desktop(cx);
+        view.update(&mut window, |s, cx| {
+            s.lang = lang;
+            cx.set_global(lang);
+            s.start_onboarding(Onboarding::Welcome, cx);
+            cx.notify();
+        });
+        let click = |window: &mut VisualTestContext, selector| {
+            window.update(|w, cx| w.simulate_next_frame(cx));
+            let b = window
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{selector}"));
+            assert!(b.bottom() <= crate::minimum_size().height && b.top() >= px(0.));
+            assert!(
+                b.left() >= px(0.) && b.right() <= crate::minimum_size().width,
+                "{lang:?} {selector} {b:?}"
+            );
+            window.simulate_click(b.center(), Default::default());
+            window.run_until_parked();
+        };
+        click(&mut window, "guide-language");
+        click(&mut window, "guide-locale-en");
+        view.read_with(&window, |s, _| assert_eq!(s.lang, Locale::En));
+        click(&mut window, "guide-language");
+        click(
+            &mut window,
+            match lang {
+                Locale::Zh => "guide-locale-zh-CN",
+                Locale::En => "guide-locale-en",
+                Locale::Ja => "guide-locale-ja",
+                Locale::Ko => "guide-locale-ko",
+            },
+        );
+        view.read_with(&window, |s, _| assert_eq!(s.lang, lang));
+        click(&mut window, "guide-language");
+        window.simulate_click(point(px(40.), px(160.)), Default::default());
+        window.run_until_parked();
+        view.read_with(&window, |s, _| {
+            assert!(s.guide.as_ref().unwrap().language_cursor.is_none())
+        });
+        click(&mut window, "guide-start");
+        click(&mut window, "guide-custom");
+        click(&mut window, "guide-verify");
+        view.read_with(&window, |s, _| {
+            assert_eq!(s.guide.as_ref().unwrap().issue, Some(Key::InvalidProvider))
+        });
+        click(&mut window, "guide-skip");
+        click(&mut window, "guide-open");
+        assert!(window.debug_bounds("guide-language").is_none());
+        view.read_with(&window, |s, _| assert_eq!(s.lang, lang));
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| None);
+        window.run_until_parked();
+        view.update(&mut window, |s, cx| {
+            assert!(s.choosing_project() && s.active.is_none());
+            s.guide_drop(&[], cx);
+            assert!(s.error.is_some());
+        });
+        click(&mut window, "guide-skip");
+        view.update(&mut window, |s, cx| {
+            assert!(s.guide.is_none());
+            s.show_settings(cx);
+            s.show_section(Section::Models, cx);
+        });
+        click(&mut window, "settings-guide");
+        window.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(window.debug_bounds("guide-start").is_some());
+    }
+}
+
+#[gpui::test]
+fn onboarding_launch_with_project_only_prompts_for_missing_model(cx: &mut TestAppContext) {
+    use runtime::preferences::Onboarding;
+    let mut ui = Ui::new(cx);
+    ui.step(|s, _, cx| {
+        s.start_onboarding(Onboarding::Welcome, cx);
+        assert!(s.guide.is_none());
+        assert_eq!(s.active_chat().unwrap().panel(), Panel::Providers);
+    });
+}

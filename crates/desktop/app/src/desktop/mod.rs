@@ -1,6 +1,7 @@
 //! Window controller. Chat actions submit commands, views consume snapshots.
 mod chat;
 pub(crate) mod commands;
+mod onboarding;
 mod preferences;
 mod sessions;
 mod tasks;
@@ -65,6 +66,7 @@ pub struct Desktop {
     menu: Option<menu::Menu>,
     error: Option<Caption>,
     usage: Option<usage::UsagePanel>,
+    guide: Option<Box<onboarding::Guide>>,
     preferences: preferences::Preferences,
     lang: Locale,
     theme: crate::ui::Theme,
