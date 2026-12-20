@@ -58,6 +58,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(windows)'.dependencies]
+dunce = "1"
 windows-sys = { workspace = true }
 gpui = { workspace = true, features = ["windows-manifest"] }
 

@@ -26,6 +26,9 @@ impl Drop for Shell {
 
 fn spawn(root: &std::path::Path, output: mpsc::Sender<Vec<u8>>) -> anyhow::Result<Shell> {
     let mut command = CommandBuilder::new_default_prog();
+    // cmd.exe treats verbatim drive paths from canonicalize as UNC and falls back to Windows.
+    #[cfg(windows)]
+    let root = dunce::simplified(root);
     command.cwd(root);
     command.env("TERM", "xterm-256color");
     run(command, output)
@@ -59,10 +62,46 @@ fn run(command: CommandBuilder, output: mpsc::Sender<Vec<u8>>) -> anyhow::Result
     })
 }
 
+#[cfg(windows)]
+struct CursorReport(Option<mpsc::WeakSender<Vec<u8>>>);
+
+#[cfg(windows)]
+impl vt100::Callbacks for CursorReport {
+    fn unhandled_csi(
+        &mut self,
+        screen: &mut vt100::Screen,
+        i1: Option<u8>,
+        i2: Option<u8>,
+        params: &[&[u16]],
+        command: char,
+    ) {
+        // ConPTY waits for a cursor position report before it displays the first prompt.
+        if (i1, i2, command) == (None, None, 'n')
+            && matches!(params, &[&[6]])
+            && let Some(input) = self.0.as_ref().and_then(mpsc::WeakSender::upgrade)
+        {
+            let (row, col) = screen.cursor_position();
+            let reply = format!("\x1b[{};{}R", row + 1, (col + 1).min(screen.size().1));
+            let _ = input.try_send(reply.into_bytes());
+        }
+    }
+}
+
+#[cfg(not(windows))]
+type CursorReport = ();
+
+fn parser(_input: Option<&mpsc::Sender<Vec<u8>>>) -> vt100::Parser<CursorReport> {
+    #[cfg(windows)]
+    let callbacks = CursorReport(_input.map(mpsc::Sender::downgrade));
+    #[cfg(not(windows))]
+    let callbacks = ();
+    vt100::Parser::new_with_callbacks(24, 80, 4096, callbacks)
+}
+
 pub(in crate::desktop) struct Terminal {
     pub focus: FocusHandle,
     root: PathBuf,
-    parser: vt100::Parser,
+    parser: vt100::Parser<CursorReport>,
     shell: Option<Shell>,
     error: Option<String>,
     exited: bool,
@@ -111,7 +150,7 @@ impl Terminal {
             let mut terminal = Self {
                 focus: cx.focus_handle(),
                 root,
-                parser: vt100::Parser::new(24, 80, 4096),
+                parser: parser(None),
                 shell: None,
                 error: None,
                 exited: false,
@@ -133,8 +172,8 @@ impl Terminal {
                 .update(cx, |s, cx| {
                     match shell {
                         Ok(shell) => {
+                            s.parser = parser(Some(&shell.input));
                             s.shell = Some(shell);
-                            s.parser = vt100::Parser::new(24, 80, 4096);
                         }
                         Err(e) => s.error = Some(e.to_string()),
                     }
@@ -358,6 +397,58 @@ impl Render for Terminal {
 #[cfg(test)]
 mod tests {
     use super::{Keystroke, encode};
+
+    #[cfg(windows)]
+    #[test]
+    fn cursor_report_handles_split_queries_at_the_requested_position() {
+        let (input, mut replies) = super::mpsc::channel(4);
+        let mut parser = super::parser(Some(&input));
+        parser.process(b"\x1b[5n\x1b[?6n\x1b[6");
+        assert!(replies.try_recv().is_err());
+        parser.process(b"n\x1b[3;12H\x1b[6nmore");
+        assert_eq!(replies.try_recv().unwrap(), b"\x1b[1;1R");
+        assert_eq!(replies.try_recv().unwrap(), b"\x1b[3;12R");
+        assert!(replies.try_recv().is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shell_executes_commands_in_canonical_workspace() {
+        // Keep the timeout independent of ConPTY cleanup, which can block on a missing reply.
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let (tx, mut rx) = super::mpsc::channel(32);
+            let workspace = tempfile::Builder::new()
+                .prefix("oven workspace ")
+                .tempdir()
+                .unwrap();
+            std::fs::write(workspace.path().join("marker.txt"), "oven-ready\r\n").unwrap();
+            let root = workspace.path().canonicalize().unwrap();
+            let shell = super::spawn(&root, tx).unwrap();
+            let mut parser = super::parser(Some(&shell.input));
+            let mut sent = false;
+            while let Some(chunk) = rx.blocking_recv() {
+                parser.process(&chunk);
+                let contents = parser.screen().contents();
+                if !sent && !contents.trim().is_empty() {
+                    // Only the intended working directory contains the expected output.
+                    shell.input.try_send(b"type marker.txt\r".to_vec()).unwrap();
+                    sent = true;
+                }
+                if sent && contents.contains("oven-ready") {
+                    drop(shell);
+                    done.send(()).unwrap();
+                    return;
+                }
+            }
+            panic!("shell exited before replying");
+        });
+        result
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("Windows shell did not respond");
+        worker.join().unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn interactive_shell_round_trip() {

@@ -5147,6 +5147,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "dunce",
  "embed-resource",
  "futures",
  "gpui",
