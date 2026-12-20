@@ -298,6 +298,8 @@ pub(super) struct OutlineKey {
     theme: Theme,
     lang: Locale,
     current: Option<(ChatId, usize)>,
+    visible: (usize, usize),
+    hovered: Option<(ChatId, usize)>,
     count: usize,
     offset: Point<Pixels>,
 }
@@ -308,6 +310,8 @@ impl Snapshot for OutlineKey {
             theme: s.theme,
             lang: s.lang,
             current: s.chat_layout.current.get(),
+            visible: s.chat_layout.visible_turns.get(),
+            hovered: s.chat_layout.hovered_turn,
             count: s.chats[&s.active.unwrap()].activity.turns.len(),
             offset: s.chat_layout.scroll.0.borrow().base_handle.offset(),
         }

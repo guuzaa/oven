@@ -2,7 +2,8 @@ use super::*;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 const RAIL: f32 = 28.;
-const MARK: f32 = 16.;
+const MARK: f32 = 17.5;
+const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
 
 #[derive(Default)]
 pub(in crate::desktop) struct ChatLayout {
@@ -13,6 +14,8 @@ pub(in crate::desktop) struct ChatLayout {
     drag: Option<Drag>,
     handles_until: Option<Instant>,
     pub(super) current: Cell<Option<(ChatId, usize)>>,
+    pub(super) visible_turns: Cell<(usize, usize)>,
+    pub(super) hovered_turn: Option<(ChatId, usize)>,
     pub(in crate::desktop) scroll: UniformListScrollHandle,
 }
 
@@ -231,14 +234,22 @@ impl Desktop {
             return None;
         }
         let top = c.list.logical_scroll_top().item_ix;
-        let current = if c.list.is_following_tail() {
-            count - 1
-        } else {
-            turns
-                .partition_point(|turn| turn.item <= top)
-                .saturating_sub(1)
-        };
+        let first = turns
+            .partition_point(|turn| turn.item <= top)
+            .saturating_sub(1);
+        let following = c.list.is_following_tail();
+        let current = if following { count - 1 } else { first };
         let layout = &self.chat_layout;
+        let last = if following {
+            current
+        } else {
+            first
+                + turns[first + 1..]
+                    .iter()
+                    .take_while(|turn| c.list.item_is_below_viewport(turn.item) == Some(false))
+                    .count()
+        };
+        layout.visible_turns.set((first, last));
         if layout.current.replace(Some((id, current))) != Some((id, current)) {
             layout
                 .scroll
@@ -249,13 +260,19 @@ impl Desktop {
             .h(px(count as f32 * MARK))
             .max_h(relative(0.65))
             .child(self.regions.outline.element(self, w, cx, div().size_full()));
+        let gutter = (self.available_width(w) - self.chat_width(w)) * 0.5;
+        let width = if layout.hovered_turn.is_some_and(|(chat, _)| chat == id) {
+            gutter.min(px(56.))
+        } else {
+            px(RAIL)
+        };
         Some(
             column()
                 .absolute()
                 .left_0()
                 .top_0()
                 .bottom_0()
-                .w(px(RAIL))
+                .w(width)
                 .justify_center()
                 .child(rail),
         )
@@ -263,7 +280,7 @@ impl Desktop {
 
     pub(super) fn turn_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let layout = &self.chat_layout;
-        let (id, current) = layout.current.get().unwrap();
+        let (id, _) = layout.current.get().unwrap();
         let count = self.chats[&id].activity.turns.len();
         let weak = cx.weak_entity();
         uniform_list("conversation-turns", count, move |range, _, cx| {
@@ -271,52 +288,57 @@ impl Desktop {
                 return vec![];
             };
             let s = owner.read(cx);
-            range
-                .map(|i| s.turn_marker(id, i, current, weak.clone()))
-                .collect()
+            range.map(|i| s.turn_marker(id, i, weak.clone())).collect()
         })
         .track_scroll(&layout.scroll)
         .size_full()
     }
 
-    fn turn_marker(
-        &self,
-        id: ChatId,
-        i: usize,
-        current: usize,
-        view: WeakEntity<Self>,
-    ) -> Stateful<Div> {
+    fn turn_marker(&self, id: ChatId, i: usize, view: WeakEntity<Self>) -> Stateful<Div> {
         let t = self.theme;
         let preview = view.clone();
-        let selected = i == current;
+        let hover = view.clone();
+        let (first, last) = self.chat_layout.visible_turns.get();
+        let distance = self
+            .chat_layout
+            .hovered_turn
+            .filter(|(chat, _)| *chat == id)
+            .map(|(_, index)| index.abs_diff(i));
+        let width = MARK_WIDTHS[distance.unwrap_or(4).min(4)];
+        let opacity = match distance {
+            Some(0) => 1.,
+            None if (first..=last).contains(&i) => 0.6,
+            _ => 0.2,
+        };
         bar()
             .id(("turn", i))
             .debug_selector(move || format!("turn-marker-{i}"))
             .h(px(MARK))
             .w_full()
-            .justify_center()
+            .pl(px(9.))
             .cursor_pointer()
             .role(Role::Button)
             .aria_label(format!("{} {}", self.t(Key::Outline), i + 1))
-            .group("turn-marker")
+            .on_hover(move |inside, _, cx| {
+                let _ = hover.update(cx, |s, cx| {
+                    let hovered = &mut s.chat_layout.hovered_turn;
+                    if *inside {
+                        *hovered = Some((id, i));
+                    } else if *hovered == Some((id, i)) {
+                        *hovered = None;
+                    } else {
+                        return;
+                    }
+                    cx.notify();
+                });
+            })
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .w(px(26.))
-                    .h(px(5.))
-                    .group_hover("turn-marker", move |b| b.bg(rgb(t.focus)))
-                    .child(
-                        div()
-                            .rounded_full()
-                            .h(px(if selected { 4. } else { 3. }))
-                            .w(px(if selected { 24. } else { 14. }))
-                            .bg(rgb(if selected { t.ink } else { t.muted }))
-                            .opacity(if selected { 1. } else { 0.5 })
-                            .group_hover("turn-marker", |b| b.opacity(0.)),
-                    ),
+                    .debug_selector(move || format!("turn-line-{i}"))
+                    .w(px(width))
+                    .h(px(if distance == Some(0) { 4. } else { 3.5 }))
+                    .bg(rgb(t.ink))
+                    .opacity(opacity),
             )
             .tooltip(move |_, cx| {
                 let Some(owner) = preview.upgrade() else {

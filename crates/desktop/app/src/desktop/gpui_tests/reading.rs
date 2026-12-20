@@ -136,6 +136,38 @@ fn wheel_moves_progressively_and_stops_at_requested_distance(cx: &mut TestAppCon
     assert!((previous - px(60.)).abs() < px(0.1));
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn outline_lines_expand_around_the_pointer(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));
+    ui.chat(|chat, _, cx| crate::desktop::sample_history::populate(chat, cx));
+    ui.step(|_, _, _| {});
+    let idle = ui.cx.debug_bounds("turn-line-200").unwrap();
+    assert_eq!(idle.size.width, px(11.));
+    ui.cx
+        .simulate_mouse_move(idle.center(), None, Default::default());
+    for (selectors, width) in [
+        (["turn-line-199", "turn-line-201"], 35.),
+        (["turn-line-198", "turn-line-202"], 25.),
+        (["turn-line-197", "turn-line-203"], 18.),
+        (["turn-line-196", "turn-line-204"], 11.),
+    ] {
+        for selector in selectors {
+            let line = ui.cx.debug_bounds(selector).unwrap();
+            assert_eq!(line.left(), idle.left());
+            assert_eq!(line.size.width, px(width));
+        }
+    }
+    assert_eq!(
+        ui.cx.debug_bounds("turn-line-200").unwrap().size.width,
+        px(46.)
+    );
+    ui.cx
+        .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+    assert_eq!(ui.cx.debug_bounds("turn-line-200"), Some(idle));
+}
+
 #[gpui::test]
 fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppContext) {
     // Given a reader partway through a thousand messages.
