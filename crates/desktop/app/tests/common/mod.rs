@@ -111,11 +111,16 @@ impl Fixture {
     }
 
     async fn check(&self, test: &str, restart: bool) -> Result<()> {
+        self.check_recent_project(test, restart, &self.project)
+            .await
+    }
+
+    async fn check_recent_project(&self, test: &str, restart: bool, recent: &Path) -> Result<()> {
         let mut cmd = window(test, self.home.path(), &self.project)?;
         launch(&mut cmd, self.home.path(), restart)
             .await
             .context("open project")?;
-        check_recent(self.home.path(), &self.project)?;
+        check_recent(self.home.path(), recent)?;
         ensure!(
             !self.project.join(".oven/trace").exists(),
             "project trace created"
@@ -176,7 +181,12 @@ impl Fixture {
             format!("{meta}\n{}\n", rows.collect::<Vec<_>>().join("\n")),
         )?;
 
-        self.check(test, false).await?;
+        let recent = if forget_project {
+            &self.project
+        } else {
+            &archive
+        };
+        self.check_recent_project(test, false, recent).await?;
 
         assert!(!saved.try_exists()?);
         assert_eq!(fs::read_to_string(source)?, "fn main() {}");

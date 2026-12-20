@@ -147,6 +147,7 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
         return;
     }
     let (mut ui, id, path) = cached_chat(cx);
+    let current = ui.step(|d, _, _| d.active.unwrap());
     let (tx, _commands) = mpsc::unbounded_channel();
     let (visible, _visibility) = watch::channel(false);
     let mut summary = ui.step(|d, _, _| {
@@ -187,9 +188,37 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
         ui.step(|d, _, _| {
             assert_eq!(d.chats.contains_key(&id), active);
             assert_eq!(d.error.is_some(), active);
+            assert_eq!(d.active, Some(current));
+            assert!(!d.navigation.loading());
         });
     }
     wait_for(&mut ui, |_| !path.exists());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn deleting_the_only_chat_skips_the_welcome_screen_while_opening(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, w, cx| {
+        d.confirm_delete(
+            Rc::new(SessionItem {
+                target: Target::Live(d.active.unwrap()),
+                title: "draft".into(),
+                pinned: false,
+                modified: None,
+            }),
+            w,
+            cx,
+        );
+    });
+    ui.cx
+        .simulate_prompt_answer(Locale::En.get(Key::DeleteChat));
+    ui.cx.run_until_parked();
+    ui.step(|d, _, _| {
+        assert!(d.active.is_none());
+        assert!(d.navigation.loading());
+    });
+    assert!(ui.cx.debug_bounds("open-project").is_none());
 }
 
 #[gpui::test]

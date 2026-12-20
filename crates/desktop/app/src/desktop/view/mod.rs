@@ -320,7 +320,7 @@ impl Render for Desktop {
                 main = main.children(self.alert(chat, cx));
             }
             main = main.child(self.workspace(w, chat, cx));
-        } else {
+        } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
         let dock = self.dock_view(w, cx);

@@ -110,9 +110,9 @@ fn open_archive(run: &mut Scenario) -> anyhow::Result<(ChatId, std::path::PathBu
 }
 
 #[gpui::test]
-fn deleting_the_last_chat_restores_the_previous_project_and_branch(cx: &mut TestAppContext) {
+fn deleting_the_last_chat_starts_a_new_chat_in_the_same_project(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::remove_chat, |run| {
-        let (original, archive) = open_archive(run)?;
+        let (_, archive) = open_archive(run)?;
         let label = run.step("delete active conversation", |d, w, cx| {
             let group = d.groups(cx).iter().find(|g| g.root == archive)?;
             let item = group
@@ -124,14 +124,17 @@ fn deleting_the_last_chat_restores_the_previous_project_and_branch(cx: &mut Test
             Some(d.lang.get(Key::DeleteChat))
         })?;
         run.app.simulate_prompt_answer(label);
-        run.step("return to the previous repository", |d, _, _| {
-            if d.active != Some(original) {
-                return None;
-            }
-            assert!(d.sidebar.contains(&archive));
-            assert_eq!(d.git_branch.as_deref()?, "current");
-            Some(())
-        })
+        run.step(
+            "show a new conversation in the same repository",
+            |d, _, _| {
+                let chat = &d.chats[&d.active?];
+                assert_eq!(chat.root, archive);
+                assert!(chat.is_new_conversation());
+                assert!(d.sidebar.contains(&archive));
+                assert_eq!(d.git_branch.as_deref()?, "archived");
+                Some(())
+            },
+        )
     });
 }
 

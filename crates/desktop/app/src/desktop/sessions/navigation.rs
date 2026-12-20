@@ -4,13 +4,18 @@ use std::path::PathBuf;
 
 impl Desktop {
     pub(in crate::desktop) fn activate(&mut self, i: ChatId, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get(&i) else {
+            return;
+        };
         if self.active != Some(i)
-            && let Some(chat) = self.chats.get(&i)
             && chat.read_only()
             && let Some(retry) = &chat.retry_writer
         {
             retry.notify_one();
         }
+        // Async opens already clear errors at start. A concurrent deletion can fail before attach.
+        self.error = None;
+        self.failed_open = None;
         self.show_chat(i, cx);
     }
 
@@ -34,8 +39,6 @@ impl Desktop {
         self.menu = None;
         self.set_active(Some(i), cx);
         self.trim_chats(cx);
-        self.error = None;
-        self.failed_open = None;
         cx.notify();
     }
 

@@ -113,11 +113,10 @@ impl Desktop {
             drop(chat.tx);
             self.navigation.track_shutdown(saved.clone(), chat.done);
             if self.active == Some(i) {
-                let next = self
-                    .navigation
-                    .most_recent(|key| self.chats[&key].root == root)
-                    .or_else(|| self.navigation.most_recent(|_| true));
-                self.set_active(next, cx);
+                self.set_active(None, cx);
+                if !self.navigation.loading() {
+                    self.open(root.clone(), None, cx);
+                }
             }
         }
         cx.notify();
