@@ -1,43 +1,45 @@
 ---
 import { typesafeI18nObject } from "typesafe-i18n";
 import { locale } from "../i18n";
-import {
-  FolderOpen,
-  PanelLeft,
-  PanelRight,
-  Maximize2,
-  Files,
-  FileDiff,
-  SquareTerminal,
-  ListChecks,
-  Globe,
-  Folder,
-  Plus,
-  Paperclip,
-  SquarePen,
-  Search,
-  FolderPlus,
-  SlidersHorizontal,
-  ChartColumn,
-  Ellipsis,
-  Copy,
-  GitFork,
-  Activity,
-  Check,
-  ArrowUp,
-  GitBranch,
-  ChevronDown,
-} from "@lucide/astro";
+import { Minus, Square, Ellipsis } from "@lucide/astro";
+import Oven from "../../../crates/desktop/icons/icons/brands/oven.svg";
+import DeepSeek from "../../../crates/desktop/icons/icons/brands/deepseek.svg";
+import FolderOpen from "../../../crates/desktop/icons/icons/ui/folder-open.svg";
+import Sidebar from "../../../crates/desktop/icons/icons/ui/sidebar.svg";
+import SidebarOpen from "../../../crates/desktop/icons/icons/ui/sidebar-open.svg";
+import Rightpanel from "../../../crates/desktop/icons/icons/ui/rightpanel.svg";
+import RightpanelOpen from "../../../crates/desktop/icons/icons/ui/rightpanel-open.svg";
+import Maximize from "../../../crates/desktop/icons/icons/ui/maximize.svg";
+import Files from "../../../crates/desktop/icons/icons/ui/files.svg";
+import Diff from "../../../crates/desktop/icons/icons/ui/diff.svg";
+import Terminal from "../../../crates/desktop/icons/icons/ui/terminal.svg";
+import Plan from "../../../crates/desktop/icons/icons/ui/plan.svg";
+import Language from "../../../crates/desktop/icons/icons/ui/language.svg";
+import Folder from "../../../crates/desktop/icons/icons/ui/folder.svg";
+import Plus from "../../../crates/desktop/icons/icons/ui/plus.svg";
+import Paperclip from "../../../crates/desktop/icons/icons/ui/paperclip.svg";
+import Search from "../../../crates/desktop/icons/icons/ui/search.svg";
+import FolderAdd from "../../../crates/desktop/icons/icons/ui/folder-add.svg";
+import Gear from "../../../crates/desktop/icons/icons/ui/gear.svg";
+import PieChart from "../../../crates/desktop/icons/icons/ui/pie-chart.svg";
+import Close from "../../../crates/desktop/icons/icons/ui/close.svg";
+import Forward from "../../../crates/desktop/icons/icons/ui/forward.svg";
+import Copy from "../../../crates/desktop/icons/icons/ui/copy.svg";
+import Fork from "../../../crates/desktop/icons/icons/ui/fork.svg";
+import Trace from "../../../crates/desktop/icons/icons/ui/trace.svg";
+import Check from "../../../crates/desktop/icons/icons/ui/check.svg";
+import Send from "../../../crates/desktop/icons/icons/ui/send.svg";
+import Down from "../../../crates/desktop/icons/icons/ui/down.svg";
 
 const { messages, lang } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.preview);
 const tools = [
   [m.explorer(), Files, "F"],
-  [m.changes(), FileDiff, "D"],
-  [m.terminal(), SquareTerminal, "T"],
-  [m.trace(), Activity, "R"],
-  [m.checklist(), ListChecks, "K"],
-  [m.browser(), Globe, "B"],
+  [m.changes(), Diff, "D"],
+  [m.terminal(), Terminal, "T"],
+  [m.trace(), Trace, "R"],
+  [m.checklist(), Plan, "K"],
+  [m.browser(), Language, "B"],
 ] as const;
 const sessions = [
   {
@@ -141,186 +143,225 @@ const codeParts = (text: string) =>
   aria-label={m.label()}
   class="relative mx-auto mt-12 hidden w-[94%] max-w-[1080px] lg:block"
 >
-  <div class="window relative flex min-h-[760px] overflow-hidden rounded-2xl text-left text-[13px] font-medium shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
-    <button
-      hidden
-      aria-controls="preview-sidebar"
-      aria-expanded="true"
-      aria-label={m.sidebar()}
-      class="toggle absolute top-1.5 left-2 grid size-11 place-items-center rounded-lg"
-    >
-      <PanelLeft size={17} />
-    </button>
-    <div hidden id="preview-sidebar" class="flex w-[23%] shrink-0 flex-col gap-2 bg-(--panel) px-4 pb-3">
-      <div class="flex h-14 items-center gap-2" aria-hidden="true">
-        <i class="size-3 rounded-full bg-[#fa605a]"></i>
-        <i class="size-3 rounded-full bg-[#f7bd49]"></i>
-        <i class="size-3 rounded-full bg-[#56c451]"></i>
-      </div>
-      <div class="nav-row" aria-hidden="true">
-        <SquarePen size={16} /> {m.newChat()} <kbd>⌘ N</kbd>
-      </div>
-      <div class="nav-row text-(--muted)" aria-hidden="true">
-        <Search size={16} /> {m.search()} <kbd>⌘ F</kbd>
-      </div>
-      <p class="nav-row text-(--muted)">
-        {m.projects()} <FolderPlus class="ml-auto" size={16} />
-      </p>
-      {projects.map((project) => (
-        <div class="mb-1">
-          <button
-            data-project={project}
-            aria-controls={"chats-" + project}
-            aria-expanded={project === first.project}
-            class="nav-row group w-full rounded-lg"
-          >
-            <FolderOpen class="group-aria-[expanded=false]:hidden" size={16} />
-            <Folder class="group-aria-expanded:hidden" size={16} />
-            {project}
-            <Ellipsis size={14} class="ml-auto text-(--muted)" />
-            <Plus size={15} />
-          </button>
-          <div id={"chats-" + project} hidden={project !== first.project}>
-            {sessions.map(
-              (s, i) =>
-                s.project === project && (
-                  <button
-                    data-chat={i}
-                    aria-pressed={i === 0}
-                    class="nav-row group w-full rounded-lg pl-4! text-left text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--ink)"
-                  >
-                    <span class="truncate">{s.title}</span>
-                    <Ellipsis size={14} class="ml-auto hidden shrink-0 group-aria-pressed:block" />
-                  </button>
-                ),
-            )}
-          </div>
+  <div class="window overflow-hidden rounded-2xl text-left text-[13px] shadow-[0_24px_64px_-20px_#58270845,0_0_0_6px_#ffffff50] ring-1 ring-black/10">
+    <div class="flex h-9 items-center gap-2 text-(--muted)">
+      <button
+        hidden
+        aria-controls="preview-sidebar"
+        aria-expanded="true"
+        aria-label={m.sidebar()}
+        class="group grid h-full w-10 place-items-center rounded-lg"
+      >
+        <Sidebar width={16} height={16} class="group-aria-expanded:hidden" />
+        <SidebarOpen width={16} height={16} class="hidden group-aria-expanded:block" />
+      </button>
+      <div aria-hidden="true" class="flex flex-1 items-center gap-5 pr-4">
+        Oven
+        {m
+          .menu()
+          .split(" ")
+          .map((item) => (
+            <span>{item}</span>
+          ))}
+        <div class="ml-auto flex gap-8 text-(--ink)">
+          <Minus size={14} />
+          <Square size={11} />
+          <Close width={18} height={18} />
         </div>
-      ))}
-      <div aria-hidden="true" class="mt-auto flex gap-1 border-t border-(--line) pt-2 text-(--muted)">
-        <span class="flex h-9 items-center gap-1.5 px-2">
-          <SlidersHorizontal size={18} /> {m.settings()}
-        </span>
-        <span class="flex h-9 items-center gap-1.5 px-2">
-          <ChartColumn size={18} /> {m.usage()}
-        </span>
       </div>
     </div>
-    <div class="@container flex min-w-0 flex-1 flex-col">
-      <div class="flex min-h-14 items-center border-b border-(--line) px-5 has-aria-[expanded=false]:pr-14">
-        <span data-title class="truncate pl-1">
-          {first.title}
-        </span>
-        <button
-          hidden
-          aria-controls="preview-workspace"
-          aria-expanded="false"
-          aria-label={m.workspace()}
-          title={m.workspace()}
-          class="absolute top-1.5 right-2 grid size-11 place-items-center rounded-lg aria-expanded:bg-(--faint)"
-        >
-          <PanelRight size={17} />
-        </button>
-      </div>
-      <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-5 pt-8 @2xl:px-14">
-        {sessions.map((s, i) => (
-          <div data-thread class="pb-6 text-sm font-normal @xl:text-[15px]/[1.65]" hidden={i !== 0}>
-            <p class="bubble">
-              {codeParts(s.prompt).map((part, i) => (i % 2 ? <code class="inline-code">{part}</code> : part))}
-            </p>
-            <div class="relative mt-6 pl-9">
-              <img src="/icon.svg" alt="Oven" width="24" height="24" class="absolute top-0 left-0" />
-              <p class="mb-3 leading-6">{s.plan}</p>
-              {[
-                m.read() + " " + s.changes[0].file,
-                m.edited() + " " + s.changes.map((c) => c.file).join(" " + m.and() + " "),
-                m.ran() + " " + s.command,
-              ].map((task, j) => (
-                <div class="flex items-start gap-2 py-1 text-[13px] text-(--muted)">
-                  <Check size={14} class="mt-0.5 shrink-0 text-(--good)" />
-                  <span class="[overflow-wrap:anywhere]">
-                    {task}
-                    {j === 1 && (
-                      <span class="ml-2 whitespace-nowrap font-mono text-(--good)">
-                        +{s.stats[0]} {s.stats[1] > 0 && <span class="text-(--bad)">−{s.stats[1]}</span>}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              ))}
-              <h3 class="mt-5 mb-2 text-lg font-bold">{s.title}</h3>
-              <ul class="ml-4 list-disc space-y-1">
-                {s.changes.map(({ file, note }) => (
-                  <li>
-                    <code class="inline-code">{file}</code> — {note}
-                  </li>
-                ))}
-              </ul>
-              <p class="mt-4">
-                <strong>{s.result}</strong>{" "}
-                {codeParts(s.summary).map((part, i) =>
-                  i % 2 ? <code class="inline-code">{part}</code> : part,
-                )}
-              </p>
-              {s.output && <pre class="mt-4 whitespace-pre-wrap rounded-lg bg-(--faint) px-4 py-3 font-mono text-[13px] leading-6">{s.output}</pre>}
-              <div class="mt-4 flex gap-4 text-(--muted)" aria-hidden="true">
-                <GitFork size={14} />
-                <Copy size={14} />
-              </div>
+    <div class="relative flex min-h-[724px]">
+      <div hidden id="preview-sidebar" class="flex w-[21%] shrink-0 flex-col gap-1 px-2 pb-2">
+        <p class="nav-row mb-2 h-12 text-(--muted)">
+          {m.projects()} <Search aria-label={m.search()} class="ml-auto" width={16} height={16} />
+          <FolderAdd width={16} height={16} />
+        </p>
+        {projects.map((project) => (
+          <div class="mb-1">
+            <button
+              data-project={project}
+              aria-controls={"chats-" + project}
+              aria-expanded={project === first.project}
+              class="nav-row group w-full rounded-lg"
+            >
+              <FolderOpen class="group-aria-[expanded=false]:hidden" width={16} height={16} />
+              <Folder class="group-aria-expanded:hidden" width={16} height={16} />
+              {project}
+            </button>
+            <div id={"chats-" + project} hidden={project !== first.project}>
+              {sessions.map(
+                (s, i) =>
+                  s.project === project && (
+                    <button
+                      data-chat={i}
+                      aria-pressed={i === 0}
+                      class="nav-row group w-full rounded-lg pl-8! text-left text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--ink)"
+                    >
+                      <span class="truncate">{s.title}</span>
+                      <Ellipsis size={14} class="ml-auto hidden shrink-0 group-aria-pressed:block" />
+                    </button>
+                  ),
+              )}
             </div>
           </div>
         ))}
-        <div aria-hidden="true" class="mt-auto select-none text-(--muted)">
-          <div class="rounded-xl border border-(--line) bg-(--faint) px-3 pt-3 pb-2">
-            <p class="px-1 text-[15px] font-normal">{m.placeholder()}</p>
-            <div class="mt-2 flex items-center gap-5">
-              <Paperclip size={18} class="shrink-0" />
-              <span class="flex items-center gap-1">
-                Agent <ChevronDown size={12} />
-              </span>
-              <span class="flex min-w-0 items-center gap-1">
-                <span class="truncate">mimo/mimo-v2.6-flash</span>
-                <ChevronDown class="shrink-0" size={12} />
-              </span>
-              <span class="ml-auto grid size-8 shrink-0 place-items-center rounded-full bg-(--selected)">
-                <ArrowUp size={18} />
-              </span>
+        <div aria-hidden="true" class="nav-row mt-auto text-(--muted)">
+          <Oven width={20} height={20} />
+          Oven
+          <span class="ml-auto" title={m.settings()}>
+            <Gear width={18} height={18} />
+          </span>
+          <span title={m.usage()}>
+            <PieChart width={18} height={18} />
+          </span>
+        </div>
+      </div>
+      <div class="@container flex min-w-0 flex-1 flex-col rounded-l-xl border border-(--line) bg-(--page)">
+        <div class="chat-header flex h-11 items-center gap-3 pl-4 pr-14">
+          <span data-title class="truncate font-bold">
+            {first.prompt}
+          </span>
+          <Down width={13} height={13} class="shrink-0" />
+          <span class="ml-auto flex items-center gap-1 text-(--muted)" aria-label={m.changes()}>
+            <Diff width={15} height={15} />
+            <span data-count>{first.changes.length}</span>
+          </span>
+        </div>
+        <div class="mx-auto flex w-full max-w-[1000px] flex-1 flex-col px-5 pt-3 @2xl:px-12">
+          {sessions.map((s, i) => (
+            <div
+              data-thread
+              data-prompt={s.prompt}
+              data-count={s.changes.length}
+              class="pb-6 text-sm font-normal @xl:text-[15px]/[1.65]"
+              hidden={i !== 0}
+            >
+              <p class="bubble">{s.prompt}</p>
+              <div class="relative mt-7">
+                <details class="group mb-5">
+                  <summary class="flex w-fit cursor-pointer items-center gap-2 text-sm text-(--muted)">
+                    {m.elapsed()} <Forward width={14} height={14} class="group-open:rotate-90" />
+                  </summary>
+                  <p class="my-3 leading-6">{s.plan}</p>
+                  {[
+                    m.read() + " " + s.changes[0].file,
+                    m.edited() + " " + s.changes.map((c) => c.file).join(" " + m.and() + " "),
+                    m.ran() + " " + s.command,
+                  ].map((task, j) => (
+                    <div class="flex items-start gap-2 py-1 text-[13px] text-(--muted)">
+                      <Check width={14} height={14} class="mt-0.5 shrink-0 text-(--good)" />
+                      <span class="[overflow-wrap:anywhere]">
+                        {task}
+                        {j === 1 && (
+                          <span class="ml-2 whitespace-nowrap font-mono text-(--good)">
+                            +{s.stats[0]} {s.stats[1] > 0 && <span class="text-(--bad)">−{s.stats[1]}</span>}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </details>
+                <p class="mb-4">{s.title}</p>
+                <div class="overflow-hidden rounded-lg border border-(--line)">
+                  <table class="w-full table-fixed border-collapse text-left">
+                    <thead class="bg-(--panel)">
+                      <tr>
+                        <th>{m.file()}</th>
+                        <th>{m.changes()}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.changes.map(({ file, note }) => (
+                        <tr class="border-t border-(--line) even:bg-(--faint)">
+                          <td>
+                            <code class="inline-code">{file}</code>
+                          </td>
+                          <td>{note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p class="mt-4">
+                  <strong>{s.result}</strong>{" "}
+                  {codeParts(s.summary).map((part, i) =>
+                    i % 2 ? <code class="inline-code">{part}</code> : part,
+                  )}
+                </p>
+                {s.output && <pre class="mt-4 whitespace-pre-wrap rounded-lg bg-(--faint) px-4 py-3 font-mono text-[13px] leading-6">{s.output}</pre>}
+                <div class="mt-4 flex gap-4 text-(--muted)" aria-hidden="true">
+                  <Fork width={14} height={14} />
+                  <Copy width={14} height={14} />
+                </div>
+              </div>
             </div>
-          </div>
-          <div class="flex h-10 items-center gap-1 px-1 text-xs">
-            <GitBranch size={13} /> <span data-branch>main</span>
-            <span class="ml-auto">{m.context()}</span>
+          ))}
+          <div aria-hidden="true" class="mt-auto select-none text-(--muted)">
+            <div class="rounded-[22px] border border-(--line) bg-(--faint) px-3 pt-3 pb-2 shadow-[0_0_40px_#00000030]">
+              <p class="px-1 text-[15px] font-normal">{m.placeholder()}</p>
+              <div class="mt-2 flex items-center gap-5">
+                <Paperclip width={18} height={18} class="shrink-0" />
+                <span class="flex items-center gap-1">
+                  Agent <Down width={12} height={12} />
+                </span>
+                <span class="flex min-w-0 items-center gap-1">
+                  <DeepSeek width={14} height={14} class="shrink-0" />
+                  <span class="truncate">deepseek/deepseek-flash</span>
+                  <Down class="shrink-0" width={12} height={12} />
+                </span>
+                <span class="ml-auto grid size-8 shrink-0 place-items-center rounded-full bg-(--selected)">
+                  <Send width={18} height={18} />
+                </span>
+              </div>
+            </div>
+            <div class="flex h-10 items-center gap-1 px-1 text-xs">
+              <Fork width={13} height={13} /> <span data-branch>main</span>
+              <span class="ml-auto">{m.context()}</span>
+              <i class="size-3.5 rounded-full border-2 border-(--selected) border-t-(--muted)"></i>
+              <span class="ml-2">{m.cache()}</span>
+              <i class="size-3.5 rounded-full border-2"></i>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-    <div hidden id="preview-workspace" class="flex w-[31%] shrink-0 flex-col border-l border-(--line)">
-      <div
-        aria-hidden="true"
-        class="flex h-14 items-center justify-between border-b border-(--line) pr-15 pl-4"
+      <button
+        hidden
+        aria-controls="preview-workspace"
+        aria-expanded="false"
+        aria-label={m.workspace()}
+        title={m.workspace()}
+        class="group absolute top-0.5 right-2 z-10 grid size-10 place-items-center rounded-lg text-(--muted)"
       >
-        <Plus size={15} class="text-(--muted)" />
-        <Maximize2 size={16} />
-      </div>
-      <div class="mx-auto flex w-full max-w-[348px] flex-1 flex-col justify-center px-4 pb-14 text-sm">
-        <p class="mb-3 text-center">{m.openTool()}</p>
-        <ul class="font-normal">
-          {tools.map(([label, Icon, key]) => (
-            <li class="nav-row h-9">
-              <Icon size={16} />
-              {label}
-              <kbd aria-hidden="true" class="grid size-5 place-items-center bg-(--faint)">
-                {key}
-              </kbd>
-            </li>
-          ))}
-        </ul>
+        <Rightpanel width={17} height={17} class="group-aria-expanded:hidden" />
+        <RightpanelOpen width={17} height={17} class="hidden group-aria-expanded:block" />
+      </button>
+      <div hidden id="preview-workspace" class="flex w-[31%] shrink-0 flex-col bg-(--page)">
+        <div
+          aria-hidden="true"
+          class="flex h-11 items-center justify-between border-b border-(--line) pl-4 pr-13"
+        >
+          <Plus width={15} height={15} class="text-(--muted)" />
+          <Maximize width={16} height={16} />
+        </div>
+        <div class="mx-auto flex w-full max-w-[348px] flex-1 flex-col justify-center px-4 pb-14 text-sm">
+          <p class="mb-3 text-center">{m.openTool()}</p>
+          <ul class="font-normal">
+            {tools.map(([label, Icon, key]) => (
+              <li class="nav-row h-9">
+                <Icon width={16} height={16} />
+                {label}
+                <kbd aria-hidden="true" class="grid size-5 place-items-center bg-(--faint)">
+                  {key}
+                </kbd>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     </div>
   </div>
 </figure>
 <style>
-  /* Use the native dark palette regardless of the surrounding page theme. */
   .window {
     color-scheme: dark;
     --page: #202022;
@@ -335,8 +376,18 @@ const codeParts = (text: string) =>
     --code: #fdba74;
     --good: #86efac;
     --bad: #fca5a5;
-    background: var(--page);
+    background: var(--panel);
     color: var(--ink);
+    font-family: "Segoe UI", system-ui, sans-serif;
+  }
+  th,
+  td {
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+  }
+  th + th,
+  td + td {
+    border-left: 1px solid var(--line);
   }
   .nav-row {
     display: flex;
@@ -362,18 +413,19 @@ const codeParts = (text: string) =>
   button:hover:not([aria-pressed="true"]) {
     background: var(--hover);
   }
-  .toggle {
-    color: var(--muted);
+  .window:has(#preview-workspace:not([hidden])) .chat-header {
+    padding-right: 1.5rem;
   }
-  .toggle[aria-expanded="true"] {
-    left: calc(23% - 53px);
+  /* GPUI tints monochrome SVGs with the foreground color. */
+  .window :global([stroke="black"]) {
+    stroke: currentColor;
   }
-  .toggle[aria-expanded="false"] ~ div [data-title] {
-    padding-left: 40px;
+  .window :global([fill="black"]) {
+    fill: currentColor;
   }
   .inline-code {
-    background: var(--faint);
     color: var(--code);
+    background: var(--faint);
     padding: 2px;
     overflow-wrap: anywhere;
     font: inherit;
@@ -382,9 +434,9 @@ const codeParts = (text: string) =>
   .bubble {
     margin-left: auto;
     width: fit-content;
-    border-radius: 1rem 1rem 0.25rem 1rem;
+    border-radius: 1.5rem;
     background: var(--bubble);
-    padding: 0.75rem 1rem;
+    padding: 0.625rem 1rem;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -399,7 +451,8 @@ const codeParts = (text: string) =>
 
   function openChat(index: number) {
     const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
-    title.textContent = selected.textContent;
+    title.textContent = threads[index].dataset.prompt!;
+    root.querySelector("[data-count]")!.textContent = threads[index].dataset.count!;
 
     chats.forEach((chat) => chat.setAttribute("aria-pressed", String(chat === selected)));
     projects.forEach((project) => {

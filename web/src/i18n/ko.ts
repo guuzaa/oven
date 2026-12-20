@@ -199,7 +199,11 @@ export default {
     settings: "설정",
     usage: "사용량",
     placeholder: "작업을 설명하거나 @로 프로젝트 파일을 참조하세요…",
-    context: "컨텍스트 1%",
+    context: "컨텍스트",
+    cache: "캐시 적중",
+    menu: "파일 편집 보기 대화 창 도움말",
+    elapsed: "21.8초 소요",
+    file: "파일",
   },
   live: {
     missing: "이 버전에는 포함되지 않음",

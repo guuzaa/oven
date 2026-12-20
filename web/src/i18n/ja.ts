@@ -197,7 +197,11 @@ export default {
     settings: "設定",
     usage: "使用量",
     placeholder: "タスクを入力するか、@ でファイルを参照…",
-    context: "コンテキスト 1%",
+    context: "コンテキスト",
+    cache: "キャッシュヒット",
+    menu: "ファイル 編集 表示 チャット ウィンドウ ヘルプ",
+    elapsed: "所要時間 21.8秒",
+    file: "ファイル",
   },
   live: {
     missing: "このバージョンには含まれていません",

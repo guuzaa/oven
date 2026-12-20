@@ -6,7 +6,8 @@ import Rich from "../components/Rich.astro";
 import Layout from "../layouts/Layout.astro";
 import Preview from "../components/Preview.astro";
 import Install from "../components/Install.astro";
-import { ArrowRight, Download, Terminal, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
+import { ArrowRight, Download, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
+import Terminal from "../../../crates/desktop/icons/icons/ui/terminal.svg";
 const { messages, lang, prefix } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.home);
 const description = m.description();
@@ -49,7 +50,7 @@ export function getStaticPaths() {
           <span>{m.desktop()}</span>
         </a>
         <a class="action outline-action" href="#install">
-          <Terminal size={17} />
+          <Terminal width={17} height={17} stroke="currentColor" />
           {m.cli()}
         </a>
       </div>

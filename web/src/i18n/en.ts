@@ -199,7 +199,11 @@ export default {
     settings: "Settings",
     usage: "Usage",
     placeholder: "Describe a task or type @ to mention a project file…",
-    context: "Context 1%",
+    context: "Context",
+    cache: "Cache hit",
+    menu: "File Edit View Chat Window Help",
+    elapsed: "Worked for 21.8s",
+    file: "File",
   },
   live: {
     missing: "Not included in this release",

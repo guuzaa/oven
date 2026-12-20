@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "web/**"
+      - "crates/desktop/icons/icons/**/*.svg"
       - "CHANGELOG.md"
       - "examples/plugins/review.js"
       - "docs/hooks.md"
