@@ -1,4 +1,4 @@
-//! Protocol v2 appends draft bytes in metadata order after the JSON frame.
+//! Draft bytes follow the JSON frame in metadata order.
 //! Persisted messages are always metadata-only and read from the shared store.
 use super::{LIMIT, read, send};
 use anyhow::{Error, Result};

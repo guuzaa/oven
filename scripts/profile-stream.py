@@ -133,7 +133,7 @@ api_key="fixture"
                     length, = struct.unpack('!I', reader.read(4))
                     return json.loads(reader.read(length))
 
-                assert receive() == 2
+                assert receive() == 1
                 directory.sendall(struct.pack('!I', 11) + b'"Directory"')
                 assert any(item['active'] for item in receive()['Directory'])
                 start = clock()

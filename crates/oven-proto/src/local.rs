@@ -4,7 +4,7 @@ use crate::{AppEventKind, AppState, Command, CommandResult};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
