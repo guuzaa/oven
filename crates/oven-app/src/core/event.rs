@@ -25,8 +25,19 @@ const UI_EVENT_CAPACITY: usize = 512;
 #[derive(Clone, Default)]
 pub(crate) struct Subscribers(Arc<Mutex<Routes>>);
 
+/// Ordered replay boundaries are private to the session owner. A watch
+/// receiver can skip the idle state between two consecutive commands.
+#[derive(Clone)]
+pub enum SessionEvent {
+    Published(Arc<AppEvent>),
+    Submitted(oven_proto::QueuedInput),
+    HistoryCommitted,
+    InputFinished,
+}
+
 #[derive(Default)]
 struct Routes {
+    sessions: Vec<mpsc::UnboundedSender<SessionEvent>>,
     frontends: Vec<mpsc::UnboundedSender<Arc<AppEvent>>>,
     ui: Option<broadcast::Sender<Arc<AppEvent>>>,
     trace: Option<TraceTask>,
@@ -35,6 +46,12 @@ struct Routes {
 impl Subscribers {
     fn lock(&self) -> std::sync::MutexGuard<'_, Routes> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn subscribe_session(&self) -> mpsc::UnboundedReceiver<SessionEvent> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.lock().sessions.push(tx);
+        rx
     }
 
     pub(crate) fn subscribe_bounded(&self) -> broadcast::Receiver<Arc<AppEvent>> {
@@ -192,11 +209,19 @@ impl EventBus {
         }
     }
 
+    pub(crate) fn replay_boundary(&self, item: impl Fn() -> SessionEvent) {
+        self.subscribers
+            .lock()
+            .sessions
+            .retain(|tx| tx.send(item()).is_ok());
+    }
+
     pub(crate) fn emit(&self, kind: AppEventKind) {
         // Serialize fan-out and trace shutdown under one lock. Skip events
         // that the trace writer would discard before they enter its queue.
         let mut routes = self.subscribers.lock();
         let Routes {
+            sessions,
             frontends,
             ui,
             trace,
@@ -224,13 +249,14 @@ impl EventBus {
             }
         }
         let ui = ui.as_ref().filter(|sender| sender.receiver_count() > 0);
-        if frontends.is_empty() && ui.is_none() && trace_sender.is_none() {
+        if sessions.is_empty() && frontends.is_empty() && ui.is_none() && trace_sender.is_none() {
             return;
         }
         let event = Arc::new(AppEvent { kind });
         if let Some(ui) = ui {
             let _ = ui.send(Arc::clone(&event));
         }
+        sessions.retain(|tx| tx.send(SessionEvent::Published(event.clone())).is_ok());
         frontends.retain(|subscriber| subscriber.send(Arc::clone(&event)).is_ok());
         if let Some(tx) = trace_sender {
             let _ = tx.send(event);
@@ -281,6 +307,17 @@ impl EventBus {
 /// The wall-clock time of a moment on the monotonic clock.
 fn wall_clock_at(elapsed_ms: u64) -> u64 {
     oven_host::now_ms().saturating_sub(oven_host::monotonic_ms().saturating_sub(elapsed_ms))
+}
+
+impl Subscribers {
+    pub(crate) fn forward(&self, kind: AppEventKind) {
+        let event = Arc::new(AppEvent { kind });
+        let mut routes = self.lock();
+        if let Some(tx) = &routes.ui {
+            let _ = tx.send(event.clone());
+        }
+        routes.frontends.retain(|tx| tx.send(event.clone()).is_ok());
+    }
 }
 
 #[cfg(test)]

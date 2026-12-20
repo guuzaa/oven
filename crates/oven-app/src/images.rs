@@ -1,5 +1,8 @@
 //! Imported images are immutable snapshots. Only the digest and metadata travel in records.
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader as Decoder};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, Limits,
+    codecs::{jpeg, png},
+};
 use oven_llm::{ContentBlock, ImageReader, ImageRef, ImageSource};
 use sha2::{Digest, Sha256};
 use std::{
@@ -39,26 +42,36 @@ fn dimensions(width: u32, height: u32) -> Result<(), String> {
     Ok(())
 }
 
+// Attachments accept only PNG and JPEG. Select their codecs directly so
+// building with Desktop does not pull unrelated image codecs into the CLI.
+fn decoder(bytes: &[u8]) -> Result<(ImageFormat, Box<dyn ImageDecoder + '_>), String> {
+    let format = image::guess_format(bytes).map_err(|_| "Choose a PNG or JPEG image")?;
+    let reader = Cursor::new(bytes);
+    let mut decoder: Box<dyn ImageDecoder + '_> = match format {
+        ImageFormat::Png => {
+            let decoder = png::PngDecoder::with_limits(reader, Limits::default())
+                .map_err(|e| e.to_string())?;
+            if decoder.is_apng().map_err(|e| e.to_string())? {
+                return Err("Animated PNG is not supported".into());
+            }
+            Box::new(decoder)
+        }
+        ImageFormat::Jpeg => Box::new(jpeg::JpegDecoder::new(reader).map_err(|e| e.to_string())?),
+        _ => return Err("Choose a PNG or JPEG image".into()),
+    };
+    decoder
+        .set_limits(Limits::default())
+        .map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    dimensions(w, h)?;
+    Ok((format, decoder))
+}
+
 pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, String> {
     if bytes.len() > MAX_BYTES {
         return Err("Image exceeds 10 MiB".into());
     }
-    let format = match image::guess_format(bytes) {
-        Ok(f @ (ImageFormat::Png | ImageFormat::Jpeg)) => f,
-        _ => return Err("Choose a PNG or JPEG image".into()),
-    };
-    if format == ImageFormat::Png
-        && image::codecs::png::PngDecoder::new(Cursor::new(bytes))
-            .and_then(|decoder| decoder.is_apng())
-            .map_err(|e| e.to_string())?
-    {
-        return Err("Animated PNG is not supported".into());
-    }
-    let mut decoder = Decoder::with_format(Cursor::new(bytes), format)
-        .into_decoder()
-        .map_err(|e| e.to_string())?;
-    let (w, h) = decoder.dimensions();
-    dimensions(w, h)?;
+    let (format, mut decoder) = decoder(bytes)?;
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut pixels = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     pixels.apply_orientation(orientation);
@@ -73,11 +86,13 @@ pub fn from_rgba(width: u32, height: u32, bytes: Vec<u8>) -> Result<ImageRef, St
 }
 
 fn snapshot(pixels: DynamicImage, format: ImageFormat) -> Result<ImageRef, String> {
-    let mut output = Cursor::new(Vec::new());
-    pixels
-        .write_to(&mut output, format)
-        .map_err(|e| e.to_string())?;
-    let data = output.into_inner();
+    let mut data = Vec::new();
+    match format {
+        ImageFormat::Png => pixels.write_with_encoder(png::PngEncoder::new(&mut data)),
+        ImageFormat::Jpeg => pixels.write_with_encoder(jpeg::JpegEncoder::new(&mut data)),
+        _ => return Err("Choose a PNG or JPEG image".into()),
+    }
+    .map_err(|e| e.to_string())?;
     if data.len() > MAX_BYTES {
         return Err("Processed image exceeds 10 MiB".into());
     }
@@ -147,12 +162,9 @@ fn verify(image: &ImageRef, data: &[u8]) -> Result<(), String> {
     if image.bytes != data.len() || image.id != format!("{:x}", Sha256::digest(data)) {
         return Err("Image attachment checksum mismatch".into());
     }
-    let format = image::guess_format(data).map_err(|e| e.to_string())?;
+    let (format, decoder) = decoder(data)?;
     if format.to_mime_type() != image.media_type
-        || Decoder::with_format(Cursor::new(data), format)
-            .into_dimensions()
-            .map_err(|e| e.to_string())?
-            != (image.width, image.height)
+        || decoder.dimensions() != (image.width, image.height)
     {
         return Err("Image attachment metadata mismatch".into());
     }
@@ -172,6 +184,35 @@ impl ImageReader for Assets {
         verify(image, &data)?;
         Ok(data.into())
     }
+}
+
+/// Bind already persisted assets to the local session store without
+/// transferring the entire image history for every new subscriber.
+pub fn bind_history(state: &mut oven_proto::AppState) -> Result<(), String> {
+    let Some(id) = &state.levels.session.id else {
+        return Ok(());
+    };
+    if state.history.is_empty() {
+        return Ok(());
+    }
+    let dir = crate::dirs::sessions_dir().ok_or("missing session store")?;
+    let path = crate::session::Session::file_path(&dir, id).map_err(|e| e.to_string())?;
+    for row in Arc::make_mut(&mut state.history) {
+        bind(&path, &mut Arc::make_mut(&mut row.message).content);
+    }
+    Ok(())
+}
+
+/// Verify the original encoded snapshot, without re-encoding lossy JPEGs.
+pub fn bind_draft(image: &mut ImageRef, bytes: Vec<u8>) -> Result<(), String> {
+    validate(std::slice::from_ref(image))?;
+    dimensions(image.width, image.height)?;
+    if !matches!(image.media_type.as_str(), "image/jpeg" | "image/png") {
+        return Err("Unsupported attachment type".into());
+    }
+    verify(image, &bytes)?;
+    image.reader = Some(Arc::new(Draft(bytes.into())));
+    Ok(())
 }
 
 pub(crate) fn bind(path: &Path, blocks: &mut [ContentBlock]) {
@@ -225,21 +266,21 @@ pub fn preview_pixels(
     height: u32,
 ) -> Result<image::RgbImage, String> {
     let data = image.read()?;
-    Ok(image::load_from_memory(&data)
+    Ok(DynamicImage::from_decoder(decoder(&data)?.1)
         .map_err(|e| e.to_string())?
         .resize(width, height, image::imageops::FilterType::Triangle)
         .to_rgb8())
 }
 
 pub fn thumbnail(bytes: &[u8], size: u32) -> Result<Vec<u8>, String> {
-    let thumb = image::load_from_memory(bytes)
+    let thumb = DynamicImage::from_decoder(decoder(bytes)?.1)
         .map_err(|e| e.to_string())?
         .thumbnail(size, size);
-    let mut output = Cursor::new(Vec::new());
+    let mut output = Vec::new();
     thumb
-        .write_to(&mut output, ImageFormat::Png)
+        .write_with_encoder(png::PngEncoder::new(&mut output))
         .map_err(|e| e.to_string())?;
-    Ok(output.into_inner())
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -248,6 +289,28 @@ mod tests {
     use crate::session::Session;
     use oven_llm::Message;
     use oven_proto::Record;
+
+    #[test]
+    fn attachment_codecs_preserve_existing_png_and_jpeg_snapshots() {
+        let pixels = DynamicImage::ImageRgb8(image::RgbImage::from_fn(8, 4, |x, y| {
+            image::Rgb([x as u8 * 30, y as u8 * 60, 128])
+        }));
+        for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+            let mut legacy = Cursor::new(Vec::new());
+            pixels.write_to(&mut legacy, format).unwrap();
+            let image = snapshot(pixels.clone(), format).unwrap();
+            assert_eq!(&*image.read().unwrap(), legacy.get_ref().as_slice());
+            let mut imported = from_bytes(legacy.get_ref()).unwrap();
+            assert_eq!(imported.media_type, format.to_mime_type());
+            let bytes = imported.read().unwrap().to_vec();
+            imported.reader = None;
+            bind_draft(&mut imported, bytes).unwrap();
+            assert_eq!(
+                preview_pixels(&imported, 4, 4).unwrap().dimensions(),
+                (4, 2)
+            );
+        }
+    }
 
     #[test]
     fn preview_and_png_thumbnail_preserve_aspect_ratio() {

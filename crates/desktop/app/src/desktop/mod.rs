@@ -101,6 +101,34 @@ impl Desktop {
         )
     }
 
+    fn follow_directory(&self, cx: &mut Context<Self>) {
+        let (tx, mut directory) = tokio::sync::watch::channel(Vec::new());
+        self.workers.rt.spawn(async move {
+            while !tx.is_closed() {
+                if oven_client::directory(tx.clone()).await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        });
+        cx.spawn(async move |view, cx| {
+            while directory.changed().await.is_ok() {
+                let list = directory.borrow_and_update().clone();
+                if view
+                    .update(cx, |s, cx| {
+                        let roots = s.sidebar.directory(list);
+                        s.sync_saved_chats(cx);
+                        s.load_history(roots, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
     fn refresh_timestamps(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.timestamps_visible() {
             self.sidebar.revision += 1;
@@ -162,6 +190,9 @@ impl Desktop {
                 }
             })
             .detach();
+        }
+        if !cx.is_test() {
+            desktop.follow_directory(cx);
         }
         // Relative timestamps should advance even when all chats are idle.
         cx.spawn(async move |view, cx| {
@@ -318,10 +349,25 @@ impl Desktop {
 
     fn set_active(&mut self, next: Option<ChatId>, cx: &mut Context<Self>) {
         let previous = std::mem::replace(&mut self.active, next);
+        if previous != next {
+            if let Some(chat) = previous.and_then(|i| self.chats.get(&i))
+                && let Some(visible) = &chat.visible
+            {
+                visible.send_replace(false);
+            }
+            if let Some(chat) = next.and_then(|i| self.chats.get_mut(&i))
+                && let Some(visible) = &chat.visible
+            {
+                visible.send_replace(true);
+            }
+        }
         self.workspace_return = None;
         self.refocus = true;
         self.git_branch = None;
         let Some(id) = next else { return };
+        if self.chats[&id].tx.is_closed() {
+            self.reconnect_chat(id, cx);
+        }
         self.navigation.touch(id);
         let root = self.chats[&id].root.clone();
         if self.sidebar.activate(&root) {

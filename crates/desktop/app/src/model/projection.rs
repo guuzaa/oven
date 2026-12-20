@@ -63,6 +63,11 @@ impl Projection {
             plugin_notice: initial.plugin_notice,
         }
     }
+    pub fn resume(&mut self, app: &oven_app::App) {
+        let processed = self.frame.commands_processed;
+        *self = Self::new(app.state(), app.startup_notice());
+        self.frame.commands_processed = processed;
+    }
     pub fn snapshot(&self) -> Frame {
         let mut frame = self.frame.clone();
         if frame.awaiting_turn
@@ -74,6 +79,15 @@ impl Projection {
     }
     pub fn event(&mut self, kind: &AppEventKind) {
         match kind {
+            AppEventKind::HistoryChanged {
+                reason: oven_app::HistoryChangeReason::External,
+            } => {
+                self.frame.live.clear();
+                self.submitted = None;
+                self.frame.awaiting_turn = false;
+                self.frame.step = None;
+                self.turn = Default::default();
+            }
             AppEventKind::InputStarted(queued) => {
                 // Deferred inputs are echoed only when the scheduler starts them.
                 // The watch channel can skip the idle frame between two turns.

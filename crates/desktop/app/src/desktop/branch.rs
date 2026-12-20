@@ -104,7 +104,7 @@ impl Desktop {
         !chat.read_only()
             && !self.branching
             && self.deleting.is_none()
-            && chat.frame.levels.session.id.is_some()
+            && chat.saved_id().is_some()
             && !matches!(
                 chat.frame.levels.phase,
                 oven_app::AppPhase::Compacting { .. } | oven_app::AppPhase::ShuttingDown
@@ -210,7 +210,7 @@ impl Desktop {
         if !self.can_branch(c) {
             return;
         }
-        let Some(source) = c.frame.levels.session.id.clone() else {
+        let Some(source) = c.saved_id().map(str::to_owned) else {
             return;
         };
         let Some(mut branch) = Branch::at(&c.frame.history.rows, index, edited) else {

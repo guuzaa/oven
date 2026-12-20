@@ -1,0 +1,199 @@
+//! The local session owner. Both binaries can re-exec themselves in this
+//! mode, so neither installation needs the other binary on PATH.
+mod runtime;
+mod session;
+mod stream;
+mod transport;
+use anyhow::{Result, ensure};
+use oven_app::{App, AppBuilder, AppState};
+use oven_client::wire::{self, read, send};
+use oven_proto::local::{Action, Open, Summary, Update, VERSION};
+use session::Request;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{Mutex, mpsc, watch};
+use tokio::time::timeout;
+pub use transport::serve;
+
+#[derive(Clone, Default)]
+struct Directory(watch::Sender<BTreeMap<u64, Summary>>);
+impl Directory {
+    fn publish(&self, app: &App, state: &AppState) {
+        let Some(id) = app.live_id() else { return };
+        let summary = Summary {
+            root: app.root().to_owned(),
+            id,
+            title: state.levels.session.title.clone(),
+            persisted: state.levels.session.persisted,
+            active: session::busy(state),
+            waiting: state.pending_request.is_some(),
+        };
+        self.0.send_if_modified(|map| {
+            if map.get(&app.id().0) == Some(&summary) {
+                return false;
+            }
+            map.insert(app.id().0, summary);
+            true
+        });
+    }
+}
+
+#[derive(Clone)]
+struct Session {
+    app: App,
+    tx: mpsc::Sender<Request>,
+    amnesia: bool,
+}
+
+#[derive(Default)]
+struct Server {
+    opening: Mutex<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
+    sessions: Mutex<Vec<Session>>,
+    directory: Directory,
+}
+impl Server {
+    async fn attach<S: AsyncRead + AsyncWrite + Unpin>(
+        self: &Arc<Self>,
+        io: &mut S,
+        root: PathBuf,
+        id: Option<String>,
+        amnesia: bool,
+        client: u64,
+        output: mpsc::Sender<Arc<Update>>,
+    ) -> Result<mpsc::Sender<Request>> {
+        // Serialize restores of the same ID only. A slow opener (plugins,
+        // environment handshake) must not block unrelated sessions.
+        let _opening = if let Some(key) = &id {
+            let mut map = self.opening.lock().await;
+            map.retain(|_, v| v.strong_count() > 0);
+            let gate = map
+                .get(key)
+                .and_then(std::sync::Weak::upgrade)
+                .unwrap_or_default();
+            map.insert(key.clone(), Arc::downgrade(&gate));
+            drop(map);
+            Some(gate.lock_owned().await)
+        } else {
+            None
+        };
+        let existing = if let Some(key) = &id {
+            self.sessions
+                .lock()
+                .await
+                .iter()
+                .find(|session| session.app.live_id().as_ref() == Some(key))
+                .cloned()
+        } else {
+            None
+        };
+        let tx = if let Some(session) = existing {
+            ensure!(
+                !amnesia || session.amnesia,
+                "Cannot join a session with memory enabled using --amnesia. Open a new session or wait for this runtime to close."
+            );
+            ensure!(
+                session.app.root() == root,
+                "this session is open in a different workspace"
+            );
+            session.tx
+        } else {
+            send(io, &Update::NeedEnvironment).await?;
+            let env = timeout(
+                Duration::from_secs(4),
+                read::<_, oven_host::environment::Environment>(io),
+            )
+            .await??;
+            let (tx, rx) = mpsc::channel(64);
+            let app = runtime::Launch {
+                root,
+                id,
+                amnesia,
+                env,
+            }
+            .start(self.clone(), rx)
+            .await?;
+            self.sessions.lock().await.push(Session {
+                app,
+                tx: tx.clone(),
+                amnesia,
+            });
+            tx
+        };
+        tx.send(Request::Join(client, output))
+            .await
+            .map_err(|_| anyhow::anyhow!("session closing, reconnect"))?;
+        Ok(tx)
+    }
+    async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
+        self: Arc<Self>,
+        mut io: S,
+        client: u64,
+    ) -> Result<()> {
+        send(&mut io, &VERSION).await?;
+        let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
+        let Open::Session { root, id, amnesia } = open else {
+            let mut changes = self.directory.0.subscribe();
+            let mut b = [0u8; 1];
+            loop {
+                let entries = changes.borrow_and_update().values().cloned().collect();
+                send(&mut io, &Update::Directory(entries)).await?;
+                tokio::select! {
+                    result=changes.changed()=>result?,
+                    _=tokio::io::AsyncReadExt::read(&mut io,&mut b)=>return Ok(()),
+                }
+            }
+        };
+        ensure!(root.is_absolute() && root.is_dir(), "invalid workspace");
+        let (output, mut updates) = mpsc::channel(512);
+        let tx = match self
+            .attach(&mut io, root, id, amnesia, client, output)
+            .await
+        {
+            Ok(tx) => tx,
+            Err(e) => return send(&mut io, &Update::Error(e.to_string())).await,
+        };
+        let (mut reader, mut writer) = tokio::io::split(io);
+        let incoming = async {
+            while let Ok(action) = wire::read_action(&mut reader).await {
+                if matches!(action, Action::Detach)
+                    || tx.send(Request::Call(client, action)).await.is_err()
+                {
+                    break;
+                }
+            }
+        };
+        let outgoing = async {
+            while let Some(msg) = updates.recv().await {
+                if !matches!(
+                    timeout(
+                        Duration::from_secs(5),
+                        wire::send_update(&mut writer, Arc::unwrap_or_clone(msg))
+                    )
+                    .await,
+                    Ok(Ok(()))
+                ) {
+                    break;
+                }
+            }
+        };
+        tokio::select! {_=incoming=>{},_=outgoing=>{}}
+        let _ = tx.send(Request::Leave(client)).await;
+        Ok(())
+    }
+}
+
+pub fn init() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == wire::SERVER_ARG)
+    {
+        oven_app::log::init_server();
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(anyhow::Error::from)
+            .and_then(|rt| rt.block_on(transport::serve()));
+        oven_app::log::shutdown();
+        std::process::exit(i32::from(result.is_err()));
+    }
+}

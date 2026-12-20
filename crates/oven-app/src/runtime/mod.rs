@@ -147,7 +147,12 @@ impl Runtime {
                 () = self.shared.shutdown.cancelled() => break,
                 // A live command can race the end of a turn.
                 () = self.control.next() => continue,
-                () = std::future::ready(()), if self.shared.inbox().has_input() => self.shared.inbox().pop(),
+                () = std::future::ready(()), if self.shared.inbox().has_input() => {
+                    // Publish ownership before removing the last queue entry. Image
+                    // persistence can yield before the model turn begins.
+                    self.control.prepare_input();
+                    self.shared.inbox().pop()
+                },
                 () = std::future::ready(()), if self.should_wake() => None,
                 Some(()) = self.wake_rx.recv() => {
                     self.control.sync_subagents();
@@ -168,15 +173,12 @@ impl Runtime {
             });
             match input {
                 Some((input, deferred)) => {
-                    if deferred
-                        && matches!(
-                            input.input,
-                            Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
-                        )
-                    {
-                        self.emit(AppEventKind::InputStarted(input.clone()));
-                    }
-                    self.handle(input).await
+                    self.input_started(&input, deferred);
+                    self.handle(input).await;
+                    self.control.finish_input();
+                    self.shared
+                        .events
+                        .replay_boundary(|| crate::SessionEvent::InputFinished);
                 }
                 None => self.start_turn(None).await,
             }
@@ -185,6 +187,23 @@ impl Runtime {
         if let Some(writer) = self.control.writer.take() {
             drop(self.control);
             writer.finish().await;
+        }
+    }
+
+    fn input_started(&self, input: &QueuedInput, deferred: bool) {
+        if matches!(
+            input.input,
+            Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
+        ) {
+            if deferred {
+                self.emit(AppEventKind::InputStarted(input.clone()));
+            } else {
+                // Already echoed at submission. A late subscriber needs
+                // it only once this input actually starts running.
+                self.shared
+                    .events
+                    .replay_boundary(|| crate::SessionEvent::Submitted(input.clone()));
+            }
         }
     }
 
@@ -526,6 +545,9 @@ impl Runtime {
                 .map(SessionStore::state)
                 .unwrap_or_default();
         });
+        self.shared
+            .events
+            .replay_boundary(|| crate::SessionEvent::HistoryCommitted);
     }
 
     pub(crate) async fn apply_slash(&mut self, outcome: CommandOutcome) {

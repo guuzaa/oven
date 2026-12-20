@@ -14,6 +14,9 @@ name = "render"
 harness = false
 
 [dependencies]
+oven-client.workspace = true
+oven-host.workspace = true
+oven-server.workspace = true
 oven-models.workspace = true
 oven-ui.workspace = true
 oven-app = { workspace = true }

@@ -10,13 +10,18 @@ use tokio::sync::broadcast;
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
 fn isolated(test: &str, run: impl Future<Output = ()>) {
-    if std::env::var_os("OVEN_TEST_CHILD").is_some() {
+    if in_test_home(test) {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             tokio::time::timeout(Duration::from_secs(15), run)
                 .await
                 .unwrap()
         });
-        return;
+    }
+}
+
+pub(crate) fn in_test_home(test: &str) -> bool {
+    if std::env::var_os("OVEN_TEST_CHILD").is_some() {
+        return true;
     }
     let home = tempdir::TempDir::new("oven-desktop").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -38,6 +43,7 @@ fn isolated(test: &str, run: impl Future<Output = ()>) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    false
 }
 
 #[test]
@@ -335,4 +341,68 @@ fn large_edits_keep_order_and_counts_across_chunk_boundaries() {
             .all(|chunk| chunk.body.lines().count() <= 48)
     );
     assert_eq!(file.diff(), format!("{diff}\n- 删除\n+ 替换"));
+}
+
+#[test]
+fn shared_session_visibility_transfers_control_both_ways() {
+    isolated(
+        "runtime::tests::shared_session_visibility_transfers_control_both_ways",
+        async {
+            let root = std::env::current_dir().unwrap();
+            let server = tokio::spawn(oven_server::serve());
+            while !oven_client::wire::directory().unwrap().join("pid").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let (quit, stop) = watch::channel(false);
+            let (ready, rx) = tokio::sync::oneshot::channel();
+            let desktop = tokio::spawn(connect_with(root.clone(), None, stop, ready, true));
+            let mut connection = rx.await.unwrap().unwrap();
+            let id = connection
+                .frames
+                .borrow()
+                .levels
+                .session
+                .id
+                .clone()
+                .unwrap();
+            let terminal = oven_client::open(&root, Some(&id), false).await.unwrap();
+            let _events = terminal.subscribe();
+            assert!(terminal.is_read_only());
+            let mut state = terminal.watch_state();
+            // Both channels may be ready on the same poll. All commands
+            // must settle before the terminal inherits the controller.
+            for _ in 0..8 {
+                connection
+                    .send
+                    .send(Command::Submit {
+                        input: Input::Slash {
+                            name: "mode".into(),
+                            args: String::new(),
+                        },
+                    })
+                    .unwrap();
+            }
+            connection.visible.send(false).unwrap();
+            state
+                .wait_for(|s| !s.levels.session.read_only)
+                .await
+                .unwrap();
+            assert_eq!(connection.frames.borrow().commands_processed, 8);
+            connection.visible.send(true).unwrap();
+            connection
+                .frames
+                .wait_for(|f| f.levels.session.read_only)
+                .await
+                .unwrap();
+            terminal.shutdown().await;
+            connection
+                .frames
+                .wait_for(|f| !f.levels.session.read_only)
+                .await
+                .unwrap();
+            quit.send(true).unwrap();
+            desktop.await.unwrap();
+            server.await.unwrap().unwrap();
+        },
+    );
 }

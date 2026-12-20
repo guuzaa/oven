@@ -41,6 +41,7 @@ impl Rename {
 }
 
 pub struct Connection {
+    pub visible: watch::Sender<bool>,
     pub rename: mpsc::UnboundedSender<Rename>,
     pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
     pub retry_writer: std::sync::Arc<tokio::sync::Notify>,
@@ -50,16 +51,31 @@ pub struct Connection {
 pub async fn connect(
     root: PathBuf,
     id: Option<String>,
+    quit: watch::Receiver<bool>,
+    ready: tokio::sync::oneshot::Sender<anyhow::Result<Connection>>,
+) {
+    connect_with(root, id, quit, ready, !cfg!(test)).await
+}
+
+async fn connect_with(
+    root: PathBuf,
+    id: Option<String>,
     mut quit: watch::Receiver<bool>,
     ready: tokio::sync::oneshot::Sender<anyhow::Result<Connection>>,
+    shared: bool,
 ) {
     let result = async {
         anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
         anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
-        let mut builder = AppBuilder::new(root);
-        builder.load_config().await?;
-        builder.load_memory().await;
-        Ok((builder.open_session(id.as_deref()).await?, builder))
+        let mut builder = AppBuilder::new(root.clone());
+        let app = if !shared {
+            builder.load_config().await?;
+            builder.load_memory().await;
+            builder.open_session(id.as_deref()).await?
+        } else {
+            oven_client::open(&root, id.as_deref(), false).await?
+        };
+        Ok((app, builder))
     }
     .await;
     let (mut app, builder) = match result {
@@ -70,7 +86,9 @@ pub async fn connect(
         }
     };
     let memory = builder.memory_store();
-    let mut reader = id.filter(|_| app.is_read_only()).map(|id| (builder, id));
+    let mut reader = id
+        .filter(|_| !app.is_connected() && app.is_read_only())
+        .map(|id| (builder, id));
     let retry_writer = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut events = app.subscribe_bounded();
     let mut state = app.watch_state();
@@ -79,7 +97,9 @@ pub async fn connect(
     let (send, mut commands) = mpsc::unbounded_channel();
     let (rename, mut renames) = mpsc::unbounded_channel::<Rename>();
     let (tx, frames) = watch::channel(projection.snapshot());
+    let (visible, mut visibility) = watch::channel(true);
     let _ = ready.send(Ok(Connection {
+        visible,
         rename,
         retry_writer: retry_writer.clone(),
         send,
@@ -95,6 +115,42 @@ pub async fn connect(
         tokio::select! {
             _ = quit.changed() => break,
             _ = tx.closed() => break,
+            result = visibility.changed(), if app.is_connected() => {
+                if result.is_err() { break }
+                if *visibility.borrow_and_update() { continue }
+                // UI commands and visibility use different channels. A hide
+                // must not overtake submissions accepted by the composer.
+                while let Ok(command) = commands.try_recv() {
+                    apply_command(&app, &mut projection, command).await;
+                }
+                while let Ok(request) = renames.try_recv() {
+                    request.apply(&app).await;
+                }
+                drain_events(&mut events, &mut projection);
+                projection.reconcile(&state.borrow_and_update());
+                tx.send_replace(projection.snapshot());
+                let saved = app.session_id();
+                app.shutdown().await;
+                tokio::select! {
+                    _ = quit.changed() => break,
+                    _ = tx.closed() => break,
+                    result = visibility.wait_for(|v| *v) => if result.is_err() { break },
+                }
+                match oven_client::open(app.root(), saved.as_deref(), false).await {
+                    Ok(next) => {
+                        app = next;
+                        events = app.subscribe_bounded();
+                        state = app.watch_state();
+                        projection.resume(&app);
+                        pending = false;
+                    }
+                    Err(e) => {
+                        projection.event(&AppEventKind::Error { message: e.to_string() });
+                        tx.send_replace(projection.snapshot());
+                        break;
+                    }
+                }
+            }
             Some(request) = renames.recv() => {
                 request.apply(&app).await;
                 pending = false;
@@ -119,8 +175,7 @@ pub async fn connect(
             }
             command = commands.recv() => {
                 let Some(command) = command else { break };
-                let command = classify_command(&app, command);
-                projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
+                apply_command(&app, &mut projection, command).await;
                 pending = false;
             }
             _ = tokio::time::sleep_until(next_frame), if pending => {}
@@ -155,6 +210,11 @@ pub async fn connect(
         request.apply(&app).await;
     }
     app.shutdown().await;
+}
+
+async fn apply_command(app: &App, projection: &mut Projection, command: Command) {
+    let command = classify_command(app, command);
+    projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
 }
 
 fn classify_command(app: &App, command: Command) -> Command {
@@ -197,4 +257,4 @@ fn drain_events(events: &mut Receiver<std::sync::Arc<AppEvent>>, projection: &mu
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

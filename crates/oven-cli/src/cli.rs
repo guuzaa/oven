@@ -71,6 +71,9 @@ impl Cli {
         if !self.chat.r#continue {
             return None;
         }
+        if let Some(id) = oven_client::latest(&self.dir).await {
+            return Some(id);
+        }
         let dir = dirs::sessions_dir()?;
         match session::recent_session_id(&dir, &self.dir).await {
             Ok(id) => id,
@@ -79,15 +82,6 @@ impl Cli {
                 None
             }
         }
-    }
-
-    async fn builder(&self) -> AppBuilder {
-        let mut builder = App::builder(&self.dir);
-        if let Err(e) = builder.load_config().await {
-            eprintln!("warning: loading config: {e}");
-        }
-        self.load_memory(&mut builder).await;
-        builder
     }
 
     async fn load_memory(&self, builder: &mut AppBuilder) {
@@ -118,8 +112,7 @@ impl Cli {
     }
 
     async fn interactive(&self, session: Option<&str>) -> ExitCode {
-        let builder = self.builder().await;
-        let app = match builder.open_session(session).await {
+        let app = match oven_client::open(&self.dir, session, self.chat.amnesia).await {
             Ok(app) => app,
             Err(err) => {
                 tracing::error!(error = %err, "failed to open session");
@@ -174,7 +167,7 @@ impl Cli {
         self.terminal(None)
     }
 
-    #[tokio::main]
+    #[tokio::main(flavor = "current_thread")]
     async fn terminal(&self, command: Option<commands::Command>) -> ExitCode {
         log::init();
         let code = if let Some(command) = command {

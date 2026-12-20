@@ -131,6 +131,7 @@ impl Desktop {
         };
         let frame = conn.frames.borrow_and_update().clone();
         let mut chat = Chat::new(root, modified, frame, conn.send, conn.memory, done, cx);
+        chat.visible = Some(conn.visible);
         chat.retry_writer = Some(conn.retry_writer);
         chat.rename = Some(conn.rename);
         self.chats.insert(i, chat);
@@ -174,14 +175,21 @@ impl Desktop {
         let Some(session) = chat.frame.levels.session.id.clone() else {
             return;
         };
+        if chat.reconnecting {
+            return;
+        }
+        chat.reconnecting = true;
         let (ready, done) = self.workers.open(chat.root.clone(), Some(session), None);
         chat.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
             let Some(chat) = s.chats.get_mut(&i) else {
                 return;
             };
+            chat.reconnecting = false;
             match result {
                 Ok(conn) => {
+                    // Navigation may have moved on while the session was opening.
+                    conn.visible.send_replace(s.active == Some(i));
                     let mut frames = chat.reconnect(conn);
                     s.apply_frame(i, frames.borrow_and_update().clone(), cx);
                     Self::watch_frames(i, frames, cx);
@@ -244,10 +252,12 @@ impl Desktop {
         {
             self.refocus = true
         }
+        if self.sidebar.promote(i, chat) {
+            self.save_pins(cx);
+        }
         if finished && self.active == Some(i) {
             self.refresh_branch(i, cx);
         }
-        self.promote_pin(i, cx);
         self.trim_chats(cx);
         if notify {
             Self::schedule_notice_expiry(i, cx);

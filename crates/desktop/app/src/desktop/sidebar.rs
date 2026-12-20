@@ -82,7 +82,10 @@ pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group
 
 pub(super) struct Sidebar {
     pub revision: u64,
+    remote: Vec<oven_client::Summary>,
     saved: runtime::ProjectHistory,
+    scan: u64,
+    last_scan: HashMap<PathBuf, u64>,
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
     pub(super) recent: Arc<Vec<PathBuf>>,
@@ -123,7 +126,10 @@ impl Sidebar {
             filtering: false,
             recent: Default::default(),
             loading_history: true,
+            remote: Vec::new(),
             saved: Default::default(),
+            scan: 0,
+            last_scan: HashMap::new(),
             removed: Default::default(),
             expanded: Default::default(),
             pins: Pins {
@@ -143,6 +149,103 @@ impl Sidebar {
     }
     pub fn timestamps_visible(&self) -> bool {
         self.open && (!self.expanded.is_empty() || self.filtering)
+    }
+    pub fn directory(&mut self, list: Vec<oven_client::Summary>) -> Vec<PathBuf> {
+        let mut roots = HashSet::new();
+        for old in &self.remote {
+            if !list
+                .iter()
+                .any(|new| new.root == old.root && new.id == old.id)
+            {
+                roots.insert(old.root.clone());
+            }
+        }
+        for new in list.iter().filter(|s| !s.active) {
+            let old = self
+                .remote
+                .iter()
+                .find(|s| s.root == new.root && s.id == new.id);
+            // A short turn may finish before we see its active notification.
+            if old.is_some_and(|s| s.active) || new.persisted && !old.is_some_and(|s| s.persisted) {
+                roots.insert(new.root.clone());
+            }
+        }
+        self.merge_recent(
+            list.iter()
+                .filter(|s| s.active || s.persisted)
+                .map(|s| s.root.clone())
+                .collect(),
+        );
+        self.remote = list;
+        roots.into_iter().collect()
+    }
+    // After detach the last frame is frozen. Only local operations and
+    // the directory can tell us whether the chat is still busy.
+    pub(super) fn idle(&self, chat: &Chat) -> bool {
+        if !chat.detached() {
+            return chat.idle();
+        }
+        chat.locally_idle()
+            && chat
+                .frame
+                .levels
+                .session
+                .id
+                .as_deref()
+                .is_none_or(|id| self.remote_status(&chat.root, id).is_none())
+    }
+
+    pub(super) fn can_evict(&self, chat: &Chat, cx: &App) -> bool {
+        self.idle(chat) && chat.can_drop_local_state(cx)
+    }
+
+    pub(super) fn unused_composer(&self, chat: &Chat, cx: &App) -> bool {
+        chat.saved_id().is_none()
+            && chat.show_empty_chat()
+            && chat.composer.last.is_empty()
+            && self.can_evict(chat, cx)
+    }
+
+    fn remote_session(&self, root: &Path, id: &str) -> Option<&oven_client::Summary> {
+        self.remote.iter().find(|s| s.root == root && s.id == id)
+    }
+
+    pub(super) fn remote_draft(&self, root: &Path, id: &str) -> bool {
+        self.remote_session(root, id).is_some_and(|s| !s.persisted)
+    }
+
+    fn remote_status(&self, root: &Path, id: &str) -> Option<Key> {
+        self.remote_session(root, id).filter(|s| s.active).map(|s| {
+            if s.waiting {
+                Key::Waiting
+            } else {
+                Key::Running
+            }
+        })
+    }
+    pub(super) fn status(&self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> Option<Key> {
+        let chat = match target {
+            Target::Saved(root, id) => return self.remote_status(root, id),
+            Target::Live(i) => &live[i],
+        };
+        // Hidden chats keep drafts and their last frame, but are unsubscribed.
+        if chat.detached() {
+            return self.remote_status(&chat.root, chat.frame.levels.session.id.as_deref()?);
+        }
+        if chat.pending().is_some() {
+            Some(Key::Waiting)
+        } else if chat.frame.levels.phase.is_active()
+            || chat
+                .frame
+                .levels
+                .subagents
+                .iter()
+                .any(|n| n.status.is_active())
+        {
+            Some(Key::Running)
+        } else {
+            None
+        }
     }
     pub fn merge_recent(&mut self, roots: Vec<PathBuf>) {
         self.invalidate();
@@ -203,8 +306,22 @@ impl Sidebar {
         self.saved.get(root)
     }
     pub fn update_history(&mut self, entries: runtime::ProjectHistory) {
+        self.finish_scan(0, entries);
+    }
+    pub fn begin_scan(&mut self) -> u64 {
+        self.scan += 1;
+        self.scan
+    }
+    pub fn finish_scan(&mut self, scan: u64, entries: runtime::ProjectHistory) {
         self.invalidate();
-        self.saved.extend(entries);
+        // The startup scan (0) or an earlier refresh can finish out of order.
+        for (root, rows) in entries {
+            let last = self.last_scan.entry(root.clone()).or_default();
+            if scan >= *last {
+                *last = scan;
+                self.saved.insert(root, rows);
+            }
+        }
     }
     pub fn remember(&mut self, root: PathBuf, id: String, item: runtime::SavedChat) {
         self.invalidate();
@@ -254,11 +371,7 @@ impl Sidebar {
     }
     pub fn pinned(&self, id: ChatId, c: &Chat) -> bool {
         self.draft_pinned(id)
-            || c.frame
-                .levels
-                .session
-                .id
-                .as_ref()
+            || c.saved_id()
                 .is_some_and(|key| self.pins.saved.contains(key))
     }
     pub fn draft_pinned(&self, id: ChatId) -> bool {
@@ -268,8 +381,22 @@ impl Sidebar {
         self.invalidate();
         self.pins.drafts.remove(&id);
     }
-    pub fn promote(&mut self, id: ChatId, key: Option<&str>) -> bool {
-        let changed = self.pins.promote(id, key);
+    pub fn promote(&mut self, id: ChatId, chat: &mut Chat) -> bool {
+        // The last frame can precede the first commit. A short-lived
+        // runtime may already have left the directory by the next scan.
+        if !chat.frame.levels.session.persisted
+            && chat.detached()
+            && let Some(key) = chat.frame.levels.session.id.as_deref()
+        {
+            chat.frame.levels.session.persisted = self.remote_session(&chat.root, key).map_or_else(
+                || {
+                    self.history(&chat.root)
+                        .is_some_and(|rows| rows.contains_key(key))
+                },
+                |summary| summary.persisted,
+            );
+        }
+        let changed = self.pins.promote(id, chat.saved_id());
         if changed {
             self.invalidate();
         }
@@ -278,12 +405,17 @@ impl Sidebar {
     pub fn toggle_pin(&mut self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> bool {
         self.invalidate();
         let id = match target {
-            Target::Saved(_, key) => key,
+            Target::Saved(root, key) => {
+                if self.remote_draft(root, key) {
+                    return false;
+                }
+                key.as_str()
+            }
             Target::Live(chat) => {
                 let Some(c) = live.get(chat) else {
                     return false;
                 };
-                let Some(key) = &c.frame.levels.session.id else {
+                let Some(key) = c.saved_id() else {
                     if !self.pins.drafts.remove(chat) {
                         self.pins.drafts.insert(*chat);
                     }
@@ -293,7 +425,7 @@ impl Sidebar {
             }
         };
         if !self.pins.saved.remove(id) {
-            self.pins.saved.insert(id.clone());
+            self.pins.saved.insert(id.to_owned());
         }
         true
     }
@@ -318,10 +450,6 @@ impl Sidebar {
         cx: &App,
     ) -> Vec<Group> {
         let query = self.search.read(cx).text.trim().to_lowercase();
-        let live_ids: std::collections::HashSet<_> = live
-            .values()
-            .filter_map(|c| c.frame.levels.session.id.as_deref())
-            .collect();
         let mut counts = HashMap::new();
         for path in self.recent.iter() {
             *counts.entry(path.file_name()).or_insert(0usize) += 1;
@@ -345,9 +473,17 @@ impl Sidebar {
                     return Some(group);
                 }
                 let chats = &mut group.chats;
+                let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
-                    if active != Some(i) && !self.draft_pinned(i) && c.unused_composer(cx) {
+                    if active != Some(i)
+                        && !self.draft_pinned(i)
+                        && self.unused_composer(c, cx)
+                        && self.status(&Target::Live(i), live).is_none()
+                    {
                         continue;
+                    }
+                    if let Some(id) = c.frame.levels.session.id.as_deref() {
+                        live_ids.insert(id);
                     }
                     let title = c.title(lang);
                     if folder_match || title.to_lowercase().contains(&query) {
@@ -357,6 +493,20 @@ impl Sidebar {
                             title: title.into(),
                             modified: c.modified,
                         }))
+                    }
+                }
+                for remote in self.remote.iter().filter(|s| &s.root == root && s.active) {
+                    if !live_ids.insert(&remote.id) {
+                        continue;
+                    }
+                    let title = remote.title.as_deref().unwrap_or(&remote.id);
+                    if folder_match || title.to_lowercase().contains(&query) {
+                        chats.push(std::rc::Rc::new(Item {
+                            target: Target::Saved(root.clone(), remote.id.clone()),
+                            pinned: self.pins.saved.contains(&remote.id),
+                            title: title.to_owned().into(),
+                            modified: Some(std::time::SystemTime::now()),
+                        }));
                     }
                 }
                 let limit = query.is_empty().then(|| self.session_limit(root));
@@ -375,7 +525,7 @@ impl Sidebar {
                         }))
                     }
                 }
-                sort_chats(chats, |id| live[&id].frame.levels.session.id.as_deref());
+                sort_chats(chats, |id| live[&id].saved_id());
                 if !folder_match && chats.is_empty() {
                     return None;
                 }

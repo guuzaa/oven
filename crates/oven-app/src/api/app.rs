@@ -19,7 +19,9 @@ use crate::core::event::Subscribers;
 use crate::runtime::mailbox::Mailbox;
 use crate::runtime::shared::Shared;
 
+pub mod bridge;
 mod reader;
+use oven_proto::local::Action;
 
 #[derive(Clone)]
 struct Driver {
@@ -36,6 +38,7 @@ struct Driver {
 pub struct App {
     id: AppId,
     driver: Option<Driver>,
+    remote: Option<bridge::Remote>,
     subscribers: Subscribers,
     join: Arc<Mutex<Option<JoinHandle<()>>>>,
     root: PathBuf,
@@ -70,6 +73,7 @@ impl App {
             join: Arc::new(Mutex::new(Some(join))),
             root,
             state: shared.state.subscribe(),
+            remote: None,
             driver: Some(Driver { mailbox, shared }),
             startup_notice: None,
         }
@@ -87,12 +91,16 @@ impl App {
     }
 
     pub fn is_read_only(&self) -> bool {
-        self.driver.is_none()
+        self.state.borrow().levels.session.read_only
     }
 
     fn post(&self, command: Command) {
         if let Some(driver) = &self.driver {
             driver.mailbox.post(command);
+        } else if let Some(remote) = &self.remote
+            && !self.is_read_only()
+        {
+            remote.post(command);
         }
     }
 
@@ -131,6 +139,20 @@ impl App {
                     name: name.into(),
                     args: args.trim().into(),
                 };
+            }
+        }
+        if let Some(remote) = &self.remote {
+            if let Some(shell) = crate::ShellInput::parse(text) {
+                return Input::Shell(shell.command().unwrap_or_default().to_owned());
+            }
+            if let Some(body) = text.trim_start().strip_prefix('/') {
+                let (name, args) = body.split_once(char::is_whitespace).unwrap_or((body, ""));
+                if remote.slash.iter().any(|(cmd, _)| cmd == name) {
+                    return Input::Slash {
+                        name: name.into(),
+                        args: args.trim().into(),
+                    };
+                }
             }
         }
         match &self.driver {
@@ -199,17 +221,33 @@ impl App {
     /// the bus published, so a stream of text deltas and a tool result cost
     /// one reference count rather than a copy each.
     pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Arc<AppEvent>> {
-        self.subscribers.subscribe()
+        let rx = self.subscribers.subscribe();
+        if let Some(remote) = &self.remote {
+            remote.subscribed.notify_one();
+        }
+        rx
+    }
+
+    /// For a session owner that also maintains an in-flight replay buffer.
+    pub fn subscribe_session(&self) -> mpsc::UnboundedReceiver<crate::SessionEvent> {
+        self.subscribers.subscribe_session()
     }
 
     /// Subscribe to a bounded stream for views that may stop draining events.
     /// On `Lagged`, resubscribe before reading [Self::state].
     /// Transient deltas are not replayed. Use [Self::subscribe] for lossless consumers.
     pub fn subscribe_bounded(&self) -> broadcast::Receiver<Arc<AppEvent>> {
-        self.subscribers.subscribe_bounded()
+        let rx = self.subscribers.subscribe_bounded();
+        if let Some(remote) = &self.remote {
+            remote.subscribed.notify_one();
+        }
+        rx
     }
 
     pub fn slash_commands(&self) -> Vec<(String, String)> {
+        if let Some(remote) = &self.remote {
+            return remote.slash.as_ref().clone();
+        }
         let Some(driver) = &self.driver else {
             return Vec::new();
         };
@@ -300,6 +338,15 @@ impl App {
 
     /// Update only the named session, even if the user clears the chat concurrently.
     pub async fn rename_session(&self, id: &str, title: Option<String>) -> Result<(), AppError> {
+        if let Some(remote) = &self.remote {
+            return remote
+                .request(Action::Rename {
+                    id: id.to_owned(),
+                    title,
+                })
+                .await
+                .map(drop);
+        }
         let driver = self
             .driver
             .as_ref()
@@ -332,6 +379,12 @@ impl App {
     /// Applies one protocol command. The single entry a frontend needs: a
     /// transport turns what it received into a [`Command`] and hands it here.
     pub async fn apply(&self, command: Command) -> Result<CommandResult, AppError> {
+        if let Some(remote) = &self.remote {
+            if self.is_read_only() {
+                return Err(crate::session::SessionError::ReadOnly.into());
+            }
+            return remote.request(Action::Apply(command)).await;
+        }
         let driver = self
             .driver
             .as_ref()
@@ -342,6 +395,10 @@ impl App {
     /// Shuts the runtime down and reports how many queued prompts were
     /// dropped without ever running, so a frontend can say so.
     pub async fn shutdown(&self) -> usize {
+        if let Some(remote) = &self.remote {
+            let _ = remote.request(Action::Detach).await;
+            return 0;
+        }
         if let Some(driver) = &self.driver {
             driver.shared.shutdown.cancel();
         }

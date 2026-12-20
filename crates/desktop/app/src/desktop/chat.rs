@@ -65,6 +65,8 @@ pub(super) struct Chat {
     pub(super) modified: Option<std::time::SystemTime>,
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
+    pub(super) visible: Option<tokio::sync::watch::Sender<bool>>,
+    pub(super) reconnecting: bool,
     pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
     pub(super) rename: Option<mpsc::UnboundedSender<super::runtime::Rename>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
@@ -138,6 +140,8 @@ impl Chat {
             modified,
             root,
             tx,
+            visible: None,
+            reconnecting: false,
             retry_writer: None,
             rename: None,
             done,
@@ -240,7 +244,12 @@ impl Chat {
             .as_ref()
             .filter(|p| Some(p.id) != self.feedback.replying)
     }
-    pub(super) fn can_evict(&self, cx: &App) -> bool {
+    pub(super) fn saved_id(&self) -> Option<&str> {
+        let session = &self.frame.levels.session;
+        session.id.as_deref().filter(|_| session.persisted)
+    }
+
+    pub(super) fn can_drop_local_state(&self, cx: &App) -> bool {
         self.dock.terminal.is_none()
             && !self.dock.unsaved(cx)
             && !self.notes.busy
@@ -249,14 +258,7 @@ impl Chat {
             && !self.composer.importing
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
-            && (self.frame.history.rows.is_empty() || self.frame.levels.session.id.is_some())
-            && self.idle()
-    }
-    pub(super) fn unused_composer(&self, cx: &App) -> bool {
-        self.frame.levels.session.id.is_none()
-            && self.show_empty_chat()
-            && self.composer.last.is_empty()
-            && self.can_evict(cx)
+            && (self.frame.history.rows.is_empty() || self.saved_id().is_some())
     }
 
     // Waiting for a mode or model command does not start a conversation.
@@ -266,14 +268,19 @@ impl Chat {
             && self.frame.pending.is_none()
     }
 
+    pub(super) fn locally_idle(&self) -> bool {
+        !self.reconnecting
+            && (self.tx.is_closed()
+                || !self.setup.configuring && self.commands_sent == self.frame.commands_processed)
+    }
+
     pub(super) fn idle(&self) -> bool {
-        self.tx.is_closed()
-            || (self.frame.levels.phase.is_idle()
-                && !self.frame.awaiting_turn
-                && self.frame.queued_inputs.is_empty()
-                && self.frame.pending.is_none()
-                && !self.setup.configuring
-                && self.commands_sent == self.frame.commands_processed)
+        self.locally_idle()
+            && (self.tx.is_closed()
+                || self.frame.levels.phase.is_idle()
+                    && !self.frame.awaiting_turn
+                    && self.frame.queued_inputs.is_empty()
+                    && self.frame.pending.is_none())
     }
     pub(super) fn update(&mut self, frame: Frame, cx: &mut App) {
         // A reply in flight hides the card, but the draft still belongs to
@@ -382,8 +389,15 @@ impl Chat {
         self.frame.levels.session.read_only
     }
 
+    pub(super) fn detached(&self) -> bool {
+        self.visible
+            .as_ref()
+            .is_some_and(|v| !*v.borrow() || v.is_closed())
+    }
+
     // Release the writer while retaining local fields, attachments and workspace tabs.
     pub(super) fn disconnect(&mut self) -> tokio::sync::oneshot::Receiver<()> {
+        self.visible = None;
         self.tx = mpsc::unbounded_channel().0;
         std::mem::replace(&mut self.done, tokio::sync::oneshot::channel().1)
     }
@@ -393,14 +407,17 @@ impl Chat {
         conn: super::runtime::Connection,
     ) -> tokio::sync::watch::Receiver<Frame> {
         self.commands_sent = 0;
+        self.feedback = Feedback::default();
+        self.composer.submission = None;
         self.tx = conn.send;
+        self.visible = Some(conn.visible);
         self.retry_writer = Some(conn.retry_writer);
         self.rename = Some(conn.rename);
         self.notes.store = conn.memory;
         conn.frames
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
-        if self.read_only() {
+        if self.read_only() || self.detached() {
             return false;
         }
         self.dismiss_error();

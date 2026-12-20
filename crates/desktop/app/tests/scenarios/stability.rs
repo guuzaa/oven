@@ -509,7 +509,7 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
     let remove = bounds(&mut ui.cx, "remove-image-0");
     ui.cx.simulate_click(remove.center(), Default::default());
     ui.chat(|chat, _, cx| {
-        assert!(!chat.can_evict(cx));
+        assert!(!chat.can_drop_local_state(cx));
         assert!(chat.can_submit_message(cx));
         chat.send(cx);
         assert!(chat.composer.attachments.is_empty());

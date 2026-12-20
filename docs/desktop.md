@@ -27,7 +27,8 @@ and Esc to go back. Menus follow the language selected in Settings.
   the chat in the sidebar. A blank name restores the original title.
   Oven stores a custom title in the conversation’s `session_meta.title`
   field. Renaming preserves the messages and last activity time. A read-only
-  conversation needs writer access before you can rename it.
+  conversation needs writer access before you can rename it. You can
+  rename an inactive chat from the sidebar if no other writer holds it.
 - **Window** manages the application window. **Help** links to the guide,
   website, repository, release notes and issue tracker.
 
@@ -144,12 +145,18 @@ On Windows use Installed apps.
 Removing the desktop package also removes the bundled CLI. Keep the user
 and project data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
 
-**Shared conversations.** The first terminal or desktop window to open a
-saved conversation can write to it. Additional readers follow saved history.
-In-flight responses and approvals stay in the writing window. You can draft
-a message and attach files in a read-only chat. Send stays disabled until
-the writer closes and you switch back to the chat. Your draft stays local
-and waits for you to send it.
+**Shared conversations.** Open a running conversation in the sidebar to
+follow live output. The first client controls sending, cancellation and
+approvals. When it leaves, the longest-connected reader takes control.
+Switching chats sends any commands you already submitted before leaving
+the previous session. Unsent drafts and attachments stay local. The sidebar
+continues to show running tasks and pending approvals. Completed terminal
+chats appear in project history even while the terminal remains open.
+If a connection fails, select the cached chat again to retry with your
+draft intact. Browsing the sidebar does not hold a session open. If everyone
+leaves during a turn, reopen it within **60 seconds** to continue. After that Oven cancels unfinished work. An idle
+session closes immediately. See [sharing a session](oven-cli.md#sharing-an-interactive-session)
+for environment inheritance and crash recovery.
 
 **Known limits.**
 Windows, clean-machine installation, native IME behavior and real-provider
@@ -342,6 +349,12 @@ Each folder starts with six chats, with pinned chats first. The selected
 chat, running chats and chats awaiting a reply stay visible even if this
 takes more than six rows. Choose **More** to see the next six. Searching
 includes chats you haven't expanded with **More**.
+
+Pin a blank chat to keep it when switching conversations. Until its first
+save, the pin lasts only in the current window. After Oven saves the first
+turn, the pin survives restarts even if the turn finished in the background.
+You can delete a completed background chat directly from the sidebar once
+other clients have released it.
 
 Use the filter icon to search projects and conversation titles, including
 collapsed folders. Type a query, use ↑/↓ to select a chat and press Enter
@@ -711,12 +724,9 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
 
 ## Attaching a window
 
-1. Use `AppBuilder::open_interactive()` for provider setup. Open a saved
-   conversation with `open_session`. Opening a persisted session attempts
-   a nonblocking OS lock on a sibling .lock file before reading history.
-   A busy lock opens a read-only view. The file remains after
-   shutdown. The OS releases the lock when the writer closes. Both clients
-   need the locking implementation for mutual exclusion.
+1. Use `oven_client::open` to start or join a local runtime. The server
+   owns the App and its writer lock. The OS lock also protects saved
+   sessions against concurrent deletion and older standalone writers.
 2. Call `subscribe_bounded()` before reading `state()`, which includes `pending_request`.
    Drop any watch borrow before querying the runtime or awaiting work.
    Reconcile questions, approvals and loop limits by turn and request ID.

@@ -8,11 +8,11 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REDIRECTS: usize = 10;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
-static CLIENT: LazyLock<Client> = LazyLock::new(http_client);
+thread_local! {static CLIENT: LazyLock<Client> = LazyLock::new(http_client);}
 pub async fn get(raw: &str) -> Result<serde_json::Value, String> {
     let url = &parse_url(raw)?;
     let response = CLIENT
-        .get(url.clone())
+        .with(|client| client.get(url.clone()))
         .send()
         .await
         .map_err(|err| format!("web_fetch: {}: {}", public_url(url), err.without_url()))?;
@@ -26,7 +26,7 @@ pub async fn get(raw: &str) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({"content_type": content_type,"body":body}))
 }
 fn http_client() -> Client {
-    Client::builder()
+    crate::environment::http(Client::builder())
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::limited(MAX_REDIRECTS))
         .user_agent(USER_AGENT)

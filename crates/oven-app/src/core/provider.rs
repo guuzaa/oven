@@ -140,7 +140,10 @@ fn build_client_with(
     if let Some(u) = &base_url {
         builder = builder.base_url(u);
     }
-    Ok(builder.build()?)
+    let client = oven_host::environment::http(reqwest::Client::builder())
+        .build()
+        .map_err(|e| AppError::Provider(e.to_string()))?;
+    Ok(builder.http_client(client).build()?)
 }
 
 #[cfg(test)]

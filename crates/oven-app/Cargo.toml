@@ -9,6 +9,9 @@ rust-version = { workspace = true }
 workspace = true
 
 [dependencies]
+reqwest.workspace = true
+# rmcp uses the 0.13 client for streamable HTTP.
+reqwest-mcp = { package = "reqwest", version = "0.13", default-features = false }
 oven-models.workspace = true
 oven-plugin.workspace = true
 oven-js.workspace = true

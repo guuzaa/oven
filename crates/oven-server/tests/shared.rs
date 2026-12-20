@@ -1,0 +1,578 @@
+//! Re-exec the real server with an isolated home, just like either frontend.
+use oven_app::session::{self, Session};
+use oven_app::{AgentEvent, AnswerResponse, Command, Input, ToolEvent, UserResponse};
+use serde_json::json;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    time::Duration,
+};
+use tokio::sync::{mpsc, oneshot};
+
+fn main() {
+    oven_app::init_plugin_processes();
+    oven_server::init();
+    if std::env::var_os("OVEN_SESSION_TEST_HOME").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env_clear()
+                .env("OVEN_SESSION_TEST_HOME", dir.path())
+                .env("HOME", dir.path())
+                .env("USERPROFILE", dir.path())
+                .envs(std::env::vars_os().filter(|(key, _)| matches!(
+                    key.to_string_lossy().to_uppercase().as_str(),
+                    "SYSTEMROOT" | "COMSPEC" | "TEMP" | "TMP" | "PATH" | "WINDIR"
+                )))
+                .env("NO_PROXY", "127.0.0.1")
+                .current_dir(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        tokio::time::timeout(Duration::from_secs(25), run())
+            .await
+            .unwrap()
+    });
+}
+
+// Pause after the model receives a request, without timing the attachment write.
+type Gate = oneshot::Sender<()>;
+
+fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
+    let mut step = 0;
+    loop {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut input = BufReader::new(&socket);
+        let mut len = 0;
+        let mut get = false;
+        loop {
+            let mut line = String::new();
+            assert_ne!(input.read_line(&mut line).unwrap(), 0);
+            get |= line.starts_with("GET ");
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(size) = line.to_lowercase().strip_prefix("content-length:") {
+                len = size.trim().parse().unwrap()
+            }
+        }
+        if get {
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{{\"data\":[]}}").unwrap();
+            continue;
+        }
+        let mut body = vec![0; len];
+        input.read_exact(&mut body).unwrap();
+        if step == 5 {
+            // One complete SSE event followed by an incomplete HTTP body.
+            let data = json!({"id":"reply","model":"local","choices":[{
+                "index":0,"delta":{"content":"private-response"},"finish_reason":null
+            }]});
+            let event = format!("data: {data}\n\n");
+            let len = event.len() + 1;
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{event}").unwrap();
+            return;
+        }
+        let delta = if step == 0 {
+            json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
+        } else {
+            let expected = match step {
+                1 => "proceed",
+                3 => "hold open",
+                _ => "data:image/png;base64,",
+            };
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains(expected));
+            if step == 4 {
+                assert!(body.contains("after detach"));
+            }
+            if step >= 2 {
+                let (release, wait) = oneshot::channel();
+                gates.send(release).unwrap();
+                wait.blocking_recv().unwrap();
+            }
+            json!({"content":"transfer complete"})
+        };
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let finish = if step == 0 { "tool_calls" } else { "stop" };
+        for (delta, why) in [(delta, None), (json!({}), Some(finish))] {
+            let data = json!({"id":"reply","model":"local","choices":[{"index":0,"delta":delta,"finish_reason":why}]});
+            write!(socket, "data: {data}\n\n").unwrap();
+        }
+        step += 1;
+        write!(socket, "data: [DONE]\n\n").unwrap();
+    }
+}
+
+fn start_provider() -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gate>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::fs::create_dir(".oven").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::fs::write(".oven/config.toml",format!(
+        "active='fixture'\n[providers.fixture]\nmodel='vision-test'\ncontext_window=128000\nsupports_vision=true\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
+    )).unwrap();
+    let (tx, rx) = mpsc::unbounded_channel();
+    (std::thread::spawn(move || provider(listener, tx)), rx)
+}
+
+async fn run() {
+    let root = std::env::current_dir().unwrap();
+    let (fixture, mut gates) = start_provider();
+    let dir = root.join(".oven/sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = [
+        json!({"type":"session_meta","root":session::canonical_root(&root),"working_dir":root,"created_at":1,"format_version":2}),
+        json!({"type":"message","role":"user","timestamp":2,"content":[{"type":"text","text":"before upgrade"}]}),
+        json!({"type":"message","role":"assistant","timestamp":3,"content":[{"type":"text","text":"saved response"}]}),
+    ].iter().map(|line|format!("{line}\n")).collect::<String>();
+    for n in 0..256 {
+        std::fs::write(dir.join(format!("old-{n}.jsonl")), &original).unwrap();
+    }
+    let summaries = session::summaries(&dir, std::slice::from_ref(&root))
+        .await
+        .unwrap();
+    assert_eq!(summaries.len(), 256);
+    assert!(!root.join(".oven/run/pid").exists());
+    let a = oven_client::open(&root, Some("old-0"), false)
+        .await
+        .unwrap();
+    assert_eq!(a.state().history.len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("old-0.jsonl")).unwrap(),
+        original
+    );
+    assert!(session::delete(&dir, "old-0").await.is_err());
+    let id = a.session_id().unwrap();
+    let mut events = a.subscribe();
+    a.submit(Input::Chat("ask".into())).await.unwrap();
+    let request = loop {
+        let ev = events.recv().await.unwrap();
+        if let oven_app::AppEventKind::Agent(agent) = &ev.kind
+            && let AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }) = agent.event
+        {
+            break request_id;
+        }
+        if let oven_app::AppEventKind::Error { message } = &ev.kind {
+            panic!("{message}")
+        }
+    };
+    let oven_app::CommandResult::Accepted(queued) = a
+        .apply(Command::Schedule {
+            input: Input::Images {
+                text: "queued during approval".into(),
+                images: vec![oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()],
+            },
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!("input must queue during approval")
+    };
+    a.watch_state()
+        .wait_for(|s| s.queued_inputs.iter().any(|row| row.id == queued))
+        .await
+        .unwrap();
+    let b = oven_client::open(&root, Some(&id), false).await.unwrap();
+    let _events = b.subscribe();
+    assert!(b.is_read_only());
+    assert!(b.state().pending_request.is_some());
+    assert!(b.state().queued_inputs.iter().any(|row| row.id == queued));
+    assert!(b.apply(Command::Rewind).await.is_err());
+    // Rename travels through the transport even from a read-only client.
+    assert!(b.rename_session(&id, Some("denied".into())).await.is_err());
+    let mut state = b.watch_state();
+    a.shutdown().await;
+    state
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    let oven_app::CommandResult::Withdrawn(Input::Images { images, .. }) =
+        b.apply(Command::Withdraw { id: queued }).await.unwrap()
+    else {
+        panic!("missing queued image")
+    };
+    assert!(images[0].read().is_ok());
+    let returning = oven_client::open(&root, Some(&id), false).await.unwrap();
+    assert!(returning.is_read_only());
+    returning.shutdown().await;
+    b.shutdown().await;
+    let c = oven_client::open(&root, Some(&id), false).await.unwrap();
+    let _events = c.subscribe();
+    let mut state = c.watch_state();
+    state
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    assert!(
+        c.respond(
+            request,
+            UserResponse::Answer(AnswerResponse::Answered {
+                answer: "proceed".into()
+            })
+        )
+        .await
+    );
+    state
+        .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
+        .await
+        .unwrap();
+    check_images(&root, &mut gates).await;
+    queued_image_after_detach(&root, &mut gates).await;
+    rejected_image_ends_preparation(&root).await;
+    interrupted_stream(&root).await;
+    #[cfg(unix)]
+    queued_shell_replay(&root).await;
+    let Err(error) = oven_client::open(&root, Some(&id), true).await else {
+        panic!("--amnesia must not attach to a memory-enabled runtime");
+    };
+    assert!(error.to_string().contains("--amnesia"), "{error}");
+    c.shutdown().await;
+    fixture.join().unwrap();
+    while std::path::Path::new(".oven/run/pid").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await
+    }
+    check_stream_log(&root);
+    // Two simultaneous cold restores must agree on the writer and replay
+    // the durable history without contacting the now stopped provider.
+    let (x, y) = tokio::join!(
+        oven_client::open(&root, Some(&id), false),
+        oven_client::open(&root, Some(&id), false)
+    );
+    let (x, y) = (x.unwrap(), y.unwrap());
+    assert_ne!(x.is_read_only(), y.is_read_only());
+    assert!(!x.state().history.is_empty());
+    assert_eq!(x.state().history.len(), y.state().history.len());
+    x.shutdown().await;
+    y.shutdown().await;
+    while std::path::Path::new(".oven/run/pid").exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await
+    }
+    #[cfg(unix)]
+    lost_receipt(&root, &id, x.state()).await;
+    check_restored_session(&root, &dir, &id).await;
+}
+
+async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, id: &str) {
+    let data = std::fs::read_to_string(format!(".oven/sessions/{id}.jsonl")).unwrap();
+    assert_eq!(data.matches("transfer complete").count(), 1);
+    assert!(!data.contains("fixture-secret"));
+    let restored = Session::open(dir, id).await.unwrap();
+    let branch = restored
+        .branch(root, 1, Some("saved response".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    session::record_recent(dir, root, &branch).await.unwrap();
+    session::delete(dir, id).await.unwrap();
+    assert_eq!(
+        session::recent_session_id(dir, root).await.unwrap(),
+        Some(branch.clone())
+    );
+    session::delete(dir, &branch).await.unwrap();
+    assert!(
+        session::recent_session_id(dir, root)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+// Drop the connection after reading a command, before acknowledging it.
+// The next request on the resumed stream must be a detach, never a retry.
+#[cfg(unix)]
+async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::AppState) {
+    use oven_client::wire::{directory, read, send};
+    use oven_proto::local::{Action, Open, Update, VERSION};
+    let socket = directory().unwrap().join("sessions");
+    let listener = tokio::net::UnixListener::bind(socket).unwrap();
+    let server = tokio::spawn(async move {
+        let (mut incompatible, _) = listener.accept().await.unwrap();
+        send(&mut incompatible, &(VERSION + 1)).await.unwrap();
+        assert!(read::<_, Open>(&mut incompatible).await.is_err());
+        for seq in [10, 12] {
+            let (mut io, _) = listener.accept().await.unwrap();
+            send(&mut io, &VERSION).await.unwrap();
+            assert!(matches!(
+                read::<_, Open>(&mut io).await.unwrap(),
+                Open::Session { .. }
+            ));
+            snapshot.levels.session.read_only = seq == 12;
+            let ready = Update::Ready {
+                live: Vec::new(),
+                state: Box::new(snapshot.clone()),
+                notice: None,
+                slash: Vec::new(),
+                seq,
+            };
+            send(&mut io, &ready).await.unwrap();
+            let action = read::<_, Action>(&mut io).await.unwrap();
+            if seq == 10 {
+                assert!(matches!(action, Action::Apply(Command::Rewind)));
+            } else {
+                assert!(matches!(action, Action::Detach));
+            }
+        }
+    });
+    let Err(error) = oven_client::open(root, Some(id), false).await else {
+        panic!("incompatible endpoint accepted")
+    };
+    assert!(error.to_string().contains("incompatible"));
+    let client = oven_client::open(root, Some(id), false).await.unwrap();
+    let mut events = client.subscribe();
+    assert!(client.rewind().await.is_err());
+    assert!(matches!(
+        events.recv().await.unwrap().kind,
+        oven_app::AppEventKind::HistoryChanged { .. }
+    ));
+    assert!(client.is_read_only());
+    client.shutdown().await;
+    server.await.unwrap();
+}
+
+async fn interrupted_stream(root: &std::path::Path) {
+    use oven_app::{AppEventKind, TurnEvent};
+    assert!(!root.join(".oven/logs/oven-server.log").exists());
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let mut events = app.subscribe();
+    app.submit(Input::Chat("private-prompt".into()))
+        .await
+        .unwrap();
+    loop {
+        if let AppEventKind::Agent(agent) = &events.recv().await.unwrap().kind
+            && let AgentEvent::Turn(TurnEvent::Failed { error, .. }) = &agent.event
+        {
+            assert!(error.message.contains("error decoding response body"));
+            break;
+        }
+    }
+    app.shutdown().await;
+}
+
+fn check_stream_log(root: &std::path::Path) {
+    let log = std::fs::read_to_string(root.join(".oven/logs/oven-server.log")).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    for field in [
+        "session{id=",
+        "turn_id=",
+        "vision-test",
+        "protocol=completions",
+        "stage=\"body\"",
+        "status=200",
+        "events=1",
+        "sse_data_bytes=",
+        "elapsed_ms=",
+        "since_last_event_ms=",
+        "UnexpectedEof",
+    ] {
+        assert!(log.contains(field), "missing {field}");
+    }
+    for private in [
+        "private-prompt",
+        "private-response",
+        "fixture-secret",
+        "127.0.0.1",
+        "transfer complete",
+    ] {
+        assert!(!log.contains(private));
+    }
+}
+
+async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    assert!(!app.state().levels.session.persisted);
+    let _events = app.subscribe();
+    let image = oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
+    let expected = image.read().unwrap();
+    let Input::Images { images, .. } = app
+        .submit(Input::Images {
+            text: "look".into(),
+            images: vec![image],
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(images[0].read().unwrap(), expected);
+    let release = gates.recv().await.unwrap();
+    let observer = oven_client::open(root, Some(&id), false).await.unwrap();
+    assert!(observer.is_read_only());
+    assert!(observer.state().history.is_empty());
+    let mut events = observer.subscribe();
+    let first = events.recv().await.unwrap();
+    let oven_app::AppEventKind::InputStarted(input) = &first.kind else {
+        panic!("missing image before model events: {:?}", first.kind)
+    };
+    let Input::Images { text, images } = &input.input else {
+        panic!("missing image")
+    };
+    assert_eq!(text, "look");
+    assert_eq!(images[0].read().unwrap(), expected);
+    release.send(()).unwrap();
+    for view in [&app, &observer] {
+        view.watch_state()
+            .wait_for(|s| s.levels.phase.is_idle() && s.history.len() >= 2)
+            .await
+            .unwrap();
+        let snapshot = view.state();
+        assert!(snapshot.levels.session.persisted);
+        assert_eq!(snapshot.levels.session.id.as_ref(), Some(&id));
+        let image = snapshot
+            .history
+            .iter()
+            .flat_map(|entry| entry.message.image_refs())
+            .next()
+            .unwrap();
+        assert_eq!(image.read().unwrap(), expected);
+    }
+    assert!(
+        !std::fs::read_to_string(root.join(format!(".oven/sessions/{id}.jsonl")))
+            .unwrap()
+            .contains("base64")
+    );
+    observer.shutdown().await;
+    app.shutdown().await;
+}
+
+async fn queued_image_after_detach(
+    root: &std::path::Path,
+    gates: &mut mpsc::UnboundedReceiver<Gate>,
+) {
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    let _events = app.subscribe();
+    app.submit(Input::Chat("hold open".into())).await.unwrap();
+    let first = gates.recv().await.unwrap();
+    let image = oven_app::images::from_rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
+    let expected = image.read().unwrap();
+    let result = app
+        .apply(Command::Schedule {
+            input: Input::Images {
+                text: "after detach".into(),
+                images: vec![image],
+            },
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(result, oven_app::CommandResult::Accepted(_)));
+    app.shutdown().await;
+    first.send(()).unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(5), gates.recv())
+        .await
+        .expect("accepted image lost after detach")
+        .unwrap();
+    let resumed = oven_client::open(root, Some(&id), true).await.unwrap();
+    assert!(!resumed.is_read_only());
+    let mut events = resumed.subscribe();
+    let first = events.recv().await.unwrap();
+    assert!(
+        matches!(&first.kind, oven_app::AppEventKind::InputStarted(input)
+        if matches!(&input.input, Input::Images { text, images }
+        if text == "after detach" && images[0].read().unwrap() == expected))
+    );
+    second.send(()).unwrap();
+    resumed
+        .watch_state()
+        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() == 4)
+        .await
+        .unwrap();
+    let data = std::fs::read_to_string(root.join(format!(".oven/sessions/{id}.jsonl"))).unwrap();
+    assert_eq!(data.matches("after detach").count(), 1);
+    resumed.shutdown().await;
+}
+
+async fn rejected_image_ends_preparation(root: &std::path::Path) {
+    use oven_app::AppEventKind;
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    let mut events = app.subscribe();
+    // Block creation of the asset directory after validation succeeds.
+    std::fs::write(root.join(format!(".oven/sessions/{id}.assets")), "blocked").unwrap();
+    app.submit(Input::Images {
+        text: "reject me".into(),
+        images: vec![oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()],
+    })
+    .await
+    .unwrap();
+    loop {
+        if let AppEventKind::ImagesRejected { text, .. } = &events.recv().await.unwrap().kind {
+            assert_eq!(text, "reject me");
+            break;
+        }
+    }
+    let observer = oven_client::open(root, Some(&id), true).await.unwrap();
+    assert!(observer.state().levels.phase.is_idle());
+    let mut events = observer.subscribe();
+    // The next echo must be first. The rejected input is no longer live.
+    app.submit(Input::Shell(String::new())).await.unwrap();
+    assert!(
+        matches!(&events.recv().await.unwrap().kind, AppEventKind::InputStarted(input)
+        if matches!(input.input, Input::Shell(_)))
+    );
+    observer.shutdown().await;
+    app.shutdown().await;
+}
+
+#[cfg(unix)]
+async fn queued_shell_replay(root: &std::path::Path) {
+    use oven_app::{AppEventKind, ShellEvent};
+    let a = oven_client::open(root, None, false).await.unwrap();
+    let id = a.session_id().unwrap();
+    let mut events = a.subscribe();
+    for marker in ["first", "second"] {
+        let command = format!(
+            "echo {marker}; i=0; while [ ! -f {marker}.ready ] && [ \"$i\" -lt 500 ]; do sleep 0.02; i=$((i+1)); done"
+        );
+        a.apply(Command::Schedule {
+            input: Input::Shell(command),
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap();
+    }
+    std::fs::write(root.join("first.ready"), "").unwrap();
+    loop {
+        let event = events.recv().await.unwrap();
+        if let AppEventKind::Shell(ShellEvent::Started { command }) = &event.kind
+            && command.starts_with("echo second")
+        {
+            break;
+        }
+    }
+    let b = oven_client::open(root, Some(&id), false).await.unwrap();
+    let state = b.state();
+    assert_eq!(state.history.len(), 1);
+    assert!(state.history[0].message.text().contains("first"));
+    let mut events = b.subscribe();
+    loop {
+        let event = events.recv().await.unwrap();
+        match &event.kind {
+            AppEventKind::InputStarted(input) => {
+                assert!(matches!(&input.input, Input::Shell(cmd) if cmd.starts_with("echo second")))
+            }
+            AppEventKind::Shell(ShellEvent::Started { command }) => {
+                assert!(command.starts_with("echo second"));
+                break;
+            }
+            AppEventKind::Shell(_) => panic!("completed shell leaked into live replay"),
+            _ => {}
+        }
+    }
+    std::fs::write(root.join("second.ready"), "").unwrap();
+    b.watch_state()
+        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() == 2)
+        .await
+        .unwrap();
+    b.shutdown().await;
+    a.shutdown().await;
+}

@@ -186,7 +186,9 @@ impl AppBuilder {
 
     async fn apply_config(&mut self, config: AppConfig) {
         let runtime = &config.runtime;
-        let disabled = std::env::var_os("OVEN_NO_PLUGINS").is_some();
+        let disabled = oven_host::environment::var("OVEN_NO_PLUGINS")
+            .ok()
+            .is_some();
         let defaults = runtime.defaults.unwrap_or(true);
         self.tools = ToolRegistry::new();
         let source = if disabled {

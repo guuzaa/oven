@@ -1,3 +1,6 @@
+mod diagnostics;
+
+use diagnostics::Diagnostics;
 use std::marker::PhantomData;
 
 use async_trait::async_trait;
@@ -71,6 +74,24 @@ impl<P> HttpProvider<P> {
         known_models: Vec<ModelInfo>,
         extra_headers: HeaderMap,
     ) -> Self {
+        Self::with_client(
+            base_url,
+            provider_name,
+            api_key,
+            known_models,
+            extra_headers,
+            reqwest::Client::new(),
+        )
+    }
+
+    pub(super) fn with_client(
+        base_url: impl Into<String>,
+        provider_name: ProviderName,
+        api_key: impl Into<SecretString>,
+        known_models: Vec<ModelInfo>,
+        extra_headers: HeaderMap,
+        client: reqwest::Client,
+    ) -> Self {
         Self {
             protocol: PhantomData,
             endpoint: Endpoint::new(
@@ -79,6 +100,7 @@ impl<P> HttpProvider<P> {
                 api_key,
                 known_models,
                 extra_headers,
+                client,
             ),
         }
     }
@@ -169,25 +191,34 @@ impl<P: Protocol> Provider for HttpProvider<P> {
         req: &Request,
         options: &CallOptions,
     ) -> Result<BoxStream<'static, Result<StreamEvent>>> {
-        let response = self.send(req, options, true).await?;
+        let mut log = Diagnostics::new(&self.endpoint.provider_name, &options.model, P::KIND);
+        let response = self
+            .send(req, options, true)
+            .await
+            .inspect_err(|err| log.open_failed(err))?;
+        log.opened(&response);
         let mut sse = Box::pin(response.bytes_stream()).eventsource();
         let stream = async_stream::try_stream! {
             let mut decoder = P::Decoder::default();
             while let Some(event) = sse.next().await {
                 let event = event.map_err(|err| {
+                    log.read_failed(&err);
                     ProviderError::Stream(StreamCollectorError::Stream(err.to_string()))
                 })?;
-                let frame = P::decode_data(&mut decoder, &event.data)?;
+                log.received(event.data.len());
+                let frame = P::decode_data(&mut decoder, &event.data)
+                    .inspect_err(|_| log.failed("event_decode", None))?;
                 for event in frame.events {
                     yield event;
                 }
                 if frame.terminal {
-                    for event in P::finish(&mut decoder)? {
+                    for event in P::finish(&mut decoder).inspect_err(|_| log.failed("finish", None))? {
                         yield event;
                     }
                     return;
                 }
             }
+            log.failed("early_eof", None);
             Err(ProviderError::Stream(StreamCollectorError::Stream(P::EARLY_EOF.into())))?;
         };
         Ok(stream.boxed())

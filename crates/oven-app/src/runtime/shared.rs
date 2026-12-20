@@ -144,6 +144,14 @@ pub(crate) fn effort_warning(
     }
 }
 
+impl Shared {
+    pub(crate) fn writer_id(&self) -> Option<String> {
+        self.session
+            .upgrade()
+            .map(|store| store.current().id().to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

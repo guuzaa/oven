@@ -5,6 +5,7 @@ mod menus;
 mod providers;
 mod questions;
 mod reading;
+mod sessions;
 mod workspace;
 
 use crate::model::{Row, RowKind};
@@ -313,5 +314,97 @@ fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut 
             cx.global::<General>().font_size,
             *General::SIZES.start() + 1
         )
+    });
+}
+
+#[gpui::test]
+fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppContext) {
+    use super::sessions::Target;
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.take().unwrap();
+        let chat = d.chats.get_mut(&id).unwrap();
+        let root = chat.root.clone();
+        chat.frame.levels.session.id = Some("shared".into());
+        chat.frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        chat.visible = Some(tokio::sync::watch::channel(false).0);
+        d.sidebar.activate(&root);
+        let target = Target::Live(id);
+        let mut s = oven_client::Summary {
+            root: root.clone(),
+            id: "shared".into(),
+            title: None,
+            active: true,
+            persisted: true,
+            waiting: false,
+        };
+        assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
+        assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
+        s.waiting = true;
+        assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
+        let rows = &d.sidebar.groups(&d.chats, d.active, d.lang, cx)[0].chats;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].target == target);
+        assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Waiting));
+        s.active = false;
+        s.waiting = false;
+        assert_eq!(d.sidebar.directory(vec![s.clone()]), vec![root]);
+        assert_eq!(d.sidebar.status(&target, &d.chats), None);
+        assert!(d.sidebar.directory(vec![s]).is_empty());
+        d.sidebar.directory(vec![]);
+        assert_eq!(d.sidebar.status(&target, &d.chats), None);
+    });
+}
+
+#[gpui::test]
+fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppContext) {
+    use super::sessions::Target;
+    let (desktop, mut cx) = desktop(cx);
+    desktop.update(&mut cx, |d, cx| {
+        let mut s = oven_client::Summary {
+            root: "fixture".into(),
+            id: "terminal".into(),
+            title: None,
+            active: true,
+            persisted: false,
+            waiting: false,
+        };
+        let root = s.root.clone();
+        d.sidebar.activate(&root);
+        let target = Target::Saved(root.clone(), s.id.clone());
+        assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
+        assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
+        s.active = false;
+        s.persisted = true;
+        let mut short = s.clone();
+        short.id = "short".into();
+        assert_eq!(
+            d.sidebar.directory(vec![s.clone(), short.clone()]),
+            vec![root.clone()]
+        );
+        let scan = d.sidebar.begin_scan();
+        let row = runtime::SavedChat {
+            title: "terminal message".into(),
+            custom_title: None,
+            modified: std::time::SystemTime::now(),
+        };
+        d.sidebar
+            .finish_scan(scan, [(root.clone(), [(s.id.clone(), row)].into())].into());
+        d.sidebar
+            .finish_startup_history(Ok([(root.clone(), Default::default())].into()))
+            .unwrap();
+        let rows = &d.sidebar.groups(&d.chats, d.active, d.lang, cx)[0].chats;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].target == target);
+        assert_eq!(d.sidebar.status(&target, &d.chats), None);
+        assert!(
+            d.sidebar
+                .directory(vec![s.clone(), short.clone()])
+                .is_empty()
+        );
+        let mut another = short.clone();
+        another.id = "another-fast-turn".into();
+        assert_eq!(d.sidebar.directory(vec![s, short, another]), vec![root]);
     });
 }

@@ -137,7 +137,7 @@ impl Desktop {
                 .active
                 .is_none_or(|current| self.chats[&current].root != chat.root)
                 || self.sidebar.draft_pinned(id)
-                || !chat.unused_composer(cx)
+                || !self.sidebar.unused_composer(chat, cx)
             {
                 return true;
             }
@@ -146,13 +146,12 @@ impl Desktop {
             false
         });
 
-        while let Some(id) = self
-            .navigation
-            .evict(|id| !self.sidebar.draft_pinned(id) && self.chats[&id].can_evict(cx))
-        {
+        while let Some(id) = self.navigation.evict(|id| {
+            !self.sidebar.draft_pinned(id) && self.sidebar.can_evict(&self.chats[&id], cx)
+        }) {
             let chat = self.chats.remove(&id).unwrap();
             self.sidebar.remove_chat(id);
-            let saved = chat.frame.levels.session.id.clone();
+            let saved = chat.saved_id().map(str::to_owned);
             // Keep the sidebar entry available even during asynchronous shutdown.
             if let (Some(key), Some(modified)) = (&saved, chat.modified)
                 && !chat.frame.history.rows.is_empty()
@@ -172,13 +171,20 @@ impl Desktop {
         }
     }
 
-    pub(super) fn load_history(&self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn load_history(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if roots.is_empty() {
+            return;
+        }
+        let scan = self.sidebar.begin_scan();
         let task = self
             .workers
             .rt
             .spawn(async move { runtime::saved(&roots).await });
-        Self::on_result(task, cx, move |s, result, _| match result {
-            Ok(entries) => s.sidebar.update_history(entries),
+        Self::on_result(task, cx, move |s, result, cx| match result {
+            Ok(entries) => {
+                s.sidebar.finish_scan(scan, entries);
+                s.sync_saved_chats(cx);
+            }
             Err(e) => s.error = Some(e.to_string().into()),
         });
     }

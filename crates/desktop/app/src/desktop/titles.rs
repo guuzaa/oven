@@ -5,7 +5,7 @@ impl Desktop {
         let Some(chat) = self.active.and_then(|i| self.chats.get(&i)) else {
             return;
         };
-        let Some(id) = chat.frame.levels.session.id.clone() else {
+        let Some(id) = chat.saved_id().map(str::to_owned) else {
             return;
         };
         self.edit_title(id, chat.title(self.lang), w, cx)
@@ -35,10 +35,12 @@ impl Desktop {
     pub(super) fn save_title(&mut self, id: String, text: String, cx: &mut Context<Self>) {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let title = (!text.is_empty()).then_some(text);
+        // A hidden worker waits for visibility and cannot service the live
+        // rename channel. The saved-session path acquires the writer lock.
         let live = self
             .chats
             .values()
-            .find(|chat| chat.frame.levels.session.id.as_ref() == Some(&id));
+            .find(|chat| !chat.detached() && chat.frame.levels.session.id.as_ref() == Some(&id));
         let task = if let Some(chat) = live {
             let Some(sender) = &chat.rename else {
                 self.error = Some(Key::Closed.into());
@@ -64,7 +66,14 @@ impl Desktop {
         self.refocus = true;
         cx.notify();
         Self::on_result(task, cx, move |s, result, _| match result {
-            Ok(()) => s.sidebar.update_title(&id, title),
+            Ok(()) => {
+                for chat in s.chats.values_mut() {
+                    if chat.detached() && chat.frame.levels.session.id.as_ref() == Some(&id) {
+                        chat.frame.levels.session.title.clone_from(&title);
+                    }
+                }
+                s.sidebar.update_title(&id, title);
+            }
             Err(error) => s.error = Some(error.to_string().into()),
         });
     }
