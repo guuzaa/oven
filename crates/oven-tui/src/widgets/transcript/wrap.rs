@@ -161,19 +161,6 @@ pub(crate) fn paint_rows(
     }
 }
 
-pub(super) fn collect_lines<'a>(
-    history: &'a [Line<'static>],
-    stream: &'a [Line<'static>],
-    start: usize,
-    end: usize,
-) -> Vec<Cow<'a, Line<'static>>> {
-    let n = history.len();
-    let cut = start.min(n).min(end);
-    let h = &history[cut..end.min(n)];
-    let s = &stream[start.saturating_sub(n)..end.saturating_sub(n)];
-    h.iter().chain(s).map(Cow::Borrowed).collect()
-}
-
 pub(super) fn trim_message(text: &str) -> String {
     text.trim_matches(|c: char| c == '\n' || c == '\r')
         .to_string()

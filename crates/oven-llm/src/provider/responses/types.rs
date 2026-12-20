@@ -16,14 +16,14 @@ use serde::{Deserialize, Serialize};
 ///
 /// 所有可选字段均带 `skip_serializing_if`，未设置时不会出现在 wire JSON 中。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub(crate) struct ResponseRequest {
+pub(crate) struct ResponseRequest<M = Vec<ResponseInputItem>> {
     pub model: String,
     /// 顶层 system 提示词（来自 `Request.system`）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
     /// 输入项数组：message / function_call / function_call_output。
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub input: Option<Vec<ResponseInputItem>>,
+    pub input: Option<M>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ResponseTool>>,
     /// `"none"` / `"required"` 或 `{"type":"function","name":...}`；
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn create_response_request_skips_none_optional_fields() {
-        let req = ResponseRequest {
+        let req: ResponseRequest = ResponseRequest {
             model: "gpt-4o".to_string(),
             instructions: None,
             input: None,

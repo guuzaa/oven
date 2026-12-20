@@ -276,6 +276,8 @@ impl Agent {
         let mut calls = ToolCallGate::default();
         let call_started_ms = monotonic_ms();
         let (outcome, report) = router.open_stream_with_report(&req, options).await;
+        // Retries are over. Release inline attachments before collecting the stream.
+        drop(req);
         report_retries(report, call_started_ms, sink);
         let stream = match outcome {
             Ok(stream) => stream,

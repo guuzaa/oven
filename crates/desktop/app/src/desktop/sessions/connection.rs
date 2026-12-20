@@ -238,6 +238,13 @@ impl Desktop {
             return;
         };
         let sidebar_revision = self.sidebar.revision;
+        if self.active == Some(i)
+            && (chat.frame.levels.session.id != frame.levels.session.id
+                || frame.history.rows.len() < chat.frame.history.rows.len())
+        {
+            self.preview = None;
+            self.pictures.clear(cx);
+        }
         let was_running = chat.frame.levels.phase.is_active();
         let old = chat.panel();
         let pending = chat.pending().map(|p| p.id);

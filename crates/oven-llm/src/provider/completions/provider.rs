@@ -1,6 +1,6 @@
 use reqwest::header::HeaderMap;
 use secrecy::SecretString;
-use serde::Serialize;
+use serde::Serializer;
 
 use super::decoder::{self, StreamDecoder};
 use super::encoder;
@@ -101,13 +101,16 @@ impl Protocol for Completions {
     type WireResponse = ChatCompletionResponse;
     type Decoder = StreamDecoder;
 
-    fn encode(
+    fn encode<S: Serializer<Error = serde_json::Error>>(
         req: &Request,
         options: &CallOptions,
         reasoning: Channels,
         stream: bool,
-    ) -> Result<impl Serialize, ProviderError> {
-        Ok(encoder::encode_request(req, options, reasoning, stream)?)
+        serializer: S,
+    ) -> Result<S::Ok, ProviderError> {
+        Ok(encoder::serialize_request(
+            req, options, reasoning, stream, serializer,
+        )?)
     }
 
     fn encode_error(error: serde_json::Error) -> ProviderError {

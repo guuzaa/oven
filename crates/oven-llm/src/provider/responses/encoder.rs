@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use serde::Serializer;
 use thiserror::Error;
 
 use super::types::{
@@ -16,7 +17,7 @@ use crate::domain::message::{ContentBlock, Message, Role};
 use crate::domain::options::CallOptions;
 use crate::domain::request::Request;
 use crate::domain::tool::{Tool, ToolChoice};
-use crate::provider::message::{encode_user_or_tool, system_text};
+use crate::provider::message::{WireMessages, encode_user_or_tool, system_text};
 use crate::provider::vendor::Channels;
 
 /// `encode_request` 及其子函数的编码失败原因。
@@ -40,7 +41,8 @@ pub enum EncodeError {
 /// - `stream = true` sets the wire `stream` field to `true`
 ///
 /// `options.provider_options` is not read here — the transport layer merges it.
-pub(crate) fn encode_request(
+#[cfg(test)]
+fn encode_request(
     req: &Request,
     options: &CallOptions,
     reasoning: Channels,
@@ -52,16 +54,50 @@ pub(crate) fn encode_request(
         encode_message(message, &mut input)?;
     }
 
+    Ok(request(
+        req,
+        options,
+        reasoning,
+        stream,
+        (!input.is_empty()).then_some(input),
+    ))
+}
+
+pub(super) fn serialize_request<S: Serializer<Error = serde_json::Error>>(
+    req: &Request,
+    options: &CallOptions,
+    reasoning: Channels,
+    stream: bool,
+    serializer: S,
+) -> Result<S::Ok, EncodeError> {
+    let messages = WireMessages::new(Vec::new(), &req.messages, encode_message)?;
+    let wire = request(
+        req,
+        options,
+        reasoning,
+        stream,
+        (!messages.is_empty()).then_some(&messages),
+    );
+    messages.write(&wire, serializer, EncodeError::InvalidContent)
+}
+
+fn request<M>(
+    req: &Request,
+    options: &CallOptions,
+    reasoning: Channels,
+    stream: bool,
+    input: Option<M>,
+) -> ResponseRequest<M> {
     let tools = if req.tools.is_empty() {
         None
     } else {
         Some(req.tools.iter().map(encode_tool).collect())
     };
 
-    Ok(ResponseRequest {
+    ResponseRequest {
         model: options.model.wire_id().to_owned(),
         instructions: req.system.clone(),
-        input: if input.is_empty() { None } else { Some(input) },
+        input,
         tools,
         tool_choice: encode_tool_choice(&req.tool_choice),
         reasoning: reasoning.level.map(|effort| WireReasoning {
@@ -71,7 +107,7 @@ pub(crate) fn encode_request(
         top_p: options.sampling.top_p,
         max_output_tokens: options.sampling.max_tokens,
         stream,
-    })
+    }
 }
 
 /// 按消息角色分发到具体的编码函数，将结果追加到 `out`。
@@ -244,6 +280,26 @@ mod tests {
     use super::*;
     use crate::domain::message::ToolUse;
     use crate::domain::options::CallOptions;
+
+    #[test]
+    fn incremental_json_matches_full_encoding_including_errors() {
+        let options = sample_options();
+        for req in crate::provider::message::serialization_cases() {
+            for stream in [false, true] {
+                let expected = encode_request(&req, &options, Channels::default(), stream)
+                    .map(|wire| serde_json::to_vec(&wire).unwrap());
+                let mut bytes = Vec::new();
+                let written = serialize_request(
+                    &req,
+                    &options,
+                    Channels::default(),
+                    stream,
+                    &mut serde_json::Serializer::new(&mut bytes),
+                );
+                assert_eq!(written.map(|()| bytes), expected);
+            }
+        }
+    }
 
     fn sample_options() -> CallOptions {
         CallOptions::new("gpt-4")

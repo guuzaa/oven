@@ -297,6 +297,7 @@ impl Render for Desktop {
             .and_then(|check| check.paint_probe(self.active.map(|id| &self.chats[&id])));
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
+        self.sync_pictures(cx);
         self.advance_sidebar(w, cx);
         self.sync_workspace_focus(w, cx);
         self.restore_focus(w, cx);

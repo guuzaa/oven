@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use serde::Serializer;
 use thiserror::Error;
 
 use super::types::{
@@ -16,7 +17,7 @@ use crate::domain::message::{ContentBlock, Message, Role};
 use crate::domain::options::CallOptions;
 use crate::domain::request::Request;
 use crate::domain::tool::{Tool, ToolChoice};
-use crate::provider::message::{encode_user_or_tool, system_text};
+use crate::provider::message::{WireMessages, encode_user_or_tool, system_text};
 use crate::provider::vendor::Channels;
 
 /// `encode_request` 及其子函数的编码失败原因。
@@ -32,6 +33,17 @@ pub enum CompletionsEncodeError {
     UnsupportedToolResultContent(String),
 }
 
+fn system_prefix(req: &Request) -> Vec<WireMessage> {
+    req.system
+        .iter()
+        .map(|system| WireMessage {
+            role: "system".to_string(),
+            content: Some(system.clone().into()),
+            ..Default::default()
+        })
+        .collect()
+}
+
 /// Encodes a `Request` into the OpenAI Chat Completions wire request body.
 ///
 /// - a `system` field, when set, becomes the first message with `role: "system"`
@@ -40,26 +52,40 @@ pub enum CompletionsEncodeError {
 /// - `stream = true` adds `stream_options.include_usage = true`
 ///
 /// `options.provider_options` is not read here — the transport layer merges it.
-pub(crate) fn encode_request(
+#[cfg(test)]
+fn encode_request(
     req: &Request,
     options: &CallOptions,
     reasoning: Channels,
     stream: bool,
 ) -> Result<ChatCompletionRequest, CompletionsEncodeError> {
-    let mut messages = Vec::new();
-
-    if let Some(system) = &req.system {
-        messages.push(WireMessage {
-            role: "system".to_string(),
-            content: Some(system.clone().into()),
-            ..Default::default()
-        });
-    }
-
+    let mut messages = system_prefix(req);
     for message in &req.messages {
         encode_message(message, &mut messages)?;
     }
 
+    Ok(request(req, options, reasoning, stream, messages))
+}
+
+pub(super) fn serialize_request<S: Serializer<Error = serde_json::Error>>(
+    req: &Request,
+    options: &CallOptions,
+    reasoning: Channels,
+    stream: bool,
+    serializer: S,
+) -> Result<S::Ok, CompletionsEncodeError> {
+    let messages = WireMessages::new(system_prefix(req), &req.messages, encode_message)?;
+    let wire = request(req, options, reasoning, stream, &messages);
+    messages.write(&wire, serializer, CompletionsEncodeError::InvalidContent)
+}
+
+fn request<M>(
+    req: &Request,
+    options: &CallOptions,
+    reasoning: Channels,
+    stream: bool,
+    messages: M,
+) -> ChatCompletionRequest<M> {
     let tools = if req.tools.is_empty() {
         None
     } else {
@@ -90,7 +116,7 @@ pub(crate) fn encode_request(
     });
 
     let reasoning_effort = reasoning.level.map(str::to_string);
-    Ok(ChatCompletionRequest {
+    ChatCompletionRequest {
         model: options.model.wire_id().to_owned(),
         messages,
         tools,
@@ -103,7 +129,7 @@ pub(crate) fn encode_request(
         reasoning_effort,
         stream,
         stream_options,
-    })
+    }
 }
 
 /// 按消息角色分发到具体的编码函数，将结果追加到 `out`。
@@ -295,6 +321,26 @@ mod tests {
     use super::*;
     use crate::domain::message::ToolUse;
     use crate::domain::options::CallOptions;
+
+    #[test]
+    fn incremental_json_matches_full_encoding_including_errors() {
+        let options = sample_options();
+        for req in crate::provider::message::serialization_cases() {
+            for stream in [false, true] {
+                let expected = encode_request(&req, &options, Channels::default(), stream)
+                    .map(|wire| serde_json::to_vec(&wire).unwrap());
+                let mut bytes = Vec::new();
+                let written = serialize_request(
+                    &req,
+                    &options,
+                    Channels::default(),
+                    stream,
+                    &mut serde_json::Serializer::new(&mut bytes),
+                );
+                assert_eq!(written.map(|()| bytes), expected);
+            }
+        }
+    }
 
     fn sample_options() -> CallOptions {
         CallOptions::new("gpt-4")

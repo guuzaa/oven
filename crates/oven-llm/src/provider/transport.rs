@@ -8,7 +8,7 @@ use eventsource_stream::Eventsource;
 use futures::{StreamExt, stream::BoxStream};
 use reqwest::header::HeaderMap;
 use secrecy::SecretString;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Serializer, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{
@@ -28,12 +28,13 @@ pub(crate) trait Protocol: Send + Sync + 'static {
     const EARLY_EOF: &'static str;
     type WireResponse: DeserializeOwned;
     type Decoder: Default + Send;
-    fn encode(
+    fn encode<S: Serializer<Error = serde_json::Error>>(
         req: &Request,
         options: &CallOptions,
         reasoning: Channels,
         stream: bool,
-    ) -> Result<impl Serialize>;
+        serializer: S,
+    ) -> Result<S::Ok>;
     fn encode_error(error: serde_json::Error) -> ProviderError;
     fn decode_error(error: serde_json::Error) -> ProviderError;
     fn decode(wire: Self::WireResponse) -> Result<Response>;
@@ -120,13 +121,13 @@ impl<P> HttpProvider<P> {
     where
         P: Protocol,
     {
-        let wire = P::encode(
+        let mut body = P::encode(
             req,
             options,
             self.endpoint.reasoning_channels(options, model),
             stream,
+            serde_json::value::Serializer,
         )?;
-        let mut body = serde_json::to_value(wire).map_err(P::encode_error)?;
         // Only Chat Completions accepts vendor extensions such as reasoning_split.
         if P::KIND == ProviderKind::Completions {
             body = Endpoint::merge_extra_fields(body, &self.endpoint.extra_fields());
@@ -148,17 +149,17 @@ impl<P> HttpProvider<P> {
         P: Protocol,
     {
         if self.endpoint.sends_wire_as_is(options) {
-            let wire = P::encode(
+            let mut body = Vec::new();
+            P::encode(
                 req,
                 options,
                 self.endpoint.reasoning_channels(options, model),
                 stream,
+                &mut serde_json::Serializer::new(&mut body),
             )?;
-            serde_json::to_vec(&wire)
-        } else {
-            serde_json::to_vec(&self.build_body(req, options, model, stream)?)
+            return Ok(body);
         }
-        .map_err(P::encode_error)
+        serde_json::to_vec(&self.build_body(req, options, model, stream)?).map_err(P::encode_error)
     }
 
     async fn send(

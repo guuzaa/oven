@@ -95,7 +95,7 @@ fn thinking_header_has_no_gutter() {
     t.on_event(&thinking("secret chain"));
     t.on_event(&text_delta("answer"));
     wide(&mut t);
-    let header = line_text(&t.wrapped[0]);
+    let header = line_text(&t.wrapped()[0]);
     let marker = format!("{MESSAGE_INDENT}{COLLAPSED_MARKER}");
     assert!(header.starts_with(&marker), "{header:?}");
 }
@@ -160,7 +160,7 @@ fn wrapped_assistant_gutter_is_drawn_once() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, "abcdefgh");
     ready(&mut t, Rect::new(0, 0, 7, 5));
-    let rows: Vec<String> = t.wrapped.iter().map(line_text).collect();
+    let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
     assert_eq!(rows, vec![" ∙ abc", "   def", "   gh"]);
 }
 
@@ -185,7 +185,7 @@ fn wrapped_shell_command_aligns_under_its_marker() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Shell, "abcdefgh");
     ready(&mut t, Rect::new(0, 0, 10, 5));
-    let rows: Vec<String> = t.wrapped.iter().map(line_text).collect();
+    let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
     assert_eq!(
         rows,
         vec!["╭────────╮", "│ $ abcd │", "│   efgh │", "╰────────╯"]
@@ -211,7 +211,7 @@ fn non_prompt_rows_share_one_message_indent() {
     }
     ready(&mut t, Rect::new(0, 0, 20, 40));
     let indent = MESSAGE_INDENT.width() + LINE_PREFIX_WIDTH;
-    for line in &t.wrapped {
+    for line in &t.wrapped() {
         let text = line_text(line);
         if text.trim().is_empty() {
             continue;
@@ -828,7 +828,7 @@ fn a_folded_diff_stays_folded_when_thinking_continues() {
     ready(&mut t, Rect::new(0, 0, 80, 16));
 
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -1050,17 +1050,17 @@ fn interleaved_work_keeps_changes_separate_from_folded_tools() {
         "thinking and tools share one folded row"
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("fix it"))
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("done"))
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .all(|line| !line_text(line).contains("look around")
                 && !line_text(line).contains("Ran ls")
@@ -1070,12 +1070,12 @@ fn interleaved_work_keeps_changes_separate_from_folded_tools() {
     toggle_row(&mut t, 1);
     assert!(item_titles(&t, 1).len() >= 2);
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(THOUGHT_1_5S))
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .all(|line| !line_text(line).contains("look around")),
         "opening the activity shows the inner headers, not every body"
@@ -1209,7 +1209,7 @@ fn tool_result_double_click_toggles_detail() {
     let detail = result_detail(&t, 0);
     assert_eq!(detail.body(), OUTPUT);
     let has = |t: &Transcript| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("more lines of output"))
     };
@@ -1219,7 +1219,7 @@ fn tool_result_double_click_toggles_detail() {
     );
 
     let header_y = t
-        .wrapped
+        .wrapped()
         .iter()
         .position(|line| line_text(line).contains(RESULT_LABEL))
         .expect("result header") as u16;
@@ -1242,7 +1242,7 @@ fn thinking_double_click_toggles_detail() {
     let detail = t.rows[0].collapsible.as_ref().expect("thinking detail");
     assert_eq!(detail.body(), THINKING);
     assert!(!detail.is_expanded());
-    assert!(t.wrapped.iter().all(|line| {
+    assert!(t.wrapped().iter().all(|line| {
         !line
             .spans
             .iter()
@@ -1258,7 +1258,7 @@ fn thinking_double_click_toggles_detail() {
             .expect("thinking detail")
             .is_expanded()
     );
-    assert!(t.wrapped.iter().any(|line| {
+    assert!(t.wrapped().iter().any(|line| {
         line.spans
             .iter()
             .any(|span| span.content.contains(THINKING))
@@ -1317,7 +1317,7 @@ fn expanding_a_block_grows_downward_and_keeps_its_header() {
     let start = t.current_top();
     assert!(start <= header && header < start + 6);
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("body two"))
     );
@@ -1771,19 +1771,19 @@ fn burst_double_click_toggles_call_list() {
     ready(&mut t, Rect::new(0, 0, 80, 10));
 
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .all(|line| !line_text(line).contains("Read src/main.rs"))
     );
     let header_y = t
-        .wrapped
+        .wrapped()
         .iter()
         .position(|line| line_text(line).contains("Read 1 file"))
         .expect("burst header") as u16;
     double_click(&mut t, 2, header_y);
 
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("Read src/main.rs"))
     );
@@ -1795,12 +1795,17 @@ fn live_thinking_body_shows_only_the_line_it_is_on() {
     stream_thinking(&mut t, 12);
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
 
-    assert_eq!(t.wrapped.len(), 2, "the row and its line: {:?}", t.wrapped);
+    assert_eq!(
+        t.wrapped().len(),
+        2,
+        "the row and its line: {:?}",
+        t.wrapped()
+    );
     assert!(
         has(&t, "t12"),
         "the open row shows the line the thought is on"
@@ -1818,7 +1823,7 @@ fn live_thinking_body_shows_only_the_line_it_is_on() {
 
     toggle_row(&mut t, 0);
     let has = |needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -1833,7 +1838,7 @@ fn an_opened_activity_row_shows_the_line_the_thought_is_on() {
     stream_thinking(&mut t, 6);
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -1864,7 +1869,7 @@ fn open_tool_burst_body_shows_only_the_newest_call() {
     }
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -1874,20 +1879,20 @@ fn open_tool_burst_body_shows_only_the_newest_call() {
 
     t.on_event(&completed());
     let has = |needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
     assert!(!has("c10"), "the burst closes once the turn moves on");
 
     let header = t
-        .wrapped
+        .wrapped()
         .iter()
         .position(|line| line_text(line).contains("Ran 10 commands"))
         .expect("burst header") as u16;
     double_click(&mut t, 2, header);
     let has = |needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -1902,7 +1907,7 @@ fn turn_end_keeps_the_file_list_and_closes_the_preview() {
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -1936,16 +1941,18 @@ fn a_settled_burst_shows_only_its_newest_call() {
     }
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
-    assert_eq!(t.wrapped.len(), 2, "{:?}", t.wrapped);
+    assert_eq!(t.wrapped().len(), 2, "{:?}", t.wrapped());
     assert!(
-        line_text(t.wrapped.last().unwrap()).contains("c10"),
+        line_text(t.wrapped().last().unwrap()).contains("c10"),
         "the newest call is the one still on screen"
     );
 
     t.on_event(&completed());
     toggle_row(&mut t, 0);
     assert!(
-        t.wrapped.iter().any(|line| line_text(line).contains("c01")),
+        t.wrapped()
+            .iter()
+            .any(|line| line_text(line).contains("c01")),
         "the whole body renders once the turn is over"
     );
 }
@@ -1964,11 +1971,11 @@ fn a_live_failed_call_shows_the_command_it_ran() {
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
-    assert!(has(&t, "ls"), "the call names itself: {:?}", t.wrapped);
+    assert!(has(&t, "ls"), "the call names itself: {:?}", t.wrapped());
     assert!(has(&t, "no such file"), "and says why it failed");
 }
 
@@ -1985,7 +1992,7 @@ fn a_live_section_opens_for_good() {
     t.on_event(&thinking("first\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -2027,7 +2034,7 @@ fn an_opened_live_section_keeps_its_place_as_more_arrives() {
     t.on_event(&thinking("first\nsecond\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -2095,7 +2102,7 @@ fn an_opened_section_survives_the_end_of_the_turn() {
     t.on_event(&thinking("first\n"));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -2120,7 +2127,7 @@ fn a_live_diff_folds_and_opens_again() {
     t.on_event(&tool_end(1, true, EDIT_SUCCESS));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -2153,7 +2160,7 @@ fn live_diff_burst_shows_all_titles_and_only_the_newest_preview() {
     }
     ready(&mut t, Rect::new(0, 0, 80, 40));
     let has = |t: &Transcript, needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -2164,7 +2171,7 @@ fn live_diff_burst_shows_all_titles_and_only_the_newest_preview() {
     );
     assert_eq!(t.rows[0].headers.len(), 11);
     assert_eq!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .filter(|line| line_text(line).contains("- old"))
             .count(),
@@ -2188,27 +2195,27 @@ fn a_live_body_is_one_row() {
     t.on_event(&thinking(&format!("{long}\n")));
     ready(&mut t, Rect::new(0, 0, 80, 24));
     assert_eq!(
-        t.wrapped.len(),
+        t.wrapped().len(),
         2,
         "the row and the line it is on: {:?}",
-        t.wrapped
+        t.wrapped()
     );
     assert!(
-        line_text(&t.wrapped[1]).contains('…'),
+        line_text(&t.wrapped()[1]).contains('…'),
         "a long line is clipped to one row: {:?}",
-        t.wrapped
+        t.wrapped()
     );
 
     toggle_row(&mut t, 0);
-    assert_eq!(t.wrapped.len(), 1, "the user closes the row");
+    assert_eq!(t.wrapped().len(), 1, "the user closes the row");
 
     t.on_event(&thinking_done(1_500));
-    assert_eq!(t.wrapped.len(), 1, "a closed row stays closed");
+    assert_eq!(t.wrapped().len(), 1, "a closed row stays closed");
 
     t.finish_response();
     toggle_row(&mut t, 0);
     assert!(
-        t.wrapped.len() > 2,
+        t.wrapped().len() > 2,
         "the whole body renders once the turn stops streaming"
     );
 }
@@ -2288,7 +2295,7 @@ fn diff_items(t: &Transcript) -> Vec<(String, String)> {
 }
 
 fn wrapped_row_of(t: &Transcript, needle: &str) -> u16 {
-    t.wrapped
+    t.wrapped()
         .iter()
         .position(|line| line_text(line).contains(needle))
         .map(|idx| u16::try_from(idx).expect("screen row"))
@@ -2299,7 +2306,7 @@ fn wrapped_row_of(t: &Transcript, needle: &str) -> u16 {
 /// repeats the file the row title names, so the first match is the header.
 fn item_row_of(t: &Transcript, row: usize, needle: &str) -> u16 {
     let header = t.rows[row].headers[0].line;
-    t.wrapped
+    t.wrapped()
         .iter()
         .skip(header + 1)
         .position(|line| line_text(line).contains(needle))
@@ -2326,13 +2333,12 @@ fn a_landed_edit_diff_wears_its_sign_first() {
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
 
-    let removal = t
-        .wrapped
+    let wrapped = t.wrapped();
+    let removal = wrapped
         .iter()
         .find(|line| line_text(line).contains("old"))
         .expect("the removed line");
-    let addition = t
-        .wrapped
+    let addition = wrapped
         .iter()
         .find(|line| line_text(line).contains("new"))
         .expect("the added line");
@@ -2359,7 +2365,7 @@ fn file_edit_aggregates_with_a_nested_diff() {
         )]
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .all(|line| !line_text(line).contains("replaced 1 occurrence"))
     );
@@ -2483,7 +2489,7 @@ fn diff_double_click_toggles_burst_detail() {
     t.on_event(&text_delta("done"));
     ready(&mut t, Rect::new(0, 0, 80, 10));
     let has = |t: &Transcript| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("- old"))
     };
@@ -2506,7 +2512,7 @@ fn diff_double_click_toggles_burst_detail() {
         "a reopened burst lists its diffs as titles, not their contents"
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("Edited src/main.rs"))
     );
@@ -2543,7 +2549,7 @@ fn nested_item_double_click_toggles_only_its_own_diff() {
     t.on_event(&completed());
     ready(&mut t, Rect::new(0, 0, 80, 12));
     let has = |needle: &str, t: &Transcript| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
@@ -2590,13 +2596,12 @@ fn nested_diff_lines_are_indented_past_their_item_title() {
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
 
-    let removed = t
-        .wrapped
+    let wrapped = t.wrapped();
+    let removed = wrapped
         .iter()
         .find(|line| line_text(line).contains("- old"))
         .expect("removed line");
-    let added = t
-        .wrapped
+    let added = wrapped
         .iter()
         .find(|line| line_text(line).contains("+ new"))
         .expect("added line");
@@ -2898,7 +2903,8 @@ fn elapsed_renders_duration_text() {
     t.push_prompt(LineKind::User, "q");
     t.on_event(&text_delta("a"));
     t.on_event(&completed_in(1_500));
-    let last = t.wrapped.last().expect("wrapped elapsed");
+    let wrapped = t.wrapped();
+    let last = wrapped.last().expect("wrapped elapsed");
     let text: String = last.spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(text.contains(ELAPSED_1_5S), "{text:?}");
     assert_eq!(last.spans[1].style.fg, theme::dim().fg);
@@ -2910,10 +2916,11 @@ fn textless_separator_is_a_blank_line() {
     wide(&mut t);
     t.push_row(LineKind::System, "context compacted");
     t.push_row(LineKind::Separator, "");
-    let last = t.wrapped.last().expect("wrapped separator");
+    let wrapped = t.wrapped();
+    let last = wrapped.last().expect("wrapped separator");
     assert_eq!(line_text(last), "");
     assert_eq!(
-        t.wrapped.len(),
+        t.wrapped().len(),
         3,
         "the separator adds its own break after the shared one"
     );
@@ -3435,18 +3442,18 @@ fn user_prompt_is_framed_like_the_composer() {
     t.push_prompt(LineKind::User, PROMPT);
     ready(&mut t, Rect::new(0, 0, 20, 5));
     let text = |idx: usize| -> String {
-        t.wrapped[idx]
+        t.wrapped()[idx]
             .spans
             .iter()
             .map(|s| s.content.as_ref())
             .collect()
     };
-    assert_eq!(t.wrapped.len(), 3);
+    assert_eq!(t.wrapped().len(), 3);
     assert_eq!(text(0), format!("╭{}╮", "─".repeat(18)));
     assert_eq!(text(1), format!("│ › {PROMPT:<14} │"));
-    assert_eq!(t.wrapped[1].spans[1].style, theme::user());
+    assert_eq!(t.wrapped()[1].spans[1].style, theme::user());
     assert_eq!(text(2), format!("╰{}╯", "─".repeat(18)));
-    assert_eq!(extract_line_range(&t.wrapped[1], 0, 20), PROMPT);
+    assert_eq!(extract_line_range(&t.wrapped()[1], 0, 20), PROMPT);
 }
 
 #[test]
@@ -3454,12 +3461,12 @@ fn framed_prompt_wraps_inside_its_border() {
     let mut t = Transcript::new();
     t.push_prompt(LineKind::User, "abcdefgh");
     ready(&mut t, Rect::new(0, 0, 8, 5));
-    let bodies: Vec<String> = t.wrapped[1..t.wrapped.len() - 1]
+    let bodies: Vec<String> = t.wrapped()[1..t.wrapped().len() - 1]
         .iter()
         .map(|line| extract_line_range(line, 0, 8))
         .collect();
     assert_eq!(bodies, vec!["ab", "cd", "ef", "gh"]);
-    assert!(t.wrapped.iter().all(|line| line_display_width(line) == 8));
+    assert!(t.wrapped().iter().all(|line| line_display_width(line) == 8));
 }
 
 #[test]
@@ -3468,9 +3475,9 @@ fn shell_command_is_framed_with_its_marker() {
     let mut t = Transcript::new();
     t.push_prompt(LineKind::Shell, COMMAND);
     ready(&mut t, Rect::new(0, 0, 20, 5));
-    let body = &t.wrapped[1];
+    let body = &t.wrapped()[1];
     let text: String = body.spans.iter().map(|s| s.content.as_ref()).collect();
-    assert_eq!(t.wrapped.len(), 3);
+    assert_eq!(t.wrapped().len(), 3);
     assert_eq!(text, format!("│ $ {COMMAND:<14} │"));
     assert!(body.spans.iter().all(|s| s.style == theme::shell()));
     assert_eq!(extract_line_range(body, 0, 20), COMMAND);
@@ -3686,7 +3693,7 @@ fn collapsible_header_in_an_offset_transcript_toggles() {
             .is_expanded()
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line.spans.iter().any(|s| s.content.contains(THINKING)))
     );
@@ -3766,7 +3773,7 @@ fn mouse_selects_wrapped_lines() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, "abcdefgh");
     ready(&mut t, Rect::new(0, 0, 7, 5));
-    let last = u16::try_from(t.wrapped.len() - 1).unwrap();
+    let last = u16::try_from(t.wrapped().len() - 1).unwrap();
     t.handle_mouse(
         mouse(MouseEventKind::Down(MouseButton::Left), 3, 0),
         &State::new(),
@@ -4023,7 +4030,7 @@ fn a_shell_result_shows_its_colour_codes_as_colours() {
     let mut t = Transcript::new();
     t.push_shell_output("\x1b[31mred\x1b[0m plain", true);
     ready(&mut t, Rect::new(0, 0, 40, 5));
-    let body = &t.wrapped[0];
+    let body = &t.wrapped()[0];
     let text: String = body.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(text, "   red plain");
     assert_eq!(body.spans[1].style.fg, Some(Color::Red));
@@ -4035,7 +4042,7 @@ fn a_shell_result_without_colour_codes_stays_plain() {
     let mut t = Transcript::new();
     t.push_shell_output("a.rs", true);
     ready(&mut t, Rect::new(0, 0, 40, 5));
-    let body = &t.wrapped[0];
+    let body = &t.wrapped()[0];
     let text: String = body.spans.iter().map(|s| s.content.as_ref()).collect();
     assert_eq!(text, "   a.rs");
     assert_eq!(body.spans[1].style, Style::default());
@@ -4191,12 +4198,12 @@ fn a_tool_event_leaves_the_rows_above_the_burst_wrapped() {
     ));
     ready(&mut t, Rect::new(0, 0, 80, 10));
     let header = t.rows.last().expect("burst row").headers[0].line;
-    let above = line_texts(&t.wrapped[..header]);
+    let above = line_texts(&t.wrapped()[..header]);
 
     t.on_event(&tool_end(1, false, "boom"));
 
     assert_eq!(
-        line_texts(&t.wrapped[..header]),
+        line_texts(&t.wrapped()[..header]),
         above,
         "the rows above the burst keep their wrapped lines"
     );
@@ -4216,9 +4223,9 @@ fn a_row_rewrapped_in_place_wraps_like_the_whole_transcript() {
     ready(&mut t, Rect::new(0, 0, 80, 24));
 
     let matches_a_full_rewrap = |t: &mut Transcript| {
-        let incremental = (line_texts(&t.wrapped), marker_lines(t));
+        let incremental = (line_texts(&t.wrapped()), marker_lines(t));
         t.rewrap_all();
-        assert_eq!(incremental, (line_texts(&t.wrapped), marker_lines(t)));
+        assert_eq!(incremental, (line_texts(&t.wrapped()), marker_lines(t)));
     };
 
     t.on_event(&tool_end(1, false, "boom"));
@@ -4247,11 +4254,11 @@ fn a_streaming_body_keeps_one_row_without_a_full_rewrap() {
     let long = "z".repeat(WRAP_COLUMNS * 2);
     t.on_event(&thinking(&format!("{long}\n")));
     ready(&mut t, Rect::new(0, 0, 80, 24));
-    assert_eq!(t.wrapped.len(), 2);
+    assert_eq!(t.wrapped().len(), 2);
 
     t.on_event(&thinking("a delta arrives\n"));
 
-    assert_eq!(t.wrapped.len(), 2, "{:?}", t.wrapped);
+    assert_eq!(t.wrapped().len(), 2, "{:?}", t.wrapped());
 }
 
 /// A burst retitled by a call that failed still shows only its newest call.
@@ -4270,14 +4277,14 @@ fn a_retitled_burst_keeps_its_newest_call() {
     t.on_event(&tool_end(1, false, "boom"));
 
     let has = |needle: &str| {
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains(needle))
     };
     assert!(
         has("c10"),
         "the newest call is the one on screen: {:?}",
-        t.wrapped
+        t.wrapped()
     );
     assert!(!has("c01"));
     assert!(!has("boom"), "the failed call is not the newest one");
@@ -4302,7 +4309,7 @@ fn a_drag_survives_a_row_that_grows_under_it() {
     double_click(&mut t, 2, screen_row);
 
     let answer = t
-        .wrapped
+        .wrapped()
         .iter()
         .position(|line| line_text(line).contains("the answer"))
         .expect("the answer is on screen");
@@ -4345,7 +4352,8 @@ fn scrolling_a_long_prompt_does_not_grow_its_frame() {
     t.push_row(LineKind::Text, "short answer");
     ready(&mut t, Rect::new(0, 0, WIDTH, HEIGHT));
 
-    let frame = prompt_frame(&t.wrapped, "prompt 1");
+    let wrapped = t.wrapped();
+    let frame = prompt_frame(&wrapped, "prompt 1");
     assert_eq!(frame.len(), MAX_STICKY_PROMPT_ROWS);
     assert!(line_text(&frame[1]).contains("prompt 1"));
     assert!(
@@ -4689,8 +4697,8 @@ fn streamed_chunks_match_rendering_the_whole_message() {
     let mut once = whole;
     once.finish_response();
     assert_eq!(
-        span_fingerprint(&sealed.wrapped),
-        span_fingerprint(&once.wrapped)
+        span_fingerprint(&sealed.wrapped()),
+        span_fingerprint(&once.wrapped())
     );
     assert_eq!(sealed.rows[0].text, STREAMED_MARKDOWN.trim_matches('\n'));
 }
@@ -4718,7 +4726,7 @@ fn nested_markdown_keeps_source_indent_when_lines_wrap() {
     // the quote's text four in (`  │ `). Code keeps the four spaces it had
     // in the source.
     assert_eq!(
-        line_texts(&t.wrapped),
+        line_texts(&t.wrapped()),
         [
             " ∙ • outer ite",
             "     m wraps",
@@ -4763,11 +4771,11 @@ See [docs](https://example.com).
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, SRC);
     ready(&mut t, Rect::new(0, 0, 80, 40));
-    let shown = line_texts(&t.wrapped).join("\n");
+    let shown = line_texts(&t.wrapped()).join("\n");
     assert!(shown.contains('•'), "{shown}");
     assert!(shown.contains('│'), "{shown}");
     assert!(!shown.contains("# Title"), "{shown}");
-    let last = t.wrapped.len() - 1;
+    let last = t.wrapped().len() - 1;
     select_rows(&mut t, 0, last);
     let copied = t.selected_text().expect("selection");
     assert_eq!(copied, SRC.trim_end_matches('\n'));
@@ -4804,7 +4812,7 @@ fn wrapped_table_stays_inside_its_columns_and_copies_the_source() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, SRC);
     ready(&mut t, Rect::new(0, 0, 16, 12));
-    let shown = line_texts(&t.wrapped);
+    let shown = line_texts(&t.wrapped());
     let head = shown
         .iter()
         .find(|line| line.contains("012345678"))
@@ -4820,7 +4828,7 @@ fn wrapped_table_stays_inside_its_columns_and_copies_the_source() {
         tail.find("9abcdef"),
         "continuation stays in the value column: {shown:?}"
     );
-    let last = t.wrapped.len() - 1;
+    let last = t.wrapped().len() - 1;
     select_rows(&mut t, 0, last);
     assert_eq!(
         t.selected_text().as_deref(),
@@ -4834,14 +4842,14 @@ fn an_escaped_pipe_stays_in_its_cell_and_shows_as_a_pipe() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, SRC);
     ready(&mut t, Rect::new(0, 0, 40, 10));
-    let shown = line_texts(&t.wrapped);
+    let shown = line_texts(&t.wrapped());
     let row = shown
         .iter()
         .find(|line| line.contains("a|b"))
         .expect("row with the escaped pipe");
     assert!(!row.contains('\\'), "the backslash is dropped: {shown:?}");
     assert_eq!(shown.len(), 3, "the row keeps its two cells: {shown:?}");
-    let last = t.wrapped.len() - 1;
+    let last = t.wrapped().len() - 1;
     select_rows(&mut t, 0, last);
     assert_eq!(
         t.selected_text().as_deref(),
@@ -4855,7 +4863,7 @@ fn an_escaped_pipe_in_a_code_span_keeps_its_closure() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, SRC);
     ready(&mut t, Rect::new(0, 0, 60, 10));
-    let shown = line_texts(&t.wrapped);
+    let shown = line_texts(&t.wrapped());
     let row = shown
         .iter()
         .find(|line| line.contains(".find(|(m, _)| m)"))
@@ -4870,7 +4878,7 @@ fn a_cell_break_stays_in_the_column_and_copies_the_source() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, SRC);
     ready(&mut t, Rect::new(0, 0, 40, 10));
-    let shown = line_texts(&t.wrapped);
+    let shown = line_texts(&t.wrapped());
     let head = shown
         .iter()
         .find(|line| line.contains("ab"))
@@ -4884,7 +4892,7 @@ fn a_cell_break_stays_in_the_column_and_copies_the_source() {
         tail.find("cd"),
         "the break stays in the column: {shown:?}"
     );
-    let last = t.wrapped.len() - 1;
+    let last = t.wrapped().len() - 1;
     select_rows(&mut t, 0, last);
     assert_eq!(
         t.selected_text().as_deref(),
@@ -4898,10 +4906,10 @@ fn copying_a_wrapped_markdown_line_omits_the_soft_break() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Text, SRC);
     ready(&mut t, Rect::new(0, 0, 7, 5));
-    let shown = line_texts(&t.wrapped);
+    let shown = line_texts(&t.wrapped());
     assert!(shown.len() > 1, "{shown:?}");
     assert!(shown.iter().all(|line| !line.contains('*')), "{shown:?}");
-    let last = t.wrapped.len() - 1;
+    let last = t.wrapped().len() - 1;
     select_rows(&mut t, 0, last);
     assert_eq!(t.selected_text().as_deref(), Some(SRC));
 }
@@ -4915,7 +4923,7 @@ fn wrapped_markdown_leaves_the_last_column_empty() {
         "A paragraph long enough to wrap, with a list:\n\n- item that also wraps across the row\n> and a quote that wraps too\n\n“省略号……” repeats across the row.\n",
     );
     ready(&mut t, Rect::new(0, 0, WIDTH, 20));
-    for line in &t.wrapped {
+    for line in &t.wrapped() {
         let w = line_terminal_width(line);
         assert!(
             w < usize::from(WIDTH),
@@ -5039,7 +5047,7 @@ fn thinking_and_tool_output_stay_literal() {
         }
     }
     ready(&mut t, Rect::new(0, 0, 80, 20));
-    let shown = line_texts(&t.wrapped).join("\n");
+    let shown = line_texts(&t.wrapped()).join("\n");
     assert_eq!(shown.matches(RAW).count(), 2, "{shown}");
 }
 
@@ -5100,7 +5108,7 @@ fn a_wrapped_failure_wears_its_mark_once() {
     let mut t = Transcript::new();
     t.push_row(LineKind::Failed, FAILED_1_5S);
     ready(&mut t, Rect::new(0, 0, 12, 5));
-    let rows: Vec<String> = t.wrapped.iter().map(line_text).collect();
+    let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
     assert_eq!(rows, vec![" ✗ Failed af", "   ter 1.5s"]);
 }
 
@@ -5141,7 +5149,7 @@ fn a_call_whose_arguments_do_not_fit_keeps_its_row_one_line_tall() {
     ));
     wide(&mut t);
 
-    let rows: Vec<String> = t.wrapped.iter().map(line_text).collect();
+    let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
     assert_eq!(rows.len(), 2, "the header and the label: {rows:?}");
     assert!(rows[1].contains("Ran echo xxxx"), "{rows:?}");
     assert!(rows[1].ends_with('…'), "the label is cut: {rows:?}");
@@ -5160,7 +5168,7 @@ fn the_whole_command_shows_once_the_turn_is_over() {
     ready(&mut t, Rect::new(0, 0, 80, 24));
     toggle_row(&mut t, 0);
 
-    let rows: Vec<String> = t.wrapped.iter().map(line_text).collect();
+    let rows: Vec<String> = t.wrapped().iter().map(line_text).collect();
     assert!(
         rows.iter().any(|row| row.contains(&"x".repeat(40))),
         "the command shows in full: {rows:?}"
@@ -5267,7 +5275,7 @@ fn bench_activity_stream_long_diff() {
         let start = std::time::Instant::now();
         t.rewrap_all();
         samples.push(start.elapsed());
-        assert!(t.wrapped.len() > 1000);
+        assert!(t.wrapped().len() > 1000);
     }
     samples.sort();
     eprintln!("100k diff line, median {:?}", samples[3]);
@@ -5303,7 +5311,7 @@ fn wrapped_diff_title_opens_from_its_last_line_and_shows_the_start() {
     );
     double_click(&mut t, 2, last);
     assert!(
-        !t.wrapped
+        !t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("first"))
     );
@@ -5339,12 +5347,12 @@ fn pinned_diff_receives_its_own_late_result_across_a_thought() {
         ]
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("+ 1:first"))
     );
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("+ 7:second"))
     );
@@ -5365,7 +5373,7 @@ fn wrapped_landed_diff_aligns_chinese_code_and_keeps_its_color() {
     ));
     let item = item_row_of(&t, 0, "Edited src/main.rs");
     double_click(&mut t, 2, item);
-    let lines = &t.wrapped[item as usize + t.rows[0].headers[1].height..];
+    let lines = &t.wrapped()[item as usize + t.rows[0].headers[1].height..];
     assert!(lines.len() > 1);
     let mut joined = String::new();
     for (i, line) in lines.iter().enumerate() {
@@ -5399,7 +5407,7 @@ fn pinned_edits(count: u64, pairs: usize) -> Transcript {
         let y = t.rows[0].headers.last().unwrap().line as u16;
         double_click(&mut t, 2, y);
     }
-    assert_eq!(t.wrapped.len(), 1 + count as usize * (1 + 2 * pairs));
+    assert_eq!(t.wrapped().len(), 1 + count as usize * (1 + 2 * pairs));
     t
 }
 
@@ -5424,7 +5432,7 @@ fn bench_activity_stream_pinned() {
                 t.rows[0].headers.len(),
                 if label == "thinking" { 3 } else { 4 }
             );
-            assert!(t.wrapped.len() > 2003);
+            assert!(t.wrapped().len() > 2003);
         }
         samples.sort();
         eprintln!("2 open diffs, 100 {label} events, median {:?}", samples[3]);
@@ -5432,11 +5440,11 @@ fn bench_activity_stream_pinned() {
 }
 
 fn assert_matches_full_layout(t: &mut Transcript) {
-    let lines = t.wrapped.clone();
+    let lines = t.wrapped();
     let headers: Vec<_> = t.rows.iter().map(|row| row.headers.clone()).collect();
     let selected = t.selected_text();
     t.rewrap_all();
-    assert_eq!(lines, t.wrapped);
+    assert_eq!(lines, t.wrapped());
     for (before, row) in headers.iter().zip(&t.rows) {
         assert!(before == &row.headers, "header positions or sizes changed");
     }
@@ -5511,19 +5519,19 @@ fn file_preview_survives_thinking_commands_and_prose_until_turn_end() {
     ] {
         t.on_event(&event);
         assert!(
-            t.wrapped
+            t.wrapped()
                 .iter()
                 .any(|line| line_text(line).contains("+ new"))
         );
     }
     t.on_event(&completed());
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("Edited src/main.rs  +1 -1"))
     );
     assert!(
-        !t.wrapped
+        !t.wrapped()
             .iter()
             .any(|line| line_text(line).contains("+ new"))
     );
@@ -5553,11 +5561,15 @@ fn repeated_edits_preserve_invocation_order_and_count_only_successes() {
     assert_eq!(t.rows[0].text, "Edited 1 file · 2 edits  +2 -1 · 1 failed");
     assert_eq!(t.rows[0].headers.len(), 2);
     assert!(
-        t.wrapped
+        t.wrapped()
             .iter()
             .any(|l| line_text(l).contains("+ 20:third"))
     );
-    assert!(!t.wrapped.iter().any(|l| line_text(l).contains("- 7:first")));
+    assert!(
+        !t.wrapped()
+            .iter()
+            .any(|l| line_text(l).contains("- 7:first"))
+    );
     let file = item_row_of(&t, 0, "path with spaces.rs");
     double_click(&mut t, 2, file);
     assert_eq!(t.rows[0].headers.len(), 5);
@@ -5566,13 +5578,21 @@ fn repeated_edits_preserve_invocation_order_and_count_only_successes() {
     let third = item_row_of(&t, 0, "Edit 3 · L20");
     assert!(first < failed && failed < third);
     double_click(&mut t, 2, failed);
-    assert!(t.wrapped.iter().any(|l| line_text(l).contains(EDIT_ERROR)));
+    assert!(
+        t.wrapped()
+            .iter()
+            .any(|l| line_text(l).contains(EDIT_ERROR))
+    );
     t.on_event(&tool_start(4, "file_edit", file_edit_input_at("other.rs")));
     t.on_event(&tool_end(4, true, EDIT_SUCCESS));
     assert_matches_full_layout(&mut t);
     t.on_event(&completed());
     t.push_prompt(LineKind::User, "next");
-    assert!(t.wrapped.iter().any(|l| line_text(l).contains(EDIT_ERROR)));
+    assert!(
+        t.wrapped()
+            .iter()
+            .any(|l| line_text(l).contains(EDIT_ERROR))
+    );
 }
 
 #[test]
@@ -5586,7 +5606,7 @@ fn preview_is_bounded_by_visual_lines_and_end_resumes_following() {
     ));
     t.on_event(&tool_end(1, true, "written"));
     assert_eq!(t.rows[0].headers[1].body_lines, 9);
-    assert!(line_text(t.wrapped.last().unwrap()).contains("double-click"));
+    assert!(line_text(t.wrapped().last().unwrap()).contains("double-click"));
     double_click(&mut t, 2, 1);
     let before = drawn_rows(&mut t, 60, 15);
     assert!(before.last().unwrap().contains("End"));
@@ -5767,7 +5787,7 @@ fn streaming_reuses_settled_lines_across_blanks_and_resizes() {
             span_fingerprint(&fresh.wrapped_stream)
         );
     }
-    let start = t.wrapped.len() + 1;
+    let start = t.wrapped().len() + 1;
     let end = t.total_lines() - 1;
     select_rows(&mut t, start, end);
     assert_eq!(t.selected_text().as_deref(), Some(body.as_str()));

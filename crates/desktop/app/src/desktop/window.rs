@@ -86,6 +86,7 @@ impl Desktop {
         });
         let focus = cx.focus_handle();
         focus.focus(w, cx);
+        cx.on_release(|d, cx| d.pictures.clear(cx)).detach();
         let mut desktop = Desktop {
             theme: crate::ui::current_theme(w, cx),
             lang: *cx.global::<Locale>(),
@@ -113,6 +114,7 @@ impl Desktop {
             editor: None,
             menu: None,
             error: None,
+            pictures: Default::default(),
             preview: None,
             refocus: false,
             workspace_return: None,

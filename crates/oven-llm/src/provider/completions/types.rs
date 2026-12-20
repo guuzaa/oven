@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 /// OpenAI Chat Completions 请求体。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub(crate) struct ChatCompletionRequest {
+pub(crate) struct ChatCompletionRequest<M = Vec<WireMessage>> {
     pub model: String,
-    pub messages: Vec<WireMessage>,
+    pub messages: M,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<WireTool>>,
     /// `"auto"` / `"required"` / `"none"` 或
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn chat_completion_request_skips_none_optional_fields() {
-        let req = ChatCompletionRequest {
+        let req: ChatCompletionRequest = ChatCompletionRequest {
             model: "gpt-4".to_string(),
             messages: vec![],
             tools: None,

@@ -1,5 +1,6 @@
 use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use crate::desktop::images;
 use crate::{desktop::chat::activity::Page, ui};
 mod files;
 mod passage;
@@ -260,8 +261,9 @@ impl Reading {
                     .items_end()
                     .gap_2()
                     .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
-                        crate::desktop::chat::images::image_thumbnail(
+                        images::image_thumbnail(
                             ("history-image", index * 4 + i),
+                            images::Thumbnail::History,
                             image,
                             size(px(220.), px(144.)),
                             lang,

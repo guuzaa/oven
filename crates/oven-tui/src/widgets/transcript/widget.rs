@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,11 +28,11 @@ use super::markdown::{CopyBuf, LineCopy, MarkdownStream};
 use super::selection::{SelPos, highlight_line};
 use super::wrap::{
     Buf, Live, MAX_SHELL_DISPLAY_LINES, PROMPT_BODY_SLOTS, RESULT_LABEL, THINKING_LABEL,
-    THOUGHT_LABEL, apply_hover, apply_shimmer, collect_lines, fits_stream_caret, format_elapsed,
-    format_outcome, format_thought, line_display_width, line_has_glyph, paint_rows, paint_visible,
-    shimmer_phase, shows_whole, sticky_prompt_window, sticky_row_index, stream_caret_line,
-    tail_lines, trim_message, wrap_body_into, wrap_collapsible_into, wrap_markdown_into,
-    wrap_open_body, wrap_row_into, wrap_title,
+    THOUGHT_LABEL, apply_hover, apply_shimmer, fits_stream_caret, format_elapsed, format_outcome,
+    format_thought, line_display_width, line_has_glyph, paint_rows, paint_visible, shimmer_phase,
+    shows_whole, sticky_prompt_window, sticky_row_index, stream_caret_line, tail_lines,
+    trim_message, wrap_body_into, wrap_collapsible_into, wrap_markdown_into, wrap_open_body,
+    wrap_row_into, wrap_title,
 };
 
 const MOUSE_SCROLL_STEP: u16 = 3;
@@ -65,11 +66,22 @@ enum Click {
     Text(SelPos),
 }
 
+// Cache whole logical rows so a soft wrap, Markdown run or prompt frame is
+// never split at the cache boundary.
+const CACHE_MARGIN: usize = 128;
+
+#[derive(Default)]
+struct Layout {
+    lines: Vec<Line<'static>>,
+    copies: Vec<LineCopy>,
+}
+
 pub struct Transcript {
     pub(super) rows: Vec<Row>,
-    pub(super) wrapped: Vec<Line<'static>>,
-    /// Parallel to `wrapped`: how a selection of that visual row copies.
-    copies: Vec<LineCopy>,
+    history_lines: usize,
+    layouts: Vec<OnceCell<Layout>>,
+    // Only visit resident rows when trimming, regardless of history length.
+    resident: RefCell<Vec<usize>>,
     /// Wrapped-line offset where each row starts, parallel to `rows`.
     row_offsets: Vec<usize>,
     /// Logical indices survive reflow. Wrapped positions come from row_offsets.
@@ -114,8 +126,9 @@ impl Transcript {
     pub fn new() -> Self {
         Self {
             rows: Vec::new(),
-            wrapped: Vec::new(),
-            copies: Vec::new(),
+            history_lines: 0,
+            layouts: Vec::new(),
+            resident: RefCell::default(),
             row_offsets: Vec::new(),
             prompt_rows: Vec::new(),
             pending_folds: BTreeSet::new(),
@@ -353,7 +366,7 @@ impl Transcript {
     }
 
     pub(super) fn total_lines(&self) -> usize {
-        self.wrapped.len() + self.wrapped_stream.len()
+        self.history_lines + self.wrapped_stream.len()
     }
 
     fn width(&self) -> usize {
@@ -509,7 +522,7 @@ impl Transcript {
     }
 
     fn row_at_line(&self, line: usize) -> Option<usize> {
-        if line >= self.wrapped.len() {
+        if line >= self.history_lines {
             return None;
         }
         self.row_offsets
@@ -525,18 +538,19 @@ impl Transcript {
             .row_offsets
             .get(idx + 1)
             .copied()
-            .unwrap_or(self.wrapped.len());
+            .unwrap_or(self.history_lines);
         Some((start, end))
     }
 
     /// Body lines of a framed prompt, excluding its borders and any leading blank.
     fn prompt_body_span(&self, idx: usize) -> Option<(usize, usize)> {
         let (start, end) = self.row_span(idx)?;
-        let frame_start = (start..end).find(|&line| {
-            self.wrapped
-                .get(line)
-                .is_some_and(|line| line_display_width(line) > 0)
-        })?;
+        let frame_start = start
+            + self
+                .layout(idx)
+                .lines
+                .iter()
+                .position(|l| line_display_width(l) > 0)?;
         let body_end = end.checked_sub(1)?;
         (body_end > frame_start + 1).then_some((frame_start + 1, body_end))
     }
@@ -776,10 +790,10 @@ impl Transcript {
             prompt_scroll: 0,
             prompt_body: 0,
         });
-        if self.wrapped.is_empty() {
+        if self.history_lines == 0 {
             self.stream_prefix = StreamPrefix::default();
         }
-        self.row_offsets.push(self.wrapped.len());
+        self.row_offsets.push(self.history_lines);
         self.wrap_row(idx);
     }
 
@@ -941,22 +955,76 @@ impl Transcript {
         self.stream_dirty = true;
     }
 
+    fn build_layout(&self, idx: usize) -> (Layout, Vec<Header>, usize) {
+        let mut layout = Layout::default();
+        let start = self.row_offsets[idx];
+        if self.width() == 0 {
+            return (layout, Vec::new(), 0);
+        }
+        let (mut headers, body) = Self::wrap_row_into(
+            &mut Buf {
+                lines: &mut layout.lines,
+                copies: &mut layout.copies,
+            },
+            &self.rows[idx],
+            self.width(),
+            self.live_body(idx),
+            start > 0,
+        );
+        for h in &mut headers {
+            h.line += start;
+        }
+        debug_assert_eq!(layout.lines.len(), layout.copies.len());
+        (layout, headers, body)
+    }
+
     fn wrap_row(&mut self, idx: usize) {
-        let width = self.width();
-        let (headers, body) = if width == 0 {
-            (Vec::new(), 0)
-        } else {
-            let separator = !self.wrapped.is_empty();
-            let live = self.live_body(idx);
-            let mut buf = Buf {
-                lines: &mut self.wrapped,
-                copies: &mut self.copies,
-            };
-            Self::wrap_row_into(&mut buf, &self.rows[idx], width, live, separator)
-        };
+        let (layout, headers, body) = self.build_layout(idx);
         self.rows[idx].headers = headers;
         self.finish_prompt_window(idx, body);
-        debug_assert_eq!(self.wrapped.len(), self.copies.len());
+        self.history_lines += layout.lines.len();
+        self.layouts.push(OnceCell::from(layout));
+        self.resident.get_mut().push(idx);
+        // Seeding and resizing can lay out the entire history before a draw.
+        if idx.is_multiple_of(32) {
+            self.trim_layouts();
+        }
+    }
+
+    fn layout(&self, idx: usize) -> &Layout {
+        self.layouts[idx].get_or_init(|| {
+            let layout = self.build_layout(idx).0;
+            self.resident.borrow_mut().push(idx);
+            layout
+        })
+    }
+
+    fn trim_layouts(&mut self) {
+        let top = self.current_top();
+        let from = top.saturating_sub(CACHE_MARGIN);
+        let to = top.saturating_add(self.height() + CACHE_MARGIN);
+        let tail = self.history_lines.saturating_sub(CACHE_MARGIN);
+        let pinned = self
+            .sticky_prompt
+            .and_then(|(line, _)| self.row_at_line(line));
+        self.resident.get_mut().retain(|&idx| {
+            let start = self.row_offsets[idx];
+            let end = self
+                .row_offsets
+                .get(idx + 1)
+                .copied()
+                .unwrap_or(self.history_lines);
+            if (end > from && start < to)
+                || end > tail
+                || Some(idx) == pinned
+                || Some(idx) == self.activity_row
+            {
+                true
+            } else {
+                self.layouts[idx].take();
+                false
+            }
+        });
     }
 
     /// Appends and thinking deltas only change the newest section and
@@ -977,6 +1045,9 @@ impl Transcript {
     /// history nested below it. A changed summary can reuse its old space
     /// as long as it still occupies the same number of lines.
     fn rewrap_suffix(&mut self, idx: usize, first: usize, retitle: bool) {
+        if self.layouts[idx].get().is_none() {
+            return self.rewrap_row(idx);
+        }
         let Some(section) = first.checked_sub(1) else {
             return self.rewrap_row(idx);
         };
@@ -1008,7 +1079,9 @@ impl Transcript {
                 // A new summary line shifts all cached sections.
                 return self.rewrap_row(idx);
             }
-            self.wrapped[title.line..title.line + title.height].swap_with_slice(buf.lines);
+            let offset = title.line - self.row_offsets[idx];
+            self.layouts[idx].get_mut().unwrap().lines[offset..offset + title.height]
+                .swap_with_slice(buf.lines);
             buf.lines.clear();
             buf.copies.clear();
         }
@@ -1020,7 +1093,14 @@ impl Transcript {
             header.line += start;
             header
         }));
-        self.replace_wrapped(idx, start, end, lines, copies);
+        let layout = self.layouts[idx].get_mut().unwrap();
+        let offset = start - self.row_offsets[idx];
+        layout.lines.truncate(offset);
+        layout.copies.truncate(offset);
+        let delta = shift_of(end - start, lines.len());
+        layout.lines.extend(lines);
+        layout.copies.extend(copies);
+        self.shift_after_row(idx, end, delta);
     }
 
     /// Rewraps one row where it stands: the wrapped lines above it stay as they
@@ -1031,42 +1111,19 @@ impl Transcript {
         let Some((start, end)) = self.row_span(idx) else {
             return;
         };
-        let mut lines = Vec::new();
-        let mut copies = Vec::new();
-        let (mut headers, body) = match self.width() {
-            0 => (Vec::new(), 0),
-            width => {
-                let separator = start > 0;
-                let live = self.live_body(idx);
-                let mut buf = Buf {
-                    lines: &mut lines,
-                    copies: &mut copies,
-                };
-                Self::wrap_row_into(&mut buf, &self.rows[idx], width, live, separator)
-            }
-        };
-        // Wrapped into a buffer of its own, so a marker's line comes back
-        // relative to the row and only means anything once `start` is added.
-        for header in &mut headers {
-            header.line += start;
-        }
+        let (layout, headers, body) = self.build_layout(idx);
         self.rows[idx].headers = headers;
         self.finish_prompt_window(idx, body);
-        self.replace_wrapped(idx, start, end, lines, copies);
+        let delta = shift_of(end - start, layout.lines.len());
+        if self.layouts[idx].get().is_none() {
+            self.resident.get_mut().push(idx);
+        }
+        self.layouts[idx] = OnceCell::from(layout);
+        self.shift_after_row(idx, end, delta);
     }
 
-    fn replace_wrapped(
-        &mut self,
-        idx: usize,
-        start: usize,
-        end: usize,
-        lines: Vec<Line<'static>>,
-        copies: Vec<LineCopy>,
-    ) {
-        let delta = shift_of(end - start, lines.len());
-        self.wrapped.splice(start..end, lines);
-        self.copies.splice(start..end, copies);
-        debug_assert_eq!(self.wrapped.len(), self.copies.len());
+    fn shift_after_row(&mut self, idx: usize, end: usize, delta: isize) {
+        self.history_lines = self.history_lines.saturating_add_signed(delta);
         if delta != 0 {
             for (offset, row) in self.row_offsets[idx + 1..]
                 .iter_mut()
@@ -1131,7 +1188,7 @@ impl Transcript {
             lines: &mut self.wrapped_stream,
             copies: &mut self.stream_copies,
         };
-        let separator = !self.wrapped.is_empty();
+        let separator = self.history_lines != 0;
         if separator && buf.lines.is_empty() {
             buf.push_visual(Line::from(""));
         }
@@ -1165,11 +1222,12 @@ impl Transcript {
 
     pub(super) fn rewrap_all(&mut self) {
         self.stream_prefix = StreamPrefix::default();
-        self.wrapped.clear();
-        self.copies.clear();
+        self.history_lines = 0;
+        self.layouts.clear();
+        self.resident.get_mut().clear();
         self.row_offsets.clear();
         for idx in 0..self.rows.len() {
-            self.row_offsets.push(self.wrapped.len());
+            self.row_offsets.push(self.history_lines);
             self.wrap_row(idx);
         }
         self.rewrap_stream();
@@ -1378,7 +1436,7 @@ impl Transcript {
     /// Prompt of the turn that contains `line`: the latest user or shell row
     /// whose wrapped lines start at or before it.
     fn sticky_prompt_range(&self, line: usize) -> Option<(usize, usize)> {
-        if self.wrapped.is_empty() {
+        if self.history_lines == 0 {
             return None;
         }
         let end = self
@@ -1406,18 +1464,28 @@ impl Transcript {
         if start >= end {
             return None;
         }
-        let first_content = self.wrapped[start..end]
+        let first_content = self
+            .layout(row)
+            .lines
             .iter()
             .position(|line| line_display_width(line) > 0)
             .map_or(start, |offset| start + offset);
         Some((first_content, end))
     }
 
+    #[cfg(test)]
+    pub(super) fn wrapped(&self) -> Vec<Line<'static>> {
+        (0..self.history_lines)
+            .filter_map(|i| self.line_at(i).cloned())
+            .collect()
+    }
+
     pub(super) fn line_at(&self, idx: usize) -> Option<&Line<'static>> {
-        if idx < self.wrapped.len() {
-            Some(&self.wrapped[idx])
+        if idx < self.history_lines {
+            let row = self.row_at_line(idx)?;
+            self.layout(row).lines.get(idx - self.row_offsets[row])
         } else {
-            self.wrapped_stream.get(idx - self.wrapped.len())
+            self.wrapped_stream.get(idx - self.history_lines)
         }
     }
 
@@ -1602,11 +1670,14 @@ impl Transcript {
     }
 
     pub(super) fn copy_at(&self, idx: usize) -> LineCopy {
-        if idx < self.wrapped.len() {
-            self.copies.get(idx).cloned().unwrap_or(LineCopy::Visual)
+        if idx < self.history_lines {
+            self.row_at_line(idx)
+                .and_then(|row| self.layout(row).copies.get(idx - self.row_offsets[row]))
+                .cloned()
+                .unwrap_or(LineCopy::Visual)
         } else {
             self.stream_copies
-                .get(idx - self.wrapped.len())
+                .get(idx - self.history_lines)
                 .cloned()
                 .unwrap_or(LineCopy::Visual)
         }
@@ -1615,17 +1686,41 @@ impl Transcript {
     pub(super) fn selected_text(&self) -> Option<String> {
         let (start, end) = self.normalized_sel()?;
         let mut buf = CopyBuf::new();
-        for idx in start.line..=end.line {
-            let Some(line) = self.line_at(idx) else {
-                break;
-            };
-            let from = if idx == start.line { start.col } else { 0 };
-            let to = if idx == end.line {
-                end.col
+        let mut idx = start.line;
+        while idx <= end.line {
+            // A selection may cover the whole session. Rebuild cold rows one
+            // at a time without bringing them all back into the display cache.
+            let temporary;
+            let (layout_start, lines, copies) = if let Some(row) = self.row_at_line(idx) {
+                let layout = if let Some(cached) = self.layouts[row].get() {
+                    cached
+                } else {
+                    temporary = self.build_layout(row).0;
+                    &temporary
+                };
+                (self.row_offsets[row], &layout.lines, &layout.copies)
             } else {
-                line_display_width(line)
+                (
+                    self.history_lines,
+                    &self.wrapped_stream,
+                    &self.stream_copies,
+                )
             };
-            buf.push(&self.copy_at(idx), line, from, to, idx > start.line);
+            let stop = (layout_start + lines.len()).min(end.line + 1);
+            if stop <= idx {
+                break;
+            }
+            for offset in idx - layout_start..stop - layout_start {
+                let line = &lines[offset];
+                let from = if idx == start.line { start.col } else { 0 };
+                let to = if idx == end.line {
+                    end.col
+                } else {
+                    line_display_width(line)
+                };
+                buf.push(&copies[offset], line, from, to, idx > start.line);
+                idx += 1;
+            }
         }
         buf.finish()
     }
@@ -1888,6 +1983,7 @@ impl Transcript {
             self.rewrap_stream();
         }
 
+        self.trim_layouts();
         let (prompt_range, content_start) = self.layout_viewport(area.height);
         self.sticky_prompt = None;
         let sel = self.normalized_sel();
@@ -1898,8 +1994,9 @@ impl Transcript {
                 .min(MAX_STICKY_PROMPT_ROWS)
                 .min(usize::from(area.height));
             if height > 0 {
-                let mut window =
-                    sticky_prompt_window(&self.wrapped[prompt_start..prompt_end], height);
+                let row = self.row_at_line(prompt_start).expect("visible prompt");
+                let offset = prompt_start - self.row_offsets[row];
+                let mut window = sticky_prompt_window(&self.layout(row).lines[offset..], height);
                 for (offset, line) in &mut window {
                     paint_selection(line, prompt_start + *offset, sel);
                 }
@@ -1918,7 +2015,9 @@ impl Transcript {
         let start = content_start;
         self.render_start = start;
         let end = start.saturating_add(height).min(total);
-        let mut visible = collect_lines(&self.wrapped, &self.wrapped_stream, start, end);
+        let mut visible: Vec<_> = (start..end)
+            .filter_map(|i| self.line_at(i).map(Cow::Borrowed))
+            .collect();
         let phase = shimmer_phase();
         for header in self.shimmer_lines() {
             if header >= start
@@ -1948,14 +2047,14 @@ impl Transcript {
         for (i, line) in visible.iter_mut().enumerate() {
             paint_selection(line, start + i, sel);
         }
-        self.follow_hint = None;
+        let mut follow_hint = None;
         if self.reading_diff
             && end < total
             && height > 1
             && sel.is_none()
             && let Some(last) = visible.last_mut()
         {
-            self.follow_hint = Some(content_area.bottom() - 1);
+            follow_hint = Some(content_area.bottom() - 1);
             *last = Cow::Owned(Line::styled(
                 format!(" ↓ {} lines below · End", total - end + 1),
                 theme::dim(),
@@ -1964,6 +2063,7 @@ impl Transcript {
         // Leave the last column unwritten. A glyph there arms pending wrap,
         // which opens a blank row and the caret lands under it.
         paint_rows(f, content_area, &visible, !self.is_live_text());
+        self.follow_hint = follow_hint;
     }
 }
 
@@ -2084,4 +2184,61 @@ fn turn_elapsed(started_at: Option<u64>, ended_at: u64) -> u64 {
     started_at
         .map(|start| ended_at.saturating_sub(start))
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::{CACHE_MARGIN, LineKind, SelPos, Transcript};
+    use crate::core::component::State;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    #[test]
+    fn cold_rows_scroll_and_copy_like_warm_rows_across_resize() {
+        let mut t = Transcript::new();
+        for i in 0..200 {
+            t.push_row(
+                LineKind::Text,
+                &format!("**第{i}行** 🦀 abcdefghijklmnop\n\n```rust\nlet x = {i};\n```"),
+            );
+        }
+        for width in [32, 80, 18] {
+            let mut terminal = Terminal::new(TestBackend::new(width, 16)).unwrap();
+            let mut draw = |t: &mut Transcript| {
+                terminal
+                    .draw(|f| t.draw(f, f.area(), &State::new()))
+                    .unwrap();
+                terminal.backend().buffer().clone()
+            };
+            draw(&mut t);
+            let lines = t.total_lines();
+            let first = t.line_at(0).unwrap().clone();
+            t.select_anchor = Some(SelPos { line: 0, col: 0 });
+            t.select_head = Some(SelPos {
+                line: lines - 1,
+                col: width.into(),
+            });
+            let expected = t.wrapped();
+            let text = t.selected_text().unwrap();
+            assert!(text.contains("🦀") && text.contains("let x = 199;"));
+            t.trim_layouts();
+            let retained = t.resident.borrow().len();
+            assert!(retained < CACHE_MARGIN);
+            assert!(t.layouts[0].get().is_none());
+            assert_eq!(t.selected_text().unwrap(), text);
+            assert_eq!(t.resident.borrow().len(), retained);
+            t.clear_selection();
+            t.scroll_up(u16::MAX);
+            let screen = draw(&mut t);
+            assert_eq!(t.line_at(0), Some(&first));
+            t.scroll_down(u16::MAX);
+            draw(&mut t);
+            assert!(t.layouts[0].get().is_none());
+            t.scroll_up(u16::MAX);
+            assert_eq!(draw(&mut t), screen);
+            t.scroll_down(u16::MAX);
+            draw(&mut t);
+            assert_eq!(t.total_lines(), lines);
+            assert_eq!(t.wrapped(), expected);
+        }
+    }
 }

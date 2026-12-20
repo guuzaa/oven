@@ -71,6 +71,7 @@ pub struct Desktop {
     failed_open: Option<OpenRequest>,
     refocus: bool,
     workspace_return: Option<WeakFocusHandle>,
+    pictures: images::Pictures,
     preview: Option<oven_llm::ImageRef>,
 }
 

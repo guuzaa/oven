@@ -54,6 +54,8 @@ impl Desktop {
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read();
         if previous != next {
+            self.preview = None;
+            self.pictures.clear(cx);
             for (id, visible) in [(previous, false), (next, true)] {
                 if let Some(sender) = id
                     .and_then(|i| self.chats.get(&i))

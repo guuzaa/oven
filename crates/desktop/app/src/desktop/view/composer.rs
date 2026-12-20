@@ -199,6 +199,7 @@ impl Desktop {
             .map(|(i, image)| {
                 let tile = images::image_thumbnail(
                     ("preview", i),
+                    images::Thumbnail::Draft,
                     image,
                     size(px(64.), px(64.)),
                     self.lang,
