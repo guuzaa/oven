@@ -242,6 +242,12 @@ impl Desktop {
         }
         let finished = was_running && frame.levels.phase.is_idle();
         chat.update(frame, cx);
+        if finished
+            && self.active != Some(i)
+            && let Some(id) = chat.frame.levels.session.id.as_deref()
+        {
+            self.sidebar.mark_finished(id);
+        }
         let status_changed = was_running != chat.frame.levels.phase.is_active()
             || pending != chat.pending().map(|p| p.id);
         if self.active == Some(i)

@@ -368,6 +368,7 @@ impl Desktop {
             for (j, item) in visible_sessions(&group.chats, limit, |item| {
                 matches!(item.target, Target::Live(id) if self.active == Some(id))
                     || self.sidebar.status(&item.target, &self.chats).is_some()
+                    || self.sidebar.unread(&item.target, &self.chats)
             }) {
                 folder = folder.child(self.session_row(j, item.clone(), cx));
                 shown += 1;
@@ -401,7 +402,12 @@ impl Desktop {
     ) -> Stateful<Div> {
         let t = self.sidebar_theme();
         let selected = matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
-        let status = self.sidebar.status(&item.target, &self.chats);
+        let status = self.sidebar.status(&item.target, &self.chats).or_else(|| {
+            self.sidebar
+                .unread(&item.target, &self.chats)
+                .then_some(Key::Unread)
+        });
+        let unread = matches!(status, Some(Key::Unread));
         let caption = status.map(|key| self.t(key).to_owned()).or_else(|| {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
@@ -417,7 +423,11 @@ impl Desktop {
         let more = item.clone();
         t.control(("session", index))
             .group("session-row")
-            .aria_label(item.title.clone())
+            .aria_label(if unread {
+                format!("{} · {}", item.title, self.t(Key::Unread)).into()
+            } else {
+                item.title.clone()
+            })
             .tooltip(ui::hint(t, item.title.clone()))
             .aria_selected(selected || highlighted)
             .when(highlighted, |b| {
@@ -449,6 +459,15 @@ impl Desktop {
             })
             .when(matches!(status, Some(Key::Running)), |b| {
                 b.child(self.answer_dots())
+            })
+            .when(unread, |b| {
+                b.child(
+                    div()
+                        .flex_shrink_0()
+                        .size(px(6.))
+                        .rounded_full()
+                        .bg(rgb(t.good)),
+                )
             })
             .when_some(
                 caption.filter(|_| !matches!(status, Some(Key::Running))),

@@ -355,6 +355,7 @@ catalog! {
     Latest:"回到最新消息","Jump to latest","最新のメッセージへ","최신 메시지로";
     More:"加载更多","More","さらに表示","더 보기";
     Running:"执行中…","Working…","実行中…","실행 중…";
+    Unread:"未读","Unread","未読","읽지 않음";
     Checklist:"任务清单","Checklist","タスク一覧","작업 목록";
     TodoDone:"已完成","Done","完了","완료";
     TodoActive:"进行中","In progress","進行中","진행 중";

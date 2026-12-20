@@ -83,6 +83,7 @@ pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group
 pub(super) struct Sidebar {
     pub revision: u64,
     remote: Vec<oven_client::Summary>,
+    unread: HashSet<String>,
     saved: runtime::ProjectHistory,
     scan: u64,
     last_scan: HashMap<PathBuf, u64>,
@@ -127,6 +128,7 @@ impl Sidebar {
             recent: Default::default(),
             loading_history: true,
             remote: Vec::new(),
+            unread: HashSet::new(),
             saved: Default::default(),
             scan: 0,
             last_scan: HashMap::new(),
@@ -160,7 +162,11 @@ impl Sidebar {
                 roots.insert(old.root.clone());
             }
         }
-        for new in list.iter().filter(|s| !s.active) {
+        for new in &list {
+            if new.active {
+                self.mark_read(&new.id);
+                continue;
+            }
             let old = self
                 .remote
                 .iter()
@@ -168,6 +174,9 @@ impl Sidebar {
             // A short turn may finish before we see its active notification.
             if old.is_some_and(|s| s.active) || new.persisted && !old.is_some_and(|s| s.persisted) {
                 roots.insert(new.root.clone());
+                if old.is_some() {
+                    self.mark_finished(&new.id);
+                }
             }
         }
         self.merge_recent(
@@ -178,6 +187,28 @@ impl Sidebar {
         );
         self.remote = list;
         roots.into_iter().collect()
+    }
+    pub(super) fn mark_finished(&mut self, id: &str) {
+        if self.unread.insert(id.to_owned()) {
+            self.revision += 1;
+        }
+    }
+    pub(super) fn mark_read(&mut self, id: &str) {
+        if self.unread.remove(id) {
+            self.revision += 1;
+        }
+    }
+    pub(super) fn unread(&self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> bool {
+        match target {
+            Target::Saved(_, id) => self.unread.contains(id),
+            Target::Live(i) => live[i]
+                .frame
+                .levels
+                .session
+                .id
+                .as_ref()
+                .is_some_and(|id| self.unread.contains(id)),
+        }
     }
     // After detach the last frame is frozen. Only local operations and
     // the directory can tell us whether the chat is still busy.
@@ -341,6 +372,7 @@ impl Sidebar {
         self.removed.remove(id);
     }
     pub fn forget(&mut self, root: &Path, id: &str) -> bool {
+        self.unread.remove(id);
         self.invalidate();
         if let Some(entries) = self.saved.get_mut(root) {
             entries.shift_remove(id);
@@ -354,6 +386,7 @@ impl Sidebar {
         self.session_limits.remove(root);
         Arc::make_mut(&mut self.recent).retain(|p| p != root);
         for id in ids {
+            self.unread.remove(&id);
             self.pins.saved.remove(&id);
             self.removed.insert(id);
         }

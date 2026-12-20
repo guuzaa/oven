@@ -117,6 +117,7 @@ impl Desktop {
                 if view
                     .update(cx, |s, cx| {
                         let roots = s.sidebar.directory(list);
+                        s.mark_active_read();
                         s.sync_saved_chats(cx);
                         s.load_history(roots, cx);
                         cx.notify();
@@ -347,8 +348,17 @@ impl Desktop {
         cx.notify();
     }
 
+    fn mark_active_read(&mut self) {
+        if let Some(i) = self.active
+            && let Some(id) = self.chats[&i].frame.levels.session.id.as_deref()
+        {
+            self.sidebar.mark_read(id);
+        }
+    }
+
     fn set_active(&mut self, next: Option<ChatId>, cx: &mut Context<Self>) {
         let previous = std::mem::replace(&mut self.active, next);
+        self.mark_active_read();
         if previous != next {
             if let Some(chat) = previous.and_then(|i| self.chats.get(&i))
                 && let Some(visible) = &chat.visible

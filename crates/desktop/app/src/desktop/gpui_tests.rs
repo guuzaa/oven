@@ -347,6 +347,7 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
         assert_eq!(rows.len(), 1);
         assert!(rows[0].target == target);
         assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Waiting));
+        assert!(!d.sidebar.unread(&target, &d.chats));
         s.active = false;
         s.waiting = false;
         assert_eq!(d.sidebar.directory(vec![s.clone()]), vec![root]);
@@ -354,6 +355,11 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
         assert!(d.sidebar.directory(vec![s]).is_empty());
         d.sidebar.directory(vec![]);
         assert_eq!(d.sidebar.status(&target, &d.chats), None);
+        assert!(d.sidebar.unread(&target, &d.chats));
+        let saved = Target::Saved(d.chats[&id].root.clone(), "shared".into());
+        assert!(d.sidebar.unread(&saved, &d.chats));
+        d.select_session(target, cx);
+        assert!(!d.sidebar.unread(&saved, &d.chats));
     });
 }
 
