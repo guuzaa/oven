@@ -314,6 +314,7 @@ impl Render for Desktop {
             .flex_1()
             .relative()
             .rounded_tl(px(ui::PANEL_RADIUS))
+            .rounded_bl(px(ui::PANEL_RADIUS))
             .bg(rgb(t.page))
             .overflow_hidden()
             .child(
@@ -321,8 +322,10 @@ impl Render for Desktop {
                     .absolute()
                     .inset_0()
                     .rounded_tl(px(ui::PANEL_RADIUS))
+                    .rounded_bl(px(ui::PANEL_RADIUS))
                     .border_t_1()
                     .border_l_1()
+                    .border_b_1()
                     .border_color(rgb(t.line).opacity(0.7)),
             );
         if active.is_some() {
