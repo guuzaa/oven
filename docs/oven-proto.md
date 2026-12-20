@@ -5,9 +5,9 @@ runtime share. Everything a frontend can observe or request is named here —
 the events that report what happened, the state that says what the system is
 now, and the commands that ask for something to be done.
 
-The crate is a **leaf**. It depends on `oven-llm` for messages and tokens and
-on serde for the wire format, and on nothing else. No runtime, no filesystem,
-no clock, no agent.
+The crate is a **leaf**. It uses `oven-llm` for messages and tokens, serde
+for JSON and rkyv for binary payloads. It has no runtime, filesystem, clock
+or agent dependency.
 
 That is the whole point. A frontend that speaks this crate — a terminal, a web
 page, a remote client — can be written without the agent runtime in its
@@ -28,8 +28,8 @@ serialized: the runtime calls the agent, the agent reports through
 `EventSink`, and the bus fans the events out to whoever subscribed.
 
 ```text
-frontend ──JSON──► transport ──Rust call──► App ──► Runtime ──► Agent
-        ◄──JSON──              ◄──Rust call──┘      ◄──EventSink──┘
+frontend ────JSON────► transport ──Rust call──► App ──► Runtime ──► Agent
+        ◄──JSON/rkyv──            ◄──Rust call──┘      ◄──EventSink──┘
 ```
 
 A transport therefore does exactly two things: turn what it received into a
@@ -165,7 +165,12 @@ that carries the key never leaves the app layer.
 
 ## The wire format
 
-serde's defaults, with two conventions worth stating:
+For local v1 sessions, `oven_proto::codec::encode_update` and
+`decode_update` select JSON or rkyv for each update. The transport in
+`oven-client` handles frame lengths and attachment bytes. See the
+[session wire format](session-wire.md) for the binary layout.
+
+The JSON representation uses two common serde conventions.
 
 - An enum that carries its own fields is **internally tagged**:
   `#[serde(tag = "kind", rename_all = "snake_case")]`.

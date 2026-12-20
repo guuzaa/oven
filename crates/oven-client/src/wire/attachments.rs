@@ -1,10 +1,13 @@
-//! Draft bytes follow the JSON frame in metadata order.
+//! Draft bytes follow the update or action frame in metadata order.
 //! Persisted messages are always metadata-only and read from the shared store.
-use super::{LIMIT, read, send};
+use super::{LIMIT, frame, read, read_frame, send, write_frame};
 use anyhow::{Error, Result};
 use oven_app::{AppEventKind, Command, CommandResult, Input, QueuedInput, images};
 use oven_llm::ImageRef;
-use oven_proto::local::{Action, Update};
+use oven_proto::{
+    codec,
+    local::{Action, Update},
+};
 use serde::Serialize;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -88,6 +91,10 @@ pub(crate) async fn send_packet(
     data: Data,
 ) -> Result<()> {
     send(w, value).await?;
+    send_data(w, data).await
+}
+
+async fn send_data(w: &mut (impl AsyncWrite + Unpin), data: Data) -> Result<()> {
     for bytes in data {
         w.write_all(&bytes).await?;
     }
@@ -96,7 +103,10 @@ pub(crate) async fn send_packet(
 
 pub async fn send_update(w: &mut (impl AsyncWrite + Unpin), mut update: Update) -> Result<()> {
     let data = prepare(update_images(&mut update)).map_err(Error::msg)?;
-    send_packet(w, &update, data).await
+    let mut buf = frame();
+    codec::encode_update(&mut buf, update)?;
+    write_frame(w, buf).await?;
+    send_data(w, data).await
 }
 
 async fn receive<'a>(
@@ -118,7 +128,7 @@ pub async fn read_action(r: &mut (impl AsyncRead + Unpin)) -> Result<Action> {
 }
 
 pub(crate) async fn read_update(r: &mut (impl AsyncRead + Unpin)) -> Result<Update> {
-    let mut update = read(r).await?;
+    let mut update = codec::decode_update(&read_frame(r).await?)?;
     receive(r, update_images(&mut update)).await?;
     if let Update::Ready { state, .. }
     | Update::State {

@@ -1,0 +1,45 @@
+# Local session wire format
+
+## Choices
+
+| Option | Startup and streaming | Memory | Binary size | User steps |
+| --- | --- | --- | --- | --- |
+| JSON throughout | Small idle handshakes, repeated parsing of every delta and history field | Allocates decoded objects | Existing dependencies | No upgrade |
+| Archive every protocol type | Requires adapters for dynamic plugin values, tool arguments and recursive message content | Direct reads require retaining frame buffers in both frontends | Adds generated codecs for all commands and events | Requires both peers to upgrade |
+| Archive deltas and history | Targets frequent events and large restores, leaves empty startup unchanged | Borrow strings during encoding, construct the existing owned state on receipt | Adds rkyv and codecs for two payloads | Use the same build for both endpoints |
+
+The local protocol stays at v1. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
+
+## Frame layout
+
+Every frame starts with a four-byte big-endian payload length. The 64 MiB limit still applies to the whole payload. A payload begins with JSON or one of two bytes that cannot begin JSON.
+
+| First byte | Payload after the tag |
+| --- | --- |
+| `0x01` | An archived delta with sequence, agent, turn, timestamp, elapsed time, event kind and text. Tool stdout and stderr also carry the call ID. |
+| `0x02` | A four-byte big-endian JSON length, the JSON update with an empty history, then an archived vector of history entries. |
+
+Only `Ready` and `State` with a nonempty replacement history use the snapshot frame. Unchanged history, empty sessions, live replay metadata and control events keep their JSON representation. Text, thinking and single-text tool results are stored directly in the history archive. Complex blocks use JSON within the archive to preserve raw arguments, image references and nested content. Draft image bytes still follow the frame in metadata order.
+
+The payload codecs live in [oven-proto](../crates/oven-proto/src/codec/mod.rs). The field order and enum variants of the archived structs are part of the format. `encode_update` appends to the transport buffer and `decode_update` takes a payload slice without the frame header. [oven-client](../crates/oven-client/src/wire.rs) handles the length prefix, asynchronous I/O and draft attachments for both endpoints.
+
+Both endpoints use little-endian, unaligned rkyv archives with 32-bit relative pointers. The receiver checks the frame bounds, validates the archive with `rkyv::access` and builds owned application objects so the frontend can release the input buffer. No archive bytes are persisted.
+
+## Measurement
+
+Run the in-memory comparison with the release profile.
+
+```sh
+cargo test --offline --locked --release -p oven-client --lib measure_update_round_trip -- --ignored --nocapture
+```
+
+Each sample sends an update to an in-memory byte buffer and reads it back through the client. The timing includes cloning the update, framing, copying, validation and rebuilding owned values. It excludes socket scheduling, disk reads, model inference and UI rendering. The table reports median time per update over nine batches. Each batch sends 10,000 text deltas or 20 snapshots. The 1,000-message fixture repeats a user prompt, a tool call, its output and a text reply.
+
+| Update | JSON frame | rkyv frame | JSON time | rkyv time | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Text delta | 201 B | 74 B | 779 ns | 151 ns | 5.16× |
+| 1,000-message snapshot | 518,658 B | 409,856 B | 1,152,064 ns | 336,283 ns | 3.43× |
+
+On macOS arm64 with Rust 1.100.1 the release CLI grew from 41,207,904 bytes at `200f4f36` to 41,403,168 bytes (+0.47%). Empty sessions still use JSON. Measure [startup](startup.md) separately from these codec timings.
+
+To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks the v1 greeting, stream replay and transfer of control to another terminal.

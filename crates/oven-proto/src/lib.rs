@@ -3,8 +3,8 @@
 //! Everything a frontend can observe or request is named here — the events
 //! that report what happened, the state that says what the system is now,
 //! and the commands that ask for something to be done. The crate is a leaf:
-//! it depends on `oven-llm` for messages and tokens and on serde for the
-//! wire format, and on nothing else. No runtime, no filesystem, no clock.
+//! it uses `oven-llm` for messages and tokens, and serde and rkyv for the
+//! wire format. No runtime, no filesystem, no clock.
 //!
 //! That is the point. A frontend that speaks this crate — a terminal, a web
 //! page, a remote client — can be written without the agent runtime in its
@@ -53,4 +53,5 @@ pub use subagent::{NodeInfo, NodeStatus, progress};
 pub use todo::{TodoItem, TodoList, TodoStatus};
 pub use view::ToolView;
 
+pub mod codec;
 pub mod local;

@@ -1,6 +1,6 @@
 # Oven protocol
 
-Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform. See the [local session startup measurements](startup.md).
+Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform. See the [local session startup measurements](startup.md) and [session wire format](session-wire.md).
 
 The [JavaScript plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded JavaScript for built-in tools and commands. See the [QuickJS measurements](plugin-decisions.md).
 
@@ -55,7 +55,7 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | Crate | Owns |
 | --- | --- |
 | `oven-llm` | `Message`, `Usage`, provider I/O, the retry policy and the report of what a call cost |
-| `oven-proto` | the protocol vocabulary: `Command`, `AppEvent`, `AppState`, `AgentEvent`, and the nouns they carry — a leaf crate on `oven-llm` and serde alone |
+| `oven-proto` | Protocol vocabulary, including `Command`, `AppEvent`, `AppState` and `AgentEvent`, and local session update codecs |
 | `oven-agent` | `Agent`, `RouterHandle`, `TurnContext`, `RunPolicy`, turn execution, tool protocol, `Selection` (the mode and model the next step runs with), the `RequestSink` a turn asks the user on, the history buffer and its projection rules, the `SubagentSpawner` protocol |
 | `oven-host` | Workspace filesystem access, path confinement, process execution, command-output decoding, directory walking, size-based log rotation, line diffs |
 | `oven-mem` | Durable memory: `Memory`, limits, id validation, file format, `MemoryStore`, catalog rendering |
@@ -68,9 +68,9 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | [`oven-cli`](oven-cli.md) | Build the `oven` executable, select the run mode, open sessions and handle `oven model`, `oven mem` and `oven trace` |
 | `oven-tui` | Render events and state, handle terminal input and send commands |
 
-`oven-proto` is the protocol layer: the vocabulary a frontend and the app
-runtime share. It is a leaf — `oven-llm` for messages and tokens, serde for
-the wire format, and nothing else. No runtime, no filesystem, no clock. A
+`oven-proto` defines the vocabulary a frontend and the app runtime share.
+It uses `oven-llm` for messages and tokens, serde for JSON and rkyv for
+stream deltas and history snapshots. A
 frontend that speaks it can be written without the agent runtime in its
 dependency tree. It is documented in [`oven-proto.md`](./oven-proto.md).
 

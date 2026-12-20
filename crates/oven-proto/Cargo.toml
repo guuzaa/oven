@@ -10,5 +10,6 @@ workspace = true
 
 [dependencies]
 oven-llm = { workspace = true }
+rkyv.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true }
