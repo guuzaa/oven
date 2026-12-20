@@ -252,10 +252,12 @@ impl Desktop {
         {
             self.refocus = true
         }
+        if self.sidebar.promote(i, chat) {
+            self.save_pins(cx);
+        }
         if finished && self.active == Some(i) {
             self.refresh_branch(i, cx);
         }
-        self.promote_pin(i, cx);
         self.trim_chats(cx);
         if notify {
             Self::schedule_notice_expiry(i, cx);

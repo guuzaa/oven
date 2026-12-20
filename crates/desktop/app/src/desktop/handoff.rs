@@ -87,7 +87,7 @@ impl Desktop {
         let Some(c) = self.chats.get(&id).filter(|c| c.idle()) else {
             return;
         };
-        let Some(session) = &c.frame.levels.session.id else {
+        let Some(session) = c.saved_id() else {
             return;
         };
         let text = draft(

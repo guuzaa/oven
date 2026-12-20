@@ -8,7 +8,7 @@ pub(in crate::desktop) struct Pins {
 }
 
 impl Pins {
-    // A newly created chat gets its persistent ID on the first saved turn.
+    // Only save the pin once the session can be restored from disk.
     pub(in crate::desktop) fn promote(&mut self, chat: ChatId, saved: Option<&str>) -> bool {
         if let Some(id) = saved
             && self.drafts.remove(&chat)
@@ -20,17 +20,19 @@ impl Pins {
 }
 
 impl Desktop {
-    fn save_pins(&self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn save_pins(&self, cx: &mut Context<Self>) {
         self.persist(self.sidebar.saved_pins(), Key::SaveFailed, cx);
     }
 
-    pub(in crate::desktop) fn promote_pin(&mut self, chat: ChatId, cx: &mut Context<Self>) {
-        if self
-            .sidebar
-            .promote(chat, self.chats[&chat].frame.levels.session.id.as_deref())
-        {
+    pub(in crate::desktop) fn sync_saved_chats(&mut self, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for (&id, chat) in &mut self.chats {
+            changed |= self.sidebar.promote(id, chat);
+        }
+        if changed {
             self.save_pins(cx);
         }
+        self.trim_chats(cx);
     }
 
     pub(in crate::desktop) fn toggle_pin(&mut self, target: &Target, cx: &mut Context<Self>) {
@@ -78,10 +80,13 @@ impl Desktop {
                 (
                     Some(*i),
                     chat.root.clone(),
-                    chat.frame.levels.session.id.clone(),
+                    chat.saved_id().map(str::to_owned),
                 )
             }
             Target::Saved(root, id) => {
+                if self.sidebar.remote_draft(root, id) {
+                    return;
+                }
                 let live = self.chats.iter().find_map(|(&i, c)| {
                     (c.frame.levels.session.id.as_ref() == Some(id)).then_some(i)
                 });
@@ -96,7 +101,8 @@ impl Desktop {
         self.failed_open = None;
         if self.deleting.as_ref() == Some(&root)
             || self.branching
-            || live.is_some_and(|i| self.chats[&i].read_only() || !self.chats[&i].idle())
+            || live
+                .is_some_and(|i| self.chats[&i].read_only() || !self.sidebar.idle(&self.chats[&i]))
             || saved
                 .as_ref()
                 .is_some_and(|id| self.navigation.opening.contains_key(id))
@@ -205,7 +211,7 @@ impl Desktop {
             || !self.navigation.opening.is_empty()
             || chats.iter().any(|id| {
                 let c = &self.chats[id];
-                !c.idle() || c.notes.busy || c.composer.importing
+                !self.sidebar.idle(c) || c.notes.busy || c.composer.importing
             })
         {
             self.error = Some(Key::ChatBusy.into());

@@ -1,5 +1,9 @@
 use super::*;
-use std::time::{Duration, Instant};
+use crate::desktop::sessions::{Item as SessionItem, Target};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant, SystemTime},
+};
 use tokio::sync::{mpsc, watch};
 
 fn cached_chat(cx: &mut TestAppContext) -> (Ui, ChatId, std::path::PathBuf) {
@@ -27,6 +31,7 @@ fn cached_chat(cx: &mut TestAppContext) -> (Ui, ChatId, std::path::PathBuf) {
         let chat = d.chats.get_mut(&id).unwrap();
         chat.root = root;
         chat.frame.levels.session.id = Some("saved".into());
+        chat.frame.levels.session.persisted = true;
         chat.frame.levels.session.title = Some("original".into());
         chat.visible = Some(watch::channel(false).0);
         fixture::add_chat(d, cx);
@@ -131,5 +136,204 @@ fn reopening_closed_chat_retries_after_failure_without_losing_draft(cx: &mut Tes
         assert_eq!(chat.composer.draft.read(cx).text, "keep me");
         assert_eq!(d.active, Some(id));
         assert_eq!(d.chats.len(), 2);
+    });
+}
+
+#[gpui::test]
+fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
+    if !runtime::tests::in_test_home(
+        "desktop::gpui_tests::sessions::hidden_chat_can_be_deleted_after_remote_completion",
+    ) {
+        return;
+    }
+    let (mut ui, id, path) = cached_chat(cx);
+    let (tx, _commands) = mpsc::unbounded_channel();
+    let (visible, _visibility) = watch::channel(false);
+    let mut summary = ui.step(|d, _, _| {
+        let c = d.chats.get_mut(&id).unwrap();
+        c.tx = tx;
+        c.visible = Some(visible);
+        c.frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        oven_client::Summary {
+            root: c.root.clone(),
+            id: "saved".into(),
+            title: None,
+            active: true,
+            waiting: false,
+            persisted: true,
+        }
+    });
+    for active in [true, false] {
+        summary.active = active;
+        ui.step(|d, w, cx| {
+            d.sidebar.directory(vec![summary.clone()]);
+            assert_eq!(d.sidebar.can_evict(&d.chats[&id], cx), !active);
+            d.confirm_delete(
+                Rc::new(SessionItem {
+                    target: Target::Live(id),
+                    title: "original".into(),
+                    pinned: false,
+                    modified: None,
+                }),
+                w,
+                cx,
+            );
+        });
+        ui.cx
+            .simulate_prompt_answer(Locale::En.get(Key::DeleteChat));
+        ui.cx.run_until_parked();
+        ui.step(|d, _, _| {
+            assert_eq!(d.chats.contains_key(&id), active);
+            assert_eq!(d.error.is_some(), active);
+        });
+    }
+    wait_for(&mut ui, |_| !path.exists());
+}
+
+#[gpui::test]
+fn pinned_blank_chat_survives_switch_with_runtime_id(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let c = d.chats.get_mut(&id).unwrap();
+        c.frame.levels.session.id = Some("transient".into());
+        let (visible, _visibility) = watch::channel(true);
+        c.visible = Some(visible);
+        let root = c.root.clone();
+        d.sidebar.activate(&root);
+        d.toggle_pin(&Target::Live(id), cx);
+        d.apply_frame(id, d.chats[&id].frame.clone(), cx);
+        d.set_active(None, cx);
+        fixture::add_chat(d, cx);
+        d.trim_chats(cx);
+        assert!(d.chats.contains_key(&id));
+        assert!(d.sidebar.draft_pinned(id));
+        assert!(matches!(d.sidebar.saved_pins(), runtime::Preference::Pins(ids) if ids.is_empty()));
+        let rows = &d.sidebar.groups(&d.chats, d.active, d.lang, cx)[0].chats;
+        assert!(
+            rows.iter()
+                .any(|row| row.target == Target::Live(id) && row.pinned)
+        );
+        d.toggle_pin(&Target::Live(id), cx);
+        assert!(!d.chats.contains_key(&id));
+    });
+}
+
+#[gpui::test]
+fn hidden_chat_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let c = d.chats.get_mut(&id).unwrap();
+        let (tx, _commands) = mpsc::unbounded_channel();
+        let (visible, _visibility) = watch::channel(true);
+        c.tx = tx;
+        c.visible = Some(visible);
+        c.frame.levels.session.id = Some("shared".into());
+        c.frame.levels.session.persisted = true;
+        assert!(c.command(Command::Rewind));
+        let root = c.root.clone();
+        d.set_active(None, cx);
+        assert!(!d.sidebar.can_evict(&d.chats[&id], cx));
+        let mut frame = d.chats[&id].frame.clone();
+        frame.commands_processed += 1;
+        d.apply_frame(id, frame, cx);
+        d.sidebar.directory(vec![oven_client::Summary {
+            root,
+            id: "shared".into(),
+            title: None,
+            persisted: true,
+            active: true,
+            waiting: true,
+        }]);
+        assert!(!d.sidebar.can_evict(&d.chats[&id], cx));
+        d.sidebar.directory(vec![]);
+        assert!(d.sidebar.can_evict(&d.chats[&id], cx));
+    });
+}
+
+#[gpui::test]
+fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, w, cx| {
+        let id = d.active.unwrap();
+        let c = d.chats.get_mut(&id).unwrap();
+        let (visible, _visibility) = watch::channel(true);
+        c.visible = Some(visible);
+        c.frame.levels.session.id = Some("first".into());
+        let root = c.root.clone();
+        d.rename_chat(w, cx);
+        assert!(d.editor.is_none());
+        d.toggle_pin(&Target::Live(id), cx);
+        d.set_active(None, cx);
+        fixture::add_chat(d, cx);
+        let mut summary = oven_client::Summary {
+            root,
+            id: "first".into(),
+            title: None,
+            persisted: false,
+            active: true,
+            waiting: false,
+        };
+        d.sidebar.directory(vec![summary.clone()]);
+        d.sync_saved_chats(cx);
+        assert!(d.sidebar.draft_pinned(id));
+        summary.persisted = true;
+        summary.active = false;
+        d.sidebar.directory(vec![summary]);
+        d.sync_saved_chats(cx);
+        assert!(!d.sidebar.draft_pinned(id));
+        assert_eq!(d.chats[&id].saved_id(), Some("first"));
+        let runtime::Preference::Pins(ids) = d.sidebar.saved_pins() else {
+            unreachable!()
+        };
+        assert_eq!(ids, ["first".to_owned()].into());
+        d.sidebar.directory(vec![]);
+        d.sync_saved_chats(cx);
+        assert!(d.sidebar.pinned(id, &d.chats[&id]));
+        d.toggle_pin(&Target::Live(id), cx);
+        assert!(matches!(d.sidebar.saved_pins(), runtime::Preference::Pins(ids) if ids.is_empty()));
+    });
+}
+
+#[gpui::test]
+fn draft_pins_follow_saved_frames_and_history_after_a_short_turn(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let first = d.active.unwrap();
+        let chat = d.chats.get_mut(&first).unwrap();
+        chat.frame.levels.session.id = Some("first".into());
+        let mut saved = chat.frame.clone();
+        d.toggle_pin(&Target::Live(first), cx);
+        saved.levels.session.persisted = true;
+        d.apply_frame(first, saved, cx);
+        assert!(!d.sidebar.draft_pinned(first));
+        assert!(d.sidebar.pinned(first, &d.chats[&first]));
+
+        let second = fixture::add_chat(d, cx);
+        let chat = d.chats.get_mut(&second).unwrap();
+        let root = chat.root.clone();
+        chat.visible = Some(watch::channel(true).0);
+        chat.frame.levels.session.id = Some("fast".into());
+        d.toggle_pin(&Target::Live(second), cx);
+        d.set_active(Some(first), cx);
+        // The directory may coalesce the first save and runtime removal.
+        d.sidebar.directory(vec![]);
+        d.sync_saved_chats(cx);
+        assert!(d.sidebar.draft_pinned(second));
+        d.sidebar.remember(
+            root,
+            "fast".into(),
+            runtime::SavedChat {
+                modified: SystemTime::now(),
+                title: "done".into(),
+                custom_title: None,
+            },
+        );
+        d.sync_saved_chats(cx);
+        assert!(!d.sidebar.draft_pinned(second));
+        let runtime::Preference::Pins(ids) = d.sidebar.saved_pins() else {
+            unreachable!()
+        };
+        assert_eq!(ids, ["first".to_owned(), "fast".to_owned()].into());
     });
 }

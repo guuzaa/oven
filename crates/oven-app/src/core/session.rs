@@ -486,6 +486,7 @@ impl SessionStore {
             return Default::default();
         }
         oven_proto::SessionState {
+            persisted: true,
             id: Some(shared.session.id().to_owned()),
             title: shared.title.clone(),
             read_only: false,

@@ -358,8 +358,7 @@ impl Desktop {
                     }))
             })
             .when(
-                project
-                    && chat.is_some_and(|c| !c.read_only() && c.frame.levels.session.id.is_some()),
+                project && chat.is_some_and(|c| !c.read_only() && c.saved_id().is_some()),
                 |r| r.on_action(cx.listener(|s, _: &Rename, w, cx| s.rename_chat(w, cx))),
             )
             .when(composer && chat.is_some_and(|c| !c.read_only()), |r| {

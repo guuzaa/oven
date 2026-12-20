@@ -350,6 +350,12 @@ chat, running chats and chats awaiting a reply stay visible even if this
 takes more than six rows. Choose **More** to see the next six. Searching
 includes chats you haven't expanded with **More**.
 
+Pin a blank chat to keep it when switching conversations. Until its first
+save, the pin lasts only in the current window. After Oven saves the first
+turn, the pin survives restarts even if the turn finished in the background.
+You can delete a completed background chat directly from the sidebar once
+other clients have released it.
+
 Use the filter icon to search projects and conversation titles, including
 collapsed folders. Type a query, use ↑/↓ to select a chat and press Enter
 to open it. Enter defaults to the first match. Shift+F10 opens the selected

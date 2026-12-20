@@ -143,7 +143,10 @@ fn temporary_panels_return_to_the_document_without_sending_the_draft(cx: &mut Te
             });
         }
     }
-    ui.chat(|c, _, _| c.frame.levels.session.id = Some("saved".into()));
+    ui.chat(|c, _, _| {
+        c.frame.levels.session.id = Some("saved".into());
+        c.frame.levels.session.persisted = true;
+    });
     ui.step(|_, _, _| {});
     ui.cx.dispatch_action(crate::desktop::commands::Rename);
     ui.step(|s, _, _| assert!(s.editor.is_some()));
@@ -401,7 +404,7 @@ fn workspace_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
         s.close_tool(tool.clone(), false, w, cx);
         let c = &s.chats[&s.active.unwrap()];
         assert!(c.dock.docs[&path].confirm);
-        assert!(!c.can_evict(cx));
+        assert!(!c.can_drop_local_state(cx));
         assert!(c.composer.draft.read(cx).text.is_empty());
     });
     ui.cx.dispatch_action(crate::desktop::commands::Close);

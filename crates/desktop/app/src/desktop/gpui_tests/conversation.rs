@@ -503,14 +503,9 @@ fn selecting_existing_chat_discards_only_unused_placeholders(cx: &mut TestAppCon
         desktop.sidebar.activate(&root);
         assert_eq!(desktop.groups(cx)[0].chats.len(), 1);
         let saved = fixture::add_chat(desktop, cx);
-        desktop
-            .chats
-            .get_mut(&saved)
-            .unwrap()
-            .frame
-            .levels
-            .session
-            .id = Some("saved".into());
+        let session = &mut desktop.chats.get_mut(&saved).unwrap().frame.levels.session;
+        session.id = Some("saved".into());
+        session.persisted = true;
         desktop.activate(blank, cx);
         assert_eq!(desktop.groups(cx)[0].chats.len(), 2);
         desktop.select_session(Target::Saved(root, "saved".into()), cx);

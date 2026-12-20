@@ -5,7 +5,7 @@ impl Desktop {
         let Some(chat) = self.active.and_then(|i| self.chats.get(&i)) else {
             return;
         };
-        let Some(id) = chat.frame.levels.session.id.clone() else {
+        let Some(id) = chat.saved_id().map(str::to_owned) else {
             return;
         };
         self.edit_title(id, chat.title(self.lang), w, cx)

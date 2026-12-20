@@ -403,6 +403,8 @@ impl Desktop {
             .search_target
             .as_ref()
             .is_some_and(|target| target.matches(&item.target));
+        let remote_draft =
+            matches!(&item.target, Target::Saved(root, id) if self.sidebar.remote_draft(root, id));
         let right = item.clone();
         let more = item.clone();
         t.control(("session", index))
@@ -455,6 +457,7 @@ impl Desktop {
             )
             .child(
                 t.icon_button("session-actions", self.t(Key::ChatActions), "⋯")
+                    .when(remote_draft, |b| b.hidden())
                     .w(px(24.))
                     .h(px(24.))
                     .when(!selected && !highlighted, |b| {

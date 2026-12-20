@@ -31,6 +31,7 @@ impl App {
             provider.map(ProviderConfig::view).unwrap_or_default(),
             config.configured_providers(),
             SessionState {
+                persisted: true,
                 id: Some(session.id().to_owned()),
                 title: crate::session::session_title(&records),
                 read_only: true,

@@ -179,17 +179,49 @@ impl Sidebar {
         self.remote = list;
         roots.into_iter().collect()
     }
+    // After detach the last frame is frozen. Only local operations and
+    // the directory can tell us whether the chat is still busy.
+    pub(super) fn idle(&self, chat: &Chat) -> bool {
+        if !chat.detached() {
+            return chat.idle();
+        }
+        chat.locally_idle()
+            && chat
+                .frame
+                .levels
+                .session
+                .id
+                .as_deref()
+                .is_none_or(|id| self.remote_status(&chat.root, id).is_none())
+    }
+
+    pub(super) fn can_evict(&self, chat: &Chat, cx: &App) -> bool {
+        self.idle(chat) && chat.can_drop_local_state(cx)
+    }
+
+    pub(super) fn unused_composer(&self, chat: &Chat, cx: &App) -> bool {
+        chat.saved_id().is_none()
+            && chat.show_empty_chat()
+            && chat.composer.last.is_empty()
+            && self.can_evict(chat, cx)
+    }
+
+    fn remote_session(&self, root: &Path, id: &str) -> Option<&oven_client::Summary> {
+        self.remote.iter().find(|s| s.root == root && s.id == id)
+    }
+
+    pub(super) fn remote_draft(&self, root: &Path, id: &str) -> bool {
+        self.remote_session(root, id).is_some_and(|s| !s.persisted)
+    }
+
     fn remote_status(&self, root: &Path, id: &str) -> Option<Key> {
-        self.remote
-            .iter()
-            .find(|s| s.root == root && s.id == id && s.active)
-            .map(|s| {
-                if s.waiting {
-                    Key::Waiting
-                } else {
-                    Key::Running
-                }
-            })
+        self.remote_session(root, id).filter(|s| s.active).map(|s| {
+            if s.waiting {
+                Key::Waiting
+            } else {
+                Key::Running
+            }
+        })
     }
     pub(super) fn status(&self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> Option<Key> {
         let chat = match target {
@@ -339,11 +371,7 @@ impl Sidebar {
     }
     pub fn pinned(&self, id: ChatId, c: &Chat) -> bool {
         self.draft_pinned(id)
-            || c.frame
-                .levels
-                .session
-                .id
-                .as_ref()
+            || c.saved_id()
                 .is_some_and(|key| self.pins.saved.contains(key))
     }
     pub fn draft_pinned(&self, id: ChatId) -> bool {
@@ -353,8 +381,22 @@ impl Sidebar {
         self.invalidate();
         self.pins.drafts.remove(&id);
     }
-    pub fn promote(&mut self, id: ChatId, key: Option<&str>) -> bool {
-        let changed = self.pins.promote(id, key);
+    pub fn promote(&mut self, id: ChatId, chat: &mut Chat) -> bool {
+        // The last frame can precede the first commit. A short-lived
+        // runtime may already have left the directory by the next scan.
+        if !chat.frame.levels.session.persisted
+            && chat.detached()
+            && let Some(key) = chat.frame.levels.session.id.as_deref()
+        {
+            chat.frame.levels.session.persisted = self.remote_session(&chat.root, key).map_or_else(
+                || {
+                    self.history(&chat.root)
+                        .is_some_and(|rows| rows.contains_key(key))
+                },
+                |summary| summary.persisted,
+            );
+        }
+        let changed = self.pins.promote(id, chat.saved_id());
         if changed {
             self.invalidate();
         }
@@ -363,12 +405,17 @@ impl Sidebar {
     pub fn toggle_pin(&mut self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> bool {
         self.invalidate();
         let id = match target {
-            Target::Saved(_, key) => key,
+            Target::Saved(root, key) => {
+                if self.remote_draft(root, key) {
+                    return false;
+                }
+                key.as_str()
+            }
             Target::Live(chat) => {
                 let Some(c) = live.get(chat) else {
                     return false;
                 };
-                let Some(key) = &c.frame.levels.session.id else {
+                let Some(key) = c.saved_id() else {
                     if !self.pins.drafts.remove(chat) {
                         self.pins.drafts.insert(*chat);
                     }
@@ -378,7 +425,7 @@ impl Sidebar {
             }
         };
         if !self.pins.saved.remove(id) {
-            self.pins.saved.insert(id.clone());
+            self.pins.saved.insert(id.to_owned());
         }
         true
     }
@@ -430,7 +477,7 @@ impl Sidebar {
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
                     if active != Some(i)
                         && !self.draft_pinned(i)
-                        && c.unused_composer(cx)
+                        && self.unused_composer(c, cx)
                         && self.status(&Target::Live(i), live).is_none()
                     {
                         continue;
@@ -478,7 +525,7 @@ impl Sidebar {
                         }))
                     }
                 }
-                sort_chats(chats, |id| live[&id].frame.levels.session.id.as_deref());
+                sort_chats(chats, |id| live[&id].saved_id());
                 if !folder_match && chats.is_empty() {
                     return None;
                 }

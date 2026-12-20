@@ -153,6 +153,7 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
     let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
     ui.chat(|c, _, _| {
         c.frame.levels.session.id = Some("saved".into());
+        c.frame.levels.session.persisted = true;
         c.rename = Some(sender);
     });
     ui.step(|_, _, _| {});

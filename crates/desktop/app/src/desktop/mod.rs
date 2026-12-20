@@ -117,6 +117,7 @@ impl Desktop {
                 if view
                     .update(cx, |s, cx| {
                         let roots = s.sidebar.directory(list);
+                        s.sync_saved_chats(cx);
                         s.load_history(roots, cx);
                         cx.notify();
                     })

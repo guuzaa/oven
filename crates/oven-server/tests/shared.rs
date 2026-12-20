@@ -328,6 +328,7 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
 async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
     let app = oven_client::open(root, None, true).await.unwrap();
     let id = app.session_id().unwrap();
+    assert!(!app.state().levels.session.persisted);
     let _events = app.subscribe();
     let image = oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
     let expected = image.read().unwrap();
@@ -363,6 +364,8 @@ async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceive
             .await
             .unwrap();
         let snapshot = view.state();
+        assert!(snapshot.levels.session.persisted);
+        assert_eq!(snapshot.levels.session.id.as_ref(), Some(&id));
         let image = snapshot
             .history
             .iter()

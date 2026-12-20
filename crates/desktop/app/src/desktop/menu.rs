@@ -17,6 +17,13 @@ pub(super) struct Menu {
 impl Desktop {
     pub(super) fn show_menu(&mut self, position: Point<Pixels>, subject: Subject) {
         self.app_menu = None;
+        if let Subject::Session(item) = &subject
+            && let sessions::Target::Saved(root, id) = &item.target
+            && self.sidebar.remote_draft(root, id)
+        {
+            self.menu = None;
+            return;
+        }
         self.menu = Some(Menu {
             position,
             subject,
@@ -26,7 +33,7 @@ impl Desktop {
 
     fn session_id(&self, target: &sessions::Target) -> Option<String> {
         match target {
-            sessions::Target::Live(id) => self.chats.get(id)?.frame.levels.session.id.clone(),
+            sessions::Target::Live(id) => self.chats.get(id)?.saved_id().map(str::to_owned),
             sessions::Target::Saved(_, id) => Some(id.clone()),
         }
     }
@@ -64,7 +71,7 @@ impl Desktop {
                     && self
                         .chats
                         .get(&id)
-                        .is_some_and(|c| c.idle() && c.frame.levels.session.id.is_some())
+                        .is_some_and(|c| c.idle() && c.saved_id().is_some())
                 {
                     items.push((Key::Handoff, Icon::Forward));
                 }
