@@ -7,8 +7,12 @@ fn cached_chat(cx: &mut TestAppContext) -> (Ui, ChatId, std::path::PathBuf) {
     let dir = oven_app::dirs::sessions_dir().unwrap();
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("saved.jsonl");
-    let meta = serde_json::json!({"type":"session_meta","root":oven_app::session::canonical_root(&root),
-        "working_dir":root,"created_at":1,"format_version":3,"title":"original"});
+    // Match the session writer, including verbatim Windows paths.
+    let canonical = oven_app::session::canonical_root(&root);
+    let meta = serde_json::json!({
+        "type": "session_meta", "root": canonical, "working_dir": canonical,
+        "created_at": 1, "format_version": 3, "title": "original"
+    });
     let user = serde_json::json!({"type":"message","role":"user","timestamp":2,"content":[{"type":"text","text":"hi"}]});
     std::fs::write(&path, format!("{meta}\n{user}\n")).unwrap();
     let mut ui = Ui::new(cx);
@@ -121,7 +125,7 @@ fn reopening_closed_chat_retries_after_failure_without_losing_draft(cx: &mut Tes
         d.activate(id, cx);
         let chat = &d.chats[&id];
         assert!(!chat.detached());
-        assert!(chat.error().is_none());
+        assert_eq!(chat.error(), None);
         assert!(!chat.read_only());
         assert_eq!(chat.frame.levels.session.id.as_deref(), Some("saved"));
         assert_eq!(chat.composer.draft.read(cx).text, "keep me");
