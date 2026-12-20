@@ -35,7 +35,7 @@ fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
         run.step("Preferred widths on a wide window", |d, _, cx| {
             let layout = cx.global::<crate::runtime::preferences::Layout>();
             assert_eq!(layout.workspace_width, 472.);
-            assert_eq!(layout.chat_width, 780.);
+            assert_eq!(layout.chat_width, crate::ui::CONTENT - 100.);
             assert_eq!(d.chats[&d.active?].dock.width, px(472.));
             Some(())
         })?;
@@ -46,7 +46,7 @@ fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
         );
         let left = run.app.debug_bounds("chat-left").unwrap().left();
         let right = run.app.debug_bounds("chat-right").unwrap().right();
-        assert_eq!(right - left, px(780.));
+        assert_eq!(right - left, px(crate::ui::CONTENT - 100.));
         if !restarted() {
             let max = run.app.debug_bounds("workspace-max").unwrap().center();
             run.app.simulate_click(max, Default::default());
