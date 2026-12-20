@@ -6,6 +6,71 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+#[gpui::test]
+fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, _| {
+        let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
+        chat.frame.levels.session.id = Some("saved".into());
+        chat.frame.levels.session.persisted = true;
+        d.sidebar.activate(&chat.root);
+    });
+    let (selected, scale, quads) = ui.step(|d, w, _| {
+        (
+            gpui::Background::from(gpui::rgb(d.theme.selected)),
+            w.scale_factor(),
+            w.painted_quads(),
+        )
+    });
+    let mut highlighted = |selector| {
+        let center = ui.cx.debug_bounds(selector).unwrap().center().scale(scale);
+        quads
+            .iter()
+            .any(|quad| quad.background == selected && quad.bounds.contains(&center))
+    };
+    assert!(highlighted("session-row-0"));
+    assert!(!highlighted("project-row-0"));
+}
+
+#[gpui::test]
+fn resuming_an_older_session_preserves_order_until_a_message_arrives(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let older = d.active.unwrap();
+        let newer = fixture::add_chat(d, cx);
+        for (id, name, seconds) in [(older, "older", 1), (newer, "newer", 2)] {
+            let chat = d.chats.get_mut(&id).unwrap();
+            chat.frame.levels.session.id = Some(name.into());
+            chat.frame.levels.session.persisted = true;
+            let mut frame = chat.frame.clone();
+            Arc::make_mut(&mut frame.history)
+                .rows
+                .push(Arc::new(Row::new(RowKind::User, name)));
+            d.apply_frame(id, frame, cx);
+            d.chats.get_mut(&id).unwrap().modified =
+                Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        }
+        let (tx, _rx) = mpsc::unbounded_channel();
+        d.chats.get_mut(&older).unwrap().tx = tx;
+        d.activate(older, cx);
+        let mut frame = d.chats[&older].frame.clone();
+        // Resuming rebuilds both the history and its rows from the same messages.
+        Arc::make_mut(&mut frame.history).rows[0] = Arc::new(Row::new(RowKind::User, "older"));
+        let modified = d.chats[&older].modified;
+        d.apply_frame(older, frame.clone(), cx);
+        assert_eq!(d.chats[&older].modified, modified);
+        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        assert!(rows[0].target == Target::Live(newer));
+
+        Arc::make_mut(&mut frame.history)
+            .rows
+            .push(Arc::new(Row::new(RowKind::Assistant, "reply")));
+        d.apply_frame(older, frame, cx);
+        assert!(d.chats[&older].modified > modified);
+        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        assert!(rows[0].target == Target::Live(older));
+    });
+}
+
 fn cached_chat(cx: &mut TestAppContext) -> (Ui, ChatId, std::path::PathBuf) {
     let root = std::env::current_dir().unwrap();
     let dir = oven_app::dirs::sessions_dir().unwrap();

@@ -356,7 +356,9 @@ impl Chat {
                 self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
             }
         }
-        if !Arc::ptr_eq(&self.frame.history, &frame.history) && !frame.history.rows.is_empty() {
+        if !Arc::ptr_eq(&self.frame.history, &frame.history)
+            && frame.history.has_new_activity_since(&self.frame.history)
+        {
             self.modified = Some(std::time::SystemTime::now());
         }
         if !Arc::ptr_eq(&self.frame.history.files, &frame.history.files) {

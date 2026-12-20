@@ -201,6 +201,24 @@ impl HistoryCache {
     }
 }
 impl History {
+    // Reconnecting rebuilds the history and every row, even for an unchanged session.
+    pub fn has_new_activity_since(&self, previous: &Self) -> bool {
+        let Some(last) = self.rows.last() else {
+            return false;
+        };
+        self.rows.len() != previous.rows.len()
+            || previous.rows.last().is_some_and(|old| {
+                last.timestamp_ms != old.timestamp_ms
+                    || last.kind != old.kind
+                    || last.body != old.body
+                    || last
+                        .images
+                        .iter()
+                        .map(|image| &image.id)
+                        .ne(old.images.iter().map(|image| &image.id))
+            })
+    }
+
     fn apply_tool_result(
         &mut self,
         matched: Option<(&oven_llm::ToolUse, usize)>,

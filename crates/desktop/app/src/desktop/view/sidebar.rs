@@ -159,15 +159,14 @@ impl Desktop {
         } else {
             Icon::Folder
         };
-        let current = self.active.is_some_and(|j| self.chats[&j].root == path);
         column().id(("project", i)).flex_shrink_0().child(
             bar()
                 .group("project-row")
+                .debug_selector(move || format!("project-row-{i}"))
                 .gap_0()
                 .h(px(ui::CONTROL))
                 .rounded(px(ui::RADIUS))
-                .when(current, |b| b.bg(rgb(t.selected)))
-                .when(!current, |b| b.hover(move |b| b.bg(rgb(t.hover))))
+                .hover(move |b| b.bg(rgb(t.hover)))
                 .child(
                     bar()
                         .id("toggle")
@@ -183,12 +182,7 @@ impl Desktop {
                         .gap_2()
                         .cursor_pointer()
                         .text_size(px(ui::LABEL))
-                        .when(current, |b| b.font_weight(FontWeight::MEDIUM))
-                        .child(icon.draw(17.).text_color(rgb(if current {
-                            t.accent
-                        } else {
-                            t.muted
-                        })))
+                        .child(icon.draw(17.).text_color(rgb(t.muted)))
                         .child(div().flex_1().truncate().child(group.name.clone()))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.sidebar.toggle_folder(&toggle) {
@@ -213,11 +207,7 @@ impl Desktop {
                     t.icon_button(
                         "new-chat",
                         self.t(Key::New),
-                        Icon::Plus.draw(16.).text_color(rgb(if current {
-                            t.accent
-                        } else {
-                            t.muted
-                        })),
+                        Icon::Plus.draw(16.).text_color(rgb(t.muted)),
                     )
                     .w(px(28.))
                     .h(px(28.))
@@ -487,6 +477,7 @@ impl Desktop {
         let more = item.clone();
         t.control(("session", index))
             .group("session-row")
+            .debug_selector(move || format!("session-row-{index}"))
             .aria_label(if unread {
                 format!("{} · {}", item.title, self.t(Key::Unread)).into()
             } else {
