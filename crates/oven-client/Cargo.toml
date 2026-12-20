@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 oven-app.workspace = true
+oven-llm.workspace = true
 oven-proto.workspace = true
 oven-host.workspace = true
 tokio = { workspace = true, features = ["net","process","io-util","sync","time"] }

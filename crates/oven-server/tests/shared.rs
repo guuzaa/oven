@@ -40,7 +40,7 @@ fn main() {
 
 fn provider(listener: TcpListener) {
     let mut step = 0;
-    while step < 2 {
+    while step < 3 {
         let (mut socket, _) = listener.accept().unwrap();
         let mut input = BufReader::new(&socket);
         let mut len = 0;
@@ -65,7 +65,12 @@ fn provider(listener: TcpListener) {
         let delta = if step == 0 {
             json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
         } else {
-            assert!(String::from_utf8_lossy(&body).contains("proceed"));
+            let expected = if step == 1 {
+                "proceed"
+            } else {
+                "data:image/png;base64,"
+            };
+            assert!(String::from_utf8_lossy(&body).contains(expected));
             json!({"content":"transfer complete"})
         };
         write!(
@@ -89,7 +94,7 @@ async fn run() {
     std::fs::create_dir(".oven").unwrap();
     let address = listener.local_addr().unwrap();
     std::fs::write(".oven/config.toml",format!(
-        "[provider]\nname='deepseek'\nmodel='deepseek-v4-flash'\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
+        "active='fixture'\n[providers.fixture]\nmodel='vision-test'\ncontext_window=128000\nsupports_vision=true\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
     )).unwrap();
     let fixture = std::thread::spawn(move || provider(listener));
     let dir = root.join(".oven/sessions");
@@ -132,7 +137,10 @@ async fn run() {
     };
     let oven_app::CommandResult::Accepted(queued) = a
         .apply(Command::Schedule {
-            input: Input::Chat("queued during approval".into()),
+            input: Input::Images {
+                text: "queued during approval".into(),
+                images: vec![oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap()],
+            },
             delivery: oven_app::Delivery::NextTurn,
         })
         .await
@@ -158,10 +166,12 @@ async fn run() {
         .wait_for(|s| !s.levels.session.read_only)
         .await
         .unwrap();
-    assert!(matches!(
-        b.apply(Command::Withdraw { id: queued }).await.unwrap(),
-        oven_app::CommandResult::Withdrawn(_)
-    ));
+    let oven_app::CommandResult::Withdrawn(Input::Images { images, .. }) =
+        b.apply(Command::Withdraw { id: queued }).await.unwrap()
+    else {
+        panic!("missing queued image")
+    };
+    assert!(images[0].read().is_ok());
     let returning = oven_client::open(&root, Some(&id), false).await.unwrap();
     assert!(returning.is_read_only());
     returning.shutdown().await;
@@ -186,6 +196,8 @@ async fn run() {
         .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
         .await
         .unwrap();
+    check_images(&root).await;
+    assert!(oven_client::open(&root, Some(&id), true).await.is_err());
     c.shutdown().await;
     fixture.join().unwrap();
     while std::path::Path::new(".oven/run/pid").exists() {
@@ -282,4 +294,47 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     assert!(client.is_read_only());
     client.shutdown().await;
     server.await.unwrap();
+}
+
+async fn check_images(root: &std::path::Path) {
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    let _events = app.subscribe();
+    let image = oven_app::images::from_rgba(1, 1, vec![1, 2, 3, 255]).unwrap();
+    let expected = image.read().unwrap();
+    let Input::Images { images, .. } = app
+        .submit(Input::Images {
+            text: "look".into(),
+            images: vec![image],
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(images[0].read().unwrap(), expected);
+    let mut state = app.watch_state();
+    state
+        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() >= 2)
+        .await
+        .unwrap();
+    let observer = oven_client::open(root, Some(&id), false).await.unwrap();
+    assert!(observer.is_read_only());
+    for view in [&app, &observer] {
+        let snapshot = view.state();
+        let image = snapshot
+            .history
+            .iter()
+            .flat_map(|entry| entry.message.image_refs())
+            .next()
+            .unwrap();
+        assert_eq!(image.read().unwrap(), expected);
+    }
+    assert!(
+        !std::fs::read_to_string(root.join(format!(".oven/sessions/{id}.jsonl")))
+            .unwrap()
+            .contains("base64")
+    );
+    observer.shutdown().await;
+    app.shutdown().await;
 }

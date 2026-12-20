@@ -5133,6 +5133,7 @@ dependencies = [
  "libc",
  "oven-app",
  "oven-host",
+ "oven-llm",
  "oven-proto",
  "serde",
  "serde_json",

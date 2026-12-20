@@ -405,7 +405,7 @@ impl Chat {
         conn.frames
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
-        if self.read_only() {
+        if self.read_only() || self.visible.as_ref().is_some_and(|v| !*v.borrow()) {
             return false;
         }
         self.dismiss_error();

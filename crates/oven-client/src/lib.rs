@@ -127,10 +127,10 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
         },
     )
     .await?;
-    let mut first = read(&mut socket).await?;
+    let mut first = wire::read_update(&mut socket).await?;
     if matches!(first, Update::NeedEnvironment) {
         send(&mut socket, &oven_host::environment::capture()).await?;
-        first = read(&mut socket).await?;
+        first = wire::read_update(&mut socket).await?;
     }
     if let Update::Error(error) = first {
         bail!(error);
@@ -161,7 +161,7 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
                     Update::Ready {
                         live, state, seq, ..
                     },
-                ))) = timeout(Duration::from_secs(3), resume(&root, &bridge)).await
+                ))) = timeout(Duration::from_secs(3), resume(&root, &bridge, amnesia)).await
             {
                 bridge.state.send_replace(*state);
                 bridge.event(AppEventKind::HistoryChanged {
@@ -180,7 +180,7 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
     Ok(app)
 }
 
-async fn resume(root: &Path, bridge: &Bridge) -> Result<(Stream, Update)> {
+async fn resume(root: &Path, bridge: &Bridge, amnesia: bool) -> Result<(Stream, Update)> {
     let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
         bail!("no active session")
     };
@@ -194,11 +194,11 @@ async fn resume(root: &Path, bridge: &Bridge) -> Result<(Stream, Update)> {
         &Open::Session {
             root: root.to_owned(),
             id: Some(id),
-            amnesia: false,
+            amnesia,
         },
     )
     .await?;
-    let update = read(&mut socket).await?;
+    let update = wire::read_update(&mut socket).await?;
     Ok((socket, update))
 }
 
@@ -222,7 +222,7 @@ async fn pump(
         loop {
             let msg = tokio::select! {
                 _=tx.closed()=>return,
-                msg=read::<_,Update>(&mut reader)=>msg,
+                msg=wire::read_update(&mut reader)=>msg,
             };
             let Ok(msg) = msg else { return };
             if tx.send(msg).await.is_err() {
@@ -241,14 +241,18 @@ async fn pump(
             biased;
             _ = bridge.subscribed.notified(), if !subscribed => subscribed = true,
             call = bridge.calls.recv(), if pending.is_none() => {
-                let Some((action, reply)) = call else { return Ok(()) };
+                let Some((mut action, reply)) = call else { return Ok(()) };
                 if is_exit(&action) {
                     bridge.event(AppEventKind::Exited);
                     let _ = reply.send(Ok(CommandResult::Applied));
                     continue;
                 }
                 subscribed = true;
-                send(&mut writer, &action).await?;
+                let attachments=match wire::prepare_action(&mut action) {
+                    Ok(data)=>data,
+                    Err(e)=>{let _=reply.send(Err(e));continue;}
+                };
+                wire::send_packet(&mut writer, &action, attachments).await?;
                 if matches!(action, Action::Detach) {
                     let _ = reply.send(Ok(CommandResult::Applied));
                     return Ok(());

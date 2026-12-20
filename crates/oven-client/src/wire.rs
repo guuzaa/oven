@@ -74,3 +74,7 @@ pub fn lock(name: &str) -> Result<std::fs::File> {
     file.try_lock().map_err(io::Error::from)?;
     Ok(file)
 }
+
+mod attachments;
+pub(crate) use attachments::{prepare_action, read_update, send_packet};
+pub use attachments::{read_action, send_update};

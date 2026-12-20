@@ -4,7 +4,7 @@ use crate::{AppEventKind, AppState, Command, CommandResult};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
@@ -32,7 +32,7 @@ pub struct Summary {
     pub waiting: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub enum Update {
     Directory(Vec<Summary>),
     NeedEnvironment,

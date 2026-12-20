@@ -174,6 +174,35 @@ impl ImageReader for Assets {
     }
 }
 
+/// Bind already persisted assets to the local session store without
+/// transferring the entire image history for every new subscriber.
+pub fn bind_history(state: &mut oven_proto::AppState) -> Result<(), String> {
+    let Some(id) = &state.levels.session.id else {
+        return Ok(());
+    };
+    if state.history.is_empty() {
+        return Ok(());
+    }
+    let dir = crate::dirs::sessions_dir().ok_or("missing session store")?;
+    let path = crate::session::Session::file_path(&dir, id).map_err(|e| e.to_string())?;
+    for row in Arc::make_mut(&mut state.history) {
+        bind(&path, &mut Arc::make_mut(&mut row.message).content);
+    }
+    Ok(())
+}
+
+/// Verify the original encoded snapshot, without re-encoding lossy JPEGs.
+pub fn bind_draft(image: &mut ImageRef, bytes: Vec<u8>) -> Result<(), String> {
+    validate(std::slice::from_ref(image))?;
+    dimensions(image.width, image.height)?;
+    if !matches!(image.media_type.as_str(), "image/jpeg" | "image/png") {
+        return Err("Unsupported attachment type".into());
+    }
+    verify(image, &bytes)?;
+    image.reader = Some(Arc::new(Draft(bytes.into())));
+    Ok(())
+}
+
 pub(crate) fn bind(path: &Path, blocks: &mut [ContentBlock]) {
     for block in blocks {
         if let ContentBlock::Image {

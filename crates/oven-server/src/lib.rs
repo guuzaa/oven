@@ -37,10 +37,17 @@ impl Directory {
     }
 }
 
+#[derive(Clone)]
+struct Session {
+    app: App,
+    tx: mpsc::Sender<Request>,
+    amnesia: bool,
+}
+
 #[derive(Default)]
 struct Server {
     opening: Mutex<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
-    sessions: Mutex<Vec<(App, mpsc::Sender<Request>)>>,
+    sessions: Mutex<Vec<Session>>,
     directory: Directory,
 }
 impl Server {
@@ -73,17 +80,21 @@ impl Server {
                 .lock()
                 .await
                 .iter()
-                .find(|(app, _)| app.live_id().as_ref() == Some(key))
+                .find(|session| session.app.live_id().as_ref() == Some(key))
                 .cloned()
         } else {
             None
         };
-        let tx = if let Some((app, tx)) = existing {
+        let tx = if let Some(session) = existing {
             ensure!(
-                app.root() == root,
+                !amnesia || session.amnesia,
+                "Cannot join a session with memory enabled using --amnesia. Open a new session or wait for this runtime to close."
+            );
+            ensure!(
+                session.app.root() == root,
                 "this session is open in a different workspace"
             );
-            tx
+            session.tx
         } else {
             send(io, &Update::NeedEnvironment).await?;
             let env = timeout(
@@ -100,7 +111,11 @@ impl Server {
             }
             .start(self.clone(), rx)
             .await?;
-            self.sessions.lock().await.push((app, tx.clone()));
+            self.sessions.lock().await.push(Session {
+                app,
+                tx: tx.clone(),
+                amnesia,
+            });
             tx
         };
         tx.send(Request::Join(client, output))
@@ -138,7 +153,7 @@ impl Server {
         };
         let (mut reader, mut writer) = tokio::io::split(io);
         let incoming = async {
-            while let Ok(action) = read::<_, Action>(&mut reader).await {
+            while let Ok(action) = wire::read_action(&mut reader).await {
                 if matches!(action, Action::Detach)
                     || tx.send(Request::Call(client, action)).await.is_err()
                 {
@@ -149,7 +164,11 @@ impl Server {
         let outgoing = async {
             while let Some(msg) = updates.recv().await {
                 if !matches!(
-                    timeout(Duration::from_secs(5), send(&mut writer, msg.as_ref())).await,
+                    timeout(
+                        Duration::from_secs(5),
+                        wire::send_update(&mut writer, Arc::unwrap_or_clone(msg))
+                    )
+                    .await,
                     Ok(Ok(()))
                 ) {
                     break;

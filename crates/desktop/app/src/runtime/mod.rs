@@ -115,26 +115,37 @@ async fn connect_with(
         tokio::select! {
             _ = quit.changed() => break,
             _ = tx.closed() => break,
-            result=visibility.changed(),if app.is_connected()=>{
-                if result.is_err(){break}
-                if *visibility.borrow_and_update(){continue}
-                let saved=app.session_id();
-                app.shutdown().await;
-                tokio::select!{
-                    _=quit.changed()=>break,
-                    _=tx.closed()=>break,
-                    result=visibility.wait_for(|v|*v)=>if result.is_err(){break},
+            result = visibility.changed(), if app.is_connected() => {
+                if result.is_err() { break }
+                if *visibility.borrow_and_update() { continue }
+                // UI commands and visibility use different channels. A hide
+                // must not overtake submissions accepted by the composer.
+                while let Ok(command) = commands.try_recv() {
+                    apply_command(&app, &mut projection, command).await;
                 }
-                match oven_client::open(app.root(),saved.as_deref(),false).await{
-                    Ok(next)=>{
-                        app=next;
-                        events=app.subscribe_bounded();
-                        state=app.watch_state();
+                while let Ok(request) = renames.try_recv() {
+                    request.apply(&app).await;
+                }
+                drain_events(&mut events, &mut projection);
+                projection.reconcile(&state.borrow_and_update());
+                tx.send_replace(projection.snapshot());
+                let saved = app.session_id();
+                app.shutdown().await;
+                tokio::select! {
+                    _ = quit.changed() => break,
+                    _ = tx.closed() => break,
+                    result = visibility.wait_for(|v| *v) => if result.is_err() { break },
+                }
+                match oven_client::open(app.root(), saved.as_deref(), false).await {
+                    Ok(next) => {
+                        app = next;
+                        events = app.subscribe_bounded();
+                        state = app.watch_state();
                         projection.resume(&app);
-                        pending=false;
+                        pending = false;
                     }
-                    Err(e)=>{
-                        projection.event(&AppEventKind::Error{message:e.to_string()});
+                    Err(e) => {
+                        projection.event(&AppEventKind::Error { message: e.to_string() });
                         tx.send_replace(projection.snapshot());
                         break;
                     }
@@ -164,8 +175,7 @@ async fn connect_with(
             }
             command = commands.recv() => {
                 let Some(command) = command else { break };
-                let command = classify_command(&app, command);
-                projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
+                apply_command(&app, &mut projection, command).await;
                 pending = false;
             }
             _ = tokio::time::sleep_until(next_frame), if pending => {}
@@ -200,6 +210,11 @@ async fn connect_with(
         request.apply(&app).await;
     }
     app.shutdown().await;
+}
+
+async fn apply_command(app: &App, projection: &mut Projection, command: Command) {
+    let command = classify_command(app, command);
+    projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
 }
 
 fn classify_command(app: &App, command: Command) -> Command {

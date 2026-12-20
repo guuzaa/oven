@@ -363,11 +363,25 @@ fn shared_session_visibility_transfers_control_both_ways() {
             let _events = terminal.subscribe();
             assert!(terminal.is_read_only());
             let mut state = terminal.watch_state();
+            // Both channels may be ready on the same poll. All commands
+            // must settle before the terminal inherits the controller.
+            for _ in 0..8 {
+                connection
+                    .send
+                    .send(Command::Submit {
+                        input: Input::Slash {
+                            name: "mode".into(),
+                            args: String::new(),
+                        },
+                    })
+                    .unwrap();
+            }
             connection.visible.send(false).unwrap();
             state
                 .wait_for(|s| !s.levels.session.read_only)
                 .await
                 .unwrap();
+            assert_eq!(connection.frames.borrow().commands_processed, 8);
             connection.visible.send(true).unwrap();
             connection
                 .frames
