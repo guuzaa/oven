@@ -1,5 +1,6 @@
 """Measure a release CLI under a private HOME and a real PTY (macOS/Linux)."""
 import argparse
+import errno
 import fcntl
 import gzip
 import math
@@ -53,8 +54,23 @@ class Terminal:
 
     def close(self):
         os.write(self.fd, b'\x03')
-        self.p.wait(timeout=5)
-        os.close(self.fd)
+        # Drain redraws and terminal restoration as a real terminal would.
+        # A full PTY output buffer can block the child before it exits.
+        deadline = clock() + 5
+        try:
+            while self.p.poll() is None and clock() < deadline:
+                if not select.select([self.fd], [], [], max(0, deadline-clock()))[0]:
+                    break
+                try:
+                    if not os.read(self.fd, 65536):
+                        break
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break  # Linux returns EIO after the slave closes.
+            self.p.wait(timeout=max(0, deadline-clock()))
+        finally:
+            os.close(self.fd)
 
 
 def rss(*terms):

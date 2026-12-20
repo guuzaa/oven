@@ -68,7 +68,13 @@ fn checked<'a>(
 fn prepare<'a>(groups: impl IntoIterator<Item = &'a mut [ImageRef]>) -> Result<Data, String> {
     checked(groups)?
         .into_iter()
-        .map(|image| image.read())
+        .map(|image| {
+            let bytes = image.read()?;
+            if bytes.len() != image.bytes {
+                return Err("Image attachment length mismatch".into());
+            }
+            Ok(bytes)
+        })
         .collect()
 }
 
@@ -128,6 +134,19 @@ pub(crate) async fn read_update(r: &mut (impl AsyncRead + Unpin)) -> Result<Upda
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inconsistent_length_is_rejected_before_writing_a_header() {
+        let mut image = images::from_rgba(1, 1, vec![10, 40, 20, 255]).unwrap();
+        image.bytes += 1;
+        let mut action = Action::Apply(Command::Submit {
+            input: Input::Images {
+                text: String::new(),
+                images: vec![image],
+            },
+        });
+        assert!(prepare_action(&mut action).is_err());
+    }
 
     #[tokio::test]
     async fn replay_and_rejection_carry_verified_drafts() {

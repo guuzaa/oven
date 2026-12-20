@@ -88,15 +88,19 @@ fn provider(listener: TcpListener) {
     }
 }
 
-async fn run() {
-    let root = std::env::current_dir().unwrap();
+fn start_provider() -> std::thread::JoinHandle<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     std::fs::create_dir(".oven").unwrap();
     let address = listener.local_addr().unwrap();
     std::fs::write(".oven/config.toml",format!(
         "active='fixture'\n[providers.fixture]\nmodel='vision-test'\ncontext_window=128000\nsupports_vision=true\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
     )).unwrap();
-    let fixture = std::thread::spawn(move || provider(listener));
+    std::thread::spawn(move || provider(listener))
+}
+
+async fn run() {
+    let root = std::env::current_dir().unwrap();
+    let fixture = start_provider();
     let dir = root.join(".oven/sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let original = [
@@ -199,7 +203,10 @@ async fn run() {
     check_images(&root).await;
     #[cfg(unix)]
     queued_shell_replay(&root).await;
-    assert!(oven_client::open(&root, Some(&id), true).await.is_err());
+    let Err(error) = oven_client::open(&root, Some(&id), true).await else {
+        panic!("--amnesia must not attach to a memory-enabled runtime");
+    };
+    assert!(error.to_string().contains("--amnesia"), "{error}");
     c.shutdown().await;
     fixture.join().unwrap();
     while std::path::Path::new(".oven/run/pid").exists() {
@@ -222,24 +229,28 @@ async fn run() {
     }
     #[cfg(unix)]
     lost_receipt(&root, &id, x.state()).await;
+    check_restored_session(&root, &dir, &id).await;
+}
+
+async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, id: &str) {
     let data = std::fs::read_to_string(format!(".oven/sessions/{id}.jsonl")).unwrap();
     assert_eq!(data.matches("transfer complete").count(), 1);
     assert!(!data.contains("fixture-secret"));
-    let restored = Session::open(&dir, &id).await.unwrap();
+    let restored = Session::open(dir, id).await.unwrap();
     let branch = restored
-        .branch(&root, 1, Some("saved response".into()))
+        .branch(root, 1, Some("saved response".into()))
         .await
         .unwrap()
         .unwrap();
-    session::record_recent(&dir, &root, &branch).await.unwrap();
-    session::delete(&dir, &id).await.unwrap();
+    session::record_recent(dir, root, &branch).await.unwrap();
+    session::delete(dir, id).await.unwrap();
     assert_eq!(
-        session::recent_session_id(&dir, &root).await.unwrap(),
+        session::recent_session_id(dir, root).await.unwrap(),
         Some(branch.clone())
     );
-    session::delete(&dir, &branch).await.unwrap();
+    session::delete(dir, &branch).await.unwrap();
     assert!(
-        session::recent_session_id(&dir, &root)
+        session::recent_session_id(dir, root)
             .await
             .unwrap()
             .is_none()

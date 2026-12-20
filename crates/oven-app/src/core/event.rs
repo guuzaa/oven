@@ -308,6 +308,17 @@ fn wall_clock_at(elapsed_ms: u64) -> u64 {
     oven_host::now_ms().saturating_sub(oven_host::monotonic_ms().saturating_sub(elapsed_ms))
 }
 
+impl Subscribers {
+    pub(crate) fn forward(&self, kind: AppEventKind) {
+        let event = Arc::new(AppEvent { kind });
+        let mut routes = self.lock();
+        if let Some(tx) = &routes.ui {
+            let _ = tx.send(event.clone());
+        }
+        routes.frontends.retain(|tx| tx.send(event.clone()).is_ok());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,16 +459,5 @@ mod tests {
             samples.sort();
             eprintln!("{mode:?}, 25k deltas: {:?}", samples[3]);
         }
-    }
-}
-
-impl Subscribers {
-    pub(crate) fn forward(&self, kind: AppEventKind) {
-        let event = Arc::new(AppEvent { kind });
-        let mut routes = self.lock();
-        if let Some(tx) = &routes.ui {
-            let _ = tx.send(event.clone());
-        }
-        routes.frontends.retain(|tx| tx.send(event.clone()).is_ok());
     }
 }

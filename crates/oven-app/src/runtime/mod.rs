@@ -168,20 +168,7 @@ impl Runtime {
             });
             match input {
                 Some((input, deferred)) => {
-                    if matches!(
-                        input.input,
-                        Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
-                    ) {
-                        if deferred {
-                            self.emit(AppEventKind::InputStarted(input.clone()));
-                        } else {
-                            // Already echoed at submission. A late subscriber needs
-                            // it only once this input actually starts running.
-                            self.shared
-                                .events
-                                .replay_boundary(|| crate::SessionEvent::Submitted(input.clone()));
-                        }
-                    }
+                    self.input_started(&input, deferred);
                     self.handle(input).await
                 }
                 None => self.start_turn(None).await,
@@ -191,6 +178,23 @@ impl Runtime {
         if let Some(writer) = self.control.writer.take() {
             drop(self.control);
             writer.finish().await;
+        }
+    }
+
+    fn input_started(&self, input: &QueuedInput, deferred: bool) {
+        if matches!(
+            input.input,
+            Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
+        ) {
+            if deferred {
+                self.emit(AppEventKind::InputStarted(input.clone()));
+            } else {
+                // Already echoed at submission. A late subscriber needs
+                // it only once this input actually starts running.
+                self.shared
+                    .events
+                    .replay_boundary(|| crate::SessionEvent::Submitted(input.clone()));
+            }
         }
     }
 
