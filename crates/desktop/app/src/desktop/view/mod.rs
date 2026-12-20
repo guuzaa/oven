@@ -364,6 +364,12 @@ impl Render for Desktop {
             .text_color(rgb(t.ink))
             .text_size(px(14.))
             .line_height(px(21.))
+            .when_some(
+                cx.global::<runtime::preferences::General>()
+                    .font_family
+                    .clone(),
+                |root, family| root.font_family(family),
+            )
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key));
         let root = if let Some(guide) = &self.guide {

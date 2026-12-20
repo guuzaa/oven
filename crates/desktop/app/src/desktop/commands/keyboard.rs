@@ -323,6 +323,7 @@ impl Desktop {
             None => Section::available(has_project).count(),
             Some(Section::About) => preferences::ABOUT_LINKS.len(),
             Some(Section::General) => match p.dropdown {
+                Some(Dropdown::Font) => p.fonts.len() + 1,
                 Some(Dropdown::Language) => Locale::ALL.len(),
                 Some(Dropdown::Mode) => MODES.len(),
                 Some(Dropdown::Steps | Dropdown::Replies) => 2,
@@ -337,10 +338,15 @@ impl Desktop {
                 let reverse = backwards(k);
                 let mut next = next_index(choices, p.cursor, reverse);
                 if p.section == Some(Section::General) && p.dropdown.is_none() {
-                    let g = *cx.global::<runtime::preferences::General>();
+                    let g = cx.global::<runtime::preferences::General>();
                     while next.is_some_and(|i| !GeneralControl::ALL[i].enabled(g)) {
                         next = next_index(choices, next, reverse);
                     }
+                }
+                if p.dropdown == Some(Dropdown::Font)
+                    && let Some(i) = next
+                {
+                    p.font_scroll.scroll_to_item(i);
                 }
                 self.preferences.cursor = next;
                 cx.notify();

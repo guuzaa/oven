@@ -285,7 +285,7 @@ impl Snapshot for GeneralKey {
         Self {
             theme: s.theme,
             lang: s.lang,
-            settings: *cx.global(),
+            settings: cx.global::<runtime::preferences::General>().clone(),
             has_project: s.active.is_some(),
             section: s.preferences.section,
             cursor: s.preferences.cursor,

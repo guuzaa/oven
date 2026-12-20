@@ -322,7 +322,7 @@ impl Desktop {
                 s.apply_general(
                     General {
                         appearance: a.0,
-                        ..*cx.global::<General>()
+                        ..cx.global::<General>().clone()
                     },
                     cx,
                 );

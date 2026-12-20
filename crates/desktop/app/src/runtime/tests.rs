@@ -72,11 +72,12 @@ fn desktop_defaults() {
         let settings = General {
             mode: Some(AgentMode::Ask),
             appearance: Appearance::Dark,
+            font_family: Some("Microsoft YaHei UI".into()),
             font_size: 18,
             all_replies: true,
             expand_steps: true,
         };
-        preferences::save_general(settings).await.unwrap();
+        preferences::save_general(settings.clone()).await.unwrap();
         assert_eq!(preferences::load().1, settings);
     });
 }
@@ -116,7 +117,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             let dir = dirs::config_home().unwrap();
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("desktop-layout.toml");
-            std::fs::write(&path, "language = 'zh-CN'\nappearance = 'dark'\nmode = 'ask'\nfont_size = 17 # size\nextra = true\n").unwrap();
+            std::fs::write(&path, "language = 'zh-CN'\nappearance = 'dark'\nfont_family = 'Arial'\nmode = 'ask'\nfont_size = 17 # size\nextra = true\n").unwrap();
             let (lang, general, initial) = preferences::load();
             assert_eq!(lang, Locale::Zh);
             assert_eq!(general.appearance, Appearance::Dark);
@@ -136,7 +137,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             )
             .await
             .unwrap();
-            preferences::save_general(next).await.unwrap();
+            preferences::save_general(next.clone()).await.unwrap();
             preferences::save_language(Locale::Ko).await.unwrap();
             preferences::save_layout(
                 initial,
@@ -151,6 +152,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             assert!(saved.contains("font_size = 19 # size"));
             assert!(saved.contains("extra = true"));
             assert!(!saved.contains("mode ="));
+            assert!(!saved.contains("font_family"));
             assert_eq!(
                 preferences::load(),
                 (

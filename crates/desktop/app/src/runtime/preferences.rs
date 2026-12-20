@@ -71,11 +71,12 @@ pub enum Appearance {
     Dark,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(default)]
 pub struct General {
     pub mode: Option<oven_app::AgentMode>,
     pub appearance: Appearance,
+    pub font_family: Option<String>,
     pub font_size: u8,
     pub expand_steps: bool,
     pub all_replies: bool,
@@ -86,6 +87,7 @@ impl Default for General {
         Self {
             mode: None,
             appearance: Appearance::System,
+            font_family: None,
             font_size: crate::ui::BODY as u8,
             expand_steps: false,
             all_replies: false,
@@ -228,6 +230,11 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
             Appearance::Dark => "dark",
         };
         set(table, "appearance", appearance);
+        if let Some(family) = g.font_family {
+            set(table, "font_family", family);
+        } else {
+            table.remove("font_family");
+        }
         set(table, "font_size", i64::from(g.font_size));
         set(table, "expand_steps", g.expand_steps);
         set(table, "all_replies", g.all_replies);

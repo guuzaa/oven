@@ -61,15 +61,21 @@ impl Section {
 pub(super) enum Dropdown {
     Mode,
     Language,
+    Font,
     Steps,
     Replies,
 }
 
 impl Dropdown {
-    pub fn selected(self, lang: Locale, g: General) -> usize {
+    pub fn selected(self, lang: Locale, g: &General, fonts: &[String]) -> usize {
         match self {
             Self::Mode => MODES.iter().position(|&m| m == g.mode).unwrap_or_default(),
             Self::Language => Locale::ALL.iter().position(|&l| l == lang).unwrap(),
+            Self::Font => g
+                .font_family
+                .as_ref()
+                .and_then(|name| fonts.iter().position(|f| f == name))
+                .map_or(0, |i| i + 1),
             Self::Steps => usize::from(g.expand_steps),
             Self::Replies => usize::from(g.all_replies),
         }
@@ -85,7 +91,7 @@ pub(super) enum GeneralControl {
 }
 
 impl GeneralControl {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Menu(Dropdown::Mode),
         Self::Menu(Dropdown::Language),
         Self::Theme(Appearance::Light),
@@ -93,11 +99,12 @@ impl GeneralControl {
         Self::Theme(Appearance::System),
         Self::Size(-1),
         Self::Size(1),
+        Self::Menu(Dropdown::Font),
         Self::Menu(Dropdown::Steps),
         Self::Menu(Dropdown::Replies),
     ];
 
-    pub fn enabled(self, g: General) -> bool {
+    pub fn enabled(self, g: &General) -> bool {
         match self {
             Self::Size(delta) => General::SIZES.contains(&g.font_size.saturating_add_signed(delta)),
             _ => true,
@@ -123,6 +130,8 @@ pub(super) struct Preferences {
     pub section: Option<Section>,
     pub cursor: Option<usize>,
     pub dropdown: Option<Dropdown>,
+    pub fonts: Vec<String>,
+    pub font_scroll: gpui::ScrollHandle,
     pub open: bool,
     pub expanded_provider: Option<String>,
     pub config: Option<ConfigForm>,
@@ -131,8 +140,8 @@ pub(super) struct Preferences {
 }
 impl Desktop {
     pub(super) fn activate_general(&mut self, control: GeneralControl, cx: &mut Context<Self>) {
-        let mut g = *cx.global::<General>();
-        if !control.enabled(g) {
+        let mut g = cx.global::<General>().clone();
+        if !control.enabled(&g) {
             return;
         }
         match control {
@@ -146,7 +155,14 @@ impl Desktop {
     pub(super) fn open_dropdown(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
         self.show_section(Section::General, cx);
         self.preferences.dropdown = Some(dropdown);
-        self.preferences.cursor = Some(dropdown.selected(self.lang, *cx.global::<General>()));
+        if dropdown == Dropdown::Font {
+            self.preferences.fonts = cx.text_system().all_font_names();
+        }
+        let selected = dropdown.selected(self.lang, cx.global(), &self.preferences.fonts);
+        self.preferences.cursor = Some(selected);
+        if dropdown == Dropdown::Font {
+            self.preferences.font_scroll.scroll_to_item(selected);
+        }
         cx.notify();
     }
 
@@ -164,10 +180,15 @@ impl Desktop {
             return;
         };
         self.close_dropdown(cx);
-        let mut g = *cx.global::<General>();
+        let mut g = cx.global::<General>().clone();
         match menu {
             Dropdown::Language => return self.switch_language(Locale::ALL[index], cx),
             Dropdown::Mode => g.mode = MODES[index],
+            Dropdown::Font => {
+                g.font_family = index
+                    .checked_sub(1)
+                    .map(|i| self.preferences.fonts[i].clone())
+            }
             Dropdown::Steps => g.expand_steps = index == 1,
             Dropdown::Replies => g.all_replies = index == 1,
         }
@@ -175,21 +196,23 @@ impl Desktop {
     }
 
     pub(super) fn apply_general(&mut self, general: General, cx: &mut Context<Self>) {
-        let previous = *cx.global::<General>();
-        if previous == general {
+        let previous = cx.global::<General>();
+        if previous == &general {
             return;
         }
-        cx.set_global(general);
+        let remeasure =
+            previous.font_size != general.font_size || previous.font_family != general.font_family;
         for chat in self.chats.values_mut() {
             chat.activity
                 .display(&general, &chat.frame.history.rows, &chat.list);
             if previous.expand_steps != general.expand_steps {
                 chat.activity.refresh_live(&chat.frame, &chat.list, None);
             }
-            if previous.font_size != general.font_size {
+            if remeasure {
                 chat.list.remeasure();
             }
         }
+        cx.set_global(general.clone());
         self.persist(runtime::Preference::General(general), Key::SaveFailed, cx);
         cx.refresh_windows();
         cx.notify();

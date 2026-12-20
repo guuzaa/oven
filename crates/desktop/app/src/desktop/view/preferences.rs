@@ -235,13 +235,13 @@ impl Desktop {
             .when(self.general_focus(control), |b| {
                 b.border_color(rgb(self.theme.ink))
             });
-        if !control.enabled(*cx.global::<General>()) {
+        if !control.enabled(cx.global::<General>()) {
             return button.opacity(0.4).cursor_default();
         }
         button.on_click(cx.listener(move |s, _, _, cx| s.activate_general(control, cx)))
     }
 
-    fn appearance_cards(&self, g: General, cx: &Context<Self>) -> Div {
+    fn appearance_cards(&self, g: &General, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut cards = bar();
         for (appearance, icon, key) in [
@@ -295,21 +295,24 @@ impl Desktop {
         let t = self.theme;
         let p = &self.preferences;
         let open = p.dropdown == Some(menu);
-        let selected = menu.selected(self.lang, *cx.global::<General>());
+        let g = cx.global::<General>();
+        let selected = menu.selected(self.lang, g, &p.fonts);
+        let current = if menu == Dropdown::Font {
+            g.font_family.as_ref().unwrap_or(&labels[0])
+        } else {
+            &labels[selected]
+        };
         let title = self.t(match menu {
+            Dropdown::Font => Key::FontFamily,
             Dropdown::Mode => Key::DefaultMode,
             Dropdown::Language => Key::Language,
             Dropdown::Steps => Key::Steps,
             Dropdown::Replies => Key::FoldedReplies,
         });
         let trigger = t
-            .button(
-                ("settings-dropdown", menu as usize),
-                labels[selected].clone(),
-                false,
-            )
+            .button(("settings-dropdown", menu as usize), current.clone(), false)
             .debug_selector(move || format!("settings-dropdown-{menu:?}"))
-            .aria_label(format!("{title} · {}", labels[selected]))
+            .aria_label(format!("{title} · {current}"))
             .w_full()
             .gap_1()
             .justify_between()
@@ -336,7 +339,7 @@ impl Desktop {
             );
         let mut field = column().w(width).flex_shrink_0().child(trigger);
         if open {
-            let mut list = column()
+            let list = column()
                 .w(width)
                 .p_1()
                 .bg(rgb(t.page))
@@ -346,9 +349,22 @@ impl Desktop {
                 .border_color(rgb(t.line))
                 .occlude()
                 .on_mouse_down_out(cx.listener(|s, _, _, cx| s.close_dropdown(cx)));
-            for (i, label) in labels.into_iter().enumerate() {
+            let mut list =
+                list.id(("settings-list", menu as usize))
+                    .when(menu == Dropdown::Font, |list| {
+                        list.max_h(px(240.))
+                            .overflow_y_scroll()
+                            .track_scroll(&p.font_scroll)
+                    });
+            let fonts = if menu == Dropdown::Font {
+                p.fonts.as_slice()
+            } else {
+                &[]
+            };
+            for (i, label) in labels.into_iter().chain(fonts.iter().cloned()).enumerate() {
                 list = list.child(
                     t.button(("settings-choice", i), label, false)
+                        .flex_shrink_0()
                         .debug_selector(move || format!("settings-choice-{i}"))
                         .px_2()
                         .gap_1()
@@ -378,11 +394,11 @@ impl Desktop {
 
     fn general_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let g = *cx.global::<General>();
+        let g = cx.global::<General>();
         let padding = if w.viewport_size().height >= px(680.) {
-            px(16.)
+            px(11.)
         } else {
-            px(10.)
+            px(6.)
         };
         let row = |content: Div| content.py(padding).border_b_1().border_color(rgb(t.line));
         let modes = self.dropdown(
@@ -444,6 +460,11 @@ impl Desktop {
                 .child(self.t(Key::Appearance))
                 .child(self.appearance_cards(g, cx))))
             .child(row(size))
+            .child(row(self.dropdown(
+                Dropdown::Font,
+                [self.t(Key::System).to_owned()],
+                cx,
+            )))
             .child(options(Dropdown::Steps, [Key::FoldAfter, Key::KeepOpen]))
             .child(options(
                 Dropdown::Replies,

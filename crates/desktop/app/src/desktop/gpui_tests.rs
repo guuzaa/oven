@@ -280,6 +280,28 @@ fn welcome_opens_a_folder_and_cancel_keeps_it_available(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn interface_font_can_be_selected_and_reset(cx: &mut TestAppContext) {
+    use runtime::preferences::General;
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-, down enter tab tab tab tab tab tab tab tab enter");
+    view.update(&mut window, |d, cx| {
+        assert_eq!(d.preferences.dropdown, Some(Dropdown::Font));
+        // Test platforms may have no installed fonts.
+        d.preferences.fonts = vec!["Arial".into()];
+        cx.notify();
+    });
+    window.simulate_keystrokes("down enter");
+    view.read_with(&window, |_, cx| {
+        assert_eq!(cx.global::<General>().font_family.as_deref(), Some("Arial"));
+    });
+    window.simulate_keystrokes("enter");
+    view.update(&mut window, |d, cx| {
+        d.choose_option(0, cx);
+        assert_eq!(cx.global::<General>().font_family, None);
+    });
+}
+
+#[gpui::test]
 fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut TestAppContext) {
     use runtime::preferences::{Appearance, General};
     let (view, mut window) = desktop(cx);
@@ -294,7 +316,7 @@ fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut 
             General::default().font_size - 1
         )
     });
-    window.simulate_keystrokes("tab tab enter down enter tab enter down enter");
+    window.simulate_keystrokes("tab tab tab enter down enter tab enter down enter");
     view.read_with(&window, |_, cx| {
         let g = cx.global::<General>();
         assert!(g.expand_steps && g.all_replies);
