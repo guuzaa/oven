@@ -336,6 +336,11 @@ catalog! {
     UsageYear:"近一年","Last year","過去1年","최근 1년";
     UsageEmpty:"这段时间没有用量记录","No usage recorded for this period","この期間の使用記録はありません","이 기간에 사용 기록이 없습니다";
     UsageCached:"缓存命中","Cached","キャッシュ","캐시 적중";
+    UsageTrend:"Token 用量趋势","Token usage trend","トークン使用量の推移","토큰 사용량 추이";
+    UsagePeak:"峰值","Peak","ピーク","최대";
+    UsageHitRate:"上下文命中率","Context cache hit rate","コンテキストヒット率","컨텍스트 적중률";
+    UsageRate:"命中率","Hit rate","ヒット率","적중률";
+    UsageRateHint:"缓存命中 Token ÷ 输入 Token","Cached tokens ÷ input tokens","キャッシュ済みトークン ÷ 入力トークン","캐시 적중 토큰 ÷ 입력 토큰";
     UsageCacheHint:"已计入输入的上下文缓存 token","Cached context tokens included in input","入力に含まれるキャッシュ済みトークン","입력에 포함된 캐시된 컨텍스트 토큰";
     UsageCachePartial:"部分请求未报告缓存用量","Some requests omitted cache usage","一部のリクエストでキャッシュ使用量が不明です","일부 요청의 캐시 사용량이 누락되었습니다";
     UsageTokens:"Token 总量","Total tokens","合計トークン","전체 토큰";

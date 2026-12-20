@@ -400,7 +400,7 @@ impl Render for Desktop {
                 .children(self.popup(cx))
                 .children(self.message_editor(w, cx))
                 .when_some(self.usage.as_ref(), |root, panel| {
-                    root.child(self.usage_overlay(panel, cx))
+                    root.child(self.usage_overlay(panel, w, cx))
                 })
                 .when(self.in_settings(), |root| {
                     root.child(self.settings_overlay(w, cx))

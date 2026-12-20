@@ -209,6 +209,13 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
         let panel = d.usage.as_mut().unwrap();
         assert_eq!(panel.period, 3);
         panel.data = Some(Ok(std::array::from_fn(|_| UsageSummary {
+            trend: (0..30)
+                .map(|i| oven_app::trace::UsageInterval {
+                    start_ms: (19000 + i) * 86_400_000,
+                    end_ms: (19001 + i) * 86_400_000,
+                    tokens: if i == 29 { 12_000_012_000 } else { 0 },
+                })
+                .collect(),
             input: 12_000_000_000,
             cached: Some(5_500_000_000),
             missing_cache: true,
@@ -236,13 +243,45 @@ fn usage_controls_accept_clicks_and_long_lists_fit(cx: &mut TestAppContext) {
             ui.cx.update(|w, cx| w.simulate_next_frame(cx));
             let dialog = ui.cx.debug_bounds("usage-dialog").unwrap();
             let list = ui.cx.debug_bounds("usage-list").unwrap();
+            let last = ui.cx.debug_bounds("usage-interval-29").unwrap();
+            let date = ui.cx.debug_bounds("usage-x-29").unwrap();
+            let zero = ui.cx.debug_bounds("usage-y-0").unwrap();
+            let top = ui.cx.debug_bounds("usage-y-4").unwrap();
+            assert!(date.top() > last.bottom() && date.bottom() < list.top());
+            assert!((date.center().x - last.center().x).abs() <= px(1.));
+            assert!((zero.center().y - last.bottom()).abs() <= px(1.));
+            assert!((top.center().y - last.top()).abs() <= px(1.));
+            let rate = ui.cx.debug_bounds("usage-hit-rate").unwrap();
+            assert!(last.size.width > px(0.) && last.right() < rate.left());
+            assert!(last.bottom() < list.top() && rate.bottom() < list.top());
             assert!(dialog.size.width <= size.width && dialog.size.height <= size.height);
-            assert!(list.size.height > px(150.) && list.bottom() <= dialog.bottom());
+            assert!(
+                list.size.height > px(150.) && list.bottom() <= dialog.bottom(),
+                "{list:?} in {dialog:?}"
+            );
         }
     }
+    ui.step(|d, _, cx| {
+        let data = d
+            .usage
+            .as_mut()
+            .unwrap()
+            .data
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap();
+        data[0].rows.truncate(1);
+        cx.notify();
+    });
     let week = ui.cx.debug_bounds("usage-period-0").unwrap();
     ui.cx.simulate_click(week.center(), Default::default());
     ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 0));
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let dialog = ui.cx.debug_bounds("usage-dialog").unwrap();
+    let list = ui.cx.debug_bounds("usage-list").unwrap();
+    assert_eq!(list.size.height, px(54.));
+    assert!(dialog.bottom() - list.bottom() <= px(16.));
     ui.cx.simulate_keystrokes("right");
     ui.step(|d, _, _| assert_eq!(d.usage.as_ref().unwrap().period, 1));
 }

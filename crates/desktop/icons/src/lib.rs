@@ -95,9 +95,31 @@ icons! {
     Trash => "icons/ui/trash.svg",
     Up => "icons/ui/up.svg",
     Usage => "icons/ui/usage.svg",
+    Tokens => "icons/ui/tokens.svg",
+    Input => "icons/ui/input.svg",
+    Output => "icons/ui/output.svg",
+    Cache => "icons/ui/cache.svg",
 }
 
 impl Icon {
+    pub fn model(id: &str) -> Self {
+        // Prefer the model family over a gateway such as OpenRouter.
+        let mut parts = id.rsplit('/');
+        let name = parts.next().unwrap_or_default();
+        let family = name.split(['-', ':']).next().unwrap_or_default();
+        let icon = match family.to_ascii_lowercase().as_str() {
+            "gpt" | "o1" | "o3" | "o4" | "codex" => Self::OpenAI,
+            _ => Self::provider(family),
+        };
+        if !matches!(icon, Self::Agent) {
+            return icon;
+        }
+        parts
+            .map(Self::provider)
+            .find(|icon| !matches!(icon, Self::Agent))
+            .unwrap_or(Self::Agent)
+    }
+
     pub fn provider(name: &str) -> Self {
         match name.trim().to_ascii_lowercase().as_str() {
             "alibaba" | "qwen" | "dashscope" | "alibaba-cn" => Self::Alibaba,
@@ -128,6 +150,19 @@ impl Icon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_icons_recognize_families_and_providers() {
+        for (id, icon) in [
+            ("mimo/mimo-v2.6-pro", Icon::Xiaomi),
+            ("openrouter/anthropic/claude-sonnet-4", Icon::Anthropic),
+            ("gpt-5", Icon::OpenAI),
+            ("google/custom", Icon::Google),
+            ("unknown", Icon::Agent),
+        ] {
+            assert_eq!(Icon::model(id).path(), icon.path());
+        }
+    }
 
     #[test]
     fn provider_aliases_and_unknown_names() {

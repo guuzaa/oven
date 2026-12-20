@@ -16,7 +16,11 @@ use tokio::{
 const DAY: u64 = 86_400_000;
 
 // Disjoint age buckets keep the JS payload proportional to the number of models.
-type Totals = BTreeMap<String, [Bucket; 4]>;
+#[derive(Default)]
+struct Totals {
+    models: BTreeMap<String, [Bucket; 4]>,
+    daily: BTreeMap<u64, u64>,
+}
 
 #[derive(Default, Serialize)]
 struct Bucket {
@@ -83,7 +87,12 @@ async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), Trace
         };
         let bucket = [7, 30, 365].partition_point(|days| age > days * DAY);
         let model = models.get(&key).map_or("unknown", String::as_str);
-        let counts = &mut totals.entry(model.to_owned()).or_default()[bucket];
+        let counts = &mut totals.models.entry(model.to_owned()).or_default()[bucket];
+        // Rolling days use the same inclusive upper age as the period filters.
+        let tokens = u64::from(usage.input_tokens) + u64::from(usage.output_tokens);
+        if tokens > 0 {
+            *totals.daily.entry(age.saturating_sub(1) / DAY).or_default() += tokens;
+        }
         counts.input += u64::from(usage.input_tokens);
         counts.output += u64::from(usage.output_tokens);
         if let Some(cached) = usage.cache_read_tokens {
@@ -95,15 +104,20 @@ async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), Trace
     Ok(())
 }
 
-pub(crate) async fn usage_context(dir: Option<&Path>, now: u64) -> Result<Value, AppError> {
+async fn read_totals(dir: Option<&Path>, now: u64) -> Result<Totals, AppError> {
     let dir = dir.ok_or_else(|| AppError::Runtime("No trace directory available".into()))?;
-    let mut totals = Totals::new();
+    let mut totals = Totals::default();
     for root in [dir, &dir.join("runs")] {
         for file in list_traces(root).await? {
             collect(&trace_path(root, &file.id), now, &mut totals).await?;
         }
     }
-    Ok(json!({"usage": totals}))
+    Ok(totals)
+}
+
+pub(crate) async fn usage_context(dir: Option<&Path>, now: u64) -> Result<Value, AppError> {
+    let totals = read_totals(dir, now).await?;
+    Ok(json!({"usage": totals.models}))
 }
 
 struct NoHost;
@@ -130,11 +144,35 @@ async fn render(ctx: Value, period: &str) -> Result<String, String> {
 
 #[derive(Deserialize, Default)]
 pub struct UsageSummary {
+    #[serde(skip)]
+    pub trend: Vec<UsageInterval>,
     pub input: u64,
     pub output: u64,
     pub cached: Option<u64>,
     pub missing_cache: bool,
     pub rows: Vec<ModelUsage>,
+}
+
+pub struct UsageInterval {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub tokens: u64,
+}
+
+fn trend(daily: &BTreeMap<u64, u64>, now: u64, days: u64) -> Vec<UsageInterval> {
+    let width = days.div_ceil(30);
+    (0..days.div_ceil(width))
+        .rev()
+        .map(|i| {
+            let newer = i * width;
+            let older = (newer + width).min(days);
+            UsageInterval {
+                start_ms: now.saturating_sub(older * DAY),
+                end_ms: now.saturating_sub(newer * DAY),
+                tokens: daily.range(newer..older).map(|(_, n)| n).sum(),
+            }
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -148,10 +186,24 @@ pub struct ModelUsage {
 
 /// A single snapshot for the 7, 30, 365 day and all-time views, in that order.
 pub async fn usage_summaries() -> Result<[UsageSummary; 4], AppError> {
-    let mut ctx = usage_context(crate::dirs::traces_dir().as_deref(), oven_host::now_ms()).await?;
-    ctx["structured"] = json!(true);
+    summaries(crate::dirs::traces_dir().as_deref(), oven_host::now_ms()).await
+}
+
+async fn summaries(dir: Option<&Path>, now: u64) -> Result<[UsageSummary; 4], AppError> {
+    let totals = read_totals(dir, now).await?;
+    let ctx = json!({"usage": totals.models, "structured": true});
     let result = invoke(ctx, "").await.map_err(AppError::Runtime)?;
-    serde_json::from_value(result).map_err(|e| AppError::Runtime(e.to_string()))
+    let mut data: [UsageSummary; 4] =
+        serde_json::from_value(result).map_err(|e| AppError::Runtime(e.to_string()))?;
+    let all_days = totals
+        .daily
+        .keys()
+        .next_back()
+        .map_or(7, |age| (age + 1).max(7));
+    for (summary, days) in data.iter_mut().zip([7, 30, 365, all_days]) {
+        summary.trend = trend(&totals.daily, now, days);
+    }
+    Ok(data)
 }
 
 async fn invoke(ctx: Value, period: &str) -> Result<Value, String> {
@@ -288,10 +340,23 @@ mod tests {
                 assert!(report.contains("beta  1,000 tokens  (900 in, 100 out) · — cached"));
             }
         }
-        let mut data = ctx.clone();
-        data["structured"] = json!(true);
-        let summaries: [UsageSummary; 4] =
-            serde_json::from_value(invoke(data, "").await.unwrap()).unwrap();
+        let summaries = summaries(Some(dir), now).await.unwrap();
+        for summary in &summaries {
+            assert_eq!(
+                summary.trend.iter().map(|p| p.tokens).sum::<u64>(),
+                summary.input + summary.output
+            );
+            assert!(summary.trend.len() <= 30);
+            assert_eq!(summary.trend.last().unwrap().end_ms, now);
+        }
+        assert_eq!(
+            summaries[0]
+                .trend
+                .iter()
+                .map(|p| p.tokens)
+                .collect::<Vec<_>>(),
+            [1000, 0, 0, 0, 0, 0, 1000]
+        );
         assert_eq!(summaries[3].rows[0].model, "beta");
         assert_eq!(
             summaries.each_ref().map(|s| s.cached),
