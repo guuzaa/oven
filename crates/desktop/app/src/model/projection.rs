@@ -40,7 +40,6 @@ impl Projection {
             queued_inputs: initial.queued_inputs,
             levels: initial.levels,
             pending,
-            step: None,
             recovering: false,
             response: None,
             live: Default::default(),
@@ -85,14 +84,12 @@ impl Projection {
                 self.frame.live.clear();
                 self.submitted = None;
                 self.frame.awaiting_turn = false;
-                self.frame.step = None;
                 self.turn = Default::default();
             }
             AppEventKind::InputStarted(queued) => {
                 // Deferred inputs are echoed only when the scheduler starts them.
                 // The watch channel can skip the idle frame between two turns.
                 self.frame.live.clear();
-                self.frame.step = None;
                 self.turn = Default::default();
                 self.start_input(queued.clone());
             }
@@ -113,11 +110,10 @@ impl Projection {
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.live.push(Row::new(RowKind::User, text).at(a.at));
                 }
-                AgentEvent::Turn(TurnEvent::StepStarted { index, model }) => {
+                AgentEvent::Turn(TurnEvent::StepStarted { model, .. }) => {
                     self.frame.recovering = false;
                     live::finish_stream(&mut self.frame.live, None);
                     self.turn.model = model.as_deref().map(Arc::from);
-                    self.frame.step = Some(*index);
                     self.step_usage = None;
                 }
                 AgentEvent::Usage { usage } => {
@@ -156,7 +152,6 @@ impl Projection {
         self.frame.recovering = true;
         self.frame.live = Default::default();
         self.turn = Default::default();
-        self.frame.step = None;
         self.step_usage = None;
         self.frame.response = None;
     }
@@ -270,7 +265,6 @@ impl Projection {
         if idle {
             self.turn = Default::default();
             frame.live = Default::default();
-            frame.step = None;
         }
         // The runtime publishes the settled checklist only at turn end.
         // Preserve the driver's live updates across unrelated watch snapshots.

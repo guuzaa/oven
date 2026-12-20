@@ -385,11 +385,8 @@ impl Desktop {
                 ),
             );
         }
-        if pending.is_none() {
-            footer = footer.children(self.progress(c, cx));
-            if c.frame.queued_inputs.iter().any(|q| q.deferred) {
-                footer = footer.child(self.queued_messages(c, cx));
-            }
+        if pending.is_none() && c.frame.queued_inputs.iter().any(|q| q.deferred) {
+            footer = footer.child(self.queued_messages(c, cx));
         }
         footer
     }

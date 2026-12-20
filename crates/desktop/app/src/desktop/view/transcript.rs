@@ -8,7 +8,7 @@ pub use files::FileList;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
 
-const ACTIVITY_INSET: f32 = 52.;
+const ACTIVITY_INSET: f32 = 32.;
 
 fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
     let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
@@ -173,7 +173,10 @@ impl Reading {
         if page.end < row.body.len() {
             return self.assistant_message(index, row, page, view, style, None);
         }
-        let mut actions = bar().gap_0();
+        let mut actions = bar()
+            .gap_0()
+            .invisible()
+            .group_hover("chat-message", |b| b.visible());
         if can_branch && let Some(key) = row.branch_action() {
             actions = actions.child(Self::branch_button(index, key, view.clone(), style));
         }
@@ -247,7 +250,7 @@ impl Reading {
                 column()
                     .flex_shrink(1.)
                     .min_w_0()
-                    .max_w(relative(0.82))
+                    .max_w(relative(0.7))
                     .items_end()
                     .gap_2()
                     .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
@@ -338,7 +341,7 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let first = page.start == 0;
         let last = actions.is_some();
-        let mut message = column().id(("message", index)).w_full().flex_1().gap_3();
+        let mut message = column().id(("message", index)).w_full().flex_1().gap_2();
         if first && row.kind != RowKind::Assistant {
             let header = bar()
                 .gap_2()
@@ -363,9 +366,9 @@ impl Reading {
                 Block::Heading(level, text) => {
                     use pulldown_cmark::HeadingLevel::*;
                     let size = match level {
-                        H1 => 21.,
-                        H2 => 19.,
-                        _ => 17.,
+                        H1 => 19.,
+                        H2 => 17.,
+                        _ => 16.,
                     } + t.chat_size
                         - ui::BODY;
                     container = markdown::heading(container, size)
@@ -421,10 +424,6 @@ impl Reading {
             .when(first, |b| b.pt_2())
             .when(!first, |b| b.pt_3())
             .when(last, |b| b.pb_2())
-            .gap_3()
-            .child(div().w(px(24.)).flex_shrink_0().when(first, |b| {
-                b.child(Icon::Oven.draw(24.).text_color(rgb(t.ink)))
-            }))
             .child(message.children(actions))
             .into_any_element()
     }
@@ -710,7 +709,7 @@ mod tests {
             }
         }
         assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::BOLD));
-        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.brand).into()));
+        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.ink).into()));
         assert_eq!(
             styles[4].1.background_color,
             Some(gpui::rgb(t.faint).into())

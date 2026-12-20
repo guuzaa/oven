@@ -395,7 +395,6 @@ impl Desktop {
             "escape" if c.panel() != Panel::Chat => {
                 self.navigate_back(cx);
             }
-            "escape" if c.todos_open => c.todos_open = false,
             "escape" => c.cancel(),
             "tab" if c.panel() == Panel::Setup => {
                 let fields = c.setup.fields();

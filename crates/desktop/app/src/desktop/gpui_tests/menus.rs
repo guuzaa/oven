@@ -3,6 +3,39 @@ use crate::desktop::commands;
 use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
 
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_caption_clears_header_controls(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let view = ui.cx.debug_bounds("window-menu-3").unwrap();
+    ui.cx.simulate_click(view.center(), Default::default());
+    ui.cx.simulate_keystrokes("down enter");
+    ui.step(|d, _, _| {
+        assert!(!d.sidebar.open);
+        assert!(d.app_menu.is_none());
+    });
+    for toggle in ["toggle-workspace", "hide-workspace"] {
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        let minimize = ui.cx.debug_bounds("window-minimize").unwrap();
+        let close = ui.cx.debug_bounds("window-close").unwrap();
+        assert_eq!(close.right(), crate::minimum_size().width);
+        let bounds = ui.cx.debug_bounds(toggle).unwrap();
+        assert!(bounds.top() >= minimize.bottom());
+        let menu = ui.cx.debug_bounds("window-menu-1").unwrap();
+        assert_eq!(menu.center().y, close.center().y);
+        assert_eq!(
+            ui.cx.debug_bounds("toggle-sidebar").unwrap().center().y,
+            close.center().y
+        );
+        ui.cx.simulate_click(bounds.center(), Default::default());
+    }
+    ui.cx.dispatch_action(commands::FullScreen);
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(ui.cx.debug_bounds("window-close").is_none());
+}
+
 #[cfg(all(target_os = "macos", debug_assertions))]
 #[gpui::test]
 fn collapsed_sidebar_and_title_follow_fullscreen(cx: &mut TestAppContext) {

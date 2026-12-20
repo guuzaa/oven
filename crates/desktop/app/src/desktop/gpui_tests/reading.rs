@@ -2,6 +2,33 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows = vec![
+            Arc::new(Row::new(RowKind::User, "请总结这次改动。".repeat(8))),
+            Arc::new(Row::new(RowKind::Tool("read".into()), "ok")),
+            Arc::new(Row::new(RowKind::Assistant, "```rs\nlet x = 1;\n```")),
+        ];
+        chat.update(frame, cx);
+    });
+    for size in [gpui::size(px(1600.), px(900.)), crate::minimum_size()] {
+        ui.cx.simulate_resize(size);
+        let viewport = ui.chat(|chat, _, _| chat.list.viewport_bounds());
+        let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
+        let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+        let code = ui.cx.debug_bounds("code-block-2-0").unwrap();
+        assert!(viewport.size.width <= px(crate::ui::CONTENT));
+        assert_eq!(summary.left(), code.left());
+        assert_eq!(bubble.right(), code.right());
+        assert!(bubble.size.width <= code.size.width * 0.7 + px(1.));
+        assert!(bubble.bottom() <= summary.top() && summary.bottom() <= code.top());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
@@ -80,6 +107,33 @@ fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
     assert!(line > px(0.));
     assert_eq!(heights[2], heights[1]);
     assert_eq!(heights[3], heights[2] + line);
+}
+
+#[gpui::test]
+fn wheel_moves_progressively_and_stops_at_requested_distance(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| crate::desktop::sample_history::populate(chat, cx));
+    let list = ui.chat(|chat, _, _| chat.list.clone());
+    let top = || list.bounds_for_item(401).unwrap().top();
+    let start = top();
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: list.viewport_bounds().center(),
+        delta: gpui::ScrollDelta::Lines(point(0., -3.)),
+        ..Default::default()
+    });
+    let mut previous = px(0.);
+    for ms in [16, 16, 32, 300] {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        let moved = start - top();
+        assert!(
+            moved > previous && moved <= px(60.1),
+            "{previous:?} -> {moved:?}"
+        );
+        previous = moved;
+    }
+    assert!((previous - px(60.)).abs() < px(0.1));
 }
 
 #[gpui::test]

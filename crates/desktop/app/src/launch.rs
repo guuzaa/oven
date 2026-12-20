@@ -183,9 +183,10 @@ fn window_options(is_check: bool, cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         #[cfg(target_os = "linux")]
         app_id: Some("io.github.guuzaa.oven".into()),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         titlebar: Some(TitlebarOptions {
             appears_transparent: true,
+            #[cfg(target_os = "macos")]
             traffic_light_position: Some(point(px(16.), px(21.))),
             ..Default::default()
         }),

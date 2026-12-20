@@ -33,8 +33,6 @@ const INSET: f32 = 16.;
 fn toggle_left(w: &Window, visible: Pixels) -> Pixels {
     let min_x = if cfg!(target_os = "macos") && !w.is_fullscreen() {
         88. // Clear the traffic lights.
-    } else if cfg!(windows) {
-        INSET + 80. + 4. // Oven menu and gap.
     } else {
         INSET
     };
@@ -42,6 +40,9 @@ fn toggle_left(w: &Window, visible: Pixels) -> Pixels {
 }
 
 pub(super) fn header_padding(w: &Window, visible: Pixels) -> Pixels {
+    if cfg!(windows) {
+        return px(INSET);
+    }
     (toggle_left(w, visible) + px(TOGGLE_WIDTH + 4.) - visible).max(px(INSET))
 }
 
@@ -68,9 +69,12 @@ impl Desktop {
         };
         self.theme
             .panel_toggle("toggle-sidebar", self.t(label), icon, open)
-            .absolute()
-            .left(toggle_left(w, visible))
-            .top(px((ui::HEADER - ui::CONTROL) / 2.))
+            .when(!cfg!(windows), |b| {
+                b.absolute()
+                    .left(toggle_left(w, visible))
+                    .top(px((ui::HEADER - ui::CONTROL) / 2.))
+            })
+            .when(cfg!(windows), |b| b.mx_1().h(px(28.)))
             .w(px(TOGGLE_WIDTH))
             .occlude()
             .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(w, cx)))
@@ -107,11 +111,15 @@ impl Desktop {
 
     pub(super) fn sidebar(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.sidebar_theme();
-        let mut side = ui::sidebar(width(w)).child(
-            bar()
-                .h(px(ui::HEADER))
-                .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
-        );
+        let mut side = ui::sidebar(width(w))
+            .when(cfg!(windows), |side| side.pt_2())
+            .when(!cfg!(windows), |side| {
+                side.child(
+                    bar()
+                        .h(px(ui::HEADER))
+                        .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
+                )
+            });
         if let Some(id) = self.active {
             let root = self.chats[&id].root.clone();
             side = side.child(

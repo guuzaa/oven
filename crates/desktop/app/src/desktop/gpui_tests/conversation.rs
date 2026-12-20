@@ -5,13 +5,11 @@ fn start_streaming(chat: &mut Chat, cx: &mut Context<Desktop>) {
     frame.levels.phase = AppPhase::Running {
         turn_id: TurnId::next(),
     };
-    frame.step = Some(1);
     frame.levels.todos.items = vec![oven_app::TodoItem {
         id: "review".into(),
         content: "检查项目".into(),
         status: oven_app::TodoStatus::InProgress,
     }];
-    chat.todos_open = true;
     Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(
         RowKind::User,
         "检查项目 日本語 한국어 Oven ".repeat(5),
@@ -142,7 +140,6 @@ pub(super) fn expand_activity(ui: &mut Ui) {
         assert!(chat.list.bounds_for_item(0).unwrap().size.height > px(32.));
         let mut frame = chat.frame.clone();
         frame.levels.phase = AppPhase::Idle;
-        frame.step = None;
         let mut thought = frame.live.pop().unwrap();
         Arc::make_mut(&mut thought).running = false;
         Arc::make_mut(&mut frame.history).rows.extend([
@@ -198,10 +195,69 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
             .insert(0, Arc::new(Row::new(RowKind::Thinking(Some(100)), "done")));
         chat.update(frame, cx);
     });
-    ui.step(|_, _, _| {});
+    let group = ui.cx.debug_bounds("process-toggle").unwrap();
+    assert!(ui.cx.debug_bounds("activity-toggle").is_none());
+    ui.cx.simulate_click(group.center(), Default::default());
     let dot = ui.cx.debug_bounds("thought-dot").unwrap();
     let toggle = ui.cx.debug_bounds("activity-toggle").unwrap();
     assert_eq!(dot.left(), toggle.left() + px(8.));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn only_current_process_shimmers(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        start_streaming(chat, cx);
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0]).running = false;
+        let mut tool = Row::new(RowKind::Tool("read".into()), "");
+        tool.running = true;
+        frame.live.push(Arc::new(tool));
+        chat.update(frame, cx);
+    });
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    assert!(ui.cx.debug_bounds("process-shimmer").is_some());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[1]).running = false;
+        frame
+            .live
+            .push(Arc::new(Row::new(RowKind::Assistant, "done")));
+        chat.update(frame, cx);
+    });
+    assert!(ui.cx.debug_bounds("process-shimmer").is_none());
+    assert!(ui.cx.debug_bounds("process-toggle").is_some());
+}
+
+#[gpui::test]
+fn live_steps_stop_at_text_and_prompt_boundaries(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        use RowKind::*;
+        let mut frame = chat.frame.clone();
+        frame.live = [User, Thinking(None), Tool("read".into()), Assistant,
+            Tool("check".into()), User, Thinking(None), Tool("test".into()), Assistant]
+            .map(|kind| Arc::new(Row::new(kind, "text"))).into();
+        chat.update(frame, cx);
+        assert_eq!(chat.list.item_count(), 7);
+        for (position, raw) in [(1, 1), (3, 4), (5, 6)] {
+            assert!(matches!(chat.activity.item(position), Item::Summary { first, open: false, .. } if first == raw));
+        }
+        chat.activity.refresh_live(&chat.frame, &chat.list, Some(1));
+        assert_eq!(chat.activity.item(2), Item::Row(1));
+        assert_eq!(chat.activity.item(3), Item::Row(2));
+        assert_eq!(chat.activity.item(4), Item::Row(3));
+        assert!(matches!(chat.activity.item(5), Item::Summary { open: false, .. }));
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[2]).failed = true;
+        chat.update(frame, cx);
+        assert!(matches!(chat.activity.item(1), Item::Summary { open: true, failed: 1, .. }));
+    });
 }
 
 #[gpui::test]

@@ -134,6 +134,7 @@ impl Desktop {
             };
             menu = menu.child(
                 t.nav(("settings-section", i), icon, self.t(section.title()))
+                    .debug_selector(move || format!("settings-section-{section:?}"))
                     .h(px(42.))
                     .px_2()
                     .gap_2()

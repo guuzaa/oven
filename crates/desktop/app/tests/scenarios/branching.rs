@@ -47,6 +47,8 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     })?;
     #[cfg(debug_assertions)]
     {
+        run.app
+            .simulate_mouse_move(answer, None, Default::default());
         assert!(
             run.app.debug_bounds("branch-1").is_some(),
             "previous reply lost its fork button"

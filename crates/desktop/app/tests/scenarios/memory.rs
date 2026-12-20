@@ -190,8 +190,10 @@ fn click_section(run: &mut Scenario, section: Section) {
     let index = Section::available(true)
         .position(|item| item == section)
         .unwrap();
-    run.app.simulate_click(
-        gpui::point(px(100.), px(110. + 46. * index as f32)),
-        Default::default(),
-    );
+    let selector = match section {
+        Section::General => "settings-section-General",
+        Section::Memory => "settings-section-Memory",
+        _ => unreachable!(),
+    };
+    run.click_setting(selector, 100., 110. + 46. * index as f32);
 }

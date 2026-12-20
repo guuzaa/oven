@@ -21,6 +21,7 @@ impl Desktop {
             let selected = remote == form.remote;
             transport = transport.child(
                 t.control(("mcp-type", remote as usize))
+                    .debug_selector(move || if remote { "mcp-remote" } else { "mcp-local" }.into())
                     .flex_1()
                     .aria_label(self.t(label))
                     .aria_selected(selected)

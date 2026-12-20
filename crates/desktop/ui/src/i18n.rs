@@ -478,7 +478,6 @@ pub enum Caption {
     Original(String),
     Approval(String, String),
     Limit(usize),
-    Step(usize, Key),
     Process(usize, usize, usize, usize),
 }
 impl From<String> for Caption {
@@ -547,12 +546,6 @@ impl Caption {
                 }
                 parts.join(" · ")
             }
-            Self::Step(n, stage) => match lang {
-                Locale::Zh => format!("第 {n} 步 · {}", lang.get(*stage)),
-                Locale::En => format!("Step {n} · {}", lang.get(*stage)),
-                Locale::Ja => format!("ステップ {n} · {}", lang.get(*stage)),
-                Locale::Ko => format!("단계 {n} · {}", lang.get(*stage)),
-            },
         }
     }
 }

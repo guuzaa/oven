@@ -25,6 +25,51 @@ use crate::model::{Row, RowKind};
 use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 
+#[cfg(windows)]
+impl Desktop {
+    fn caption_buttons(&self, w: &Window) -> Div {
+        use WindowControlArea::{Close, Max, Min};
+        let zoom = if w.is_maximized() {
+            "\u{e923}"
+        } else {
+            "\u{e922}"
+        };
+        let hover = self.theme.hover;
+        let buttons = [
+            ("window-minimize", Min, Key::MenuMinimize, "\u{e921}"),
+            ("window-zoom", Max, Key::MenuZoom, zoom),
+            ("window-close", Close, Key::MenuClose, "\u{e8bb}"),
+        ];
+        // GPUI dispatches native non-client clicks, including WM_CLOSE.
+        bar()
+            .h_full()
+            .gap_0()
+            .children(buttons.into_iter().map(|(id, area, label, glyph)| {
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .aria_label(self.t(label))
+                    .occlude()
+                    .window_control_area(area)
+                    .w(px(46.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font_family("Segoe MDL2 Assets")
+                    .text_size(px(10.))
+                    .hover(move |b| {
+                        if matches!(area, Close) {
+                            b.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                        } else {
+                            b.bg(rgb(hover))
+                        }
+                    })
+                    .child(glyph)
+            }))
+    }
+}
+
 fn local_timestamp(ms: u64, format: &str) -> Option<String> {
     // Legacy history entries use zero when the timestamp is unknown.
     if ms == 0 {
@@ -171,8 +216,8 @@ impl Desktop {
     fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let visible = self.visible_sidebar(w);
-        let mut head = t.chat_header(sidebar::header_padding(w, visible));
         let panel = c.background_panel();
+        let mut head = t.chat_header(sidebar::header_padding(w, visible));
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
             let title = c.title(self.lang);
             head = head.child(
@@ -531,16 +576,7 @@ impl Render for Desktop {
             })
             .child(main)
             .children(dock)
-            .when(cfg!(windows), |root| {
-                root.child(
-                    self.app_button(cx)
-                        .absolute()
-                        .left_4()
-                        .top(px((ui::HEADER - ui::CONTROL) / 2.))
-                        .occlude(),
-                )
-            })
-            .when(active.is_some(), |root| {
+            .when(!cfg!(windows) && active.is_some(), |root| {
                 root.child(self.sidebar_toggle(w, visible, cx))
             })
             .children(self.resize_layer(cx))
@@ -558,7 +594,7 @@ impl Render for Desktop {
             .children(probe)
             .children(scenarios::observation::probe(cx));
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
-        root.when_some(self.preview.clone(), |root, image| {
+        let root = root.when_some(self.preview.clone(), |root, image| {
             root.child(
                 ui::backdrop(0x000000dd)
                     .id("full-image")
@@ -569,6 +605,40 @@ impl Render for Desktop {
                     }))
                     .child(images::picture(image, true, self.lang).size_full()),
             )
-        })
+        });
+        #[cfg(windows)]
+        let root = {
+            let mut title = bar()
+                .h(px(super::app_menu::TITLE_HEIGHT))
+                .gap_0()
+                .bg(rgb(t.surface))
+                .text_color(rgb(t.muted))
+                .text_size(px(ui::LABEL))
+                .line_height(px(18.));
+            if self.editor.is_none()
+                && self.usage.is_none()
+                && self.preview.is_none()
+                && !self.in_settings()
+            {
+                title = title
+                    .child(self.sidebar_toggle(w, visible, cx))
+                    .children(self.menu_buttons(cx));
+            }
+            title = title
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag),
+                )
+                .when(!w.is_fullscreen(), |title| {
+                    title.child(self.caption_buttons(w).text_color(rgb(t.ink)))
+                });
+            column()
+                .size_full()
+                .child(title)
+                .child(root.relative().flex_1().min_h_0())
+        };
+        root
     }
 }

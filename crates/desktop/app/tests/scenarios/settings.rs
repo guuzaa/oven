@@ -222,8 +222,7 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
                     Some(())
                 },
             )?;
-            run.app
-                .simulate_click(gpui::point(px(600.), px(157.)), Default::default());
+            run.click_setting("mcp-remote", 600., 157.);
             run.step("Then Tab focuses the URL field", |desktop, w, cx| {
                 let ext = desktop.preferences.extension.as_ref()?;
                 assert!(ext.server.as_ref()?.remote);

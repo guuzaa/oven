@@ -15,7 +15,7 @@ pub use oven_icons::{Icon, Icons};
 pub use overlay::{backdrop, overlay, popup};
 pub use theme::Theme;
 
-pub const HEADER: f32 = 56.;
+pub const HEADER: f32 = if cfg!(windows) { 46. } else { 56. };
 pub const CONTENT: f32 = 880.;
 pub const CONTROL: f32 = 34.;
 pub const LABEL: f32 = 13.;

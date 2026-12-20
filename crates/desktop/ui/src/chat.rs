@@ -45,10 +45,9 @@ impl Theme {
             .text_size(px(self.chat_size))
             .line_height(px(self.chat_size + 9.))
             .bg(rgb(self.bubble))
-            .rounded(px(16.))
-            .rounded_br(px(4.))
+            .rounded(px(20.))
             .px_4()
-            .py(px(10.))
+            .py(px(9.))
     }
 
     pub fn composer_card(self, focused: bool) -> Div {

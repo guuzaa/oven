@@ -1,7 +1,7 @@
 //! Desktop transcript layout and status for one published frame.
 mod pages;
 use crate::{
-    i18n::{Caption, Key, Locale},
+    i18n::{Key, Locale},
     model::{Frame, Row, RowKind},
 };
 use gpui::ListState;
@@ -30,18 +30,48 @@ pub(super) struct Turn {
     pub reply: Option<usize>,
 }
 
-// Only committed turns are grouped. Live rows keep their original order.
 #[derive(Default)]
 pub(super) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
     live: Vec<Item>,
+    live_toggled: HashSet<usize>,
     // Retain byte ranges only, never copies of history text.
     pages: std::collections::HashMap<usize, Vec<Item>>,
     pub turns: Vec<Turn>,
     toggled: HashSet<usize>,
     expand_steps: bool,
     all_replies: bool,
+}
+
+fn is_step(row: &Row) -> bool {
+    matches!(row.kind, RowKind::Thinking(_) | RowKind::Tool(_))
+}
+
+fn summary<'a>(
+    first: usize,
+    rows: impl Iterator<Item = &'a Arc<Row>>,
+    duration_ms: Option<u64>,
+    open: bool,
+) -> Item {
+    let (mut thoughts, mut tools, mut messages, mut failed) = (0, 0, 0, 0);
+    for row in rows {
+        match row.kind {
+            RowKind::Thinking(_) => thoughts += 1,
+            RowKind::Tool(_) => tools += 1,
+            _ => messages += 1,
+        }
+        failed += usize::from(row.failed);
+    }
+    Item::Summary {
+        first,
+        duration_ms,
+        thoughts,
+        tools,
+        messages,
+        failed,
+        open,
+    }
 }
 
 fn turn_duration_ms(turn: &[Arc<Row>]) -> Option<u64> {
@@ -93,49 +123,43 @@ impl Activity {
                 });
                 self.items.push(Item::Row(start));
             }
-            let mut open = false;
-            let mut folded = (first..turn.len()).filter(|&i| !visible(i)).peekable();
-            if let Some(&index) = folded.peek() {
-                let mut thoughts = 0;
-                let mut tools = 0;
-                let mut failed = 0;
-                let mut messages = 0;
-                for i in folded {
-                    let row = &turn[i];
-                    match row.kind {
-                        RowKind::Thinking(_) => thoughts += 1,
-                        RowKind::Tool(_) => tools += 1,
-                        _ => messages += 1,
-                    }
-                    failed += usize::from(row.failed);
-                }
-                let duration_ms = if first == 1 {
-                    turn_duration_ms(turn)
+            let mut begin = first;
+            while begin < turn.len() {
+                let end = if self.all_replies {
+                    let shown = visible(begin);
+                    (begin + 1..turn.len())
+                        .find(|&i| visible(i) != shown)
+                        .unwrap_or(turn.len())
                 } else {
-                    None
+                    turn.len()
                 };
-                open = self.expand_steps ^ self.toggled.contains(&(start + index));
-                self.items.push(Item::Summary {
-                    first: start + index,
-                    duration_ms,
-                    thoughts,
-                    tools,
-                    messages,
-                    failed,
-                    open,
-                });
-            }
-            for i in (first..turn.len()).filter(|&i| open || visible(i)) {
-                let index = start + i;
-                if pages::candidate(&turn[i]) {
-                    let parts = self
-                        .pages
-                        .entry(index)
-                        .or_insert_with(|| pages::split(index, &turn[i].body));
-                    self.items.extend_from_slice(parts);
-                } else {
-                    self.items.push(Item::Row(index));
+                let mut folded = (begin..end).filter(|&i| !visible(i)).peekable();
+                let mut open = false;
+                if let Some(&index) = folded.peek() {
+                    let duration = (first == 1 && !self.all_replies)
+                        .then(|| turn_duration_ms(turn))
+                        .flatten();
+                    open = self.expand_steps ^ self.toggled.contains(&(start + index));
+                    self.items.push(summary(
+                        start + index,
+                        folded.map(|i| &turn[i]),
+                        duration,
+                        open,
+                    ));
                 }
+                for i in (begin..end).filter(|&i| open || visible(i)) {
+                    let index = start + i;
+                    if pages::candidate(&turn[i]) {
+                        let parts = self
+                            .pages
+                            .entry(index)
+                            .or_insert_with(|| pages::split(index, &turn[i].body));
+                        self.items.extend_from_slice(parts);
+                    } else {
+                        self.items.push(Item::Row(index));
+                    }
+                }
+                begin = end;
             }
             start += turn.len();
         }
@@ -166,20 +190,20 @@ impl Activity {
     fn refresh(&mut self, rows: &[Arc<Row>], list: &ListState) {
         let old = std::mem::take(&mut self.items);
         self.rebuild(rows);
-        let prefix = old
-            .iter()
-            .zip(&self.items)
-            .take_while(|(a, b)| a == b)
-            .count();
+        Self::splice_changed(list, 0, &old, &self.items);
+    }
+
+    fn splice_changed(list: &ListState, base: usize, old: &[Item], new: &[Item]) {
+        let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         let suffix = old[prefix..]
             .iter()
             .rev()
-            .zip(self.items[prefix..].iter().rev())
+            .zip(new[prefix..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
         list.splice(
-            prefix..old.len() - suffix,
-            self.items.len() - prefix - suffix,
+            base + prefix..base + old.len() - suffix,
+            new.len() - prefix - suffix,
         );
     }
 
@@ -194,35 +218,65 @@ impl Activity {
             .unwrap_or_else(|| self.live[position - self.items.len()])
     }
 
+    pub fn refresh_live(&mut self, f: &Frame, list: &ListState, toggle: Option<usize>) {
+        if let Some(first) = toggle {
+            if !self.live_toggled.remove(&first) {
+                self.live_toggled.insert(first);
+            }
+        } else {
+            self.live_toggled.clear();
+        }
+        let old = std::mem::take(&mut self.live);
+        self.update_live(f, 0, None);
+        Self::splice_changed(list, self.items.len(), &old, &self.live);
+        self.revision += 1;
+    }
+
     fn update_live(&mut self, f: &Frame, shared: usize, previous: Option<&Row>) -> usize {
         let base = f.history.rows.len();
-        let prefix = self.live.partition_point(|item| match item {
-            Item::Row(i) | Item::Page(i, _) => *i < base + shared,
-            Item::Summary { .. } => unreachable!(),
-        });
+        // Rebuild only the affected run. A text or prompt boundary seals it.
+        let mut start = shared;
+        if f.live.get(shared).is_some_and(|r| is_step(r)) || previous.is_some_and(is_step) {
+            while start > 0 && is_step(&f.live[start - 1]) {
+                start -= 1;
+            }
+        }
+        let prefix = self.live.partition_point(|item| item.raw() < base + start);
         let mut preserved = prefix;
-        let mut changed = f.live.iter().enumerate().skip(shared).peekable();
-        if let Some(&(i, row)) = changed.peek()
-            && pages::candidate(row)
-        {
-            changed.next();
+        if let Some(row) = f.live.get(start).filter(|r| pages::candidate(r)) {
             preserved = pages::update(
                 &mut self.live,
                 prefix,
-                base + i,
+                base + start,
                 &row.body,
                 previous
                     .filter(|old| old.kind == row.kind)
                     .map(|old| old.body.as_str()),
             );
+            start += 1;
         } else {
             self.live.truncate(prefix);
         }
-        for (i, row) in changed {
-            if pages::candidate(row) {
-                self.live.extend(pages::split(base + i, &row.body));
-            } else {
-                self.live.push(Item::Row(base + i));
+        for run in f.live[start..].chunk_by(|a, b| is_step(a) && is_step(b)) {
+            let first = base + start;
+            start += run.len();
+            if is_step(&run[0])
+                && !(run.len() == 1
+                    && run[0].running
+                    && matches!(run[0].kind, RowKind::Thinking(_)))
+            {
+                let open = self.expand_steps ^ self.live_toggled.contains(&first);
+                self.live.push(summary(first, run.iter(), None, open));
+                if !open {
+                    continue;
+                }
+            }
+            for (i, row) in run.iter().enumerate() {
+                if pages::candidate(row) {
+                    self.live.extend(pages::split(first + i, &row.body));
+                } else {
+                    self.live.push(Item::Row(first + i));
+                }
             }
         }
         preserved
@@ -253,6 +307,11 @@ impl Activity {
         };
         let seconds = ms / 1000;
         let time = match seconds {
+            0..60 if lang == Locale::Zh && ms / 100 % 10 != 0 => {
+                format!("{seconds}.{}秒", ms / 100 % 10)
+            }
+            0..60 if lang == Locale::Zh => format!("{seconds}秒"),
+            _ if lang == Locale::Zh => format!("{}分钟{}秒", seconds / 60, seconds % 60),
             0..60 if ms / 100 % 10 != 0 => format!("{seconds}.{}s", ms / 100 % 10),
             0..60 => format!("{seconds}s"),
             _ => format!("{}m {}s", seconds / 60, seconds % 60),
@@ -260,33 +319,26 @@ impl Activity {
         format!("{} {time}", lang.get(Key::WorkedFor))
     }
 
-    pub fn status(f: &Frame, lang: Locale) -> String {
-        if matches!(f.levels.phase, oven_app::AppPhase::Cancelling { .. }) {
-            return lang.get(Key::Stopping).into();
-        }
-        if f.pending.is_some() {
-            return lang.get(Key::Waiting).into();
-        }
-        if f.recovering {
-            return lang.get(Key::Recovering).into();
-        }
-        let stage = match f.live.iter().rev().find(|r| r.running).map(|r| &r.kind) {
-            Some(RowKind::Tool(summary)) => return Self::tool_label(summary, lang),
-            Some(RowKind::Thinking(_)) => Key::Thinking,
-            Some(RowKind::Assistant) => Key::Generating,
-            _ => Key::WaitingModel,
-        };
-        match f.step {
-            Some(n) => Caption::Step(n, stage).render(lang),
-            None => lang.get(Key::Running).into(),
-        }
-    }
-
     // Return the first list item whose contents or measurement may have changed.
     pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) -> Option<usize> {
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             let shared = shared_prefix(&previous.live, &f.live);
             if shared == f.live.len() && shared == previous.live.len() {
+                return None;
+            }
+            let base = f.history.rows.len();
+            self.live_toggled
+                .retain(|&i| f.live.get(i - base).is_some_and(|r| is_step(r)));
+            // A hidden step's streaming body cannot affect layout or counts.
+            if shared + 1 == f.live.len()
+                && f.live.len() == previous.live.len()
+                && is_step(&f.live[shared])
+                && is_step(&previous.live[shared])
+                && f.live[shared].failed == previous.live[shared].failed
+                && f.live[shared].kind == previous.live[shared].kind
+                && f.live[shared].running == previous.live[shared].running
+                && matches!(self.live.last(), Some(Item::Summary { open: false, .. }))
+            {
                 return None;
             }
             self.items.len()
@@ -297,6 +349,7 @@ impl Activity {
             self.pages.retain(|&i, _| i < shared);
             self.rebuild(&f.history.rows);
             self.live.clear();
+            self.live_toggled.clear();
             self.update_live(f, 0, None);
             self.items
                 .iter()
@@ -316,6 +369,14 @@ impl Activity {
             list.remeasure_items(changed..len);
         }
         Some(changed)
+    }
+}
+
+impl Item {
+    fn raw(&self) -> usize {
+        match *self {
+            Self::Row(i) | Self::Page(i, _) | Self::Summary { first: i, .. } => i,
+        }
     }
 }
 
@@ -434,7 +495,8 @@ mod tests {
             Activity::title(Some(181_000), Locale::En),
             "Worked for 3m 1s"
         );
-        assert_eq!(Activity::title(Some(1500), Locale::Zh), "用时 1.5s");
+        assert_eq!(Activity::title(Some(1500), Locale::Zh), "用时 1.5秒");
+        assert_eq!(Activity::title(Some(500_000), Locale::Zh), "用时 8分钟20秒");
         assert_eq!(Activity::title(None, Locale::En), "Activity");
     }
 

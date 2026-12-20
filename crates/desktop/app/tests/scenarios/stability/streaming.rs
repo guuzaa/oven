@@ -106,7 +106,7 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
             chat.update(frame, cx);
         });
         ui.chat(|chat, _, _| {
-            let count = chat.frame.live.len();
+            let count = if chat.frame.live.len() == 3 { 2 } else { 1 };
             assert_eq!(chat.list.item_count(), count + 1);
             assert!(chat.list.bounds_for_item(count).unwrap().size.height > px(0.));
         });
@@ -116,7 +116,8 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
             bounds(&mut ui.cx, "thought-dot");
         } else {
             assert!(ui.cx.debug_bounds("thought-dot").is_none());
-            bounds(&mut ui.cx, "activity-toggle");
+            bounds(&mut ui.cx, "process-toggle");
+            assert!(ui.cx.debug_bounds("activity-toggle").is_none());
         }
         recording.stable(body, baseline);
     }

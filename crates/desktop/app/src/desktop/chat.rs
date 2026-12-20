@@ -89,7 +89,6 @@ pub(super) struct Chat {
     pub(super) reading: Reading,
     pub(super) changes: Reading,
     panels: PanelNavigation,
-    pub(super) todos_open: bool,
     pub(super) mode_cursor: Option<usize>,
     pub(super) mode_scroll: ScrollHandle,
 }
@@ -161,7 +160,6 @@ impl Chat {
             model_cursor: None,
             model_scroll: ScrollHandle::new(),
             expanded_provider: None,
-            todos_open: false,
             mode_cursor: None,
             mode_scroll: ScrollHandle::new(),
             feedback: Default::default(),
@@ -341,9 +339,6 @@ impl Chat {
         }
         if !Arc::ptr_eq(&self.frame.history.files, &frame.history.files) {
             self.files.refresh(&frame.history.files);
-        }
-        if frame.pending.is_some() || frame.levels.todos.is_empty() {
-            self.todos_open = false;
         }
         if frame.pending.is_some() {
             self.close_pickers();

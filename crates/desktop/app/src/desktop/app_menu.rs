@@ -1,11 +1,14 @@
 //! GPUI stores the menu tree on Windows but doesn't draw it. Keep the original
 //! focus while browsing so Edit actions still target the selected text.
 use super::*;
-use crate::ui::{self, Icon, bar, column};
+use crate::ui::{self, Icon, column};
+
+pub(super) const TITLE_HEIGHT: f32 = 36.;
 use gpui::OwnedMenuItem as Entry;
 
 #[derive(Default)]
 pub(super) struct Popup {
+    anchor: Option<Pixels>,
     path: Vec<usize>,
     cursor: Option<usize>,
 }
@@ -71,7 +74,7 @@ impl Desktop {
     fn back_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(popup) = self.app_menu.as_mut() {
             popup.cursor = popup.path.pop();
-            if popup.cursor.is_none() {
+            if popup.cursor.is_none() || (popup.anchor.is_some() && popup.path.is_empty()) {
                 self.app_menu = None;
             }
             cx.notify();
@@ -125,19 +128,11 @@ impl Desktop {
     pub(super) fn app_popup(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let popup = self.app_menu.as_ref()?;
         let t = self.theme;
-        let mut list = column().on_mouse_down_out(cx.listener(|s, e: &MouseDownEvent, _, cx| {
-            // Clicking the title-bar button again closes the menu in its click handler.
-            if e.position.x >= px(16.)
-                && e.position.x < px(96.)
-                && e.position.y >= px((ui::HEADER - ui::CONTROL) / 2.)
-                && e.position.y < px((ui::HEADER + ui::CONTROL) / 2.)
-            {
-                return;
-            }
+        let mut list = column().on_mouse_down_out(cx.listener(|s, _: &MouseDownEvent, _, cx| {
             s.app_menu = None;
             cx.notify();
         }));
-        if !popup.path.is_empty() {
+        if popup.path.len() > usize::from(popup.anchor.is_some()) {
             list = list.child(
                 t.nav("back-menu", Icon::Back, self.lang.get(Key::AppMenu))
                     .on_click(cx.listener(|s, _, _, cx| s.back_menu(cx))),
@@ -188,15 +183,54 @@ impl Desktop {
                     }),
             );
         }
-        Some(ui::popup(point(px(12.), px(ui::HEADER)), list, t))
+
+        Some(ui::popup(
+            point(popup.anchor.unwrap_or(px(8.)), px(TITLE_HEIGHT)),
+            list,
+            t,
+        ))
     }
-    pub(super) fn app_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-        self.theme
-            .control("oven-menu")
-            .w(px(80.))
-            .aria_label(self.lang.get(Key::AppMenu))
-            .px_2()
-            .child(bar().gap_1().child("Oven").child(Icon::Down.draw(12.)))
-            .on_click(cx.listener(|s, _, _, cx| s.toggle_app_menu(cx)))
+
+    #[cfg(windows)]
+    pub(super) fn menu_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        let t = self.theme;
+        let mut left = px(40.); // Sidebar toggle including its margins.
+        cx.get_menus()
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(i, menu)| {
+                let width = px(20.
+                    + menu
+                        .name
+                        .chars()
+                        .map(|c| if c.is_ascii() { 8. } else { 14. })
+                        .sum::<f32>());
+                let anchor = left;
+                left += width;
+                let selected = self
+                    .app_menu
+                    .as_ref()
+                    .is_some_and(|p| p.anchor.is_some() && p.path.first() == Some(&i));
+                t.control(("window-menu", i))
+                    .debug_selector(move || format!("window-menu-{i}"))
+                    .w(width)
+                    .h(px(28.))
+                    .rounded(px(5.))
+                    .aria_label(menu.name.clone())
+                    .aria_expanded(selected)
+                    .when(selected, |b| b.bg(rgb(t.selected)).text_color(rgb(t.ink)))
+                    .child(menu.name)
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        s.menu = None;
+                        s.app_menu = (!selected).then(|| Popup {
+                            path: vec![i],
+                            cursor: None,
+                            anchor: Some(anchor),
+                        });
+                        cx.notify();
+                    }))
+            })
+            .collect()
     }
 }

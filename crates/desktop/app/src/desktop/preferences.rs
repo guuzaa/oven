@@ -177,6 +177,9 @@ impl Desktop {
         for chat in self.chats.values_mut() {
             chat.activity
                 .display(&general, &chat.frame.history.rows, &chat.list);
+            if previous.expand_steps != general.expand_steps {
+                chat.activity.refresh_live(&chat.frame, &chat.list, None);
+            }
             if previous.font_size != general.font_size {
                 chat.list.remeasure();
             }

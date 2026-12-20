@@ -1,4 +1,27 @@
 use super::*;
+use std::time::Instant;
+use unicode_segmentation::UnicodeSegmentation;
+
+const WHEEL_LINE: f32 = 20.;
+const EASE_SECONDS: f32 = 0.055;
+
+struct Wheel {
+    remaining: Pixels,
+    last: Instant,
+}
+
+impl Wheel {
+    fn step(&mut self, now: Instant) -> Pixels {
+        let elapsed = now.duration_since(self.last).as_secs_f32();
+        self.last = now;
+        let before = self.remaining;
+        self.remaining *= (-elapsed / EASE_SECONDS).exp();
+        if self.remaining.abs() < px(0.5) {
+            self.remaining = px(0.);
+        }
+        before - self.remaining
+    }
+}
 
 // A composer edit, blinking caret or settings change need not lay out the
 // conversation again. GPUI also invalidates cached views on bounds and hover
@@ -34,12 +57,39 @@ impl Snapshot {
 pub(in crate::desktop) struct Transcript {
     owner: WeakEntity<Desktop>,
     last: Option<Snapshot>,
+    wheel: Option<Wheel>,
 }
 
 impl Transcript {
     pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Entity<Self> {
         let owner = cx.weak_entity();
-        cx.new(|_| Self { owner, last: None })
+        cx.new(|_| Self {
+            owner,
+            last: None,
+            wheel: None,
+        })
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let ScrollDelta::Lines(delta) = event.delta else {
+            self.wheel = None;
+            return;
+        };
+        if cx.reduce_motion() || delta.y == 0. || delta.x.abs() > delta.y.abs() {
+            self.wheel = None;
+            return;
+        }
+        let distance = px(-delta.y * WHEEL_LINE);
+        let wheel = self.wheel.get_or_insert_with(|| Wheel {
+            remaining: px(0.),
+            last: cx.background_executor().now(),
+        });
+        if (wheel.remaining < px(0.)) != (distance < px(0.)) {
+            wheel.remaining = px(0.);
+        }
+        wheel.remaining += distance;
+        cx.stop_propagation();
+        cx.notify();
     }
 
     pub(in crate::desktop) fn refresh_from(
@@ -74,11 +124,24 @@ impl Transcript {
 }
 
 impl Render for Transcript {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let transcript = cx.weak_entity();
         let view = self.owner.clone();
         let owner = view.upgrade().unwrap();
         let desktop = owner.read(cx);
         let c = &desktop.chats[&desktop.active.unwrap()];
+        if let Some(wheel) = &mut self.wheel {
+            if cx.reduce_motion() || (wheel.remaining > px(0.) && c.list.is_following_tail()) {
+                self.wheel = None;
+            } else {
+                c.list.scroll_by(wheel.step(cx.background_executor().now()));
+                if wheel.remaining == px(0.) {
+                    self.wheel = None;
+                } else {
+                    w.request_animation_frame();
+                }
+            }
+        }
         let snapshot = Snapshot::new(desktop, c);
         let style = snapshot.style;
         let can_branch = snapshot.can_branch;
@@ -90,7 +153,14 @@ impl Render for Transcript {
             let Some(c) = entity.read(cx).chats.get(&style.chat) else {
                 return div().into_any_element();
             };
-            transcript_item(c, index, &view, style, can_branch)
+            let listener = transcript.clone();
+            div()
+                .w_full()
+                .on_scroll(move |event, w, cx| {
+                    let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
+                })
+                .child(transcript_item(c, index, &view, style, can_branch))
+                .into_any_element()
         })
         .flex_1()
         .size_full()
@@ -261,6 +331,45 @@ impl Desktop {
     }
 }
 
+fn process_title(title: String, first: usize, theme: Theme, active: bool) -> AnyElement {
+    let text = div().min_w_0().truncate();
+    if !active {
+        return text.child(title).into_any_element();
+    }
+    text.debug_selector(|| "process-shimmer".into())
+        .with_animation(
+            ("process-sweep", first),
+            Animation::new(Duration::from_millis(1800))
+                .repeat_synced()
+                .with_max_fps(30.),
+            move |el, phase| {
+                let width = title.graphemes(true).count().max(1) as f32;
+                let center = phase * 1.6 - 0.3;
+                let spans =
+                    title
+                        .grapheme_indices(true)
+                        .enumerate()
+                        .filter_map(|(i, (start, glyph))| {
+                            let distance = ((i as f32 + 0.5) / width - center).abs() / 0.3;
+                            if distance >= 1. {
+                                return None;
+                            }
+                            let strength = (1. - distance * distance).powi(2);
+                            let color = rgb(theme.muted).blend(rgb(theme.ink).opacity(strength));
+                            Some((
+                                start..start + glyph.len(),
+                                HighlightStyle {
+                                    color: Some(color.into()),
+                                    ..Default::default()
+                                },
+                            ))
+                        });
+                el.child(StyledText::new(title.clone()).with_highlights(spans))
+            },
+        )
+        .into_any_element()
+}
+
 fn transcript_item(
     c: &Chat,
     index: usize,
@@ -309,35 +418,78 @@ fn transcript_item(
             failed,
             open,
         } => {
+            let live = first >= c.frame.history.rows.len();
             let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
+            let title = match Activity::row(&c.frame, first) {
+                Some(Row {
+                    kind: RowKind::Tool(name),
+                    ..
+                }) if tools == 1 && messages == 0 && failed == 0 => {
+                    Activity::tool_label(name, style.lang)
+                }
+                _ => label.clone(),
+            };
+            let timed = duration_ms.is_some() && failed == 0;
+            let active = live
+                && c.frame.levels.phase.is_active()
+                && c.frame.pending.is_none()
+                && first + thoughts + tools == c.frame.history.rows.len() + c.frame.live.len();
             let toggle = view.clone();
             div()
                 .px_6()
-                .py_1()
+                .h(px(40.))
+                .flex()
+                .items_center()
                 .child(
                     t.control(("process", first))
+                        .debug_selector(|| "process-toggle".into())
+                        .h(px(32.))
                         .justify_start()
                         .w_full()
-                        .gap_1()
+                        .gap_2()
                         .text_size(px(ui::LABEL))
                         .text_color(rgb(t.muted))
                         .aria_label(label.clone())
                         .tooltip(ui::hint(t, label))
-                        .child(if failed > 0 {
-                            Icon::Close.draw(14.).text_color(rgb(t.bad))
-                        } else {
-                            Icon::Check.draw(14.).text_color(rgb(t.good))
+                        .when(!timed, |b| {
+                            b.child(if failed > 0 {
+                                Icon::Close.draw(14.).text_color(rgb(t.bad))
+                            } else if tools > 0 {
+                                Icon::Terminal.draw(15.).text_color(rgb(t.muted))
+                            } else {
+                                Icon::New.draw(15.).text_color(rgb(t.muted))
+                            })
                         })
                         .aria_expanded(open)
-                        .child(Activity::title(duration_ms, style.lang))
-                        .child(if open { Icon::Down } else { Icon::Forward }.draw(16.))
+                        .child(process_title(
+                            if timed {
+                                Activity::title(duration_ms, style.lang)
+                            } else {
+                                title
+                            },
+                            first,
+                            t,
+                            active,
+                        ))
+                        .child(if open { Icon::Down } else { Icon::Forward }.draw(13.))
                         .on_click(move |_, _, cx| {
                             let _ = toggle.update(cx, |app, cx| {
                                 let Some(chat) = style.current(app) else {
                                     return;
                                 };
-                                chat.activity
-                                    .toggle(first, &chat.frame.history.rows, &chat.list);
+                                if live {
+                                    chat.activity.refresh_live(
+                                        &chat.frame,
+                                        &chat.list,
+                                        Some(first),
+                                    );
+                                } else {
+                                    chat.activity.toggle(
+                                        first,
+                                        &chat.frame.history.rows,
+                                        &chat.list,
+                                    );
+                                }
                                 cx.notify();
                             });
                         }),

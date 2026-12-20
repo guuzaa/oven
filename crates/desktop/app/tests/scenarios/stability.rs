@@ -288,7 +288,8 @@ fn sidebar_and_chat_move_together_and_reverse(cx: &mut TestAppContext) {
         assert!(moving.left() < card.left() && moving.center().x > window.width / 2.);
         assert!((moving.center().x - (window.width + sliding.right()) / 2.).abs() <= px(1.));
         let button = bounds(&mut ui.cx, "toggle-sidebar");
-        assert!(button.right() <= bounds(&mut ui.cx, "chat-title").left());
+        let title = bounds(&mut ui.cx, "chat-title");
+        assert!(button.bottom() <= title.top() || button.right() <= title.left());
         ui.cx.simulate_keystrokes("secondary-b");
         frame(&mut ui, 0);
         assert_eq!(bounds(&mut ui.cx, "composer"), moving);
@@ -319,7 +320,8 @@ fn sidebar_respects_reduced_motion_and_search_focus(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("sidebar").is_none());
     assert_eq!(bounds(&mut ui.cx, "chat-header").left(), px(0.));
     let button = bounds(&mut ui.cx, "toggle-sidebar");
-    assert!(button.right() <= bounds(&mut ui.cx, "chat-title").left());
+    let title = bounds(&mut ui.cx, "chat-title");
+    assert!(button.bottom() <= title.top() || button.right() <= title.left());
     ui.cx.simulate_keystrokes("secondary-f");
     assert_eq!(bounds(&mut ui.cx, "sidebar").left(), px(0.));
     ui.step(|d, w, cx| assert!(d.sidebar.search.read(cx).focus.is_focused(w)));
