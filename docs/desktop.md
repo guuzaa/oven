@@ -147,9 +147,11 @@ and project data for the standalone CLI or a later installation. Those directori
 **Shared conversations.** Open a running conversation in the sidebar to
 follow live output. The first client controls sending, cancellation and
 approvals. When it leaves, the longest-connected reader takes control.
-Switching chats leaves the previous session. Drafts and attachments stay
-local and wait for you to send them. Browsing the sidebar does not hold a
-session open. If everyone leaves during a turn, reopen it within **60
+Switching chats sends any commands you already submitted before leaving
+the previous session. Unsent drafts and attachments stay local. The sidebar
+continues to show running tasks and pending approvals. Completed terminal
+chats appear in project history even while the terminal remains open.
+Browsing the sidebar does not hold a session open. If everyone leaves during a turn, reopen it within **60
 seconds** to continue. After that Oven cancels unfinished work. An idle
 session closes immediately. See [sharing a session](oven-cli.md#sharing-an-interactive-session)
 for environment inheritance and crash recovery.

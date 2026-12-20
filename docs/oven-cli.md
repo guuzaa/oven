@@ -27,6 +27,10 @@ starts. Its exit status reports whether the process started successfully.
 
 `--session/-s` (also `OVEN_SESSION`) and `--continue/-c` are mutually exclusive.
 `--amnesia` skips durable memory for the run, including one-shot queries.
+A client using `--amnesia` cannot join a live session started with memory
+enabled, even as a reader. Start a new session or wait for the old runtime
+to close. A regular client joining a session started with `--amnesia` keeps
+memory disabled for that runtime, including after handoff.
 Desktop opens a new chat and rejects these session options.
 
 ### Sharing an interactive session
@@ -44,8 +48,13 @@ Unix socket or a Windows named pipe under the same user profile. No
 separate installation or startup command is required. One-shot queries
 (`oven -Q`), help and version checks run without starting the service.
 
+Use matching versions of the CLI and Desktop. Local protocol v2 sends new
+image attachments alongside commands and reads saved images from the
+shared session store. If Oven reports an incompatible server version, let
+active work finish, close both clients, update them and reopen the session.
+
 When the last client leaves an idle session, Oven releases it. A running
-turn or pending question gets **60 seconds** to reconnect. Open the same
+turn, pending question, queued input or unfinished subagent gets **60 seconds** to reconnect. Open the same
 session from either interface to continue. If the turn finishes sooner,
 Oven saves the result and releases the runtime. At expiry Oven cancels
 outstanding work. Approvals are never granted by timeout. Once all clients
