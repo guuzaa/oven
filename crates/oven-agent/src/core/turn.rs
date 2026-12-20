@@ -2,7 +2,7 @@ use std::fmt::Debug;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use oven_llm::{Message, Usage};
+use oven_llm::{Message, ModelId, RouterHandle, Usage};
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -120,6 +120,18 @@ impl Debug for ReadTools {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct TurnImages {
+    pub(crate) router: Option<RouterHandle>,
+    pub(crate) pending: Arc<std::sync::Mutex<Option<(ModelId, String)>>>,
+}
+
+impl Debug for TurnImages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnImages").finish_non_exhaustive()
+    }
+}
+
 /// Tools receive read-only updates to permissions and the model to inherit
 /// when starting a subagent, even while the turn holds `&mut Agent`.
 #[derive(Debug, Clone)]
@@ -138,6 +150,7 @@ pub struct TurnContext {
     pub(crate) reads: Option<Arc<ReadTools>>,
     pub(crate) continuation: Option<Arc<str>>,
     pub cancellation: CancellationToken,
+    pub(crate) images: TurnImages,
     selection: Selection,
     updates: Option<watch::Receiver<Selection>>,
     policy: RunPolicy,
@@ -161,6 +174,7 @@ impl TurnContext {
             rejection: None,
             session_id: None,
             cancellation,
+            images: TurnImages::default(),
             selection,
             updates: None,
             policy: RunPolicy::default(),
@@ -351,6 +365,42 @@ impl TurnContext {
 
     pub fn mode(&self) -> AgentMode {
         self.selection.mode()
+    }
+
+    pub fn supports_vision(&self) -> bool {
+        let model = self.selection.model().0;
+        if self
+            .updates
+            .as_ref()
+            .is_some_and(|updates| updates.borrow().model().0 != model)
+        {
+            return false;
+        }
+        self.images.router.as_ref().is_some_and(|router| {
+            router
+                .load()
+                .resolve_model(&model)
+                .is_some_and(|info| info.capabilities.supports_vision)
+        })
+    }
+
+    pub fn has_pending_image(&self) -> bool {
+        self.images.pending.lock().unwrap().is_some()
+    }
+
+    /// Preserve the first image until the next model request consumes it.
+    pub fn attach_png(&self, data: String) -> Result<(), AgentError> {
+        if !self.supports_vision() {
+            return Err(
+                "Screenshot not sent. The selected model or its vision support changed.".into(),
+            );
+        }
+        let mut image = self.images.pending.lock().unwrap();
+        if image.is_some() {
+            return Err("An image is already attached to the next request".into());
+        }
+        *image = Some((self.selection.model().0, data));
+        Ok(())
     }
 
     pub fn model(&self) -> ModelSelection {

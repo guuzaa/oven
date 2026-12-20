@@ -88,12 +88,26 @@ impl Agent {
     ) -> Result<Step, AgentError> {
         step.refresh()?;
         self.refresh_groups();
+        self.refresh_frontend();
         self.selection = step.selection_snapshot();
         let requested = self.model();
+        step.images.router = Some(self.router_handle());
         sink.emit(AgentEvent::Turn(TurnEvent::StepStarted {
             index,
             model: Some(requested.to_string()),
         }));
+        let pending = step.images.pending.lock().unwrap().take();
+        let image = match pending {
+            Some((model, data)) if model == requested && step.supports_vision() => Some(data),
+            Some(_) => {
+                let text = "Screenshot not sent. The selected model or its vision support changed."
+                    .to_owned();
+                self.history.push(notice_message(&text));
+                sink.emit(AgentEvent::Turn(TurnEvent::NoticeAppended { text }));
+                None
+            }
+            None => None,
+        };
         let mut context = match &step.hooks {
             Some(hooks) => hooks.context(step, index).await?,
             None => Default::default(),
@@ -111,6 +125,7 @@ impl Agent {
             .complete_response(
                 step.instructions.as_deref().unwrap_or_default(),
                 &context,
+                image,
                 sink,
             )
             .await?;

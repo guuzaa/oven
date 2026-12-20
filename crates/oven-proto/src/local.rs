@@ -20,6 +20,8 @@ pub enum Open {
 pub enum Action {
     Apply(Command),
     Rename { id: String, title: Option<String> },
+    DesktopBrowser(bool),
+    BrowserReply(u64, crate::browser::BrowserResult),
     Detach,
 }
 
@@ -39,6 +41,9 @@ pub enum Update {
     Directory(Vec<Summary>),
     NeedEnvironment,
     Ready {
+        /// Older v1 servers omit this field and cannot decode browser actions.
+        #[serde(default)]
+        supports_browser: bool,
         live: Vec<AppEventKind>,
         state: Box<AppState>,
         notice: Option<String>,
@@ -56,5 +61,7 @@ pub enum Update {
     Echo(crate::QueuedInput),
     Reply(Result<CommandResult, String>),
     Error(String),
+    Browser(u64, crate::browser::BrowserAction),
+    CancelBrowser(u64),
     Closed,
 }

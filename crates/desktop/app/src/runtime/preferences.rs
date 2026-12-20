@@ -82,6 +82,10 @@ pub struct General {
     pub font_size: u8,
     pub expand_steps: bool,
     pub all_replies: bool,
+    pub browser_use: bool,
+    pub browser_screenshots: bool,
+    pub browser_files: bool,
+    pub browser_diagnostics: bool,
 }
 
 impl Default for General {
@@ -94,6 +98,10 @@ impl Default for General {
             font_size: crate::ui::BODY as u8,
             expand_steps: false,
             all_replies: false,
+            browser_use: true,
+            browser_screenshots: true,
+            browser_files: true,
+            browser_diagnostics: true,
         }
     }
 }
@@ -248,6 +256,10 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
         set(table, "font_size", i64::from(g.font_size));
         set(table, "expand_steps", g.expand_steps);
         set(table, "all_replies", g.all_replies);
+        set(table, "browser_use", g.browser_use);
+        set(table, "browser_screenshots", g.browser_screenshots);
+        set(table, "browser_files", g.browser_files);
+        set(table, "browser_diagnostics", g.browser_diagnostics);
         if let Some(mode) = g.mode {
             set(table, "mode", mode.label());
         } else {

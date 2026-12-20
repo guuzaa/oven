@@ -77,6 +77,10 @@ fn desktop_defaults() {
             font_size: 18,
             all_replies: true,
             expand_steps: true,
+            browser_use: false,
+            browser_files: false,
+            browser_screenshots: false,
+            browser_diagnostics: false,
         };
         preferences::save_general(settings.clone()).await.unwrap();
         assert_eq!(preferences::load().1, settings);

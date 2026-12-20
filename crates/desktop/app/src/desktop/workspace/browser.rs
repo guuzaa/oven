@@ -1,6 +1,69 @@
 use super::*;
 
+#[cfg(any(target_os = "macos", windows))]
+mod controller;
+#[cfg(target_os = "macos")]
+#[path = "browser/macos.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "browser/windows.rs"]
+mod native;
+#[cfg(any(target_os = "macos", windows))]
+mod navigation;
+
 pub(in crate::desktop) struct Browser {
+    current: Tab,
+    #[cfg(any(target_os = "macos", windows))]
+    others: Vec<Tab>,
+    #[cfg(any(target_os = "macos", windows))]
+    next: u32,
+    #[cfg(any(target_os = "macos", windows))]
+    pub paused: bool,
+    #[cfg(any(target_os = "macos", windows))]
+    pub running: Option<oven_app::CancellationToken>,
+}
+
+impl std::ops::Deref for Browser {
+    type Target = Tab;
+    fn deref(&self) -> &Tab {
+        &self.current
+    }
+}
+impl std::ops::DerefMut for Browser {
+    fn deref_mut(&mut self) -> &mut Tab {
+        &mut self.current
+    }
+}
+
+impl Browser {
+    pub(super) fn new(cx: &mut Context<Desktop>) -> Self {
+        Self {
+            current: Tab::new(1, cx),
+            #[cfg(any(target_os = "macos", windows))]
+            others: Vec::new(),
+            #[cfg(any(target_os = "macos", windows))]
+            next: 2,
+            #[cfg(any(target_os = "macos", windows))]
+            paused: false,
+            #[cfg(any(target_os = "macos", windows))]
+            running: None,
+        }
+    }
+
+    pub fn hide(&self) {
+        #[cfg(any(target_os = "macos", windows))]
+        if self.controlling() {
+            self.revoke();
+        }
+        self.current.hide();
+    }
+}
+
+pub(in crate::desktop) struct Tab {
+    #[cfg(any(target_os = "macos", windows))]
+    pub number: u32,
+    #[cfg(any(target_os = "macos", windows))]
+    state: std::rc::Rc<controller::PageState>,
     pub address: Entity<Field>,
     pub error: Option<Caption>,
     #[cfg(any(target_os = "macos", windows))]
@@ -29,8 +92,8 @@ fn address(text: &str) -> Option<String> {
     allowed(&url).then(|| url.into())
 }
 
-impl Browser {
-    pub(super) fn new(cx: &mut Context<Desktop>) -> Self {
+impl Tab {
+    fn new(_number: u32, cx: &mut Context<Desktop>) -> Self {
         let field = Field::new(Key::WebAddress, false, cx);
         cx.observe(&field, |s, field, cx| {
             if let Some(c) = s.active_chat_mut()
@@ -46,6 +109,10 @@ impl Browser {
         Self {
             address: field,
             #[cfg(any(target_os = "macos", windows))]
+            number: _number,
+            #[cfg(any(target_os = "macos", windows))]
+            state: Default::default(),
+            #[cfg(any(target_os = "macos", windows))]
             location: String::new(),
             error: None,
             #[cfg(any(target_os = "macos", windows))]
@@ -55,6 +122,8 @@ impl Browser {
         }
     }
     pub fn hide(&self) {
+        #[cfg(any(target_os = "macos", windows))]
+        self.state.revoke();
         #[cfg(any(target_os = "macos", windows))]
         if self.visible.replace(false)
             && let Some(view) = &self.view
@@ -83,28 +152,67 @@ impl Browser {
     ) -> wry::Result<()> {
         self.location = self.address.read(cx).text.clone();
         if let Some(view) = &self.view {
-            return view.load_url(url);
+            self.state.nav.begin_url(view, url);
+            return view.load_url(url).inspect_err(|_| self.state.nav.finish());
         }
+        self.state.nav.begin();
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (escape, mut keys) = tokio::sync::mpsc::channel(1);
+        let state = self.state.clone();
+        let downloads = state.clone();
+        let completed = state.clone();
         let view = wry::WebViewBuilder::new()
+            .with_initialization_script(include_str!("browser/page.js"))
+            .with_initialization_script_for_main_only(include_str!("browser/escape.js"), false)
+            // The child view receives its own key events. The only supported
+            // page message can withdraw control, never request or grant it.
+            .with_ipc_handler(move |msg| {
+                if msg.body() == "oven:escape" {
+                    let _ = escape.try_send(());
+                }
+            })
             .with_incognito(true)
             .with_visible(false)
             .with_focused(false)
             .with_url(url)
             .with_navigation_handler(|s| url::Url::parse(&s).is_ok_and(|url| allowed(&url)))
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_download_started_handler(|_, _| false)
-            .with_on_page_load_handler(move |_, url| {
+            .with_download_started_handler(move |url, path| downloads.start_download(&url, path))
+            .with_download_completed_handler(move |url, _, success| {
+                completed.finish_download(&url, success)
+            })
+            .with_on_page_load_handler(move |event, url| {
+                state.check_site(&url);
+                state.nav.on_load(event);
                 let _ = tx.try_send(url);
             })
-            .build_as_child(w)?;
+            .build_as_child(w)
+            .inspect_err(|_| self.state.nav.finish())?;
         self.view = Some(std::rc::Rc::new(view));
+        let source = std::rc::Rc::downgrade(&self.state);
+        cx.spawn(async move |desktop, cx| {
+            while keys.recv().await.is_some() {
+                let _ = desktop.update(cx, |s, cx| {
+                    let tab = source.upgrade()?;
+                    let current = &s.active_chat()?.dock.browser.state;
+                    (s.active == Some(id) && std::rc::Rc::ptr_eq(&tab, current))
+                        .then(|| s.interrupt_browser(cx))
+                });
+            }
+        })
+        .detach();
         let field = self.address.downgrade();
         cx.spawn(async move |desktop, cx| {
             while let Some(url) = rx.recv().await {
                 let _ = desktop.update(cx, |s, cx| {
                     let browser = &mut s.chats.get_mut(&id)?.dock.browser;
-                    (field.upgrade()? == browser.address).then(|| browser.page_loaded(url, cx))
+                    let address = field.upgrade()?;
+                    let tab = std::iter::once(&mut browser.current)
+                        .chain(&mut browser.others)
+                        .find(|tab| tab.address == address)?;
+                    tab.page_loaded(url, cx);
+                    cx.notify();
+                    Some(())
                 });
             }
         })
@@ -161,6 +269,8 @@ impl Desktop {
     ) {
         let Some(id) = self.active else { return };
         let browser = &mut self.chats.get_mut(&id).unwrap().dock.browser;
+        #[cfg(any(target_os = "macos", windows))]
+        browser.revoke();
         let field = browser.address.read(cx);
         if field.composing() {
             return;
@@ -188,7 +298,7 @@ mod tests {
     use super::address;
     #[cfg(any(target_os = "macos", windows))]
     use {
-        super::{Browser, Field, Key},
+        super::{Field, Key, Tab},
         gpui::TestAppContext,
     };
 
@@ -215,7 +325,9 @@ mod tests {
     fn redirects_do_not_overwrite_an_address_being_edited(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let field = Field::new(Key::WebAddress, false, cx);
-            let mut browser = Browser {
+            let mut browser = Tab {
+                number: 1,
+                state: Default::default(),
                 address: field.clone(),
                 location: String::new(),
                 error: None,

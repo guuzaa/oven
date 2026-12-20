@@ -186,6 +186,15 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
+    if cfg!(any(target_os = "macos", windows)) {
+        run.step("Then Browser follows Plugins", |desktop, w, cx| {
+            assert_eq!(desktop.preferences.section, Some(Section::Browser));
+            desktop.key(&key("escape"), w, cx);
+            desktop.key(&key("down"), w, cx);
+            desktop.key(&key("enter"), w, cx);
+            Some(())
+        })?;
+    }
     extensions(run)
 }
 

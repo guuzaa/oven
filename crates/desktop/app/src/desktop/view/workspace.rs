@@ -1,3 +1,4 @@
+mod browser;
 mod patch;
 mod progress;
 mod trace;
@@ -139,7 +140,7 @@ impl Desktop {
         )
     }
 
-    fn browser_unobscured(&self) -> bool {
+    pub(in crate::desktop) fn browser_unobscured(&self) -> bool {
         !self.in_settings()
             && self.preview.is_none()
             && self.usage.is_none()
@@ -243,6 +244,28 @@ impl Desktop {
         )
     }
 
+    fn workspace_tabs(
+        &self,
+        c: &Chat,
+        inset: Pixels,
+        available: Pixels,
+        tabs: Stateful<Div>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let header = self.theme.workspace_header(inset);
+        let dock = &c.dock;
+        #[cfg(any(target_os = "macos", windows))]
+        let header = if self.browser_unobscured() && dock.browser.controlling() {
+            header
+                .when(available > px(300.), |h| h.child(tabs))
+                .child(self.browser_capsule(c, cx))
+        } else {
+            header.when(!dock.tabs.is_empty(), |h| h.child(tabs))
+        };
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let header = header.when(!dock.tabs.is_empty(), |h| h.child(tabs));
+        header
+    }
     fn dock_header(
         &self,
         w: &Window,
@@ -354,8 +377,7 @@ impl Desktop {
                         ),
                 );
         }
-        t.workspace_header(inset)
-            .when(!dock.tabs.is_empty(), |b| b.child(tabs))
+        self.workspace_tabs(c, inset, available, tabs, cx)
             .child(
                 t.icon_button(
                     "workspace-add",
@@ -595,63 +617,6 @@ impl Desktop {
             .when(doc.original.is_some(), |b| b.child(doc.field.clone()))
             .when(doc.original.is_none() && doc.error.is_none(), |b| {
                 b.child(self.dock_empty(Key::Opening))
-            })
-    }
-
-    fn browser(&self, c: &Chat, preview: bool, cx: &Context<Self>) -> Div {
-        let browser = &c.dock.browser;
-        let t = self.theme;
-        column()
-            .flex_1()
-            .child(
-                bar()
-                    .p_2()
-                    .child(
-                        column()
-                            .flex_1()
-                            .px_2()
-                            .rounded_md()
-                            .bg(rgb(t.faint))
-                            .child(browser.address.clone()),
-                    )
-                    .child(
-                        t.button(
-                            "browser-go",
-                            self.t(if cfg!(target_os = "linux") {
-                                Key::ExternalBrowser
-                            } else {
-                                Key::WebGo
-                            }),
-                            false,
-                        )
-                        .on_click(cx.listener(|s, _, w, cx| s.navigate_browser(false, w, cx))),
-                    )
-                    .when(!cfg!(target_os = "linux"), |b| {
-                        b.child(
-                            t.icon_button(
-                                "open-external",
-                                self.t(Key::ExternalBrowser),
-                                Icon::Forward.draw(16.),
-                            )
-                            .w(px(28.))
-                            .debug_selector(|| "open-external".into())
-                            .on_click(cx.listener(|s, _, w, cx| s.navigate_browser(true, w, cx))),
-                        )
-                    }),
-            )
-            .when_some(browser.error.as_ref(), |b, msg| {
-                b.child(t.muted(msg.render(self.lang)).px_3().text_color(rgb(t.bad)))
-            })
-            .when(preview, |b| {
-                // Native child views receive mouse events ahead of GPUI. Keep the
-                // WebView itself clear of the hit area, including during a drag.
-                b.child(
-                    column()
-                        .debug_selector(|| "browser-viewport".into())
-                        .flex_1()
-                        .when(!c.dock.maximized, |b| b.ml(px(RESIZE_INSET)))
-                        .children(browser.preview()),
-                )
             })
     }
 

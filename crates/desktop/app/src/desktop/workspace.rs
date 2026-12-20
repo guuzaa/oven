@@ -294,7 +294,10 @@ impl Desktop {
                 dock.docs.remove(path);
             }
             Tool::Terminal => dock.terminal = None,
-            Tool::Browser => dock.browser = browser::Browser::new(cx),
+            Tool::Browser => {
+                dock.browser.hide();
+                dock.browser = browser::Browser::new(cx);
+            }
             Tool::Patch => c.patch = Default::default(),
             Tool::Output => dock.output = None,
             _ => {}

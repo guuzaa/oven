@@ -27,6 +27,7 @@ mod test_support;
 
 pub use api::app::bridge::Bridge;
 pub use api::{App, AppBuilder};
+pub mod browser;
 pub use capabilities::compat::{
     AnswerTool, BUILTIN_TOOLS, BashTool, BuiltinTool, FileEditTool, FileReadTool, FileWriteTool,
     GlobTool, GrepTool, ListModelsTool, SkillReadTool, TaskOutputTool, TaskTool, TodoWriteTool,

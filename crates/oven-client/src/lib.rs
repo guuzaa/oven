@@ -92,15 +92,39 @@ async fn dial() -> Result<Stream> {
 }
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
+    connect_session(root, id, amnesia, None).await
+}
+
+#[derive(Clone)]
+pub struct DesktopBrowser {
+    pub enabled: tokio::sync::watch::Receiver<bool>,
+    pub requests: mpsc::Sender<BrowserRequest>,
+}
+
+pub struct BrowserRequest {
+    pub action: oven_proto::browser::BrowserAction,
+    pub reply: tokio::sync::oneshot::Sender<oven_proto::browser::BrowserResult>,
+}
+
+pub async fn open_desktop(root: &Path, id: Option<&str>, browser: DesktopBrowser) -> Result<App> {
+    connect_session(root, id, false, Some(browser)).await
+}
+
+async fn connect_session(
+    root: &Path,
+    id: Option<&str>,
+    amnesia: bool,
+    browser: Option<DesktopBrowser>,
+) -> Result<App> {
     // Retrying the initial handshake is safe. Never retry an action
     // whose receipt might have been lost.
     for delay in [10, 30, 90, 270] {
-        match open_once(root, id, amnesia).await {
+        match open_once(root, id, amnesia, browser.clone()).await {
             Err(e) if transient(&e) => sleep(Duration::from_millis(delay)).await,
             result => return result,
         }
     }
-    open_once(root, id, amnesia).await
+    open_once(root, id, amnesia, browser).await
 }
 
 fn transient(error: &anyhow::Error) -> bool {
@@ -113,7 +137,12 @@ fn transient(error: &anyhow::Error) -> bool {
     }) || error.to_string() == "session closing, reconnect"
 }
 
-async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
+async fn open_once(
+    root: &Path,
+    id: Option<&str>,
+    amnesia: bool,
+    browser: Option<DesktopBrowser>,
+) -> Result<App> {
     let root = root.canonicalize()?;
     let mut socket = dial().await?;
     send(
@@ -134,6 +163,7 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
         bail!(error);
     }
     let Update::Ready {
+        mut supports_browser,
         live,
         state,
         notice,
@@ -147,7 +177,16 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
     tokio::spawn(async move {
         let mut next = (socket, seq, live);
         let mut resumed = false;
-        while let Err(error) = pump(next.0, &mut bridge, next.1, next.2, resumed).await {
+        while let Err(error) = pump(
+            next.0,
+            &mut bridge,
+            next.1,
+            next.2,
+            resumed,
+            browser.clone().filter(|_| supports_browser),
+        )
+        .await
+        {
             // Resync once with a live runtime. Never send an environment or
             // repeat an unacknowledged call during recovery.
             bridge
@@ -157,7 +196,11 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
                 && let Ok(Ok((
                     socket,
                     Update::Ready {
-                        live, state, seq, ..
+                        live,
+                        state,
+                        seq,
+                        supports_browser: supported,
+                        ..
                     },
                 ))) = timeout(Duration::from_secs(3), resume(&root, &bridge, amnesia)).await
             {
@@ -166,6 +209,7 @@ async fn open_once(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> 
                     reason: HistoryChangeReason::External,
                 });
                 next = (socket, seq, live);
+                supports_browser = supported;
                 resumed = true;
                 continue;
             }
@@ -213,6 +257,7 @@ async fn pump(
     mut seq: u64,
     mut live: Vec<AppEventKind>,
     mut subscribed: bool,
+    mut browser: Option<DesktopBrowser>,
 ) -> Result<()> {
     let (mut reader, mut writer) = tokio::io::split(socket);
     let (tx, mut incoming) = mpsc::channel(32);
@@ -228,6 +273,13 @@ async fn pump(
             }
         }
     });
+    if let Some(endpoint) = &mut browser {
+        let enabled = *endpoint.enabled.borrow_and_update();
+        send(&mut writer, &Action::DesktopBrowser(enabled)).await?;
+    }
+    let mut action_id = 0;
+    let mut result: Option<tokio::sync::oneshot::Receiver<oven_proto::browser::BrowserResult>> =
+        None;
     let mut pending = None;
     loop {
         if subscribed {
@@ -238,6 +290,14 @@ async fn pump(
         tokio::select! {
             biased;
             _ = bridge.subscribed.notified(), if !subscribed => subscribed = true,
+            changed = async { browser.as_mut().unwrap().enabled.changed().await }, if browser.is_some() => {
+                let enabled = match changed {
+                    Ok(()) => *browser.as_mut().unwrap().enabled.borrow_and_update(),
+                    Err(_) => { browser = None; false }
+                };
+                if !enabled { result = None; }
+                send(&mut writer,&Action::DesktopBrowser(enabled)).await?;
+            }
             call = bridge.calls.recv(), if pending.is_none() => {
                 let Some((mut action, reply)) = call else { return Ok(()) };
                 if is_exit(&action) {
@@ -257,7 +317,20 @@ async fn pump(
                 }
                 pending = Some(reply);
             }
+            response = async { result.as_mut().unwrap().await }, if result.is_some() => {
+                result = None;
+                send(&mut writer, &Action::BrowserReply(action_id,response.unwrap_or_else(|_|Err("Desktop cancelled browser request".into())))).await?;
+            }
             msg = incoming.recv(), if subscribed => match msg {
+                Some(Update::Browser(seq,action)) => {
+                    let Some(browser) = &browser else { continue };
+                    if !*browser.enabled.borrow() { continue; }
+                    let (reply,rx) = tokio::sync::oneshot::channel();
+                    action_id = seq;
+                    result = Some(rx);
+                    let _ = browser.requests.try_send(BrowserRequest{action,reply});
+                }
+                Some(Update::CancelBrowser(seq)) => if seq == action_id {result = None;},
                 Some(Update::Event { seq: next, event }) => {
                     ensure!(next == seq + 1, "session event gap");
                     seq = next;

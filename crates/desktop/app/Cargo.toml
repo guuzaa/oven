@@ -9,6 +9,11 @@ publish = false
 [lints]
 workspace = true
 
+# GPUI and WKWebView must run on the process main thread.
+[[test]]
+name = "browser_check"
+harness = false
+
 [[bench]]
 name = "render"
 harness = false
@@ -46,22 +51,27 @@ portable-pty = "0.9"
 vt100 = "0.16.2"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
+base64.workspace = true
 wry = { version = "0.53.5", default-features = false }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2-web-kit = { workspace = true, features = ["WKWebView", "WKSnapshotConfiguration", "block2"] }
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = [
     "std", "NSAccessibility", "NSGlassEffectView", "NSResponder", "NSView",
-    "NSWorkspace", "objc2-core-foundation",
+    "NSWorkspace", "NSBitmapImageRep", "NSImageRep", "NSImage", "NSEvent", "NSWindow", "NSGraphicsContext", "objc2-core-foundation",
 ] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
-objc2-foundation = { workspace = true, features = ["std", "NSLocale", "NSString"] }
+objc2-foundation = { workspace = true, features = ["std", "NSLocale", "NSString", "NSData", "NSDictionary", "NSError", "NSGeometry"] }
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(windows)'.dependencies]
+webview2-com.workspace = true
+windows.workspace = true
 dunce = "1"
 windows-sys = { workspace = true }
 gpui = { workspace = true, features = ["windows-manifest"] }

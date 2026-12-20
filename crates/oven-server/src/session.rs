@@ -1,5 +1,6 @@
 //! One ordered command queue per runtime. Neither directory subscribers nor
 //! disconnected clients participate in the FIFO controller order.
+use oven_app::browser::{BrowserCall, BrowserHost};
 use oven_app::{App, AppEventKind, AppState, CommandResult, Input, SessionEvent};
 use oven_proto::local::{Action, Update};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -76,6 +77,9 @@ async fn execute(app: &App, action: Action) -> Result<CommandResult, String> {
             .await
             .map(|_| CommandResult::Applied)
             .map_err(|e| e.to_string()),
+        Action::DesktopBrowser(_) | Action::BrowserReply(..) => {
+            Err("unexpected browser frame".into())
+        }
         Action::Detach => Ok(CommandResult::Applied),
     }
 }
@@ -89,6 +93,7 @@ impl Members {
             return;
         };
         let ready = Update::Ready {
+            supports_browser: true,
             live,
             state: Box::new(snapshot(app, !self.peers.is_empty())),
             seq: stream.seq,
@@ -135,7 +140,12 @@ pub(super) fn busy(state: &AppState) -> bool {
             .any(|node| node.status.is_active())
 }
 
-pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Directory) {
+pub async fn run(
+    app: App,
+    mut rx: mpsc::Receiver<Request>,
+    directory: crate::Directory,
+    mut browser: BrowserHost,
+) {
     let mut changes = app.watch_state();
     let mut events = app.subscribe_session();
     let mut last = snapshot(&app, false);
@@ -143,6 +153,9 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
     let mut stream = crate::stream::Stream::default();
     let mut expires: Option<Instant> = None;
     let mut started = false;
+    let mut desktops = std::collections::HashSet::new();
+    let mut pending: Option<BrowserCall> = None;
+    let mut serial = 0;
     loop {
         let previous = members.controller();
         let mut changed = false;
@@ -182,6 +195,22 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
                 if result.is_err() { break }
                 changed = true;
             }
+            _ = async { if let Some(call) = &mut pending { call.reply.closed().await } }, if pending.is_some() => {
+                if let Some((_, out)) = members.peers.front() {
+                    let _ = out.try_send(Arc::new(Update::CancelBrowser(serial)));
+                }
+                pending = None;
+            }
+            Some(call) = browser.calls.recv(), if pending.is_none() => {
+                if *browser.controller.borrow() == Some(call.owner)
+                    && let Some((_, out)) = members.peers.front()
+                    && !call.reply.is_closed() {
+                    serial += 1;
+                    if out.try_send(Arc::new(Update::Browser(serial, call.action.clone()))).is_ok() {
+                        pending = Some(call);
+                    }
+                }
+            }
             request = rx.recv() => match request {
                 None => break,
                 Some(Request::Join(id, out)) => {
@@ -189,6 +218,19 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
                     members.join(id, out, &app, &stream);
                 }
                 Some(Request::Leave(id)) => members.remove(id),
+                Some(Request::Call(id, Action::DesktopBrowser(enabled))) => {
+                    if enabled && members.peers.iter().any(|(peer,_)| *peer == id) {
+                        desktops.insert(id);
+                    } else {
+                        desktops.remove(&id);
+                    }
+                }
+                Some(Request::Call(id, Action::BrowserReply(seq, result))) => {
+                    if seq == serial && pending.as_ref().is_some_and(|c| c.owner == id)
+                        && let Some(call) = pending.take() {
+                        let _ = call.reply.send(result);
+                    }
+                }
                 Some(Request::Call(id, action)) => members.call(id, &app, action).await,
             },
         }
@@ -198,6 +240,18 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
             members.state(&state, same);
             directory.publish(&app, &state);
             last = state;
+        }
+        desktops.retain(|id| members.peers.iter().any(|(peer, _)| peer == id));
+        let owner = members
+            .controller()
+            .filter(|id| desktops.contains(id) && !app.is_read_only());
+        if *browser.controller.borrow() != owner {
+            if let Some(call) = pending.take()
+                && let Some((_, out)) = members.peers.iter().find(|(id, _)| *id == call.owner)
+            {
+                let _ = out.try_send(Arc::new(Update::CancelBrowser(serial)));
+            }
+            browser.controller.send_replace(owner);
         }
         if !started {
             continue;
@@ -265,7 +319,12 @@ mod tests {
         let (app, mut bridge) = App::connected(root.path().to_owned(), state, None, Vec::new());
         let (tx, rx) = mpsc::channel(4);
         let directory = crate::Directory::default();
-        let actor = tokio::spawn(run(app, rx, directory.clone()));
+        let actor = tokio::spawn(run(
+            app,
+            rx,
+            directory.clone(),
+            oven_app::browser::channel().1,
+        ));
         let (out, mut updates) = mpsc::channel(4);
         tx.send(Request::Join(1, out)).await.unwrap();
         updates.recv().await.unwrap();
@@ -306,7 +365,12 @@ mod tests {
         state.levels.session.id = Some("waiting".into());
         let (app, mut bridge) = App::connected(root.path().to_owned(), state, None, Vec::new());
         let (tx, rx) = mpsc::channel(4);
-        let actor = tokio::spawn(run(app, rx, crate::Directory::default()));
+        let actor = tokio::spawn(run(
+            app,
+            rx,
+            crate::Directory::default(),
+            oven_app::browser::channel().1,
+        ));
         let (first, mut updates) = mpsc::channel(4);
         tx.send(Request::Join(1, first)).await.unwrap();
         updates.recv().await.unwrap();

@@ -38,27 +38,9 @@ pub(in crate::desktop) fn cycle_focus(
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn key(
-        &mut self,
-        e: &KeyDownEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let k = &e.keystroke;
-        if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
-            return;
-        }
-        if self.guide.is_some() {
-            self.guide_key(k, w, cx);
-            return;
-        }
-        if self.usage.is_some() {
-            self.usage_key(k, cx);
-            cx.stop_propagation();
-            return;
-        }
-        if let Some(c) = self.active_chat()
-            && [
+    fn chat_composing(&self, w: &Window, cx: &App) -> bool {
+        self.active_chat().is_some_and(|c| {
+            [
                 &c.composer.draft,
                 &c.prompt.answer,
                 &c.notes.search,
@@ -75,7 +57,34 @@ impl Desktop {
             ]
             .iter()
             .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
-        {
+        })
+    }
+
+    pub(in crate::desktop) fn key(
+        &mut self,
+        e: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let k = &e.keystroke;
+        if e.is_held && matches!(k.key.as_str(), "escape" | "enter") {
+            return;
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if k.key == "escape" && k.modifiers == Default::default() && self.interrupt_browser(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.guide.is_some() {
+            self.guide_key(k, w, cx);
+            return;
+        }
+        if self.usage.is_some() {
+            self.usage_key(k, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if self.chat_composing(w, cx) {
             return;
         }
         if self.editor.is_some() {
@@ -322,6 +331,11 @@ impl Desktop {
         let choices = match p.section {
             None => Section::available(has_project).count(),
             Some(Section::About) => preferences::ABOUT_LINKS.len() + 1,
+            Some(Section::Browser) if cx.global::<runtime::preferences::General>().browser_use => {
+                preferences::BROWSER_OPTIONS.len()
+            }
+            Some(Section::Browser) => 1,
+            Some(Section::Plugins) if cfg!(any(target_os = "macos", windows)) => 1,
             Some(Section::General) => match p.dropdown {
                 Some(Dropdown::Preset) => oven_ui::Preset::ALL.len(),
                 Some(Dropdown::Font) => p.fonts.len() + 1,
@@ -353,22 +367,21 @@ impl Desktop {
                 cx.notify();
             }
             "enter" if choices > 0 => {
-                if let (None, Some(i)) = (p.section, p.cursor) {
-                    if let Some(section) = Section::available(has_project).nth(i) {
-                        self.show_section(section, cx);
-                    }
-                } else if let Some(i) = p.cursor {
-                    if p.section == Some(Section::About) {
-                        if let Some(url) = preferences::ABOUT_LINKS.get(i) {
-                            cx.open_url(url);
-                        } else {
-                            self.activate_update(w, cx);
+                let Some(i) = p.cursor else { return };
+                match p.section {
+                    None => {
+                        if let Some(section) = Section::available(has_project).nth(i) {
+                            self.show_section(section, cx)
                         }
-                    } else if p.dropdown.is_some() {
-                        self.choose_option(i, cx)
-                    } else {
-                        self.activate_general(GeneralControl::ALL[i], cx)
                     }
+                    Some(Section::About) => match preferences::ABOUT_LINKS.get(i) {
+                        Some(url) => cx.open_url(url),
+                        None => self.activate_update(w, cx),
+                    },
+                    Some(Section::Browser) => self.toggle_browser_option(i, cx),
+                    Some(Section::Plugins) => self.show_section(Section::Browser, cx),
+                    _ if p.dropdown.is_some() => self.choose_option(i, cx),
+                    _ => self.activate_general(GeneralControl::ALL[i], cx),
                 }
             }
             _ if p.section != Some(Section::Config) => return,

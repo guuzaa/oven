@@ -128,6 +128,47 @@ async fn capture(root: &Path, config: AppConfig) -> CapturedPrompt {
     capture_app(isolated_app(root, config).await).await
 }
 
+#[tokio::test]
+async fn browser_follows_resolved_tool_list_only_on_the_desktop_driver() {
+    let root = tempfile::tempdir().unwrap();
+    for (js, tools, disabled, expected) in [
+        ("", None, false, true),
+        ("", None, true, false),
+        (r#"oven.setTools(["file_read"])"#, None, false, false),
+        ("oven.setTools([])", None, false, false),
+        (r#"oven.setTools(["browser"])"#, None, false, true),
+        (
+            r#"oven.setTools(["browser"])"#,
+            Some("file_read"),
+            false,
+            false,
+        ),
+        ("", Some("file_read"), false, false),
+        ("", Some("browser"), false, true),
+        ("", Some("browser"), true, false),
+    ] {
+        let mut config = AppConfig::default();
+        config.runtime.js = Some(js.into());
+        config.tools = tools.into_iter().map(String::from).collect();
+        if disabled {
+            config.runtime.disable_tools.push("browser".into());
+        }
+        let (tool, host) = crate::browser::channel();
+        host.controller.send_replace(Some(1));
+        let app = isolated_app(root.path(), config)
+            .await
+            .with_desktop_browser(tool);
+        let req = capture_app(app).await;
+        let contains = |names: &[String]| names.iter().any(|name| name == "browser");
+        assert_eq!(
+            contains(&req.driver_tools),
+            expected,
+            "{js} {tools:?} {disabled}"
+        );
+        assert!(!contains(&req.explore_tools) && !contains(&req.general_tools));
+    }
+}
+
 async fn capture_app(app: AppBuilder) -> CapturedPrompt {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut agents = app

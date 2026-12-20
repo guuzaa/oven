@@ -44,6 +44,8 @@ use workspace::{Dock, Tool};
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
 
 pub struct Desktop {
+    #[cfg(any(target_os = "macos", windows))]
+    window: AnyWindowHandle,
     bar: Option<commands::Bar>,
     app_menu: Option<app_menu::Popup>,
     workers: Arc<Workers>,

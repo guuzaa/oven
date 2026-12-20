@@ -44,6 +44,7 @@ type Gate = oneshot::Sender<()>;
 
 fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
     let mut step = 0;
+    let mut browser_step = 0;
     loop {
         let (mut socket, _) = listener.accept().unwrap();
         let mut input = BufReader::new(&socket);
@@ -66,6 +67,62 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
         }
         let mut body = vec![0; len];
         input.read_exact(&mut body).unwrap();
+        if body
+            .windows(b"desktop-fixture".len())
+            .any(|s| s == b"desktop-fixture")
+        {
+            let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let advertised = request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["function"]["name"] == "browser");
+            assert_eq!(advertised, browser_step < 3);
+            let text = String::from_utf8_lossy(&body);
+            assert_eq!(
+                text.contains("data:image/png;base64,iVBORw0KGgo"),
+                browser_step == 2
+            );
+            if browser_step == 1 {
+                assert!(text.contains("snapshot fixture result"));
+            }
+            if browser_step == 2 {
+                assert!(text.contains("Only one screenshot per step"));
+                assert_eq!(text.matches("data:image/png;base64,").count(), 1);
+            }
+            let (delta, finish) = if browser_step < 2 {
+                let action = if browser_step == 0 {
+                    "snapshot"
+                } else {
+                    "screenshot"
+                };
+                let call = |index| {
+                    json!({
+                        "index": index, "id": format!("{action}-{index}"), "type":"function",
+                        "function":{"name":"browser","arguments":json!({"action":action}).to_string()}
+                    })
+                };
+                let mut calls = vec![call(0)];
+                if browser_step == 1 {
+                    calls.push(call(1));
+                }
+                (json!({"tool_calls":calls}), "tool_calls")
+            } else {
+                (json!({"content":"browser test complete"}), "stop")
+            };
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            for (delta, why) in [(delta, None), (json!({}), Some(finish))] {
+                let data = json!({"id":"reply","model":"local","choices":[{"index":0,"delta":delta,"finish_reason":why}]});
+                write!(socket, "data: {data}\n\n").unwrap();
+            }
+            write!(socket, "data: [DONE]\n\n").unwrap();
+            browser_step += 1;
+            continue;
+        }
         if step == 5 {
             // One complete SSE event followed by an incomplete HTTP body.
             let data = json!({"id":"reply","model":"local","choices":[{
@@ -231,6 +288,7 @@ async fn run() {
         .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
         .await
         .unwrap();
+    desktop_browser(&root).await;
     check_images(&root, &mut gates).await;
     queued_image_after_detach(&root, &mut gates).await;
     rejected_image_ends_preparation(&root).await;
@@ -297,7 +355,7 @@ async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, i
 #[cfg(unix)]
 async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::AppState) {
     use oven_client::wire::{directory, read, send};
-    use oven_proto::local::{Action, Open, Update, VERSION};
+    use oven_proto::local::{Action, Open, VERSION};
     let socket = directory().unwrap().join("sessions");
     let listener = tokio::net::UnixListener::bind(socket).unwrap();
     let server = tokio::spawn(async move {
@@ -312,13 +370,11 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
                 Open::Session { .. }
             ));
             snapshot.levels.session.read_only = seq == 12;
-            let ready = Update::Ready {
-                live: Vec::new(),
-                state: Box::new(snapshot.clone()),
-                notice: None,
-                slash: Vec::new(),
-                seq,
-            };
+            // An older v1 host sends no browser capability. Desktop must not
+            // send a browser action on either connection.
+            let ready = json!({"Ready": {
+                "live": [], "state": snapshot, "notice": null, "slash": [], "seq": seq
+            }});
             send(&mut io, &ready).await.unwrap();
             let action = read::<_, Action>(&mut io).await.unwrap();
             if seq == 10 {
@@ -332,7 +388,12 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
         panic!("incompatible endpoint accepted")
     };
     assert!(error.to_string().contains("incompatible"));
-    let client = oven_client::open(root, Some(id), false).await.unwrap();
+    let (_toggle, enabled) = tokio::sync::watch::channel(true);
+    let (requests, _rx) = mpsc::channel(1);
+    let browser = oven_client::DesktopBrowser { requests, enabled };
+    let client = oven_client::open_desktop(root, Some(id), browser)
+        .await
+        .unwrap();
     let mut events = client.subscribe();
     assert!(client.rewind().await.is_err());
     assert!(matches!(
@@ -582,4 +643,77 @@ async fn queued_shell_replay(root: &std::path::Path) {
         .unwrap();
     b.shutdown().await;
     a.shutdown().await;
+}
+
+async fn desktop_browser(root: &std::path::Path) {
+    use oven_proto::browser::{BrowserAction, BrowserOutput};
+    let (tx, mut calls) = mpsc::channel(1);
+    let (toggle, enabled) = tokio::sync::watch::channel(true);
+    let desktop = oven_client::open_desktop(
+        root,
+        None,
+        oven_client::DesktopBrowser {
+            requests: tx,
+            enabled: enabled.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let id = desktop.live_id().unwrap();
+    let terminal = oven_client::open(root, Some(&id), false).await.unwrap();
+    let _events = terminal.subscribe();
+    assert!(terminal.is_read_only());
+    let (other, mut observer) = mpsc::channel(1);
+    let second = oven_client::open_desktop(
+        root,
+        Some(&id),
+        oven_client::DesktopBrowser {
+            requests: other,
+            enabled,
+        },
+    )
+    .await
+    .unwrap();
+    let _second_events = second.subscribe();
+    assert!(second.is_read_only());
+    let (result, ()) = tokio::join!(desktop.prompt("desktop-fixture"), async {
+        let request = calls.recv().await.unwrap();
+        assert!(matches!(request.action, BrowserAction::Snapshot));
+        assert!(
+            request
+                .reply
+                .send(Ok(BrowserOutput::Text("snapshot fixture result".into())))
+                .is_ok()
+        );
+        let request = calls.recv().await.unwrap();
+        assert!(matches!(request.action, BrowserAction::Screenshot));
+        assert!(request.reply.send(Ok(BrowserOutput::Png("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".into()))).is_ok());
+    });
+    assert!(result.unwrap().contains("browser test complete"));
+    assert!(observer.try_recv().is_err());
+    toggle.send(false).unwrap();
+    assert!(
+        desktop
+            .prompt("disabled")
+            .await
+            .unwrap()
+            .contains("browser test complete")
+    );
+    toggle.send(true).unwrap();
+    desktop.shutdown().await;
+    terminal
+        .watch_state()
+        .wait_for(|s| !s.levels.session.read_only)
+        .await
+        .unwrap();
+    assert!(
+        terminal
+            .prompt("check terminal")
+            .await
+            .unwrap()
+            .contains("browser test complete")
+    );
+    assert!(observer.try_recv().is_err());
+    second.shutdown().await;
+    terminal.shutdown().await;
 }

@@ -82,6 +82,7 @@ pub struct AppBuilder {
     config: AppConfig,
     skills: SkillRegistry,
     tools: ToolRegistry,
+    desktop_browser: Option<Arc<crate::browser::BrowserTool>>,
     mcps: McpRegistry,
     instructions: Vec<InstructionDoc>,
     memory: Option<Arc<MemoryStore>>,
@@ -99,6 +100,7 @@ impl AppBuilder {
             root: root.clone(),
             config: AppConfig::default(),
             skills: SkillRegistry::new(),
+            desktop_browser: None,
             tools: ToolRegistry::from_config(root, &[]),
             mcps: McpRegistry::new(),
             instructions: Vec::new(),
@@ -140,6 +142,22 @@ impl AppBuilder {
     /// (see [`crate::ToolRegistry`]).
     pub fn register_skill(&mut self, skill: Box<dyn Skill>) {
         self.skills.register(skill);
+    }
+
+    pub fn with_desktop_browser(mut self, browser: crate::browser::BrowserTool) -> Self {
+        self.desktop_browser = Some(Arc::new(browser));
+        self
+    }
+
+    fn browser_tool(&self, profile: &Profile) -> Option<Arc<dyn Tool>> {
+        let browser = self.desktop_browser.as_ref()?;
+        let named = |name: &String| name == browser.name();
+        let allowed = profile.default_tools || profile.tools.iter().any(named);
+        if allowed && !self.config.runtime.disable_tools.iter().any(named) {
+            Some(browser.clone())
+        } else {
+            None
+        }
     }
 
     pub fn tools(&self) -> &ToolRegistry {
@@ -201,8 +219,12 @@ impl AppBuilder {
             .unwrap_or_else(|e| Err(e.to_string()));
         self.profile = loaded.and_then(|mut profile| {
             if !config.tools.is_empty() {
-                let tools = &mut Arc::make_mut(&mut profile).tools;
-                tools.retain(|name| DEFINITIONS.get(name).is_none_or(|d| d.service.is_some()));
+                let p = Arc::make_mut(&mut profile);
+                p.default_tools = false;
+                let tools = &mut p.tools;
+                tools.retain(|name| {
+                    name != "browser" && DEFINITIONS.get(name).is_none_or(|d| d.service.is_some())
+                });
                 tools.extend(config.tools.iter().cloned());
             }
             if !runtime.disable_modes.is_empty() || !runtime.disable_tools.is_empty() {
@@ -448,6 +470,9 @@ impl AppBuilder {
             .with_id(main_id)
             .with_discovery(self.config.runtime.discovery.unwrap_or_default())
             .with_workspace(prompt.context.then(|| self.root.clone()));
+        if let Some(browser) = self.browser_tool(profile) {
+            main = main.with_frontend_tool(browser);
+        }
         if !main_system.is_empty() {
             main = main.with_system(main_system);
         }

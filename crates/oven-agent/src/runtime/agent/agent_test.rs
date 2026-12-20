@@ -2113,12 +2113,51 @@ impl Provider for CaptureRequests {
     }
 
     fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
+        if id.wire_id() == "vision" {
+            static VISION: std::sync::OnceLock<ModelInfo> = std::sync::OnceLock::new();
+            return Some(VISION.get_or_init(|| {
+                let mut info = ModelInfo::minimal("vision", self.provider_name());
+                info.capabilities.supports_vision = true;
+                info
+            }));
+        }
         ModelInfo::non_streaming(&self.provider_name(), id)
     }
 
     fn provider_name(&self) -> ProviderName {
         ProviderName::Custom("capture-requests".into())
     }
+}
+
+#[tokio::test]
+async fn screenshot_rechecks_model_before_capture_and_delivery() {
+    let (mock, seen) = CaptureRequests::new(vec![text_response("done")]);
+    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]).with_model("vision");
+    let (tx, updates) = tokio::sync::watch::channel(agent.selection());
+    let mut ctx = turn_ctx(&agent).with_selection_updates(updates);
+    ctx.images.router = Some(agent.router_handle());
+    assert!(ctx.supports_vision());
+    tx.send_modify(|s| s.set_model("text".into()));
+    assert!(ctx.attach_png("during approval".into()).is_err());
+    ctx.refresh().unwrap();
+    assert!(!ctx.supports_vision());
+    tx.send_modify(|s| s.set_model("vision".into()));
+    ctx.refresh().unwrap();
+    ctx.attach_png("before switch".into()).unwrap();
+    tx.send_modify(|s| s.set_model("text".into()));
+    let mut sink = VecEventSink::default();
+    agent.step(&mut sink, &ctx, 1).await.unwrap();
+    assert!(!ctx.has_pending_image());
+    assert!(sink.events.iter().any(|event| matches!(event,
+        AgentEvent::Turn(TurnEvent::NoticeAppended { text }) if text.contains("Screenshot not sent")
+    )));
+    assert!(
+        seen.lock().unwrap()[0]
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .all(|block| !matches!(block, ContentBlock::Image { .. }))
+    );
 }
 
 fn system_of(req: &Request) -> &str {

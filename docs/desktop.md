@@ -93,7 +93,9 @@ asks before discarding edits. Press Esc to keep editing.
 
 **Browser** uses a private native web view on macOS and Windows. On Linux
 it opens the system browser. Enter a complete URL or a local address such
-as `localhost:3000`. Bare addresses use HTTP.
+as `localhost:3000`. Bare addresses use HTTP. On macOS and Windows, open
+**Settings → Integrations → Browser** to manage [agent access to the
+workspace browser](desktop-browser.md). The Plugins page links there too.
 
 Enabled plugins can add [command panels](plugins.md#desktop-workspace-panels)
 to the same launcher.

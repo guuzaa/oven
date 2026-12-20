@@ -15,20 +15,29 @@ pub(crate) enum Section {
     Models,
     Config,
     Plugins,
+    Browser,
     Mcp,
     Skills,
     Memory,
     About,
 }
 
+pub(super) const BROWSER_OPTIONS: [(Key, Key); 4] = [
+    (Key::BrowserUse, Key::BrowserUseHint),
+    (Key::BrowserScreenshots, Key::BrowserScreenshotsHint),
+    (Key::BrowserFiles, Key::BrowserFilesHint),
+    (Key::BrowserDiagnostics, Key::BrowserDiagnosticsHint),
+];
+
 pub(super) const ABOUT_LINKS: [&str; 2] = [runtime::update::SITE, "https://github.com/guuzaa/oven"];
 
 impl Section {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::General,
         Self::Models,
         Self::Config,
         Self::Plugins,
+        Self::Browser,
         Self::Mcp,
         Self::Skills,
         Self::Memory,
@@ -39,6 +48,7 @@ impl Section {
         Self::ALL
             .into_iter()
             .filter(move |s| has_project || *s != Self::Memory)
+            .filter(|s| cfg!(any(target_os = "macos", windows)) || *s != Self::Browser)
     }
 
     pub fn title(self) -> Key {
@@ -51,6 +61,7 @@ impl Section {
             Self::Skills => Key::Skills,
             Self::Memory => Key::Memory,
             Self::Plugins => Key::Plugins,
+            Self::Browser => Key::Browser,
         }
     }
 }
@@ -296,6 +307,25 @@ impl Desktop {
             Dropdown::Preset => g.preset = oven_ui::Preset::ALL[index],
             Dropdown::Steps => g.expand_steps = index == 1,
             Dropdown::Replies => g.all_replies = index == 1,
+        }
+        self.apply_general(g, cx);
+    }
+
+    pub(super) fn toggle_browser_option(&mut self, index: usize, cx: &mut Context<Self>) {
+        let mut g = cx.global::<General>().clone();
+        if index != 0 && !g.browser_use {
+            return;
+        }
+        match index {
+            0 => g.browser_use = !g.browser_use,
+            1 => g.browser_screenshots = !g.browser_screenshots,
+            2 => g.browser_files = !g.browser_files,
+            3 => g.browser_diagnostics = !g.browser_diagnostics,
+            _ => return,
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        for chat in self.chats.values() {
+            chat.dock.browser.revoke();
         }
         self.apply_general(g, cx);
     }

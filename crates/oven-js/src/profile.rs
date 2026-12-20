@@ -9,6 +9,8 @@ pub struct Profile {
     #[serde(deserialize_with = "crate::commands::deserialize")]
     pub commands: Vec<(String, String)>,
     pub tools: Vec<String>,
+    /// False for an explicit tool list, including an empty list.
+    pub default_tools: bool,
     pub modes: Vec<Mode>,
     pub agents: Vec<Role>,
     pub prompt: Prompt,

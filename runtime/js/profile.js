@@ -12,6 +12,7 @@
     },
     setTools(names) {
       profile.tools = names;
+      profile.default_tools = false;
     },
     setPrompt(prompt) {
       profile.prompt = prompt;
@@ -126,6 +127,8 @@
     });
     oven.checklist({ mode: "plan", after: 5, dismiss_finished: true, show_changes: true });
   }
+  // Host tools use the same allowlist without joining the bundled JS tools.
+  profile.default_tools = defaults;
   globalThis.oven = oven;
   globalThis.prompts = prompts;
   return {

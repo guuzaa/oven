@@ -41,7 +41,33 @@ impl Rename {
     }
 }
 
+#[cfg(any(target_os = "macos", windows))]
+pub struct BrowserConnection {
+    pub enabled: watch::Sender<bool>,
+    pub requests: mpsc::Receiver<oven_client::BrowserRequest>,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl BrowserConnection {
+    fn channel() -> (oven_client::DesktopBrowser, Self) {
+        let (requests, rx) = mpsc::channel(1);
+        let (enabled, watch) = watch::channel(false);
+        (
+            oven_client::DesktopBrowser {
+                requests,
+                enabled: watch,
+            },
+            Self {
+                enabled,
+                requests: rx,
+            },
+        )
+    }
+}
+
 pub struct Connection {
+    #[cfg(any(target_os = "macos", windows))]
+    pub browser: Option<BrowserConnection>,
     pub visible: watch::Sender<bool>,
     pub rename: mpsc::UnboundedSender<Rename>,
     pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
@@ -65,11 +91,18 @@ async fn connect_with(
     ready: tokio::sync::oneshot::Sender<anyhow::Result<Connection>>,
     shared: bool,
 ) {
+    #[cfg(any(target_os = "macos", windows))]
+    let (requests, browser) = BrowserConnection::channel();
+    #[cfg(any(target_os = "macos", windows))]
+    let open_session =
+        async |id: Option<&str>| oven_client::open_desktop(&root, id, requests.clone()).await;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let open_session = async |id: Option<&str>| oven_client::open(&root, id, false).await;
     let result = async {
         anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
         anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
         if shared {
-            let app = oven_client::open(&root, id.as_deref(), false).await?;
+            let app = open_session(id.as_deref()).await?;
             return Ok((app, None, None));
         }
         let mut builder = AppBuilder::new(root.clone());
@@ -98,6 +131,8 @@ async fn connect_with(
     let (tx, frames) = watch::channel(projection.snapshot());
     let (visible, mut visibility) = watch::channel(true);
     let _ = ready.send(Ok(Connection {
+        #[cfg(any(target_os = "macos", windows))]
+        browser: shared.then_some(browser),
         visible,
         rename,
         retry_writer: retry_writer.clone(),
@@ -135,7 +170,7 @@ async fn connect_with(
                     _ = tx.closed() => break,
                     result = visibility.wait_for(|v| *v) => if result.is_err() { break },
                 }
-                match oven_client::open(app.root(), saved.as_deref(), false).await {
+                match open_session(saved.as_deref()).await {
                     Ok(next) => {
                         app = next;
                         events = app.subscribe_bounded();

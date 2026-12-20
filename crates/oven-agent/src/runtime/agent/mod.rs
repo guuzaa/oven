@@ -49,6 +49,7 @@ pub struct Agent {
     selection: Selection,
     system: Option<String>,
     builtin_count: usize,
+    frontend_tool: Option<Arc<dyn Tool>>,
     todos: TodoList,
     todo_written_this_turn: bool,
     /// Plan-mode tool rounds since the last checklist write or reminder.
@@ -75,6 +76,7 @@ impl Agent {
             id: AgentId::next(),
             router,
             builtin_count: tools.len(),
+            frontend_tool: None,
             tools,
             history: History::new(),
             selection: Selection::new(AgentMode::Agent, ModelId::new("default"), None),
@@ -120,6 +122,28 @@ impl Agent {
     pub fn with_group_scope(mut self, names: Option<Vec<String>>) -> Self {
         self.group_scope = names;
         self
+    }
+
+    /// Frontend tools belong to a controller connection, never to the shared
+    /// builtin registry. An installed extension retains its name on handoff.
+    pub fn with_frontend_tool(mut self, tool: Arc<dyn Tool>) -> Self {
+        self.frontend_tool = Some(tool);
+        self
+    }
+
+    fn refresh_frontend(&mut self) {
+        let Some(tool) = &self.frontend_tool else {
+            return;
+        };
+        let current = self.tools.iter().position(|t| t.name() == tool.name());
+        match (tool.available(), current) {
+            (true, None) => self.tools.push(tool.clone()),
+            (false, Some(i)) if Arc::ptr_eq(&self.tools[i], tool) => {
+                self.tools.remove(i);
+            }
+            _ => return,
+        }
+        self.discovery.reset();
     }
 
     fn refresh_groups(&mut self) {

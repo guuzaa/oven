@@ -160,6 +160,10 @@ impl Desktop {
             chat.select_mode(mode);
         }
         self.chats.insert(i, chat);
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(browser) = conn.browser.take() {
+            self.listen_browser(i, browser, cx);
+        }
         self.observe_composer(i, cx);
         if let Some(Draft { text, images }) = draft {
             let composer = &mut self.chats.get_mut(&i).unwrap().composer;
@@ -207,7 +211,17 @@ impl Desktop {
                 Ok(conn) => {
                     // Navigation may have moved on while the session was opening.
                     conn.visible.send_replace(s.active == Some(i));
+                    #[cfg(any(target_os = "macos", windows))]
+                    let (conn, browser) = {
+                        let mut conn = conn;
+                        let browser = conn.browser.take();
+                        (conn, browser)
+                    };
                     let mut frames = chat.reconnect(conn);
+                    #[cfg(any(target_os = "macos", windows))]
+                    if let Some(browser) = browser {
+                        s.listen_browser(i, browser, cx);
+                    }
                     s.apply_frame(i, frames.borrow_and_update().clone(), cx);
                     Self::watch(frames, cx, move |s, frame, cx| s.apply_frame(i, frame, cx));
                 }
@@ -255,6 +269,12 @@ impl Desktop {
             self.sidebar.invalidate();
         }
         let finished = was_running && frame.levels.phase.is_idle();
+        #[cfg(any(target_os = "macos", windows))]
+        if chat.frame.levels.session.id != frame.levels.session.id
+            || (!chat.frame.levels.session.read_only && frame.levels.session.read_only)
+        {
+            chat.dock.browser.revoke();
+        }
         chat.update(frame, cx);
         if finished
             && self.active != Some(i)

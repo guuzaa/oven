@@ -5,7 +5,7 @@ mod providers;
 pub(super) use providers::provider_choices;
 
 use super::*;
-use crate::desktop::preferences::{ABOUT_LINKS, GeneralControl};
+use crate::desktop::preferences::{ABOUT_LINKS, BROWSER_OPTIONS, GeneralControl};
 use runtime::preferences::{Appearance, General};
 
 const SETTINGS_HEADER_HEIGHT: f32 = 44.;
@@ -125,6 +125,9 @@ impl Desktop {
             .border_r_1()
             .border_color(rgb(t.line));
         for (i, section) in Section::available(self.active.is_some()).enumerate() {
+            if section == Section::Plugins {
+                menu = menu.child(t.muted(self.t(Key::Integrations)).px_2().mt_2().mb_1());
+            }
             let icon = match section {
                 Section::About => Icon::About,
                 Section::General => Icon::Gear,
@@ -134,6 +137,7 @@ impl Desktop {
                 Section::Skills => Icon::Skill,
                 Section::Memory => Icon::Book,
                 Section::Plugins => Icon::Plug,
+                Section::Browser => Icon::Language,
             };
             menu = menu.child(
                 t.nav(("settings-section", i), icon, self.t(section.title()))
@@ -168,6 +172,7 @@ impl Desktop {
                 self.extension_preferences(section, w, cx)
             }
             Some(Section::Plugins) => self.plugin_preferences(cx),
+            Some(Section::Browser) => self.browser_preferences(cx),
             Some(Section::About) => self.about_preferences(cx),
         };
         page.child(
@@ -577,9 +582,94 @@ impl Desktop {
         model
     }
 
+    fn preference_switch(&self, enabled: bool) -> Div {
+        let t = self.theme;
+        bar()
+            .flex_shrink_0()
+            .w(px(38.))
+            .h(px(22.))
+            .px(px(3.))
+            .rounded_full()
+            .bg(rgb(if enabled { t.good } else { t.line }))
+            .when(enabled, |track| track.justify_end())
+            .child(
+                div()
+                    .size(px(16.))
+                    .rounded_full()
+                    .bg(rgb(0xffffff))
+                    .shadow_sm(),
+            )
+    }
+
+    fn browser_preferences(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let g = cx.global::<General>();
+        let settings = [
+            g.browser_use,
+            g.browser_screenshots,
+            g.browser_files,
+            g.browser_diagnostics,
+        ];
+        column()
+            .gap_3()
+            .child(heading(self.t(Key::Browser)))
+            .child(t.muted(self.t(Key::BrowserHint)))
+            .children(BROWSER_OPTIONS.into_iter().zip(settings).enumerate().map(
+                |(i, ((label, hint), checked))| {
+                    let enabled = i == 0 || g.browser_use;
+                    let title = self.t(label);
+                    bar()
+                        .id(("browser-setting", i))
+                        .role(Role::Switch)
+                        .aria_label(title)
+                        .aria_toggled((enabled && checked).into())
+                        .debug_selector(move || format!("browser-setting-{i}"))
+                        .gap_3()
+                        .p_3()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(t.line))
+                        .when(!enabled, |row| row.opacity(0.5))
+                        .when(self.preferences.cursor == Some(i), |row| {
+                            row.border_color(rgb(t.focus))
+                        })
+                        .when(enabled, |row| {
+                            row.cursor_pointer()
+                                .hover(move |b| b.bg(rgb(t.hover)))
+                                .on_click(
+                                    cx.listener(move |s, _, _, cx| s.toggle_browser_option(i, cx)),
+                                )
+                        })
+                        .child(
+                            column()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                                .child(t.muted(self.t(hint))),
+                        )
+                        .child(self.preference_switch(enabled && checked))
+                },
+            ))
+    }
+
     fn plugin_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let content = column().gap_3().child(heading(self.t(Key::Plugins)));
+        let content = column().gap_3().child(heading(self.t(Key::Plugins))).when(
+            cfg!(any(target_os = "macos", windows)),
+            |content| {
+                content.child(
+                    t.nav("plugin-browser", Icon::Language, self.t(Key::Browser))
+                        .debug_selector(|| "plugin-browser".into())
+                        .when(self.preferences.cursor == Some(0), |row| {
+                            row.border_1().border_color(rgb(t.focus))
+                        })
+                        .child(div().flex_1())
+                        .child(Icon::Forward.draw(14.))
+                        .on_click(cx.listener(|s, _, _, cx| s.show_section(Section::Browser, cx))),
+                )
+            },
+        );
         let Some(id) = self.active else {
             return content.child(t.muted(self.t(Key::ChooseHint)));
         };
@@ -614,22 +704,7 @@ impl Desktop {
                 .aria_label(format!("{} {}", self.t(key), name))
                 .debug_selector(|| selector.into())
                 .px_1()
-                .child(
-                    bar()
-                        .w(px(38.))
-                        .h(px(22.))
-                        .px(px(3.))
-                        .rounded_full()
-                        .bg(rgb(if enabled { t.good } else { t.line }))
-                        .when(enabled, |track| track.justify_end())
-                        .child(
-                            div()
-                                .size(px(16.))
-                                .rounded_full()
-                                .bg(rgb(0xffffff))
-                                .shadow_sm(),
-                        ),
-                )
+                .child(self.preference_switch(enabled))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     if s.active != Some(id) {
                         return;

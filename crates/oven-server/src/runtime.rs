@@ -35,8 +35,14 @@ impl Launch {
         opened.await?
     }
 }
-async fn open(server: &Server, root: PathBuf, id: Option<String>, amnesia: bool) -> Result<App> {
-    let mut builder = AppBuilder::new(root);
+async fn open(
+    browser: oven_app::browser::BrowserTool,
+    server: &Server,
+    root: PathBuf,
+    id: Option<String>,
+    amnesia: bool,
+) -> Result<App> {
+    let mut builder = AppBuilder::new(root).with_desktop_browser(browser);
     builder.load_config().await?;
     if !amnesia {
         builder.load_memory().await;
@@ -57,7 +63,8 @@ async fn run(
     rx: mpsc::Receiver<Request>,
     ready: oneshot::Sender<Result<App>>,
 ) {
-    let app = match open(&server, root, id, amnesia).await {
+    let (tool, host) = oven_app::browser::channel();
+    let app = match open(tool, &server, root, id, amnesia).await {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -69,7 +76,7 @@ async fn run(
         app.shutdown().await;
         return;
     }
-    super::session::run(app, rx, server.directory.clone()).await;
+    super::session::run(app, rx, server.directory.clone(), host).await;
     server
         .sessions
         .lock()

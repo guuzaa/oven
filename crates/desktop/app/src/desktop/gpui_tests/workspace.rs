@@ -653,3 +653,163 @@ fn files_and_long_document_tabs_fit_together_in_a_narrow_workspace(cx: &mut Test
         assert_eq!(field.text, "a");
     });
 }
+
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
+#[gpui::test]
+fn browser_tabs_and_pause_preserve_manual_control(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_keystrokes("secondary-shift-b b");
+    ui.chat(|chat, _, cx| {
+        chat.dock
+            .browser
+            .address
+            .update(cx, |field, cx| field.set("localhost:3000".into(), cx));
+    });
+    assert!(ui.cx.debug_bounds("browser-tabs").is_none());
+    click(&mut ui, "browser-new");
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(ui.cx.debug_bounds("browser-tabs").is_some());
+    ui.chat(|chat, _, cx| {
+        let b = &mut chat.dock.browser;
+        assert_eq!(b.numbers(), [1, 2]);
+        assert_eq!(b.number, 2);
+        assert!(b.address.read(cx).text.is_empty());
+    });
+    click(&mut ui, "browser-close");
+    ui.chat(|chat, _, cx| {
+        let b = &mut chat.dock.browser;
+        assert_eq!(b.number, 1);
+        assert_eq!(b.address.read(cx).text, "localhost:3000");
+    });
+    click(&mut ui, "browser-pause");
+    ui.chat(|chat, _, _| assert!(chat.dock.browser.paused));
+    click(&mut ui, "browser-pause");
+    ui.chat(|chat, _, _| assert!(!chat.dock.browser.paused));
+}
+
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
+#[gpui::test]
+fn browser_capsule_and_escape_interrupt_without_moving_the_viewport(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        chat.dock.width = px(crate::ui::workspace::MIN_DOCK);
+        cx.set_reduce_motion(true);
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b b");
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let viewport = ui.cx.debug_bounds("browser-viewport").unwrap();
+    let toolbar = ui.cx.debug_bounds("browser-toolbar").unwrap();
+    assert!(toolbar.size.height <= px(48.));
+    for control in [
+        "browser-new",
+        "open-external",
+        "browser-pause",
+        "browser-go",
+    ] {
+        let bounds = ui.cx.debug_bounds(control).unwrap();
+        assert!(bounds.left() >= toolbar.left() && bounds.right() <= toolbar.right());
+    }
+    for escape in [true, false] {
+        let token = oven_app::CancellationToken::new();
+        ui.chat(|chat, _, _| {
+            chat.dock.browser.paused = false;
+            chat.dock.browser.running = Some(token.clone());
+        });
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        let capsule = ui.cx.debug_bounds("browser-stop").unwrap();
+        assert!(capsule.bottom() <= toolbar.top());
+        assert!(capsule.right() <= ui.cx.debug_bounds("workspace-add").unwrap().left());
+        assert!(ui.cx.debug_bounds("browser-glow").is_some());
+        assert_eq!(ui.cx.debug_bounds("browser-viewport"), Some(viewport));
+        if escape {
+            ui.cx.simulate_keystrokes("escape");
+        } else {
+            click(&mut ui, "browser-stop");
+        }
+        assert!(token.is_cancelled());
+        ui.chat(|chat, _, _| assert!(chat.dock.browser.paused));
+        assert!(ui.cx.debug_bounds("browser-stop").is_none());
+        assert!(ui.cx.debug_bounds("browser-glow").is_none());
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[gpui::test]
+fn browser_call_opens_workspace_and_respects_rejection(cx: &mut TestAppContext) {
+    use oven_app::browser::BrowserAction;
+    let mut ui = Ui::new(cx);
+    let (tx, rx) = mpsc::channel(1);
+    let (enabled, watch) = tokio::sync::watch::channel(false);
+    ui.step(|s, _, cx| {
+        s.listen_browser(
+            s.active.unwrap(),
+            runtime::BrowserConnection {
+                requests: rx,
+                enabled,
+            },
+            cx,
+        )
+    });
+    assert!(*watch.borrow());
+    let (reply, mut result) = oneshot::channel();
+    tx.try_send(oven_client::BrowserRequest {
+        action: BrowserAction::Navigate {
+            url: "localhost:3000".into(),
+        },
+        reply,
+    })
+    .unwrap();
+    ui.cx.run_until_parked();
+    ui.chat(|chat, _, _| {
+        assert_eq!(chat.dock.active, Some(Tool::Browser));
+        assert!(chat.dock.browser.running.is_some());
+    });
+    ui.cx.simulate_prompt_answer("Cancel");
+    ui.cx.run_until_parked();
+    assert!(matches!(result.try_recv(),Ok(Err(msg)) if msg.contains("declined")));
+    ui.chat(|chat, _, cx| {
+        assert!(chat.dock.browser.running.is_none());
+        assert!(chat.dock.browser.address.read(cx).text.is_empty());
+    });
+}
+
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
+#[gpui::test]
+fn browser_permissions_follow_settings_in_open_chat(cx: &mut TestAppContext) {
+    use runtime::preferences::General;
+    let mut ui = Ui::new(cx);
+    let (tx, requests) = mpsc::channel(1);
+    let (enabled, watch) = tokio::sync::watch::channel(false);
+    ui.step(|s, _, cx| {
+        s.listen_browser(
+            s.active.unwrap(),
+            runtime::BrowserConnection { requests, enabled },
+            cx,
+        );
+        s.show_settings(cx);
+    });
+    click(&mut ui, "settings-section-Plugins");
+    click(&mut ui, "plugin-browser");
+    ui.step(|s, _, _| assert_eq!(s.preferences.section, Some(Section::Browser)));
+    click(&mut ui, "browser-setting-1");
+    click(&mut ui, "browser-setting-0");
+    ui.cx.run_until_parked();
+    assert!(!*watch.borrow());
+    ui.step(|_, _, cx| assert!(!cx.global::<General>().browser_use));
+    ui.cx.simulate_keystrokes("tab enter");
+    ui.cx.run_until_parked();
+    assert!(*watch.borrow());
+    ui.step(|s, _, cx| {
+        assert!(!cx.global::<General>().browser_screenshots);
+        s.close_settings(cx);
+    });
+    let (reply, mut result) = oneshot::channel();
+    tx.try_send(oven_client::BrowserRequest {
+        action: oven_app::browser::BrowserAction::Screenshot,
+        reply,
+    })
+    .unwrap();
+    ui.cx.run_until_parked();
+    assert!(matches!(result.try_recv(),Ok(Err(e)) if e.contains("disabled")));
+    ui.chat(|c, _, _| assert!(c.dock.browser.running.is_none()));
+}

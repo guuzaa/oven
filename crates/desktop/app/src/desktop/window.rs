@@ -88,6 +88,8 @@ impl Desktop {
         focus.focus(w, cx);
         cx.on_release(|d, cx| d.pictures.clear(cx)).detach();
         let mut desktop = Desktop {
+            #[cfg(any(target_os = "macos", windows))]
+            window: w.window_handle(),
             theme: crate::ui::current_theme(w, cx),
             lang: *cx.global::<Locale>(),
             usage: None,

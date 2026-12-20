@@ -10,6 +10,11 @@
 
 The local protocol stays at v1. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
 
+The optional `supports_browser` field in `Ready` advertises browser support.
+Desktop checks it on every connection, including a resume. A missing field
+disables browser messages for that connection. The server sends browser
+requests only after the controlling client opts in with `DesktopBrowser(true)`.
+
 ## Frame layout
 
 Every frame starts with a four-byte big-endian payload length. The 64 MiB limit still applies to the whole payload. A payload begins with JSON or one of two bytes that cannot begin JSON.

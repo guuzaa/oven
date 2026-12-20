@@ -107,6 +107,11 @@ wiremock = "0.6.5"
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = "=0.3.0"
 limn = { package = "limn-hl", version = "0.9", default-features = false, features = ["all-langs"] }
+block2 = "0.6.2"
+objc2-web-kit = { version = "0.3.2", default-features = false }
+# Must match Wry's WebView2 COM interfaces and callback types.
+webview2-com = "0.38.2"
+windows = "0.61.3"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false }
 objc2-app-kit = { version = "0.3.2", default-features = false }

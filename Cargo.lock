@@ -5192,6 +5192,8 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.23.1",
+ "block2 0.6.2",
  "chrono",
  "dunce",
  "embed-resource",
@@ -5205,6 +5207,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
+ "objc2-web-kit",
  "oven-app",
  "oven-client",
  "oven-host",
@@ -5229,6 +5232,8 @@ dependencies = [
  "url",
  "uuid",
  "vt100",
+ "webview2-com",
+ "windows 0.61.3",
  "windows-sys 0.61.2",
  "wry",
 ]
