@@ -228,6 +228,11 @@ impl App {
         rx
     }
 
+    /// For a session owner that also maintains an in-flight replay buffer.
+    pub fn subscribe_session(&self) -> mpsc::UnboundedReceiver<crate::SessionEvent> {
+        self.subscribers.subscribe_session()
+    }
+
     /// Subscribe to a bounded stream for views that may stop draining events.
     /// On `Lagged`, resubscribe before reading [Self::state].
     /// Transient deltas are not replayed. Use [Self::subscribe] for lossless consumers.

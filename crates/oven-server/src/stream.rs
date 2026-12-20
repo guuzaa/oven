@@ -51,6 +51,14 @@ impl Stream {
 }
 
 fn payload_size(event: &AppEventKind) -> usize {
+    if let AppEventKind::InputStarted(oven_app::QueuedInput {
+        input: oven_app::Input::Images { images, text },
+        ..
+    })
+    | AppEventKind::ImagesRejected { images, text, .. } = event
+    {
+        return text.len() + images.iter().map(|image| image.bytes).sum::<usize>();
+    }
     if let AppEventKind::Agent(env) = event {
         match &env.event {
             AgentEvent::Stream(

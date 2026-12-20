@@ -1,6 +1,6 @@
 //! One ordered command queue per runtime. Neither directory subscribers nor
 //! disconnected clients participate in the FIFO controller order.
-use oven_app::{App, AppEventKind, AppState, CommandResult, Input};
+use oven_app::{App, AppEventKind, AppState, CommandResult, Input, SessionEvent};
 use oven_proto::local::{Action, Update};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -100,13 +100,7 @@ impl Members {
         }
     }
 
-    async fn call(
-        &mut self,
-        id: u64,
-        app: &App,
-        action: Action,
-        stream: &mut crate::stream::Stream,
-    ) {
+    async fn call(&mut self, id: u64, app: &App, action: Action) {
         let Some(out) = self.peers.iter().find(|p| p.0 == id).map(|p| p.1.clone()) else {
             return;
         };
@@ -121,8 +115,6 @@ impl Members {
                 Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
             )
         {
-            let echo = AppEventKind::InputStarted(input.clone());
-            stream.remember(&echo);
             let echo = Arc::new(Update::Echo(input.clone()));
             self.peers
                 .retain(|(peer_id, peer)| *peer_id == id || peer.try_send(echo.clone()).is_ok());
@@ -133,9 +125,19 @@ impl Members {
     }
 }
 
+pub(super) fn busy(state: &AppState) -> bool {
+    !state.levels.phase.is_idle()
+        || !state.queued_inputs.is_empty()
+        || state
+            .levels
+            .subagents
+            .iter()
+            .any(|node| node.status.is_active())
+}
+
 pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Directory) {
     let mut changes = app.watch_state();
-    let mut events = app.subscribe();
+    let mut events = app.subscribe_session();
     let mut last = snapshot(&app, false);
     let mut members = Members::default();
     let mut stream = crate::stream::Stream::default();
@@ -152,7 +154,18 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
             _ = async {
                 if let Some(deadline) = expires { tokio::time::sleep_until(deadline).await }
             }, if expires.is_some() => break,
-            Some(event) = events.recv() => {
+            Some(item) = events.recv() => {
+                let event = match item {
+                    SessionEvent::Published(event) => event,
+                    SessionEvent::HistoryCommitted => {
+                        stream.clear();
+                        continue;
+                    }
+                    SessionEvent::Submitted(input) => {
+                        stream.remember(&AppEventKind::InputStarted(input));
+                        continue;
+                    }
+                };
                 // Frontends rebuild on HistoryChanged. Publish the replacement
                 // history first, even when the watch notification is still queued.
                 if matches!(event.kind, AppEventKind::HistoryChanged { .. }) {
@@ -176,7 +189,7 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
                     members.join(id, out, &app, &stream);
                 }
                 Some(Request::Leave(id)) => members.remove(id),
-                Some(Request::Call(id, action)) => members.call(id, &app, action, &mut stream).await,
+                Some(Request::Call(id, action)) => members.call(id, &app, action).await,
             },
         }
         if changed || previous != members.controller() {
@@ -192,9 +205,7 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
         if !started {
             continue;
         }
-        let state = app.state();
-        let busy = !state.levels.phase.is_idle() || !state.queued_inputs.is_empty();
-        expires = members.close_at(busy);
+        expires = members.close_at(busy(&changes.borrow()));
         if expires.is_some_and(|d| d <= Instant::now()) {
             break;
         }
@@ -226,6 +237,62 @@ mod tests {
         m.remove(4);
         assert_eq!(m.close_at(true), Some(Instant::now() + GRACE));
         assert_eq!(m.close_at(false), Some(Instant::now()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_work_keeps_an_idle_session_alive_until_it_finishes() {
+        use oven_proto::{AgentId, AppPhase, NodeInfo, NodeStatus, TurnId};
+        let root = tempfile::tempdir().unwrap();
+        let seed = oven_app::AppBuilder::new(root.path())
+            .open_interactive()
+            .await
+            .unwrap();
+        let mut state = seed.state();
+        seed.shutdown().await;
+        state.levels.phase = AppPhase::Idle;
+        state.levels.session.id = Some("background".into());
+        state.levels.subagents = Arc::new(vec![NodeInfo {
+            id: AgentId(2),
+            name: "task#2".into(),
+            role: "task".into(),
+            label: "work".into(),
+            background: true,
+            parent: state.levels.agent_id,
+            status: NodeStatus::Pending,
+            usage: Default::default(),
+            tool_calls: 0,
+            steps: 0,
+            started_at: 0,
+            finished_at: None,
+        }]);
+        let (app, mut bridge) = App::connected(root.path().to_owned(), state, None, Vec::new());
+        let (tx, rx) = mpsc::channel(4);
+        let directory = crate::Directory::default();
+        let actor = tokio::spawn(run(app, rx, directory.clone()));
+        let (out, mut updates) = mpsc::channel(4);
+        tx.send(Request::Join(1, out)).await.unwrap();
+        updates.recv().await.unwrap();
+        tx.send(Request::Leave(1)).await.unwrap();
+        while updates.recv().await.is_some() {}
+        assert!(directory.0.borrow().values().any(|s| s.active));
+        tokio::time::advance(Duration::from_secs(30)).await;
+        bridge.state.send_modify(|s| {
+            Arc::make_mut(&mut s.levels.subagents)[0].status =
+                NodeStatus::Running { turn_id: TurnId(1) };
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(29)).await;
+        assert!(bridge.calls.try_recv().is_err());
+        bridge.state.send_modify(|s| {
+            Arc::make_mut(&mut s.levels.subagents)[0].status = NodeStatus::Completed;
+        });
+        let (action, reply) = tokio::time::timeout(Duration::from_millis(10), bridge.calls.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(action, Action::Detach));
+        reply.send(Ok(CommandResult::Applied)).unwrap();
+        actor.await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]

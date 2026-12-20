@@ -24,7 +24,7 @@ impl Directory {
             root: app.root().to_owned(),
             id,
             title: state.levels.session.title.clone(),
-            active: state.levels.phase.is_active(),
+            active: session::busy(state),
             waiting: state.pending_request.is_some(),
         };
         self.0.send_if_modified(|map| {

@@ -168,13 +168,19 @@ impl Runtime {
             });
             match input {
                 Some((input, deferred)) => {
-                    if deferred
-                        && matches!(
-                            input.input,
-                            Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
-                        )
-                    {
-                        self.emit(AppEventKind::InputStarted(input.clone()));
+                    if matches!(
+                        input.input,
+                        Input::Chat(_) | Input::Images { .. } | Input::Shell(_)
+                    ) {
+                        if deferred {
+                            self.emit(AppEventKind::InputStarted(input.clone()));
+                        } else {
+                            // Already echoed at submission. A late subscriber needs
+                            // it only once this input actually starts running.
+                            self.shared
+                                .events
+                                .replay_boundary(|| crate::SessionEvent::Submitted(input.clone()));
+                        }
                     }
                     self.handle(input).await
                 }
@@ -526,6 +532,9 @@ impl Runtime {
                 .map(SessionStore::state)
                 .unwrap_or_default();
         });
+        self.shared
+            .events
+            .replay_boundary(|| crate::SessionEvent::HistoryCommitted);
     }
 
     pub(crate) async fn apply_slash(&mut self, outcome: CommandOutcome) {

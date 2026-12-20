@@ -39,6 +39,7 @@ pub use capabilities::view::present_tool;
 pub use client::Headless;
 pub use core::config::McpServerConfig;
 pub use core::error::AppError;
+pub use core::event::SessionEvent;
 pub use core::mention::FileMentions;
 pub use core::provider::{provider_catalog, provider_models, verify};
 pub use core::session;

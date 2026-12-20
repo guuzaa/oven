@@ -197,6 +197,8 @@ async fn run() {
         .await
         .unwrap();
     check_images(&root).await;
+    #[cfg(unix)]
+    queued_shell_replay(&root).await;
     assert!(oven_client::open(&root, Some(&id), true).await.is_err());
     c.shutdown().await;
     fixture.join().unwrap();
@@ -337,4 +339,58 @@ async fn check_images(root: &std::path::Path) {
     );
     observer.shutdown().await;
     app.shutdown().await;
+}
+
+#[cfg(unix)]
+async fn queued_shell_replay(root: &std::path::Path) {
+    use oven_app::{AppEventKind, ShellEvent};
+    let a = oven_client::open(root, None, false).await.unwrap();
+    let id = a.session_id().unwrap();
+    let mut events = a.subscribe();
+    for marker in ["first", "second"] {
+        let command = format!(
+            "echo {marker}; i=0; while [ ! -f {marker}.ready ] && [ \"$i\" -lt 500 ]; do sleep 0.02; i=$((i+1)); done"
+        );
+        a.apply(Command::Schedule {
+            input: Input::Shell(command),
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap();
+    }
+    std::fs::write(root.join("first.ready"), "").unwrap();
+    loop {
+        let event = events.recv().await.unwrap();
+        if let AppEventKind::Shell(ShellEvent::Started { command }) = &event.kind
+            && command.starts_with("echo second")
+        {
+            break;
+        }
+    }
+    let b = oven_client::open(root, Some(&id), false).await.unwrap();
+    let state = b.state();
+    assert_eq!(state.history.len(), 1);
+    assert!(state.history[0].message.text().contains("first"));
+    let mut events = b.subscribe();
+    loop {
+        let event = events.recv().await.unwrap();
+        match &event.kind {
+            AppEventKind::InputStarted(input) => {
+                assert!(matches!(&input.input, Input::Shell(cmd) if cmd.starts_with("echo second")))
+            }
+            AppEventKind::Shell(ShellEvent::Started { command }) => {
+                assert!(command.starts_with("echo second"));
+                break;
+            }
+            AppEventKind::Shell(_) => panic!("completed shell leaked into live replay"),
+            _ => {}
+        }
+    }
+    std::fs::write(root.join("second.ready"), "").unwrap();
+    b.watch_state()
+        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() == 2)
+        .await
+        .unwrap();
+    b.shutdown().await;
+    a.shutdown().await;
 }
