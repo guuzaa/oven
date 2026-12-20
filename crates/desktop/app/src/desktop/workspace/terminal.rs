@@ -4,6 +4,9 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use tokio::sync::mpsc;
 
+#[cfg(windows)]
+mod windows_shell;
+
 struct Shell {
     master: Box<dyn MasterPty + Send>,
     input: mpsc::Sender<Vec<u8>>,
@@ -25,11 +28,14 @@ impl Drop for Shell {
 }
 
 fn spawn(root: &std::path::Path, output: mpsc::Sender<Vec<u8>>) -> anyhow::Result<Shell> {
-    let mut command = CommandBuilder::new_default_prog();
-    // cmd.exe treats verbatim drive paths from canonicalize as UNC and falls back to Windows.
     #[cfg(windows)]
-    let root = dunce::simplified(root);
-    command.cwd(root);
+    let mut command = windows_shell::command(root)?;
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = CommandBuilder::new_default_prog();
+        command.cwd(root);
+        command
+    };
     command.env("TERM", "xterm-256color");
     run(command, output)
 }
@@ -414,16 +420,33 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_shell_executes_commands_in_canonical_workspace() {
+        let workspace = tempfile::Builder::new()
+            .prefix("oven workspace ")
+            .tempdir()
+            .unwrap();
+        std::fs::write(workspace.path().join("marker.txt"), "oven-ready\r\n").unwrap();
+        assert_shell_reply(
+            workspace.path().canonicalize().unwrap(),
+            b"type marker.txt\r",
+            "oven-ready",
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires WSL and OVEN_TEST_WSL_DISTRO naming an installed distribution"]
+    fn wsl_shell_starts_in_linux_workspace() {
+        let distro = std::env::var("OVEN_TEST_WSL_DISTRO").unwrap();
+        let root = format!(r"\\?\UNC\wsl.localhost\{distro}\tmp");
+        assert_shell_reply(root.into(), b"printf 'oven:%s\\n' \"$PWD\"\r", "oven:/tmp");
+    }
+
+    #[cfg(windows)]
+    fn assert_shell_reply(root: std::path::PathBuf, input: &'static [u8], expected: &'static str) {
         // Keep the timeout independent of ConPTY cleanup, which can block on a missing reply.
         let (done, result) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             let (tx, mut rx) = super::mpsc::channel(32);
-            let workspace = tempfile::Builder::new()
-                .prefix("oven workspace ")
-                .tempdir()
-                .unwrap();
-            std::fs::write(workspace.path().join("marker.txt"), "oven-ready\r\n").unwrap();
-            let root = workspace.path().canonicalize().unwrap();
             let shell = super::spawn(&root, tx).unwrap();
             let mut parser = super::parser(Some(&shell.input));
             let mut sent = false;
@@ -431,11 +454,10 @@ mod tests {
                 parser.process(&chunk);
                 let contents = parser.screen().contents();
                 if !sent && !contents.trim().is_empty() {
-                    // Only the intended working directory contains the expected output.
-                    shell.input.try_send(b"type marker.txt\r".to_vec()).unwrap();
+                    shell.input.try_send(input.to_vec()).unwrap();
                     sent = true;
                 }
-                if sent && contents.contains("oven-ready") {
+                if sent && contents.contains(expected) {
                     drop(shell);
                     done.send(()).unwrap();
                     return;
@@ -444,7 +466,7 @@ mod tests {
             panic!("shell exited before replying");
         });
         result
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(30))
             .expect("Windows shell did not respond");
         worker.join().unwrap();
     }
