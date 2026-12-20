@@ -27,7 +27,7 @@ pnpm build
 ```
 
 Run `pnpm dev` for the static site. For distribution endpoints and live release
-data, build first and run `pnpm dlx wrangler dev`.
+data, build first and run `pnpm exec wrangler dev`.
 Astro dev and preview proxy `/latest` and `/dl/` to the public mirror. The downloads
 page links to GitHub Releases if release data is unavailable.
 Local installer snippets use the public hostname.
@@ -105,12 +105,12 @@ recover.
    hosted on Cloudflare for `custom_domain` to be created. `astro.config.ts`
    ships with `https://oven.paulden.site` as the fallback mirror, so update it
    when renaming the zone.
-2. `pnpm dlx wrangler login`
-3. `pnpm dlx wrangler secret put GITHUB_TOKEN` — optional but recommended: a
+2. From `web/`, run `pnpm install --frozen-lockfile` and `pnpm exec wrangler login`.
+3. `pnpm exec wrangler secret put GITHUB_TOKEN` — optional but recommended: a
    fine-grained PAT with public-repository read access lifts `/latest` and
    `/tags/<tag>` from 60 to 5000 requests per hour. With the 60 s cache they are
    hit a few times an hour.
-4. Build the [site](#site), then run `pnpm dlx wrangler deploy`
+4. Build the [site](#site), then run `pnpm exec wrangler deploy`.
 5. `DEFAULT_MIRROR` in `scripts/install.sh` and `scripts/install.ps1` already
    points at the zone. Setting `OVEN_MIRROR` (or `$env:OVEN_MIRROR`) to an empty
    string makes an install skip the mirror and go straight to GitHub.
