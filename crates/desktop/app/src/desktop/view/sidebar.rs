@@ -358,9 +358,8 @@ impl Desktop {
             let limit = self.sidebar.session_limit(&group.root);
             let mut shown = 0;
             for (j, item) in visible_sessions(&group.chats, limit, |item| {
-                matches!(item.target, Target::Live(id) if self.active == Some(id)
-                        || self.chats[&id].frame.levels.phase.is_active()
-                        || self.chats[&id].pending().is_some())
+                matches!(item.target, Target::Live(id) if self.active == Some(id))
+                    || self.sidebar.status(&item.target, &self.chats).is_some()
             }) {
                 folder = folder.child(self.session_row(j, item.clone(), cx));
                 shown += 1;
@@ -393,22 +392,8 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let t = self.sidebar_theme();
-        let (selected, status) = match &item.target {
-            Target::Live(i) => {
-                let chat = &self.chats[i];
-                (
-                    self.active == Some(*i) && !self.in_settings(),
-                    if chat.pending().is_some() {
-                        Some(Key::Waiting)
-                    } else if chat.frame.levels.phase.is_active() {
-                        Some(Key::Running)
-                    } else {
-                        None
-                    },
-                )
-            }
-            Target::Saved(..) => (false, None),
-        };
+        let selected = matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
+        let status = self.sidebar.status(&item.target, &self.chats);
         let caption = status.map(|key| self.t(key).to_owned()).or_else(|| {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))

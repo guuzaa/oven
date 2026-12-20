@@ -84,6 +84,8 @@ pub(super) struct Sidebar {
     pub revision: u64,
     remote: Vec<oven_client::Summary>,
     saved: runtime::ProjectHistory,
+    scan: u64,
+    last_scan: HashMap<PathBuf, u64>,
     // Hide deleted sessions even when an older history scan finishes later.
     removed: HashSet<String>,
     pub(super) recent: Arc<Vec<PathBuf>>,
@@ -126,6 +128,8 @@ impl Sidebar {
             loading_history: true,
             remote: Vec::new(),
             saved: Default::default(),
+            scan: 0,
+            last_scan: HashMap::new(),
             removed: Default::default(),
             expanded: Default::default(),
             pins: Pins {
@@ -147,20 +151,69 @@ impl Sidebar {
         self.open && (!self.expanded.is_empty() || self.filtering)
     }
     pub fn directory(&mut self, list: Vec<oven_client::Summary>) -> Vec<PathBuf> {
-        let roots = self
-            .remote
-            .iter()
-            .filter(|old| !list.iter().any(|new| new.id == old.id))
-            .map(|s| s.root.clone())
-            .collect();
+        let mut roots = HashSet::new();
+        for old in &self.remote {
+            if !list
+                .iter()
+                .any(|new| new.root == old.root && new.id == old.id)
+            {
+                roots.insert(old.root.clone());
+            }
+        }
+        for new in list.iter().filter(|s| !s.active) {
+            let old = self
+                .remote
+                .iter()
+                .find(|s| s.root == new.root && s.id == new.id);
+            // A short turn may finish before we see its active notification.
+            if old.is_some_and(|s| s.active) || new.persisted && !old.is_some_and(|s| s.persisted) {
+                roots.insert(new.root.clone());
+            }
+        }
         self.merge_recent(
             list.iter()
-                .filter(|s| s.active)
+                .filter(|s| s.active || s.persisted)
                 .map(|s| s.root.clone())
                 .collect(),
         );
         self.remote = list;
-        roots
+        roots.into_iter().collect()
+    }
+    fn remote_status(&self, root: &Path, id: &str) -> Option<Key> {
+        self.remote
+            .iter()
+            .find(|s| s.root == root && s.id == id && s.active)
+            .map(|s| {
+                if s.waiting {
+                    Key::Waiting
+                } else {
+                    Key::Running
+                }
+            })
+    }
+    pub(super) fn status(&self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> Option<Key> {
+        let chat = match target {
+            Target::Saved(root, id) => return self.remote_status(root, id),
+            Target::Live(i) => &live[i],
+        };
+        // Hidden chats keep drafts and their last frame, but are unsubscribed.
+        if chat.visible.as_ref().is_some_and(|v| !*v.borrow()) {
+            return self.remote_status(&chat.root, chat.frame.levels.session.id.as_deref()?);
+        }
+        if chat.pending().is_some() {
+            Some(Key::Waiting)
+        } else if chat.frame.levels.phase.is_active()
+            || chat
+                .frame
+                .levels
+                .subagents
+                .iter()
+                .any(|n| n.status.is_active())
+        {
+            Some(Key::Running)
+        } else {
+            None
+        }
     }
     pub fn merge_recent(&mut self, roots: Vec<PathBuf>) {
         self.invalidate();
@@ -221,8 +274,22 @@ impl Sidebar {
         self.saved.get(root)
     }
     pub fn update_history(&mut self, entries: runtime::ProjectHistory) {
+        self.finish_scan(0, entries);
+    }
+    pub fn begin_scan(&mut self) -> u64 {
+        self.scan += 1;
+        self.scan
+    }
+    pub fn finish_scan(&mut self, scan: u64, entries: runtime::ProjectHistory) {
         self.invalidate();
-        self.saved.extend(entries);
+        // The startup scan (0) or an earlier refresh can finish out of order.
+        for (root, rows) in entries {
+            let last = self.last_scan.entry(root.clone()).or_default();
+            if scan >= *last {
+                *last = scan;
+                self.saved.insert(root, rows);
+            }
+        }
     }
     pub fn remember(&mut self, root: PathBuf, id: String, item: runtime::SavedChat) {
         self.invalidate();
@@ -336,10 +403,6 @@ impl Sidebar {
         cx: &App,
     ) -> Vec<Group> {
         let query = self.search.read(cx).text.trim().to_lowercase();
-        let mut live_ids: std::collections::HashSet<_> = live
-            .values()
-            .filter_map(|c| c.frame.levels.session.id.as_deref())
-            .collect();
         let mut counts = HashMap::new();
         for path in self.recent.iter() {
             *counts.entry(path.file_name()).or_insert(0usize) += 1;
@@ -363,9 +426,17 @@ impl Sidebar {
                     return Some(group);
                 }
                 let chats = &mut group.chats;
+                let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
-                    if active != Some(i) && !self.draft_pinned(i) && c.unused_composer(cx) {
+                    if active != Some(i)
+                        && !self.draft_pinned(i)
+                        && c.unused_composer(cx)
+                        && self.status(&Target::Live(i), live).is_none()
+                    {
                         continue;
+                    }
+                    if let Some(id) = c.frame.levels.session.id.as_deref() {
+                        live_ids.insert(id);
                     }
                     let title = c.title(lang);
                     if folder_match || title.to_lowercase().contains(&query) {
@@ -386,8 +457,7 @@ impl Sidebar {
                         chats.push(std::rc::Rc::new(Item {
                             target: Target::Saved(root.clone(), remote.id.clone()),
                             pinned: self.pins.saved.contains(&remote.id),
-                            title: format!("{} {title}", if remote.waiting { "◉" } else { "●" })
-                                .into(),
+                            title: title.to_owned().into(),
                             modified: Some(std::time::SystemTime::now()),
                         }));
                     }

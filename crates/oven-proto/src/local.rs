@@ -28,6 +28,8 @@ pub struct Summary {
     pub root: PathBuf,
     pub id: String,
     pub title: Option<String>,
+    /// A fresh runtime has an ID before it has anything to list on disk.
+    pub persisted: bool,
     pub active: bool,
     pub waiting: bool,
 }

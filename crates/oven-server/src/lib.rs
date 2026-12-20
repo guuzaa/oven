@@ -24,6 +24,7 @@ impl Directory {
             root: app.root().to_owned(),
             id,
             title: state.levels.session.title.clone(),
+            persisted: app.session_id().is_some(),
             active: session::busy(state),
             waiting: state.pending_request.is_some(),
         };

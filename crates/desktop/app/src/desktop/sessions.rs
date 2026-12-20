@@ -172,16 +172,17 @@ impl Desktop {
         }
     }
 
-    pub(super) fn load_history(&self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn load_history(&mut self, roots: Vec<PathBuf>, cx: &mut Context<Self>) {
         if roots.is_empty() {
             return;
         }
+        let scan = self.sidebar.begin_scan();
         let task = self
             .workers
             .rt
             .spawn(async move { runtime::saved(&roots).await });
         Self::on_result(task, cx, move |s, result, _| match result {
-            Ok(entries) => s.sidebar.update_history(entries),
+            Ok(entries) => s.sidebar.finish_scan(scan, entries),
             Err(e) => s.error = Some(e.to_string().into()),
         });
     }
