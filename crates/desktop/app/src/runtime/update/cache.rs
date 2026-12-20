@@ -51,6 +51,34 @@ fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn prune_partials(dir: &Path) -> Result<()> {
+    for child in fs::read_dir(dir)? {
+        let child = child?;
+        let file = child.file_name();
+        let file = file.to_string_lossy();
+        if file.starts_with("oven-") && file.ends_with(".part") {
+            let meta = child.path().symlink_metadata()?;
+            if meta.is_file()
+                && plain(&meta)
+                && meta
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age >= MAX_PART_AGE)
+            {
+                fs::remove_file(child.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn remove_file(path: &Path) -> Result<()> {
+    if path.try_exists()? && path.symlink_metadata()?.is_file() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
 impl Cache {
     pub(super) fn open(root: PathBuf) -> Result<Self> {
         directory(root.parent().context("missing cache parent")?)?;
@@ -164,31 +192,11 @@ impl Cache {
                 continue;
             }
             let dir = entry.path();
-            for child in fs::read_dir(&dir)? {
-                let child = child?;
-                let file = child.file_name();
-                let file = file.to_string_lossy();
-                if file.starts_with("oven-") && file.ends_with(".part") {
-                    let meta = child.path().symlink_metadata()?;
-                    if meta.is_file()
-                        && plain(&meta)
-                        && meta
-                            .modified()?
-                            .elapsed()
-                            .is_ok_and(|age| age >= MAX_PART_AGE)
-                    {
-                        fs::remove_file(child.path())?;
-                    }
-                }
-            }
+            prune_partials(&dir)?;
             let order = version.cmp_precedence(threshold);
             if order.is_lt() || installed && order.is_eq() {
-                for file in [name, MANIFEST] {
-                    let path = dir.join(file);
-                    if path.try_exists()? && path.symlink_metadata()?.is_file() {
-                        fs::remove_file(path)?;
-                    }
-                }
+                remove_file(&dir.join(name))?;
+                remove_file(&dir.join(MANIFEST))?;
             } else if dir.join(name).try_exists()? {
                 candidates.push(version);
             }

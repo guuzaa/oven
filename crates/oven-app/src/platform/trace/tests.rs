@@ -709,6 +709,7 @@ async fn active_trace_allows_data_io_and_recovers_an_abandoned_lock() {
         .open(&path)
         .unwrap();
     data.try_lock().unwrap();
+    data.unlock().unwrap();
     drop(data);
     assert_eq!(
         read_trace(dir.path(), &id, None)
@@ -784,6 +785,8 @@ async fn pruning_reclaims_only_old_unlocked_run_files() {
     assert_eq!(prune_traces(dir.path(), Some(20), None).await.unwrap(), 0);
     assert!(!lock.exists() && !pending.exists());
     assert!(busy.exists() && peer.exists());
+    // A concurrent fork may keep a duplicate open until the child execs.
+    held.unlock().unwrap();
     drop(held);
     write_trace(dir.path()).await;
     assert!(!busy.exists() && !peer.exists());

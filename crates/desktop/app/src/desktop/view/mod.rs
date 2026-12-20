@@ -247,6 +247,49 @@ impl Desktop {
         ))
     }
 
+    fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut main = column()
+            .flex_1()
+            .relative()
+            .rounded_tl(px(ui::PANEL_RADIUS))
+            .rounded_bl(px(ui::PANEL_RADIUS))
+            .bg(rgb(t.page))
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_tl(px(ui::PANEL_RADIUS))
+                    .rounded_bl(px(ui::PANEL_RADIUS))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_b_1()
+                    .border_color(rgb(t.line).opacity(0.7)),
+            );
+        if active.is_some() {
+            main = main.child(self.regions.header.element(
+                self,
+                w,
+                cx,
+                div().h(px(ui::HEADER)).flex_shrink_0(),
+            ));
+        }
+        if self.navigation.loading() || self.branching {
+            main = main.child(t.muted(self.t(Key::Opening)).p_3());
+        }
+        main = main.children(self.open_error(cx));
+        if let Some(chat) = active {
+            if !chat.in_settings() {
+                main = main.children(self.alert(chat, cx));
+            }
+            main = main.child(self.workspace(w, chat, cx));
+        } else if !self.navigation.loading() {
+            main = main.child(self.welcome(cx));
+        }
+        main
+    }
+
     fn workspace(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
         let content = match chat.background_panel() {
             Panel::Providers => self.providers(w, chat, cx),
@@ -310,44 +353,7 @@ impl Render for Desktop {
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let active = self.active_chat();
-        let mut main = column()
-            .flex_1()
-            .relative()
-            .rounded_tl(px(ui::PANEL_RADIUS))
-            .rounded_bl(px(ui::PANEL_RADIUS))
-            .bg(rgb(t.page))
-            .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_tl(px(ui::PANEL_RADIUS))
-                    .rounded_bl(px(ui::PANEL_RADIUS))
-                    .border_t_1()
-                    .border_l_1()
-                    .border_b_1()
-                    .border_color(rgb(t.line).opacity(0.7)),
-            );
-        if active.is_some() {
-            main = main.child(self.regions.header.element(
-                self,
-                w,
-                cx,
-                div().h(px(ui::HEADER)).flex_shrink_0(),
-            ));
-        }
-        if self.navigation.loading() || self.branching {
-            main = main.child(t.muted(self.t(Key::Opening)).p_3());
-        }
-        main = main.children(self.open_error(cx));
-        if let Some(chat) = active {
-            if !chat.in_settings() {
-                main = main.children(self.alert(chat, cx));
-            }
-            main = main.child(self.workspace(w, chat, cx));
-        } else if !self.navigation.loading() {
-            main = main.child(self.welcome(cx));
-        }
+        let mut main = self.main_panel(w, active, cx);
         let dock = self.dock_view(w, cx);
         if dock.is_some() && self.dock_reserved(w) == px(0.) {
             main = main

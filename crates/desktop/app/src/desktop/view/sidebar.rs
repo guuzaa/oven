@@ -245,24 +245,11 @@ impl Desktop {
         if !actions.is_empty() {
             body = body.child(t.muted(self.t(Key::QuickActions)).px_2().py_1());
             for (i, key) in actions.into_iter().enumerate() {
-                let (icon, shortcut) = if key == Key::New {
-                    (
-                        Icon::New,
-                        if cfg!(target_os = "macos") {
-                            "⌘ N"
-                        } else {
-                            "Ctrl+N"
-                        },
-                    )
-                } else {
-                    (
-                        Icon::FolderOpen,
-                        if cfg!(target_os = "macos") {
-                            "⌘ O"
-                        } else {
-                            "Ctrl+O"
-                        },
-                    )
+                let (icon, shortcut) = match (key, cfg!(target_os = "macos")) {
+                    (Key::New, true) => (Icon::New, "⌘ N"),
+                    (Key::New, false) => (Icon::New, "Ctrl+N"),
+                    (_, true) => (Icon::FolderOpen, "⌘ O"),
+                    (_, false) => (Icon::FolderOpen, "Ctrl+O"),
                 };
                 let selected = self.sidebar.search_target == Some(SearchTarget::Action(key));
                 body = body.child(

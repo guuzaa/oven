@@ -84,6 +84,26 @@ fn atomic_temp_path(target: &Path) -> PathBuf {
     }
 }
 
+/// Lock a stable sidecar inode across the complete read/modify/rename cycle.
+/// The data file itself is replaced, so locking it would let writers race.
+pub fn lock_update(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    let file = std::fs::File::options()
+        .create(true)
+        .write(true)
+        .read(true)
+        .truncate(false)
+        .open(lock)?;
+    file.lock()?;
+    Ok(file)
+}
+
+pub async fn update_guard(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || lock_update(&path)).await?
+}
+
 #[cfg(test)]
 mod tests {
     use super::{PathError, resolve_within, write_atomic};
@@ -176,24 +196,4 @@ mod tests {
         assert!(resolve_within(root, r"\Windows\system32").is_err());
         assert!(resolve_within(root, r"D:\other").is_err());
     }
-}
-
-/// Lock a stable sidecar inode across the complete read/modify/rename cycle.
-/// The data file itself is replaced, so locking it would let writers race.
-pub fn lock_update(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    let mut lock = path.as_os_str().to_owned();
-    lock.push(".lock");
-    let file = std::fs::File::options()
-        .create(true)
-        .write(true)
-        .read(true)
-        .truncate(false)
-        .open(lock)?;
-    file.lock()?;
-    Ok(file)
-}
-
-pub async fn update_guard(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    let path = path.to_owned();
-    tokio::task::spawn_blocking(move || lock_update(&path)).await?
 }

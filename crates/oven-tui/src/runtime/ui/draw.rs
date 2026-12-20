@@ -66,18 +66,20 @@ impl Ui {
         if let Some(todos) = regions.todos {
             self.todos.draw(f, todos);
         }
-        if self.views.focused_id().is_some() && self.prompt.is_none() {
-            self.views
-                .draw_hint(f, regions.input, self.esc_action(), self.esc_armed());
+        if self.app.is_read_only() {
+            let hint = if self.views.focused_id().is_some() {
+                "Read-only · esc back · q exit · ↑↓ scroll"
+            } else {
+                "Read-only · q exit · ↑↓ scroll"
+            };
+            f.render_widget(Line::styled(hint, theme::dim()), regions.input);
             self.status.draw_bar(f, regions.status, &self.state);
             self.status.draw_reply_overlay(f, regions.transcript);
             return;
         }
-        if self.app.is_read_only() {
-            f.render_widget(
-                Line::styled("Read-only · q exit · waiting for control", theme::dim()),
-                regions.input,
-            );
+        if self.views.focused_id().is_some() && self.prompt.is_none() {
+            self.views
+                .draw_hint(f, regions.input, self.esc_action(), self.esc_armed());
             self.status.draw_bar(f, regions.status, &self.state);
             self.status.draw_reply_overlay(f, regions.transcript);
             return;

@@ -122,16 +122,21 @@ impl Ui {
             task.abort();
         }
         if self.app.is_read_only() {
+            if key.code == KeyCode::Esc && self.views.focused_id().is_some() {
+                self.views.close();
+                return false;
+            }
+            let transcript = self.views.focused().unwrap_or(&mut self.transcript);
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => return true,
                 KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     return true;
                 }
                 KeyCode::Up | KeyCode::Down => {
-                    self.transcript.scroll_lines(key.code == KeyCode::Up, 1)
+                    transcript.scroll_lines(key.code == KeyCode::Up, VIEWER_SCROLL_LINES)
                 }
                 _ => {
-                    self.transcript.handle_key(key, &self.state);
+                    transcript.handle_key(key, &self.state);
                 }
             }
             return false;

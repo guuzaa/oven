@@ -585,6 +585,25 @@ impl Desktop {
         }
         controls
     }
+    fn mention_popup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+        div()
+            .absolute()
+            .bottom(relative(1.))
+            .left_0()
+            .right_0()
+            .mb_2()
+            .child(ui::reveal(
+                self.mention_list(c, cx)
+                    .id("mention-list")
+                    .debug_selector(|| "mention-list".into())
+                    .occlude()
+                    .max_h(self.picker_height(w))
+                    .overflow_y_scroll()
+                    .track_scroll(&c.composer.mentions.scroll),
+                "mentions-enter",
+            ))
+    }
+
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
@@ -667,26 +686,7 @@ impl Desktop {
                             && c.mode_cursor.is_none()
                             && !c.model_menu
                             && c.composer.mentions.open(),
-                        |card| {
-                            card.child(
-                                div()
-                                    .absolute()
-                                    .bottom(relative(1.))
-                                    .left_0()
-                                    .right_0()
-                                    .mb_2()
-                                    .child(ui::reveal(
-                                        self.mention_list(c, cx)
-                                            .id("mention-list")
-                                            .debug_selector(|| "mention-list".into())
-                                            .occlude()
-                                            .max_h(self.picker_height(w))
-                                            .overflow_y_scroll()
-                                            .track_scroll(&c.composer.mentions.scroll),
-                                        "mentions-enter",
-                                    )),
-                            )
-                        },
+                        |card| card.child(self.mention_popup(w, c, cx)),
                     )
                     .when(c.model_menu || c.mode_cursor.is_some(), |card| {
                         let popup = div()

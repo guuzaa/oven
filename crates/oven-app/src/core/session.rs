@@ -25,6 +25,7 @@
 mod branch;
 mod title;
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -115,12 +116,22 @@ pub(crate) fn record_session_span(id: &str) {
     );
 }
 
+#[derive(Debug)]
+struct WriterLock(File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        // Closing our descriptor alone can leave the lock held by a child until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Session {
     id: String,
     path: PathBuf,
     // Held across JSONL replacement and shared by all runtime clones.
-    writer: Option<Arc<std::fs::File>>,
+    writer: Option<Arc<WriterLock>>,
 }
 
 impl Session {
@@ -163,7 +174,7 @@ impl Session {
             std::fs::TryLockError::WouldBlock => SessionError::Busy(self.id.clone()),
             std::fs::TryLockError::Error(e) => SessionError::Io(path, e),
         })?;
-        self.writer = Some(Arc::new(file));
+        self.writer = Some(Arc::new(WriterLock(file)));
         Ok(self)
     }
 
@@ -1036,6 +1047,9 @@ mod tests {
         let session = Session::open(dir.path(), "shared").await.unwrap();
         let writer = session.clone().lock_writer().await.unwrap();
         let other = writer.clone();
+        // A child between fork and exec still holds a duplicate descriptor.
+        #[cfg(unix)]
+        let _inherited = writer.writer.as_ref().unwrap().0.try_clone().unwrap();
         drop(writer);
         assert!(matches!(
             session.clone().lock_writer().await,

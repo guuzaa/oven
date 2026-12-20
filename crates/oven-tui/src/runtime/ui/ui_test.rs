@@ -529,23 +529,24 @@ async fn arrows_switch_the_open_subagent() {
     ui.app.shutdown().await;
 }
 
-#[tokio::test]
-async fn shift_up_scrolls_the_open_transcript() {
-    let root = tempdir::TempDir::new("oven-ui-viewer-shift-up").unwrap();
-    let mut ui = test_ui(&root).await;
+fn open_long_agent_transcript(ui: &mut Ui) -> oven_app::AgentId {
     let agent = running("alpha");
     let id = agent.id;
-    ui.views.mirror(std::slice::from_ref(&agent));
+    ui.views.mirror(&[agent]);
     ui.views.focus(id);
     let body = (0..40)
         .map(|i| format!("line-{i:02}"))
         .collect::<Vec<_>>()
         .join("\n");
-    ui.views
-        .focused()
-        .expect("the viewer is open")
-        .push_shell_output(&body, true);
+    ui.views.transcript(id).push_shell_output(&body, true);
+    id
+}
 
+#[tokio::test]
+async fn shift_up_scrolls_the_open_transcript() {
+    let root = tempdir::TempDir::new("oven-ui-viewer-shift-up").unwrap();
+    let mut ui = test_ui(&root).await;
+    let id = open_long_agent_transcript(&mut ui);
     let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
     terminal.draw(|f| ui.draw(f)).unwrap();
     let before = buffer_text(terminal.backend().buffer());
@@ -562,6 +563,35 @@ async fn shift_up_scrolls_the_open_transcript() {
     let after = buffer_text(terminal.backend().buffer());
     assert_ne!(before, after, "a modified arrow scrolls; it is not dropped");
     ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn read_only_viewer_scrolls_the_visible_agent_and_returns_without_quitting() {
+    let root = tempdir::TempDir::new("oven-ui-reader-viewer").unwrap();
+    let app = test_app(&root).await;
+    let mut state = app.state();
+    app.shutdown().await;
+    state.levels.session.read_only = true;
+    let (reader, _bridge) = App::connected(root.path().to_owned(), state, None, vec![]);
+    let mut ui = Ui::new(reader);
+    open_long_agent_transcript(&mut ui);
+    let mut terminal = Terminal::new(TestBackend::new(80, 12)).unwrap();
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let before = buffer_text(terminal.backend().buffer());
+    assert!(before.contains(SCROLL_TAIL), "{before}");
+    assert!(!ui.handle_key(key(KeyCode::Up, KeyModifiers::NONE)));
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let after = buffer_text(terminal.backend().buffer());
+    assert!(!after.contains(SCROLL_TAIL), "{after}");
+    assert!(
+        after.contains("Read-only") && !after.contains("x stop"),
+        "{after}"
+    );
+    assert!(!ui.handle_key(key(KeyCode::Char('x'), KeyModifiers::NONE)));
+    assert!(ui.outbox.is_empty());
+    assert!(!ui.handle_key(esc()));
+    assert_eq!(ui.views.focused_id(), None);
+    assert!(ui.handle_key(key(KeyCode::Char('q'), KeyModifiers::NONE)));
 }
 
 #[tokio::test]

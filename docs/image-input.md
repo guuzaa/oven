@@ -39,7 +39,7 @@
 ## 数据流和边界
 
 1. [oven-app 图片导入](../crates/oven-app/src/images.rs) 在后台验证静态 PNG 或 JPEG，按方向旋转、重新编码，剪贴板像素转 PNG。每条 1–4 张，单张输入文件和处理结果各不超过 10 MiB、2400 万像素、最长边 16384 像素。每条处理后共 20 MiB。摘要对应实际保存的字节，原文件不受影响。
-2. [oven-proto](../crates/oven-proto/src/input.rs) 保留纯文本 Chat(String)，另有 Images { text, images }。ImageRef 包含摘要、格式、尺寸、字节数，以及仅限进程内的 ImageReader。草稿共享内存快照，已保存的消息按需从所属会话读取。序列化会跳过 reader。当前两端均在进程内提交，远程传输需要额外的附件上传和绑定步骤。
+2. [oven-proto](../crates/oven-proto/src/input.rs) 保留纯文本 Chat(String)，另有 Images { text, images }。ImageRef 包含摘要、格式、尺寸、字节数，以及仅限进程内的 ImageReader。草稿共享内存快照，已保存的消息按需从所属会话读取。序列化会跳过 reader。TUI 和 Desktop 通过[本地会话连接](../crates/oven-client/src/wire/attachments.rs)提交图片。草稿的图片字节紧跟在消息帧之后，接收端校验后重新绑定读取器。已保存的图片只传元数据，两端按需读取共享会话目录中的附件。
 3. [Runtime](../crates/oven-app/src/runtime/turn.rs) 检查模型能力和历史图片总量。保存时先写同目录临时文件再原子发布，复用已有文件前校验摘要。写图失败时不会调用模型。无持久化模式使用内存快照。
 4. [Agent](../crates/oven-agent/src/runtime/agent/request.rs) 把用户文字和有序图片放在一条消息中。普通请求和 compact 都只在临时请求中展开图片，不修改共享历史。整个上下文的图片原始字节上限为 32 MiB。模型输入校验暂按每张 1024 token 估算，实际用量以服务商返回为准。
 5. [Completions](../crates/oven-llm/src/provider/completions/encoder.rs) 对图文使用 text 和 image_url 数组，纯文本沿用字符串。[Responses](../crates/oven-llm/src/provider/responses/encoder.rs) 使用 input_text 和 input_image。未解析的引用会报错。两个编码器均无需访问本地路径。

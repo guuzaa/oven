@@ -664,12 +664,26 @@ impl EntityInputHandler for Field {
     }
 }
 
-fn reveal_cursor(scroll: &ScrollHandle, y: Pixels, w: &mut Window) {
-    let viewport = scroll.bounds();
-    let dy = (viewport.top() - y).max(px(0.)) + (viewport.bottom() - y - px(22.)).min(px(0.));
-    if dy != px(0.) {
-        scroll.set_offset(scroll.offset() + point(px(0.), dy));
-        w.refresh()
+impl Field {
+    fn reveal_cursor(&self, p: Point<Pixels>, cursor: usize, w: &mut Window) {
+        let scroll = &self.scroll;
+        let viewport = scroll.bounds();
+        let delta = if self.hint == Key::Search {
+            let dx = if cursor == 0 {
+                -scroll.offset().x
+            } else {
+                (viewport.left() - p.x).max(px(0.)) + (viewport.right() - p.x - px(2.)).min(px(0.))
+            };
+            point(dx, px(0.))
+        } else {
+            let dy = (viewport.top() - p.y).max(px(0.))
+                + (viewport.bottom() - p.y - px(22.)).min(px(0.));
+            point(px(0.), dy)
+        };
+        if delta != Point::default() {
+            scroll.set_offset(scroll.offset() + delta);
+            w.refresh()
+        }
     }
 }
 
@@ -703,7 +717,6 @@ impl Render for Field {
         let layout = text.layout().clone();
         let cursor = self.visual(self.cursor);
         let reveal = std::mem::take(&mut self.reveal);
-        let scroll = self.scroll.clone();
         let field = div().id("field");
         let field = self.edit_actions(field, cx);
         field
@@ -729,7 +742,7 @@ impl Render for Field {
                     .overflow_y_hidden()
             })
             .when(self.hint != Key::Search, |b| b.overflow_y_scroll())
-            .track_scroll(&scroll)
+            .track_scroll(&self.scroll)
             .line_height(px(22.))
             .text_size(px(14.))
             .cursor_text()
@@ -812,21 +825,7 @@ impl Render for Field {
                                 rgb(theme.accent),
                             ));
                             if reveal {
-                                if entity.read(cx).hint == Key::Search {
-                                    let viewport = scroll.bounds();
-                                    let dx = if cursor == 0 {
-                                        -scroll.offset().x
-                                    } else {
-                                        (viewport.left() - p.x).max(px(0.))
-                                            + (viewport.right() - p.x - px(2.)).min(px(0.))
-                                    };
-                                    if dx != px(0.) {
-                                        scroll.set_offset(scroll.offset() + point(dx, px(0.)));
-                                        w.refresh();
-                                    }
-                                } else {
-                                    reveal_cursor(&scroll, p.y, w);
-                                }
+                                entity.read(cx).reveal_cursor(p, cursor, w);
                             }
                         }
                         entity.update(cx, |s, _| s.layout = Some(layout));

@@ -340,7 +340,11 @@ mod tests {
                 assert!(report.contains("beta  1,000 tokens  (900 in, 100 out) · — cached"));
             }
         }
-        let summaries = summaries(Some(dir), now).await.unwrap();
+        assert_usage_summaries(summaries(Some(dir), now).await.unwrap(), now);
+        assert!(render(ctx, "today").await.unwrap_err().contains("Usage:"));
+    }
+
+    fn assert_usage_summaries(summaries: [UsageSummary; 4], now: u64) {
         for summary in &summaries {
             assert_eq!(
                 summary.trend.iter().map(|p| p.tokens).sum::<u64>(),
@@ -385,6 +389,5 @@ mod tests {
             summaries.map(|s| s.input + s.output),
             [2000, 3000, 4000, 5000]
         );
-        assert!(render(ctx, "today").await.unwrap_err().contains("Usage:"));
     }
 }
