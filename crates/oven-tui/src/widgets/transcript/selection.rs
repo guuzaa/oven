@@ -1,4 +1,7 @@
+use super::{Transcript, markdown::LineCopy};
+use icu_segmenter::WordSegmenter;
 use ratatui::text::{Line, Span};
+use std::ops::Range;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::kinds::LINE_PREFIX_WIDTH;
@@ -103,4 +106,77 @@ pub(super) fn highlight_line(
         }
     }
     Line::from(spans)
+}
+
+fn word_columns(body: &str, col: usize) -> Option<Range<usize>> {
+    let mut start = 0;
+    let mut x = 0;
+    for end in WordSegmenter::new_dictionary(Default::default()).segment_str(body) {
+        let next = x + body[start..end]
+            .chars()
+            .filter_map(UnicodeWidthChar::width)
+            .sum::<usize>();
+        if col < next {
+            return Some(x..next);
+        }
+        x = next;
+        start = end;
+    }
+    None
+}
+
+impl Transcript {
+    pub(super) fn word_at(&self, pos: SelPos) -> Option<(SelPos, SelPos)> {
+        let LineCopy::Markdown(md) = self.copy_at(pos.line) else {
+            let (prefix, body) = line_parts(self.line_at(pos.line)?);
+            let word = word_columns(&body, pos.col.checked_sub(prefix)?)?;
+            let at = |col| SelPos {
+                line: pos.line,
+                col: prefix + col,
+            };
+            return Some((at(word.start), at(word.end)));
+        };
+        let col = md.body_from + pos.col.checked_sub(md.origin)?;
+        if col >= md.body_to {
+            return None;
+        }
+
+        // A word can span multiple visual rows. Ignore gutters and hanging indents.
+        let mut first = pos.line;
+        while first > 0 && matches!(self.copy_at(first), LineCopy::Markdown(m) if m.body_from != 0)
+        {
+            first -= 1;
+        }
+        let mut body = String::new();
+        let mut windows = Vec::new();
+        for line in first..self.total_lines() {
+            let LineCopy::Markdown(m) = self.copy_at(line) else {
+                break;
+            };
+            if line > first && m.body_from == 0 {
+                break;
+            }
+            let spans = &self.line_at(line)?.spans;
+            let mut prefix = m.origin;
+            for span in spans {
+                if prefix == 0 {
+                    body.push_str(&span.content);
+                } else {
+                    prefix = prefix.saturating_sub(span.content.width());
+                }
+            }
+            windows.push((line, m));
+        }
+        let word = word_columns(&body, col)?;
+        let at = |col: usize, edge: usize| {
+            windows
+                .iter()
+                .find(|(_, m)| edge < m.body_to)
+                .map(|(line, m)| SelPos {
+                    line: *line,
+                    col: m.origin + col - m.body_from,
+                })
+        };
+        Some((at(word.start, word.start)?, at(word.end, word.end - 1)?))
+    }
 }

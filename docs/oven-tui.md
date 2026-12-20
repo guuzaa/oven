@@ -504,6 +504,10 @@ pin in one step.
 Expanding or collapsing a row re-anchors `top` afterwards, so the clicked header
 stays on its screen row instead of being scrolled away by the rewrap.
 
+Double-click a word in a reply to select it, including across soft wraps.
+Keep the button down and drag to extend the selection by whole words.
+Double-clicking a tool or thinking header still toggles its details.
+
 Drag-selecting with the mouse highlights by display width (`transcript/
 selection.rs` slices spans at column boundaries, so double-width glyphs copy
 correctly) and copies on release — via `arboard`, falling back to an OSC52 escape

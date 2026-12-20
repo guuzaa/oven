@@ -5,6 +5,7 @@ mod paste;
 use super::Theme;
 use crate::i18n::{Key, Locale};
 use gpui::{prelude::*, *};
+use icu_segmenter::WordSegmenter;
 use oven_app::images::ClipboardImages;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -63,7 +64,7 @@ fn byte(s: &str, units: usize) -> usize {
     s.len()
 }
 
-fn clicked_range(text: &str, index: usize, clicks: usize) -> Range<usize> {
+pub(crate) fn clicked_range(text: &str, index: usize, clicks: usize) -> Range<usize> {
     if clicks >= 3 {
         let mut line = line_range(text, index);
         if line.end < text.len() {
@@ -75,9 +76,17 @@ fn clicked_range(text: &str, index: usize, clicks: usize) -> Range<usize> {
         }
         return line;
     }
-    text.split_word_bound_indices()
-        .find(|(start, part)| *start + part.len() > index)
-        .map_or(index..index, |(start, part)| start..start + part.len())
+    let line = line_range(text, index);
+    let mut start = line.start;
+    for offset in WordSegmenter::new_dictionary(Default::default()).segment_str(&text[line.clone()])
+    {
+        let end = line.start + offset;
+        if end > index {
+            return start..end;
+        }
+        start = end;
+    }
+    index..index
 }
 
 fn line_range(text: &str, caret: usize) -> Range<usize> {
@@ -795,6 +804,7 @@ mod tests {
     fn multi_click_selects_unicode_words_or_entire_lines() {
         let text = "中文 café 👩‍💻\n下一行";
         assert_eq!(&text[clicked_range(text, 8, 2)], "café");
+        assert_eq!(&text[clicked_range(text, 3, 2)], "中文");
         assert_eq!(
             &text[clicked_range(text, text.find('💻').unwrap(), 2)],
             "👩‍💻"

@@ -392,8 +392,19 @@ fn transcript_item(
                 _ => activity::Page::whole(row),
             };
             let target = view.clone();
+            let clear = view.clone();
             div()
                 .id(("reply-page", index))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    let _ = clear.update(cx, |app, cx| {
+                        if let Some(chat) = style.current(app)
+                            && chat.reading.has_anchor()
+                        {
+                            chat.reading.clear_selection();
+                            cx.notify();
+                        }
+                    });
+                })
                 .w_full()
                 .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
                     let _ = target.update(cx, |s, cx| {

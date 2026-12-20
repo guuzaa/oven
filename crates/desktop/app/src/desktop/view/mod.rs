@@ -348,6 +348,11 @@ impl Render for Desktop {
             .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
             .on_key_down(cx.listener(Self::key))
+            .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, _| {
+                if e.button == MouseButton::Left && app.active.is_some() {
+                    app.reading_mut().end_drag();
+                }
+            }))
             .when(visible > px(0.), |root| {
                 root.child(self.sidebar_frame(w, visible, cx))
             })

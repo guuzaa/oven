@@ -222,6 +222,27 @@ impl Activity {
             .unwrap_or_else(|| self.live[position - self.items.len()])
     }
 
+    pub fn message_pages(&self, index: usize, row: &Row) -> impl Iterator<Item = Page> {
+        let pages = self.pages.get(&index).map_or_else(
+            || {
+                let start = self.live.partition_point(|item| item.raw() < index);
+                let end = self.live.partition_point(|item| item.raw() <= index);
+                &self.live[start..end]
+            },
+            Vec::as_slice,
+        );
+        let whole = Page::whole(row);
+        pages
+            .is_empty()
+            .then_some(whole)
+            .into_iter()
+            .chain(pages.iter().filter_map(move |item| match item {
+                Item::Page(_, page) => Some(*page),
+                Item::Row(_) => Some(whole),
+                Item::Summary { .. } => None,
+            }))
+    }
+
     pub fn refresh_live(&mut self, f: &Frame, list: &ListState, toggle: Option<usize>) {
         if let Some(first) = toggle {
             if !self.live_toggled.remove(&first) {

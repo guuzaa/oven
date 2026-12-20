@@ -403,8 +403,12 @@ impl Desktop {
             let n = &self.chats[&i].notes;
             n.selected.is_some() && !n.editing
         });
+        let reading = project && self.reading_focused(w);
+        let root = root.when(reading && self.reading_mut().has_anchor(), |r| {
+            r.on_action(cx.listener(|s, _: &SelectAll, _, cx| s.select_reading(cx)))
+        });
         root.when(
-            note || (project && self.reading_mut().has_selection()),
+            note || (reading && self.reading_mut().has_selection()),
             |r| {
                 r.on_action(cx.listener(|s, _: &CopyText, _, cx| {
                     if let Some(id) = s.memory_chat() {

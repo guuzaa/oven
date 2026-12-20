@@ -5793,3 +5793,31 @@ fn review_hook_separates_intermediate_and_discarded_answers() {
     assert!(!t.rows.iter().any(|r| r.text.contains("discarded")));
     assert!(t.rows.iter().any(|r| r.text == "stopped"));
 }
+
+#[test]
+fn double_click_copies_a_word_across_soft_wraps_and_preserves_markdown() {
+    let mut t = Transcript::new();
+    t.push_row(LineKind::Text, "中文 **long_identifier** tail");
+    ready(&mut t, Rect::new(0, 1, 14, 10));
+    let release = |t: &mut Transcript, col, row| {
+        let up = t.handle_mouse(
+            mouse(MouseEventKind::Up(MouseButton::Left), col, row),
+            &State::new(),
+        );
+        assert!(matches!(up, KeyResult::Action(Action::Notify(_))));
+    };
+    double_click(&mut t, 6, 1);
+    release(&mut t, 6, 1);
+    assert_eq!(t.selected_text().as_deref(), Some("中文"));
+
+    double_click(&mut t, 4, 2);
+    release(&mut t, 4, 2);
+    assert_eq!(t.selected_text().as_deref(), Some("**long_identifier**"));
+
+    double_click(&mut t, 4, 2);
+    release(&mut t, 3, 1);
+    assert_eq!(
+        t.selected_text().as_deref(),
+        Some("中文 **long_identifier**")
+    );
+}

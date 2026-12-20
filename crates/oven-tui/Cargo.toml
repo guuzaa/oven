@@ -9,6 +9,7 @@ rust-version = { workspace = true }
 workspace = true
 
 [dependencies]
+icu_segmenter.workspace = true
 oven-models.workspace = true
 ansi-to-tui = { workspace = true }
 oven-llm = { workspace = true }

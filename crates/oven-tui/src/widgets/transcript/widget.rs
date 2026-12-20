@@ -59,6 +59,12 @@ struct StreamPrefix {
     visual_rows: usize,
 }
 
+#[derive(PartialEq)]
+enum Click {
+    Header(usize),
+    Text(SelPos),
+}
+
 pub struct Transcript {
     pub(super) rows: Vec<Row>,
     pub(super) wrapped: Vec<Line<'static>>,
@@ -86,7 +92,8 @@ pub struct Transcript {
     select_head: Option<SelPos>,
     pub(super) dragging: bool,
     hovered_collapsible: Option<Header>,
-    last_collapsible_click: Option<(Header, Instant)>,
+    last_click: Option<(Click, Instant)>,
+    word_anchor: Option<(SelPos, SelPos)>,
     /// Thinking and tool calls since the last visible text. One burst inside
     /// it sums tool counts across steps.
     activity: Activity,
@@ -125,7 +132,8 @@ impl Transcript {
             select_head: None,
             dragging: false,
             hovered_collapsible: None,
-            last_collapsible_click: None,
+            last_click: None,
+            word_anchor: None,
             activity: Activity::default(),
             activity_row: None,
             pending_questions: BTreeMap::new(),
@@ -550,6 +558,7 @@ impl Transcript {
             self.clear_selection();
             return;
         };
+        self.word_anchor = self.word_anchor.and_then(|(a, b)| Some((map(a)?, map(b)?)));
         self.select_anchor = Some(anchor);
         self.select_head = Some(head);
     }
@@ -1178,6 +1187,9 @@ impl Transcript {
         let last = total - 1;
         let anchor = self.select_anchor.map(|pos| self.clamp_pos(pos, last));
         let head = self.select_head.map(|pos| self.clamp_pos(pos, last));
+        self.word_anchor = self
+            .word_anchor
+            .map(|(a, b)| (self.clamp_pos(a, last), self.clamp_pos(b, last)));
         self.select_anchor = anchor;
         self.select_head = head;
     }
@@ -1185,8 +1197,10 @@ impl Transcript {
     /// Keeps a drag alive across a row's rewrap: lines at or below the row
     /// moved with it, the ones above it stayed put, so both ends follow.
     fn shift_selection(&mut self, edge: usize, delta: isize) {
-        self.select_anchor = self.select_anchor.map(|pos| shift_pos(pos, edge, delta));
-        self.select_head = self.select_head.map(|pos| shift_pos(pos, edge, delta));
+        let shift = |pos| shift_pos(pos, edge, delta);
+        self.word_anchor = self.word_anchor.map(|(a, b)| (shift(a), shift(b)));
+        self.select_anchor = self.select_anchor.map(shift);
+        self.select_head = self.select_head.map(shift);
         self.reanchor_selection();
     }
 
@@ -1204,19 +1218,38 @@ impl Transcript {
     }
 
     fn clear_selection(&mut self) {
+        self.word_anchor = None;
         self.select_anchor = None;
         self.select_head = None;
         self.dragging = false;
     }
 
     fn begin_selection(&mut self, column: u16, row: u16) {
+        self.clear_selection();
         if self.total_lines() == 0 {
-            self.clear_selection();
             return;
         }
         let pos = self.pos_at(column, row);
-        self.select_anchor = Some(pos);
-        self.select_head = Some(pos);
+        let header = self.collapsible_header_at(column, row);
+        let target = header
+            .as_ref()
+            .map_or(Click::Text(pos), |(_, h)| Click::Header(h.line));
+        let double = self
+            .last_click
+            .take()
+            .is_some_and(|(last, at)| last == target && at.elapsed() <= DOUBLE_CLICK_TIMEOUT);
+        if double {
+            if let Some((row, hit)) = header {
+                self.toggle_collapsible(row, &hit);
+                return;
+            }
+            self.word_anchor = self.word_at(pos);
+        } else {
+            self.last_click = Some((target, Instant::now()));
+        }
+        let (start, end) = self.word_anchor.unwrap_or((pos, pos));
+        self.select_anchor = Some(start);
+        self.select_head = Some(end);
         self.dragging = true;
     }
 
@@ -1224,10 +1257,22 @@ impl Transcript {
         if self.total_lines() == 0 {
             return;
         }
-        self.select_head = Some(self.pos_at(column, row));
+        let pos = self.pos_at(column, row);
+        if let Some((start, end)) = self.word_anchor {
+            let (a, b) = if (start..end).contains(&pos) {
+                (start, end)
+            } else {
+                self.word_at(pos).unwrap_or((pos, pos))
+            };
+            self.select_anchor = Some(start.min(a));
+            self.select_head = Some(end.max(b));
+        } else {
+            self.select_head = Some(pos);
+        }
     }
 
     fn end_selection(&mut self) -> bool {
+        self.word_anchor = None;
         self.dragging = false;
         match self.selected_text() {
             Some(text) if clipboard::copy(&text) => true,
@@ -1368,7 +1413,7 @@ impl Transcript {
         Some((first_content, end))
     }
 
-    fn line_at(&self, idx: usize) -> Option<&Line<'static>> {
+    pub(super) fn line_at(&self, idx: usize) -> Option<&Line<'static>> {
         if idx < self.wrapped.len() {
             Some(&self.wrapped[idx])
         } else {
@@ -1556,7 +1601,7 @@ impl Transcript {
         self.stream_kind == LineKind::Text && !self.streaming.is_empty()
     }
 
-    fn copy_at(&self, idx: usize) -> LineCopy {
+    pub(super) fn copy_at(&self, idx: usize) -> LineCopy {
         if idx < self.wrapped.len() {
             self.copies.get(idx).cloned().unwrap_or(LineCopy::Visual)
         } else {
@@ -1636,29 +1681,11 @@ impl Transcript {
             MouseEventKind::Down(MouseButton::Left)
                 if in_area && self.follow_hint == Some(mouse.row) =>
             {
-                self.last_collapsible_click = None;
+                self.last_click = None;
                 self.resume_following();
                 KeyResult::Handled
             }
             MouseEventKind::Down(MouseButton::Left) if in_area => {
-                let header = self.collapsible_header_at(mouse.column, mouse.row);
-                let double = header
-                    .as_ref()
-                    .filter(|(_, hit)| {
-                        self.last_collapsible_click
-                            .as_ref()
-                            .is_some_and(|(last, at)| {
-                                last.line == hit.line && at.elapsed() <= DOUBLE_CLICK_TIMEOUT
-                            })
-                    })
-                    .map(|(row, hit)| (*row, hit.clone()));
-                if let Some((row, hit)) = double {
-                    self.last_collapsible_click = None;
-                    self.toggle_collapsible(row, &hit);
-                    self.clear_selection();
-                    return KeyResult::Handled;
-                }
-                self.last_collapsible_click = header.map(|(_, hit)| (hit, Instant::now()));
                 self.begin_selection(mouse.column, mouse.row);
                 KeyResult::Handled
             }
@@ -1680,7 +1707,7 @@ impl Transcript {
                 let selected = self.normalized_sel().is_some();
                 let copied = self.end_selection();
                 if copied || selected {
-                    self.last_collapsible_click = None;
+                    self.last_click = None;
                 }
                 if copied {
                     KeyResult::Action(Action::Notify("Copied!".into()))

@@ -378,6 +378,13 @@ Wait for active turns to finish and close other clients writing to these chats.
 Switch back to any read-only chats before retrying. If another writer blocks
 deletion, your drafts and attachments remain available.
 
+In a reply, double-click a word or triple-click a line. Keep the button down
+and drag to extend the selection by whole words or lines. Shift-click to
+extend it to another point in the same reply, including across paragraphs,
+code blocks and table cells. After clicking text, press **⌘A** on macOS or
+**Ctrl+A** on Windows and Linux to select the whole reply. Press **Esc** to
+clear the selection. Copied table cells are separated by tabs.
+
 Right-click a message to copy it or a selected passage. In an input field,
 right-click to paste, or select text to also see Cut and Copy. Choose
 **Branch from here** below a saved answer to start a new chat ending with

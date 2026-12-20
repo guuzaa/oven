@@ -88,6 +88,11 @@ impl Desktop {
         {
             return;
         }
+        if k.key == "escape" && !cmd && self.dismiss_selection(w) {
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
             return;
         }
@@ -375,7 +380,7 @@ impl Desktop {
                     self.open(root, None, cx)
                 }
                 "b" => self.toggle_sidebar(w, cx),
-                "c" => self.reading_mut().copy(cx),
+                "c" if self.reading_focused(w) => self.reading_mut().copy(cx),
                 _ => return,
             }
             cx.stop_propagation();

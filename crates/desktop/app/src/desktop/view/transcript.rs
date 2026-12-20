@@ -2,6 +2,7 @@ use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::{desktop::chat::activity::Page, ui};
 mod files;
+mod passage;
 mod selection;
 mod syntax;
 pub use files::FileList;
@@ -127,7 +128,7 @@ pub struct Reading {
     pub(super) revision: u64,
     expanded: HashSet<usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
-    selection: Option<(BlockId, usize, usize, SharedString)>,
+    selection: Option<selection::Selection>,
 }
 impl Reading {
     pub fn end_turn(&mut self, start: usize) {
@@ -674,16 +675,16 @@ mod tests {
 
     #[test]
     fn right_click_selection_stays_in_its_message_and_block() {
-        let reading = super::Reading {
-            selection: Some(((4, 0, 1), 7, 1, "a中文b".into())),
-            ..Default::default()
-        };
+        let mut reading = super::Reading::default();
+        reading.begin((4, 0, 1), "a中文b".into(), 7..7, 1);
+        reading.extend((4, 0, 1), "a中文b", 1..1, false);
         assert_eq!(reading.selected(4), Some("中文"));
         assert_eq!(reading.selected(3), None);
         assert!(reading.contains((4, 0, 1), Some(4)));
         assert!(!reading.contains((4, 0, 2), Some(4)));
         assert!(!reading.contains((4, 425, 1), Some(4)));
         assert!(!reading.contains((4, 0, 1), Some(0)));
+        assert!(!reading.contains((4, 0, 1), Some(7)));
     }
 
     #[test]

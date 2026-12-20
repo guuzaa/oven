@@ -123,9 +123,9 @@ pub(super) struct MdLine {
 pub(super) struct MdCopy {
     source: Arc<str>,
     runs: Arc<[Run]>,
-    origin: usize,
-    body_from: usize,
-    body_to: usize,
+    pub(super) origin: usize,
+    pub(super) body_from: usize,
+    pub(super) body_to: usize,
     pub break_before: bool,
 }
 

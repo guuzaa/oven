@@ -463,3 +463,101 @@ fn measure_streaming_frames(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn answer_selection_tracks_words_lines_and_rendered_blocks(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, MouseDownEvent};
+
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.live = vec![Arc::new(Row::new(
+            RowKind::Assistant,
+            "**alpha** beta\nsecond\n\n中文 end",
+        ))];
+        chat.update(frame, cx);
+    });
+    let first = ui.cx.debug_bounds("text-0-0-0").unwrap();
+    let second = ui.cx.debug_bounds("text-0-0-1").unwrap();
+    let start = first.origin + point(px(1.), px(5.));
+    let end = second.origin + point(px(1.), px(5.));
+    let down = |position, click_count| MouseDownEvent {
+        position,
+        button: Left,
+        click_count,
+        ..Default::default()
+    };
+    let selected = |ui: &mut Ui| ui.chat(|c, _, _| c.reading.selected(0).map(str::to_owned));
+    ui.cx.simulate_event(down(end, 2));
+    assert_eq!(selected(&mut ui).as_deref(), Some("中文"));
+    ui.cx.simulate_mouse_move(start, Left, Default::default());
+    ui.cx.simulate_mouse_up(start, Left, Default::default());
+    // A new drag originating outside the answer must not move the previous selection.
+    ui.cx.simulate_mouse_move(end, Left, Default::default());
+    assert_eq!(
+        selected(&mut ui).as_deref(),
+        Some("alpha beta\nsecond\n中文")
+    );
+    ui.cx.simulate_keystrokes("secondary-c");
+    assert_eq!(cx.read_from_clipboard().unwrap().text(), selected(&mut ui));
+
+    ui.cx.simulate_event(down(start, 3));
+    ui.cx.simulate_mouse_up(start, Left, Default::default());
+    assert_eq!(selected(&mut ui).as_deref(), Some("alpha beta\n"));
+    ui.cx.simulate_click(
+        end,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(selected(&mut ui).as_deref(), Some("alpha beta\nsecond\n"));
+    ui.cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("alpha beta\nsecond\n中文 end")
+    );
+    ui.cx.simulate_keystrokes("escape");
+    assert_eq!(selected(&mut ui), None);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn answer_selection_copies_virtual_pages_once_and_follows_new_text(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let row = "| src/lib.rs | **中文** |\n";
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        let table = format!(
+            "File|Label\n--|--\n{}\n```rs\n    let answer = 42;\n```\n\nDone",
+            row.repeat(60)
+        );
+        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, table))];
+        chat.update(frame, cx);
+        chat.list.scroll_to(gpui::ListOffset::default());
+        assert!(matches!(chat.activity.item(1), Item::Page(_, _)));
+    });
+    let header = ui.cx.debug_bounds("text-0-0-0").unwrap();
+    ui.cx.simulate_click(header.center(), Default::default());
+    ui.cx.simulate_keystrokes("secondary-a secondary-c");
+    let expected = format!(
+        "File\tLabel\n{}    let answer = 42;\nDone",
+        "src/lib.rs\t中文\n".repeat(60)
+    );
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text(),
+        Some(expected.clone())
+    );
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0]).body.push_str(" now");
+        chat.update(frame, cx);
+        assert_eq!(chat.reading.selected(0), Some(expected.as_str()));
+    });
+    ui.cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text(),
+        Some(expected + " now")
+    );
+}
