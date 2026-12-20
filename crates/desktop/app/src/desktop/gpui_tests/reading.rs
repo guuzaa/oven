@@ -74,6 +74,105 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn only_the_final_reply_reserves_space_for_hover_actions(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.levels.session.id = Some("saved".into());
+        frame.levels.session.persisted = true;
+        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Hi"))];
+        let mut progress = Row::new(RowKind::Assistant, "Checking the file.");
+        progress.timestamp_ms = Some(1_800_000_001_000);
+        frame.live = vec![
+            Arc::new(Row::new(RowKind::Thinking(None), "Plan")),
+            Arc::new(progress),
+            Arc::new(Row::new(RowKind::Tool("read".into()), "ok")),
+        ];
+        chat.update(frame, cx);
+    });
+    let progress = ui.cx.debug_bounds("text-2-0-0").unwrap();
+    ui.cx
+        .simulate_mouse_move(progress.center(), None, Default::default());
+    assert!(ui.cx.debug_bounds("message-time-2").is_none());
+    let row = ui.chat(|chat, _, _| chat.list.bounds_for_item(2).unwrap());
+    assert_eq!(row.bottom() - progress.bottom(), progress.top() - row.top());
+
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        let rows = &mut Arc::make_mut(&mut frame.history).rows;
+        rows.append(&mut frame.live);
+        Arc::make_mut(&mut rows[2]).message_index = Some(1);
+        let mut reply = Row::new(RowKind::Assistant, "Done.");
+        reply.message_index = Some(3);
+        reply.timestamp_ms = Some(1_800_000_005_000);
+        rows.push(Arc::new(reply));
+        chat.update(frame, cx);
+        chat.activity
+            .toggle(1, &chat.frame.history.rows, &chat.list);
+    });
+    let progress = ui.cx.debug_bounds("text-2-0-0").unwrap();
+    ui.cx
+        .simulate_mouse_move(progress.center(), None, Default::default());
+    assert!(ui.cx.debug_bounds("branch-2").is_none());
+    assert!(ui.cx.debug_bounds("message-time-2").is_none());
+    let reply = ui.cx.debug_bounds("text-4-0-0").unwrap();
+    ui.cx
+        .simulate_mouse_move(reply.center(), None, Default::default());
+    assert!(ui.cx.debug_bounds("branch-4").is_some());
+    assert!(ui.cx.debug_bounds("message-time-4").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn reply_copy_and_time_wait_for_turn_completion(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Hi"))];
+        let mut reply = Row::new(RowKind::Assistant, "Hello");
+        reply.running = true;
+        reply.timestamp_ms = Some(1_800_000_005_000);
+        frame.live.push(Arc::new(reply));
+        chat.update(frame, cx);
+    });
+    let hover = |ui: &mut Ui| {
+        let reply = ui.cx.debug_bounds("text-1-0-0").unwrap();
+        ui.cx
+            .simulate_mouse_move(reply.center(), None, Default::default());
+    };
+    hover(&mut ui);
+    assert!(ui.cx.debug_bounds("message-copy-1").is_none());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        let reply = Arc::make_mut(&mut frame.live[0]);
+        reply.body.push('!');
+        reply.running = false;
+        chat.update(frame, cx);
+    });
+    hover(&mut ui);
+    assert!(ui.cx.debug_bounds("message-copy-1").is_none());
+    assert!(ui.cx.debug_bounds("message-time-1").is_none());
+
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Idle;
+        Arc::make_mut(&mut frame.history)
+            .rows
+            .append(&mut frame.live);
+        chat.update(frame, cx);
+    });
+    hover(&mut ui);
+    assert!(ui.cx.debug_bounds("message-copy-1").is_some());
+    assert!(ui.cx.debug_bounds("message-time-1").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let mut source = String::new();

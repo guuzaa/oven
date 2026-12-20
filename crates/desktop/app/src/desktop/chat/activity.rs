@@ -222,6 +222,13 @@ impl Activity {
             .unwrap_or_else(|| self.live[position - self.items.len()])
     }
 
+    pub fn is_final_reply(&self, index: usize) -> bool {
+        let end = self.turns.partition_point(|turn| turn.user < index);
+        self.turns[..end]
+            .last()
+            .is_some_and(|turn| turn.reply == Some(index))
+    }
+
     pub fn message_pages(&self, index: usize, row: &Row) -> impl Iterator<Item = Page> {
         let pages = self.pages.get(&index).map_or_else(
             || {
@@ -486,6 +493,9 @@ mod tests {
         }
         let mut activity = Activity::default();
         activity.rebuild(&rows);
+        assert!(!activity.is_final_reply(1));
+        assert!(!activity.is_final_reply(3));
+        assert!(activity.is_final_reply(4));
         assert!(matches!(
             activity.items.as_slice(),
             [

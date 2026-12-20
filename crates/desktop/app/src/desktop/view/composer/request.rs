@@ -89,7 +89,7 @@ impl Desktop {
                         .track_scroll(&c.prompt.question)
                         .max_h(limit)
                         .overflow_y_scroll()
-                        .child(c.reading.row(
+                        .child(c.transcript_row(
                             c.frame.history.rows.len() + c.frame.live.len(),
                             &row,
                             (c.list.item_count(), activity::Page::whole(&row)),

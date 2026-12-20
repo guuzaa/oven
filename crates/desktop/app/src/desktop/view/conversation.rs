@@ -414,10 +414,7 @@ fn transcript_item(
                         cx.notify();
                     });
                 })
-                .child(
-                    c.reading
-                        .row(raw, row, (index, page), view.clone(), style, can_branch),
-                )
+                .child(c.transcript_row(raw, row, (index, page), view.clone(), style, can_branch))
                 .into_any_element()
         }
         Item::Summary {

@@ -1,5 +1,5 @@
 use super::markdown::{self, Block, Styles, Table, markdown};
-use super::{Activity, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::desktop::images;
 use crate::{desktop::chat::activity::Page, ui};
 mod files;
@@ -137,7 +137,9 @@ impl Reading {
         self.expanded.retain(|&i| i < start);
         self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
     }
+}
 
+impl Chat {
     fn branch_button(
         index: usize,
         key: Key,
@@ -167,7 +169,7 @@ impl Reading {
             })
     }
 
-    pub(super) fn row(
+    pub(super) fn transcript_row(
         &self,
         index: usize,
         row: &Row,
@@ -177,8 +179,13 @@ impl Reading {
         can_branch: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
-        if page.end < row.body.len() {
-            return self.assistant_message(index, row, page, view, style, None);
+        if page.end < row.body.len()
+            || (matches!(row.kind, RowKind::Assistant | RowKind::Stopped)
+                && (row.running || !self.activity.is_final_reply(index)))
+        {
+            return self
+                .reading
+                .assistant_message(index, row, page, view, style, None);
         }
         let mut actions = bar()
             .gap_0()
@@ -194,6 +201,7 @@ impl Reading {
                 lang.get(Key::Copy),
                 Icon::Copy.draw(15.).text_color(rgb(t.muted)),
             )
+            .debug_selector(move || format!("message-copy-{index}"))
             .w(px(30.))
             .on_click(move |_, _, cx| {
                 let _ = copy_view.update(cx, |s, cx| {
@@ -211,7 +219,8 @@ impl Reading {
                         .py_2()
                         .child(t.muted(lang.get(Key::Skipped)))
                 } else {
-                    self.user_message(index, row, view, style, actions.child(copy))
+                    self.reading
+                        .user_message(index, row, view, style, actions.child(copy))
                 };
                 message
                     .group("chat-message")
@@ -226,13 +235,17 @@ impl Reading {
                     .when_some(message_details(index, row, t), |b, details| {
                         b.child(details.ml_2())
                     });
-                self.assistant_message(index, row, page, view, style, Some(actions))
+                self.reading
+                    .assistant_message(index, row, page, view, style, Some(actions))
             }
-            RowKind::Thinking(_) | RowKind::Tool(_) => {
-                self.activity_row(index, row, position, view, style, copy)
-            }
+            RowKind::Thinking(_) | RowKind::Tool(_) => self
+                .reading
+                .activity_row(index, row, position, view, style, copy),
         }
     }
+}
+
+impl Reading {
     fn user_message(
         &self,
         index: usize,
@@ -348,7 +361,7 @@ impl Reading {
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
         let first = page.start == 0;
-        let last = actions.is_some();
+        let last = page.end == row.body.len();
         let mut message = column().id(("message", index)).w_full().flex_1().gap_2();
         if first && row.kind != RowKind::Assistant {
             let header = bar()
