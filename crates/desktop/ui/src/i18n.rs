@@ -116,6 +116,7 @@ catalog! {
     EditModelKeys:"↑ ↓ 选择模型，Enter 编辑配置","↑ ↓ to select a model, Enter to edit settings","↑ ↓ でモデルを選択、Enter で設定を編集","↑ ↓ 모델 선택, Enter 설정 편집";
     NoteStart:"还没有项目记忆。可以导入项目指令或参考资料。","No project notes yet. Import project instructions or reference material.","プロジェクトメモはまだありません。指示や参考資料を取り込めます。","프로젝트 메모가 없습니다. 프로젝트 지침이나 참고 자료를 가져올 수 있습니다.";
     Image:"图片","Image","画像","이미지";
+    ClosePreview:"关闭图片预览","Close image preview","画像プレビューを閉じる","이미지 미리보기 닫기";
     ImageMissing:"图片不可用","Image unavailable","画像を表示できません","이미지를 표시할 수 없습니다";
     Importing:"正在添加附件…","Adding attachments…","ファイルを添付中…","첨부 파일 추가 중…";
     Cut:"剪切","Cut","切り取り","잘라내기";

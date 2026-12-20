@@ -1365,7 +1365,7 @@ async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
     let root = tempdir::TempDir::new("oven-ui-images").unwrap();
     let mut ui = test_ui(&root).await;
     let image = oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap();
-    ui.finish_image(Ok(image.clone()));
+    ui.finish_images(Ok(vec![image.clone()]));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!ui.input.has_attachments());
     assert_eq!(
@@ -1376,7 +1376,7 @@ async fn image_inputs_stay_together_when_queued_and_support_empty_captions() {
         }
     );
     ui.state.busy = true;
-    ui.finish_image(Ok(image.clone()));
+    ui.finish_images(Ok(vec![image.clone()]));
     ui.input.paste("look");
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     let Some(Outbox::Command(Command::Schedule { input, .. })) = ui.outbox.pop() else {
@@ -1401,11 +1401,60 @@ async fn image_attach_accepts_spaces_and_detach_is_local() {
     ui.input.set_text("/attach two words.png");
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     let imported = ui.importing.take().unwrap().await.unwrap();
-    ui.finish_image(imported);
+    ui.finish_images(imported);
     assert_eq!(ui.input.images().cloned().collect::<Vec<_>>(), vec![image]);
     ui.input.paste("/detach 1");
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert!(!ui.input.has_attachments() && ui.outbox.is_empty());
+    ui.app.shutdown().await;
+}
+
+#[tokio::test]
+async fn pasted_files_preview_and_delete_without_leaving_draft_files() {
+    use oven_app::images::{ClipboardImages, from_rgba};
+
+    let root = tempdir::TempDir::new("oven-paste-files").unwrap();
+    let mut ui = test_ui(&root).await;
+    let first = from_rgba(2, 1, vec![80; 8]).unwrap();
+    let second = from_rgba(1, 1, vec![25; 4]).unwrap();
+    let paths = vec![
+        root.path().join("one.PNG"),
+        root.path().join("two words.png"),
+    ];
+    for (path, image) in paths.iter().zip([&first, &second]) {
+        std::fs::write(path, image.read().unwrap()).unwrap();
+    }
+    let files = ClipboardImages::from_paths(paths.clone()).unwrap();
+    ui.input.paste("比较");
+    ui.finish_images(files.load());
+    assert!(ui.input.images().eq([&first, &second]));
+    let draft = Arc::downgrade(&ui.input.images().next().unwrap().read().unwrap());
+
+    // The limit is checked before any image in an overflowing batch is inserted.
+    ui.finish_images(Ok(vec![second.clone(); 3]));
+    assert!(ui.input.images().eq([&first, &second]));
+    ui.handle_key(key(KeyCode::Left, KeyModifiers::NONE));
+    assert_eq!(ui.input.image_near_cursor(), Some(&first));
+    ui.handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT));
+    ui.preview = Some(ui.preview_task.take().unwrap().await.unwrap().unwrap());
+    let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    assert!(buffer_text(terminal.backend().buffer()).contains("Preview"));
+    ui.handle_term_event(crossterm::event::Event::Key(key(
+        KeyCode::Esc,
+        KeyModifiers::NONE,
+    )))
+    .unwrap();
+    assert!(ui.preview.is_none());
+    ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
+    assert!(draft.upgrade().is_none());
+    assert!(ui.input.images().eq([&second]));
+    ui.handle_key(key(KeyCode::Delete, KeyModifiers::NONE));
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(pop_input(&mut ui), Input::Chat("比较".into()));
+    for (path, image) in paths.iter().zip([first, second]) {
+        assert_eq!(std::fs::read(path).unwrap(), image.read().unwrap().as_ref());
+    }
     ui.app.shutdown().await;
 }
 
@@ -1416,8 +1465,8 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
     let first = oven_app::images::from_rgba(1, 1, vec![20; 4]).unwrap();
     let second = oven_app::images::from_rgba(1, 1, vec![80; 4]).unwrap();
     ui.input.paste("literal [image] [clipboard]");
-    ui.finish_image(Ok(first));
-    ui.finish_image(Ok(second.clone()));
+    ui.finish_images(Ok(vec![first]));
+    ui.finish_images(Ok(vec![second.clone()]));
     ui.handle_key(key(KeyCode::Left, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
@@ -1429,7 +1478,7 @@ async fn deleting_an_inline_image_only_sends_the_remaining_attachments() {
         }
     );
     ui.input.paste("only text");
-    ui.finish_image(Ok(second));
+    ui.finish_images(Ok(vec![second]));
     ui.handle_key(key(KeyCode::Backspace, KeyModifiers::NONE));
     ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(pop_input(&mut ui), Input::Chat("only text".into()));

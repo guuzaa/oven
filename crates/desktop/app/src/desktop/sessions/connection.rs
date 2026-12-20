@@ -172,11 +172,11 @@ impl Desktop {
         });
     }
 
-    fn observe_composer(&self, i: ChatId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn observe_composer(&self, i: ChatId, cx: &mut Context<Self>) {
         cx.subscribe(
             &self.chats[&i].composer.draft,
-            move |s, _, event: &crate::ui::input::PasteImage, cx| {
-                s.paste_image(i, event.0.clone(), cx);
+            move |s, _, event: &oven_app::images::ClipboardImages, cx| {
+                s.paste_images(i, event.clone(), cx);
             },
         )
         .detach();

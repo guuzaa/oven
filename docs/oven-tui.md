@@ -16,11 +16,16 @@ Run `/plugins reload` after changing plugin files. Use `/plugins disable <id>` t
 
 ## Images
 
-Use `/attach <path>` for a PNG or JPEG, or `/paste-image` (Ctrl+V) for the
-local clipboard. Each attachment appears as a highlighted `[image]` in the
+Use `/attach <path>` for a PNG or JPEG. Press Ctrl+V or enter `/paste-image`
+to paste a screenshot or copied PNG or JPEG files from the clipboard of
+the machine running Oven. Each message can contain up to four images.
+Each attachment appears as a highlighted `[image]` in the
 composer. The arrow keys skip the whole tag. Backspace or Delete removes
 the corresponding attachment in one keystroke. Manually typed tags remain
-plain text. Press Enter with or without a caption. Use `/detach N`
+plain text. Press Alt+P to preview the image before the cursor, or the first
+image if the cursor precedes them all. Press any key to close the preview.
+Removing a draft image leaves no attachment on disk and keeps the original
+file intact. Press Enter with or without a caption. Use `/detach N`
 to remove an attachment and `/preview N` to inspect the draft or the most
 recent image message. Numbering starts at 1. Images queued during a turn
 start a separate turn. See [image storage](image-input.md) for limits and backup.

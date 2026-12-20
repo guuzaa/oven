@@ -33,6 +33,12 @@ impl InputView {
         })
     }
 
+    pub(crate) fn image_near_cursor(&self) -> Option<&ImageRef> {
+        let cursor = cursor_byte(&self.text(), self.textarea.cursor());
+        let preceding = self.attachments.partition_point(|a| a.start < cursor);
+        self.images().nth(preceding.saturating_sub(1))
+    }
+
     pub(crate) fn set_image_draft(&mut self, text: &str, images: Vec<ImageRef>) {
         self.set_text(text);
         for image in images {

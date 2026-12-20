@@ -8,6 +8,9 @@ rust-version = { workspace = true }
 [lints]
 workspace = true
 
+[features]
+clipboard-bitmaps = ["image/bmp", "image/tiff", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation"]
+
 [dependencies]
 reqwest.workspace = true
 # rmcp uses the 0.13 client for streamable HTTP.
@@ -39,6 +42,11 @@ nucleo = { workspace = true }
 nucleo-matcher = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
+objc2-foundation = { workspace = true, optional = true, features = ["std", "NSArray", "NSData", "NSString", "NSEnumerator"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }

@@ -1,7 +1,12 @@
 use super::{Command, Outbox, Ui};
+use crate::platform::clipboard;
 use crate::widgets::input::image_prompt;
 use oven_app::{Input, images};
 use oven_llm::{ImageRef, Role};
+use ratatui::{
+    style::{Color, Style},
+    text::{Line, Span},
+};
 
 impl Ui {
     pub(super) fn load_image(&mut self, path: Option<std::path::PathBuf>) {
@@ -10,29 +15,22 @@ impl Ui {
                 .set_reply("Wait for the import or remove an image with /detach N".into());
             return;
         }
-        self.importing = Some(tokio::task::spawn_blocking(move || {
-            if let Some(path) = path {
-                return images::from_file(&path);
-            }
-            let image = arboard::Clipboard::new()
-                .and_then(|mut c| c.get_image())
-                .map_err(|_| "No clipboard image. Use /attach <path> instead.")?;
-            images::from_rgba(
-                image.width as u32,
-                image.height as u32,
-                image.bytes.into_owned(),
-            )
+        self.importing = Some(tokio::task::spawn_blocking(move || match path {
+            Some(path) => images::from_file(&path).map(|image| vec![image]),
+            None => clipboard::paste_images(),
         }));
     }
 
-    pub(super) fn finish_image(&mut self, result: Result<ImageRef, String>) {
-        match result {
-            Ok(image) => {
-                let mut images: Vec<_> = self.input.images().cloned().collect();
-                images.push(image.clone());
-                match images::validate(&images) {
-                    Ok(()) => self.input.insert_image(image),
-                    Err(e) => self.status.set_reply(e),
+    pub(super) fn finish_images(&mut self, result: Result<Vec<ImageRef>, String>) {
+        let batch = result.and_then(|batch| {
+            let images: Vec<_> = self.input.images().chain(&batch).cloned().collect();
+            images::validate(&images)?;
+            Ok(batch)
+        });
+        match batch {
+            Ok(images) => {
+                for image in images {
+                    self.input.insert_image(image);
                 }
             }
             Err(e) => self.status.set_reply(e),
@@ -119,7 +117,7 @@ impl Ui {
     }
 }
 
-pub(super) struct Preview(Vec<ratatui::text::Line<'static>>);
+pub(super) struct Preview(Vec<Line<'static>>);
 
 impl Preview {
     pub(super) fn draw(&self, f: &mut ratatui::Frame<'_>) {
@@ -149,10 +147,6 @@ impl Preview {
 
 impl Ui {
     fn preview_image(&mut self, arg: &str) {
-        use ratatui::{
-            style::{Color, Style},
-            text::{Line, Span},
-        };
         let index = if arg.is_empty() {
             Some(0)
         } else {
@@ -178,6 +172,10 @@ impl Ui {
             self.status.set_reply("No image at that position".into());
             return;
         };
+        self.show_image(image);
+    }
+
+    pub(super) fn show_image(&mut self, image: ImageRef) {
         let (cols, rows) = crossterm::terminal::size().unwrap_or((80, 24));
         self.preview_task = Some(tokio::task::spawn_blocking(move || {
             let pixels = images::preview_pixels(

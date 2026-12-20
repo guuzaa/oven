@@ -372,16 +372,7 @@ impl Render for Desktop {
             .children(scenarios::observation::probe(cx));
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
         let root = root.when_some(self.preview.clone(), |root, image| {
-            root.child(
-                ui::backdrop(0x000000dd)
-                    .id("full-image")
-                    .p_8()
-                    .on_click(cx.listener(|s, _, _, cx| {
-                        s.preview = None;
-                        cx.notify();
-                    }))
-                    .child(images::picture(image, true, self.lang).size_full()),
-            )
+            root.child(self.image_preview(image, cx))
         });
         #[cfg(windows)]
         let root = {

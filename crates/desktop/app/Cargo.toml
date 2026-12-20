@@ -19,7 +19,7 @@ oven-host.workspace = true
 oven-server.workspace = true
 oven-models.workspace = true
 oven-ui.workspace = true
-oven-app = { workspace = true }
+oven-app = { workspace = true, features = ["clipboard-bitmaps"] }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }
 chrono = { workspace = true }
@@ -54,7 +54,7 @@ objc2-app-kit = { workspace = true, features = [
     "NSWorkspace", "objc2-core-foundation",
 ] }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSLocale", "NSString"] }
+objc2-foundation = { workspace = true, features = ["std", "NSLocale", "NSString"] }
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 [target.'cfg(windows)'.dependencies]

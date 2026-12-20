@@ -1,4 +1,4 @@
-use crate::desktop::{ChatId, Desktop, Key};
+use crate::desktop::{ChatId, Desktop, Key, Panel};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
 use oven_llm::ImageRef;
@@ -28,13 +28,6 @@ impl FileAttachment {
 impl Attachments {
     pub fn is_empty(&self) -> bool {
         self.images.is_empty() && self.files.is_empty()
-    }
-
-    pub fn image(image: ImageRef) -> Self {
-        Self {
-            images: vec![image],
-            files: Vec::new(),
-        }
     }
 
     fn load(paths: Vec<PathBuf>) -> Result<Self, String> {
@@ -139,7 +132,32 @@ impl Desktop {
         self.import_attachments(id, move || Attachments::load(paths), cx);
     }
 
-    pub(super) fn import_attachments(
+    pub(in crate::desktop) fn paste_images(
+        &mut self,
+        id: ChatId,
+        paste: images::ClipboardImages,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active != Some(id)
+            || self.preferences.open
+            || self.chats[&id].panel() != Panel::Chat
+            || self.chats[&id].pending().is_some()
+        {
+            return;
+        }
+        self.import_attachments(
+            id,
+            move || {
+                Ok(Attachments {
+                    images: paste.load()?,
+                    files: Vec::new(),
+                })
+            },
+            cx,
+        );
+    }
+
+    fn import_attachments(
         &mut self,
         id: ChatId,
         load: impl FnOnce() -> Result<Attachments, String> + Send + 'static,

@@ -1,7 +1,9 @@
-use crate::desktop::{ChatId, Desktop, Key, Locale, Panel};
+use crate::desktop::{ChatId, Desktop, Key, Locale};
+use crate::ui::{self, Icon};
 use gpui::{
-    App, Asset, Context, Div, ElementId, Image, ImageCacheError, ImageFormat, Img, KeyDownEvent,
-    ObjectFit, Pixels, RenderImage, Role, Size, Stateful, WeakEntity, Window, div, img, prelude::*,
+    App, Asset, ClickEvent, Context, Div, ElementId, Image, ImageCacheError, ImageFormat, Img,
+    KeyDownEvent, ObjectFit, Pixels, RenderImage, Role, Size, Stateful, WeakEntity, Window, div,
+    img, prelude::*, px, relative, rgb,
 };
 use oven_llm::ImageRef;
 use std::hash::{Hash, Hasher};
@@ -48,7 +50,7 @@ impl Asset for Picture {
     }
 }
 
-pub(in crate::desktop) fn picture(image: ImageRef, full: bool, lang: Locale) -> Img {
+fn picture(image: ImageRef, full: bool, lang: Locale) -> Img {
     let source = Picture(image, full);
     img(move |w: &mut Window, cx: &mut App| w.use_asset::<Picture>(&source, cx))
         .object_fit(ObjectFit::Contain)
@@ -84,6 +86,55 @@ pub(in crate::desktop) fn image_thumbnail(
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn image_preview(
+        &self,
+        image: ImageRef,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let t = self.theme;
+        let close = t
+            .icon_button(
+                "close-image-preview",
+                self.lang.get(Key::ClosePreview),
+                Icon::Close.draw(22.).text_color(rgb(t.ink)),
+            )
+            .debug_selector(|| "close-image-preview".into())
+            .absolute()
+            .top(px(20.))
+            .right(px(20.))
+            .size(px(40.))
+            .rounded_full()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.muted))
+            .shadow_md()
+            .on_click(cx.listener(Self::dismiss_image));
+
+        ui::backdrop(0x000000bb)
+            .id("full-image")
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .on_click(cx.listener(Self::dismiss_image))
+            .child(
+                div()
+                    .debug_selector(|| "image-preview-content".into())
+                    .w(relative(0.75))
+                    .h(relative(0.75))
+                    .max_w(px((image.width as f32).min(960.)))
+                    .max_h(px((image.height as f32).min(720.)))
+                    .child(picture(image, true, self.lang).size_full()),
+            )
+            .child(close)
+    }
+
+    fn dismiss_image(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.preview = None;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     pub(in crate::desktop) fn image_key(
         &mut self,
         e: &KeyDownEvent,
@@ -97,27 +148,6 @@ impl Desktop {
                 cx.notify();
             }
             cx.stop_propagation();
-        }
-    }
-
-    pub(in crate::desktop) fn paste_image(
-        &mut self,
-        id: ChatId,
-        bytes: Vec<u8>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.active == Some(id)
-            && !self.preferences.open
-            && self.chats[&id].panel() == Panel::Chat
-            && self.chats[&id].pending().is_none()
-        {
-            self.import_attachments(
-                id,
-                move || {
-                    oven_app::images::from_bytes(&bytes).map(super::attachments::Attachments::image)
-                },
-                cx,
-            );
         }
     }
 }

@@ -1,5 +1,7 @@
-//! Copying a selection out of the terminal: the system clipboard where there
-//! is one, and the OSC52 escape sequence where there is not.
+//! Local image paste and text copy, with an OSC52 fallback for copying.
+
+use oven_app::images::{self, ClipboardImages};
+use oven_llm::ImageRef;
 
 #[cfg(not(test))]
 use std::sync::mpsc;
@@ -11,6 +13,33 @@ use std::time::Duration;
 /// caller waits for it only this long before falling back to OSC52.
 #[cfg(not(test))]
 const COPY_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Called from the blocking import task, never from the terminal event loop.
+pub(crate) fn paste_images() -> Result<Vec<ImageRef>, String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("Cannot open clipboard: {e}"))?;
+    if let Ok(paths) = clipboard.get().file_list()
+        && !paths.is_empty()
+    {
+        return ClipboardImages::from_paths(paths)
+            .ok_or("Choose PNG or JPEG files to paste")?
+            .load();
+    }
+    // arboard only reads TIFF on macOS. Use the original PNG/JPEG when available.
+    #[cfg(target_os = "macos")]
+    if let Some(bitmaps) = ClipboardImages::macos_bitmaps() {
+        return bitmaps.load();
+    }
+    let image = clipboard
+        .get_image()
+        .map_err(|_| "No clipboard image. Use /attach <path> instead.")?;
+    let image = images::from_rgba(
+        image.width as u32,
+        image.height as u32,
+        image.bytes.into_owned(),
+    )?;
+    Ok(vec![image])
+}
 
 /// Whether the text reached a clipboard.
 #[cfg(not(test))]

@@ -73,10 +73,15 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
             d.chats[&id].composer.draft.update(cx, |f, cx| {
                 f.set("保存按钮上的字几乎看不见，是什么原因？".into(), cx)
             });
-            d.paste_image(id, include_bytes!("button.png").to_vec(), cx);
             Some(())
         },
     )?;
+    run.app
+        .write_to_clipboard(gpui::ClipboardItem::new_image(&gpui::Image::from_bytes(
+            gpui::ImageFormat::Png,
+            include_bytes!("button.png").to_vec(),
+        )));
+    run.app.simulate_keystrokes("secondary-v");
     let image = run.step(
         "When they send the question after the preview appears",
         |d, _, cx| {

@@ -1,14 +1,15 @@
 #[cfg(test)]
 mod gpui_tests;
 mod history;
+mod paste;
 use super::Theme;
 use crate::i18n::{Key, Locale};
 use gpui::{prelude::*, *};
+use oven_app::images::ClipboardImages;
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
-pub struct PasteImage(pub Vec<u8>);
-impl EventEmitter<PasteImage> for Field {}
+impl EventEmitter<ClipboardImages> for Field {}
 
 impl Focusable for Field {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -324,16 +325,13 @@ impl Field {
                 }
             }
             Key::Paste => {
-                let Some(item) = cx.read_from_clipboard() else {
+                let Some(mut item) = cx.read_from_clipboard() else {
                     return;
                 };
                 if self.hint == Key::Draft
-                    && let Some(bytes) = item.entries().iter().find_map(|entry| match entry {
-                        ClipboardEntry::Image(image) => Some(image.bytes.clone()),
-                        _ => None,
-                    })
+                    && let Some(images) = paste::take(&mut item, cx)
                 {
-                    cx.emit(PasteImage(bytes));
+                    cx.emit(images);
                 } else if let Some(text) = item.text() {
                     self.paste(&text, w, cx);
                 }

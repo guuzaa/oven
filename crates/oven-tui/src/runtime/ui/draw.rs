@@ -177,5 +177,10 @@ pub(super) fn composer_hint(
             Prompt::Keys(prompt.hint())
         }
     });
-    hint::composer(keys)
+    match hint::composer(keys) {
+        Some(hint::IDLE) if input.has_attachments() => {
+            Some("alt-p preview · enter send · alt-enter newline")
+        }
+        other => other,
+    }
 }

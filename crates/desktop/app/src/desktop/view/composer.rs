@@ -204,7 +204,8 @@ impl Desktop {
                     self.lang,
                     id,
                     cx.weak_entity(),
-                );
+                )
+                .debug_selector(move || format!("preview-image-{i}"));
                 (i, true, tile)
             });
         let files = attachments

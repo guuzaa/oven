@@ -38,7 +38,7 @@ pub struct Ui {
     plugin_notice: Option<Arc<String>>,
     preview: Option<images::Preview>,
     preview_task: Option<tokio::task::JoinHandle<Result<images::Preview, String>>>,
-    importing: Option<tokio::task::JoinHandle<Result<oven_llm::ImageRef, String>>>,
+    importing: Option<tokio::task::JoinHandle<Result<Vec<oven_llm::ImageRef>, String>>>,
     app: App,
     events: mpsc::UnboundedReceiver<Arc<AppEvent>>,
     /// The app's levels — phase, mode, model, subagents — which the UI reads
@@ -86,7 +86,7 @@ impl Ui {
             ("detach".into(), "Remove an image by number.".into()),
             (
                 "paste-image".into(),
-                "Attach the clipboard image (Ctrl+V).".into(),
+                "Attach clipboard images or copied image files (Ctrl+V).".into(),
             ),
         ]);
         commands
@@ -235,7 +235,7 @@ impl Ui {
                 }
                 result=async { self.importing.as_mut().unwrap().await }, if self.importing.is_some()=>{
                     self.importing=None;
-                    self.finish_image(result.map_err(|e|e.to_string()).and_then(|r|r));
+                    self.finish_images(result.map_err(|e|e.to_string()).and_then(|r|r));
                     dirty=true;
                 }
                 result=async {self.preview_task.as_mut().unwrap().await}, if self.preview_task.is_some()=>{

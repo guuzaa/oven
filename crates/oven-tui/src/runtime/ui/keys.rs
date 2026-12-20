@@ -117,6 +117,10 @@ impl Ui {
     }
 
     pub(super) fn handle_key(&mut self, key: KeyEvent) -> bool {
+        // Discard a pending preview if the user edits or removes its attachment.
+        if let Some(task) = self.preview_task.take() {
+            task.abort();
+        }
         if self.app.is_read_only() {
             match key.code {
                 KeyCode::Char('q') | KeyCode::Esc => return true,
@@ -152,6 +156,16 @@ impl Ui {
                 {
                     if let Some(command) = self.review.as_ref().and_then(|r| r.action.as_deref()) {
                         self.input.set_text(&format!("/plugins {command}"));
+                    }
+                    KeyResult::Handled
+                }
+                KeyCode::Char('p')
+                    if key.modifiers == KeyModifiers::ALT
+                        && self.input.overlay() == Overlay::None
+                        && self.input.has_attachments() =>
+                {
+                    if let Some(image) = self.input.image_near_cursor() {
+                        self.show_image(image.clone());
                     }
                     KeyResult::Handled
                 }

@@ -24,6 +24,9 @@ tui-textarea-2 = { workspace = true }
 unicode-width = { workspace = true, features = ["cjk"] }
 tokio = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+oven-app = { workspace = true, features = ["clipboard-bitmaps"] }
+
 [dev-dependencies]
 serde_json = { workspace = true }
 tempdir = { workspace = true }

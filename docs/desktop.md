@@ -352,8 +352,12 @@ chat’s menu. In chat, project and message menus, use ↑/↓ or Tab to choose
 an action, Enter to activate it and Esc to dismiss the menu. Esc in the
 search field clears the filter and restores the expanded folders.
 
-Use the paperclip or drop files onto the composer. Attach up to four PNG
-or JPEG images, including pasted screenshots. Click a thumbnail to enlarge it.
+Use the paperclip or drop files onto the composer. You can also paste a
+screenshot or copied PNG or JPEG files with **⌘V** on macOS or **Ctrl+V**
+on Windows and Linux. Attach up to four images per message. Click a thumbnail
+to enlarge it. To close the preview, click the upper-right × or the backdrop,
+or press Esc. Use the × on a thumbnail to remove it before sending. Unsent
+images stay in memory, and removing a thumbnail leaves the source file intact.
 Follow-up prompts send the images still in context to the selected model.
 For backup, keep the [attachment directory](image-input.md) with the JSONL file.
 

@@ -591,3 +591,108 @@ fn selecting_existing_chat_discards_only_unused_placeholders(cx: &mut TestAppCon
         assert!(!desktop.chats.contains_key(&pinned));
     });
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
+    use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
+
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.observe_composer(d.active.unwrap(), cx));
+    let bytes = include_bytes!("../../../tests/scenarios/button.png");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Button.PNG");
+    std::fs::write(&path, bytes).unwrap();
+    let expected = oven_app::images::from_file(&path).unwrap();
+
+    // A path copied as plain text stays text. A copied file becomes an attachment.
+    ui.cx
+        .write_to_clipboard(ClipboardItem::new_string("Button.PNG".into()));
+    ui.cx.simulate_keystrokes("secondary-v");
+    let mut item = ClipboardItem::new_string("Button.PNG".into());
+    item.entries
+        .push(ClipboardEntry::ExternalPaths(ExternalPaths(
+            vec![path.clone()].into(),
+        )));
+    ui.cx.write_to_clipboard(item);
+    ui.cx.simulate_keystrokes("secondary-v");
+    ui.cx.run_until_parked();
+    ui.chat(|chat, _, cx| {
+        assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG");
+        assert_eq!(
+            chat.composer.attachments.images.as_slice(),
+            std::slice::from_ref(&expected)
+        );
+    });
+
+    let image = Image::from_bytes(ImageFormat::Png, bytes.to_vec());
+    ui.cx.write_to_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::Image(image); 2],
+    });
+    ui.cx.simulate_keystrokes("secondary-v");
+    ui.cx.run_until_parked();
+    ui.chat(|chat, _, cx| {
+        assert_eq!(chat.composer.attachments.images, vec![expected.clone(); 3]);
+        assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG");
+    });
+    let thumbnail = ui.cx.debug_bounds("preview-image-1").unwrap();
+    ui.cx.simulate_click(thumbnail.center(), Default::default());
+    ui.step(|d, _, _| assert_eq!(d.preview.as_ref(), Some(&expected)));
+    let content = ui.cx.debug_bounds("image-preview-content").unwrap();
+    assert_eq!(
+        content.size,
+        gpui::size(px(expected.width as f32), px(expected.height as f32))
+    );
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| assert!(d.preview.is_none()));
+    let remove = ui.cx.debug_bounds("remove-image-1").unwrap();
+    ui.cx.simulate_click(remove.center(), Default::default());
+    ui.chat(|chat, _, _| assert_eq!(chat.composer.attachments.images.len(), 2));
+    for _ in 0..2 {
+        let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
+        ui.cx.simulate_click(remove.center(), Default::default());
+        ui.cx.run_until_parked();
+    }
+    ui.chat(|chat, _, cx| {
+        assert!(chat.composer.attachments.is_empty());
+        assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG");
+    });
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn image_preview_fits_the_window_and_has_a_visible_close_button(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+
+    let mut ui = Ui::new(cx);
+    let large = oven_app::images::from_rgba(1200, 900, vec![230; 1200 * 900 * 4]).unwrap();
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [
+            crate::minimum_size(),
+            gpui::size(px(1080.), px(760.)),
+            gpui::size(px(1800.), px(1200.)),
+        ] {
+            ui.cx.simulate_resize(size);
+            ui.step(|d, _, _| d.preview = Some(large.clone()));
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let image = ui.cx.debug_bounds("image-preview-content").unwrap();
+            let close = ui.cx.debug_bounds("close-image-preview").unwrap();
+            assert!(image.size.width > px(500.) && image.size.height > px(350.));
+            assert!(image.size.width <= (size.width * 0.75).min(px(960.)));
+            assert!(image.size.height <= (size.height * 0.75).min(px(720.)));
+            assert!(close.left() > image.right() && close.right() < size.width);
+            assert!(close.top() > px(0.) && close.bottom() < image.top());
+            assert_eq!(close.size, gpui::size(px(40.), px(40.)));
+            ui.cx.simulate_click(close.center(), Default::default());
+            ui.step(|d, _, _| assert!(d.preview.is_none()));
+        }
+    }
+}

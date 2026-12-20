@@ -12,6 +12,9 @@ use std::{
     sync::Arc,
 };
 
+mod clipboard;
+pub use clipboard::ClipboardImages;
+
 const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_PIXELS: u64 = 24_000_000;
 pub const MAX_IMAGES: usize = 4;
@@ -71,7 +74,34 @@ pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, String> {
     if bytes.len() > MAX_BYTES {
         return Err("Image exceeds 10 MiB".into());
     }
-    let (format, mut decoder) = decoder(bytes)?;
+    let (format, decoder) = decoder(bytes)?;
+    decode_snapshot(decoder, format)
+}
+
+// GPUI can supply uncompressed TIFF on macOS and BMP on Windows. Keep these
+// clipboard-only formats out of file import and persisted attachment decoding.
+#[cfg(feature = "clipboard-bitmaps")]
+fn from_clipboard(bytes: &[u8]) -> Result<ImageRef, String> {
+    use image::codecs::{bmp::BmpDecoder, tiff::TiffDecoder};
+
+    let reader = Cursor::new(bytes);
+    let mut bitmap: Box<dyn ImageDecoder + '_> = match image::guess_format(bytes) {
+        Ok(ImageFormat::Tiff) => Box::new(TiffDecoder::new(reader).map_err(|e| e.to_string())?),
+        Ok(ImageFormat::Bmp) => Box::new(BmpDecoder::new(reader).map_err(|e| e.to_string())?),
+        _ => return from_bytes(bytes),
+    };
+    let (width, height) = bitmap.dimensions();
+    dimensions(width, height)?;
+    bitmap
+        .set_limits(Limits::default())
+        .map_err(|e| e.to_string())?;
+    decode_snapshot(bitmap, ImageFormat::Png)
+}
+
+fn decode_snapshot(
+    mut decoder: impl ImageDecoder,
+    format: ImageFormat,
+) -> Result<ImageRef, String> {
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut pixels = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     pixels.apply_orientation(orientation);
@@ -309,6 +339,27 @@ mod tests {
                 preview_pixels(&imported, 4, 4).unwrap().dimensions(),
                 (4, 2)
             );
+        }
+    }
+
+    #[cfg(feature = "clipboard-bitmaps")]
+    #[test]
+    fn clipboard_bitmaps_become_previewable_png_snapshots() {
+        let pixels = DynamicImage::ImageRgb8(image::RgbImage::from_fn(4, 2, |x, y| {
+            image::Rgb([x as u8 * 30, y as u8 * 60, 128])
+        }));
+        for format in [ImageFormat::Tiff, ImageFormat::Bmp] {
+            let mut bitmap = Cursor::new(Vec::new());
+            pixels.write_to(&mut bitmap, format).unwrap();
+            let bytes = bitmap.get_ref();
+            assert!(from_bytes(bytes).is_err());
+            assert!(from_clipboard(&bytes[..8]).is_err());
+            let image = from_clipboard(bytes).unwrap();
+            assert_eq!(image.media_type, "image/png");
+            assert_eq!(preview_pixels(&image, 4, 2).unwrap(), pixels.to_rgb8());
+            let png = image.read().unwrap();
+            verify(&image, &png).unwrap();
+            assert!(thumbnail(&png, 2).is_ok());
         }
     }
 
