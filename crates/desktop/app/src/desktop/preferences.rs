@@ -62,6 +62,7 @@ pub(super) enum Dropdown {
     Mode,
     Language,
     Font,
+    Preset,
     Steps,
     Replies,
 }
@@ -76,6 +77,7 @@ impl Dropdown {
                 .as_ref()
                 .and_then(|name| fonts.iter().position(|f| f == name))
                 .map_or(0, |i| i + 1),
+            Self::Preset => g.preset as usize,
             Self::Steps => usize::from(g.expand_steps),
             Self::Replies => usize::from(g.all_replies),
         }
@@ -91,12 +93,13 @@ pub(super) enum GeneralControl {
 }
 
 impl GeneralControl {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Menu(Dropdown::Mode),
         Self::Menu(Dropdown::Language),
         Self::Theme(Appearance::Light),
         Self::Theme(Appearance::Dark),
         Self::Theme(Appearance::System),
+        Self::Menu(Dropdown::Preset),
         Self::Size(-1),
         Self::Size(1),
         Self::Menu(Dropdown::Font),
@@ -189,6 +192,7 @@ impl Desktop {
                     .checked_sub(1)
                     .map(|i| self.preferences.fonts[i].clone())
             }
+            Dropdown::Preset => g.preset = oven_ui::Preset::ALL[index],
             Dropdown::Steps => g.expand_steps = index == 1,
             Dropdown::Replies => g.all_replies = index == 1,
         }

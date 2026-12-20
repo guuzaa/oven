@@ -76,6 +76,8 @@ pub enum Appearance {
 pub struct General {
     pub mode: Option<oven_app::AgentMode>,
     pub appearance: Appearance,
+    #[serde(skip)]
+    pub preset: oven_ui::Preset,
     pub font_family: Option<String>,
     pub font_size: u8,
     pub expand_steps: bool,
@@ -87,6 +89,7 @@ impl Default for General {
         Self {
             mode: None,
             appearance: Appearance::System,
+            preset: oven_ui::Preset::default(),
             font_family: None,
             font_size: crate::ui::BODY as u8,
             expand_steps: false,
@@ -184,6 +187,12 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding) {
         .and_then(toml::Value::as_str)
         .and_then(Locale::parse);
     let mut general: General = table.clone().try_into().unwrap_or_default();
+    if let Some(id) = table.get("theme").and_then(toml::Value::as_str) {
+        general.preset = oven_ui::Preset::ALL
+            .into_iter()
+            .find(|preset| preset.id() == id)
+            .unwrap_or_default();
+    }
     let mut layout: Layout = table.try_into().unwrap_or_default();
     general.font_size = general
         .font_size
@@ -230,6 +239,7 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
             Appearance::Dark => "dark",
         };
         set(table, "appearance", appearance);
+        set(table, "theme", g.preset.id());
         if let Some(family) = g.font_family {
             set(table, "font_family", family);
         } else {

@@ -186,6 +186,11 @@ catalog! {
     System:"跟随系统","System","システム","시스템";
     DecreaseFont:"减小字号","Decrease font size","文字を小さくする","글꼴 크기 줄이기";
     IncreaseFont:"增大字号","Increase font size","文字を大きくする","글꼴 크기 늘리기";
+    ColorTheme:"界面风格","Color theme","配色テーマ","색상 테마";
+    Classic:"经典","Classic","クラシック","클래식";
+    Bay:"海湾","Bay","入り江","바다";
+    Pine:"松林","Pine","松林","소나무";
+    Parchment:"羊皮纸","Parchment","羊皮紙","양피지";
     FontFamily:"界面字体","Interface font","画面のフォント","인터페이스 글꼴";
     FontSize:"字号","Font size","文字サイズ","글꼴 크기";
     ChatOnly:"只调整对话消息的字号","Applies to chat messages only","チャット本文のみに適用","채팅 내용에만 적용";

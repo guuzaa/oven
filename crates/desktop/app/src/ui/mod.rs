@@ -5,11 +5,14 @@ pub use oven_ui::*;
 pub fn current_theme(w: &gpui::Window, cx: &gpui::App) -> Theme {
     use crate::runtime::preferences::{Appearance, General};
     let general = cx.global::<General>();
-    let mut theme = Theme::new(match general.appearance {
-        Appearance::System => w.appearance(),
-        Appearance::Light => WindowAppearance::Light,
-        Appearance::Dark => WindowAppearance::Dark,
-    });
+    let mut theme = Theme::preset(
+        match general.appearance {
+            Appearance::System => w.appearance(),
+            Appearance::Light => WindowAppearance::Light,
+            Appearance::Dark => WindowAppearance::Dark,
+        },
+        general.preset,
+    );
     theme.chat_size = general.font_size as f32;
     theme
 }

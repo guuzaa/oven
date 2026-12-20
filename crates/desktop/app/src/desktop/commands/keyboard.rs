@@ -323,6 +323,7 @@ impl Desktop {
             None => Section::available(has_project).count(),
             Some(Section::About) => preferences::ABOUT_LINKS.len(),
             Some(Section::General) => match p.dropdown {
+                Some(Dropdown::Preset) => oven_ui::Preset::ALL.len(),
                 Some(Dropdown::Font) => p.fonts.len() + 1,
                 Some(Dropdown::Language) => Locale::ALL.len(),
                 Some(Dropdown::Mode) => MODES.len(),

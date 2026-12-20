@@ -1,6 +1,38 @@
 use gpui::WindowAppearance;
 use limn::TokenKind;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preset {
+    #[default]
+    Classic,
+    Bay,
+    Pine,
+    Parchment,
+}
+
+impl Preset {
+    pub const ALL: [Self; 4] = [Self::Classic, Self::Bay, Self::Pine, Self::Parchment];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Bay => "bay",
+            Self::Pine => "pine",
+            Self::Parchment => "parchment",
+        }
+    }
+
+    pub fn label(self) -> super::i18n::Key {
+        use super::i18n::Key;
+        match self {
+            Self::Classic => Key::Classic,
+            Self::Bay => Key::Bay,
+            Self::Pine => Key::Pine,
+            Self::Parchment => Key::Parchment,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     dark: bool,
@@ -55,6 +87,144 @@ impl Theme {
         let muted = gpui::rgb(self.muted).blend(gpui::rgb(self.ink).opacity(0.5));
         self.muted = u32::from(muted) >> 8;
         self
+    }
+
+    pub fn swatches(self, preset: Preset) -> [u32; 3] {
+        let appearance = if self.dark {
+            WindowAppearance::Dark
+        } else {
+            WindowAppearance::Light
+        };
+        let t = Self::preset(appearance, preset);
+        [t.selected, t.focus, t.send]
+    }
+
+    // Share semantic diff and syntax colors across palettes.
+    pub fn preset(appearance: WindowAppearance, preset: Preset) -> Self {
+        let base = Self::new(appearance);
+        match (preset, base.dark) {
+            (Preset::Classic, _) => base,
+            (Preset::Bay, false) => Self {
+                page: 0xf8fbff,
+                surface: 0xe8f0fa,
+                faint: 0xeff5fc,
+                line: 0xc9d8ed,
+                ink: 0x132945,
+                muted: 0x425976,
+                hover: 0xdfeaf8,
+                selected: 0xd6e6fa,
+                accent: 0x103e70,
+                primary: 0x174c84,
+                pressed: 0x235f9d,
+                bubble: 0xddecff,
+                highlight: 0xcddffc,
+                brand: 0x174e98,
+                send: 0x195cb2,
+                send_hover: 0x12468e,
+                focus: 0x477ab8,
+                ..base
+            },
+            (Preset::Bay, true) => Self {
+                page: 0x121e30,
+                surface: 0x0d1626,
+                faint: 0x19283e,
+                line: 0x2b405a,
+                ink: 0xe1edff,
+                muted: 0xa4b9d5,
+                hover: 0x23344d,
+                selected: 0x293f5e,
+                accent: 0xd1e6ff,
+                primary: 0xb7dbff,
+                pressed: 0x93bced,
+                bubble: 0x1d3858,
+                highlight: 0x314866,
+                brand: 0x88c6ff,
+                send: 0x84bcff,
+                send_hover: 0xadd7ff,
+                focus: 0x6da5df,
+                ..base
+            },
+            (Preset::Pine, false) => Self {
+                page: 0xf7fcf8,
+                surface: 0xe7f2eb,
+                faint: 0xeff7f1,
+                line: 0xc6dbd1,
+                ink: 0x16362f,
+                muted: 0x425f55,
+                hover: 0xdeeee4,
+                selected: 0xd5e9df,
+                accent: 0x124336,
+                primary: 0x185345,
+                pressed: 0x256958,
+                bubble: 0xd9efe6,
+                highlight: 0xcce3d8,
+                brand: 0x105742,
+                send: 0x14634a,
+                send_hover: 0x104c3b,
+                focus: 0x438470,
+                ..base
+            },
+            (Preset::Pine, true) => Self {
+                page: 0x14221f,
+                surface: 0x0e1917,
+                faint: 0x1b2c28,
+                line: 0x314740,
+                ink: 0xdff4e9,
+                muted: 0xa6c1b6,
+                hover: 0x243832,
+                selected: 0x2a423a,
+                accent: 0xd4f5e6,
+                primary: 0xa4e7cc,
+                pressed: 0x82cbae,
+                bubble: 0x1c3c33,
+                highlight: 0x334b43,
+                brand: 0x87e2bb,
+                send: 0x77dcb3,
+                send_hover: 0xa2efce,
+                focus: 0x60b496,
+                ..base
+            },
+            (Preset::Parchment, false) => Self {
+                page: 0xfffbf1,
+                surface: 0xf6eddc,
+                faint: 0xfaf3e6,
+                line: 0xe3d4bd,
+                ink: 0x38291e,
+                muted: 0x675341,
+                hover: 0xf2e7d5,
+                selected: 0xeee0c9,
+                accent: 0x513522,
+                primary: 0x60391f,
+                pressed: 0x77472c,
+                bubble: 0xf7e7ce,
+                highlight: 0xeddcc1,
+                brand: 0x813610,
+                send: 0x9a4119,
+                send_hover: 0x793316,
+                focus: 0xa36a40,
+                ..base
+            },
+            (Preset::Parchment, true) => Self {
+                page: 0x27211d,
+                surface: 0x1e1915,
+                faint: 0x302822,
+                line: 0x483a30,
+                ink: 0xf8ead7,
+                muted: 0xc3ad97,
+                hover: 0x392f27,
+                selected: 0x45362b,
+                accent: 0xfbe5c4,
+                primary: 0xf2d4ad,
+                pressed: 0xddb787,
+                bubble: 0x433225,
+                highlight: 0x514136,
+                brand: 0xf9bd82,
+                send: 0xf5b478,
+                send_hover: 0xffd3a3,
+                focus: 0xb98c63,
+                ..base
+            },
+        }
     }
 
     pub fn new(appearance: WindowAppearance) -> Self {
@@ -140,10 +310,16 @@ mod tests {
         );
     }
 
+    fn themes() -> impl Iterator<Item = Theme> {
+        Preset::ALL.into_iter().flat_map(|preset| {
+            [WindowAppearance::Light, WindowAppearance::Dark]
+                .map(|appearance| Theme::preset(appearance, preset))
+        })
+    }
+
     #[test]
     fn glass_preserves_sidebar_contrast_over_light_and_dark_backgrounds() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let t = Theme::new(appearance).on_glass();
+        for t in themes().map(Theme::on_glass) {
             for behind in [0, 0xffffff] {
                 let bg = u32::from(gpui::rgb(behind).blend(t.glass_tint())) >> 8;
                 for text in [t.ink, t.muted, t.accent] {
@@ -155,8 +331,7 @@ mod tests {
 
     #[test]
     fn syntax_stays_readable_in_code_bubbles_and_selections() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let t = Theme::new(appearance);
+        for t in themes() {
             for kind in TokenKind::all_semantic() {
                 for bg in [t.faint, t.bubble, t.highlight] {
                     check(t.syntax_color(kind).unwrap_or(t.ink), bg);
@@ -167,8 +342,7 @@ mod tests {
 
     #[test]
     fn text_contrast_in_both_themes() {
-        for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
-            let t = Theme::new(appearance);
+        for t in themes() {
             for bg in [t.page, t.surface, t.faint, t.hover, t.selected, t.bubble] {
                 for text in [t.ink, t.muted, t.accent, t.brand, t.good, t.bad] {
                     check(text, bg);

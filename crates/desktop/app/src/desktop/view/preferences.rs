@@ -243,7 +243,7 @@ impl Desktop {
 
     fn appearance_cards(&self, g: &General, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut cards = bar();
+        let mut cards = bar().child(div().flex_1().child(self.t(Key::Appearance)));
         for (appearance, icon, key) in [
             (Appearance::Light, Icon::Sun, Key::Light),
             (Appearance::Dark, Icon::Moon, Key::Dark),
@@ -255,9 +255,7 @@ impl Desktop {
                 .control(("appearance", appearance as usize))
                 .aria_label(self.t(key))
                 .aria_selected(selected)
-                .flex_col()
-                .flex_1()
-                .h(px(68.))
+                .px_2()
                 .gap_1()
                 .rounded(px(ui::PANEL_RADIUS))
                 .when(selected, |b| b.bg(rgb(t.faint)))
@@ -267,13 +265,7 @@ impl Desktop {
                 )
                 .child(self.t(key))
                 .when(selected, |b| {
-                    b.child(
-                        div()
-                            .absolute()
-                            .top_2()
-                            .right_2()
-                            .child(Icon::Check.draw(14.).text_color(rgb(t.ink))),
-                    )
+                    b.child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
                 });
             cards = cards.child(
                 self.general_button(card, control, cx)
@@ -303,12 +295,19 @@ impl Desktop {
             &labels[selected]
         };
         let title = self.t(match menu {
+            Dropdown::Preset => Key::ColorTheme,
             Dropdown::Font => Key::FontFamily,
             Dropdown::Mode => Key::DefaultMode,
             Dropdown::Language => Key::Language,
             Dropdown::Steps => Key::Steps,
             Dropdown::Replies => Key::FoldedReplies,
         });
+        let swatches = |index| {
+            bar().gap(px(2.)).children(
+                t.swatches(ui::Preset::ALL[index])
+                    .map(|color| div().size(px(10.)).rounded_full().bg(rgb(color))),
+            )
+        };
         let trigger = t
             .button(("settings-dropdown", menu as usize), current.clone(), false)
             .debug_selector(move || format!("settings-dropdown-{menu:?}"))
@@ -318,6 +317,7 @@ impl Desktop {
             .justify_between()
             .bg(rgb(t.faint))
             .aria_expanded(open)
+            .when(menu == Dropdown::Preset, |b| b.child(swatches(selected)))
             .border_1()
             .border_color(gpui::transparent_black())
             .when(
@@ -370,6 +370,7 @@ impl Desktop {
                         .gap_1()
                         .justify_between()
                         .aria_selected(i == selected)
+                        .when(menu == Dropdown::Preset, |b| b.child(swatches(i)))
                         .when(i == selected, |b| b.child(Icon::Check.draw(14.)))
                         .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
                         .on_click(cx.listener(move |s, _, _, cx| s.choose_option(i, cx))),
@@ -455,10 +456,12 @@ impl Desktop {
                     .border_color(rgb(t.line)),
             )
             .child(row(languages))
-            .child(row(column()
-                .gap_2()
-                .child(self.t(Key::Appearance))
-                .child(self.appearance_cards(g, cx))))
+            .child(row(self.appearance_cards(g, cx)))
+            .child(row(self.dropdown(
+                Dropdown::Preset,
+                ui::Preset::ALL.map(|preset| self.t(preset.label()).to_owned()),
+                cx,
+            )))
             .child(row(size))
             .child(row(self.dropdown(
                 Dropdown::Font,

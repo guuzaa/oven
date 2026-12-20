@@ -283,7 +283,7 @@ fn welcome_opens_a_folder_and_cancel_keeps_it_available(cx: &mut TestAppContext)
 fn interface_font_can_be_selected_and_reset(cx: &mut TestAppContext) {
     use runtime::preferences::General;
     let (view, mut window) = desktop(cx);
-    window.simulate_keystrokes("secondary-, down enter tab tab tab tab tab tab tab tab enter");
+    window.simulate_keystrokes("secondary-, down enter tab tab tab tab tab tab tab tab tab enter");
     view.update(&mut window, |d, cx| {
         assert_eq!(d.preferences.dropdown, Some(Dropdown::Font));
         // Test platforms may have no installed fonts.
@@ -309,7 +309,13 @@ fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut 
     view.read_with(&window, |_, cx| {
         assert_eq!(cx.global::<General>().appearance, Appearance::Light)
     });
-    window.simulate_keystrokes("tab tab tab enter");
+    window.simulate_keystrokes("tab tab tab enter down enter");
+    view.read_with(&window, |_, cx| {
+        let g = cx.global::<General>();
+        assert_eq!(g.preset, oven_ui::Preset::Bay);
+        assert_eq!(g.appearance, Appearance::Light);
+    });
+    window.simulate_keystrokes("tab enter");
     view.read_with(&window, |_, cx| {
         assert_eq!(
             cx.global::<General>().font_size,
@@ -334,7 +340,7 @@ fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut 
             ..Default::default()
         })
     });
-    window.simulate_keystrokes("tab tab tab tab tab tab enter");
+    window.simulate_keystrokes("tab tab tab tab tab tab tab enter");
     view.read_with(&window, |_, cx| {
         assert_eq!(
             cx.global::<General>().font_size,
