@@ -260,6 +260,12 @@ impl Chat {
     }
 
     // Waiting for a mode or model command does not start a conversation.
+    pub(super) fn is_new_conversation(&self) -> bool {
+        self.background_panel() == Panel::Chat
+            && self.saved_id().is_none()
+            && self.show_empty_chat()
+    }
+
     pub(super) fn show_empty_chat(&self) -> bool {
         self.list.item_count() == 0
             && self.frame.levels.phase.is_idle()

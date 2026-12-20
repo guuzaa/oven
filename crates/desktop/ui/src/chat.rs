@@ -25,8 +25,6 @@ impl Theme {
             .px_4()
             .gap_1()
             .pl(left)
-            .border_b_1()
-            .border_color(rgb(self.line))
     }
 
     pub fn attachment_button(self, lang: Locale) -> Stateful<Div> {

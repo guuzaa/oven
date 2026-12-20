@@ -3,6 +3,60 @@ use crate::desktop::commands;
 use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn title_menu_tracks_the_active_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let header = ui.cx.debug_bounds("chat-header").unwrap();
+    let workspace = ui.cx.debug_bounds("toggle-workspace").unwrap();
+    assert!(workspace.is_contained_within(&header));
+    assert_eq!(header.right(), crate::minimum_size().width);
+    assert!(header.right() - workspace.right() <= px(16.));
+    assert!(ui.cx.debug_bounds("chat-title").is_none());
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Hello"))];
+        chat.update(frame, cx);
+    });
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let title = ui.cx.debug_bounds("chat-title").unwrap();
+    assert_eq!(ui.cx.debug_bounds("toggle-workspace"), Some(workspace));
+    ui.cx.simulate_click(title.center(), Default::default());
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let popup = ui.cx.debug_bounds("session-menu").unwrap();
+    assert_eq!(popup.left(), title.left());
+    assert!(popup.top() >= title.bottom());
+    ui.cx.simulate_click(title.center(), Default::default());
+    ui.step(|d, _, _| assert!(d.menu.is_none()));
+
+    ui.cx.simulate_click(title.center(), Default::default());
+    ui.cx.simulate_keystrokes("down enter");
+    ui.step(|d, _, _| {
+        assert!(d.menu.is_none());
+        assert!(d.sidebar.draft_pinned(d.active.unwrap()));
+    });
+    ui.cx.simulate_click(title.center(), Default::default());
+    ui.cx.simulate_keystrokes("down");
+    ui.step(|d, _, _| assert_eq!(d.menu.as_ref().unwrap().selected, Some(Key::UnpinChat)));
+    ui.cx.simulate_keystrokes("escape");
+    ui.step(|d, _, _| assert!(d.menu.is_none()));
+
+    ui.chat(|c, _, _| {
+        c.frame.levels.session.id = Some("saved".into());
+        c.frame.levels.session.persisted = true;
+        c.frame.levels.session.title = Some("Long conversation title ".repeat(20));
+    });
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    let title = ui.cx.debug_bounds("chat-title").unwrap();
+    let toggle = ui.cx.debug_bounds("toggle-workspace").unwrap();
+    assert!(title.right() <= toggle.left());
+    ui.cx.simulate_click(title.center(), Default::default());
+    ui.cx.simulate_keystrokes("down down enter");
+    ui.step(|d, _, _| assert!(d.editor.is_some()));
+}
+
 #[cfg(all(windows, debug_assertions))]
 #[gpui::test]
 fn windows_caption_clears_header_controls(cx: &mut TestAppContext) {
@@ -40,6 +94,10 @@ fn windows_caption_clears_header_controls(cx: &mut TestAppContext) {
 #[gpui::test]
 fn collapsed_sidebar_and_title_follow_fullscreen(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, _| {
+        chat.frame.levels.session.id = Some("saved".into());
+        chat.frame.levels.session.persisted = true;
+    });
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_keystrokes("secondary-b");
     for appearance in [Appearance::Light, Appearance::Dark] {

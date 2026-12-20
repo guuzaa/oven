@@ -52,6 +52,11 @@ fn toolbar(cx: &mut VisualTestContext, action: &'static str) {
     let title = bounds(cx, "chat-title");
     assert!(sidebar.right() <= header.left() && header.bottom() <= card.top());
     assert!(title.is_contained_within(&header));
+    composer_controls(cx, action);
+}
+
+fn composer_controls(cx: &mut VisualTestContext, action: &'static str) {
+    let card = bounds(cx, "composer");
     let mode = bounds(cx, "mode");
     let model = bounds(cx, "model");
     let button = bounds(cx, action);
@@ -314,7 +319,7 @@ fn sidebar_and_chat_move_together_and_reverse(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn sidebar_respects_reduced_motion_and_search_focus(cx: &mut TestAppContext) {
-    let mut ui = Ui::new(cx);
+    let mut ui = active(cx);
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_keystrokes("secondary-b");
     assert!(ui.cx.debug_bounds("sidebar").is_none());
@@ -430,7 +435,8 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
             .update(cx, |f, cx| f.set("line\n".repeat(8), cx));
     });
     ui.step(|_, _, _| {});
-    toolbar(&mut ui.cx, "send");
+    assert!(ui.cx.debug_bounds("chat-title").is_none());
+    composer_controls(&mut ui.cx, "send");
     let model = bounds(&mut ui.cx, "model");
     ui.cx.simulate_click(model.center(), Default::default());
     let menu = bounds(&mut ui.cx, "model-menu");

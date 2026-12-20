@@ -204,12 +204,13 @@ impl Snapshot for SidebarKey {
 
 #[derive(PartialEq)]
 pub(super) struct HeaderKey {
+    menu_open: bool,
     style: TranscriptContext,
     sidebar: Pixels,
     fullscreen: bool,
     settings: bool,
     width: Pixels,
-    title: String,
+    title: Option<String>,
     notice: Option<String>,
     files: usize,
     dock: bool,
@@ -227,10 +228,11 @@ impl Snapshot for HeaderKey {
                 lang: s.lang,
             },
             sidebar: s.visible_sidebar(w),
+            menu_open: s.header_menu_open(),
             fullscreen: w.is_fullscreen(),
             settings: s.in_settings(),
             width: w.viewport_size().width,
-            title: c.title(s.lang),
+            title: (!c.is_new_conversation()).then(|| c.title(s.lang)),
             notice: c.notice().map(str::to_owned),
             files: c.frame.history.files.len(),
             dock: c.dock.open,

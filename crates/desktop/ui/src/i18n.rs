@@ -225,6 +225,7 @@ catalog! {
     Conversation:"对话","Conversation","チャット","채팅";
     New:"新建对话","New chat","新しいチャット","새 채팅";
     PinChat:"置顶对话","Pin chat","チャットを固定","채팅 고정";
+    CopyTitle:"复制标题","Copy title","タイトルをコピー","제목 복사";
     UnpinChat:"取消置顶","Unpin chat","固定を解除","고정 해제";
     DeleteChat:"删除对话","Delete chat","チャットを削除","채팅 삭제";
     ConfirmDelete:"永久删除这条对话及其草稿？此操作无法撤销，项目文件不受影响。","Permanently delete this chat and its draft? This cannot be undone. Project files will be kept.","このチャットと下書きを完全に削除しますか？元に戻せません。プロジェクトのファイルは保持されます。","이 채팅과 초안을 영구 삭제할까요? 취소할 수 없습니다. 프로젝트 파일은 유지됩니다.";

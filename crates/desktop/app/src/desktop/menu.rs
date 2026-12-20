@@ -10,11 +10,34 @@ pub(super) enum Subject {
 
 pub(super) struct Menu {
     position: Point<Pixels>,
+    from_header: bool,
     pub subject: Subject,
     pub selected: Option<Key>,
 }
 
 impl Desktop {
+    pub(super) fn header_menu_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.from_header)
+    }
+
+    pub(super) fn show_header_menu(&mut self, position: Point<Pixels>) {
+        let Some(id) = self.active else { return };
+        let chat = &self.chats[&id];
+        let item = sessions::Item {
+            target: sessions::Target::Live(id),
+            pinned: self.sidebar.pinned(id, chat),
+            title: chat.title(self.lang).into(),
+            modified: chat.modified,
+        };
+        self.app_menu = None;
+        self.menu = Some(Menu {
+            position,
+            from_header: true,
+            subject: Subject::Session(Rc::new(item)),
+            selected: None,
+        });
+    }
+
     pub(super) fn show_menu(&mut self, position: Point<Pixels>, subject: Subject) {
         self.app_menu = None;
         if let Subject::Session(item) = &subject
@@ -26,6 +49,7 @@ impl Desktop {
         }
         self.menu = Some(Menu {
             position,
+            from_header: false,
             subject,
             selected: None,
         });
@@ -67,11 +91,12 @@ impl Desktop {
                     },
                     Icon::Pin,
                 ));
-                if !matches!(item.target, sessions::Target::Live(id) if self.chats.get(&id).is_some_and(Chat::read_only))
-                {
-                    if self.session_id(&item.target).is_some() {
-                        items.push((Key::RenameChat, Icon::Chat));
-                    }
+                let read_only = matches!(item.target, sessions::Target::Live(id) if self.chats.get(&id).is_some_and(Chat::read_only));
+                if !read_only && self.session_id(&item.target).is_some() {
+                    items.push((Key::RenameChat, Icon::New));
+                }
+                items.push((Key::CopyTitle, Icon::Copy));
+                if !read_only {
                     items.push((Key::DeleteChat, Icon::Trash));
                 }
             }
@@ -105,13 +130,17 @@ impl Desktop {
             }
             Subject::Project(root) => self.open(root, None, cx),
             Subject::Session(item) => match action {
+                Key::CopyTitle => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(item.title.to_string()))
+                }
                 Key::RenameChat => {
                     if let Some(id) = self.session_id(&item.target) {
                         self.edit_title(id, item.title.to_string(), w, cx);
                     }
                 }
                 Key::DeleteChat => self.confirm_delete(item, w, cx),
-                _ => self.toggle_pin(&item.target, cx),
+                Key::PinChat | Key::UnpinChat => self.toggle_pin(&item.target, cx),
+                _ => unreachable!(),
             },
         }
     }
@@ -152,7 +181,13 @@ impl Desktop {
             s.menu = None;
             cx.notify();
         }));
+        if matches!(menu.subject, Subject::Session(_)) {
+            content = content.debug_selector(|| "session-menu".into());
+        }
         for (index, (action, icon)) in self.menu_items(&menu.subject).into_iter().enumerate() {
+            if action == Key::DeleteChat {
+                content = content.child(div().mx_2().my_1().h(px(1.)).bg(rgb(t.line)));
+            }
             let selected = menu.selected == Some(action);
             content = content.child(
                 t.nav(("menu-action", index), icon, self.lang.get(action))
