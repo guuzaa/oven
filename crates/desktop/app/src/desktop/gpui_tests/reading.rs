@@ -368,3 +368,98 @@ fn search_wraps_between_visible_results_in_large_history(cx: &mut TestAppContext
         });
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let row = "| src/lib.rs | 甲 | 乙 | 丙 | 丁 | 戊 | 己 |\n";
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        let table = format!("a|b|c|d|e|f|g\n--|--|--|--|--|--|--\n{}", row.repeat(100));
+        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, table))];
+        chat.update(frame, cx);
+        chat.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(140.),
+        });
+        assert!(matches!(chat.activity.item(1), Item::Page(_, _)));
+    });
+    let first = "table-grid-0-true-0";
+    let next = "table-grid-0-false-0";
+    let top = ui.cx.debug_bounds(first).unwrap();
+    let second = ui.cx.debug_bounds(next).unwrap();
+    assert_eq!(top.bottom(), second.top());
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: top.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(-36.), px(0.))),
+        ..Default::default()
+    });
+    let left = ui.cx.debug_bounds(first).unwrap().left();
+    assert!(left < top.left());
+    assert_eq!(left, ui.cx.debug_bounds(next).unwrap().left());
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0]).body.push_str(row);
+        chat.update(frame, cx);
+    });
+    assert_eq!(
+        ui.cx.debug_bounds(next).unwrap().origin,
+        point(left, second.top())
+    );
+    ui.chat(|chat, _, _| chat.list.set_follow_mode(gpui::FollowMode::Tail));
+    ui.chat(|chat, _, _| {
+        let last = chat
+            .list
+            .bounds_for_item(chat.list.item_count() - 1)
+            .unwrap();
+        assert!((last.bottom() - chat.list.viewport_bounds().bottom()).abs() <= px(1.));
+    });
+}
+
+#[gpui::test]
+#[ignore = "manual headless GPUI frame benchmark"]
+fn measure_streaming_frames(cx: &mut TestAppContext) {
+    use crate::desktop::sample_history;
+    use std::time::Instant;
+    let mut ui = Ui::new(cx);
+    for (scene, start, append) in [
+        (
+            "prose",
+            "一段 **说明** 和 `code`。\n\n".repeat(500),
+            "追加一段。\n\n",
+        ),
+        (
+            "table",
+            sample_history::table(),
+            sample_history::TABLE_APPEND,
+        ),
+    ] {
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            frame.levels.phase = AppPhase::Running {
+                turn_id: TurnId::next(),
+            };
+            frame.live = vec![Arc::new(Row::new(RowKind::Assistant, start))];
+            chat.update(frame, cx);
+            chat.list.set_follow_mode(gpui::FollowMode::Tail);
+        });
+        let mut samples = vec![];
+        for i in 0..13 {
+            let start = Instant::now();
+            ui.chat(|chat, _, cx| {
+                let mut frame = chat.frame.clone();
+                Arc::make_mut(&mut frame.live[0]).body.push_str(append);
+                chat.update(frame, cx);
+            });
+            if i >= 2 {
+                samples.push(start.elapsed());
+            }
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "{scene} update + redraw median {:?}, max {:?}",
+            samples[5], samples[10]
+        );
+    }
+}

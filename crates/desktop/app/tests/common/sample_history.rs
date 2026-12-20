@@ -32,6 +32,15 @@ pub(super) fn populate(chat: &mut Chat, cx: &mut App) {
     });
 }
 
+pub(in crate::desktop) const TABLE_APPEND: &str = "| src/lib.rs | 新增 | 10 |\n";
+
+pub(in crate::desktop) fn table() -> String {
+    format!(
+        "| 文件 | 状态 | 行数 |\n|:--|:--:|--:|\n{}",
+        "| src/main.rs | **已修改** | 42 |\n".repeat(5000)
+    )
+}
+
 pub(super) const COUNT: usize = 5000;
 const QUERY: &str = "oven-sidebar-fixture";
 

@@ -6,7 +6,10 @@ mod selection;
 mod syntax;
 pub use files::FileList;
 use gpui::{prelude::*, *};
-use std::collections::HashSet;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 const ACTIVITY_INSET: f32 = 32.;
 
@@ -123,12 +126,14 @@ type BlockId = (usize, usize, usize);
 pub struct Reading {
     pub(super) revision: u64,
     expanded: HashSet<usize>,
+    table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<(BlockId, usize, usize, SharedString)>,
 }
 impl Reading {
     pub fn end_turn(&mut self, start: usize) {
         self.revision += 1;
         self.expanded.retain(|&i| i < start);
+        self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
     }
 
     fn branch_button(
@@ -355,7 +360,7 @@ impl Reading {
         }
         // Allocate one selection ID per text block or table cell.
         let mut part = 0;
-        for block in markdown(&row.body[page.start..page.end], t) {
+        for block in markdown(&page.source(&row.body), t) {
             let mut container = div()
                 .w_full()
                 .text_size(px(t.chat_size))
@@ -384,7 +389,7 @@ impl Reading {
                 }
                 Block::Table(table) => {
                     let count = table.rows.len() * table.columns.len();
-                    message = message.child(self.table(id, table, style, view.clone()));
+                    message = message.child(self.table(id, page, table, style, view.clone()));
                     part += count;
                     continue;
                 }
@@ -422,7 +427,7 @@ impl Reading {
             .items_start()
             .px_6()
             .when(first, |b| b.pt_2())
-            .when(!first, |b| b.pt_3())
+            .when(!first && !page.continuation(), |b| b.pt_3())
             .when(last, |b| b.pb_2())
             .child(message.children(actions))
             .into_any_element()
@@ -580,7 +585,8 @@ impl Reading {
     }
     fn table(
         &self,
-        (index, page, first): (usize, usize, usize),
+        (index, offset, first): BlockId,
+        page: Page,
         table: Table,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
@@ -589,9 +595,18 @@ impl Reading {
 
         let t = style.theme;
         let columns = table.columns.len();
-        // Keep all rows in a single scroll viewport so the header stays aligned.
-        let mut grid = column().w_full().min_w(px(120. * columns as f32));
-        for (r, cells) in table.rows.into_iter().enumerate() {
+        let header = !page.continuation();
+        let last = page.table.is_none_or(|t| t.last);
+        let mut grid = column()
+            .debug_selector(move || format!("table-grid-{index}-{header}-{first}"))
+            .w_full()
+            .min_w(px(120. * columns as f32));
+        for (r, cells) in table
+            .rows
+            .into_iter()
+            .enumerate()
+            .skip(usize::from(!header))
+        {
             let mut row = markdown::table_row(r)
                 .w_full()
                 .id(("row", r))
@@ -601,27 +616,28 @@ impl Reading {
                 .when(r > 0 && r % 2 == 0, |d| d.bg(rgb(t.faint)));
             for (c, (cell, align)) in cells.into_iter().zip(&table.columns).enumerate() {
                 let slot = markdown::table_cell()
-                    .id(("cell", c))
-                    .role(if r == 0 {
-                        Role::ColumnHeader
-                    } else {
-                        Role::Cell
-                    })
                     .overflow_hidden()
-                    .when(c > 0, |d| d.border_l_1().border_color(rgb(t.line)));
-                let content = div().w_full().px_3().py_2().text_align(match align {
-                    Alignment::Center => TextAlign::Center,
-                    Alignment::Right => TextAlign::Right,
-                    Alignment::None | Alignment::Left => TextAlign::Left,
-                });
-                row = row.child(slot.child(self.text(
-                    (index, page, first + r * columns + c),
+                    .when(c > 0, |d| d.border_l_1().border_color(rgb(t.line)))
+                    .px_3()
+                    .py_2()
+                    .text_align(match align {
+                        Alignment::Center => TextAlign::Center,
+                        Alignment::Right => TextAlign::Right,
+                        Alignment::None | Alignment::Left => TextAlign::Left,
+                    });
+                let cell = self.selectable(
+                    (index, offset, first + r * columns + c),
                     cell.text,
                     cell.styles,
                     (style, false),
-                    content,
+                    slot,
                     view.clone(),
-                )));
+                );
+                row = row.child(cell.id(("cell", c)).role(if r == 0 {
+                    Role::ColumnHeader
+                } else {
+                    Role::Cell
+                }));
             }
             grid = grid.child(row);
         }
@@ -629,11 +645,16 @@ impl Reading {
             .id(("table", first))
             .role(Role::Table)
             .w_full()
-            .my_2()
-            .border_1()
+            .border_l_1()
+            .border_r_1()
             .border_color(rgb(t.line))
-            .rounded(px(ui::RADIUS))
+            .when(header, |d| d.mt_2().border_t_1().rounded_t(px(ui::RADIUS)))
+            .when(last, |d| d.mb_2().border_b_1().rounded_b(px(ui::RADIUS)))
             .overflow_x_scroll()
+            .when_some(page.table, |d, table| {
+                let mut scroll = self.table_scroll.borrow_mut();
+                d.track_scroll(scroll.entry((index, table.start)).or_default())
+            })
             .child(grid)
     }
 }

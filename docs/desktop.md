@@ -570,8 +570,10 @@ draft in the input. A separate GPUI test checks caret visibility.
 In `reading`, a reply grows by 20 paragraphs
 per update while the viewport stays at message index 400 of 1,000. The
 check then jumps to the end of the 500-paragraph reply for `chat`, appends
-one paragraph per update for `stream`, and opens 1,000 workspace notes for
-`notes`. The GPUI pagination test separately verifies that appending 16 paragraphs
+one paragraph per update for `stream`, then appends one row per update to a
+5,000-row, three-column Markdown table for `table`. Both scenes check that
+the last item stays visible. The `notes` scene opens 1,000 workspace notes.
+The GPUI pagination test separately verifies that appending 16 paragraphs
 keeps an earlier page visible. The final `search` scene switches between the first and last of
 5,000 matching chats. It verifies both the selection and the scroll position.
 These chats exist only in the test window. Keep the window visible and avoid
@@ -602,8 +604,19 @@ the 1,000 files, unlike the subsequent steady-state `notes` redraws.
 
 For each incremental update, `stream` measures
 the redraw, `stream-work` adds the time to apply the update to the chat, and
-`stream-latency` includes the wait for the next frame. For all six scenes,
+`stream-latency` includes the wait for the next frame. The `table`,
+`table-work` and `table-latency` timings follow the same rules. For all seven scenes,
 the median and p95 skip the first two frames. Total time includes every redraw.
+
+For a headless comparison, run the following test in a release build.
+It measures the update and redraw together in a virtual GPUI window for
+500 paragraphs and a 5,000-row table. Each case reports the median and
+maximum over 11 updates after two warmups. The virtual window omits native
+font rendering and GPU presentation.
+
+```sh
+cargo test --locked --release -p oven-desktop --bin oven-desktop measure_streaming_frames -- --ignored --nocapture
+```
 
 To measure just the CPU cost of paginating a growing Markdown reply, run
 the following test. It works without a visible window.

@@ -71,6 +71,7 @@ def measure(binary, language):
         required = {
             *TRANSITIONS, "startup", "project", "mode-change", "draft", "reading",
             "chat", "stream", "stream-work", "stream-latency", "notes-open", "notes", "search",
+            "table", "table-work", "table-latency",
         }
         missing = required - samples.keys()
         if missing:
@@ -100,7 +101,7 @@ def measure(binary, language):
                 print(f"{stage}  {len(times)} frames  first {times[0]:.3f} ms  median {statistics.median(times):.3f} ms"
                       f"  total {sum(times):.3f} ms")
                 continue
-            if stage.startswith("stream") and len(times) != 24:
+            if stage.startswith(("stream", "table")) and len(times) != 24:
                 raise RuntimeError(f"Expected 24 updates for {stage}, got {len(times)}")
             warm = times[2:]
             print(f"{stage}  {len(times)} frames  median {statistics.median(warm):.3f} ms"

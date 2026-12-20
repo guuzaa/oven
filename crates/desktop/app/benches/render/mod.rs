@@ -1,5 +1,5 @@
 //! Native frame sampling for render_check.py. No interaction tests run here.
-use super::{Desktop, Panel, Section, sample_history};
+use super::{Chat, Desktop, Panel, Section, sample_history};
 use gpui::{Context, KeyDownEvent, Keystroke, Window, px};
 use oven_app::AgentMode;
 use std::{
@@ -19,6 +19,7 @@ enum Scene {
     Reading,
     Chat,
     Stream,
+    Table,
     Settings,
     Restore,
     Notes,
@@ -87,7 +88,7 @@ impl RenderCheck {
             && project.is_none()
             && mode_changed.is_none()
             && notes_ready.is_none()
-            || stage == Some("stream") && update.is_none()
+            || matches!(stage, Some("stream" | "table")) && update.is_none()
         {
             return None;
         }
@@ -113,9 +114,9 @@ impl RenderCheck {
                             eprintln!("render {label} {}", (end - begin).as_micros());
                         }
                     }
-                    if let Some((sent, processing)) = update {
-                        eprintln!("render stream-latency {}", (end - sent).as_micros());
-                        eprintln!("render stream-work {}", (processing + elapsed).as_micros());
+                    if let (Some(stage), Some((sent, processing))) = (stage, update) {
+                        eprintln!("render {stage}-latency {}", (end - sent).as_micros());
+                        eprintln!("render {stage}-work {}", (processing + elapsed).as_micros());
                     }
                     if let Some(stage) = stage {
                         eprintln!("render {stage} {}", elapsed.as_micros());
@@ -130,6 +131,23 @@ impl RenderCheck {
             .absolute()
             .size_full(),
         )
+    }
+
+    fn sample_stream(&mut self, chat: &mut Chat, cx: &mut Context<Desktop>) -> bool {
+        let (stage, chunk) = if matches!(self.scene, Scene::Table) {
+            ("table", sample_history::TABLE_APPEND)
+        } else {
+            ("stream", "\n\n追加の段落 **流式更新** `let n = 2;`")
+        };
+        let start = Instant::now();
+        if !self.sample(stage, cx) {
+            return false;
+        }
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.live[0]).body.push_str(chunk);
+        chat.update(frame, cx);
+        self.update = Some((start, start.elapsed()));
+        true
     }
 
     fn sample(&mut self, stage: &'static str, cx: &mut Context<Desktop>) -> bool {
@@ -260,28 +278,27 @@ pub(crate) fn advance(
             }
             Scene::Stream
         }
-        Scene::Stream => {
+        Scene::Stream | Scene::Table => {
             if !tail_visible(&chat.list)? {
                 return Some(false);
             }
-            let start = Instant::now();
-            if check.sample("stream", cx) {
-                let mut frame = chat.frame.clone();
-                Arc::make_mut(&mut frame.live[0])
-                    .body
-                    .push_str("\n\n追加の段落 **流式更新** `let n = 2;`");
-                chat.update(frame, cx);
-                check.update = Some((start, start.elapsed()));
+            if check.sample_stream(chat, cx) {
                 return None;
             }
             let mut frame = chat.frame.clone();
-            frame.live.clear();
-            frame.levels.phase = oven_app::AppPhase::Idle;
-            chat.update(frame, cx);
-            chat.switch_panel(Panel::Models);
-            check.stage = Some("settings-enter");
-            desktop.show_settings(cx);
-            Scene::Settings
+            if matches!(check.scene, Scene::Stream) {
+                Arc::make_mut(&mut frame.live[0]).body = sample_history::table();
+                chat.update(frame, cx);
+                Scene::Table
+            } else {
+                frame.live.clear();
+                frame.levels.phase = oven_app::AppPhase::Idle;
+                chat.update(frame, cx);
+                chat.switch_panel(Panel::Models);
+                check.stage = Some("settings-enter");
+                desktop.show_settings(cx);
+                Scene::Settings
+            }
         }
         Scene::Settings => {
             if check.settling() {
