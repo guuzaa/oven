@@ -126,11 +126,6 @@ catalog! {
     WorkedFor:"用时","Worked for","所要時間","소요 시간";
     Activity:"处理过程","Activity","処理履歴","작업 내역";
     Preferences:"设置","Settings","設定","설정";
-    Handoff:"交接到新对话","Hand off to new chat","新しいチャットに引き継ぐ","새 채팅으로 넘기기";
-    HandoffRequests:"任务要求和限制（摘录）","User requests and constraints (excerpts)","ユーザーの要望と制約（抜粋）","사용자 요청 및 제약 사항 (발췌)";
-    HandoffReply:"上次回复（摘录，待核对）","Previous reply (excerpt, please verify)","前回の回答（抜粋、要確認）","이전 답변 (발췌, 확인 필요)";
-    HandoffFailures:"次失败","failed edits","件の編集に失敗","건 편집 실패";
-    HandoffVerify:"先检查代码，确认还有哪些任务没做。验证已有改动后再继续。","Check the current code and outstanding tasks. Verify existing changes before continuing.","現在のコードと未完了の作業を確認し、既存の変更を検証してから続けてください。","현재 코드와 남은 작업을 확인하고 기존 변경 사항을 검증한 후 계속하세요.";
     Memory:"项目记忆","Project memory","プロジェクトメモ","프로젝트 메모";
     NoteInstruction:"导入项目指令","Import instructions","指示をインポート","지침 가져오기";
     NoteReference:"导入历史资料","Import reference","資料をインポート","참고 자료 가져오기";

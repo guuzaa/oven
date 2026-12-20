@@ -261,17 +261,6 @@ It does not prove the note is wrong. The recorded revision is the baseline
 at extraction time, not necessarily the commit that introduced the code.
 Notes without references have no automatic comparison.
 
-## Hand off to another model
-
-Open a saved chat, wait for the turn to finish and choose **Hand off to new
-chat** from its sidebar menu. Review the draft and select a model before
-sending. The source conversation remains unchanged. The draft includes
-the session ID, model, first and five most recent user requests or answers,
-the last assistant reply, up to 30 changed file paths and the task checklist.
-Long excerpts end with an ellipsis. Check for omitted constraints and add
-any outstanding tests. The draft excludes tool output, reasoning, images
-and unsent input.
-
 ## Desktop controls
 
 **Settings → General** controls the mode for new chats, light, dark or
@@ -543,7 +532,7 @@ colors and GPU flicker in a native window.
 | Test | What it verifies |
 | --- | --- |
 | `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history and branching |
-| `restore_session_memory_and_handoff` | Loading a format-2 conversation, retaining unsaved note edits across sections and opening a handoff draft |
+| `restore_session_memory` | Loading a format-2 conversation and retaining unsaved note edits across sections |
 | `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |
 | `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a chat |
 | `review_a_fix_after_discussing_an_image` | Image history, a follow-up, model switching and a plugin review that reads the edited CSS |

@@ -67,14 +67,6 @@ impl Desktop {
                     },
                     Icon::Pin,
                 ));
-                if let sessions::Target::Live(id) = item.target
-                    && self
-                        .chats
-                        .get(&id)
-                        .is_some_and(|c| c.idle() && c.saved_id().is_some())
-                {
-                    items.push((Key::Handoff, Icon::Forward));
-                }
                 if !matches!(item.target, sessions::Target::Live(id) if self.chats.get(&id).is_some_and(Chat::read_only))
                 {
                     if self.session_id(&item.target).is_some() {
@@ -113,11 +105,6 @@ impl Desktop {
             }
             Subject::Project(root) => self.open(root, None, cx),
             Subject::Session(item) => match action {
-                Key::Handoff => {
-                    if let sessions::Target::Live(id) = item.target {
-                        self.handoff(id, cx)
-                    }
-                }
                 Key::RenameChat => {
                     if let Some(id) = self.session_id(&item.target) {
                         self.edit_title(id, item.title.to_string(), w, cx);

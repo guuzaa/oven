@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn restore_session_memory_and_handoff(cx: &mut TestAppContext) {
+fn restore_session_memory(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, restore);
 }
 
@@ -131,25 +131,8 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
         assert!(desktop.preferences.open);
         assert!(desktop.preferences.section.is_none());
         desktop.close_settings(cx);
-        desktop.handoff(active, cx);
         Some(())
     })?;
-    run.step(
-        "Then handoff creates a fresh draft with the old context",
-        |desktop, _, cx| {
-            let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            let draft = &chat.composer.draft.read(cx).text;
-            let valid = chat.frame.levels.session.id.is_none()
-                && draft.contains("升级前的问题")
-                && draft.contains("保留的回答")
-                && draft.contains("upgrade-fixture")
-                && chat.frame.history.rows.is_empty()
-                && chat.frame.levels.phase.is_idle();
-            assert!(valid);
-            Some(())
-        },
-    )?;
     Ok(())
 }
 

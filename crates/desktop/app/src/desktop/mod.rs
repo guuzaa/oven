@@ -10,7 +10,6 @@ pub(crate) mod commands;
 mod extensions;
 #[cfg(test)]
 mod gpui_tests;
-mod handoff;
 mod images;
 mod keyboard;
 #[cfg(target_os = "macos")]
