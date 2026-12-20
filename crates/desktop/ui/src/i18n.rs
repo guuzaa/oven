@@ -268,6 +268,7 @@ catalog! {
     NoModelMatch:"没找到匹配的模型。输入完整的模型 ID 也能切换。","No matches. Enter the full model ID to switch.","該当するモデルがありません。モデル ID をすべて入力して切り替えられます。","일치하는 모델이 없습니다. 모델 ID 전체를 입력하면 전환할 수 있습니다.";
     Projects:"项目","Projects","プロジェクト","프로젝트";
 
+    QuickActions:"快捷操作","Quick actions","クイック操作","빠른 작업";
     SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索项目或对话","Search projects and chats","プロジェクトやチャットを検索","프로젝트 및 채팅 검색";
     NoMatch:"未找到匹配的项目或对话","No matching projects or chats","該当する項目がありません","검색 결과 없음";

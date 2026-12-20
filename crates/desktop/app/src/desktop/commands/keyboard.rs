@@ -120,7 +120,7 @@ impl Desktop {
             return;
         }
         if self.sidebar.search.read(cx).focus.is_focused(w) && !cmd {
-            self.search_key(k, cx);
+            self.search_key(k, w, cx);
             return;
         }
         if let Some(id) = self.memory_chat() {
@@ -207,20 +207,20 @@ impl Desktop {
         }
         cx.stop_propagation();
     }
-    fn search_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+    fn search_key(&mut self, k: &Keystroke, w: &Window, cx: &mut Context<Self>) {
         if !(matches!(k.key.as_str(), "up" | "down" | "enter")
             || (k.key == "f10" && k.modifiers.shift))
         {
             return;
         }
         cx.stop_propagation();
-        if self.sidebar.search.read(cx).text.trim().is_empty() {
-            return;
-        }
         use sidebar::SearchTarget;
-        let groups = self.groups(cx);
-        let mut current = None;
-        let mut count = 0;
+        let actions = self.search_actions(cx);
+        let groups = self.sidebar.results(&self.chats, self.lang, cx);
+        let mut current = actions
+            .iter()
+            .position(|key| self.sidebar.search_target == Some(SearchTarget::Action(*key)));
+        let mut count = actions.len();
         for group in groups {
             if current.is_none()
                 && let Some(target) = &self.sidebar.search_target
@@ -230,13 +230,25 @@ impl Desktop {
             count += group.result_count();
         }
         let index = if matches!(k.key.as_str(), "enter" | "f10") {
+            if current.is_none() && self.sidebar.search.read(cx).text.trim().is_empty() {
+                return;
+            }
             current.unwrap_or(0)
         } else if let Some(next) = next_index(count, current, k.key == "up") {
             next
         } else {
             return;
         };
-        let Some((row, group, index)) = sidebar::result_at(groups, index) else {
+        if let Some(&key) = actions.get(index) {
+            match k.key.as_str() {
+                "enter" => self.run_search_action(key, w, cx),
+                "f10" => return,
+                _ => self.sidebar.search_target = Some(SearchTarget::Action(key)),
+            }
+            cx.notify();
+            return;
+        }
+        let Some((row, group, index)) = sidebar::result_at(groups, index - actions.len()) else {
             return;
         };
         let root = &group.root;

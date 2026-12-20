@@ -76,6 +76,32 @@ async fn credential_menu_only_offers_paste(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn search_keeps_long_pastes_and_caret_on_one_line(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.update(|w, cx| {
+        field.update(cx, |f, cx| {
+            f.hint = Key::Search;
+            f.paste(&"长文本 abc\r\n".repeat(160), w, cx);
+        });
+    });
+    cx.update(|w, _| w.refresh());
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.text, "长文本 abc ".repeat(160));
+        let caret = f
+            .layout
+            .as_ref()
+            .unwrap()
+            .position_for_index(f.cursor)
+            .unwrap();
+        assert!(f.scroll.offset().x < px(0.), "{caret:?} {:?}", f.bounds());
+        assert!(caret.x >= f.bounds().left() && caret.x <= f.bounds().right());
+        assert!(caret.y >= f.bounds().top() && caret.y + px(21.) <= f.bounds().bottom());
+    });
+    cx.simulate_keystrokes("home");
+    field.read_with(&cx, |f, _| assert_eq!(f.scroll.offset().x, px(0.)));
+}
+
+#[gpui::test]
 async fn multiline_draft_scrolls_to_follow_the_caret(cx: &mut TestAppContext) {
     let (field, mut cx) = field(cx, false).await;
     // Given a draft taller than its viewport.

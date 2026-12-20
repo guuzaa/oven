@@ -168,6 +168,37 @@ fn menus_follow_language_and_project_availability(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn search_dialog_switches_scope_and_dismisses_outside(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let button = ui.cx.debug_bounds("search-button").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+    let panel = ui.cx.debug_bounds("search-dialog").unwrap();
+    ui.step(|d, w, cx| {
+        let field = d.sidebar.search.read(cx);
+        assert!(field.focus.is_focused(w));
+        assert!(field.bounds().size.width > button.size.width);
+        assert!(panel.contains(&field.bounds().center()));
+    });
+    let chats = ui.cx.debug_bounds("search-scope-1").unwrap();
+    ui.cx.simulate_click(chats.center(), Default::default());
+    ui.step(|d, w, cx| {
+        assert!(d.search_actions(cx).is_empty());
+        assert!(d.sidebar.search.read(cx).focus.is_focused(w));
+    });
+    ui.cx
+        .simulate_click(panel.origin - point(px(4.), px(4.)), Default::default());
+    assert!(ui.cx.debug_bounds("search-dialog").is_none());
+    ui.cx.simulate_keystrokes("secondary-f down down");
+    ui.step(|d, _, cx| {
+        assert_eq!(d.search_actions(cx).len(), 2);
+        assert!(matches!(
+            d.sidebar.search_target,
+            Some(crate::desktop::sidebar::SearchTarget::Action(Key::Open))
+        ));
+    });
+}
+
+#[gpui::test]
 fn search_reveals_the_sidebar_without_changing_the_saved_layout(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_keystrokes("secondary-b secondary-f");

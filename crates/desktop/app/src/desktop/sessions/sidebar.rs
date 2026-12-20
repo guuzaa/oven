@@ -41,6 +41,7 @@ fn saved_rows<'a>(
 
 #[derive(PartialEq, Eq)]
 pub(in crate::desktop) enum SearchTarget {
+    Action(Key),
     Chat(Target),
     NewChat(PathBuf),
 }
@@ -63,6 +64,7 @@ impl Group {
 
     pub fn result_position(&self, target: &SearchTarget) -> Option<usize> {
         match target {
+            SearchTarget::Action(_) => None,
             SearchTarget::NewChat(path) => {
                 (self.chats.is_empty() && path == &self.root).then_some(0)
             }
@@ -109,6 +111,8 @@ pub(in crate::desktop) struct Sidebar {
     expanded: HashSet<PathBuf>,
     pins: Pins,
     groups: OnceCell<Vec<Group>>,
+    results: OnceCell<Vec<Group>>,
+    pub scope: Key,
     session_limits: HashMap<PathBuf, usize>,
     pub search_target: Option<SearchTarget>,
     pub result_scroll: UniformListScrollHandle,
@@ -128,9 +132,7 @@ impl Sidebar {
     pub fn new(saved: std::collections::BTreeSet<String>, cx: &mut Context<Desktop>) -> Self {
         let search = Field::new(Key::Search, false, cx);
         cx.observe(&search, |s, _, cx| {
-            s.sidebar.invalidate();
-            s.sidebar.search_target = None;
-            s.sidebar.result_scroll = UniformListScrollHandle::new();
+            s.sidebar.reset_results();
             cx.notify()
         })
         .detach();
@@ -153,6 +155,8 @@ impl Sidebar {
                 ..Default::default()
             },
             groups: Default::default(),
+            results: Default::default(),
+            scope: Key::NoteAll,
             session_limits: Default::default(),
             search_target: None,
             result_scroll: UniformListScrollHandle::new(),
@@ -162,6 +166,12 @@ impl Sidebar {
     pub fn invalidate(&mut self) {
         self.revision += 1;
         self.groups.take();
+        self.results.take();
+    }
+    pub fn reset_results(&mut self) {
+        self.results.take();
+        self.search_target = None;
+        self.result_scroll = UniformListScrollHandle::new();
     }
     pub fn timestamps_visible(&self) -> bool {
         self.open && (!self.expanded.is_empty() || self.filtering)
@@ -343,9 +353,9 @@ impl Sidebar {
     pub fn contains(&self, root: &PathBuf) -> bool {
         self.recent.contains(root)
     }
-    pub fn toggle_folder(&mut self, root: &Path, searching: bool) -> bool {
+    pub fn toggle_folder(&mut self, root: &Path) -> bool {
         self.invalidate();
-        if searching || !self.expanded.remove(root) {
+        if !self.expanded.remove(root) {
             self.expanded.insert(root.to_owned());
             true
         } else {
@@ -507,14 +517,29 @@ impl Sidebar {
         &self,
         live: &BTreeMap<ChatId, Chat>,
         lang: Locale,
-        cx: &App,
+        _cx: &App,
     ) -> &[Group] {
         self.groups
-            .get_or_init(|| self.build_groups(live, lang, cx))
+            .get_or_init(|| self.build_groups(live, lang, None))
     }
-    // Search reveals matches without modifying the user's expanded folders.
-    fn build_groups(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> Vec<Group> {
-        let query = self.search.read(cx).text.trim().to_lowercase();
+
+    pub fn results(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> &[Group] {
+        if self.scope == Key::QuickActions {
+            return &[];
+        }
+        self.results.get_or_init(|| {
+            let query = self.search.read(cx).text.trim().to_lowercase();
+            self.build_groups(live, lang, Some(&query))
+        })
+    }
+
+    fn build_groups(
+        &self,
+        live: &BTreeMap<ChatId, Chat>,
+        lang: Locale,
+        search: Option<&str>,
+    ) -> Vec<Group> {
+        let query = search.unwrap_or_default();
         let mut counts = HashMap::new();
         for path in self.recent.iter() {
             *counts.entry(path.file_name()).or_insert(0usize) += 1;
@@ -526,8 +551,8 @@ impl Sidebar {
                 if counts[&root.file_name()] > 1 {
                     label = root.display().to_string();
                 }
-                let expanded = self.expanded.contains(root) || !query.is_empty();
-                let folder_match = query.is_empty() || label.to_lowercase().contains(&query);
+                let expanded = self.expanded.contains(root) || search.is_some();
+                let folder_match = query.is_empty() || label.to_lowercase().contains(query);
                 let mut group = Group {
                     root: root.clone(),
                     name: label.into(),
@@ -538,7 +563,7 @@ impl Sidebar {
                     return Some(group);
                 }
                 let chats = &mut group.chats;
-                let matches = |title: &str| folder_match || title.to_lowercase().contains(&query);
+                let matches = |title: &str| folder_match || title.to_lowercase().contains(query);
                 let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
                     if self.project_draft(c) {
@@ -584,7 +609,9 @@ impl Sidebar {
                     );
                 }
                 sort_chats(chats, |id| live[&id].saved_id());
-                if !folder_match && chats.is_empty() {
+                if chats.is_empty()
+                    && (!folder_match || (search.is_some() && self.scope == Key::MenuChat))
+                {
                     return None;
                 }
                 Some(group)

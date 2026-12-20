@@ -82,13 +82,10 @@ impl Desktop {
 
     pub(super) fn sidebar_frame(&self, w: &Window, visible: Pixels, cx: &Context<Self>) -> Div {
         let full = width(w);
-        let content = if self.sidebar.filtering {
-            self.sidebar(w, cx).into_any_element()
-        } else {
-            self.regions
-                .sidebar
-                .element(self, w, cx, div().w(full).flex_shrink_0())
-        };
+        let content = self
+            .regions
+            .sidebar
+            .element(self, w, cx, div().w(full).flex_shrink_0());
         let frame = div().flex().w(visible).flex_shrink_0().overflow_hidden();
         let panel = div().flex().w(full).flex_shrink_0().ml(visible - full);
         #[cfg(target_os = "macos")]
@@ -121,46 +118,6 @@ impl Desktop {
                 )
             });
         side = side
-            .when(!self.sidebar.filtering, |side| {
-                side.child(
-                    t.nav("filter-projects", Icon::Search, self.t(Key::SearchLabel))
-                        .tooltip(ui::hint(t, self.t(Key::Search)))
-                        .text_color(rgb(t.muted))
-                        .child(t.shortcut(if cfg!(target_os = "macos") {
-                            "⌘ F"
-                        } else {
-                            "Ctrl F"
-                        }))
-                        .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
-                )
-            })
-            .when(self.sidebar.filtering, |b| {
-                b.child(
-                    bar()
-                        .h(px(ui::CONTROL))
-                        .px_2()
-                        .rounded(px(ui::RADIUS))
-                        .bg(rgb(t.page))
-                        .border_1()
-                        .border_color(rgb(if self.sidebar.search.read(cx).focus.is_focused(w) {
-                            t.focus
-                        } else {
-                            t.line
-                        }))
-                        .child(Icon::Search.draw(15.))
-                        .child(div().flex_1().min_w_0().child(self.sidebar.search.clone()))
-                        .child(
-                            t.icon_button(
-                                "close-filter",
-                                self.t(Key::Dismiss),
-                                Icon::Close.draw(14.),
-                            )
-                            .w(px(24.))
-                            .h(px(28.))
-                            .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
-                        ),
-                )
-            })
             .child(
                 bar()
                     .pl_2()
@@ -171,6 +128,16 @@ impl Desktop {
                             .flex_1()
                             .text_size(px(ui::LABEL))
                             .child(self.t(Key::Projects)),
+                    )
+                    .child(
+                        t.icon_button(
+                            "filter-projects",
+                            self.t(Key::Search),
+                            Icon::Search.draw(16.),
+                        )
+                        .debug_selector(|| "search-button".into())
+                        .w(px(29.))
+                        .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
                     )
                     .child(
                         t.icon_button("add-project", self.t(Key::Open), Icon::FolderAdd.draw(17.))
@@ -185,8 +152,6 @@ impl Desktop {
     fn project_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.sidebar_theme();
         let path = group.root.clone();
-        let highlighted = matches!(&self.sidebar.search_target,
-            Some(SearchTarget::NewChat(root)) if root == &path);
         let toggle = path.clone();
         let delete = path.clone();
         let icon = if group.expanded {
@@ -225,10 +190,8 @@ impl Desktop {
                             t.muted
                         })))
                         .child(div().flex_1().truncate().child(group.name.clone()))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            let searching = !s.sidebar.search.read(cx).text.trim().is_empty();
-                            s.dismiss_search(w, cx);
-                            if s.sidebar.toggle_folder(&toggle, searching) {
+                        .on_click(cx.listener(move |s, _, _, cx| {
+                            if s.sidebar.toggle_folder(&toggle) {
                                 s.load_history(vec![toggle.clone()], cx);
                             }
                             cx.notify()
@@ -258,16 +221,120 @@ impl Desktop {
                     )
                     .w(px(28.))
                     .h(px(28.))
-                    .aria_selected(highlighted)
-                    .when(!highlighted, |b| {
-                        b.invisible().group_hover("project-row", |b| b.visible())
-                    })
-                    .when(highlighted, |b| {
-                        b.bg(rgb(t.selected)).border_1().border_color(rgb(t.accent))
-                    })
+                    .invisible()
+                    .group_hover("project-row", |b| b.visible())
                     .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
                 ),
         )
+    }
+
+    pub(super) fn search_overlay(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let actions = self.search_actions(cx);
+        let groups = self.sidebar.results(&self.chats, self.lang, cx);
+        let header = bar()
+            .h(px(50.))
+            .px_4()
+            .gap_3()
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .child(Icon::Search.draw(17.).text_color(rgb(t.muted)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.sidebar.search.clone()),
+            )
+            .child(
+                t.icon_button("close-filter", self.t(Key::Dismiss), Icon::Close.draw(15.))
+                    .w(px(26.))
+                    .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
+            );
+        let mut body = column().flex_1().min_h_0().p_1().overflow_hidden();
+        if !actions.is_empty() {
+            body = body.child(t.muted(self.t(Key::QuickActions)).px_2().py_1());
+            for (i, key) in actions.into_iter().enumerate() {
+                let (icon, shortcut) = if key == Key::New {
+                    (
+                        Icon::New,
+                        if cfg!(target_os = "macos") {
+                            "⌘ N"
+                        } else {
+                            "Ctrl+N"
+                        },
+                    )
+                } else {
+                    (
+                        Icon::FolderOpen,
+                        if cfg!(target_os = "macos") {
+                            "⌘ O"
+                        } else {
+                            "Ctrl+O"
+                        },
+                    )
+                };
+                let selected = self.sidebar.search_target == Some(SearchTarget::Action(key));
+                body = body.child(
+                    t.control(("quick-action", i))
+                        .px_2()
+                        .gap_2()
+                        .aria_label(self.t(key))
+                        .aria_selected(selected)
+                        .when(selected, |b| b.bg(rgb(t.selected)))
+                        .child(icon.draw(16.))
+                        .child(div().flex_1().child(self.t(key)))
+                        .child(t.shortcut(shortcut))
+                        .on_click(cx.listener(move |s, _, w, cx| s.run_search_action(key, w, cx))),
+                );
+            }
+        } else if groups.is_empty() {
+            body = body.child(t.muted(self.t(Key::NoMatch)).p_4());
+        }
+        if !groups.is_empty() {
+            body = body.child(self.search_results(groups, cx));
+        }
+        let mut footer = bar().border_t_1().border_color(rgb(t.line)).p_1().gap_1();
+        for (i, key) in [Key::NoteAll, Key::MenuChat, Key::QuickActions]
+            .into_iter()
+            .enumerate()
+        {
+            let selected = self.sidebar.scope == key;
+            footer = footer.child(
+                t.button(("search-scope", i), self.t(key), false)
+                    .debug_selector(move || format!("search-scope-{i}"))
+                    .aria_selected(selected)
+                    .when(selected, |b| b.bg(rgb(t.selected)))
+                    .when(!selected, |b| b.text_color(rgb(t.muted)))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.sidebar.scope = key;
+                        s.sidebar.reset_results();
+                        s.sidebar.search.read(cx).focus.clone().focus(w, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        ui::overlay()
+            .child(
+                ui::backdrop(0x00000033)
+                    .id("search-backdrop")
+                    .occlude()
+                    .on_click(cx.listener(|s, _, w, cx| s.dismiss_search(w, cx))),
+            )
+            .child(
+                t.modal_surface()
+                    .id("search-dialog")
+                    .debug_selector(|| "search-dialog".into())
+                    .occlude()
+                    .size_full()
+                    .max_w(px(680.))
+                    .max_h(px(446.))
+                    .rounded(px(ui::PANEL_RADIUS))
+                    .overflow_hidden()
+                    .child(header)
+                    .child(body)
+                    .child(footer),
+            )
     }
 
     fn search_result_row(
@@ -279,9 +346,27 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         if row == start {
-            self.project_folder(i, group, cx)
+            let t = self.theme;
+            let path = group.root.clone();
+            let highlighted =
+                self.sidebar.search_target == Some(SearchTarget::NewChat(path.clone()));
+            bar()
+                .id(("search-project", i))
+                .h(px(ui::CONTROL))
+                .px_2()
+                .gap_2()
+                .rounded(px(ui::RADIUS))
+                .text_size(px(ui::LABEL))
+                .text_color(rgb(t.muted))
+                .child(Icon::Folder.draw(15.))
+                .child(div().flex_1().truncate().child(group.name.clone()))
+                .when(highlighted, |b| b.bg(rgb(t.selected)))
+                .child(
+                    t.button("search-new-chat", self.t(Key::New), false)
+                        .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
+                )
         } else {
-            self.session_row(row, group.chats[row - start - 1].clone(), cx)
+            self.session_row(row, group.chats[row - start - 1].clone(), true, cx)
         }
     }
 
@@ -291,7 +376,7 @@ impl Desktop {
             "project-results",
             count,
             cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                let groups = s.groups(cx);
+                let groups = s.sidebar.results(&s.chats, s.lang, cx);
                 let mut rows = Vec::with_capacity(range.len());
                 let mut start = 0;
                 for (i, group) in groups.iter().enumerate() {
@@ -320,20 +405,14 @@ impl Desktop {
     }
 
     fn project_tree(&self, cx: &Context<Self>) -> AnyElement {
-        let groups = self.groups(cx);
-        if !groups.is_empty() && !self.sidebar.search.read(cx).text.trim().is_empty() {
-            return self.search_results(groups, cx).into_any_element();
-        }
         let t = self.sidebar_theme();
+        let groups = self.groups(cx);
         let mut tree = column()
             .id("project-tree")
             .track_scroll(&self.sidebar.tree_scroll)
             .flex_1()
             .overflow_y_scroll()
             .gap(px(2.));
-        if groups.is_empty() && self.sidebar.filtering {
-            tree = tree.child(t.muted(self.t(Key::NoMatch)).p_2());
-        }
 
         for (i, group) in groups.iter().enumerate() {
             let mut folder = self.project_folder(i, group, cx);
@@ -348,7 +427,7 @@ impl Desktop {
                     || self.sidebar.status(&item.target, &self.chats).is_some()
                     || self.sidebar.unread(&item.target, &self.chats)
             }) {
-                folder = folder.child(self.session_row(j, item.clone(), cx));
+                folder = folder.child(self.session_row(j, item.clone(), false, cx));
                 shown += 1;
             }
             if shown < group.chats.len() {
@@ -376,10 +455,16 @@ impl Desktop {
         &self,
         index: usize,
         item: std::rc::Rc<Item>,
+        search_result: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let t = self.sidebar_theme();
-        let selected = matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
+        let t = if search_result {
+            self.theme
+        } else {
+            self.sidebar_theme()
+        };
+        let selected = !search_result
+            && matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
         let status = self.sidebar.status(&item.target, &self.chats).or_else(|| {
             self.sidebar
                 .unread(&item.target, &self.chats)
@@ -390,11 +475,12 @@ impl Desktop {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
         });
-        let highlighted = self
-            .sidebar
-            .search_target
-            .as_ref()
-            .is_some_and(|target| target.matches(&item.target));
+        let highlighted = search_result
+            && self
+                .sidebar
+                .search_target
+                .as_ref()
+                .is_some_and(|target| target.matches(&item.target));
         let remote_draft =
             matches!(&item.target, Target::Saved(root, id) if self.sidebar.remote_draft(root, id));
         let right = item.clone();
@@ -408,9 +494,7 @@ impl Desktop {
             })
             .tooltip(ui::hint(t, item.title.clone()))
             .aria_selected(selected || highlighted)
-            .when(highlighted, |b| {
-                b.border_1().border_color(rgb(t.accent)).bg(rgb(t.selected))
-            })
+            .when(highlighted, |b| b.bg(rgb(t.selected)))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, e: &MouseDownEvent, _, cx| {

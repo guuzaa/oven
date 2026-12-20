@@ -388,6 +388,9 @@ impl Render for Desktop {
                 })
                 .children(self.resize_layer(cx))
                 .children(self.dock_drag_layer(w, cx))
+                .when(self.sidebar.filtering, |root| {
+                    root.child(self.search_overlay(cx))
+                })
                 .children(self.popup(cx))
                 .children(self.message_editor(w, cx))
                 .when_some(self.usage.as_ref(), |root, panel| {

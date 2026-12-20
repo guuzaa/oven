@@ -5,7 +5,7 @@ mod editor;
 mod navigation;
 pub(super) mod sidebar;
 
-use super::{Desktop, runtime};
+use super::{Desktop, Key, runtime};
 use actions::Pins;
 pub(super) use connection::OpenRequest;
 pub(super) use editor::{EditTarget, Editor};
@@ -225,7 +225,8 @@ impl Desktop {
             self.sidebar.open = cx.global::<runtime::preferences::Layout>().sidebar_open;
         }
         self.sidebar.filtering = false;
-        self.sidebar.search_target = None;
+        self.sidebar.scope = Key::NoteAll;
+        self.sidebar.reset_results();
         if !self.sidebar.search.read(cx).text.is_empty() {
             self.sidebar
                 .search
@@ -245,6 +246,28 @@ impl Desktop {
         self.clear_search(cx);
         cx.notify();
     }
+    pub(super) fn search_actions(&self, cx: &App) -> Vec<Key> {
+        let query = self.sidebar.search.read(cx).text.trim().to_lowercase();
+        [Key::New, Key::Open]
+            .into_iter()
+            .filter(|key| {
+                self.sidebar.scope != Key::MenuChat
+                    && (*key != Key::New || self.active.is_some())
+                    && self.lang.get(*key).to_lowercase().contains(&query)
+            })
+            .collect()
+    }
+    pub(super) fn run_search_action(&mut self, key: Key, w: &Window, cx: &mut Context<Self>) {
+        self.dismiss_search(w, cx);
+        if key == Key::New
+            && let Some(id) = self.active
+        {
+            self.open(self.chats[&id].root.clone(), None, cx);
+        } else {
+            self.choose(cx);
+        }
+    }
+
     pub(super) fn groups(&self, cx: &App) -> &[Group] {
         self.sidebar.groups(&self.chats, self.lang, cx)
     }

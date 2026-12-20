@@ -272,7 +272,10 @@ impl Field {
         cx: &mut Context<Self>,
     ) {
         let converted;
-        let text = if self.crlf && text.contains('\n') {
+        let text = if self.hint == Key::Search && text.contains(['\r', '\n']) {
+            converted = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            &converted
+        } else if self.crlf && text.contains('\n') {
             converted = text.replace("\r\n", "\n").replace('\n', "\r\n");
             &converted
         } else {
@@ -718,7 +721,14 @@ impl Render for Field {
                     .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
             })
             .when(self.hint != Key::FileContents, |b| b.max_h(px(112.)))
-            .overflow_y_scroll()
+            .when(self.hint == Key::Search, |b| {
+                b.flex()
+                    .whitespace_nowrap()
+                    .h(px(24.))
+                    .overflow_x_scroll()
+                    .overflow_y_hidden()
+            })
+            .when(self.hint != Key::Search, |b| b.overflow_y_scroll())
             .track_scroll(&scroll)
             .line_height(px(22.))
             .text_size(px(14.))
@@ -776,7 +786,15 @@ impl Render for Field {
                 MouseButton::Left,
                 cx.listener(|s, _, _, _| s.dragging = false),
             )
-            .child(text)
+            .child(if self.hint == Key::Search {
+                div()
+                    .flex_shrink_0()
+                    .pr(px(2.))
+                    .child(text)
+                    .into_any_element()
+            } else {
+                text.into_any_element()
+            })
             .child(
                 canvas(
                     |_, _, _| (),
@@ -794,7 +812,21 @@ impl Render for Field {
                                 rgb(theme.accent),
                             ));
                             if reveal {
-                                reveal_cursor(&scroll, p.y, w);
+                                if entity.read(cx).hint == Key::Search {
+                                    let viewport = scroll.bounds();
+                                    let dx = if cursor == 0 {
+                                        -scroll.offset().x
+                                    } else {
+                                        (viewport.left() - p.x).max(px(0.))
+                                            + (viewport.right() - p.x - px(2.)).min(px(0.))
+                                    };
+                                    if dx != px(0.) {
+                                        scroll.set_offset(scroll.offset() + point(dx, px(0.)));
+                                        w.refresh();
+                                    }
+                                } else {
+                                    reveal_cursor(&scroll, p.y, w);
+                                }
                             }
                         }
                         entity.update(cx, |s, _| s.layout = Some(layout));
