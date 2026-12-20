@@ -618,6 +618,12 @@ impl Chat {
         }
     }
 
+    pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
+        self.frame.levels.provider.needs_setup()
+            && (!self.composer.attachments.is_empty()
+                || self.composer.draft.read(cx).text.split_whitespace().next() != Some("/plugins"))
+    }
+
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
         if self.read_only()
             || !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
@@ -626,7 +632,7 @@ impl Chat {
         {
             return false;
         }
-        self.frame.levels.provider.needs_setup()
+        self.draft_needs_setup(cx)
             || (!self.composer.importing
                 && (!self.composer.attachments.is_empty()
                     || !self.composer.draft.read(cx).text.trim().is_empty()))
@@ -636,13 +642,11 @@ impl Chat {
         if !self.can_submit_message(cx) {
             return;
         }
-        let text = self.composer.draft.read(cx).text.clone();
-        let managing_plugins = self.composer.attachments.is_empty()
-            && text.split_whitespace().next() == Some("/plugins");
-        if self.frame.levels.provider.needs_setup() && !managing_plugins {
+        if self.draft_needs_setup(cx) {
             self.switch_panel(Panel::Providers);
             return;
         }
+        let text = self.composer.draft.read(cx).text.clone();
         self.mode_cursor = None;
         let input = self.composer.attachments.input(&self.root, &text);
         // Match the TUI: the runtime can deliver a follow-up after a tool

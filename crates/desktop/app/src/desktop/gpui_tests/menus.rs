@@ -175,6 +175,13 @@ fn search_reveals_the_sidebar_without_changing_the_saved_layout(cx: &mut TestApp
         assert!(d.sidebar.open && d.sidebar.filtering);
         assert!(!cx.global::<runtime::preferences::Layout>().sidebar_open);
     });
+    for keys in ["escape", "secondary-f x escape", "secondary-f secondary-b"] {
+        ui.cx.simulate_keystrokes(keys);
+        ui.step(|d, _, cx| {
+            assert!(!d.sidebar.open && !d.sidebar.filtering, "{keys}");
+            assert!(!cx.global::<runtime::preferences::Layout>().sidebar_open);
+        });
+    }
 }
 
 #[gpui::test]
@@ -332,4 +339,18 @@ fn recent_projects_with_the_same_name_are_distinguishable(cx: &mut TestAppContex
             .collect();
         assert_eq!(names, ["fixture", "one/oven", "two/oven"]);
     });
+}
+
+#[gpui::test]
+fn dismissing_search_preserves_the_project_tree_scroll_position(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|s, _, _| {
+        s.sidebar
+            .merge_recent((0..40).map(|i| format!("project-{i}").into()).collect())
+    });
+    ui.step(|s, _, _| s.sidebar.tree_scroll.set_offset(point(px(0.), px(-200.))));
+    let before = ui.step(|s, _, _| s.sidebar.tree_scroll.offset());
+    assert!(before.y < px(0.));
+    ui.cx.simulate_keystrokes("secondary-f p r o escape");
+    ui.step(|s, _, _| assert_eq!(s.sidebar.tree_scroll.offset(), before));
 }

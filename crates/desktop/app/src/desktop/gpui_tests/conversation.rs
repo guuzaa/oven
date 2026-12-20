@@ -696,3 +696,26 @@ fn image_preview_fits_the_window_and_has_a_visible_close_button(cx: &mut TestApp
         }
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn plugin_command_shows_send_before_provider_setup(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.step(|s, _, cx| {
+        let id = s.active.unwrap();
+        s.chats.get_mut(&id).unwrap().tx = tx;
+        s.observe_composer(id, cx);
+    });
+    ui.cx.simulate_input("/pluginsx");
+    assert!(ui.cx.debug_bounds("choose-provider").is_some());
+    ui.cx.simulate_keystrokes("backspace");
+    assert!(ui.cx.debug_bounds("choose-provider").is_none());
+    let send = ui.cx.debug_bounds("send").unwrap();
+    ui.cx.simulate_click(send.center(), Default::default());
+    assert!(
+        matches!(rx.try_recv(), Ok(Command::Submit { input: oven_app::Input::Chat(text) }) if text == "/plugins")
+    );
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("choose-provider").is_some());
+}

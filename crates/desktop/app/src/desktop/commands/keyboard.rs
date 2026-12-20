@@ -362,11 +362,10 @@ impl Desktop {
         cx.stop_propagation();
     }
     pub(in crate::desktop) fn toggle_sidebar(&mut self, w: &Window, cx: &mut Context<Self>) {
-        if self.sidebar.open {
-            self.dismiss_search(w, cx);
-        }
-        self.sidebar.open = !self.sidebar.open;
-        self.remember_layout(cx, |layout| layout.sidebar_open = self.sidebar.open);
+        let open = !self.sidebar.open;
+        self.dismiss_search(w, cx);
+        self.sidebar.open = open;
+        self.remember_layout(cx, |layout| layout.sidebar_open = open);
         cx.notify();
     }
 

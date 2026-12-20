@@ -37,6 +37,7 @@ pub struct Field {
     crlf: bool,
     anchor: usize,
     cursor: usize,
+    preferred_x: Option<Pixels>,
     marked: Option<Range<usize>>,
     layout: Option<TextLayout>,
     dragging: bool,
@@ -164,6 +165,7 @@ impl Field {
             crlf: false,
             anchor: 0,
             cursor: 0,
+            preferred_x: None,
             marked: None,
             layout: None,
             dragging: false,
@@ -179,6 +181,7 @@ impl Field {
         self.menu = None;
         self.history = Default::default();
         self.layout = None;
+        self.preferred_x = None;
         self.text = text;
         self.cursor = self.text.len();
         self.anchor = self.cursor;
@@ -251,6 +254,7 @@ impl Field {
     }
     fn select(&mut self, i: usize, extend: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.history.boundary();
+        self.preferred_x = None;
         self.cursor = i;
         if !extend {
             self.anchor = i
@@ -293,6 +297,7 @@ impl Field {
     }
 
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.preferred_x = None;
         self.reveal = true;
         w.notify_text_input_changed(&self.focus);
         cx.notify()
@@ -507,8 +512,12 @@ impl Field {
                     && let Some(mut point) = layout.position_for_index(self.visual(self.cursor))
                 {
                     // Hit-test the adjacent visual line, including soft wraps.
+                    let left = self.bounds().left();
+                    let column = self.preferred_x.unwrap_or(point.x - left);
+                    point.x = left + column;
                     point.y += layout.line_height() * if k.key == "up" { -0.5 } else { 1.5 };
-                    self.select(self.index(point), shift, w, cx)
+                    self.select(self.index(point), shift, w, cx);
+                    self.preferred_x = Some(column);
                 }
             }
             (false, "left") => self.select(

@@ -59,6 +59,7 @@ with **⌘ Shift B** (**Ctrl Shift B** on Windows and Linux).
 Select **+** for the launcher. Use ↑/↓ and Enter or press a letter while the
 launcher has focus. Typing in the chat, editor or terminal stays in that tool.
 With the workspace focused, Ctrl+Tab and Ctrl+Shift+Tab cycle through open tabs.
+When space is tight, inactive tools shrink to icons. Hover to see their names.
 Closing the last tab returns to the launcher.
 
 | Key | Tool | What opens |
@@ -78,12 +79,17 @@ tab ends the shell. The terminal supports common control keys, scrollback,
 paste and copying the visible screen. It implements a subset of terminal
 styling and input sequences.
 
-**Files** supports regular UTF-8 text files up to 256 KiB and skips symbolic
-links. New lines and pasted text follow the first line ending in the file
-(LF or CRLF). Use **Save** or ⌘S / Ctrl+S. Oven compares the file on disk with the
-opened version before replacing it. On conflict, copy your edits and reopen
-the file to reconcile them. Unsaved documents stay in memory. Closing a
-modified tab asks before discarding edits.
+In **Files**, use ↑/↓ to select an entry or Home/End to jump to the first
+or last entry. Enter or → opens it. Use ← or Backspace to return to the
+parent folder. Hover over a file tab to see its project-relative path.
+
+Oven opens regular UTF-8 text files up to 256 KiB and skips symbolic links.
+New lines and pasted text follow the first line ending in the file (LF or
+CRLF). A dot in the tab marks unsaved edits. Use **Save** or ⌘S / Ctrl+S.
+Oven compares the file on disk with the opened version before replacing it.
+On conflict, select **Copy edits** to copy the whole edited document, then
+close and reopen the file to reconcile the changes. Closing a modified tab
+asks before discarding edits. Press Esc to keep editing.
 
 **Browser** uses a private native web view on macOS and Windows. On Linux
 it opens the system browser. Enter a complete URL or a local address such
@@ -350,7 +356,9 @@ collapsed folders. Type a query, use ↑/↓ to select a chat and press Enter
 to open it. Enter defaults to the first match. Shift+F10 opens the selected
 chat’s menu. In chat, project and message menus, use ↑/↓ or Tab to choose
 an action, Enter to activate it and Esc to dismiss the menu. Esc in the
-search field clears the filter and restores the expanded folders.
+search field clears the filter and restores the project list's previous
+scroll position. If search opened a hidden sidebar, it hides again when
+you leave search.
 
 Use the paperclip or drop files onto the composer. You can also paste a
 screenshot or copied PNG or JPEG files with **⌘V** on macOS or **Ctrl+V**

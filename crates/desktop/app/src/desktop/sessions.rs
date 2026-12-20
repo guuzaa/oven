@@ -221,6 +221,9 @@ impl Desktop {
         cx.notify()
     }
     pub(super) fn clear_search(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar.filtering {
+            self.sidebar.open = cx.global::<runtime::preferences::Layout>().sidebar_open;
+        }
         self.sidebar.filtering = false;
         self.sidebar.search_target = None;
         if !self.sidebar.search.read(cx).text.is_empty() {

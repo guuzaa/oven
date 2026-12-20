@@ -456,8 +456,10 @@ impl Desktop {
     fn composer_action(&self, c: &Chat, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
-        if !c.read_only() && !stop && c.frame.levels.provider.needs_setup() {
-            return self.action("send", self.t(Key::Providers), true, cx, Self::send_draft);
+        if !c.read_only() && !stop && c.draft_needs_setup(cx) {
+            return self
+                .action("send", self.t(Key::Providers), true, cx, Self::send_draft)
+                .debug_selector(|| "choose-provider".into());
         }
         let enabled = !c.read_only() && (stop || c.can_submit_message(cx));
         let (id, label, hint, icon) = if c.read_only() {
@@ -575,9 +577,7 @@ impl Desktop {
         if phase.is_idle() || phase.is_active() {
             let stop = !c.read_only()
                 && phase.is_active()
-                && (pending.is_some()
-                    || !c.can_submit_message(cx)
-                    || levels.provider.needs_setup());
+                && (pending.is_some() || !c.can_submit_message(cx) || c.draft_needs_setup(cx));
             controls = controls.child(self.composer_action(c, stop, cx));
         }
         controls

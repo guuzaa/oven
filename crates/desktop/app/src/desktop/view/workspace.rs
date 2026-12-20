@@ -7,6 +7,8 @@ use crate::desktop::workspace::Entry;
 
 use ui::workspace::geometry;
 const RESIZE_INSET: f32 = 5.;
+const MIN_TAB_WIDTH: f32 = 80.;
+const TAB_HEADER_ACTIONS: f32 = 123.;
 
 impl Desktop {
     fn visible_dock(&self) -> Option<&Chat> {
@@ -235,17 +237,31 @@ impl Desktop {
             t.workspace_panel(width)
                 .track_focus(&dock.focus)
                 .when(overlay, |b| b.absolute().top_0().right_0().occlude())
-                .child(self.dock_header(w, c, &entries, cx))
+                .child(self.dock_header(w, c, width, &entries, cx))
                 .child(body)
                 .into_any_element(),
         )
     }
 
-    fn dock_header(&self, w: &Window, c: &Chat, entries: &[Entry], cx: &Context<Self>) -> Div {
+    fn dock_header(
+        &self,
+        w: &Window,
+        c: &Chat,
+        width: Pixels,
+        entries: &[Entry],
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let dock = &c.dock;
         let id = self.active.unwrap();
         let max = dock.maximized;
+        let inset = if max {
+            sidebar::header_padding(w, self.visible_sidebar(w))
+        } else {
+            px(9.)
+        };
+        let available = width - inset - px(TAB_HEADER_ACTIONS);
+        let compact = available < px((MIN_TAB_WIDTH + 4.) * dock.tabs.len() as f32);
         let mut tabs = bar()
             .id("workspace-tabs")
             .debug_selector(|| "workspace-tabs".into())
@@ -259,15 +275,10 @@ impl Desktop {
             let (icon, title) = match tool {
                 Tool::Document(path) => (
                     Icon::Files,
-                    format!(
-                        "{}{}",
-                        path.file_name().unwrap_or_default().to_string_lossy(),
-                        if dock.docs[path].dirty(cx) {
-                            " •"
-                        } else {
-                            ""
-                        }
-                    ),
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
                 ),
                 Tool::Patch => (Icon::Diff, self.t(Key::GitDiff).into()),
                 Tool::Output => (Icon::Terminal, self.t(Key::ToolOutput).into()),
@@ -278,27 +289,52 @@ impl Desktop {
                     (entry.icon, entry.title.clone())
                 }
             };
+            let dirty = matches!(tool, Tool::Document(path) if dock.docs[path].dirty(cx));
+            let label = match tool {
+                Tool::Document(path) if dirty => {
+                    format!("{} · {}", path.display(), self.t(Key::UnsavedEdits))
+                }
+                Tool::Document(path) => path.display().to_string(),
+                _ => title.clone(),
+            };
             let active = dock.active.as_ref() == Some(tool);
+            let icon_only =
+                compact && !active && !matches!(tool, Tool::Document(_) | Tool::Plugin { .. });
             let select = tool.clone();
             let close = tool.clone();
             tabs =
                 tabs.child(
                     bar()
+                        .when(!icon_only, |b| b.flex_shrink(1.).min_w(px(MIN_TAB_WIDTH)))
                         .rounded(px(7.))
                         .gap_0()
                         .when(active, |b| b.bg(rgb(t.faint)))
                         .child(
                             t.control(("workspace-tab", i))
+                                .flex_shrink(1.)
+                                .min_w_0()
                                 .aria_selected(active)
-                                .aria_label(title.clone())
+                                .aria_label(label.clone())
                                 .debug_selector(move || format!("workspace-tab-{i}"))
-                                .tooltip(ui::hint(t, title.clone()))
+                                .tooltip(ui::hint(t, label.clone()))
                                 .h(px(30.))
-                                .pl_2()
-                                .pr_1()
+                                .pl_1()
+                                .when(icon_only, |b| b.w(px(24.)))
                                 .gap_1()
-                                .child(icon.draw(14.).text_color(rgb(t.muted)))
-                                .child(div().max_w(px(98.)).truncate().child(title))
+                                .child(if dirty {
+                                    div()
+                                        .debug_selector(move || format!("workspace-dirty-{i}"))
+                                        .w(px(14.))
+                                        .flex_shrink_0()
+                                        .text_center()
+                                        .child("●")
+                                        .into_any_element()
+                                } else {
+                                    icon.draw(14.).text_color(rgb(t.muted)).into_any_element()
+                                })
+                                .when(!icon_only, |b| {
+                                    b.child(div().min_w_0().max_w(px(98.)).truncate().child(title))
+                                })
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.select_tool(Some(select.clone()), w, cx)
                                 })),
@@ -306,7 +342,7 @@ impl Desktop {
                         .child(
                             t.icon_button(
                                 ("workspace-close", i),
-                                self.t(Key::CloseTab),
+                                format!("{} · {label}", self.t(Key::CloseTab)),
                                 Icon::Close.draw(12.).text_color(rgb(t.muted)),
                             )
                             .debug_selector(move || format!("workspace-close-{i}"))
@@ -318,11 +354,6 @@ impl Desktop {
                         ),
                 );
         }
-        let inset = if max {
-            sidebar::header_padding(w, self.visible_sidebar(w))
-        } else {
-            px(9.)
-        };
         t.workspace_header(inset)
             .when(!dock.tabs.is_empty(), |b| b.child(tabs))
             .child(
@@ -393,6 +424,13 @@ impl Desktop {
         let t = self.theme;
         let e = &c.dock.explorer;
         let dir = e.dir.clone();
+        let location = if dir.as_os_str().is_empty() {
+            &c.root
+        } else {
+            &dir
+        }
+        .display()
+        .to_string();
         let mut b = column().flex_1().px_3().py_2().gap_1().child(
             bar()
                 .when_some(e.dir.parent().map(PathBuf::from), |b, parent| {
@@ -400,23 +438,21 @@ impl Desktop {
                         t.icon_button("parent-dir", self.t(Key::GoBack), Icon::Back.draw(15.))
                             .w(px(28.))
                             .on_click(
-                                cx.listener(move |s, _, _, cx| s.browse_dir(parent.clone(), cx)),
+                                cx.listener(move |s, _, w, cx| s.browse_dir(parent.clone(), w, cx)),
                             ),
                     )
                 })
                 .child(
-                    t.muted(if e.dir.as_os_str().is_empty() {
-                        c.root.display().to_string()
-                    } else {
-                        e.dir.display().to_string()
-                    })
-                    .flex_1()
-                    .truncate(),
+                    t.muted(location.clone())
+                        .id("workspace-directory")
+                        .tooltip(ui::hint(t, location))
+                        .flex_1()
+                        .truncate(),
                 )
                 .child(
                     t.icon_button("refresh-dir", self.t(Key::Reload), Icon::Refresh.draw(15.))
                         .w(px(28.))
-                        .on_click(cx.listener(move |s, _, _, cx| s.browse_dir(dir.clone(), cx))),
+                        .on_click(cx.listener(move |s, _, w, cx| s.browse_dir(dir.clone(), w, cx))),
                 ),
         );
         if let Some(error) = &e.error {
@@ -426,7 +462,7 @@ impl Desktop {
             return b.child(self.dock_empty(if e.loading {
                 Key::FindingFiles
             } else {
-                Key::NoFiles
+                Key::EmptyFolder
             }));
         }
         let view = cx.weak_entity();
@@ -444,6 +480,7 @@ impl Desktop {
                     .filter_map(|index| Self::directory_entry(c, index, id, t, view.clone()))
                     .collect::<Vec<_>>()
             })
+            .track_scroll(&e.scroll)
             .flex_1()
             .w_full(),
         );
@@ -457,25 +494,25 @@ impl Desktop {
         t: Theme,
         weak: WeakEntity<Self>,
     ) -> Option<Stateful<Div>> {
-        let (path, folder) = c.dock.explorer.entries.get(index)?.clone();
+        let (path, folder) = c.dock.explorer.entries.get(index)?;
+        let selected = c.dock.explorer.cursor == Some(index);
         let name = path.file_name()?.to_string_lossy().to_string();
 
         Some(
             t.nav(
                 ("entry", index),
-                if folder { Icon::Folder } else { Icon::Files },
-                name,
+                if *folder { Icon::Folder } else { Icon::Files },
+                name.clone(),
             )
+            .tooltip(ui::hint(t, name))
+            .debug_selector(move || format!("workspace-entry-{index}"))
+            .aria_selected(selected)
+            .when(selected, |b| b.bg(rgb(t.selected)))
             .h(px(30.))
             .on_click(move |_, w, cx| {
                 let _ = weak.update(cx, |s, cx| {
-                    if s.active != Some(id) {
-                        return;
-                    }
-                    if folder {
-                        s.browse_dir(path.clone(), cx)
-                    } else {
-                        s.select_tool(Some(Tool::Document(path.clone())), w, cx)
+                    if s.active == Some(id) {
+                        s.open_entry(index, w, cx);
                     }
                 });
             }),
@@ -486,14 +523,23 @@ impl Desktop {
         let t = self.theme;
         let save = path.clone();
         let close = Tool::Document(path.clone());
-        let cancel = path.clone();
+        let location = path.display().to_string();
         column()
             .flex_1()
             .p_3()
             .gap_2()
             .child(
                 bar()
-                    .child(t.muted(path.display().to_string()).flex_1().truncate())
+                    .h(px(ui::CONTROL))
+                    .child(
+                        t.muted(location.clone())
+                            .id("document-path")
+                            .tooltip(ui::hint(t, location))
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
                     .when(doc.dirty(cx) && !doc.saving, |b| {
                         b.child(
                             t.button("save-document", self.t(Key::NoteSave), false)
@@ -516,21 +562,35 @@ impl Desktop {
                         .child(
                             t.button("keep-editing", self.t(Key::CancelDelete), false)
                                 .on_click(cx.listener(move |s, _, _, cx| {
-                                    s.chats
-                                        .get_mut(&s.active.unwrap())
-                                        .unwrap()
-                                        .dock
-                                        .docs
-                                        .get_mut(&cancel)
-                                        .unwrap()
-                                        .confirm = false;
+                                    s.active_chat_mut().unwrap().dock.cancel_discard();
                                     cx.notify()
                                 })),
                         ),
                 )
             })
-            .when_some(doc.error.clone(), |b, msg| {
-                b.child(t.muted(msg).text_color(rgb(t.bad)))
+            .when_some(doc.error.as_ref(), |b, msg| {
+                let b = b.child(t.muted(msg.render(self.lang)).text_color(rgb(t.bad)));
+                if doc.original.is_some() {
+                    let field = doc.field.clone();
+                    b.child(
+                        t.button("copy-edits", self.t(Key::CopyEdits), false)
+                            .debug_selector(|| "copy-edits".into())
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    field.read(cx).text.clone(),
+                                ))
+                            }),
+                    )
+                } else {
+                    let retry = path.clone();
+                    b.child(
+                        t.button("retry-file", self.t(Key::Retry), false)
+                            .debug_selector(|| "retry-file".into())
+                            .on_click(cx.listener(move |s, _, w, cx| {
+                                s.read_document(retry.clone(), w, cx)
+                            })),
+                    )
+                }
             })
             .when(doc.original.is_some(), |b| b.child(doc.field.clone()))
             .when(doc.original.is_none() && doc.error.is_none(), |b| {
@@ -564,7 +624,7 @@ impl Desktop {
                             }),
                             false,
                         )
-                        .on_click(cx.listener(|s, _, w, cx| s.navigate_browser(w, cx))),
+                        .on_click(cx.listener(|s, _, w, cx| s.navigate_browser(false, w, cx))),
                     )
                     .when(!cfg!(target_os = "linux"), |b| {
                         b.child(
@@ -574,12 +634,13 @@ impl Desktop {
                                 Icon::Forward.draw(16.),
                             )
                             .w(px(28.))
-                            .on_click(cx.listener(|s, _, _, cx| s.external_browser(cx))),
+                            .debug_selector(|| "open-external".into())
+                            .on_click(cx.listener(|s, _, w, cx| s.navigate_browser(true, w, cx))),
                         )
                     }),
             )
-            .when_some(browser.error.clone(), |b, msg| {
-                b.child(t.muted(msg).px_3().text_color(rgb(t.bad)))
+            .when_some(browser.error.as_ref(), |b, msg| {
+                b.child(t.muted(msg.render(self.lang)).px_3().text_color(rgb(t.bad)))
             })
             .when(preview, |b| {
                 // Native child views receive mouse events ahead of GPUI. Keep the

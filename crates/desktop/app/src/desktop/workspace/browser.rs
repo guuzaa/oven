@@ -2,7 +2,9 @@ use super::*;
 
 pub(in crate::desktop) struct Browser {
     pub address: Entity<Field>,
-    pub error: Option<String>,
+    pub error: Option<Caption>,
+    #[cfg(any(target_os = "macos", windows))]
+    location: String,
     #[cfg(any(target_os = "macos", windows))]
     view: Option<std::rc::Rc<wry::WebView>>,
     #[cfg(any(target_os = "macos", windows))]
@@ -28,9 +30,23 @@ fn address(text: &str) -> Option<String> {
 }
 
 impl Browser {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(cx: &mut Context<Desktop>) -> Self {
+        let field = Field::new(Key::WebAddress, false, cx);
+        cx.observe(&field, |s, field, cx| {
+            if let Some(c) = s.active_chat_mut()
+                && c.dock.browser.address == field
+                && c.dock.browser.error.is_some()
+                && address(&field.read(cx).text).is_some()
+            {
+                c.dock.browser.error = None;
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
-            address: Field::new(Key::WebAddress, false, cx),
+            address: field,
+            #[cfg(any(target_os = "macos", windows))]
+            location: String::new(),
             error: None,
             #[cfg(any(target_os = "macos", windows))]
             view: None,
@@ -49,7 +65,23 @@ impl Browser {
     }
 
     #[cfg(any(target_os = "macos", windows))]
-    fn load(&mut self, url: &str, w: &Window, cx: &mut Context<Desktop>) -> wry::Result<()> {
+    fn page_loaded(&mut self, url: String, cx: &mut App) {
+        let field = self.address.read(cx);
+        if !field.composing() && field.text == self.location && field.text != url {
+            self.address.update(cx, |f, cx| f.set(url.clone(), cx));
+        }
+        self.location = url;
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn load(
+        &mut self,
+        id: ChatId,
+        url: &str,
+        w: &Window,
+        cx: &mut Context<Desktop>,
+    ) -> wry::Result<()> {
+        self.location = self.address.read(cx).text.clone();
         if let Some(view) = &self.view {
             return view.load_url(url);
         }
@@ -68,11 +100,12 @@ impl Browser {
             .build_as_child(w)?;
         self.view = Some(std::rc::Rc::new(view));
         let field = self.address.downgrade();
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |desktop, cx| {
             while let Some(url) = rx.recv().await {
-                if field.update(cx, |f, cx| f.set(url, cx)).is_err() {
-                    break;
-                }
+                let _ = desktop.update(cx, |s, cx| {
+                    let browser = &mut s.chats.get_mut(&id)?.dock.browser;
+                    (field.upgrade()? == browser.address).then(|| browser.page_loaded(url, cx))
+                });
             }
         })
         .detach();
@@ -120,37 +153,45 @@ impl Browser {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn navigate_browser(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
-        let browser = &mut self
-            .chats
-            .get_mut(&self.active.unwrap())
-            .unwrap()
-            .dock
-            .browser;
-        if let Some(url) = address(&browser.address.read(cx).text) {
-            browser.error = None;
-            #[cfg(any(target_os = "macos", windows))]
-            if let Err(e) = browser.load(&url, _w, cx) {
-                browser.error = Some(e.to_string())
-            }
-            #[cfg(not(any(target_os = "macos", windows)))]
-            cx.open_url(&url);
-        } else {
-            browser.error = Some(self.lang.get(Key::InvalidAddress).to_owned());
+    pub(in crate::desktop) fn navigate_browser(
+        &mut self,
+        external: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active else { return };
+        let browser = &mut self.chats.get_mut(&id).unwrap().dock.browser;
+        let field = browser.address.read(cx);
+        if field.composing() {
+            return;
         }
+        let url = address(&field.text);
         cx.notify();
-    }
-
-    pub(in crate::desktop) fn external_browser(&self, cx: &mut App) {
-        let browser = &self.chats[&self.active.unwrap()].dock.browser;
-        if let Some(url) = address(&browser.address.read(cx).text) {
+        let Some(url) = url else {
+            browser.error = Some(Key::InvalidAddress.into());
+            browser.address.read(cx).focus.clone().focus(w, cx);
+            return;
+        };
+        browser.error = None;
+        if external || cfg!(target_os = "linux") {
             cx.open_url(&url);
+            return;
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if let Err(e) = browser.load(id, &url, w, cx) {
+            browser.error = Some(e.to_string().into());
         }
     }
 }
 #[cfg(test)]
 mod tests {
     use super::address;
+    #[cfg(any(target_os = "macos", windows))]
+    use {
+        super::{Browser, Field, Key},
+        gpui::TestAppContext,
+    };
+
     #[test]
     fn preview_accepts_dev_servers_and_http_only() {
         assert_eq!(
@@ -167,5 +208,25 @@ mod tests {
         ] {
             assert_eq!(address(url), None);
         }
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    #[gpui::test]
+    fn redirects_do_not_overwrite_an_address_being_edited(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let field = Field::new(Key::WebAddress, false, cx);
+            let mut browser = Browser {
+                address: field.clone(),
+                location: String::new(),
+                error: None,
+                view: None,
+                visible: Default::default(),
+            };
+            browser.page_loaded("https://example.org/".into(), cx);
+            assert_eq!(field.read(cx).text, "https://example.org/");
+            field.update(cx, |f, cx| f.set("localhost:300".into(), cx));
+            browser.page_loaded("https://example.org/next".into(), cx);
+            assert_eq!(field.read(cx).text, "localhost:300");
+        });
     }
 }

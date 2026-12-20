@@ -494,3 +494,162 @@ fn browser_divider_stays_clear_of_webview_and_resizes_live(cx: &mut TestAppConte
         ui.cx.debug_bounds("workspace").unwrap().left() + px(1.)
     );
 }
+
+#[gpui::test]
+fn files_can_be_browsed_from_the_keyboard_without_typing_in_chat(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("子目录")).unwrap();
+    std::fs::write(dir.path().join("子目录/test.txt"), "hello").unwrap();
+    for i in 0..40 {
+        std::fs::write(dir.path().join(format!("{i:02}.txt")), "").unwrap();
+    }
+    ui.chat(|c, _, _| c.root = dir.path().to_owned());
+    ui.cx.simulate_keystrokes("secondary-shift-b f");
+    ui.cx.run_until_parked();
+    ui.cx.simulate_keystrokes("up");
+    #[cfg(debug_assertions)]
+    assert!(ui.cx.debug_bounds("workspace-entry-40").is_some());
+    ui.cx.simulate_keystrokes("down right");
+    ui.cx.run_until_parked();
+    ui.chat(|c, _, _| assert_eq!(c.dock.explorer.dir, Path::new("子目录")));
+    ui.cx.simulate_keystrokes("down enter");
+    ui.cx.run_until_parked();
+    ui.chat(|c, w, cx| {
+        let field = c.dock.docs[Path::new("子目录/test.txt")].field.read(cx);
+        assert!(field.focus.is_focused(w));
+        assert_eq!(field.text, "hello");
+    });
+    ui.cx.simulate_keystrokes("ctrl-tab left");
+    ui.cx.run_until_parked();
+    ui.chat(|c, _, cx| {
+        assert!(c.dock.explorer.dir.as_os_str().is_empty());
+        assert_eq!(c.dock.explorer.cursor, Some(0));
+        assert!(c.composer.draft.read(cx).text.is_empty());
+    });
+    ui.cx.simulate_keystrokes("up enter");
+    ui.cx.run_until_parked();
+    ui.chat(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Document("39.txt".into()))));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn escape_cancels_discard_before_hiding_the_workspace(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let _dir = open_file(&mut ui, "");
+    ui.cx.simulate_keystrokes("x");
+    click(&mut ui, "workspace-close-0");
+    ui.cx.simulate_keystrokes("escape y");
+    ui.chat(|c, w, cx| {
+        let doc = &c.dock.docs[Path::new(DOCUMENT)];
+        assert!(c.dock.open && !doc.confirm);
+        assert!(doc.field.read(cx).focus.is_focused(w));
+        assert_eq!(doc.field.read(cx).text, "xy");
+    });
+}
+
+#[gpui::test]
+fn invalid_browser_address_gives_feedback_until_corrected(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_keystrokes("secondary-shift-b b");
+    for external in [true, false] {
+        ui.cx.simulate_keystrokes("secondary-a");
+        ui.cx.simulate_input("file:///tmp");
+        ui.step(|s, w, cx| s.navigate_browser(external, w, cx));
+        ui.chat(|c, w, cx| {
+            assert!(c.dock.browser.address.read(cx).focus.is_focused(w));
+            assert_eq!(c.dock.browser.error, Some(Key::InvalidAddress.into()));
+        });
+        ui.cx.simulate_keystrokes("secondary-a");
+        ui.cx.simulate_input("localhost:8080");
+        ui.chat(|c, _, _| assert!(c.dock.browser.error.is_none()));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let path = "same-name-in-a-very-long-path-文件名.txt";
+    let disk = dir.path().join(path);
+    std::fs::write(&disk, [0]).unwrap();
+    ui.step(|s, w, cx| {
+        s.active_chat_mut().unwrap().root = dir.path().to_owned();
+        s.select_tool(Some(Tool::Document(path.into())), w, cx);
+    });
+    ui.cx.run_until_parked();
+    ui.chat(|c, _, _| {
+        assert_eq!(
+            c.dock.docs[Path::new(path)].error,
+            Some(Key::TextFilesOnly.into())
+        )
+    });
+    std::fs::write(&disk, "old").unwrap();
+    click(&mut ui, "retry-file");
+    ui.cx.run_until_parked();
+    let bounds = ui.chat(|c, _, cx| c.dock.docs[Path::new(path)].field.read(cx).bounds());
+    ui.cx.simulate_keystrokes("secondary-a n e w");
+    ui.chat(|c, _, cx| assert_eq!(c.dock.docs[Path::new(path)].field.read(cx).bounds(), bounds));
+    assert!(ui.cx.debug_bounds("workspace-dirty-0").is_some());
+    std::fs::write(&disk, "external").unwrap();
+    ui.cx.simulate_keystrokes("secondary-s");
+    ui.cx.run_until_parked();
+    ui.chat(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(path)];
+        assert_eq!(doc.error, Some(Key::FileConflict.into()));
+        assert!(doc.dirty(cx));
+    });
+    click(&mut ui, "copy-edits");
+    assert_eq!(
+        ui.cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("new")
+    );
+    assert_eq!(std::fs::read_to_string(disk).unwrap(), "external");
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn files_and_long_document_tabs_fit_together_in_a_narrow_workspace(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let file = "a-long-document-name-with-spaces 文件.txt";
+    std::fs::write(dir.path().join(file), "").unwrap();
+    ui.chat(|c, _, _| {
+        c.root = dir.path().to_owned();
+        c.dock.width = px(crate::ui::workspace::MIN_DOCK);
+    });
+    ui.cx.simulate_keystrokes("secondary-shift-b f");
+    ui.cx.run_until_parked();
+    click(&mut ui, "workspace-entry-0");
+    ui.cx.run_until_parked();
+    ui.cx.simulate_keystrokes("a");
+    let tabs = ui.cx.debug_bounds("workspace-tabs").unwrap();
+    for name in [
+        "workspace-tab-0",
+        "workspace-close-0",
+        "workspace-tab-1",
+        "workspace-dirty-1",
+        "workspace-close-1",
+    ] {
+        let item = ui.cx.debug_bounds(name).unwrap();
+        assert!(
+            item.left() >= tabs.left() && item.right() <= tabs.right(),
+            "{name} {item:?} {tabs:?}"
+        );
+    }
+    click(&mut ui, "workspace-add");
+    ui.cx.simulate_keystrokes("k");
+    let checklist = ui.cx.debug_bounds("workspace-tab-2").unwrap();
+    assert!(checklist.right() <= tabs.right());
+    ui.cx.simulate_keystrokes("ctrl-tab");
+    let files = ui.cx.debug_bounds("workspace-tab-0").unwrap();
+    assert!(files.left() >= tabs.left());
+    assert!(ui.cx.debug_bounds("workspace-tab-2").unwrap().size.width < checklist.size.width);
+    ui.cx.simulate_keystrokes("ctrl-tab");
+    ui.chat(|c, w, cx| {
+        let field = c.dock.docs[Path::new(file)].field.read(cx);
+        assert!(field.focus.is_focused(w));
+        assert_eq!(field.text, "a");
+    });
+}

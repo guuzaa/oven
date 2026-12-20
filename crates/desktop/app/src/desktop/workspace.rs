@@ -60,7 +60,7 @@ pub(super) struct Dock {
 }
 
 impl Dock {
-    pub(super) fn new(cx: &mut App) -> Self {
+    pub(super) fn new(cx: &mut Context<Desktop>) -> Self {
         let layout = cx.global::<runtime::preferences::Layout>();
         Self {
             open: layout.workspace_open,
@@ -86,13 +86,28 @@ impl Dock {
         self.docs.values().any(|doc| doc.dirty(cx) || doc.saving)
     }
 
+    pub fn cancel_discard(&mut self) -> bool {
+        if let Some(Tool::Document(path)) = &self.active
+            && let Some(doc) = self.docs.get_mut(path)
+        {
+            return std::mem::take(&mut doc.confirm);
+        }
+        false
+    }
+
     pub(super) fn set_open(&mut self, open: bool) {
+        if !open {
+            self.cancel_discard();
+        }
         self.open = open;
         self.drag_offset = None;
         self.selection = Panel::Chat;
     }
 
     pub fn select(&mut self, tool: Option<Tool>) {
+        if self.active != tool {
+            self.cancel_discard();
+        }
         self.set_open(true);
         self.cursor = None;
         if let Some(t) = &tool {
@@ -229,7 +244,7 @@ impl Desktop {
             match tool {
                 Some(Tool::Trace) => self.load_trace(id, cx),
                 Some(Tool::Patch) => self.load_patch(id, cx),
-                Some(Tool::Files) => self.browse_dir(PathBuf::new(), cx),
+                Some(Tool::Files) => self.browse_dir(PathBuf::new(), w, cx),
                 Some(Tool::Document(path)) => self.read_document(path, w, cx),
                 Some(Tool::Terminal) => {
                     c.dock.terminal = Some(terminal::Terminal::start(c.root.clone(), cx))
@@ -321,6 +336,10 @@ impl Desktop {
             return true;
         }
         if k.key == "escape" && !cmd {
+            if self.active_chat_mut().unwrap().dock.cancel_discard() {
+                cx.notify();
+                return true;
+            }
             self.toggle_dock(w, cx);
             return true;
         }
@@ -359,10 +378,13 @@ impl Desktop {
                     }
                 }
             }
+            Some(Tool::Files) if !cmd && !k.modifiers.alt && !k.modifiers.control => {
+                self.explorer_key(&k.key, w, cx)
+            }
             Some(Tool::Document(path)) if cmd && k.key == "s" => {
                 self.save_document(path.clone(), cx)
             }
-            Some(Tool::Browser) if k.key == "enter" => self.navigate_browser(w, cx),
+            Some(Tool::Browser) if k.key == "enter" => self.navigate_browser(false, w, cx),
             _ => {}
         }
         true

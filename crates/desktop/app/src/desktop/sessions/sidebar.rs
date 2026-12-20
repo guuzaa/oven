@@ -1,6 +1,6 @@
 use super::{ChatId, Group, Item, Pins, Target, sort_chats};
 use crate::desktop::{Chat, Desktop, Field, Key, Locale, runtime};
-use gpui::{App, Context, Entity, Point, ScrollHandle, UniformListScrollHandle};
+use gpui::{App, Context, Entity, ScrollHandle, UniformListScrollHandle};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -131,7 +131,6 @@ impl Sidebar {
             s.sidebar.invalidate();
             s.sidebar.search_target = None;
             s.sidebar.result_scroll = UniformListScrollHandle::new();
-            s.sidebar.tree_scroll.set_offset(Point::default());
             cx.notify()
         })
         .detach();

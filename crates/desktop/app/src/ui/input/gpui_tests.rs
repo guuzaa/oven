@@ -149,3 +149,15 @@ async fn credential_shortcuts_keep_secrets_off_the_clipboard(cx: &mut TestAppCon
     cx.simulate_keystrokes("secondary-v");
     field.read_with(&cx, |f, _| assert_eq!(f.text, "original"));
 }
+
+#[gpui::test]
+async fn vertical_navigation_recovers_the_column_after_a_short_line(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("abcd\nx\nabcd");
+    cx.simulate_keystrokes("secondary-home end down down");
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(f.text.len())));
+    cx.simulate_keystrokes("shift-up shift-up");
+    field.read_with(&cx, |f, _| assert_eq!(f.selection(), 4..f.text.len()));
+    cx.simulate_keystrokes("left down left down");
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(7)));
+}

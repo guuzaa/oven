@@ -45,6 +45,13 @@ catalog! {
     WebGo:"访问","Go","移動","이동";
     ExternalBrowser:"在系统浏览器中打开","Open in browser","ブラウザで開く","브라우저에서 열기";
     InvalidAddress:"请输入 HTTP 或 HTTPS 网址","Enter an HTTP or HTTPS URL","HTTP または HTTPS の URL を入力","HTTP 또는 HTTPS URL을 입력하세요";
+    EmptyFolder:"此文件夹下没有可显示的文件","No files to show in this folder","このフォルダーに表示できるファイルはありません","이 폴더에 표시할 파일이 없습니다";
+    TextFilesOnly:"仅支持 UTF-8 文本文件。","Only UTF-8 text files are supported.","UTF-8 のテキストファイルのみ開けます。","UTF-8 텍스트 파일만 지원합니다.";
+    FileTooLarge:"文件超过 256 KiB，无法在此编辑。","This editor supports files up to 256 KiB.","編集できるファイルは 256 KiB までです。","256 KiB 이하의 파일만 편집할 수 있습니다.";
+    FileReadOnly:"文件是只读的，无法保存。","This file is read-only. Changes could not be saved.","読み取り専用のため保存できません。","읽기 전용 파일이라 저장할 수 없습니다.";
+    FileConflict:"磁盘上的文件已更改。请先复制编辑内容，再关闭并重新打开文件。","The file changed on disk. Copy your edits before closing and reopening it.","ディスク上のファイルが変更されました。編集内容をコピーしてからファイルを開き直してください。","디스크의 파일이 변경되었습니다. 편집 내용을 복사한 후 파일을 닫고 다시 여세요.";
+    CopyEdits:"复制编辑内容","Copy edits","編集内容をコピー","편집 내용 복사";
+    SavingFile:"正在保存…","Saving…","保存中…","저장 중…";
     FileContents:"文件内容","File contents","ファイルの内容","파일 내용";
     DiscardEdits:"放弃更改","Discard edits","変更を破棄","변경 삭제";
     UnsavedEdits:"有未保存的更改","Unsaved edits","未保存の変更","저장하지 않은 변경 사항";

@@ -12,6 +12,8 @@ const LIMIT: usize = 256 * 1024;
 pub(in crate::desktop) struct Explorer {
     pub dir: PathBuf,
     pub entries: Vec<(PathBuf, bool)>,
+    pub cursor: Option<usize>,
+    pub scroll: UniformListScrollHandle,
     pub error: Option<String>,
     pub loading: bool,
     request: u64,
@@ -21,7 +23,7 @@ pub(in crate::desktop) struct Document {
     pub original: Option<String>,
     pub saving: bool,
     pub confirm: bool,
-    pub error: Option<String>,
+    pub error: Option<Caption>,
 }
 impl Document {
     pub fn dirty(&self, cx: &App) -> bool {
@@ -60,43 +62,131 @@ fn directory(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
     Ok(entries)
 }
 
-fn read(path: &Path) -> Result<String> {
-    ensure!(path.is_file(), "Expected a regular file");
-    let mut bytes = Vec::new();
-    fs::File::open(path)?
-        .take((LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= LIMIT, "File exceeds 256 KiB");
-    ensure!(!bytes.contains(&0), "Binary file");
-    Ok(String::from_utf8(bytes)?)
+fn diagnostic(error: impl ToString) -> Caption {
+    error.to_string().into()
 }
 
-fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
-    ensure!(
-        text.len() <= LIMIT && !text.contains('\0'),
-        "Expected UTF-8 text up to 256 KiB"
-    );
-    let path = resolve(root, relative)?;
-    let permissions = path.metadata()?.permissions();
-    ensure!(!permissions.readonly(), "Read-only file");
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    tmp.write_all(text.as_bytes())?;
-    tmp.as_file().set_permissions(permissions)?;
-    tmp.as_file().sync_all()?;
-    ensure!(
-        resolve(root, relative)? == path && read(&path)? == original,
-        "File changed on disk. Copy your edits before reopening the file."
-    );
-    tmp.persist(path)?;
+fn read(path: &Path) -> Result<String, Caption> {
+    if !path.metadata().map_err(diagnostic)?.is_file() {
+        return Err(Key::TextFilesOnly.into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(diagnostic)?
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(diagnostic)?;
+    check_text(&bytes)?;
+    String::from_utf8(bytes).map_err(|_| Key::TextFilesOnly.into())
+}
+
+fn check_text(bytes: &[u8]) -> Result<(), Caption> {
+    if bytes.len() > LIMIT {
+        return Err(Key::FileTooLarge.into());
+    }
+    if bytes.contains(&0) {
+        return Err(Key::TextFilesOnly.into());
+    }
+    Ok(())
+}
+
+fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<(), Caption> {
+    check_text(text.as_bytes())?;
+    let path = resolve(root, relative).map_err(diagnostic)?;
+    let permissions = path.metadata().map_err(diagnostic)?.permissions();
+    if permissions.readonly() {
+        return Err(Key::FileReadOnly.into());
+    }
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(diagnostic)?;
+    tmp.write_all(text.as_bytes()).map_err(diagnostic)?;
+    tmp.as_file()
+        .set_permissions(permissions)
+        .map_err(diagnostic)?;
+    tmp.as_file().sync_all().map_err(diagnostic)?;
+    if resolve(root, relative).map_err(diagnostic)? != path || read(&path)? != original {
+        return Err(Key::FileConflict.into());
+    }
+    tmp.persist(path).map_err(diagnostic)?;
     Ok(())
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn browse_dir(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn explorer_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.active_chat_mut() else {
+            return;
+        };
+        let explorer = &mut chat.dock.explorer;
+        match key {
+            "up" | "down" | "home" | "end" if !explorer.entries.is_empty() => {
+                let count = explorer.entries.len();
+                let index = match key {
+                    "home" => 0,
+                    "end" => count - 1,
+                    _ => keyboard::next_index(count, explorer.cursor, key == "up").unwrap(),
+                };
+                explorer.cursor = Some(index);
+                explorer
+                    .scroll
+                    .scroll_to_item(index, ScrollStrategy::Nearest);
+                cx.notify();
+            }
+            "left" | "backspace" => {
+                if let Some(parent) = explorer.dir.parent() {
+                    let dir = parent.to_owned();
+                    self.browse_dir(dir, w, cx);
+                }
+            }
+            "enter" | "right" => {
+                if let Some(index) = explorer.cursor {
+                    self.open_entry(index, w, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::desktop) fn open_entry(
+        &mut self,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.active_chat_mut() else {
+            return;
+        };
+        let explorer = &mut chat.dock.explorer;
+        let Some((path, folder)) = explorer.entries.get(index).cloned() else {
+            return;
+        };
+        explorer.cursor = Some(index);
+        if folder {
+            self.browse_dir(path, w, cx);
+        } else {
+            self.select_tool(Some(Tool::Document(path)), w, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn browse_dir(
+        &mut self,
+        dir: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.active.unwrap();
         let c = self.chats.get_mut(&id).unwrap();
         let root = c.root.clone();
+        c.dock.focus.focus(w, cx);
         let state = &mut c.dock.explorer;
+        let restore = if dir == state.dir {
+            state
+                .cursor
+                .and_then(|i| state.entries.get(i))
+                .map(|(path, _)| path.clone())
+        } else {
+            state.scroll = UniformListScrollHandle::new();
+            (state.dir.parent() == Some(dir.as_path())).then(|| state.dir.clone())
+        };
+        state.cursor = None;
         state.dir = dir.clone();
         state.entries.clear();
         state.error = None;
@@ -114,15 +204,36 @@ impl Desktop {
             }
             state.loading = false;
             match result {
-                Ok(entries) => state.entries = entries,
+                Ok(entries) => {
+                    if let Some(path) = restore
+                        && let Some(index) = entries.iter().position(|(p, _)| *p == path)
+                    {
+                        state.cursor = Some(index);
+                        state.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                    }
+                    state.entries = entries;
+                }
                 Err(e) => state.error = Some(e.to_string()),
             }
         });
         cx.notify();
     }
-    pub(super) fn read_document(&mut self, path: PathBuf, w: &Window, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn read_document(
+        &mut self,
+        path: PathBuf,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let id = self.active.unwrap();
         let c = self.chats.get_mut(&id).unwrap();
+        if c.dock
+            .docs
+            .get(&path)
+            .is_some_and(|doc| doc.original.is_some() || doc.error.is_none())
+        {
+            return;
+        }
+        c.dock.focus.focus(w, cx);
         let root = c.root.clone();
         let field = Field::new(Key::FileContents, false, cx);
         let observed = path.clone();
@@ -150,8 +261,10 @@ impl Desktop {
                 error: None,
             },
         );
+        cx.notify();
         let relative = path.clone();
-        let job = cx.background_spawn(async move { read(&resolve(&root, &relative)?) });
+        let job = cx
+            .background_spawn(async move { read(&resolve(&root, &relative).map_err(diagnostic)?) });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |s, w, cx| {
@@ -166,7 +279,7 @@ impl Desktop {
                         field.update(cx, |f, cx| f.set_file(text.clone(), cx));
                         doc.original = Some(text);
                     }
-                    Err(e) => doc.error = Some(e.to_string()),
+                    Err(e) => doc.error = Some(e),
                 }
                 if doc.original.is_some()
                     && s.active == Some(id)
@@ -216,7 +329,7 @@ impl Desktop {
                     doc.original = Some(text);
                     doc.confirm = false;
                 }
-                Err(e) => doc.error = Some(e.to_string()),
+                Err(e) => doc.error = Some(e),
             }
         });
         cx.notify();

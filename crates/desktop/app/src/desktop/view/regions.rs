@@ -161,7 +161,7 @@ impl Snapshot for ControlsKey {
             theme: s.theme,
             lang: s.lang,
             phase: levels.phase.clone(),
-            setup: levels.provider.needs_setup(),
+            setup: c.draft_needs_setup(cx),
             read_only: c.read_only(),
             enabled: c.can_submit_message(cx),
             mode: levels.mode,
