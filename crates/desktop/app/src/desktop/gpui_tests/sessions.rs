@@ -193,6 +193,42 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let chat = d.chats.get_mut(&id).unwrap();
+        let root = chat.root.clone();
+        chat.composer.attachments.images.push(oven_llm::ImageRef {
+            id: "screenshot".into(),
+            media_type: "image/png".into(),
+            width: 1,
+            height: 1,
+            bytes: 1,
+            reader: None,
+        });
+        d.sidebar.activate(&root);
+        assert!(d.groups(cx)[0].chats.is_empty());
+        let other = fixture::add_chat(d, cx);
+        d.chats.get_mut(&other).unwrap().root = "another".into();
+        d.open(root.clone(), None, cx);
+        assert_eq!(d.active, Some(id));
+        d.chats[&id]
+            .composer
+            .draft
+            .update(cx, |f, cx| f.set("unsent".into(), cx));
+        d.activate(other, cx);
+        d.open(root.clone(), None, cx);
+        d.open(root, None, cx);
+        assert_eq!(d.active, Some(id));
+        assert!(!d.navigation.loading());
+        let chat = &d.chats[&id];
+        assert_eq!(chat.composer.draft.read(cx).text, "unsent");
+        assert_eq!(chat.composer.attachments.images[0].id, "screenshot");
+        assert!(d.groups(cx).iter().all(|group| group.chats.is_empty()));
+    });
+}
+
+#[gpui::test]
 fn pinned_blank_chat_survives_switch_with_runtime_id(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.unwrap();
@@ -210,11 +246,8 @@ fn pinned_blank_chat_survives_switch_with_runtime_id(cx: &mut TestAppContext) {
         assert!(d.chats.contains_key(&id));
         assert!(d.sidebar.draft_pinned(id));
         assert!(matches!(d.sidebar.saved_pins(), runtime::Preference::Pins(ids) if ids.is_empty()));
-        let rows = &d.sidebar.groups(&d.chats, d.active, d.lang, cx)[0].chats;
-        assert!(
-            rows.iter()
-                .any(|row| row.target == Target::Live(id) && row.pinned)
-        );
+        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        assert!(rows.is_empty());
         d.toggle_pin(&Target::Live(id), cx);
         assert!(!d.chats.contains_key(&id));
     });

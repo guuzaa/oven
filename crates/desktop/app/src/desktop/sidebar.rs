@@ -50,7 +50,11 @@ impl SearchTarget {
 }
 
 impl Group {
-    // Search shows one header followed by matches or a New chat action.
+    // An empty project uses its header plus button as the search result.
+    pub fn row_count(&self) -> usize {
+        1 + self.chats.len()
+    }
+
     pub fn result_count(&self) -> usize {
         self.chats.len().max(1)
     }
@@ -68,13 +72,19 @@ impl Group {
     }
 }
 
-// Keyboard navigation skips folder headers. Scrolling counts them.
+// Keyboard navigation skips headers unless the project has no matching chats.
 pub(super) fn result_at(groups: &[Group], index: usize) -> Option<(usize, &Group, usize)> {
     let mut local = index;
-    for (folder, group) in groups.iter().enumerate() {
+    let mut row = 0;
+    for group in groups {
         if local < group.result_count() {
-            return Some((index + folder + 1, group, local));
+            return Some((
+                row + usize::from(!group.chats.is_empty()) + local,
+                group,
+                local,
+            ));
         }
+        row += group.row_count();
         local -= group.result_count();
     }
     None
@@ -228,6 +238,19 @@ impl Sidebar {
 
     pub(super) fn can_evict(&self, chat: &Chat, cx: &App) -> bool {
         self.idle(chat) && chat.can_drop_local_state(cx)
+    }
+
+    pub(super) fn project_draft(&self, chat: &Chat) -> bool {
+        chat.saved_id().is_none()
+            && chat.show_empty_chat()
+            && chat.composer.last.is_empty()
+            && chat.submission().is_none()
+            && !chat.frame.awaiting_turn
+            && chat.frame.queued_inputs.is_empty()
+            && chat.frame.levels.session.id.as_deref().is_none_or(|id| {
+                self.remote_session(&chat.root, id)
+                    .is_none_or(|s| !s.active && !s.persisted)
+            })
     }
 
     pub(super) fn unused_composer(&self, chat: &Chat, cx: &App) -> bool {
@@ -464,24 +487,12 @@ impl Sidebar {
     }
     // Status, selection and relative timestamps are rendered from live state.
     // Streaming text alone does not change project membership or titles.
-    pub(super) fn groups(
-        &self,
-        live: &BTreeMap<ChatId, Chat>,
-        active: Option<ChatId>,
-        lang: Locale,
-        cx: &App,
-    ) -> &[Group] {
+    pub(super) fn groups(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> &[Group] {
         self.groups
-            .get_or_init(|| self.build_groups(live, active, lang, cx))
+            .get_or_init(|| self.build_groups(live, lang, cx))
     }
     // Search reveals matches without modifying the user's expanded folders.
-    fn build_groups(
-        &self,
-        live: &BTreeMap<ChatId, Chat>,
-        active: Option<ChatId>,
-        lang: Locale,
-        cx: &App,
-    ) -> Vec<Group> {
+    fn build_groups(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> Vec<Group> {
         let query = self.search.read(cx).text.trim().to_lowercase();
         let mut counts = HashMap::new();
         for path in self.recent.iter() {
@@ -508,11 +519,7 @@ impl Sidebar {
                 let chats = &mut group.chats;
                 let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
-                    if active != Some(i)
-                        && !self.draft_pinned(i)
-                        && self.unused_composer(c, cx)
-                        && self.status(&Target::Live(i), live).is_none()
-                    {
+                    if self.project_draft(c) {
                         continue;
                     }
                     if let Some(id) = c.frame.levels.session.id.as_deref() {
@@ -597,7 +604,7 @@ mod tests {
             folder("empty", &[]),
             folder("last", &["c"]),
         ];
-        for (index, expected) in [1, 2, 4, 6].into_iter().enumerate() {
+        for (index, expected) in [1, 2, 3, 5].into_iter().enumerate() {
             let (row, group, local) = result_at(&groups, index).unwrap();
             assert_eq!(row, expected);
             let target = match group.chats.get(local) {

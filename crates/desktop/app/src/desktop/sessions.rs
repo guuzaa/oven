@@ -223,7 +223,7 @@ impl Desktop {
         cx.notify();
     }
     pub(super) fn groups(&self, cx: &App) -> &[Group] {
-        self.sidebar.groups(&self.chats, self.active, self.lang, cx)
+        self.sidebar.groups(&self.chats, self.lang, cx)
     }
 
     pub(super) fn select_session(&mut self, target: Target, cx: &mut Context<Self>) {

@@ -22,9 +22,13 @@ fn check_sidebar(d: &Desktop, cx: &Context<Desktop>, locale: Locale, title: &str
         .groups(cx)
         .iter()
         .flat_map(|group| &group.chats)
-        .find(|item| matches!(item.target, Target::Live(id) if id == active))
-        .expect("active conversation in the sidebar");
-    assert_eq!(item.title.as_str(), title);
+        .find(|item| matches!(item.target, Target::Live(id) if id == active));
+    if d.chats[&active].saved_id().is_none() {
+        assert!(item.is_none());
+        assert_eq!(d.lang.get(Key::New), title);
+    } else {
+        assert_eq!(item.unwrap().title.as_str(), title);
+    }
 }
 
 fn switch(run: &mut Scenario) -> anyhow::Result<()> {

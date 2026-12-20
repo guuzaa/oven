@@ -27,6 +27,17 @@ impl Desktop {
         if self.deleting.as_ref() == Some(&root) {
             return;
         }
+        if id.is_none()
+            && draft.is_none()
+            && let Some(i) = self.navigation.most_recent(|i| {
+                let chat = &self.chats[&i];
+                chat.root == root && self.sidebar.project_draft(chat)
+            })
+        {
+            self.chats.get_mut(&i).unwrap().switch_panel(Panel::Chat);
+            self.activate(i, cx);
+            return;
+        }
         if let Some(id) = &id
             && let Some(i) = self
                 .chats

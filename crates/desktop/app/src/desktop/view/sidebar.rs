@@ -120,18 +120,6 @@ impl Desktop {
                         .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
                 )
             });
-        if let Some(id) = self.active {
-            let root = self.chats[&id].root.clone();
-            side = side.child(
-                t.nav("new-current", Icon::New, self.t(Key::New))
-                    .child(t.shortcut(if cfg!(target_os = "macos") {
-                        "⌘ N"
-                    } else {
-                        "Ctrl N"
-                    }))
-                    .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx))),
-            );
-        }
         side = side
             .when(!self.sidebar.filtering, |side| {
                 side.child(
@@ -199,22 +187,11 @@ impl Desktop {
         )
     }
 
-    fn new_project_chat(&self, root: PathBuf, cx: &Context<Self>) -> Stateful<Div> {
-        let t = self.sidebar_theme();
-        let highlighted = matches!(&self.sidebar.search_target,
-            Some(SearchTarget::NewChat(path)) if path == &root);
-        t.nav("empty-new", Icon::New, self.t(Key::New))
-            .aria_selected(highlighted)
-            .when(highlighted, |b| {
-                b.bg(rgb(t.selected)).border_1().border_color(rgb(t.accent))
-            })
-            .text_color(rgb(t.muted))
-            .on_click(cx.listener(move |s, _, _, cx| s.open(root.clone(), None, cx)))
-    }
-
     fn project_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.sidebar_theme();
         let path = group.root.clone();
+        let highlighted = matches!(&self.sidebar.search_target,
+            Some(SearchTarget::NewChat(root)) if root == &path);
         let toggle = path.clone();
         let delete = path.clone();
         let icon = if group.expanded {
@@ -282,6 +259,10 @@ impl Desktop {
                     )
                     .w(px(28.))
                     .h(px(28.))
+                    .aria_selected(highlighted)
+                    .when(highlighted, |b| {
+                        b.bg(rgb(t.selected)).border_1().border_color(rgb(t.accent))
+                    })
                     .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
                 ),
         )
@@ -297,15 +278,13 @@ impl Desktop {
     ) -> Stateful<Div> {
         if row == start {
             self.project_folder(i, group, cx)
-        } else if let Some(item) = group.chats.get(row - start - 1) {
-            self.session_row(row, item.clone(), cx)
         } else {
-            self.new_project_chat(group.root.clone(), cx)
+            self.session_row(row, group.chats[row - start - 1].clone(), cx)
         }
     }
 
     fn search_results(&self, groups: &[Group], cx: &Context<Self>) -> impl IntoElement + use<> {
-        let count = groups.iter().map(|group| 1 + group.result_count()).sum();
+        let count = groups.iter().map(Group::row_count).sum();
         uniform_list(
             "project-results",
             count,
@@ -317,7 +296,7 @@ impl Desktop {
                     if start >= range.end {
                         break;
                     }
-                    let end = start + 1 + group.result_count();
+                    let end = start + group.row_count();
                     for row in start.max(range.start)..end.min(range.end) {
                         let content = s.search_result_row(i, group, start, row, cx);
                         rows.push(
@@ -359,9 +338,6 @@ impl Desktop {
             if !group.expanded {
                 tree = tree.child(folder);
                 continue;
-            }
-            if group.chats.is_empty() {
-                folder = folder.child(self.new_project_chat(group.root.clone(), cx));
             }
             let limit = self.sidebar.session_limit(&group.root);
             let mut shown = 0;

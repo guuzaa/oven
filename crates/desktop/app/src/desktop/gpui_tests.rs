@@ -343,7 +343,7 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
         assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
         s.waiting = true;
         assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
-        let rows = &d.sidebar.groups(&d.chats, d.active, d.lang, cx)[0].chats;
+        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].target == target);
         assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Waiting));
@@ -400,7 +400,7 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
         d.sidebar
             .finish_startup_history(Ok([(root.clone(), Default::default())].into()))
             .unwrap();
-        let rows = &d.sidebar.groups(&d.chats, d.active, d.lang, cx)[0].chats;
+        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].target == target);
         assert_eq!(d.sidebar.status(&target, &d.chats), None);
