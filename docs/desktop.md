@@ -27,7 +27,8 @@ and Esc to go back. Menus follow the language selected in Settings.
   the chat in the sidebar. A blank name restores the original title.
   Oven stores a custom title in the conversation’s `session_meta.title`
   field. Renaming preserves the messages and last activity time. A read-only
-  conversation needs writer access before you can rename it.
+  conversation needs writer access before you can rename it. You can
+  rename an inactive chat from the sidebar if no other writer holds it.
 - **Window** manages the application window. **Help** links to the guide,
   website, repository, release notes and issue tracker.
 
@@ -151,8 +152,9 @@ Switching chats sends any commands you already submitted before leaving
 the previous session. Unsent drafts and attachments stay local. The sidebar
 continues to show running tasks and pending approvals. Completed terminal
 chats appear in project history even while the terminal remains open.
-Browsing the sidebar does not hold a session open. If everyone leaves during a turn, reopen it within **60
-seconds** to continue. After that Oven cancels unfinished work. An idle
+If a connection fails, select the cached chat again to retry with your
+draft intact. Browsing the sidebar does not hold a session open. If everyone
+leaves during a turn, reopen it within **60 seconds** to continue. After that Oven cancels unfinished work. An idle
 session closes immediately. See [sharing a session](oven-cli.md#sharing-an-interactive-session)
 for environment inheritance and crash recovery.
 

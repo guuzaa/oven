@@ -7,12 +7,7 @@ pub(crate) fn session_title(records: &[Record]) -> Option<String> {
 
 /// Rename a closed conversation. A live writer must use its own session store.
 pub async fn rename(dir: &Path, id: &str, title: Option<String>) -> Result<(), SessionError> {
-    Session::open(dir, id)
-        .await?
-        .lock_writer()
-        .await?
-        .rename(title)
-        .await
+    lock_for_update(dir, id).await?.rename(title).await
 }
 
 impl SessionStore {

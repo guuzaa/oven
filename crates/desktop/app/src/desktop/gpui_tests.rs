@@ -5,6 +5,7 @@ mod menus;
 mod providers;
 mod questions;
 mod reading;
+mod sessions;
 mod workspace;
 
 use crate::model::{Row, RowKind};

@@ -175,14 +175,21 @@ impl Desktop {
         let Some(session) = chat.frame.levels.session.id.clone() else {
             return;
         };
+        if chat.reconnecting {
+            return;
+        }
+        chat.reconnecting = true;
         let (ready, done) = self.workers.open(chat.root.clone(), Some(session), None);
         chat.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
             let Some(chat) = s.chats.get_mut(&i) else {
                 return;
             };
+            chat.reconnecting = false;
             match result {
                 Ok(conn) => {
+                    // Navigation may have moved on while the session was opening.
+                    conn.visible.send_replace(s.active == Some(i));
                     let mut frames = chat.reconnect(conn);
                     s.apply_frame(i, frames.borrow_and_update().clone(), cx);
                     Self::watch_frames(i, frames, cx);

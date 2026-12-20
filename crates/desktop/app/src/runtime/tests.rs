@@ -10,13 +10,18 @@ use tokio::sync::broadcast;
 // Isolate the actual app's global config, session directory and recent index.
 // Set HOME on the child process before Tokio starts any threads.
 fn isolated(test: &str, run: impl Future<Output = ()>) {
-    if std::env::var_os("OVEN_TEST_CHILD").is_some() {
+    if in_test_home(test) {
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             tokio::time::timeout(Duration::from_secs(15), run)
                 .await
                 .unwrap()
         });
-        return;
+    }
+}
+
+pub(crate) fn in_test_home(test: &str) -> bool {
+    if std::env::var_os("OVEN_TEST_CHILD").is_some() {
+        return true;
     }
     let home = tempdir::TempDir::new("oven-desktop").unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -38,6 +43,7 @@ fn isolated(test: &str, run: impl Future<Output = ()>) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    false
 }
 
 #[test]

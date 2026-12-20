@@ -257,4 +257,4 @@ fn drain_events(events: &mut Receiver<std::sync::Arc<AppEvent>>, projection: &mu
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

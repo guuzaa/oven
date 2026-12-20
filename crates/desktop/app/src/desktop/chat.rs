@@ -66,6 +66,7 @@ pub(super) struct Chat {
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
     pub(super) visible: Option<tokio::sync::watch::Sender<bool>>,
+    pub(super) reconnecting: bool,
     pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
     pub(super) rename: Option<mpsc::UnboundedSender<super::runtime::Rename>>,
     pub(super) done: tokio::sync::oneshot::Receiver<()>,
@@ -140,6 +141,7 @@ impl Chat {
             root,
             tx,
             visible: None,
+            reconnecting: false,
             retry_writer: None,
             rename: None,
             done,
@@ -270,6 +272,9 @@ impl Chat {
     }
 
     pub(super) fn idle(&self) -> bool {
+        if self.reconnecting {
+            return false;
+        }
         self.tx.is_closed()
             || (self.frame.levels.phase.is_idle()
                 && !self.frame.awaiting_turn
@@ -385,6 +390,12 @@ impl Chat {
         self.frame.levels.session.read_only
     }
 
+    pub(super) fn detached(&self) -> bool {
+        self.visible
+            .as_ref()
+            .is_some_and(|v| !*v.borrow() || v.is_closed())
+    }
+
     // Release the writer while retaining local fields, attachments and workspace tabs.
     pub(super) fn disconnect(&mut self) -> tokio::sync::oneshot::Receiver<()> {
         self.visible = None;
@@ -397,6 +408,8 @@ impl Chat {
         conn: super::runtime::Connection,
     ) -> tokio::sync::watch::Receiver<Frame> {
         self.commands_sent = 0;
+        self.feedback = Feedback::default();
+        self.composer.submission = None;
         self.tx = conn.send;
         self.visible = Some(conn.visible);
         self.retry_writer = Some(conn.retry_writer);
@@ -405,7 +418,7 @@ impl Chat {
         conn.frames
     }
     pub(super) fn command(&mut self, cmd: Command) -> bool {
-        if self.read_only() || self.visible.as_ref().is_some_and(|v| !*v.borrow()) {
+        if self.read_only() || self.detached() {
             return false;
         }
         self.dismiss_error();

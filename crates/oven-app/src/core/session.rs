@@ -676,12 +676,13 @@ async fn recent_guard(dir: &Path) -> Result<std::fs::File, SessionError> {
 /// Delete a saved conversation only after obtaining the same writer lock as resume.
 /// The lock file itself must survive so all writers continue using the same inode.
 pub async fn delete(dir: &Path, id: &str) -> Result<(), SessionError> {
-    delete_locked(dir, lock_for_deletion(dir, id).await?).await
+    delete_locked(dir, lock_for_update(dir, id).await?).await
 }
 
-async fn lock_for_deletion(dir: &Path, id: &str) -> Result<Session, SessionError> {
+async fn lock_for_update(dir: &Path, id: &str) -> Result<Session, SessionError> {
     let candidate = Session::open(dir, id).await?;
-    // The previous writer may still be releasing its lock immediately after shutdown.
+    // Rename and delete may race the previous writer releasing its lock
+    // after a chat is hidden. A continuing owner must still return Busy.
     let mut writer = candidate.clone().lock_writer().await;
     for delay in [10, 30, 60] {
         if !matches!(writer, Err(SessionError::Busy(_))) {
@@ -709,7 +710,7 @@ pub async fn delete_project(dir: &Path, root: &Path) -> Result<Vec<String>, Sess
     let entries = project_sessions(dir, root).await?;
     let mut locked = Vec::new();
     for entry in entries {
-        locked.push(lock_for_deletion(dir, &entry.id).await?);
+        locked.push(lock_for_update(dir, &entry.id).await?);
     }
     let mut removed = Vec::new();
     for session in locked {

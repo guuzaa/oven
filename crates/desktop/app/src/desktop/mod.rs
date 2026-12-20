@@ -364,6 +364,9 @@ impl Desktop {
         self.refocus = true;
         self.git_branch = None;
         let Some(id) = next else { return };
+        if self.chats[&id].tx.is_closed() {
+            self.reconnect_chat(id, cx);
+        }
         self.navigation.touch(id);
         let root = self.chats[&id].root.clone();
         if self.sidebar.activate(&root) {

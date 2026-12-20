@@ -197,7 +197,7 @@ impl Sidebar {
             Target::Live(i) => &live[i],
         };
         // Hidden chats keep drafts and their last frame, but are unsubscribed.
-        if chat.visible.as_ref().is_some_and(|v| !*v.borrow()) {
+        if chat.detached() {
             return self.remote_status(&chat.root, chat.frame.levels.session.id.as_deref()?);
         }
         if chat.pending().is_some() {
