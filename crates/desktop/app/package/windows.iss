@@ -36,9 +36,17 @@ Source: "{#BuildDir}\oven-desktop.exe"; DestDir: "{app}"; DestName: "Oven.exe"; 
 [Icons]
 Name: "{userprograms}\Oven"; Filename: "{app}\Oven.exe"
 
+[Run]
+Filename: "{app}\Oven.exe"; Flags: nowait; Check: IsOvenUpdate
+
 [Code]
 const
   OvenKey = 'Software\guuzaa\Oven';
+
+function IsOvenUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:OVENUPDATE|0}') = '1';
+end;
 
 procedure CurStepChanged(Step: TSetupStep);
 var

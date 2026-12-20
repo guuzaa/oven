@@ -4,9 +4,10 @@ pub(super) mod memory;
 pub(super) mod provider;
 
 use super::{ChatId, Desktop, Field, Key, Locale, Panel, runtime};
-use gpui::{Context, Entity};
+use gpui::{Context, Entity, Window};
 use runtime::preferences::{Appearance, General};
 use runtime::settings::{self, Values};
+use runtime::update::Update;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
@@ -20,10 +21,7 @@ pub(crate) enum Section {
     About,
 }
 
-pub(super) const ABOUT_LINKS: [&str; 2] = [
-    "https://oven.paulden.site",
-    "https://github.com/guuzaa/oven",
-];
+pub(super) const ABOUT_LINKS: [&str; 2] = [runtime::update::SITE, "https://github.com/guuzaa/oven"];
 
 impl Section {
     const ALL: [Self; 8] = [
@@ -129,6 +127,7 @@ pub(super) struct ConfigForm {
 
 #[derive(Default)]
 pub(super) struct Preferences {
+    pub update: Update,
     pub extension: Option<extensions::Extensions>,
     pub section: Option<Section>,
     pub cursor: Option<usize>,
@@ -142,6 +141,108 @@ pub(super) struct Preferences {
     pub busy: bool,
 }
 impl Desktop {
+    pub(super) fn check_updates(&mut self, cx: &mut Context<Self>) {
+        if self.preferences.update.busy() {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.preferences.update, Update::Checking);
+        cx.notify();
+        Self::on_result(
+            self.workers.read(runtime::update::check()),
+            cx,
+            move |s, result, _| {
+                s.preferences.update = match (result, previous) {
+                    (Err(_), ready @ Update::Ready(_)) => ready,
+                    (result, _) => result.unwrap_or(Update::Failed),
+                };
+            },
+        );
+    }
+
+    pub(super) fn activate_update(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let package = match &self.preferences.update {
+            Update::Available(package) => package.clone(),
+            Update::Ready(_) => return self.prompt_update(w, cx),
+            _ => return self.check_updates(cx),
+        };
+        self.preferences.update = Update::Downloading(0);
+        cx.notify();
+        let (tx, rx) = tokio::sync::watch::channel(0);
+        Self::watch(rx, cx, |s, percent, cx| {
+            if let Update::Downloading(value) = &mut s.preferences.update {
+                *value = percent;
+                cx.notify();
+            }
+        });
+        let download = self.workers.read(package.download(tx));
+        cx.spawn_in(w, async move |view, cx| {
+            let result = download.await;
+            let _ = view.update_in(cx, |s, w, cx| {
+                match result {
+                    Ok(Ok(ready)) => {
+                        s.preferences.update = Update::Ready(ready);
+                        s.prompt_update(w, cx);
+                    }
+                    _ => s.preferences.update = Update::DownloadFailed,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn prompt_update(&self, w: &mut Window, cx: &mut Context<Self>) {
+        let Update::Ready(ready) = &self.preferences.update else {
+            return;
+        };
+        if w.has_active_prompt() {
+            return;
+        }
+        if !self.unsaved_paths(cx).is_empty() {
+            drop(w.prompt(
+                gpui::PromptLevel::Info,
+                self.lang.get(Key::UpdateReady),
+                Some(self.lang.get(Key::SaveBeforeUpdate)),
+                &[gpui::PromptButton::new(self.lang.get(Key::CancelDelete))],
+                cx,
+            ));
+            return;
+        }
+        self.confirm_warning(
+            Key::UpdateReady,
+            &format!(
+                "Oven v{}\n{}",
+                ready.package.version,
+                self.lang.get(Key::RestartDetail)
+            ),
+            Key::RestartUpdate,
+            w,
+            cx,
+            |s, _, cx| {
+                if !s.unsaved_paths(cx).is_empty()
+                    || !matches!(s.preferences.update, Update::Ready(_))
+                {
+                    return;
+                }
+                let Update::Ready(ready) =
+                    std::mem::replace(&mut s.preferences.update, Update::Installing)
+                else {
+                    return;
+                };
+                cx.notify();
+                let job = s.workers.read(ready.prepare());
+                Self::on_result(job, cx, |s, result, cx| {
+                    // Preparation can take several seconds. Don't quit over new edits.
+                    if s.unsaved_paths(cx).is_empty() && result.and_then(|start| start()).is_ok() {
+                        cx.quit();
+                    } else {
+                        s.preferences.update = Update::InstallFailed;
+                    }
+                });
+            },
+        );
+    }
+
     pub(super) fn activate_general(&mut self, control: GeneralControl, cx: &mut Context<Self>) {
         let mut g = cx.global::<General>().clone();
         if !control.enabled(&g) {

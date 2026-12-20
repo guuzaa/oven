@@ -5215,6 +5215,8 @@ dependencies = [
  "oven-ui",
  "portable-pty",
  "pulldown-cmark",
+ "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",

@@ -22,6 +22,7 @@ actions!(
         Front,
         FullScreen,
         About,
+        CheckUpdates,
         Settings,
         OpenFolder,
         NewChat,
@@ -180,7 +181,7 @@ impl Bar {
         let mut app = vec![
             M::action(t(About), self::About),
             M::action(format!("{}…", t(Preferences)), self::Settings),
-            M::action(t(MenuUpdates), Link(RELEASES)),
+            M::action(t(MenuUpdates), CheckUpdates),
             Sep,
         ];
         if cfg!(target_os = "macos") {
@@ -331,6 +332,11 @@ impl Desktop {
                 r.on_action(cx.listener(|s, _: &About, _, cx| {
                     s.show_settings(cx);
                     s.show_section(Section::About, cx);
+                }))
+                .on_action(cx.listener(|s, _: &CheckUpdates, _, cx| {
+                    s.show_settings(cx);
+                    s.show_section(Section::About, cx);
+                    s.check_updates(cx);
                 }))
                 .on_action(cx.listener(|s, _: &Settings, _, cx| s.show_settings(cx)))
             })

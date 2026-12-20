@@ -154,9 +154,8 @@ impl Desktop {
         }
     }
 
-    pub(super) fn confirm_window_close(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        let paths: Vec<_> = self
-            .chats
+    pub(super) fn unsaved_paths(&self, cx: &Context<Self>) -> Vec<String> {
+        self.chats
             .values()
             .flat_map(|c| {
                 c.dock
@@ -165,7 +164,11 @@ impl Desktop {
                     .filter(|(_, doc)| doc.dirty(cx) || doc.saving)
                     .map(|(path, _)| c.root.join(path).display().to_string())
             })
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn confirm_window_close(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let paths = self.unsaved_paths(cx);
         if paths.is_empty() {
             return true;
         }

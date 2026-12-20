@@ -4,6 +4,7 @@ pub mod patch;
 pub mod preferences;
 mod projects;
 pub mod settings;
+pub mod update;
 mod workers;
 use crate::{i18n::Key, model::*};
 use oven_app::*;

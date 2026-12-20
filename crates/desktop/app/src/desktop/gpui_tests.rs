@@ -96,9 +96,60 @@ fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
         cx.opened_url().as_deref(),
         Some("https://github.com/guuzaa/oven")
     );
+    desktop.update(&mut cx, |d, cx| {
+        d.preferences.update = runtime::update::Update::Unsupported;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("tab enter");
+    desktop.read_with(&cx, |d, _| {
+        assert!(matches!(
+            d.preferences.update,
+            runtime::update::Update::Checking
+        ))
+    });
     cx.simulate_keystrokes("escape enter");
     desktop.read_with(&cx, |d, _| {
         assert_eq!(d.preferences.section, Some(Section::About))
+    });
+}
+
+#[gpui::test]
+fn about_download_can_be_deferred_without_opening_browser(cx: &mut TestAppContext) {
+    use runtime::update::{Update, tests::sample};
+    let dir = tempfile::tempdir().unwrap();
+    let ready = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(sample(&dir.path().join("updates"), "abc"))
+        .unwrap();
+    let (desktop, mut cx) = desktop(cx);
+    cx.simulate_keystrokes("secondary-, up enter");
+    desktop.update(&mut cx, |d, cx| {
+        d.preferences.update = Update::Ready(ready);
+        cx.notify();
+    });
+    for _ in 0..2 {
+        cx.simulate_keystrokes("up enter");
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.simulate_keystrokes("escape enter");
+        desktop.read_with(&cx, |d, _| {
+            assert!(matches!(d.preferences.update, Update::Ready(_)))
+        });
+        assert!(cx.opened_url().is_none());
+    }
+}
+
+#[gpui::test]
+fn about_update_menu_starts_check_without_project(cx: &mut TestAppContext) {
+    let (desktop, mut cx) = desktop(cx);
+    cx.dispatch_action(super::commands::CheckUpdates);
+    desktop.read_with(&cx, |d, _| {
+        assert_eq!(d.preferences.section, Some(Section::About));
+        assert!(matches!(
+            d.preferences.update,
+            runtime::update::Update::Checking
+        ));
     });
 }
 
@@ -107,7 +158,7 @@ fn about_links_work_before_opening_a_project(cx: &mut TestAppContext) {
 #[gpui::test]
 fn about_links_fit_and_accept_clicks(cx: &mut TestAppContext) {
     use crate::runtime::preferences::{Appearance, General};
-    let (_desktop, mut cx) = desktop(cx);
+    let (desktop, mut cx) = desktop(cx);
     cx.simulate_keystrokes("secondary-, up enter");
     for appearance in [Appearance::Light, Appearance::Dark] {
         cx.update(|_, cx| {
@@ -121,6 +172,8 @@ fn about_links_fit_and_accept_clicks(cx: &mut TestAppContext) {
             cx.update(|w, cx| w.simulate_next_frame(cx));
             let site = cx.debug_bounds("about-link-0").unwrap();
             let repo = cx.debug_bounds("about-link-1").unwrap();
+            let update = cx.debug_bounds("about-update").unwrap();
+            assert!(repo.bottom() <= update.top() && update.bottom() <= size.height);
             assert!(site.bottom() <= repo.top() && repo.bottom() <= size.height);
         }
     }
@@ -130,6 +183,25 @@ fn about_links_fit_and_accept_clicks(cx: &mut TestAppContext) {
         cx.opened_url().as_deref(),
         Some("https://github.com/guuzaa/oven")
     );
+    desktop.update(&mut cx, |d, cx| {
+        d.preferences.update =
+            runtime::update::Update::Available(runtime::update::tests::package());
+        cx.notify();
+    });
+    cx.update(|w, cx| w.simulate_next_frame(cx));
+    let update = cx.debug_bounds("about-update").unwrap();
+    cx.simulate_click(update.center(), Default::default());
+    cx.simulate_click(update.center(), Default::default());
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/guuzaa/oven")
+    );
+    desktop.read_with(&cx, |d, _| {
+        assert!(matches!(
+            d.preferences.update,
+            runtime::update::Update::Downloading(0)
+        ))
+    });
 }
 
 #[gpui::test]

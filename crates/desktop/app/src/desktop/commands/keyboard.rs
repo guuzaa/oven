@@ -321,7 +321,7 @@ impl Desktop {
         let has_project = self.active.is_some();
         let choices = match p.section {
             None => Section::available(has_project).count(),
-            Some(Section::About) => preferences::ABOUT_LINKS.len(),
+            Some(Section::About) => preferences::ABOUT_LINKS.len() + 1,
             Some(Section::General) => match p.dropdown {
                 Some(Dropdown::Preset) => oven_ui::Preset::ALL.len(),
                 Some(Dropdown::Font) => p.fonts.len() + 1,
@@ -359,7 +359,11 @@ impl Desktop {
                     }
                 } else if let Some(i) = p.cursor {
                     if p.section == Some(Section::About) {
-                        cx.open_url(preferences::ABOUT_LINKS[i]);
+                        if let Some(url) = preferences::ABOUT_LINKS.get(i) {
+                            cx.open_url(url);
+                        } else {
+                            self.activate_update(w, cx);
+                        }
                     } else if p.dropdown.is_some() {
                         self.choose_option(i, cx)
                     } else {

@@ -6,7 +6,7 @@ from source. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
 
-Open **Settings → About Oven** to check the installed version, visit the [website](https://oven.paulden.site) or open the [GitHub repository](https://github.com/guuzaa/oven). Both links work before opening a project.
+Open **Settings → About Oven** to see the installed version and the first nine characters of the build commit when available. You can check for updates, visit the [website](https://oven.paulden.site) or open the [GitHub repository](https://github.com/guuzaa/oven) before opening a project.
 
 Oven includes [JavaScript plugins](plugins.md). Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
 
@@ -32,7 +32,7 @@ and Esc to go back. Menus follow the language selected in Settings.
 - **Window** manages the application window. **Help** links to the guide,
   website, repository, release notes and issue tracker.
 
-**Oven → Check for Updates** opens GitHub Releases. Installation is manual.
+**Oven → Check for Updates** opens About Oven and checks [oven.paulden.site](https://oven.paulden.site/latest) for the latest stable version.
 
 ## Right workspace
 
@@ -141,10 +141,27 @@ the desktop client from source. See [Desktop prerequisites](#desktop-prerequisit
 Preview builds may have an ad hoc macOS signature or an unsigned installer.
 The OS may block them. Use a trusted signed distribution or build from source.
 
-**Upgrade.** Close Oven before replacing the app or running the new installer.
+**Upgrade.** Select **Settings → About Oven → Check for Updates**.
+Choose **Download update** to fetch the matching package from oven.paulden.site
+inside Oven. You can leave Settings while the download runs. Return to About
+Oven to see progress. After checking the file size and SHA-256 digest, Oven
+asks whether to **Restart and update**. Save your edits and let running tasks
+finish first. Cancel to defer the restart. The download stays in
+`~/.oven/cache/updates/<version>/` across sessions. To resume, return to
+About Oven and choose **Restart and update**. After reopening Oven, this
+step needs a connection to oven.paulden.site to confirm the release digest.
+Oven checks the file again before launching the installer.
+
+On startup, Oven removes installed and older packages in the background
+and discards partial downloads older than 24 hours. If a file is in use,
+Oven retries during startup and again on the next launch. A verified newer
+download replaces the previous pending package.
+
+On macOS, Oven needs write access to the
+folder containing Oven.app. Linux source builds require a manual rebuild.
 Back up the user folder `~/.oven` and project-local `.oven` directories first.
 After upgrading, open the same project and check an existing conversation
-and its attachments. Updates are manual.
+and its attachments.
 
 **Uninstall.** Quit Oven. On macOS remove Oven.app and its PATH line.
 On Windows use Installed apps.

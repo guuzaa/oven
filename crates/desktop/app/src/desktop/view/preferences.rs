@@ -168,7 +168,7 @@ impl Desktop {
                 self.extension_preferences(section, w, cx)
             }
             Some(Section::Plugins) => self.plugin_preferences(cx),
-            Some(Section::About) => self.about_preferences(),
+            Some(Section::About) => self.about_preferences(cx),
         };
         page.child(
             column()
@@ -181,9 +181,27 @@ impl Desktop {
         )
     }
 
-    fn about_preferences(&self) -> Div {
+    fn about_preferences(&self, cx: &Context<Self>) -> Div {
+        use runtime::update::Update;
         let t = self.theme;
-        let version = format!("{} {}", self.t(Key::Version), env!("CARGO_PKG_VERSION"));
+        let version = format!(
+            "{} {}",
+            self.t(Key::Version),
+            runtime::update::build_version()
+        );
+        let (action, status) = match &self.preferences.update {
+            Update::Idle => (Key::MenuUpdates, String::new()),
+            Update::Checking => (Key::CheckingUpdates, String::new()),
+            Update::Current => (Key::MenuUpdates, self.t(Key::UpToDate).to_string()),
+            Update::Failed => (Key::Retry, self.t(Key::UpdateCheckFailed).to_string()),
+            Update::Available(package) => (Key::DownloadUpdate, format!("v{}", package.version)),
+            Update::Unsupported => (Key::MenuUpdates, self.t(Key::NoPackage).to_string()),
+            Update::Downloading(percent) => (Key::DownloadingUpdate, format!("{percent}%")),
+            Update::DownloadFailed => (Key::Retry, self.t(Key::DownloadFailed).to_string()),
+            Update::Ready(ready) => (Key::RestartUpdate, format!("v{}", ready.package.version)),
+            Update::Installing => (Key::InstallingUpdate, String::new()),
+            Update::InstallFailed => (Key::Retry, self.t(Key::InstallFailed).to_string()),
+        };
         let labels = [self.t(Key::Website), "GitHub"];
         column()
             .gap_2()
@@ -213,6 +231,49 @@ impl Desktop {
                     .child(Icon::Forward.draw(16.))
                     .on_click(move |_, _, cx| cx.open_url(url))
             }))
+            .child(
+                t.control("about-update")
+                    .debug_selector(|| "about-update".into())
+                    .aria_label(format!("{} {status}", self.t(action)))
+                    .h(px(48.))
+                    .px_3()
+                    .gap_2()
+                    .when(self.preferences.cursor == Some(ABOUT_LINKS.len()), |row| {
+                        t.focused_row(row)
+                    })
+                    .child(div().flex_1().child(self.t(action)))
+                    .child(t.muted(status).truncate())
+                    .when_else(
+                        self.preferences.update.busy(),
+                        |row| row.cursor_default(),
+                        |row| {
+                            row.child(Icon::Forward.draw(16.))
+                                .on_click(cx.listener(|s, _, w, cx| s.activate_update(w, cx)))
+                        },
+                    ),
+            )
+            .when_some(
+                match &self.preferences.update {
+                    Update::Downloading(percent) => Some(*percent),
+                    _ => None,
+                },
+                |page, percent| {
+                    page.child(
+                        div()
+                            .w_full()
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(rgb(t.line))
+                            .child(
+                                div()
+                                    .w(relative(f32::from(percent) / 100.))
+                                    .h_full()
+                                    .rounded_full()
+                                    .bg(rgb(t.accent)),
+                            ),
+                    )
+                },
+            )
     }
 
     fn general_focus(&self, control: GeneralControl) -> bool {

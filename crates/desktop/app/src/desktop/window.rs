@@ -132,6 +132,17 @@ impl Desktop {
         }
         if !cx.is_test() {
             desktop.follow_directory(cx);
+            Self::on_task(
+                desktop.workers.read(runtime::update::startup()),
+                cx,
+                |s, cached, _| {
+                    if let Ok(Some(ready)) = cached
+                        && matches!(s.preferences.update, runtime::update::Update::Idle)
+                    {
+                        s.preferences.update = runtime::update::Update::Ready(ready);
+                    }
+                },
+            );
         }
         // Relative timestamps should advance even when all chats are idle.
         cx.spawn(async move |view, cx| {
