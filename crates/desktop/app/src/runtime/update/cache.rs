@@ -22,7 +22,14 @@ pub(super) fn root() -> Result<PathBuf> {
 // A deferred Ready holds no lock. We reopen and verify the file before launching it.
 pub(super) struct Cache {
     root: PathBuf,
-    _lock: File,
+    lock: File,
+}
+
+impl Drop for Cache {
+    fn drop(&mut self) {
+        // A forked child can still hold a duplicate descriptor until exec.
+        let _ = self.lock.unlock();
+    }
 }
 
 fn plain(meta: &fs::Metadata) -> bool {
@@ -55,7 +62,7 @@ impl Cache {
             .write(true)
             .open(root.join("update.lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
-        Ok(Self { root, _lock: lock })
+        Ok(Self { root, lock })
     }
 
     pub(super) fn path(&self, package: &Package) -> PathBuf {
@@ -251,6 +258,22 @@ mod tests {
     use super::super::tests::{package, sample};
     use super::*;
     const NAME: &str = "Oven-Windows-x64.exe";
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_cache_releases_lock_even_with_a_duplicate_descriptor() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("updates");
+        let cache = Cache::open(root.clone())?;
+        let inherited = cache.lock.try_clone()?;
+        assert!(Cache::open(root.clone()).is_err());
+        drop(cache);
+        let reopened = Cache::open(root.clone())?;
+        drop(inherited);
+        assert!(Cache::open(root).is_err());
+        drop(reopened);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn about_cache_restores_reuses_and_cleans_after_install() -> Result<()> {

@@ -19,5 +19,19 @@
     "prompt": "在桌面设置中按供应商分组模型，当前供应商优先。支持筛选同名模型、自定义端点和可选的上下文与输出上限。",
     "acceptance": "交错输入仍按供应商归组，搜索忽略大小写和两端空格，切换保留完整模型 ID。拒绝非法端点和无效上限，空上限使用默认值。",
     "tests": ["groups_interleaved_models_and_keeps_qualified_ids", "validates_optional_limits_and_endpoints"]
+  },
+  {
+    "id": "reply-actions",
+    "base": "d79af33fde2584dbd6b3251b2a836137bbb13b53",
+    "prompt": "修复桌面端助手消息的悬停操作。只在整轮完成后的最终回复上显示复制、时间和分支操作，中间进度消息不要为这些操作留白。",
+    "acceptance": "流式输出中和文本停止但轮次未结束时，悬停都不显示复制和时间。完成后最终回复可复制并显示时间，已保存的回复可分支。展开历史活动时，中间消息仍无操作栏或额外底部留白。",
+    "tests": ["only_the_final_reply_reserves_space_for_hover_actions", "reply_copy_and_time_wait_for_turn_completion"]
+  },
+  {
+    "id": "sidebar-resume",
+    "base": "9054730d4a84a8ac5a50da5aae9d645311cb7cdf",
+    "prompt": "修复桌面侧栏的会话高亮和排序。只高亮当前会话，打开旧会话时保持原顺序，有新消息后再把它移到顶部。",
+    "acceptance": "选中会话时其所属项目行没有选中背景。恢复较早会话并用相同内容重建历史后，修改时间和排序都不变。收到新回复后该会话的修改时间更新，并排到同项目首位。",
+    "tests": ["only_the_selected_session_has_a_selection_background", "resuming_an_older_session_preserves_order_until_a_message_arrives"]
   }
 ]

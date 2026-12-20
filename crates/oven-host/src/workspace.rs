@@ -78,11 +78,15 @@ impl Workspace {
         {
             base = base.parent().ok_or("missing parent")?;
         }
-        let root = self.root.canonicalize().map_err(|e| e.to_string())?;
-        if !base
+        let root = self
+            .root
             .canonicalize()
-            .map_err(|e| e.to_string())?
-            .starts_with(root)
+            .map_err(|e| format!("cannot resolve workspace root {}: {e}", self.root.display()))?;
+        if base != self.root
+            && !base
+                .canonicalize()
+                .map_err(|e| format!("cannot resolve path {}: {e}", base.display()))?
+                .starts_with(root)
         {
             return Err(format!("path escapes root: {}", path.display()));
         }
@@ -264,6 +268,35 @@ fn write_checked(
     }
     tmp.persist(&path).map_err(|e| error(e.error))?;
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn path_resolution_identifies_an_unavailable_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("missing");
+    let workspace = Workspace::new(&root);
+    let error = workspace.checked_path(".").unwrap_err();
+    assert!(error.contains(&format!(
+        "cannot resolve workspace root {}:",
+        root.display()
+    )));
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn path_resolution_distinguishes_dangling_links_from_new_paths() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::new(dir.path());
+    let link = dir.path().join("link");
+    symlink("missing", &link).unwrap();
+    let error = workspace.checked_path("link/file").unwrap_err();
+    assert!(error.contains(&format!("cannot resolve path {}:", link.display())));
+    assert_eq!(
+        workspace.checked_path("new/file").unwrap(),
+        dir.path().join("new/file")
+    );
 }
 
 #[cfg(all(test, unix))]
