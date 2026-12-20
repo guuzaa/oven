@@ -45,8 +45,8 @@ struct Session {
     amnesia: bool,
 }
 
-#[derive(Default)]
 struct Server {
+    catalog_ready: watch::Receiver<bool>,
     opening: Mutex<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
     sessions: Mutex<Vec<Session>>,
     directory: Directory,
@@ -187,6 +187,13 @@ pub fn init() {
         .nth(1)
         .is_some_and(|s| s == wire::SERVER_ARG)
     {
+        // Detach here so the launcher can use posix_spawn without a pre_exec hook.
+        #[cfg(unix)]
+        // SAFETY: these calls take no pointers. A directly launched process
+        // group leader cannot call setsid and already has its own group.
+        if unsafe { libc::getpgrp() != libc::getpid() && libc::setsid() < 0 } {
+            std::process::exit(1);
+        }
         oven_app::log::init_server();
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()

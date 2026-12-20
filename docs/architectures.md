@@ -1,6 +1,6 @@
 # Oven protocol
 
-Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform.
+Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform. See the [local session startup measurements](startup.md).
 
 The [JavaScript plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded JavaScript for built-in tools and commands. See the [QuickJS measurements](plugin-decisions.md).
 

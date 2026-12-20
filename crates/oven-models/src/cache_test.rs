@@ -1,5 +1,5 @@
 use super::*;
-use crate::ModelMetadata;
+use crate::{ModelMetadata, Models};
 use oven_llm::ProviderName;
 
 #[test]
@@ -139,4 +139,31 @@ fn search_uses_persisted_endpoints_and_preserves_gateway_ids() {
     let models = cache.overrides(&provider, "lab/chat", &Default::default(), &Models::new());
     assert_eq!(models[0].slug(), "gateway/lab/chat");
     assert_eq!(models[0].context_window, 8192);
+}
+
+#[test]
+fn legacy_cache_preserves_models_and_reconstructs_providers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.json");
+    fs::write(&path, br#"{"local":{"chat":{"context_window":8192}}}"#).unwrap();
+    let catalog = read(&path).unwrap();
+    assert_eq!(catalog.provider("local").unwrap().name, "local");
+    assert_eq!(
+        catalog.metadata("local", "chat").unwrap().context_window,
+        Some(8192)
+    );
+}
+
+#[test]
+fn oversized_cache_is_rejected_even_with_a_valid_prefix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("oversized.json");
+    persist(&path, SAMPLE).unwrap();
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(MAX_BYTES as u64 + 1)
+        .unwrap();
+    assert_eq!(read(&path).err().unwrap().to_string(), TOO_LARGE);
 }

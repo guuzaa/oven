@@ -5,6 +5,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{io, path::PathBuf};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+const INITIAL_CAPACITY: usize = 128;
+const HEADER: usize = size_of::<u32>();
 const LIMIT: usize = 64 * 1024 * 1024;
 pub const SERVER_ARG: &str = "--oven-session-server";
 
@@ -12,17 +14,21 @@ pub fn directory() -> Result<PathBuf> {
     let dir = oven_app::dirs::config_home()
         .ok_or_else(|| anyhow::anyhow!("missing Oven home"))?
         .join("run");
-    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(windows)]
+    std::fs::create_dir_all(&dir)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.recursive(true).create(&dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let meta = dir.symlink_metadata()?;
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let meta = match dir.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&dir)?;
+                dir.symlink_metadata()?
+            }
+            result => result?,
+        };
         // SAFETY: geteuid has no preconditions.
         ensure!(
             meta.is_dir() && meta.mode() & 0o077 == 0 && meta.uid() == unsafe { libc::geteuid() },
@@ -32,10 +38,13 @@ pub fn directory() -> Result<PathBuf> {
     Ok(dir)
 }
 pub async fn send<W: AsyncWrite + Unpin, T: Serialize>(w: &mut W, msg: &T) -> Result<()> {
-    let bytes = serde_json::to_vec(msg)?;
-    ensure!(bytes.len() <= LIMIT, "session frame too large");
-    w.write_u32(bytes.len() as u32).await?;
-    w.write_all(&bytes).await?;
+    let mut frame = Vec::with_capacity(INITIAL_CAPACITY);
+    frame.resize(HEADER, 0);
+    serde_json::to_writer(&mut frame, msg)?;
+    let size = frame.len() - HEADER;
+    ensure!(size <= LIMIT, "session frame too large");
+    frame[..HEADER].copy_from_slice(&(size as u32).to_be_bytes());
+    w.write_all(&frame).await?;
     Ok(())
 }
 pub async fn read<R: AsyncRead + Unpin, T: DeserializeOwned>(r: &mut R) -> Result<T> {

@@ -113,10 +113,15 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
 
 fn start_provider() -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gate>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    std::fs::create_dir(".oven").unwrap();
+    std::fs::create_dir_all(".oven/cache").unwrap();
+    std::fs::write(
+        ".oven/cache/models-v1.json",
+        r#"{"models":{"fixture":{"vision-test":{"context_window":128000}}},"providers":{}}"#,
+    )
+    .unwrap();
     let address = listener.local_addr().unwrap();
     std::fs::write(".oven/config.toml",format!(
-        "active='fixture'\n[providers.fixture]\nmodel='vision-test'\ncontext_window=128000\nsupports_vision=true\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
+        "active='fixture'\n[providers.fixture]\nmodel='vision-test'\nsupports_vision=true\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
     )).unwrap();
     let (tx, rx) = mpsc::unbounded_channel();
     (std::thread::spawn(move || provider(listener, tx)), rx)
@@ -143,6 +148,8 @@ async fn run() {
     let a = oven_client::open(&root, Some("old-0"), false)
         .await
         .unwrap();
+    // The first snapshot already includes the server's cached model limits.
+    assert_eq!(a.state().levels.context_window, Some(128000));
     assert_eq!(a.state().history.len(), 2);
     assert_eq!(
         std::fs::read_to_string(dir.join("old-0.jsonl")).unwrap(),

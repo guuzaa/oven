@@ -67,28 +67,26 @@ async fn connect_with(
     let result = async {
         anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
         anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
+        if shared {
+            let app = oven_client::open(&root, id.as_deref(), false).await?;
+            return Ok((app, None, None));
+        }
         let mut builder = AppBuilder::new(root.clone());
-        let app = if !shared {
-            builder.load_config().await?;
-            builder.load_memory().await;
-            builder.open_session(id.as_deref()).await?
-        } else {
-            oven_client::open(&root, id.as_deref(), false).await?
-        };
-        Ok((app, builder))
+        builder.load_config().await?;
+        builder.load_memory().await;
+        let app = builder.open_session(id.as_deref()).await?;
+        let memory = builder.memory_store();
+        let reader = id.filter(|_| app.is_read_only()).map(|id| (builder, id));
+        Ok((app, memory, reader))
     }
     .await;
-    let (mut app, builder) = match result {
+    let (mut app, memory, mut reader) = match result {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
-    let memory = builder.memory_store();
-    let mut reader = id
-        .filter(|_| !app.is_connected() && app.is_read_only())
-        .map(|id| (builder, id));
     let retry_writer = std::sync::Arc::new(tokio::sync::Notify::new());
     let mut events = app.subscribe_bounded();
     let mut state = app.watch_state();

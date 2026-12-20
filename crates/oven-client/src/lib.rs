@@ -5,10 +5,13 @@ use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeR
 use oven_proto::local::{Action, Open, Update, VERSION};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
-    sync::mpsc,
+    sync::{Mutex, mpsc},
     time::{sleep, timeout},
 };
 use wire::{Stream, read, send};
+
+// A desktop directory subscription and the initial project can race to launch.
+static LAUNCH: Mutex<()> = Mutex::const_new(());
 
 async fn start() -> Result<()> {
     let mut child = tokio::process::Command::new(std::env::current_exe()?);
@@ -36,19 +39,6 @@ async fn start() -> Result<()> {
             child.env(key, v);
         }
     }
-    #[cfg(unix)]
-    {
-        // SAFETY: setsid is async-signal-safe and touches no parent memory.
-        unsafe {
-            child.pre_exec(|| {
-                if libc::setsid() < 0 {
-                    Err(std::io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
-            });
-        }
-    }
     #[cfg(windows)]
     {
         child.creation_flags(0x08000000 | 0x00000200);
@@ -65,32 +55,40 @@ async fn start() -> Result<()> {
     Ok(())
 }
 
-async fn dial() -> Result<Stream> {
+async fn launch_or_wait() -> Result<Stream> {
+    let _local = LAUNCH.lock().await;
     let mut launching = None;
     let mut delay = 1;
     for _ in 0..100 {
-        if let Ok(mut socket) = wire::connect().await {
-            let version: u32 = timeout(Duration::from_secs(3), read(&mut socket)).await??;
-            ensure!(
-                version == VERSION,
-                "incompatible Oven server version {version}"
-            );
-            return Ok(socket);
-        }
         if launching.is_none()
             && let Ok(guard) = wire::lock("launch.lock")
         {
-            if wire::connect().await.is_err() {
-                start().await?;
-                launching = Some(guard);
-                continue;
+            if let Ok(socket) = wire::connect().await {
+                return Ok(socket);
             }
+            start().await?;
             launching = Some(guard);
+        }
+        if let Ok(socket) = wire::connect().await {
+            return Ok(socket);
         }
         sleep(Duration::from_millis(delay)).await;
         delay = (delay * 2).min(50);
     }
     bail!("could not start the local Oven server")
+}
+
+async fn dial() -> Result<Stream> {
+    let mut socket = match wire::connect().await {
+        Ok(socket) => socket,
+        Err(_) => launch_or_wait().await?,
+    };
+    let version: u32 = timeout(Duration::from_secs(3), read(&mut socket)).await??;
+    ensure!(
+        version == VERSION,
+        "incompatible Oven server version {version}"
+    );
+    Ok(socket)
 }
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {

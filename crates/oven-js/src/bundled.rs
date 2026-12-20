@@ -6,7 +6,7 @@ use std::{
 };
 pub(crate) const TOOLS: &str = include_str!(concat!(env!("OUT_DIR"), "/tools.js"));
 
-#[derive(Clone, Deserialize, Debug)]
+#[derive(Clone, Deserialize, Debug, PartialEq)]
 pub struct Definition {
     pub description: String,
     pub parameters: Arc<Value>,
@@ -29,8 +29,14 @@ pub struct Definition {
 }
 
 pub static DEFINITIONS: LazyLock<BTreeMap<String, Definition>> = LazyLock::new(|| {
-    inspect("", "catalog", &Value::Null, false, &Value::Null).expect("bundled tool catalog")
+    serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/catalog.json")))
+        .expect("bundled tool catalog")
 });
+static PRESETS: LazyLock<(Value, BTreeMap<String, Definition>)> = LazyLock::new(|| {
+    serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/presets.json")))
+        .expect("bundled tool presets")
+});
+
 /// Canonical identity for hooks and disabled-operation filters. This is
 /// metadata, independent of which model tools are mounted in this session.
 pub fn gate(operation: &str) -> &str {
@@ -51,11 +57,15 @@ pub fn configure(name: &str, roles: &Value) -> Result<Definition, String> {
     let d = DEFINITIONS
         .get(name)
         .ok_or_else(|| format!("unknown tool {name}"))?;
-    if d.configurable {
-        inspect(name, "configure", roles, false, &Value::Null)
-    } else {
-        Ok(d.clone())
+    if !d.configurable {
+        return Ok(d.clone());
     }
+    if roles == &PRESETS.0
+        && let Some(preset) = PRESETS.1.get(name)
+    {
+        return Ok(preset.clone());
+    }
+    inspect(name, "configure", roles, false, &Value::Null)
 }
 pub fn inspect<T: DeserializeOwned>(
     name: &str,
@@ -83,4 +93,30 @@ pub fn inspect<T: DeserializeOwned>(
             serde_json::from_str(&out).map_err(crate::err)
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFINITIONS, PRESETS, configure, inspect};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn generated_metadata_matches_the_runtime() {
+        let live = inspect("", "catalog", &Value::Null, false, &Value::Null).unwrap();
+        assert_eq!(*DEFINITIONS, live);
+        let profile = crate::profile::load(true, "").unwrap();
+        let roles = Value::Array(profile.agents.iter().map(|role| {
+            json!({"name": role.name, "description": role.description, "read_only": role.read_only})
+        }).collect());
+        assert_eq!(roles, PRESETS.0);
+        for (name, tool) in DEFINITIONS.iter() {
+            assert_eq!(tool.configurable, PRESETS.1.contains_key(name));
+            if tool.configurable {
+                for input in [&roles, &json!([{"name":"custom","description":"test"}])] {
+                    let expected = inspect(name, "configure", input, false, &Value::Null).unwrap();
+                    assert_eq!(configure(name, input).unwrap(), expected);
+                }
+            }
+        }
+    }
 }

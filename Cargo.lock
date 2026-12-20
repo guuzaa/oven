@@ -5305,6 +5305,7 @@ name = "oven-server"
 version = "0.3.1"
 dependencies = [
  "anyhow",
+ "libc",
  "oven-app",
  "oven-client",
  "oven-host",

@@ -17,6 +17,9 @@ anyhow.workspace = true
 oven-client.workspace = true
 oven-models.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
@@ -28,3 +31,7 @@ harness = false
 [target.'cfg(windows)'.dependencies]
 uuid.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Security_Authorization", "Win32_Security", "Win32_Foundation"] }
+
+[[bench]]
+name = "startup"
+harness = false

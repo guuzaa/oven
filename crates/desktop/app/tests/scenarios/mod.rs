@@ -56,9 +56,7 @@ fn isolated(
     ));
     let (lang, general, layout) = crate::runtime::preferences::load();
     let pins = crate::runtime::preferences::pins();
-    let (configured, ready) = tokio::sync::oneshot::channel();
-    configured.send(()).unwrap();
-    let startup = workers.startup(Some(project), ready);
+    let startup = workers.startup(Some(project));
     cx.set_global(lang);
     cx.set_global(general);
     cx.set_global(layout);

@@ -60,7 +60,6 @@ pub(crate) fn run(
     let rt = Runtime::new()?;
     let is_check = check.is_some();
     // Overlap disk reads with platform and window initialization.
-    let (configured, ready) = tokio::sync::oneshot::channel();
     let handle = rt.handle().clone();
     let (updated, catalog_ready) = tokio::sync::oneshot::channel();
     let preferences = rt.spawn_blocking(move || {
@@ -72,7 +71,6 @@ pub(crate) fn run(
                 }
             });
         }
-        let _ = configured.send(());
         let settings = runtime::preferences::load();
         (settings, runtime::preferences::pins())
     });
@@ -82,7 +80,7 @@ pub(crate) fn run(
     #[cfg(target_os = "macos")]
     rt.spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
     let workers = Arc::new(Workers::new(rt));
-    let startup = workers.startup(project, ready);
+    let startup = workers.startup(project);
     let checked = Rc::new(Cell::new(false));
     let passed = checked.clone();
     let quit_status = checked.clone();

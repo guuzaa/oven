@@ -207,6 +207,10 @@ impl Ui {
         &mut self,
         terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     ) -> io::Result<()> {
+        // Only the model picker needs the frontend's local snapshot. Keep the
+        // initial read off the first frame and order it before any refresh.
+        let mut catalog = oven_app::dirs::model_cache_path()
+            .map(|path| tokio::task::spawn_blocking(move || oven_models::load_cache(&path)));
         let mut term_events = EventStream::new();
         let mut refresh: Option<tokio::task::JoinHandle<_>> = None;
         let mut tick = tokio::time::interval(FRAME_INTERVAL);
@@ -258,6 +262,9 @@ impl Ui {
                         && refresh.is_none()
                         && let Some(path) = oven_app::dirs::model_cache_path()
                     {
+                        if let Some(read) = catalog.take() {
+                            let _ = read.await;
+                        }
                         refresh = Some(tokio::spawn(oven_models::refresh(path)));
                     }
                     // The requests the last key made go out before the app

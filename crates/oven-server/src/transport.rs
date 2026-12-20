@@ -1,7 +1,7 @@
 use super::{Server, wire};
 use anyhow::Result;
 use std::{sync::Arc, time::Duration};
-use tokio::{task::JoinSet, time::sleep};
+use tokio::{sync::watch, task::JoinSet, time::sleep};
 
 #[cfg(unix)]
 struct Listener(tokio::net::UnixListener);
@@ -85,10 +85,19 @@ pub async fn serve() -> Result<()> {
     let dir = wire::directory()?;
     std::fs::write(dir.join("pid"), std::process::id().to_string())?;
     let _ = std::io::Write::write_all(&mut std::io::stdout(), b"1\n");
-    if let Some(path) = oven_app::dirs::model_cache_path() {
-        oven_models::load_cache(&path);
-    }
-    let server = Arc::new(Server::default());
+    let (loaded, catalog_ready) = watch::channel(false);
+    tokio::task::spawn_blocking(move || {
+        if let Some(path) = oven_app::dirs::model_cache_path() {
+            oven_models::load_cache(&path);
+        }
+        loaded.send_replace(true);
+    });
+    let server = Arc::new(Server {
+        catalog_ready,
+        opening: Default::default(),
+        sessions: Default::default(),
+        directory: Default::default(),
+    });
     let mut changes = server.directory.0.subscribe();
     let mut clients = JoinSet::new();
     let mut next = 0;

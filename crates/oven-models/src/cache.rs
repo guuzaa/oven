@@ -1,28 +1,26 @@
-use super::{CURRENT, Catalog, Models, models_dev};
+use super::{CURRENT, Catalog, models_dev};
 use anyhow::{Result, ensure};
-use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tempfile::NamedTempFile;
 
 const MIN_INTERVAL: Duration = Duration::from_secs(3600);
+const TOO_LARGE: &str = "model cache too large";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 fn read(path: &Path) -> Result<Catalog> {
-    let file = File::open(path)?.take(MAX_BYTES as u64);
-    // Older snapshots only contained the model map.
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Cache {
-        Current(Catalog),
-        Legacy(BTreeMap<String, Models>),
-    }
-    let catalog = match serde_json::from_reader(BufReader::new(file))? {
-        Cache::Current(catalog) => catalog,
-        Cache::Legacy(models) => Catalog::from_legacy(models),
-    };
+    let file = File::open(path)?;
+    let size = file.metadata()?.len();
+    ensure!(size <= MAX_BYTES as u64, TOO_LARGE);
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX_BYTES, TOO_LARGE);
+    // An untagged enum buffers every model and field before decoding it.
+    // Only retry as a provider map for pre-directory snapshots.
+    let catalog = serde_json::from_slice(&bytes)
+        .or_else(|_| serde_json::from_slice(&bytes).map(Catalog::from_legacy))?;
     ensure!(
         !catalog.models.is_empty()
             && catalog.models.values().all(|models| {
@@ -94,7 +92,7 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<Catalog> {
     }
     ensure!(
         file.as_file().metadata()?.len() <= MAX_BYTES as u64,
-        "model cache too large"
+        TOO_LARGE
     );
     file.as_file().sync_all()?;
     catalog.modified = Some(file.persist(path)?.metadata()?.modified()?);

@@ -194,16 +194,13 @@ fn restore_project_during_window_creation() {
                 .unwrap();
             tokio::task::spawn_blocking(move || {
                 let workers = Workers::new(tokio::runtime::Runtime::new().unwrap());
-                let (configured, signal) = tokio::sync::oneshot::channel();
-                let startup = workers.startup(None, signal);
-                // Sidebar reads can finish even while the model cache is loading.
+                let startup = workers.startup(None);
                 assert_eq!(
                     startup.recent.blocking_recv().unwrap(),
                     std::slice::from_ref(&project)
                 );
                 let history = startup.history.blocking_recv().unwrap().unwrap();
                 assert!(history.contains_key(&project));
-                configured.send(()).unwrap();
                 let opening = startup.opening.blocking_recv().unwrap().unwrap();
                 assert_eq!(opening.root, project.canonicalize().unwrap());
                 let connection = opening.ready.blocking_recv().unwrap().unwrap();

@@ -70,8 +70,8 @@ impl Workers {
         rx
     }
     // Start the initial session while the platform prepares the native
-    // window. Wait for the model cache before building the first session.
-    pub fn startup(&self, project: Option<PathBuf>, configured: oneshot::Receiver<()>) -> Startup {
+    // window. The server loads its own catalog before creating the router.
+    pub fn startup(&self, project: Option<PathBuf>) -> Startup {
         // Publish the folder list independently. A directory with thousands
         // of session files should delay neither the folders nor the chat.
         let (folders, recent) = oneshot::channel();
@@ -98,7 +98,8 @@ impl Workers {
                 }
             };
             let root = tokio::select! {
-                _ = quit.changed() => return,
+                biased;
+                _ = quit.wait_for(|quitting| *quitting) => return,
                 root = resolve => root,
             };
             let _ = resolved.send(root.clone());
@@ -106,10 +107,6 @@ impl Workers {
                 let _ = send.send(None);
                 return;
             };
-            tokio::select! {
-                _ = quit.changed() => return,
-                result = configured => if result.is_err() { return; },
-            }
             let (tx, ready) = oneshot::channel();
             let (finished, done) = oneshot::channel();
             if send
@@ -235,15 +232,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shutdown_cancels_startup_waiting_for_preferences() {
+    fn shutdown_before_startup_does_not_open_a_session() {
         let workers = Workers::new(Runtime::new().unwrap());
-        let (_configured, ready) = oneshot::channel();
-        let mut startup = workers.startup(Some(std::env::current_dir().unwrap()), ready);
         workers.shutdown();
-        assert!(matches!(
-            startup.opening.try_recv(),
-            Err(oneshot::error::TryRecvError::Closed)
-        ));
+        let startup = workers.startup(Some(std::env::current_dir().unwrap()));
+        assert!(startup.opening.blocking_recv().is_err());
     }
 
     #[test]

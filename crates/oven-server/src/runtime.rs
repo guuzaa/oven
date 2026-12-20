@@ -35,12 +35,18 @@ impl Launch {
         opened.await?
     }
 }
-async fn open(root: PathBuf, id: Option<String>, amnesia: bool) -> Result<App> {
+async fn open(server: &Server, root: PathBuf, id: Option<String>, amnesia: bool) -> Result<App> {
     let mut builder = AppBuilder::new(root);
     builder.load_config().await?;
     if !amnesia {
         builder.load_memory().await;
     }
+    // Building the router reads a snapshot once, before it subscribes to updates.
+    server
+        .catalog_ready
+        .clone()
+        .wait_for(|ready| *ready)
+        .await?;
     Ok(builder.open_session(id.as_deref()).await?)
 }
 async fn run(
@@ -51,7 +57,7 @@ async fn run(
     rx: mpsc::Receiver<Request>,
     ready: oneshot::Sender<Result<App>>,
 ) {
-    let app = match open(root, id, amnesia).await {
+    let app = match open(&server, root, id, amnesia).await {
         Ok(app) => app,
         Err(e) => {
             let _ = ready.send(Err(e));
