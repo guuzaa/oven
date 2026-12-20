@@ -147,7 +147,12 @@ impl Runtime {
                 () = self.shared.shutdown.cancelled() => break,
                 // A live command can race the end of a turn.
                 () = self.control.next() => continue,
-                () = std::future::ready(()), if self.shared.inbox().has_input() => self.shared.inbox().pop(),
+                () = std::future::ready(()), if self.shared.inbox().has_input() => {
+                    // Publish ownership before removing the last queue entry. Image
+                    // persistence can yield before the model turn begins.
+                    self.control.prepare_input();
+                    self.shared.inbox().pop()
+                },
                 () = std::future::ready(()), if self.should_wake() => None,
                 Some(()) = self.wake_rx.recv() => {
                     self.control.sync_subagents();
@@ -169,7 +174,11 @@ impl Runtime {
             match input {
                 Some((input, deferred)) => {
                     self.input_started(&input, deferred);
-                    self.handle(input).await
+                    self.handle(input).await;
+                    self.control.finish_input();
+                    self.shared
+                        .events
+                        .replay_boundary(|| crate::SessionEvent::InputFinished);
                 }
                 None => self.start_turn(None).await,
             }

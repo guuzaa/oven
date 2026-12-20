@@ -174,6 +174,8 @@ impl AppState {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppPhase {
     Idle,
+    /// A queued input is being prepared before a cancellable turn exists.
+    Preparing,
     Running {
         turn_id: crate::TurnId,
     },
@@ -202,7 +204,11 @@ impl AppPhase {
             Self::Running { turn_id }
             | Self::Awaiting { turn_id }
             | Self::Cancelling { turn_id } => Some(*turn_id),
-            Self::Idle | Self::Finishing | Self::Compacting { .. } | Self::ShuttingDown => None,
+            Self::Idle
+            | Self::Preparing
+            | Self::Finishing
+            | Self::Compacting { .. }
+            | Self::ShuttingDown => None,
         }
     }
 
@@ -214,7 +220,8 @@ impl AppPhase {
     pub fn is_active(&self) -> bool {
         matches!(
             self,
-            Self::Running { .. }
+            Self::Preparing
+                | Self::Running { .. }
                 | Self::Awaiting { .. }
                 | Self::Cancelling { .. }
                 | Self::Compacting { .. }

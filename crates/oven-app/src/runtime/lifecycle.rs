@@ -8,6 +8,7 @@ use super::control::Control;
 
 pub(super) enum Lifecycle {
     Idle,
+    Preparing,
     Running {
         turn_id: TurnId,
         cancel: CancellationToken,
@@ -26,6 +27,7 @@ impl Lifecycle {
     pub(super) fn phase(&self) -> AppPhase {
         match self {
             Self::Idle => AppPhase::Idle,
+            Self::Preparing => AppPhase::Preparing,
             Self::Running {
                 turn_id,
                 awaiting: Some(_),
@@ -68,6 +70,17 @@ impl Control {
         } = old
         {
             self.emit_resolved(request.request_id);
+        }
+    }
+
+    pub(super) fn prepare_input(&mut self) {
+        self.transition(Lifecycle::Preparing);
+    }
+
+    pub(super) fn finish_input(&mut self) {
+        // A rejected input or a local command never entered a turn.
+        if matches!(self.lifecycle, Lifecycle::Preparing) {
+            self.settle();
         }
     }
 

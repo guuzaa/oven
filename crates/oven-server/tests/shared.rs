@@ -7,6 +7,7 @@ use std::{
     net::TcpListener,
     time::Duration,
 };
+use tokio::sync::{mpsc, oneshot};
 
 fn main() {
     oven_app::init_plugin_processes();
@@ -38,9 +39,12 @@ fn main() {
     });
 }
 
-fn provider(listener: TcpListener) {
+// Pause after the model receives a request, without timing the attachment write.
+type Gate = oneshot::Sender<()>;
+
+fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
     let mut step = 0;
-    while step < 3 {
+    while step < 5 {
         let (mut socket, _) = listener.accept().unwrap();
         let mut input = BufReader::new(&socket);
         let mut len = 0;
@@ -65,12 +69,21 @@ fn provider(listener: TcpListener) {
         let delta = if step == 0 {
             json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
         } else {
-            let expected = if step == 1 {
-                "proceed"
-            } else {
-                "data:image/png;base64,"
+            let expected = match step {
+                1 => "proceed",
+                3 => "hold open",
+                _ => "data:image/png;base64,",
             };
-            assert!(String::from_utf8_lossy(&body).contains(expected));
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains(expected));
+            if step == 4 {
+                assert!(body.contains("after detach"));
+            }
+            if step >= 2 {
+                let (release, wait) = oneshot::channel();
+                gates.send(release).unwrap();
+                wait.blocking_recv().unwrap();
+            }
             json!({"content":"transfer complete"})
         };
         write!(
@@ -88,19 +101,20 @@ fn provider(listener: TcpListener) {
     }
 }
 
-fn start_provider() -> std::thread::JoinHandle<()> {
+fn start_provider() -> (std::thread::JoinHandle<()>, mpsc::UnboundedReceiver<Gate>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     std::fs::create_dir(".oven").unwrap();
     let address = listener.local_addr().unwrap();
     std::fs::write(".oven/config.toml",format!(
         "active='fixture'\n[providers.fixture]\nmodel='vision-test'\ncontext_window=128000\nsupports_vision=true\napi_key='fixture-secret'\nbase_url='http://{address}'\n"
     )).unwrap();
-    std::thread::spawn(move || provider(listener))
+    let (tx, rx) = mpsc::unbounded_channel();
+    (std::thread::spawn(move || provider(listener, tx)), rx)
 }
 
 async fn run() {
     let root = std::env::current_dir().unwrap();
-    let fixture = start_provider();
+    let (fixture, mut gates) = start_provider();
     let dir = root.join(".oven/sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let original = [
@@ -200,7 +214,8 @@ async fn run() {
         .wait_for(|s| s.levels.phase.is_idle() && !s.history.is_empty())
         .await
         .unwrap();
-    check_images(&root).await;
+    check_images(&root, &mut gates).await;
+    queued_image_after_detach(&root, &mut gates).await;
     #[cfg(unix)]
     queued_shell_replay(&root).await;
     let Err(error) = oven_client::open(&root, Some(&id), true).await else {
@@ -309,7 +324,7 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     server.await.unwrap();
 }
 
-async fn check_images(root: &std::path::Path) {
+async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
     let app = oven_client::open(root, None, true).await.unwrap();
     let id = app.session_id().unwrap();
     let _events = app.subscribe();
@@ -326,14 +341,26 @@ async fn check_images(root: &std::path::Path) {
         panic!()
     };
     assert_eq!(images[0].read().unwrap(), expected);
-    let mut state = app.watch_state();
-    state
-        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() >= 2)
-        .await
-        .unwrap();
+    let release = gates.recv().await.unwrap();
     let observer = oven_client::open(root, Some(&id), false).await.unwrap();
     assert!(observer.is_read_only());
+    assert!(observer.state().history.is_empty());
+    let mut events = observer.subscribe();
+    let first = events.recv().await.unwrap();
+    let oven_app::AppEventKind::InputStarted(input) = &first.kind else {
+        panic!("missing image before model events: {:?}", first.kind)
+    };
+    let Input::Images { text, images } = &input.input else {
+        panic!("missing image")
+    };
+    assert_eq!(text, "look");
+    assert_eq!(images[0].read().unwrap(), expected);
+    release.send(()).unwrap();
     for view in [&app, &observer] {
+        view.watch_state()
+            .wait_for(|s| s.levels.phase.is_idle() && s.history.len() >= 2)
+            .await
+            .unwrap();
         let snapshot = view.state();
         let image = snapshot
             .history
@@ -350,6 +377,54 @@ async fn check_images(root: &std::path::Path) {
     );
     observer.shutdown().await;
     app.shutdown().await;
+}
+
+async fn queued_image_after_detach(
+    root: &std::path::Path,
+    gates: &mut mpsc::UnboundedReceiver<Gate>,
+) {
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    let _events = app.subscribe();
+    app.submit(Input::Chat("hold open".into())).await.unwrap();
+    let first = gates.recv().await.unwrap();
+    let image = oven_app::images::from_rgba(1, 1, vec![10, 20, 30, 255]).unwrap();
+    let expected = image.read().unwrap();
+    let result = app
+        .apply(Command::Schedule {
+            input: Input::Images {
+                text: "after detach".into(),
+                images: vec![image],
+            },
+            delivery: oven_app::Delivery::NextTurn,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(result, oven_app::CommandResult::Accepted(_)));
+    app.shutdown().await;
+    first.send(()).unwrap();
+    let second = tokio::time::timeout(Duration::from_secs(5), gates.recv())
+        .await
+        .expect("accepted image lost after detach")
+        .unwrap();
+    let resumed = oven_client::open(root, Some(&id), true).await.unwrap();
+    assert!(!resumed.is_read_only());
+    let mut events = resumed.subscribe();
+    let first = events.recv().await.unwrap();
+    assert!(
+        matches!(&first.kind, oven_app::AppEventKind::InputStarted(input)
+        if matches!(&input.input, Input::Images { text, images }
+        if text == "after detach" && images[0].read().unwrap() == expected))
+    );
+    second.send(()).unwrap();
+    resumed
+        .watch_state()
+        .wait_for(|s| s.levels.phase.is_idle() && s.history.len() == 4)
+        .await
+        .unwrap();
+    let data = std::fs::read_to_string(root.join(format!(".oven/sessions/{id}.jsonl"))).unwrap();
+    assert_eq!(data.matches("after detach").count(), 1);
+    resumed.shutdown().await;
 }
 
 #[cfg(unix)]

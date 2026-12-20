@@ -157,7 +157,7 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
             Some(item) = events.recv() => {
                 let event = match item {
                     SessionEvent::Published(event) => event,
-                    SessionEvent::HistoryCommitted => {
+                    SessionEvent::HistoryCommitted | SessionEvent::InputFinished => {
                         stream.clear();
                         continue;
                     }
@@ -194,9 +194,6 @@ pub async fn run(app: App, mut rx: mpsc::Receiver<Request>, directory: crate::Di
         }
         if changed || previous != members.controller() {
             let state = snapshot(&app, false);
-            if state.levels.phase.is_idle() {
-                stream.clear();
-            }
             let same = Arc::ptr_eq(&last.history, &state.history);
             members.state(&state, same);
             directory.publish(&app, &state);

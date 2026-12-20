@@ -29,9 +29,9 @@ impl Stream {
     }
     pub fn push(&mut self, event: &AppEventKind, active: bool) -> Update {
         self.seq += 1;
-        if !active {
-            self.clear()
-        } else if self.bytes <= MAX_LIVE_BYTES {
+        // Only ordered input and history boundaries discard replay. The
+        // watched phase may already describe a different input.
+        if active && self.bytes <= MAX_LIVE_BYTES {
             self.bytes += payload_size(event);
             if let Some(last) = self.live.last_mut()
                 && merge(last, event)
@@ -163,6 +163,8 @@ mod tests {
             stream.push(&delta(2, "end"), false),
             Update::Event { seq: 5, .. }
         ));
+        assert!(stream.snapshot().is_none());
+        stream.clear();
         assert!(stream.snapshot().unwrap().is_empty());
     }
 }

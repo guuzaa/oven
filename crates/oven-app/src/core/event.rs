@@ -32,6 +32,7 @@ pub enum SessionEvent {
     Published(Arc<AppEvent>),
     Submitted(oven_proto::QueuedInput),
     HistoryCommitted,
+    InputFinished,
 }
 
 #[derive(Default)]
