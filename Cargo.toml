@@ -76,6 +76,7 @@ arboard = { version = "3", default-features = false }
 base64 = "0.23"
 crossterm = { version = "0.29", features = ["event-stream"] }
 futures = "0.3"
+h2 = "0.4"
 async-stream = "0.3"
 reqwest = { version = "0.12", default-features = false, features = [
     "gzip",

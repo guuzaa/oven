@@ -21,6 +21,7 @@ reqwest = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
+h2.workspace = true
 thiserror = { workspace = true }
 secrecy = { workspace = true }
 async-stream = { workspace = true }

@@ -79,6 +79,25 @@ Warnings from config loading and session resolution go to stderr and never abort
 startup. On interactive exit the resolved session id is printed as
 ` oven -s {id}` so it can be copied back into a shell.
 
+### Diagnosing interrupted model streams
+
+If the model stream fails, keep the chat open and check which tools already
+ran before asking Oven to continue. A failed first turn may have no saved
+history yet. Oven does not replay a partially consumed response.
+
+For TUI and Desktop sessions, check `~/.oven/logs/oven-server.log`. The
+server opens this rotating log on the first provider stream failure.
+Match the timestamp, short session ID and turn ID. Each failed attempt
+records the model, protocol and stage. When available, it also records
+HTTP status, timing, I/O errors and HTTP/2 reset or shutdown reasons.
+`sse_data_bytes` counts data in complete events, excluding framing and
+partial events. The diagnostic omits URLs, headers, prompts, tool arguments
+and response text.
+
+- `body` with `UnexpectedEof` means the HTTP body ended prematurely.
+- `event_decode` means a complete SSE event could not be decoded.
+- `early_eof` means the stream closed without the expected terminal event.
+
 ## `oven trace`
 
 Use `/trace` during a turn to see the run ID and live counts. On the command

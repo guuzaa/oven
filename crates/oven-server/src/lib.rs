@@ -187,11 +187,13 @@ pub fn init() {
         .nth(1)
         .is_some_and(|s| s == wire::SERVER_ARG)
     {
+        oven_app::log::init_server();
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)
             .and_then(|rt| rt.block_on(transport::serve()));
+        oven_app::log::shutdown();
         std::process::exit(i32::from(result.is_err()));
     }
 }

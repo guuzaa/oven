@@ -44,7 +44,7 @@ type Gate = oneshot::Sender<()>;
 
 fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
     let mut step = 0;
-    while step < 5 {
+    loop {
         let (mut socket, _) = listener.accept().unwrap();
         let mut input = BufReader::new(&socket);
         let mut len = 0;
@@ -66,6 +66,16 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
         }
         let mut body = vec![0; len];
         input.read_exact(&mut body).unwrap();
+        if step == 5 {
+            // One complete SSE event followed by an incomplete HTTP body.
+            let data = json!({"id":"reply","model":"local","choices":[{
+                "index":0,"delta":{"content":"private-response"},"finish_reason":null
+            }]});
+            let event = format!("data: {data}\n\n");
+            let len = event.len() + 1;
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{event}").unwrap();
+            return;
+        }
         let delta = if step == 0 {
             json!({"tool_calls":[{"index":0,"id":"one","type":"function","function":{"name":"answer","arguments":r#"{"question":"Proceed?","options":[{"label":"proceed"}]}"#}}]})
         } else {
@@ -217,6 +227,7 @@ async fn run() {
     check_images(&root, &mut gates).await;
     queued_image_after_detach(&root, &mut gates).await;
     rejected_image_ends_preparation(&root).await;
+    interrupted_stream(&root).await;
     #[cfg(unix)]
     queued_shell_replay(&root).await;
     let Err(error) = oven_client::open(&root, Some(&id), true).await else {
@@ -228,6 +239,7 @@ async fn run() {
     while std::path::Path::new(".oven/run/pid").exists() {
         tokio::time::sleep(Duration::from_millis(5)).await
     }
+    check_stream_log(&root);
     // Two simultaneous cold restores must agree on the writer and replay
     // the durable history without contacting the now stopped provider.
     let (x, y) = tokio::join!(
@@ -323,6 +335,54 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
     assert!(client.is_read_only());
     client.shutdown().await;
     server.await.unwrap();
+}
+
+async fn interrupted_stream(root: &std::path::Path) {
+    use oven_app::{AppEventKind, TurnEvent};
+    assert!(!root.join(".oven/logs/oven-server.log").exists());
+    let app = oven_client::open(root, None, true).await.unwrap();
+    let mut events = app.subscribe();
+    app.submit(Input::Chat("private-prompt".into()))
+        .await
+        .unwrap();
+    loop {
+        if let AppEventKind::Agent(agent) = &events.recv().await.unwrap().kind
+            && let AgentEvent::Turn(TurnEvent::Failed { error, .. }) = &agent.event
+        {
+            assert!(error.message.contains("error decoding response body"));
+            break;
+        }
+    }
+    app.shutdown().await;
+}
+
+fn check_stream_log(root: &std::path::Path) {
+    let log = std::fs::read_to_string(root.join(".oven/logs/oven-server.log")).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    for field in [
+        "session{id=",
+        "turn_id=",
+        "vision-test",
+        "protocol=completions",
+        "stage=\"body\"",
+        "status=200",
+        "events=1",
+        "sse_data_bytes=",
+        "elapsed_ms=",
+        "since_last_event_ms=",
+        "UnexpectedEof",
+    ] {
+        assert!(log.contains(field), "missing {field}");
+    }
+    for private in [
+        "private-prompt",
+        "private-response",
+        "fixture-secret",
+        "127.0.0.1",
+        "transfer complete",
+    ] {
+        assert!(!log.contains(private));
+    }
 }
 
 async fn check_images(root: &std::path::Path, gates: &mut mpsc::UnboundedReceiver<Gate>) {
