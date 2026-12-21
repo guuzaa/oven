@@ -338,8 +338,11 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
 fn window_menu_navigates_back_and_dispatches_to_the_focused_chat(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| d.toggle_app_menu(cx));
+    ui.cx.simulate_keystrokes("down right");
+    #[cfg(debug_assertions)]
+    assert!(ui.cx.debug_bounds("submenu-heading").is_some());
     ui.cx
-        .simulate_keystrokes("down enter left down down down enter down enter");
+        .simulate_keystrokes("left down down down enter down enter");
     ui.step(|d, _, _| {
         assert!(d.app_menu.is_none());
         assert!(!d.sidebar.open);

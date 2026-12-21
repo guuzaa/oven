@@ -1,12 +1,14 @@
 //! GPUI stores the menu tree on Windows but doesn't draw it. Keep the original
 //! focus while browsing so Edit actions still target the selected text.
-use super::keyboard;
+use super::{Mode, ThemeChoice, keyboard};
 use crate::desktop::{Desktop, Key};
+use crate::runtime::preferences::Appearance;
 use crate::ui::{self, Icon, column};
 use gpui::{
     AnyElement, App, Context, KeyDownEvent, MouseDownEvent, Pixels, Window, div, point, prelude::*,
     px, rgb,
 };
+use oven_app::AgentMode;
 
 use gpui::OwnedMenuItem as Entry;
 #[cfg(windows)]
@@ -23,6 +25,11 @@ pub(in crate::desktop) struct Popup {
 
 impl Popup {
     fn entries(&self, cx: &App) -> Vec<Entry> {
+        self.level(cx).1
+    }
+
+    fn level(&self, cx: &App) -> (String, Vec<Entry>) {
+        let mut title = String::new();
         let mut items: Vec<_> = cx
             .get_menus()
             .unwrap_or_default()
@@ -31,11 +38,12 @@ impl Popup {
             .collect();
         for &i in &self.path {
             let Some(Entry::Submenu(menu)) = items.into_iter().nth(i) else {
-                return vec![];
+                return (title, vec![]);
             };
+            title = menu.name.to_string();
             items = menu.items;
         }
-        items
+        (title, items)
     }
 
     fn enabled(item: &Entry, w: &Window, cx: &App) -> bool {
@@ -107,7 +115,10 @@ impl Desktop {
         match k.key.as_str() {
             "escape" | "left" => self.back_menu(cx),
             "enter" | "right" | "space" => {
-                if let Some(index) = popup.cursor {
+                if let Some(index) = popup.cursor
+                    && (k.key != "right"
+                        || matches!(popup.entries(cx).get(index), Some(Entry::Submenu(_))))
+                {
                     self.choose_entry(index, w, cx);
                 }
             }
@@ -133,6 +144,58 @@ impl Desktop {
         cx.stop_propagation();
     }
 
+    fn entry_icon(&self, entry: &Entry) -> Icon {
+        if let Entry::Submenu(menu) = entry {
+            return [
+                (Key::MenuFile, Icon::Folder),
+                (Key::MenuRecent, Icon::FolderOpen),
+                (Key::MenuEdit, Icon::New),
+                (Key::MenuView, Icon::Monitor),
+                (Key::MenuChat, Icon::Chat),
+                (Key::MenuWindow, Icon::Maximize),
+                (Key::MenuHelp, Icon::Book),
+                (Key::Appearance, Icon::Sun),
+                (Key::MenuMode, Icon::Agent),
+            ]
+            .into_iter()
+            .find(|(key, _)| menu.name.as_ref() == self.lang.get(*key))
+            .map_or(Icon::Oven, |(_, icon)| icon);
+        }
+        let Entry::Action { action, .. } = entry else {
+            return Icon::Dot;
+        };
+        let action = action.as_any();
+        if let Some(theme) = action.downcast_ref::<ThemeChoice>() {
+            return match theme.0 {
+                Appearance::System => Icon::Monitor,
+                Appearance::Light => Icon::Sun,
+                Appearance::Dark => Icon::Moon,
+            };
+        }
+        if let Some(mode) = action.downcast_ref::<Mode>() {
+            return match mode.0 {
+                AgentMode::Ask => Icon::Ask,
+                AgentMode::Plan => Icon::Plan,
+                _ => Icon::Agent,
+            };
+        }
+        macro_rules! icons {
+            ($($name:ident => $icon:ident),+ $(,)?) => {
+                $(if action.is::<super::$name>() { return Icon::$icon; })+
+            };
+        }
+        icons! {
+            Recent => Folder, NewChat => New, OpenFolder => FolderAdd, Reveal => FolderOpen,
+            Settings => Gear, ToggleWorkspace => RightPanel, Sidebar => Sidebar, Usage => PieChart,
+            Pin => Pin, Attach => Paperclip, Model => Agent, Terminal => Terminal, Rename => New,
+            Stop => Stop, Close => Close, Find => Search, About => About, CheckUpdates => Refresh,
+            Quit => Close, FullScreen => Maximize, Zoom => Maximize, Minimize => Down, Front => Up,
+            Link => External, Undo => Back, Redo => Forward, CopyText => Copy, Cut => New,
+            Paste => Input, SelectAll => Files, Hide => Down, HideOthers => Down, ShowAll => Up,
+        }
+        Icon::Oven
+    }
+
     pub(in crate::desktop) fn app_popup(
         &self,
         w: &Window,
@@ -144,13 +207,17 @@ impl Desktop {
             s.app_menu = None;
             cx.notify();
         }));
+        let (title, entries) = popup.level(cx);
         if popup.path.len() > usize::from(popup.anchor.is_some()) {
             list = list.child(
-                t.nav("back-menu", Icon::Back, self.lang.get(Key::AppMenu))
+                t.nav("back-menu", Icon::Back, title)
+                    .debug_selector(|| "submenu-heading".into())
+                    .aria_label(self.lang.get(Key::GoBack))
                     .on_click(cx.listener(|s, _, _, cx| s.back_menu(cx))),
             );
         }
-        for (i, entry) in popup.entries(cx).into_iter().enumerate() {
+        for (i, entry) in entries.into_iter().enumerate() {
+            let icon = self.entry_icon(&entry);
             let enabled = Popup::enabled(&entry, w, cx);
             let (name, checked, sub, shortcut) = match entry {
                 Entry::Separator => {
@@ -177,18 +244,15 @@ impl Desktop {
                     .aria_label(name.clone())
                     .aria_selected(selected)
                     .px_2()
-                    .gap_1()
+                    .gap_2()
                     .when(selected, |row| row.bg(rgb(t.selected)))
                     .when(!enabled, |row| row.opacity(0.45).cursor_default())
                     .when(enabled, |row| {
                         row.on_click(cx.listener(move |s, _, w, cx| s.choose_entry(i, w, cx)))
                     })
-                    .child(
-                        div()
-                            .w(px(15.))
-                            .when(checked, |slot| slot.child(Icon::Check.draw(14.))),
-                    )
+                    .child(icon.draw(16.).text_color(rgb(t.muted)))
                     .child(div().flex_1().min_w_0().truncate().child(name))
+                    .when(checked, |row| row.child(Icon::Check.draw(14.)))
                     .when(sub, |row| row.child(Icon::Forward.draw(14.)))
                     .when(!shortcut.is_empty(), |row| {
                         row.child(t.muted(shortcut).text_size(px(ui::LABEL)))

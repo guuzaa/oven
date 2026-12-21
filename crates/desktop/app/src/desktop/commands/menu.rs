@@ -191,6 +191,24 @@ impl Desktop {
         }));
         if matches!(menu.subject, Subject::Session(_)) {
             content = content.debug_selector(|| "session-menu".into());
+            if menu.from_header
+                && let Some(chat) = self.active_chat()
+            {
+                content = content
+                    .child(
+                        crate::ui::bar()
+                            .px_2()
+                            .py_1()
+                            .gap_2()
+                            .child(Icon::Folder.draw(15.).text_color(rgb(t.muted)))
+                            .child(
+                                t.muted(crate::desktop::sidebar::name(&chat.root))
+                                    .truncate()
+                                    .flex_1(),
+                            ),
+                    )
+                    .child(div().mx_2().my_1().h(px(1.)).bg(rgb(t.line)));
+            }
         }
         for (index, (action, icon)) in self.menu_items(&menu.subject).into_iter().enumerate() {
             if action == Key::DeleteChat {
