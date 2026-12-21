@@ -43,6 +43,11 @@ impl Setup {
                 }
                 "api_key" => cfg.api_key = Some(value.to_string()),
                 "base_url" => cfg.base_url = Some(value.to_string()),
+                "alternate_url" if value == "-" => cfg.alternate_urls = Some(Vec::new()),
+                "alternate_url" => cfg
+                    .alternate_urls
+                    .get_or_insert_default()
+                    .push(value.into()),
                 "protocol" => {
                     cfg.protocol =
                         Some(ProviderConfig::parse_protocol(value).ok_or_else(|| {
@@ -59,7 +64,7 @@ impl Setup {
                 }
                 _ => {
                     return Err(AppError::Runtime(format!(
-                        "unknown field '{key}'; expected name, api_key, base_url, protocol, model, context_window or max_output_tokens"
+                        "unknown field '{key}'; expected name, api_key, base_url, alternate_url, protocol, model, context_window or max_output_tokens"
                     )));
                 }
             }

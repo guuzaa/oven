@@ -7,6 +7,8 @@ pub(in crate::desktop) struct ProviderForm {
     pub provider: Entity<Field>,
     pub key: Entity<Field>,
     pub endpoint: Entity<Field>,
+    pub alternates: Vec<Entity<Field>>,
+    had_alternates: bool,
     pub model: Entity<Field>,
     pub window: Entity<Field>,
     pub output: Entity<Field>,
@@ -23,6 +25,8 @@ impl ProviderForm {
             provider: Field::new(Key::Provider, false, cx),
             key: Field::new(Key::ApiCredential, true, cx),
             endpoint: Field::new(Key::Endpoint, false, cx),
+            alternates: Vec::new(),
+            had_alternates: false,
             model: Field::new(Key::ModelId, false, cx),
             window: Field::new(Key::Optional, false, cx),
             output: Field::new(Key::Optional, false, cx),
@@ -43,6 +47,7 @@ impl ProviderForm {
             fields.push(&self.provider);
         }
         fields.extend([&self.key, &self.model, &self.endpoint]);
+        fields.extend(&self.alternates);
         if self.custom_protocol() {
             fields.extend([&self.window, &self.output]);
         }
@@ -92,7 +97,9 @@ impl ProviderForm {
             .as_ref()
             .and_then(ProviderName::base_url)
             .is_none();
-        if (required && endpoint.is_empty()) || (!endpoint.is_empty() && !valid_url(endpoint)) {
+        if ((required || !self.alternates.is_empty()) && endpoint.is_empty())
+            || (!endpoint.is_empty() && !valid_url(endpoint))
+        {
             return Err((Key::InvalidUrl, &self.endpoint));
         }
         let nested = model.contains('/') && oven_models::snapshot().metadata(name, model).is_some();
@@ -116,6 +123,22 @@ impl ProviderForm {
         if !endpoint.is_empty() {
             args.push_str(&format!(" base_url={endpoint}"));
         }
+        let mut seen = vec![endpoint.trim_end_matches('/')];
+        for field in &self.alternates {
+            let url = field.read(cx).text.trim();
+            if !valid_url(url) {
+                return Err((Key::InvalidUrl, field));
+            }
+            let normalized = url.trim_end_matches('/');
+            if seen.contains(&normalized) {
+                return Err((Key::DuplicateUrl, field));
+            }
+            seen.push(normalized);
+            args.push_str(&format!(" alternate_url={url}"));
+        }
+        if self.alternates.is_empty() && self.had_alternates {
+            args.push_str(" alternate_url=-");
+        }
         if custom {
             args.push_str(&format!(" protocol={}", self.protocol));
             let window = limit(&self.window.read(cx).text).map_err(|e| (e, &self.window))?;
@@ -137,8 +160,13 @@ impl ProviderForm {
 fn valid_url(url: &str) -> bool {
     !url.contains(char::is_whitespace)
         && !url.contains('\\')
-        && url::Url::parse(url)
-            .is_ok_and(|u| u.has_host() && u.query().is_none() && u.fragment().is_none())
+        && url::Url::parse(url).is_ok_and(|u| {
+            u.has_host()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+        })
         && url
             .strip_prefix("https://")
             .or_else(|| url.strip_prefix("http://"))
@@ -201,6 +229,15 @@ impl ProviderForm {
         let model = selected
             .or_else(|| active.and_then(|p| p.model.as_deref()))
             .or_else(|| connection.model.filter(|_| !saved));
+        self.alternates.clear();
+        if let Some(provider) = active {
+            for url in &provider.alternate_urls {
+                let field = Field::new(Key::Endpoint, false, cx);
+                field.update(cx, |f, cx| f.set(url.clone(), cx));
+                self.alternates.push(field);
+            }
+        }
+        self.had_alternates = !self.alternates.is_empty();
         self.invalid = None;
         self.scroll = ScrollHandle::new();
         for (field, value) in [

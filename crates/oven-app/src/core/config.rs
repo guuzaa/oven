@@ -82,6 +82,8 @@ pub struct ProviderConfig {
     pub name: Option<String>,
     pub model: Option<String>,
     pub base_url: Option<String>,
+    /// Saved alternatives for explicit selection. Never used for automatic retries.
+    pub alternate_urls: Option<Vec<String>>,
     /// Wire protocol for unknown vendors only. Known vendors ignore this.
     pub protocol: Option<ProviderKind>,
     pub api_key: Option<String>,
@@ -108,6 +110,8 @@ struct ProviderRest {
     model: Option<String>,
     #[serde(default)]
     base_url: Option<String>,
+    #[serde(default)]
+    alternate_urls: Option<Vec<String>>,
     #[serde(default)]
     protocol: Option<ProviderKind>,
     #[serde(default)]
@@ -182,6 +186,7 @@ impl<'de> Visitor<'de> for ProviderTable {
             name: rest.name,
             model: rest.model,
             base_url: rest.base_url,
+            alternate_urls: rest.alternate_urls,
             protocol: rest.protocol,
             api_key: rest.api_key,
             reasoning_effort: rest.reasoning_effort,
@@ -199,6 +204,7 @@ impl Serialize for ProviderConfig {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("model", &self.model)?;
         map.serialize_entry("base_url", &self.base_url)?;
+        map.serialize_entry("alternate_urls", &self.alternate_urls)?;
         map.serialize_entry("protocol", &self.protocol)?;
         map.serialize_entry("api_key", &self.api_key)?;
         map.serialize_entry("reasoning_effort", &self.reasoning_effort)?;
@@ -232,6 +238,7 @@ impl ProviderConfig {
             name: self.name.clone(),
             model: self.model.clone(),
             base_url: self.base_url.clone(),
+            alternate_urls: self.alternate_urls.clone().unwrap_or_default(),
             protocol: self.protocol,
             has_api_key: self.has_api_key(),
             reasoning_effort: self.reasoning_effort,
@@ -402,6 +409,7 @@ impl ProviderConfig {
         pick(&mut self.name, &incoming.name, prefer);
         pick(&mut self.model, &incoming.model, prefer);
         pick(&mut self.base_url, &incoming.base_url, prefer);
+        pick(&mut self.alternate_urls, &incoming.alternate_urls, prefer);
         pick(&mut self.protocol, &incoming.protocol, prefer);
         pick(&mut self.api_key, &incoming.api_key, prefer);
         pick(

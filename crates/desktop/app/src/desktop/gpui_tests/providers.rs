@@ -361,3 +361,38 @@ fn onboarding_launch_with_project_only_prompts_for_missing_model(cx: &mut TestAp
         assert_eq!(s.active_chat().unwrap().panel(), Panel::Providers);
     });
 }
+
+#[gpui::test]
+fn provider_alternates_validate_switch_and_round_trip(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let primary = "https://primary.example/v1";
+    let other = "https://other.example/v1";
+    ui.chat(|chat, _, cx| {
+        chat.frame.levels.provider.name = Some("deepseek".into());
+        chat.frame.levels.provider.base_url = Some(primary.into());
+        chat.frame.levels.provider.alternate_urls = vec![other.into()];
+        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
+        chat.setup.key.update(cx, |f, cx| f.set("dummy".into(), cx));
+    });
+    ui.step(|d, w, cx| d.endpoint_action(Key::ActivateUrl, 0, w, cx));
+    ui.chat(|chat, _, cx| {
+        let args = chat.setup.arguments(cx).ok().unwrap();
+        let cfg = oven_app::parse_provider_setup(&args).unwrap();
+        let toml = toml::to_string(&cfg).unwrap();
+        let saved: oven_app::config::ProviderConfig = toml::from_str(&toml).unwrap();
+        assert_eq!(saved.effective_base_url().as_deref(), Some(other));
+        assert_eq!(saved.view().alternate_urls, [primary]);
+        chat.setup.alternates[0].update(cx, |f, cx| f.set(other.into(), cx));
+        assert_eq!(chat.setup.arguments(cx).unwrap_err().0, Key::DuplicateUrl);
+    });
+    ui.step(|d, w, cx| d.endpoint_action(Key::RemoveUrl, 0, w, cx));
+    ui.chat(|chat, _, cx| {
+        let args = chat.setup.arguments(cx).ok().unwrap();
+        assert_eq!(
+            oven_app::parse_provider_setup(&args)
+                .unwrap()
+                .alternate_urls,
+            Some(vec![])
+        );
+    });
+}

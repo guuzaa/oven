@@ -343,6 +343,11 @@ catalog! {
     InvalidProvider:"请填写服务商名称，不能包含空格、/、: 或 =。","Enter a provider name without spaces, /, : or =.","スペース、/、:、= を含まないプロバイダー名を入力してください。","공백, /, :, = 없이 제공업체 이름을 입력하세요.";
     CredentialRejected:"提供商拒绝了请求。请检查 API Key、接口地址和访问权限。","The provider rejected the request. Check your API key, endpoint and permissions.","認証に失敗しました。API キー、接続先、権限を確認してください。","인증에 실패했습니다. API 키, 주소 및 권한을 확인하세요.";
     InvalidCredential:"请输入不含空格的 API Key。","Enter an API key without spaces.","スペースを含まない API キーを入力してください。","공백 없이 API 키를 입력하세요.";
+    AddUrl:"添加备用地址","Add alternate URL","予備の URL を追加","대체 URL 추가";
+    ActivateUrl:"设为当前地址","Use this URL","この URL を使用","이 URL 사용";
+    RemoveUrl:"移除地址","Remove URL","URL を削除","URL 삭제";
+    DuplicateUrl:"该地址已经添加。","This URL is already listed.","追加済みの URL です。","이미 추가된 URL입니다.";
+    AlternateUrl:"备用地址（仅手动切换）","Alternate URL (manual switch only)","予備の URL（手動切替のみ）","대체 URL (수동 전환만 가능)";
     InvalidUrl:"请填写有效的 HTTP 或 HTTPS 服务地址，不能包含查询参数或片段。","Enter a valid HTTP or HTTPS base URL without a query or fragment.","クエリやフラグメントを含まない有効な HTTP または HTTPS URL を入力してください。","쿼리나 프래그먼트가 없는 유효한 HTTP 또는 HTTPS 주소를 입력하세요.";
     Connecting:"正在连接模型服务…","Connecting to provider…","プロバイダーに接続中…","제공업체에 연결 중…";
     WaitForTurn:"本轮结束后可保存","Save when the turn finishes","ターン終了後に保存できます","턴 종료 후 저장 가능";

@@ -162,6 +162,44 @@ impl Desktop {
         protocols
     }
 
+    pub(in crate::desktop) fn endpoint_action(
+        &mut self,
+        action: Key,
+        i: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let form = if let Some(guide) = &mut self.guide {
+            &mut guide.form
+        } else if let Some(chat) = self.active_chat_mut() {
+            &mut chat.setup
+        } else {
+            return;
+        };
+        if form.configuring {
+            return;
+        }
+        form.invalid = None;
+        match action {
+            Key::AddUrl => {
+                let field = Field::new(Key::Endpoint, false, cx);
+                field.read(cx).focus.clone().focus(w, cx);
+                form.reveal(&field, w);
+                form.alternates.push(field);
+            }
+            Key::ActivateUrl if i < form.alternates.len() => {
+                std::mem::swap(&mut form.endpoint, &mut form.alternates[i]);
+                form.endpoint.read(cx).focus.clone().focus(w, cx);
+                form.reveal(&form.endpoint, w);
+            }
+            Key::RemoveUrl if i < form.alternates.len() => {
+                form.alternates.remove(i);
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
     pub(in crate::desktop::view) fn provider_form(
         &self,
         w: &Window,
@@ -245,6 +283,27 @@ impl Desktop {
             form = form.child(choices);
         }
         form = form.child(field(Key::BaseUrl, &setup.endpoint));
+        for (i, url) in setup.alternates.iter().enumerate() {
+            let button = |id: &'static str, key, icon: Icon| {
+                t.icon_button((id, i), self.t(key), icon.draw(16.))
+                    .debug_selector(move || format!("{id}-{i}"))
+                    .w(px(ui::CONTROL))
+                    .on_click(cx.listener(move |s, _, w, cx| s.endpoint_action(key, i, w, cx)))
+            };
+            form = form.child(
+                bar()
+                    .items_end()
+                    .gap_1()
+                    .child(field(Key::AlternateUrl, url).flex_1().min_w_0())
+                    .child(button("use-url", Key::ActivateUrl, Icon::Up))
+                    .child(button("remove-url", Key::RemoveUrl, Icon::Trash)),
+            );
+        }
+        form = form.child(
+            t.nav("add-url", Icon::Plus, self.t(Key::AddUrl))
+                .debug_selector(|| "add-url".into())
+                .on_click(cx.listener(|s, _, w, cx| s.endpoint_action(Key::AddUrl, 0, w, cx))),
+        );
         if custom {
             form = form.child(
                 bar()
