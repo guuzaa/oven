@@ -1,4 +1,5 @@
 use super::EditTarget;
+use crate::desktop::chat::attachments::Attachments;
 use crate::desktop::{Activity, Chat, Desktop, Key, Panel, images, runtime};
 use crate::model::{Row, RowKind};
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
@@ -173,11 +174,16 @@ impl Desktop {
             timestamp: target.timestamp,
             history_len: c.frame.history.message_count,
             question: target.answer,
-            text,
+            text: text.clone(),
+        };
+        // A separate draft may already be in the composer. Leave it intact.
+        let attachments = Attachments {
+            images: c.frame.history.rows[index].images.clone(),
+            ..Default::default()
         };
         let c = self.active_chat_mut().unwrap();
         if c.command(Command::Submit { input }) {
-            c.list.set_follow_mode(gpui::FollowMode::Tail);
+            c.track_submission(text, attachments);
             self.close_editor(cx);
         }
     }

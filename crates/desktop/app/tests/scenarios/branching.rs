@@ -181,6 +181,10 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
         });
         assert!(valid);
         desktop.save_editor(cx);
+        assert_eq!(
+            desktop.chats[&desktop.active?].composer.last,
+            "修改后的输入"
+        );
         Some(())
     })?;
     run.step(

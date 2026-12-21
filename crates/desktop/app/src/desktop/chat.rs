@@ -685,12 +685,17 @@ impl Chat {
         if !self.command(command) {
             return;
         }
-        self.composer.last = text;
-        self.composer.sent_attachments = std::mem::take(&mut self.composer.attachments);
-        self.composer.submission = Some(self.commands_sent);
+        let attachments = std::mem::take(&mut self.composer.attachments);
+        self.track_submission(text, attachments);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
+    }
+
+    pub(super) fn track_submission(&mut self, text: String, attachments: Attachments) {
+        self.composer.last = text;
+        self.composer.sent_attachments = attachments;
+        self.composer.submission = Some(self.commands_sent);
         self.list.set_follow_mode(FollowMode::Tail);
     }
 }
