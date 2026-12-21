@@ -28,6 +28,7 @@ struct DraftLayout {
 }
 
 pub struct Field {
+    expanded: std::cell::Cell<bool>,
     draft_layout: std::cell::Cell<Option<DraftLayout>>,
     menu: Option<Point<Pixels>>,
     pub focus: FocusHandle,
@@ -42,7 +43,7 @@ pub struct Field {
     layout: Option<TextLayout>,
     dragging: bool,
     scroll: ScrollHandle,
-    reveal: bool,
+    reveal: std::cell::Cell<bool>,
     history: history::History,
 }
 
@@ -117,10 +118,14 @@ impl Field {
     pub fn composer_input(
         field: &Entity<Self>,
         chat_width: Option<Pixels>,
+        expanded: bool,
         w: &Window,
         cx: &App,
     ) -> AnyElement {
         let state = field.read(cx);
+        if state.expanded.replace(expanded) != expanded {
+            state.reveal.set(true);
+        }
         let Some(width) = chat_width else {
             // A review panel can reflow the same draft at a different width.
             state.draft_layout.take();
@@ -134,7 +139,7 @@ impl Field {
             offset: state.scroll.offset(),
         };
         if state.draft_layout.replace(Some(key)) == Some(key)
-            && !state.reveal
+            && !state.reveal.get()
             && state.menu.is_none()
             && !state.composing()
             && state.layout.is_some()
@@ -156,6 +161,7 @@ impl Field {
 
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
+            expanded: Default::default(),
             draft_layout: Default::default(),
             menu: None,
             focus: cx.focus_handle(),
@@ -170,7 +176,7 @@ impl Field {
             layout: None,
             dragging: false,
             scroll: ScrollHandle::new(),
-            reveal: false,
+            reveal: Default::default(),
             history: Default::default(),
         })
     }
@@ -186,7 +192,7 @@ impl Field {
         self.cursor = self.text.len();
         self.anchor = self.cursor;
         self.marked = None;
-        self.reveal = true;
+        self.reveal.set(true);
         cx.notify();
     }
     pub fn set_file(&mut self, text: String, cx: &mut Context<Self>) {
@@ -259,7 +265,7 @@ impl Field {
         if !extend {
             self.anchor = i
         }
-        self.reveal = true;
+        self.reveal.set(true);
         w.notify_text_selection_changed(&self.focus);
         cx.notify()
     }
@@ -301,7 +307,7 @@ impl Field {
 
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.preferred_x = None;
-        self.reveal = true;
+        self.reveal.set(true);
         w.notify_text_input_changed(&self.focus);
         cx.notify()
     }
@@ -716,7 +722,7 @@ impl Render for Field {
         }));
         let layout = text.layout().clone();
         let cursor = self.visual(self.cursor);
-        let reveal = std::mem::take(&mut self.reveal);
+        let reveal = self.reveal.take();
         let field = div().id("field");
         let field = self.edit_actions(field, cx);
         field
@@ -733,7 +739,11 @@ impl Render for Field {
                 b.flex_1()
                     .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
             })
-            .when(self.hint != Key::FileContents, |b| b.max_h(px(112.)))
+            .when(self.expanded.get(), |b| b.h_full())
+            .when(
+                !self.expanded.get() && self.hint != Key::FileContents,
+                |b| b.max_h(px(112.)),
+            )
             .when(self.hint == Key::Search, |b| {
                 b.flex()
                     .whitespace_nowrap()

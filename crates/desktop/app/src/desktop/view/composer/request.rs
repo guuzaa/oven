@@ -9,12 +9,18 @@ impl Desktop {
     ) -> Div {
         let t = self.theme;
         // Reserve room for multiline answers and diagnostics at minimum height.
-        let limit = (w.viewport_size().height * 0.5 - px(238.)).clamp(px(52.), px(112.));
+        let height = w.viewport_size().height;
+        let limit = (height * 0.5 - px(238.)).clamp(px(52.), px(112.));
+        let (question_height, options_height) = if c.composer.expanded {
+            (height * 0.35, height * 0.2)
+        } else {
+            (limit, limit)
+        };
         let mut choices = column()
             .flex_shrink_0()
             .id("options")
             .track_scroll(&c.prompt.options)
-            .max_h(limit)
+            .max_h(options_height)
             .overflow_y_scroll()
             .gap_1();
         for (j, (label, response)) in p.options.iter().enumerate() {
@@ -26,6 +32,8 @@ impl Desktop {
                 t.choice_row(
                     bar()
                         .id(("option", j))
+                        .w_full()
+                        .min_w_0()
                         .role(Role::Button)
                         .cursor_pointer()
                         .px_2()
@@ -35,10 +43,10 @@ impl Desktop {
                         .hover(move |s| s.bg(rgb(t.hover))),
                     selected,
                 )
-                .child(div().w(px(16.)).when(selected, |d| {
+                .child(div().w(px(16.)).flex_shrink_0().when(selected, |d| {
                     d.child(Icon::Check.draw(15.).text_color(rgb(t.ink)))
                 }))
-                .child(div().flex_1().child(label.render(self.lang)))
+                .child(div().flex_1().min_w_0().child(label.render(self.lang)))
                 .on_click(cx.listener(move |s, _, _, cx| {
                     if s.active != session {
                         return;
@@ -87,7 +95,7 @@ impl Desktop {
                     div()
                         .id("question")
                         .track_scroll(&c.prompt.question)
-                        .max_h(limit)
+                        .max_h(question_height)
                         .overflow_y_scroll()
                         .child(c.transcript_row(
                             c.frame.history.rows.len() + c.frame.live.len(),

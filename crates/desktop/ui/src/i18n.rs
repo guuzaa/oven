@@ -452,6 +452,8 @@ catalog! {
     Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm","↑ ↓ 選択   ·   Enter 確定","↑ ↓ 선택   ·   Enter 확인";
     CopyError:"复制完整错误信息","Copy full error","エラー全文をコピー","전체 오류 복사";
     Copy:"复制","Copy","コピー","복사";
+    ExpandComposer:"全屏编辑","Expand editor","全画面で編集","전체 화면 편집";
+    CollapseComposer:"退出全屏编辑 (Esc)","Exit expanded editor (Esc)","全画面編集を終了 (Esc)","전체 화면 편집 종료 (Esc)";
     Expand:"展开","Expand","展開","펼치기";
     Collapse:"收起","Collapse","折りたたむ","접기";
     Failed:"失败","Failed","失敗","실패";

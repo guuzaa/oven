@@ -62,6 +62,9 @@ pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
 impl Desktop {
     pub(super) fn picker_height(&self, w: &Window) -> Pixels {
         let height = (w.viewport_size().height * 0.4).min(px(368.));
+        if self.active_chat().is_some_and(|c| c.composer.expanded) {
+            return height;
+        }
         // Leave room for the gap above the composer and the window edge.
         self.chat_layout
             .composer_top
@@ -384,7 +387,8 @@ impl Desktop {
             }
             footer = footer.child(t.muted(self.t(Key::CommandKeys)));
         }
-        if !c.list.is_following_tail()
+        if !c.composer.expanded
+            && !c.list.is_following_tail()
             && c.list.item_count() > 0
             && pending.is_none()
             && !c.model_menu
@@ -545,6 +549,28 @@ impl Desktop {
             cx.notify();
         }))
     }
+    fn expand_button(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+        let expanded = c.composer.expanded;
+        let session = self.active;
+        let (label, icon) = if expanded {
+            (Key::CollapseComposer, Icon::Restore)
+        } else {
+            (Key::ExpandComposer, Icon::Maximize)
+        };
+        self.theme
+            .panel_toggle("expand-composer", self.t(label), icon, expanded)
+            .on_click(cx.listener(move |s, _, _, cx| {
+                if s.active == session
+                    && let Some(chat) = s.active_chat_mut()
+                {
+                    chat.switch_panel(Panel::Chat);
+                    chat.composer.expanded = !expanded;
+                    s.refocus = true;
+                    cx.notify();
+                }
+            }))
+    }
+
     pub(super) fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
@@ -603,6 +629,9 @@ impl Desktop {
                 .child(self.model_trigger(c, cx));
         }
         controls = controls.child(div().flex_1());
+        if pending.is_none_or(|p| p.free) {
+            controls = controls.child(self.expand_button(c, cx));
+        }
         if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
             controls = controls.child(
                 self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
@@ -624,7 +653,7 @@ impl Desktop {
     fn mention_popup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         div()
             .absolute()
-            .bottom(relative(1.))
+            .bottom(Self::popup_bottom(c))
             .left_0()
             .right_0()
             .mb_2()
@@ -638,6 +667,14 @@ impl Desktop {
                     .track_scroll(&c.composer.mentions.scroll),
                 "mentions-enter",
             ))
+    }
+
+    fn popup_bottom(c: &Chat) -> Length {
+        if c.composer.expanded {
+            px(ui::CONTROL + 8.).into()
+        } else {
+            relative(1.).into()
+        }
     }
 
     fn edit_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
@@ -661,6 +698,7 @@ impl Desktop {
             .w_full()
             .gap_2()
             .child(t.muted(self.t(Key::EditHint)).flex_1().min_w_0())
+            .child(self.expand_button(c, cx))
             .child(
                 t.button("back-message-edit", self.t(Key::GoBack), false)
                     .debug_selector(|| "back-message-edit".into())
@@ -678,11 +716,12 @@ impl Desktop {
         let t = self.theme;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
+        let expanded = c.composer.expanded;
         let session = self.active.unwrap();
         let editing = c.composer.edit.is_some() && pending.is_none();
         let controls = if editing {
             self.edit_controls(c, cx).into_any_element()
-        } else if c.model_menu || pending.is_some() {
+        } else if expanded || c.model_menu || pending.is_some() {
             self.composer_controls(c, cx).into_any_element()
         } else {
             self.regions
@@ -701,7 +740,8 @@ impl Desktop {
             .on_children_prepainted(move |children, w, _| {
                 // The composer sits immediately before the usage bar. Its position
                 // changes with wrapping, attachments, and window resizing.
-                if let [.., card, _] = children.as_slice()
+                if !expanded
+                    && let [.., card, _] = children.as_slice()
                     && top.replace(Some(card.top())) != Some(card.top())
                     && has_popup
                 {
@@ -710,6 +750,7 @@ impl Desktop {
             })
             .child(
                 t.composer_card(focused)
+                    .when(expanded, |card| card.flex_1())
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("attachment-drop")
                     .debug_selector(|| "composer".into())
@@ -725,7 +766,7 @@ impl Desktop {
                         })
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
-                        let field = div().px_1();
+                        let field = div().px_1().when(expanded, |f| f.flex_1().min_h_0());
                         #[cfg(test)]
                         let field = scenarios::observation::track_draft(field, cx);
                         card.child(
@@ -746,8 +787,11 @@ impl Desktop {
                                 )
                                 .child(Field::composer_input(
                                     input,
-                                    (pending.is_none() && c.background_panel() == Panel::Chat)
+                                    (!expanded
+                                        && pending.is_none()
+                                        && c.background_panel() == Panel::Chat)
                                         .then(|| self.chat_width(w)),
+                                    expanded,
                                     w,
                                     cx,
                                 )),
@@ -764,7 +808,7 @@ impl Desktop {
                     .when(c.model_menu || c.mode_cursor.is_some(), |card| {
                         let popup = div()
                             .absolute()
-                            .bottom(relative(1.))
+                            .bottom(Self::popup_bottom(c))
                             .left_0()
                             .right_0()
                             .mb_2()
@@ -790,13 +834,16 @@ impl Desktop {
                             )))
                         }
                     }),
-            )
-            .child(self.regions.usage.element(
-                self,
-                w,
-                cx,
-                div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
-            ));
+            );
+        if expanded {
+            return footer.flex_1().h_full().px_3();
+        }
+        let footer = footer.child(self.regions.usage.element(
+            self,
+            w,
+            cx,
+            div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
+        ));
         column().flex_shrink_0().px_6().items_center().child(
             column()
                 .w_full()

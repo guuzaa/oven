@@ -122,6 +122,77 @@ fn question(
     (ui, request, rx)
 }
 
+#[cfg(debug_assertions)]
+fn toggle_composer(ui: &mut Ui) {
+    let button = ui.cx.debug_bounds("expand-composer").unwrap();
+    ui.cx.simulate_click(button.center(), Default::default());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+
+    let (mut ui, request, mut rx) = question(cx);
+    let compact = ui.chat(|c, _, _| c.prompt.question.bounds().size);
+    toggle_composer(&mut ui);
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.chat(|c, w, cx| {
+                let question = c.prompt.question.bounds();
+                let choices = c.prompt.options.bounds();
+                let answer = c.prompt.answer.read(cx);
+                assert!(
+                    question.size.width > compact.width && question.size.height > compact.height
+                );
+                assert!(question.bottom() <= choices.top());
+                assert!(choices.bottom() <= answer.bounds().top());
+                assert!(answer.bounds().size.height > px(24.));
+                assert!(answer.bounds().bottom() < w.viewport_size().height);
+                assert!(answer.focus.is_focused(w));
+            });
+        }
+    }
+    ui.cx.simulate_keystrokes("shift-enter x escape");
+    ui.chat(|c, _, cx| {
+        assert!(!c.composer.expanded);
+        assert_eq!(c.prompt.answer.read(cx).text, "回答🦀\nx");
+        assert!(rx.try_recv().is_err());
+    });
+    toggle_composer(&mut ui);
+    ui.cx.simulate_keystrokes("enter");
+    ui.chat(|c, _, _| assert!(!c.composer.expanded));
+    assert!(
+        matches!(rx.try_recv(), Ok(Command::Respond {request_id, ..}) if request_id == request)
+    );
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn expanded_draft_fills_window_and_keeps_cursor(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_keystrokes("a b left");
+    toggle_composer(&mut ui);
+    ui.chat(|c, w, cx| {
+        let size = c.composer.draft.read(cx).bounds().size;
+        assert!(size.height > w.viewport_size().height * 0.6);
+    });
+    ui.cx.simulate_keystrokes("shift-enter");
+    toggle_composer(&mut ui);
+    ui.cx.simulate_keystrokes("x");
+    ui.chat(|c, _, cx| {
+        assert!(!c.composer.expanded);
+        assert_eq!(c.composer.draft.read(cx).text, "a\nxb");
+    });
+}
+
 #[gpui::test]
 fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext) {
     // Given a pending answer whose emoji takes two UTF-16 code units.

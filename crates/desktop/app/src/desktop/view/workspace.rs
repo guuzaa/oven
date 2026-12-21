@@ -15,7 +15,7 @@ const TAB_HEADER_ACTIONS: f32 = 3. * 32. + 4. * 4. + 4. + sidebar::INSET + 1.;
 impl Desktop {
     fn visible_dock(&self) -> Option<&Chat> {
         self.active_chat()
-            .filter(|c| c.dock.open && c.background_panel() == Panel::Chat)
+            .filter(|c| c.dock.open && !c.composer.expanded && c.background_panel() == Panel::Chat)
     }
 
     pub(in crate::desktop) fn dock_overlay(&self, w: &Window) -> bool {
@@ -187,7 +187,10 @@ impl Desktop {
         let dock = &c.dock;
         let t = self.theme;
         let (width, visible, overlay) = self.dock_geometry(w, c);
-        if !dock.open && visible == px(0.) || c.background_panel() != Panel::Chat {
+        if c.composer.expanded
+            || !dock.open && visible == px(0.)
+            || c.background_panel() != Panel::Chat
+        {
             return None;
         }
         let entries = c.tools(self.lang);

@@ -70,6 +70,7 @@ impl Composer {
 }
 
 pub(super) struct Composer {
+    pub(super) expanded: bool,
     pub(super) edit: Option<MessageEdit>,
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
@@ -201,6 +202,7 @@ impl Chat {
                 options: ScrollHandle::new(),
             },
             composer: Composer {
+                expanded: false,
                 command_cursor: None,
                 commands_hidden: false,
                 mentions: Default::default(),
@@ -359,6 +361,7 @@ impl Chat {
                 .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
         }
         if frame.pending.as_ref().map(|p| p.id) != previous {
+            self.composer.expanded = false;
             self.prompt.selected = None;
             self.prompt.question = ScrollHandle::new();
             self.prompt.options = ScrollHandle::new();
@@ -498,6 +501,7 @@ impl Chat {
             })
         {
             self.feedback.replying = Some(request_id);
+            self.composer.expanded = false;
             self.list.set_follow_mode(FollowMode::Tail);
         }
     }
@@ -583,6 +587,9 @@ impl Chat {
         self.model_menu = true;
     }
     pub(super) fn switch_panel(&mut self, panel: Panel) {
+        if panel != Panel::Chat {
+            self.composer.expanded = false;
+        }
         self.close_pickers();
         self.model_cursor = None;
         let previous = self.panels.switch(panel);
@@ -717,6 +724,7 @@ impl Chat {
     }
 
     pub(super) fn track_submission(&mut self, text: String, attachments: Attachments) {
+        self.composer.expanded = false;
         self.composer.last = text;
         self.composer.sent_attachments = attachments;
         self.composer.submission = Some(self.commands_sent);

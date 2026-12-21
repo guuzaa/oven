@@ -442,6 +442,10 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
+            "escape" if c.composer.expanded => {
+                c.composer.expanded = false;
+                self.refocus = true;
+            }
             "escape" if c.panel() != Panel::Chat => {
                 self.navigate_back(cx);
             }

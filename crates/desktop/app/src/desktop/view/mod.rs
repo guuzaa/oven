@@ -295,6 +295,7 @@ impl Render for Desktop {
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let active = self.active_chat();
+        let expanded = active.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
         let root = div()
             .size_full()
             .flex()
@@ -321,7 +322,11 @@ impl Render for Desktop {
             root.capture_key_down(cx.listener(Self::app_menu_key))
                 .child(self.settings_page(w, cx))
         } else {
-            let mut main = self.main_panel(w, active, cx);
+            let mut main = if let Some(chat) = active.filter(|_| expanded) {
+                self.composer(w, chat, cx)
+            } else {
+                self.main_panel(w, active, cx)
+            };
             let dock = self.dock_view(w, cx);
             if self.dock_overlay(w) {
                 main = main
@@ -343,16 +348,18 @@ impl Render for Desktop {
                         app.reading_mut().end_drag();
                     }
                 }))
-                .when(visible > px(0.), |root| {
+                .when(!expanded && visible > px(0.), |root| {
                     root.child(self.sidebar_frame(w, visible, cx))
                 })
                 .child(main)
                 .children(dock)
-                .when(!cfg!(windows) && active.is_some(), |root| {
+                .when(!cfg!(windows) && active.is_some() && !expanded, |root| {
                     root.child(self.sidebar_toggle(w, visible, cx))
                 })
-                .children(self.resize_layer(cx))
-                .children(self.dock_drag_layer(w, cx))
+                .when(!expanded, |root| {
+                    root.children(self.resize_layer(cx))
+                        .children(self.dock_drag_layer(w, cx))
+                })
                 .when(self.sidebar.filtering, |root| {
                     root.child(self.search_overlay(cx))
                 })
@@ -385,7 +392,7 @@ impl Render for Desktop {
                 && self.usage.is_none()
                 && self.preview.is_none()
             {
-                let menu_left = if self.in_settings() {
+                let menu_left = if self.in_settings() || expanded {
                     title = title.pl(px(8.));
                     px(8.)
                 } else {
