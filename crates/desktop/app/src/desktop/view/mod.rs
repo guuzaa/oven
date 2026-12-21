@@ -1,5 +1,6 @@
 mod composer;
 pub(super) mod conversation;
+mod glass;
 mod header;
 pub(super) mod layout;
 mod markdown;
@@ -156,6 +157,42 @@ impl Desktop {
         )
     }
 
+    fn control_tint(&self) -> Rgba {
+        let page = rgb(self.theme.page);
+        #[cfg(target_os = "macos")]
+        {
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            if workspace.accessibilityDisplayShouldReduceTransparency()
+                || workspace.accessibilityDisplayShouldIncreaseContrast()
+            {
+                return page;
+            }
+        }
+        page.opacity(0.52)
+    }
+
+    fn header_layer(
+        &self,
+        content: impl IntoElement,
+        overlay: Option<std::rc::Rc<glass::Glass>>,
+    ) -> Div {
+        div()
+            .h(px(ui::HEADER))
+            .w_full()
+            .flex_shrink_0()
+            .when_some(overlay, |b, glass| {
+                b.absolute()
+                    .top_0()
+                    .left_0()
+                    .block_mouse_except_scroll()
+                    .bg(self.control_tint())
+                    .on_children_prepainted(move |children, _, _| {
+                        glass.header.set(children.first().copied());
+                    })
+            })
+            .child(content)
+    }
+
     fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut main = column()
@@ -176,19 +213,21 @@ impl Desktop {
                     .border_b_1()
                     .border_color(rgb(t.line).opacity(0.7)),
             );
-        if active.is_some() {
-            main = main.child(self.regions.header.element(
-                self,
-                w,
-                cx,
-                div().h(px(ui::HEADER)).flex_shrink_0(),
-            ));
-        }
         if self.navigation.loading() || self.branching {
             main = main.child(t.muted(self.t(Key::Opening)).p_3());
         }
         if let Some(chat) = active {
-            main = main.child(self.workspace(w, chat, cx));
+            let overlay = chat.background_panel() == Panel::Chat && !chat.show_empty_chat();
+            let header = self.header_layer(
+                self.regions.header.element(self, w, cx, div().size_full()),
+                overlay.then(|| chat.reading.glass.clone()),
+            );
+            let workspace = self.workspace(w, chat, cx);
+            main = if overlay {
+                main.child(workspace).child(header)
+            } else {
+                main.child(header).child(workspace)
+            };
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
@@ -214,15 +253,13 @@ impl Desktop {
                 )
                 .child(self.messages(chat, cx)),
             Panel::Chat => {
+                let composer = self.composer(w, chat, cx);
                 let body = if chat.show_empty_chat() {
                     self.empty_chat(chat, cx).into_any_element()
                 } else {
                     self.messages(chat, cx)
                 };
-                column()
-                    .flex_1()
-                    .child(body)
-                    .child(self.composer(w, chat, cx))
+                column().flex_1().child(body).child(composer)
             }
         };
         let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);

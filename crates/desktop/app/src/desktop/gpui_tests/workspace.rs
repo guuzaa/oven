@@ -293,6 +293,16 @@ fn workspace_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
     ui.chat(|c, w, _| assert!(c.dock.focus.is_focused(w)));
     let dock = ui.cx.debug_bounds("workspace").unwrap();
     let first = ui.cx.debug_bounds("workspace-tool-0").unwrap();
+    let header = ui.cx.debug_bounds("workspace-header").unwrap();
+    let chat = ui.cx.debug_bounds("chat-header").unwrap();
+    assert_eq!((header.top(), header.bottom()), (chat.top(), chat.bottom()));
+    let toggle = ui.cx.debug_bounds("hide-workspace").unwrap();
+    for action in ["workspace-add", "workspace-max", "hide-workspace"] {
+        let button = ui.cx.debug_bounds(action).unwrap();
+        assert!(button.is_contained_within(&header));
+        assert_eq!(button.size, toggle.size);
+        assert_eq!(button.center().y, chat.center().y);
+    }
     assert_eq!(dock.size.width, px(400.));
     assert!((first.center().x - dock.center().x).abs() < px(2.));
     assert_eq!(first.size.height, px(36.));
@@ -851,5 +861,41 @@ fn workspace_slides_reverses_and_zooms(cx: &mut TestAppContext) {
     assert_eq!(
         ui.cx.debug_bounds("workspace").unwrap().size.width,
         px(1180.)
+    );
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn checklist_scrolls_under_the_workspace_header(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|s, w, cx| {
+        cx.set_reduce_motion(true);
+        let chat = s.chats.get_mut(&s.active.unwrap()).unwrap();
+        chat.frame.levels.todos.items = (0..30)
+            .map(|i| oven_app::TodoItem {
+                id: i.to_string(),
+                content: format!("Review task {i}"),
+                status: oven_app::TodoStatus::Pending,
+            })
+            .collect();
+        s.select_tool(Some(Tool::Tasks), w, cx);
+    });
+    let header = ui.cx.debug_bounds("workspace-header").unwrap();
+    let list = ui.cx.debug_bounds("checklist-items").unwrap();
+    let first = ui.cx.debug_bounds("checklist-item-0").unwrap();
+    assert_eq!(header.top(), list.top());
+    assert!(first.top() >= header.bottom());
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), -px(32.))),
+        ..Default::default()
+    });
+    ui.step(|_, _, _| {});
+    assert_eq!(ui.cx.debug_bounds("workspace-header"), Some(header));
+    assert!(
+        ui.cx
+            .debug_bounds("checklist-item-0")
+            .unwrap()
+            .intersects(&header)
     );
 }

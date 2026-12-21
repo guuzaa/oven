@@ -407,6 +407,10 @@ impl Reading {
                     }
                 });
             })
-            .child(styled)
+            .child(if style.panel == Panel::Chat {
+                super::glass::Text(styled, self.glass.clone()).into_any_element()
+            } else {
+                styled.into_any_element()
+            })
     }
 }

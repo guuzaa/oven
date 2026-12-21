@@ -28,7 +28,7 @@ pub(super) fn width(w: &Window) -> Pixels {
 }
 
 const TOGGLE_WIDTH: f32 = 32.;
-const INSET: f32 = 16.;
+pub(super) const INSET: f32 = 16.;
 
 fn toggle_left(w: &Window, visible: Pixels) -> Pixels {
     let min_x = if cfg!(target_os = "macos") && !w.is_fullscreen() {

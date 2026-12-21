@@ -3,6 +3,7 @@ use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, b
 use crate::desktop::images;
 use crate::{desktop::chat::activity::Page, ui};
 mod files;
+use super::glass;
 mod passage;
 mod selection;
 mod syntax;
@@ -126,6 +127,7 @@ type BlockId = (usize, usize, usize);
 
 #[derive(Default)]
 pub struct Reading {
+    pub(in crate::desktop) glass: std::rc::Rc<glass::Glass>,
     pub(super) revision: u64,
     expanded: HashSet<usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,

@@ -113,7 +113,9 @@ impl Desktop {
         let t = self.theme;
         let visible = self.visible_sidebar(w);
         let panel = c.background_panel();
-        let head = t.chat_header(sidebar::header_padding(w, visible));
+        let head = t
+            .panel_header(sidebar::header_padding(w, visible))
+            .debug_selector(|| "chat-header".into());
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
             let head = head
                 .when(!c.is_new_conversation(), |b| self.with_chat_title(b, c, cx))

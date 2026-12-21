@@ -660,3 +660,26 @@ fn answer_selection_copies_virtual_pages_once_and_follows_new_text(cx: &mut Test
         Some(expected + " now")
     );
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn jump_to_latest_floats_above_the_composer(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| crate::desktop::sample_history::populate(chat, cx));
+    ui.step(|_, _, _| {});
+    let button = ui.cx.debug_bounds("jump-latest").unwrap();
+    let composer = ui.cx.debug_bounds("composer").unwrap();
+    assert!(button.bottom() < composer.top());
+    let header = ui.cx.debug_bounds("chat-header").unwrap();
+    ui.chat(|chat, _, _| {
+        assert_eq!(chat.reading.glass.header.get(), Some(header));
+        assert_eq!(chat.reading.glass.latest.get(), Some(button));
+        assert_eq!(chat.list.viewport_bounds().top(), header.top());
+        assert!(chat.list.bounds_for_item(400).unwrap().intersects(&header));
+    });
+    ui.cx.simulate_click(button.center(), Default::default());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    ui.chat(|chat, _, _| assert!(chat.reading.glass.latest.get().is_none()));
+    assert_eq!(ui.cx.debug_bounds("composer"), Some(composer));
+}

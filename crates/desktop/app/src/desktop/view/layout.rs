@@ -395,13 +395,20 @@ impl Desktop {
                         return;
                     }
                     let c = &s.chats[&id];
-                    if let Some(turn) = c.activity.turns.get(i) {
-                        c.list.scroll_to(ListOffset {
-                            item_ix: turn.item,
-                            offset_in_item: px(0.),
-                        });
-                        cx.notify();
-                    }
+                    let Some(turn) = c.activity.turns.get(i) else {
+                        return;
+                    };
+                    // The first row already carries the header inset.
+                    let inset = if turn.item == 0 {
+                        px(0.)
+                    } else {
+                        px(ui::HEADER)
+                    };
+                    c.list.scroll_to(ListOffset {
+                        item_ix: turn.item,
+                        offset_in_item: -inset,
+                    });
+                    cx.notify();
                 });
             })
     }

@@ -328,6 +328,7 @@ impl Desktop {
     fn composer_footer(&self, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
+        c.reading.glass.latest.set(None);
         let mut footer = column().pb_3().pt_2().gap_2().flex_shrink_0();
         if c.read_only() {
             footer = footer.child(
@@ -361,7 +362,8 @@ impl Desktop {
             footer = self.plugin_review(footer, c, review, cx);
         }
         let commands = c.command_suggestions(self.lang, cx);
-        if !commands.is_empty() {
+        let has_commands = !commands.is_empty();
+        if has_commands {
             let id = self.active.unwrap();
             for (i, (name, hint)) in commands.into_iter().enumerate() {
                 let chosen = name.to_owned();
@@ -382,17 +384,49 @@ impl Desktop {
         }
         if !c.list.is_following_tail()
             && c.list.item_count() > 0
-            && !pending.is_some_and(|p| p.free)
+            && pending.is_none()
+            && !c.model_menu
+            && c.mode_cursor.is_none()
+            && !c.composer.mentions.open()
+            && !has_commands
         {
-            footer = footer.child(
-                bar().justify_center().child(
-                    self.action("latest", self.t(Key::Latest), false, cx, |c, _| {
-                        c.list.set_follow_mode(FollowMode::Tail)
-                    })
-                    .bg(rgb(t.faint))
-                    .child(Icon::Down.draw(14.)),
-                ),
-            );
+            let label = self.t(Key::Latest);
+            let glass = c.reading.glass.clone();
+            // Reserve the mask before the transcript cache key is computed.
+            glass.latest.set(Some(Bounds::default()));
+            let surface = div()
+                .relative()
+                .rounded_full()
+                .shadow_md()
+                .on_children_prepainted(move |children, _, _| {
+                    glass.latest.set(children.first().copied());
+                });
+            let button = t
+                .control("latest")
+                .aria_label(label)
+                .debug_selector(|| "jump-latest".into())
+                .rounded_full()
+                .gap_2()
+                .px_3()
+                .occlude()
+                .border_1()
+                .border_color(rgb(t.line))
+                .bg(self.control_tint())
+                .child(Icon::Down.draw(15.))
+                .child(label);
+            footer =
+                footer.relative().child(
+                    bar()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(relative(1.))
+                        .mb_2()
+                        .justify_center()
+                        .child(surface.child(self.bind_action(button, cx, |c, _| {
+                            c.list.set_follow_mode(FollowMode::Tail)
+                        }))),
+                );
         }
         if pending.is_none() && c.frame.queued_inputs.iter().any(|q| q.deferred) {
             footer = footer.child(self.queued_messages(c, cx));
