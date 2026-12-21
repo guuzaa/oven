@@ -8,7 +8,7 @@ pub(super) mod sidebar;
 use super::{Desktop, Key, runtime};
 use actions::Pins;
 pub(super) use connection::OpenRequest;
-pub(super) use editor::{EditTarget, Editor};
+pub(super) use editor::Editor;
 use gpui::{App, Context, SharedString, Window};
 use std::{cmp::Reverse, collections::HashMap, path::PathBuf, rc::Rc, time::SystemTime};
 use tokio::sync::oneshot;

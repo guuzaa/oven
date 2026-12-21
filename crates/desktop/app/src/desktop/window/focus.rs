@@ -80,7 +80,7 @@ impl Desktop {
             Panel::Chat => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
                 Some(_) => None,
-                None => Some(&c.composer.draft),
+                None => Some(c.composer.input()),
             },
         };
         input

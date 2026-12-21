@@ -36,7 +36,7 @@ use chat::{
 use commands::{app_menu, keyboard, menu};
 use gpui::{prelude::*, *};
 use preferences::{Dropdown, MODES, Section};
-use sessions::{ChatId, EditTarget, Navigation, OpenRequest, sidebar};
+use sessions::{ChatId, Navigation, OpenRequest, sidebar};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
 use workspace::{Dock, Tool};

@@ -1,39 +1,28 @@
 use crate::desktop::{Desktop, Field, Key, runtime};
-use crate::model::History;
 use gpui::{Context, Entity, Window};
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{collections::HashSet, path::Path};
 
-pub(in crate::desktop) enum EditTarget {
-    Message(usize, Arc<History>),
-    Title(String),
-}
 pub(in crate::desktop) struct Editor {
-    pub target: EditTarget,
+    pub id: String,
     pub field: Entity<Field>,
 }
 
 impl Desktop {
     pub(in crate::desktop) fn open_editor(
         &mut self,
-        target: EditTarget,
+        id: String,
         text: String,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.remember_workspace_focus(w, cx);
-        let hint = match target {
-            EditTarget::Title(_) => Key::RenameChat,
-            EditTarget::Message(..) => Key::NoteBody,
-        };
-        let field = Field::new(hint, false, cx);
+        let field = Field::new(Key::RenameChat, false, cx);
         field.update(cx, |f, cx| {
             f.set(text, cx);
             f.focus.clone().focus(w, cx);
-            if matches!(target, EditTarget::Title(_)) {
-                f.select_all(w, cx);
-            }
+            f.select_all(w, cx);
         });
-        self.editor = Some(Editor { target, field });
+        self.editor = Some(Editor { id, field });
         self.refocus = false;
         cx.notify();
     }
@@ -47,20 +36,7 @@ impl Desktop {
     pub(in crate::desktop) fn save_editor(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         let text = editor.field.read(cx).text.clone();
-        match &editor.target {
-            EditTarget::Message(index, history) => {
-                if self
-                    .active_chat()
-                    .is_none_or(|c| !Arc::ptr_eq(history, &c.frame.history))
-                {
-                    self.close_editor(cx);
-                    self.error = Some(Key::Expired.into());
-                } else if !text.trim().is_empty() {
-                    self.resend(*index, text, cx)
-                }
-            }
-            EditTarget::Title(id) => self.save_title(id.clone(), text, cx),
-        }
+        self.save_title(editor.id.clone(), text, cx);
     }
 
     pub(in crate::desktop) fn rename_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -70,7 +46,7 @@ impl Desktop {
         let Some(id) = chat.saved_id().map(str::to_owned) else {
             return;
         };
-        self.open_editor(EditTarget::Title(id), chat.title(self.lang), w, cx)
+        self.open_editor(id, chat.title(self.lang), w, cx)
     }
 
     pub(in crate::desktop) fn save_title(

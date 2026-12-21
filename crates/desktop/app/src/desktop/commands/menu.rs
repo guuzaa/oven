@@ -1,5 +1,5 @@
 use super::keyboard;
-use crate::desktop::{Activity, Chat, Desktop, EditTarget, Key, sessions};
+use crate::desktop::{Activity, Chat, Desktop, Key, sessions};
 use crate::ui::{Icon, column};
 use gpui::{
     AnyElement, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window, div, prelude::*, px,
@@ -133,12 +133,7 @@ impl Desktop {
                 }
                 Key::RenameChat => {
                     if let Some(id) = self.session_id(&item.target) {
-                        self.open_editor(
-                            EditTarget::Title(id.to_owned()),
-                            item.title.to_string(),
-                            w,
-                            cx,
-                        );
+                        self.open_editor(id.to_owned(), item.title.to_string(), w, cx);
                     }
                 }
                 Key::DeleteChat => self.confirm_delete(item, w, cx),

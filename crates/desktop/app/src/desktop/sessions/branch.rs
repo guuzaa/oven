@@ -1,6 +1,5 @@
-use super::EditTarget;
-use crate::desktop::chat::attachments::Attachments;
-use crate::desktop::{Activity, Chat, Desktop, Key, Panel, images, runtime};
+use crate::desktop::chat::{MessageEdit, attachments::Attachments};
+use crate::desktop::{Activity, Chat, Desktop, Field, Key, Panel, images, runtime};
 use crate::model::{Row, RowKind};
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use oven_app::{Command, Input};
@@ -68,6 +67,10 @@ impl Branch {
 
 impl Desktop {
     pub(in crate::desktop) fn can_branch(&self, chat: &Chat) -> bool {
+        chat.composer.edit.is_none() && self.can_change_history(chat)
+    }
+
+    fn can_change_history(&self, chat: &Chat) -> bool {
         // Only rows in the saved prefix carry a message_index. A later turn
         // can keep streaming while we copy that prefix into a new session.
         !chat.read_only()
@@ -150,22 +153,56 @@ impl Desktop {
             if !c.idle() {
                 return;
             }
-            self.open_editor(
-                EditTarget::Message(index, c.frame.history.clone()),
-                row.body.clone(),
-                w,
-                cx,
-            );
+            // Keep the original draft, its undo history and attachments untouched.
+            let field = Field::new(Key::Draft, false, cx);
+            field.update(cx, |f, cx| {
+                f.set(row.body.clone(), cx);
+                f.focus.clone().focus(w, cx);
+            });
+            cx.observe(&field, |_, _, cx| cx.notify()).detach();
+            let c = self.chats.get_mut(&id).unwrap();
+            c.close_pickers();
+            c.composer.edit = Some(MessageEdit {
+                index,
+                history: c.frame.history.clone(),
+                field,
+            });
+            self.refocus = false;
         } else {
             self.branch(index, cx);
         }
     }
 
-    pub(super) fn resend(&mut self, index: usize, text: String, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn cancel_message_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(c) = self.active_chat_mut() {
+            c.composer.edit = None;
+            self.refocus = true;
+            cx.notify();
+        }
+    }
+
+    pub(in crate::desktop) fn can_confirm_edit(&self, c: &Chat, cx: &gpui::App) -> bool {
+        c.idle()
+            && self.can_change_history(c)
+            && c.composer.edit.as_ref().is_some_and(|edit| {
+                let field = edit.field.read(cx);
+                !field.composing() && !field.text.trim().is_empty()
+            })
+    }
+
+    pub(in crate::desktop) fn confirm_message_edit(&mut self, cx: &mut Context<Self>) {
         let Some(c) = self.active_chat() else { return };
-        if !self.can_branch(c) || !c.idle() {
+        if !self.can_confirm_edit(c, cx) {
             return;
         }
+        let edit = c.composer.edit.as_ref().unwrap();
+        if !Arc::ptr_eq(&edit.history, &c.frame.history) {
+            self.error = Some(Key::Expired.into());
+            cx.notify();
+            return;
+        }
+        let index = edit.index;
+        let text = edit.field.read(cx).text.clone();
         let Some(target) = Branch::at(&c.frame.history.rows, index, true) else {
             return;
         };
@@ -176,7 +213,6 @@ impl Desktop {
             question: target.answer,
             text: text.clone(),
         };
-        // A separate draft may already be in the composer. Leave it intact.
         let attachments = Attachments {
             images: c.frame.history.rows[index].images.clone(),
             ..Default::default()
@@ -184,7 +220,7 @@ impl Desktop {
         let c = self.active_chat_mut().unwrap();
         if c.command(Command::Submit { input }) {
             c.track_submission(text, attachments);
-            self.close_editor(cx);
+            self.cancel_message_edit(cx);
         }
     }
 

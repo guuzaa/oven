@@ -62,7 +62,7 @@ impl Desktop {
             self.active_chat_mut().unwrap().dock.set_open(false);
             self.refocus = true;
         } else if !self.refocus
-            && (c.composer.draft.read(cx).focus.is_focused(w)
+            && (c.composer.input().read(cx).focus.is_focused(w)
                 || c.prompt.answer.read(cx).focus.is_focused(w)
                 || self.focus.is_focused(w))
         {

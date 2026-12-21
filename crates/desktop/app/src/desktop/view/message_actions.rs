@@ -1,13 +1,9 @@
 use super::*;
 
 impl Desktop {
-    pub(super) fn message_editor(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn rename_editor(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
         let editor = self.editor.as_ref()?;
         let t = self.theme;
-        let (title, hint, save) = match &editor.target {
-            EditTarget::Message(..) => (Key::EditSend, Key::EditHint, Key::Send),
-            EditTarget::Title(_) => (Key::RenameChat, Key::RenameHint, Key::NoteSave),
-        };
         let field = editor.field.clone();
         Some(
             ui::overlay().bg(rgba(0x00000055)).occlude().child(
@@ -16,8 +12,12 @@ impl Desktop {
                     .rounded_xl()
                     .p_4()
                     .gap_3()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(title)))
-                    .child(t.muted(self.t(hint)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t(Key::RenameChat)),
+                    )
+                    .child(t.muted(self.t(Key::RenameHint)))
                     .child(t.field(&field, w, cx))
                     .child(
                         bar()
@@ -27,7 +27,7 @@ impl Desktop {
                                     .on_click(cx.listener(|s, _, _, cx| s.close_editor(cx))),
                             )
                             .child(
-                                t.button("save-edit", self.t(save), true)
+                                t.button("save-edit", self.t(Key::NoteSave), true)
                                     .on_click(cx.listener(|s, _, _, cx| s.save_editor(cx))),
                             ),
                     ),

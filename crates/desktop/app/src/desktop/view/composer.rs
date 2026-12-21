@@ -343,7 +343,9 @@ impl Desktop {
                     .child(t.muted(self.t(Key::ReadOnlyDraftHint)).flex_1().min_w_0()),
             );
         }
-        if matches!(c.background_panel(), Panel::Files | Panel::Trace) {
+        if (c.composer.edit.is_some() && pending.is_none())
+            || matches!(c.background_panel(), Panel::Files | Panel::Trace)
+        {
             return footer;
         }
         if !c.frame.plugin_status.is_empty() {
@@ -638,12 +640,49 @@ impl Desktop {
             ))
     }
 
+    fn edit_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let session = self.active;
+        let enabled = self.can_confirm_edit(c, cx);
+        let confirm = t
+            .button("confirm-message-edit", self.t(Key::ConfirmEdit), true)
+            .debug_selector(|| "confirm-message-edit".into())
+            .flex_shrink_0();
+        let confirm = if enabled {
+            confirm.on_click(cx.listener(move |s, _, _, cx| {
+                if s.active == session {
+                    s.confirm_message_edit(cx);
+                }
+            }))
+        } else {
+            confirm.opacity(0.5).cursor_default()
+        };
+        bar()
+            .w_full()
+            .gap_2()
+            .child(t.muted(self.t(Key::EditHint)).flex_1().min_w_0())
+            .child(
+                t.button("back-message-edit", self.t(Key::GoBack), false)
+                    .debug_selector(|| "back-message-edit".into())
+                    .flex_shrink_0()
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if s.active == session {
+                            s.cancel_message_edit(cx);
+                        }
+                    })),
+            )
+            .child(confirm)
+    }
+
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
         let session = self.active.unwrap();
-        let controls = if c.model_menu || pending.is_some() {
+        let editing = c.composer.edit.is_some() && pending.is_none();
+        let controls = if editing {
+            self.edit_controls(c, cx).into_any_element()
+        } else if c.model_menu || pending.is_some() {
             self.composer_controls(c, cx).into_any_element()
         } else {
             self.regions
@@ -653,7 +692,7 @@ impl Desktop {
         let input = if pending.is_some() {
             &c.prompt.answer
         } else {
-            &c.composer.draft
+            c.composer.input()
         };
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
         let top = self.chat_layout.composer_top.clone();
@@ -674,7 +713,7 @@ impl Desktop {
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("attachment-drop")
                     .debug_selector(|| "composer".into())
-                    .when(pending.is_none(), |card| {
+                    .when(c.showing_draft(), |card| {
                         card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
                             s.attach_paths(paths.paths().to_vec(), cx)
                         }))
@@ -716,7 +755,7 @@ impl Desktop {
                     })
                     .child(controls)
                     .when(
-                        pending.is_none()
+                        c.showing_draft()
                             && c.mode_cursor.is_none()
                             && !c.model_menu
                             && c.composer.mentions.open(),

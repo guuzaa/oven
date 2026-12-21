@@ -143,7 +143,8 @@ impl Desktop {
             .w_full()
             .px_3()
             .py_1();
-        if !c.composer.last.is_empty()
+        if c.composer.edit.is_none()
+            && !c.composer.last.is_empty()
             && c.panel() == Panel::Chat
             && c.idle()
             && c.composer.draft.read(cx).text.is_empty()

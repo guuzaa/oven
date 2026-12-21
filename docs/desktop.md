@@ -445,9 +445,11 @@ right-click to paste, or select text to also see Cut and Copy. Choose
 that answer, even while a later response is streaming.
 
 To revise your own input, wait for the response to finish, choose **Edit and resend**
-beside the message, and select **Send**. This replaces the message in the same
-chat and removes the messages that followed it. The revised prompt keeps its
-original images. Editing and branching both leave project files unchanged.
+beside the message, and edit it in the chat input. Choose **Confirm** or press
+Enter to replace the message in the same chat and remove all later messages.
+Choose **Back** or press Esc to cancel. Both actions restore any draft and
+attachments you had in the input. The revised prompt keeps its original
+images. Editing and branching both leave project files unchanged.
 
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Click a tool summary for details. The copy button

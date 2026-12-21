@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     i18n::{Caption, Key, Locale},
-    model::{Frame, Prompt, RowKind},
+    model::{Frame, History, Prompt, RowKind},
 };
 use activity::Activity;
 use attachments::Attachments;
@@ -57,7 +57,20 @@ pub(super) struct PromptState {
     pub(super) question: ScrollHandle,
     pub(super) options: ScrollHandle,
 }
+pub(super) struct MessageEdit {
+    pub(super) index: usize,
+    pub(super) history: Arc<History>,
+    pub(super) field: Entity<Field>,
+}
+
+impl Composer {
+    pub(super) fn input(&self) -> &Entity<Field> {
+        self.edit.as_ref().map_or(&self.draft, |edit| &edit.field)
+    }
+}
+
 pub(super) struct Composer {
+    pub(super) edit: Option<MessageEdit>,
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
     pub(super) mentions: mentions::Mentions,
@@ -192,6 +205,7 @@ impl Chat {
                 commands_hidden: false,
                 mentions: Default::default(),
                 draft: Field::new(Key::Draft, false, cx),
+                edit: None,
                 last: String::new(),
                 attachments: Attachments::default(),
                 submission: None,
@@ -270,6 +284,7 @@ impl Chat {
     pub(super) fn can_drop_local_state(&self, cx: &App) -> bool {
         self.dock.terminal.is_none()
             && !self.dock.unsaved(cx)
+            && self.composer.edit.is_none()
             && !self.notes.busy
             && self.notes.selected.is_none()
             && self.composer.attachments.is_empty()
@@ -637,6 +652,10 @@ impl Chat {
         }
     }
 
+    pub(super) fn showing_draft(&self) -> bool {
+        self.pending().is_none() && self.composer.edit.is_none()
+    }
+
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
         self.frame.levels.provider.needs_setup()
             && (!self.composer.attachments.is_empty()
@@ -644,7 +663,8 @@ impl Chat {
     }
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
-        if self.read_only()
+        if self.composer.edit.is_some()
+            || self.read_only()
             || !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
             || self.frame.pending.is_some()
             || self.composer.draft.read(cx).composing()

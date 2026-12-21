@@ -147,7 +147,7 @@ impl Desktop {
         let Some(focus) = w.focused(cx) else { return };
         if c.dock.open && c.dock.focus.contains(&focus, w) {
             self.workspace_return = Some(focus.downgrade());
-        } else if focus == c.composer.draft.read(cx).focus
+        } else if focus == c.composer.input().read(cx).focus
             || focus == c.prompt.answer.read(cx).focus
         {
             self.workspace_return = None;

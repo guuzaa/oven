@@ -299,6 +299,7 @@ catalog! {
     HideWorkspace:"收起工作区","Hide workspace","ワークスペースを隠す","작업 공간 숨기기";
     ProjectActions:"项目操作","Project actions","プロジェクト操作","프로젝트 메뉴";
     EditSend:"编辑并重新发送","Edit and resend","編集して再送信","수정 후 다시 보내기";
+    ConfirmEdit:"确认","Confirm","確定","확인";
     EditHint:"重新发送会替换这条消息，并移除之后的所有消息。","Resending replaces this message and removes all later messages.","再送信するとこのメッセージが置き換わり、以降のメッセージが削除されます。","다시 보내면 이 메시지가 교체되고 이후 메시지가 모두 삭제됩니다.";
     ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";

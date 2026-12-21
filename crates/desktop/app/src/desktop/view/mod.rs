@@ -357,7 +357,7 @@ impl Render for Desktop {
                     root.child(self.search_overlay(cx))
                 })
                 .children(self.popup(cx))
-                .children(self.message_editor(w, cx))
+                .children(self.rename_editor(w, cx))
                 .when_some(self.usage.as_ref(), |root, panel| {
                     root.child(self.usage_overlay(panel, w, cx))
                 })
