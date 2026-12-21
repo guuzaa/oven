@@ -363,6 +363,30 @@ fn windows_shortcuts_only_show_bound_keys(cx: &mut TestAppContext) {
 
 #[cfg(all(windows, debug_assertions))]
 #[gpui::test]
+fn windows_settings_keeps_menus_without_sidebar_toggle(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.show_settings(cx));
+    assert!(ui.cx.debug_bounds("toggle-sidebar").is_none());
+    for menu in [
+        "window-menu-0",
+        "window-menu-1",
+        "window-menu-2",
+        "window-menu-3",
+        "window-menu-4",
+        "window-menu-5",
+        "window-menu-6",
+    ] {
+        assert!(ui.cx.debug_bounds(menu).is_some());
+    }
+    let view = ui.cx.debug_bounds("window-menu-3").unwrap();
+    ui.cx.simulate_click(view.center(), Default::default());
+    assert!(ui.cx.debug_bounds("app-menu-1-0").is_some());
+    ui.cx.simulate_keystrokes("escape");
+    assert!(ui.cx.debug_bounds("settings-page").is_some());
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
 fn windows_menu_opens_beside_hovered_row(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let view = ui.cx.debug_bounds("window-menu-3").unwrap();

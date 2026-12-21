@@ -2,13 +2,41 @@ use super::*;
 use crate::desktop::preferences::{extensions::Extensions, mcp::Form};
 
 impl Desktop {
-    pub(super) fn server_form(
-        &self,
-        ext: &Extensions,
-        form: &Form,
-        w: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn mcp_editor(&self, ext: &Extensions, w: &Window, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        if ext.busy {
+            return column().p_4().child(t.muted(self.t(Key::Running)));
+        }
+        let body = if let Some(form) = &ext.server {
+            self.server_form(ext, form, w, cx)
+        } else {
+            column()
+                .gap_3()
+                .child(t.muted(self.t(Key::McpHint)))
+                .child(t.field(&ext.fields[0], w, cx).min_h(px(128.)))
+        };
+        column()
+            .child(
+                div()
+                    .id("mcp-scroll")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(body.p_6()),
+            )
+            .when_some(ext.status, |d, key| {
+                d.child(t.muted(self.t(key)).px_6().text_color(rgb(t.bad)))
+            })
+            .child(
+                self.extension_actions(cx)
+                    .flex_shrink_0()
+                    .border_t_1()
+                    .border_color(rgb(t.line))
+                    .px_6()
+                    .py_3(),
+            )
+    }
+
+    fn server_form(&self, ext: &Extensions, form: &Form, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let field = |key, index: usize| {
             ui::labeled_field(t.muted(self.t(key)), t.field(&ext.fields[index], w, cx))

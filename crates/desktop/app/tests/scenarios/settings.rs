@@ -231,7 +231,32 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
                     Some(())
                 },
             )?;
-            run.click_setting("mcp-remote", 600., 157.);
+            #[cfg(debug_assertions)]
+            let local_height = {
+                run.app.simulate_resize(gpui::size(px(1280.), px(1000.)));
+                run.app.update(|w, cx| w.simulate_next_frame(cx));
+                run.app.debug_bounds("settings-dialog").unwrap().size.height
+            };
+            run.click_setting("mcp-remote", 530., 131.);
+            #[cfg(debug_assertions)]
+            {
+                run.app.update(|w, cx| w.simulate_next_frame(cx));
+                let remote = run.app.debug_bounds("settings-dialog").unwrap();
+                assert!(remote.size.width < px(640.), "remote {:?}", remote.size);
+                assert!(
+                    run.app
+                        .debug_bounds("mcp-remote")
+                        .unwrap()
+                        .is_contained_within(&remote)
+                );
+                assert!(
+                    remote.size.height < local_height && local_height < px(850.),
+                    "remote {:?}, local {:?}",
+                    remote.size.height,
+                    local_height
+                );
+                run.app.simulate_resize(crate::minimum_size());
+            }
             run.step("Then Tab focuses the URL field", |desktop, w, cx| {
                 let ext = desktop.preferences.extension.as_ref()?;
                 assert!(ext.server.as_ref()?.remote);

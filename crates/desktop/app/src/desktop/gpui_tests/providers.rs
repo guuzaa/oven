@@ -98,6 +98,50 @@ fn provider_validation_reveals_invalid_field_and_preserves_retry(cx: &mut TestAp
 }
 
 #[gpui::test]
+#[cfg(debug_assertions)]
+fn long_provider_list_scrolls_inside_settings_dialog(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let size = crate::minimum_size();
+    ui.cx.simulate_resize(size);
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+        d.open_panel(Panel::Providers, cx);
+    });
+    let dialog = ui.cx.debug_bounds("settings-dialog").unwrap();
+    assert!(dialog.size.width <= px(640.));
+    assert!((dialog.size.height - size.height * 0.85).abs() <= px(1.));
+    ui.chat(|chat, _, _| {
+        let scroll = &chat.provider_scroll;
+        assert!(scroll.bounds().is_contained_within(&dialog));
+        assert!(scroll.bounds().size.height > px(0.) && scroll.max_offset().y > px(0.));
+    });
+}
+
+#[gpui::test]
+fn saving_model_returns_to_settings(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        d.show_settings(cx);
+        d.show_section(Section::Models, cx);
+        d.open_panel(Panel::Providers, cx);
+        let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
+        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
+        chat.setup.configuring = true;
+    });
+    ui.step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let mut frame = d.chats[&id].frame.clone();
+        frame.notice = Some(("已保存".into(), std::time::Instant::now()));
+        frame.levels.provider.has_api_key = true;
+        d.apply_frame(id, frame, cx);
+        assert!(d.preferences.open);
+        assert_eq!(d.preferences.section, Some(Section::Models));
+        assert!(!d.chats[&id].in_settings());
+    });
+}
+
+#[gpui::test]
 fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, _| {
@@ -134,7 +178,16 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
         assert_eq!(chat.setup.preset, Some(oven_llm::ProviderName::DeepSeek));
         assert_eq!(chat.setup.model.read(cx).text, "example");
         assert_eq!(chat.frame.levels.model, "openai/example");
+        #[cfg(not(debug_assertions))]
         desktop.navigate_back(cx);
+    });
+    #[cfg(debug_assertions)]
+    {
+        assert!(ui.cx.debug_bounds("settings-section-Models").is_some());
+        let back = ui.cx.debug_bounds("dialog-back").unwrap();
+        ui.cx.simulate_click(back.center(), Default::default());
+    }
+    ui.step(|desktop, _, cx| {
         assert!(desktop.preferences.open);
         assert_eq!(desktop.preferences.section, Some(Section::Models));
         desktop.open_panel(Panel::Providers, cx);
@@ -201,6 +254,21 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
         let chat = desktop.chats.get_mut(&active).unwrap();
         assert!(chat.in_settings());
         assert_eq!(chat.panel(), Panel::Providers);
+        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
+    });
+    #[cfg(debug_assertions)]
+    {
+        let dialog = ui.cx.debug_bounds("settings-dialog").unwrap();
+        let close = ui.cx.debug_bounds("settings-close").unwrap();
+        assert!(close.is_contained_within(&dialog));
+        ui.cx.simulate_click(close.center(), Default::default());
+        assert!(ui.cx.debug_bounds("settings-dialog").is_none());
+    }
+    #[cfg(not(debug_assertions))]
+    ui.step(|d, _, cx| d.dismiss_settings_dialog(cx));
+    ui.step(|desktop, _, cx| {
+        assert!(desktop.preferences.open);
+        assert_eq!(desktop.preferences.section, Some(Section::Models));
         desktop.close_settings(cx);
     });
     ui.step(|desktop, _, _| {

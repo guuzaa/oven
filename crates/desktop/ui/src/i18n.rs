@@ -359,6 +359,7 @@ catalog! {
     Switch:"使用输入的 ID","Use typed ID","入力した ID を使用","입력한 ID 사용";
     Configure:"添加模型","Add model","モデルを追加","모델 추가";
     GoBack:"返回","Back","戻る","뒤로";
+    BackToApp:"返回应用","Back to app","アプリに戻る","앱으로 돌아가기";
     Back:"返回对话","Back to chat","チャットに戻る","채팅으로 돌아가기";
     Dismiss:"关闭","Dismiss","閉じる","닫기";
     Restore:"恢复输入","Restore draft","下書きを復元","초안 복원";

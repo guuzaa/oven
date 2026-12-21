@@ -380,7 +380,11 @@ impl Chat {
             }
             if frame.error.is_none() && !frame.levels.provider.needs_setup() {
                 if self.panel() == Panel::Setup {
-                    self.switch_panel(Panel::Chat);
+                    if self.in_settings() {
+                        self.panels.leave_settings();
+                    } else {
+                        self.switch_panel(Panel::Chat);
+                    }
                 }
                 self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
             }

@@ -396,9 +396,12 @@ impl Desktop {
     }
 
     #[cfg(windows)]
-    pub(in crate::desktop) fn menu_buttons(&self, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+    pub(in crate::desktop) fn menu_buttons(
+        &self,
+        mut left: Pixels,
+        cx: &Context<Self>,
+    ) -> Vec<Stateful<Div>> {
         let t = self.theme;
-        let mut left = px(40.); // Sidebar toggle including its margins.
         cx.get_menus()
             .unwrap_or_default()
             .into_iter()

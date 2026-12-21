@@ -253,6 +253,7 @@ fn settings_page(cx: &mut TestAppContext) {
     ui.cx.simulate_click(back.center(), Default::default());
     assert!(ui.cx.debug_bounds("settings-page").is_none());
     ui.cx.simulate_click(settings.center(), Default::default());
+    ui.step(|d, _, cx| d.show_section(Section::About, cx));
     assert_eq!(bounds(&mut ui.cx, "settings-back"), back);
     ui.cx.simulate_click(back.center(), Default::default());
     assert!(ui.cx.debug_bounds("settings-page").is_none());

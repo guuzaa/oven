@@ -32,7 +32,7 @@ impl Desktop {
         let mut list = column()
             .id("providers")
             .track_scroll(&c.provider_scroll)
-            .flex_1()
+            .flex_auto()
             .overflow_y_scroll()
             .gap_1();
         let catalog = oven_models::snapshot();
@@ -106,6 +106,13 @@ impl Desktop {
                     .px_6()
                     .py_3()
                     .justify_end()
+                    .flex_shrink_0()
+                    .when(c.in_settings() && !setup.configuring, |b| {
+                        b.child(
+                            t.button("cancel-setup", self.t(Key::CancelDelete), false)
+                                .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
+                        )
+                    })
                     .when(setup.configuring, |b| {
                         b.child(t.muted(self.t(Key::Connecting)))
                     })
@@ -312,11 +319,13 @@ impl Desktop {
                     .child(field(Key::OutputLimit, &setup.output).flex_1()),
             );
         }
-        column().flex_1().child(
+        column().flex_1().min_h_0().child(
             div()
                 .id("setup-scroll")
                 .track_scroll(&setup.scroll)
-                .size_full()
+                .flex_auto()
+                .min_h_0()
+                .w_full()
                 .overflow_y_scroll()
                 .child(column().items_center().px_6().py_4().child(form)),
         )

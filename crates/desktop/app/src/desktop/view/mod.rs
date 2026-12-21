@@ -384,11 +384,15 @@ impl Render for Desktop {
                 && self.editor.is_none()
                 && self.usage.is_none()
                 && self.preview.is_none()
-                && !self.in_settings()
             {
-                title = title
-                    .child(self.sidebar_toggle(w, visible, cx))
-                    .children(self.menu_buttons(cx));
+                let menu_left = if self.in_settings() {
+                    title = title.pl(px(8.));
+                    px(8.)
+                } else {
+                    title = title.child(self.sidebar_toggle(w, visible, cx));
+                    px(40.) // Sidebar toggle including its margins.
+                };
+                title = title.children(self.menu_buttons(menu_left, cx));
             }
             title = title
                 .child(

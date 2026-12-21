@@ -236,6 +236,7 @@ impl Desktop {
         let was_running = chat.frame.levels.phase.is_active();
         let old = chat.panel();
         let configuring = chat.setup.configuring;
+        let settings_dialog = chat.in_settings();
         let pending = chat.pending().map(|p| p.id);
         let notify = frame.notice != chat.frame.notice;
         if !Arc::ptr_eq(&frame.history, &chat.frame.history)
@@ -251,6 +252,10 @@ impl Desktop {
             chat.dock.browser.revoke();
         }
         chat.update(frame, cx);
+        if self.active == Some(i) && settings_dialog && !chat.in_settings() {
+            self.preferences.open = true;
+            self.refocus = true;
+        }
         if finished
             && self.active != Some(i)
             && let Some(id) = chat.frame.levels.session.id.as_deref()
