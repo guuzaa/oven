@@ -67,54 +67,62 @@ impl Desktop {
         let open = self.header_menu_open();
         let anchor = std::rc::Rc::new(std::cell::Cell::new(Point::default()));
         let position = anchor.clone();
-        head.when(cfg!(windows), |b| b.pl(px(8.)))
-            .on_children_prepainted(move |children, _, _| {
-                if let Some(button) = children.first() {
-                    anchor.set(button.bottom_left() + point(px(0.), px(4.)));
-                }
-            })
-            .child(
-                t.control("chat-title")
-                    .debug_selector(|| "chat-title".into())
-                    .aria_label(title.clone())
-                    .aria_expanded(open)
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .rounded_full()
-                    .h(px(30.))
-                    .gap_2()
-                    .px_2()
-                    .when(open, |b| b.bg(rgb(t.hover)))
-                    .when(!open, |b| {
-                        b.tooltip(ui::hint(t, format!("{title}\n{}", c.root.display())))
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(ui::LABEL))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(Icon::Down.draw(13.).text_color(rgb(t.ink)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, _, _, cx| {
-                            if !open {
-                                s.show_header_menu(position.get());
-                                cx.notify();
-                            }
-                        }),
-                    ),
-            )
+        head.on_children_prepainted(move |children, _, _| {
+            if let Some(button) = children.first() {
+                anchor.set(button.bottom_left() + point(px(0.), px(4.)));
+            }
+        })
+        .child(
+            t.control("chat-title")
+                .debug_selector(|| "chat-title".into())
+                .aria_label(title.clone())
+                .aria_expanded(open)
+                .min_w_0()
+                .flex_shrink(1.)
+                .rounded_full()
+                .h(px(30.))
+                .gap_2()
+                .px_2()
+                .when(open, |b| b.bg(rgb(t.hover)))
+                .when(!open, |b| {
+                    b.tooltip(ui::hint(t, format!("{title}\n{}", c.root.display())))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .debug_selector(|| "chat-title-label".into())
+                        .text_size(px(ui::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(Icon::Down.draw(13.).text_color(rgb(t.ink)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, _, _, cx| {
+                        if !open {
+                            s.show_header_menu(position.get());
+                            cx.notify();
+                        }
+                    }),
+                ),
+        )
+    }
+
+    pub(super) fn chat_header_bar(&self, w: &Window) -> Div {
+        let inset = if cfg!(windows) {
+            px(8.)
+        } else {
+            sidebar::header_padding(w, self.visible_sidebar(w))
+        };
+        self.theme.panel_header(inset)
     }
 
     pub(super) fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let visible = self.visible_sidebar(w);
         let panel = c.background_panel();
-        let head = t
-            .panel_header(sidebar::header_padding(w, visible))
+        let head = self
+            .chat_header_bar(w)
             .debug_selector(|| "chat-header".into());
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
             let head = head

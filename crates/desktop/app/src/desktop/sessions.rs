@@ -25,6 +25,7 @@ pub(super) struct Navigation {
     usage: Vec<ChatId>,
     closing: HashMap<String, oneshot::Receiver<()>>,
     pending: Option<ChatId>,
+    pub starting: bool,
     // Reuse in-flight opens for the same saved session (one writer per session).
     opening: HashMap<String, ChatId>,
 }
@@ -61,7 +62,14 @@ impl Navigation {
         self.closing.remove(saved?)
     }
 
+    pub fn begin_startup(&mut self) -> ChatId {
+        let id = self.begin(None).unwrap();
+        self.starting = true;
+        id
+    }
+
     pub fn begin(&mut self, saved: Option<&str>) -> Option<ChatId> {
+        self.starting = false;
         if let Some(&id) = saved.and_then(|key| self.opening.get(key)) {
             self.pending = Some(id);
             return None;
@@ -79,6 +87,7 @@ impl Navigation {
     }
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.starting = false;
     }
     pub fn finish(&mut self, id: ChatId, saved: Option<&str>) -> bool {
         if let Some(key) = saved {

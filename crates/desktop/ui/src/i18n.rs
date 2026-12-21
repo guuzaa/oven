@@ -312,6 +312,7 @@ catalog! {
     SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索项目或对话","Search projects and chats","プロジェクトやチャットを検索","프로젝트 및 채팅 검색";
     NoMatch:"未找到匹配的项目或对话","No matching projects or chats","該当する項目がありません","검색 결과 없음";
+    LoadingChat:"正在加载会话…","Loading conversation…","会話を読み込み中…","대화 불러오는 중…";
     Opening:"正在打开项目…","Opening project…","プロジェクトを開いています…","프로젝트 여는 중…";
     NoDirectory:"项目目录不可用","Project folder is unavailable","プロジェクトフォルダを利用できません","프로젝트 폴더를 사용할 수 없습니다";
     NoStore:"找不到保存对话的目录","Session storage is unavailable","チャットの保存先が見つかりません","채팅 저장소를 찾을 수 없습니다";

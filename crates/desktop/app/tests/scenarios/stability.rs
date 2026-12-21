@@ -614,3 +614,32 @@ fn toast_does_not_move_the_conversation(cx: &mut TestAppContext) {
     assert!(bounds(&mut ui.cx, "global-toast").bottom() < composer.top());
     assert_eq!(bounds(&mut ui.cx, "composer"), composer);
 }
+
+#[gpui::test]
+fn loading_surfaces_follow_navigation_and_do_not_delay_ready_chats(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    let title = bounds(&mut ui.cx, "chat-title-label");
+    let startup = ui.step(|d, _, cx| {
+        cx.set_reduce_motion(true);
+        d.navigation.begin_startup()
+    });
+    ui.step(|_, _, _| {});
+    let logo = bounds(&mut ui.cx, "startup-logo");
+    let window = ui.cx.update(|w, _| w.viewport_size());
+    assert_eq!(logo.center().x, window.width / 2.);
+    assert!((logo.center().y - window.height / 2.).abs() <= px(20.));
+    let next = ui.step(|d, _, _| {
+        assert!(d.navigation.finish(startup, None));
+        d.navigation.begin(Some("next")).unwrap()
+    });
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("startup-logo").is_none());
+    bounds(&mut ui.cx, "chat-skeleton");
+    let placeholder = bounds(&mut ui.cx, "loading-title");
+    assert_eq!(placeholder.left(), title.left());
+    assert!((placeholder.center().y - title.center().y).abs() <= px(1.));
+    ui.step(|d, _, _| assert!(d.navigation.finish(next, Some("next"))));
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("chat-skeleton").is_none());
+    bounds(&mut ui.cx, "composer");
+}

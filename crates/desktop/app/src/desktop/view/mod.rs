@@ -3,6 +3,7 @@ pub(super) mod conversation;
 mod glass;
 mod header;
 pub(super) mod layout;
+mod loading;
 mod markdown;
 mod message_actions;
 mod notifications;
@@ -213,9 +214,6 @@ impl Desktop {
                     .border_b_1()
                     .border_color(rgb(t.line).opacity(0.7)),
             );
-        if self.navigation.loading() || self.branching {
-            main = main.child(t.muted(self.t(Key::Opening)).p_3());
-        }
         if let Some(chat) = active {
             let overlay = chat.background_panel() == Panel::Chat && !chat.show_empty_chat();
             let header = self.header_layer(
@@ -231,7 +229,9 @@ impl Desktop {
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
-        main
+        main.when(self.navigation.loading() || self.branching, |b| {
+            b.child(self.loading_chat(w, cx))
+        })
     }
 
     fn workspace(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
@@ -310,7 +310,9 @@ impl Render for Desktop {
             )
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key));
-        let root = if let Some(guide) = &self.guide {
+        let root = if self.navigation.starting && self.guide.is_none() && !self.in_settings() {
+            root.child(self.startup_surface(cx))
+        } else if let Some(guide) = &self.guide {
             root.child(self.onboarding(w, guide, cx))
         } else if self.in_settings() {
             for chat in self.chats.values() {
