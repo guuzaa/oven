@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.4.0] - 2026-12-21
+
+### Shared sessions
+- Follow a live conversation from Desktop or the TUI. Open it in the sidebar or run `oven -s ID` in the same project. `oven -c` prefers an active session. Oven starts the local server on demand.
+- The first client controls input, cancellation and approvals. When it leaves, the longest-connected reader takes over, including any pending approval. Unsent drafts and attachments stay with each client.
+- If everyone disconnects during a turn, reopen the session within **60 seconds** to continue. After that, Oven cancels unfinished work. Idle sessions close immediately.
+- Sessions keep their original execution environment and memory settings across handoffs. A client using `--amnesia` cannot join a live session with memory enabled.
+- Scroll a subagent's transcript in read-only mode and press Esc to return to the main chat. Session locks now clear when the writer exits even if a child process is still running.
+
+### Desktop
+- Choose a language, verify a model and open a project in the first-launch guide. If the CLI is already configured, start at project selection.
+- Search projects, chats and quick actions in one dialog. Preview color themes and choose an interface font. Oven remembers both choices.
+- Reopen an unsent draft with the **+** beside its project. The sidebar marks finished background chats as unread and keeps chats in order when you resume them.
+- On macOS and Windows, let the agent inspect a page or interact with a site in the workspace browser. Review access in **Settings → Integrations → Browser**. Press Esc to interrupt control. Screenshots require separate approval and a vision model.
+- Check for updates in **Settings → About Oven** on macOS and Windows. Oven verifies the download size and SHA-256 digest before you restart and install. You can defer the restart and return to the downloaded update later.
+- View token usage trends and cache hit rates by model. Progress rings show context usage and cache hits while you chat.
+- Double-click a word or triple-click a line and drag across paragraphs, code blocks and tables. Long Markdown tables render in sections as replies stream in.
+- Navigate files with the keyboard and copy unsaved edits if the file changes on disk. Windows terminals now start in the workspace directory, including WSL and UNC paths.
+- Removed **Hand off to new chat**. You can still branch from a saved reply.
+
+### Image input
+- Paste screenshots or copied PNG and JPEG files into either client. Click a thumbnail in Desktop to enlarge it. Removing an image before sending leaves no attachment on disk.
+- In the TUI, use Ctrl+V or `/paste-image` to paste, Alt+P to preview a draft image and `/preview N` to inspect a specific image. Delete an image directly from the input line.
+
+### Runtime and TUI
+- Overlap client and server startup, reduce the cost of streaming replies and loading history, and limit memory used by desktop image and terminal caches.
+- Diagnose interrupted model streams in `~/.oven/logs/oven-server.log`. The log records timing and failure details without prompts, tool arguments or response text.
+
 ## [0.3.1] - 2026-12-19
 
 ### Desktop

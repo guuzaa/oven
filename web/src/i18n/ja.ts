@@ -131,6 +131,7 @@ export default {
     build: "ソースからビルド",
   },
   release: {
+    sessions: "セッションの共有",
     tui: "ターミナル UI",
     plugins: "JavaScript プラグイン",
     usage: "使用量とトレース",

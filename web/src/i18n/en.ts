@@ -133,6 +133,7 @@ export default {
     build: "Build from source",
   },
   release: {
+    sessions: "Shared sessions",
     tui: "TUI",
     plugins: "JavaScript plugins",
     usage: "Usage and traces",

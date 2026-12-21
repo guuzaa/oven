@@ -133,6 +133,7 @@ export default {
     build: "소스에서 빌드",
   },
   release: {
+    sessions: "세션 공유",
     tui: "터미널 UI",
     plugins: "JavaScript 플러그인",
     usage: "사용량 및 실행 기록",

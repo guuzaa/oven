@@ -124,6 +124,7 @@ export default {
     build: "从源码构建",
   },
   release: {
+    sessions: "共享会话",
     tui: "终端界面",
     plugins: "JavaScript 插件",
     usage: "用量与执行记录",
