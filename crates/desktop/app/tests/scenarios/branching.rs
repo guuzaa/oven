@@ -83,7 +83,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     }
     #[cfg(not(debug_assertions))]
     run.step("Branch the first answer", |d, _, cx| {
-        d.branch(1, None, cx);
+        d.branch(1, cx);
         Some(())
     })?;
     run.step("Then the new session retains the reply", |desktop, _, _| {
@@ -123,11 +123,16 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
 }
 
 fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
-    run.step("When the original prompt is edited", |desktop, w, cx| {
+    let original = run.step("When the original prompt is edited", |desktop, w, cx| {
         let chat = &desktop.chats[&desktop.active?];
         assert_eq!(chat.frame.history.rows.first()?.kind, RowKind::User);
+        let original = (
+            desktop.active?,
+            chat.saved_id()?.to_owned(),
+            desktop.chats.len(),
+        );
         desktop.message_action(0, Key::Edit, w, cx);
-        Some(())
+        Some(original)
     })?;
     let selection = run.step(
         "When the user selects the original prompt",
@@ -155,7 +160,7 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     )?;
     run.app
         .simulate_mouse_down(selection, gpui::MouseButton::Right, Default::default());
-    run.step("When the edited prompt is branched", |desktop, w, cx| {
+    run.step("When the edited prompt is resent", |desktop, w, cx| {
         let editor = desktop.editor.as_ref()?;
         assert_eq!(
             editor.field.read(cx).menu_actions(),
@@ -179,21 +184,19 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
         Some(())
     })?;
     run.step(
-        "Then the draft and original history are separate",
-        |desktop, _, cx| {
+        "Then the same session contains the replacement and its reply",
+        |desktop, _, _| {
             let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            assert!(
-                chat.frame.history.rows.is_empty()
-                    && chat.composer.draft.read(cx).text == "修改后的输入"
-                    && desktop.chats.values().any(|c| {
-                        c.frame
-                            .history
-                            .rows
-                            .last()
-                            .is_some_and(|r| r.body == "流式回复")
-                    }),
+            let chat = &desktop.chats[&active];
+            if !chat.idle() || chat.frame.history.rows.first()?.body != "修改后的输入" {
+                return None;
+            }
+            assert_eq!(
+                (active, chat.saved_id()?.to_owned(), desktop.chats.len()),
+                original
             );
+            assert_eq!(chat.frame.history.rows.len(), 2);
+            assert_eq!(chat.frame.history.rows[1].kind, RowKind::Assistant);
             Some(())
         },
     )?;

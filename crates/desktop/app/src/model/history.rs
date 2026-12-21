@@ -158,6 +158,7 @@ impl FileChange {
 
 #[derive(Clone, Default)]
 pub struct History {
+    pub message_count: usize,
     // Cloning the list to append the pending input must not copy tool bodies.
     pub rows: Vec<Arc<Row>>,
     pub files: Arc<Vec<FileChange>>,
@@ -281,6 +282,7 @@ impl History {
     }
 
     fn append(&mut self, messages: &[HistoryEntry], start: usize) -> bool {
+        self.message_count = messages.len();
         let mut calls = std::collections::HashMap::new();
         for (i, entry) in messages.iter().enumerate().skip(start) {
             let msg = &entry.message;

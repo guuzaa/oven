@@ -393,7 +393,7 @@ impl Ui {
 
     fn restore_input(&mut self, input: Input) {
         match input {
-            Input::Chat(text) => self.input.set_text(&text),
+            Input::Chat(text) | Input::Edit { text, .. } => self.input.set_text(&text),
             Input::Images { text, images } => self.input.set_image_draft(&text, images),
             Input::Shell(command) => self.input.set_text(&oven_app::display_shell_line(&command)),
             Input::Slash { name, args } => {

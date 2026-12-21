@@ -152,11 +152,7 @@ impl Chat {
         } else {
             ("branch", Icon::Fork)
         };
-        let label = lang.get(if key == Key::Edit {
-            Key::EditBranch
-        } else {
-            key
-        });
+        let label = lang.get(if key == Key::Edit { Key::EditSend } else { key });
         t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
             .debug_selector(move || format!("{id}-{index}"))
             .w(px(28.))
@@ -191,7 +187,10 @@ impl Chat {
             .gap_0()
             .invisible()
             .group_hover("chat-message", |b| b.visible());
-        if can_branch && let Some(key) = row.branch_action() {
+        if can_branch
+            && let Some(key) = row.branch_action()
+            && (key != Key::Edit || self.idle())
+        {
             actions = actions.child(Self::branch_button(index, key, view.clone(), style));
         }
         let copy_view = view.clone();

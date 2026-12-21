@@ -298,9 +298,8 @@ catalog! {
     ShowWorkspace:"展开工作区","Show workspace","ワークスペースを表示","작업 공간 표시";
     HideWorkspace:"收起工作区","Hide workspace","ワークスペースを隠す","작업 공간 숨기기";
     ProjectActions:"项目操作","Project actions","プロジェクト操作","프로젝트 메뉴";
-    EditBranch:"在新分支中修改","Edit in a new branch","新しい分岐で編集","새 분기에서 수정";
-    BranchHint:"原对话会保留。改好的消息会存为草稿，等你发送。","Your edit opens as a draft. The original chat stays unchanged.","編集したメッセージは下書きになります。元のチャットはそのまま残ります。","수정한 메시지는 초안으로 열립니다. 원래 채팅은 그대로 남습니다.";
-    CreateBranch:"创建分支","Create branch","分岐を作成","분기 만들기";
+    EditSend:"编辑并重新发送","Edit and resend","編集して再送信","수정 후 다시 보내기";
+    EditHint:"重新发送会替换这条消息，并移除之后的所有消息。","Resending replaces this message and removes all later messages.","再送信するとこのメッセージが置き換わり、以降のメッセージが削除されます。","다시 보내면 이 메시지가 교체되고 이후 메시지가 모두 삭제됩니다.";
     ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";
     Unqueue:"取消排队","Remove from queue","送信待ちから削除","대기열에서 제거";

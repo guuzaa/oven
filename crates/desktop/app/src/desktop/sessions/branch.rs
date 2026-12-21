@@ -2,18 +2,13 @@ use super::EditTarget;
 use crate::desktop::{Activity, Chat, Desktop, Key, Panel, images, runtime};
 use crate::model::{Row, RowKind};
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
-use oven_llm::ImageRef;
+use oven_app::{Command, Input};
 use std::sync::Arc;
-
-pub(super) struct Draft {
-    pub text: String,
-    pub images: Vec<ImageRef>,
-}
 
 struct Branch {
     index: usize,
     answer: Option<String>,
-    draft: Option<Draft>,
+    timestamp: u64,
 }
 
 impl Row {
@@ -30,36 +25,27 @@ impl Row {
 impl Branch {
     // A question tool and its reply form one exchange. At that boundary,
     // turn the question into assistant text so no unresolved call is replayed.
-    fn at(rows: &[Arc<Row>], raw: usize, edited: Option<String>) -> Option<Self> {
+    fn at(rows: &[Arc<Row>], raw: usize, edit: bool) -> Option<Self> {
         let row = rows.get(raw)?;
-        let expected = if edited.is_some() {
-            Key::Edit
-        } else {
-            Key::Fork
-        };
+        let expected = if edit { Key::Edit } else { Key::Fork };
         if row.branch_action()? != expected {
             return None;
         }
-        let Some(text) = edited else {
+        if !edit {
             return Self::answer(rows, raw);
         };
-        let mut branch = if row.kind == RowKind::Reply {
+        if row.kind == RowKind::Reply {
             let question = rows[..raw]
                 .iter()
                 .rposition(|r| matches!(r.kind, RowKind::Question(_)))?;
-            Self::answer(rows, question)?
+            Self::answer(rows, question)
         } else {
-            Self {
+            Some(Self {
                 index: row.message_index?,
                 answer: None,
-                draft: None,
-            }
-        };
-        branch.draft = Some(Draft {
-            text,
-            images: row.images.clone(),
-        });
-        Some(branch)
+                timestamp: row.timestamp_ms?,
+            })
+        }
     }
 
     fn answer(rows: &[Arc<Row>], raw: usize) -> Option<Self> {
@@ -74,7 +60,7 @@ impl Branch {
         Some(Self {
             index,
             answer: Some(parts.join("\n\n")),
-            draft: None,
+            timestamp: row.timestamp_ms?,
         })
     }
 }
@@ -160,18 +146,43 @@ impl Desktop {
             return;
         }
         if action == Key::Edit {
-            self.open_editor(EditTarget::Branch(index), row.body.clone(), w, cx);
+            if !c.idle() {
+                return;
+            }
+            self.open_editor(
+                EditTarget::Message(index, c.frame.history.clone()),
+                row.body.clone(),
+                w,
+                cx,
+            );
         } else {
-            self.branch(index, None, cx);
+            self.branch(index, cx);
         }
     }
 
-    pub(in crate::desktop) fn branch(
-        &mut self,
-        index: usize,
-        edited: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn resend(&mut self, index: usize, text: String, cx: &mut Context<Self>) {
+        let Some(c) = self.active_chat() else { return };
+        if !self.can_branch(c) || !c.idle() {
+            return;
+        }
+        let Some(target) = Branch::at(&c.frame.history.rows, index, true) else {
+            return;
+        };
+        let input = Input::Edit {
+            index: target.index,
+            timestamp: target.timestamp,
+            history_len: c.frame.history.message_count,
+            question: target.answer,
+            text,
+        };
+        let c = self.active_chat_mut().unwrap();
+        if c.command(Command::Submit { input }) {
+            c.list.set_follow_mode(gpui::FollowMode::Tail);
+            self.close_editor(cx);
+        }
+    }
+
+    pub(in crate::desktop) fn branch(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];
         if !self.can_branch(c) {
@@ -180,7 +191,7 @@ impl Desktop {
         let Some(source) = c.saved_id().map(str::to_owned) else {
             return;
         };
-        let Some(mut branch) = Branch::at(&c.frame.history.rows, index, edited) else {
+        let Some(branch) = Branch::at(&c.frame.history.rows, index, false) else {
             return;
         };
         let root = c.root.clone();
@@ -189,22 +200,17 @@ impl Desktop {
         self.close_editor(cx);
         let task = self.workers.background(async move {
             let dir = oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
-            if let Some(draft) = &mut branch.draft {
-                for image in &mut draft.images {
-                    *image = oven_app::images::detach(image).map_err(anyhow::Error::msg)?;
-                }
-            }
             let session = oven_app::session::Session::open(&dir, &source).await?;
             let key = session.branch(&path, branch.index, branch.answer).await?;
-            Ok::<_, anyhow::Error>((key, branch.draft))
+            Ok::<_, anyhow::Error>(key)
         });
         Self::on_result(task, cx, move |s, result, cx| {
             s.branching = false;
             match result {
-                Ok((key, draft)) => {
+                Ok(key) => {
                     s.load_history(vec![root.clone()], cx);
                     if s.active == Some(id) && !s.navigation.loading() {
-                        s.open_with_draft(root, key, draft, cx);
+                        s.open(root, key, cx);
                     }
                 }
                 Err(e) => s.error = Some(e.to_string().into()),
@@ -229,28 +235,29 @@ mod tests {
         .map(|(i, kind, text)| {
             let mut row = Row::new(kind, text);
             row.message_index = Some(i);
+            row.timestamp_ms = Some(i as u64);
             Arc::new(row)
         })
         .collect();
-        let prompt = Branch::at(&rows, 0, Some("new".into())).unwrap();
+        let prompt = Branch::at(&rows, 0, true).unwrap();
         assert_eq!(prompt.index, 0);
-        assert_eq!(prompt.draft.unwrap().text, "new");
+        assert_eq!(prompt.timestamp, 0);
         for i in [0, 1, 2] {
-            assert!(Branch::at(&rows, i, None).is_none());
+            assert!(Branch::at(&rows, i, false).is_none());
         }
         for i in [1, 3, 4] {
-            assert!(Branch::at(&rows, i, Some("edited".into())).is_none());
+            assert!(Branch::at(&rows, i, true).is_none());
         }
-        let reply = Branch::at(&rows, 2, Some("B".into())).unwrap();
+        let reply = Branch::at(&rows, 2, true).unwrap();
         assert_eq!(reply.index, 1);
         assert_eq!(reply.answer.as_deref(), Some("which?"));
-        assert_eq!(reply.draft.unwrap().text, "B");
+        assert_eq!(reply.timestamp, 1);
         assert_eq!(
-            Branch::at(&rows, 3, None).unwrap().answer.as_deref(),
+            Branch::at(&rows, 3, false).unwrap().answer.as_deref(),
             Some("first")
         );
         assert_eq!(
-            Branch::at(&rows, 4, None).unwrap().answer.as_deref(),
+            Branch::at(&rows, 4, false).unwrap().answer.as_deref(),
             Some("first\n\nlast")
         );
     }

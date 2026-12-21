@@ -1,9 +1,10 @@
 use crate::desktop::{Desktop, Field, Key, runtime};
+use crate::model::History;
 use gpui::{Context, Entity, Window};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 pub(in crate::desktop) enum EditTarget {
-    Branch(usize),
+    Message(usize, Arc<History>),
     Title(String),
 }
 pub(in crate::desktop) struct Editor {
@@ -22,7 +23,7 @@ impl Desktop {
         self.remember_workspace_focus(w, cx);
         let hint = match target {
             EditTarget::Title(_) => Key::RenameChat,
-            EditTarget::Branch(_) => Key::NoteBody,
+            EditTarget::Message(..) => Key::NoteBody,
         };
         let field = Field::new(hint, false, cx);
         field.update(cx, |f, cx| {
@@ -47,9 +48,15 @@ impl Desktop {
         let Some(editor) = &self.editor else { return };
         let text = editor.field.read(cx).text.clone();
         match &editor.target {
-            EditTarget::Branch(index) => {
-                if !text.trim().is_empty() {
-                    self.branch(*index, Some(text), cx)
+            EditTarget::Message(index, history) => {
+                if self
+                    .active_chat()
+                    .is_none_or(|c| !Arc::ptr_eq(history, &c.frame.history))
+                {
+                    self.close_editor(cx);
+                    self.error = Some(Key::Expired.into());
+                } else if !text.trim().is_empty() {
+                    self.resend(*index, text, cx)
                 }
             }
             EditTarget::Title(id) => self.save_title(id.clone(), text, cx),

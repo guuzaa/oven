@@ -1,4 +1,3 @@
-use super::branch::Draft;
 use crate::desktop::{Chat, ChatId, Desktop, NOTICE_DURATION, Panel, runtime};
 use crate::model::Frame;
 use gpui::Context;
@@ -8,7 +7,6 @@ use tokio::sync::oneshot;
 pub(in crate::desktop) struct OpenRequest {
     root: PathBuf,
     id: Option<String>,
-    draft: Option<Draft>,
 }
 
 impl Desktop {
@@ -18,25 +16,15 @@ impl Desktop {
         id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.open_with_draft(root, id, None, cx)
-    }
-    pub(super) fn open_with_draft(
-        &mut self,
-        root: PathBuf,
-        id: Option<String>,
-        draft: Option<Draft>,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_open(OpenRequest { root, id, draft }, cx)
+        self.start_open(OpenRequest { root, id }, cx)
     }
 
     pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
-        let OpenRequest { root, id, draft } = &request;
+        let OpenRequest { root, id } = &request;
         if self.deleting.as_ref() == Some(root) {
             return;
         }
         if id.is_none()
-            && draft.is_none()
             && let Some(i) = self.navigation.most_recent(|i| {
                 let chat = &self.chats[&i];
                 &chat.root == root && self.sidebar.project_draft(chat)
@@ -73,17 +61,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let runtime::Opening { root, ready, done } = project;
-        self.wait_for_open(
-            i,
-            OpenRequest {
-                root,
-                id: None,
-                draft: None,
-            },
-            ready,
-            done,
-            cx,
-        );
+        self.wait_for_open(i, OpenRequest { root, id: None }, ready, done, cx);
     }
 
     fn wait_for_open(
@@ -133,7 +111,7 @@ impl Desktop {
         done: oneshot::Receiver<()>,
         cx: &mut Context<Self>,
     ) {
-        let OpenRequest { root, id, draft } = request;
+        let OpenRequest { root, id } = request;
         // A new branch may open before its first background history scan.
         let modified = id
             .as_ref()
@@ -165,11 +143,6 @@ impl Desktop {
             self.listen_browser(i, browser, cx);
         }
         self.observe_composer(i, cx);
-        if let Some(Draft { text, images }) = draft {
-            let composer = &mut self.chats.get_mut(&i).unwrap().composer;
-            composer.attachments.images = images;
-            composer.draft.update(cx, |f, cx| f.set(text, cx));
-        }
         self.show_chat(i, cx);
         Self::watch(conn.frames, cx, move |s, frame, cx| {
             s.apply_frame(i, frame, cx)

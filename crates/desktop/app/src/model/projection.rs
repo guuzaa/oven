@@ -158,7 +158,7 @@ impl Projection {
 
     fn start_input(&mut self, queued: QueuedInput) {
         let row = match queued.input {
-            Input::Chat(text) => Row::new(RowKind::User, text),
+            Input::Chat(text) | Input::Edit { text, .. } => Row::new(RowKind::User, text),
             Input::Images { text, images } => Row::with_images(text, images),
             Input::Slash { name, args } => {
                 Row::new(RowKind::User, format!("/{name} {args}").trim_end())
@@ -179,7 +179,10 @@ impl Projection {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
             Ok(CommandResult::Submitted(queued))
-                if matches!(&queued.input, Input::Chat(_) | Input::Images { .. }) =>
+                if matches!(
+                    &queued.input,
+                    Input::Edit { .. } | Input::Chat(_) | Input::Images { .. }
+                ) =>
             {
                 self.start_input(queued);
                 None

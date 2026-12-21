@@ -196,6 +196,11 @@ impl Control {
                 .and_then(|p| p.generation);
         }
         let input = &queued.input;
+        if matches!(input, Input::Edit { .. }) && !self.lifecycle.phase().is_idle() {
+            return Err(AppError::Runtime(
+                "Wait for the current turn to finish before editing.".into(),
+            ));
+        }
         if let Input::Images { images, .. } = input {
             crate::images::validate(images).map_err(AppError::Runtime)?;
             self.shared.check_vision().map_err(AppError::Runtime)?;

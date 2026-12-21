@@ -71,9 +71,10 @@ impl Desktop {
                 }
                 if self.can_branch(chat)
                     && let Some(action) = row.and_then(|r| r.branch_action())
+                    && (action != Key::Edit || chat.idle())
                 {
                     items.push(if action == Key::Edit {
-                        (Key::EditBranch, Icon::New)
+                        (Key::EditSend, Icon::New)
                     } else {
                         (Key::Fork, Icon::Fork)
                     });
@@ -114,7 +115,7 @@ impl Desktop {
         match menu.subject {
             Subject::Message(index) => self.message_action(
                 index,
-                if action == Key::EditBranch {
+                if action == Key::EditSend {
                     Key::Edit
                 } else {
                     action

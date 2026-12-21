@@ -5,7 +5,7 @@ impl Desktop {
         let editor = self.editor.as_ref()?;
         let t = self.theme;
         let (title, hint, save) = match &editor.target {
-            EditTarget::Branch(_) => (Key::EditBranch, Key::BranchHint, Key::CreateBranch),
+            EditTarget::Message(..) => (Key::EditSend, Key::EditHint, Key::Send),
             EditTarget::Title(_) => (Key::RenameChat, Key::RenameHint, Key::NoteSave),
         };
         let field = editor.field.clone();

@@ -12,32 +12,7 @@ impl Session {
         answer: Option<String>,
     ) -> Result<Option<String>, SessionError> {
         let mut records = self.load_records().await?;
-        let mut positions = records
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| matches!(r, Record::Message { .. }).then_some(i));
-        let Some(at) = positions.nth(index) else {
-            return Err(SessionError::InvalidBranch);
-        };
-        let end = positions.next().unwrap_or(records.len());
-        let Record::Message { message, .. } = &mut records[at] else {
-            unreachable!()
-        };
-        match (message.role, answer) {
-            (Role::User, None) => records.truncate(at),
-            (Role::Assistant, Some(text)) if !text.trim().is_empty() => {
-                if message.text() != text
-                    || message
-                        .content
-                        .iter()
-                        .any(|block| matches!(block, oven_llm::ContentBlock::ToolUse(_)))
-                {
-                    *message = Message::assistant_text(text);
-                }
-                records.truncate(end);
-            }
-            _ => return Err(SessionError::InvalidBranch),
-        }
+        Self::retain_prefix(&mut records, index, answer)?;
         if !records
             .iter()
             .any(|r| matches!(r, Record::Message { message, .. } if message.role == Role::User))
@@ -68,6 +43,40 @@ impl Session {
             return Err(e);
         }
         Ok(Some(branch.id))
+    }
+
+    pub(crate) fn retain_prefix(
+        records: &mut Vec<Record>,
+        index: usize,
+        answer: Option<String>,
+    ) -> Result<(), SessionError> {
+        let mut positions = records
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| matches!(r, Record::Message { .. }).then_some(i));
+        let Some(at) = positions.nth(index) else {
+            return Err(SessionError::InvalidBranch);
+        };
+        let end = positions.next().unwrap_or(records.len());
+        let Record::Message { message, .. } = &mut records[at] else {
+            unreachable!()
+        };
+        match (message.role, answer) {
+            (Role::User, None) => records.truncate(at),
+            (Role::Assistant, Some(text)) if !text.trim().is_empty() => {
+                if message.text() != text
+                    || message
+                        .content
+                        .iter()
+                        .any(|block| matches!(block, oven_llm::ContentBlock::ToolUse(_)))
+                {
+                    *message = Message::assistant_text(text);
+                }
+                records.truncate(end);
+            }
+            _ => return Err(SessionError::InvalidBranch),
+        }
+        Ok(())
     }
 
     async fn write_branch(&self, records: &[Record]) -> Result<(), SessionError> {

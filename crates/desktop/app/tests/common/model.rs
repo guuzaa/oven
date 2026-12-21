@@ -135,8 +135,12 @@ pub async fn first_chat(test: &str) -> Result<()> {
     let home = dir.path();
     let requests = model.requests.lock().unwrap();
     ensure!(
-        model.rejected.load(Relaxed) == 1 && requests.len() == 3,
-        "expected one rejection and three replies"
+        model.rejected.load(Relaxed) == 1 && requests.len() == 4,
+        "expected one rejection and four replies"
+    );
+    let edited = requests[3]["messages"].to_string();
+    ensure!(
+        edited.contains("修改后的输入") && !edited.contains(PROMPT) && !edited.contains("流式回复")
     );
     let follow_up = requests[2]["messages"].to_string();
     ensure!(follow_up.contains("后续生成完成") && follow_up.matches("补充要求").count() == 1);
