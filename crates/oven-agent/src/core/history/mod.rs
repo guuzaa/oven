@@ -9,12 +9,19 @@ pub mod record;
 use std::sync::Arc;
 
 use oven_host::now_ms;
-use oven_llm::{Message, Role, Usage};
+use oven_llm::{ContextBreakdown, Message, Role, Usage};
 
 use crate::core::subagent::is_notice;
 use oven_proto::{AGENT_TARGET, Record, SESSION_FORMAT_VERSION, SessionMeta};
 
 type Timestamp = u64;
+
+#[derive(Debug, Default, Clone, Copy)]
+struct TurnUsage {
+    usage: Usage,
+    timestamp: Timestamp,
+    breakdown: Option<ContextBreakdown>,
+}
 
 #[derive(Debug, Default)]
 struct MessageMetadata {
@@ -39,7 +46,7 @@ pub struct History {
     // Legacy records can have usage before the first user message.
     // Count actual user roles independently for suffix projection.
     users: usize,
-    turn_usage: Vec<(Usage, Timestamp)>,
+    turn_usage: Vec<TurnUsage>,
     /// Aligned with messages, kept out of provider requests.
     metadata: Vec<MessageMetadata>,
     revision: u64,
@@ -53,8 +60,7 @@ pub struct History {
 #[derive(Debug)]
 struct Committed {
     len: usize,
-    usage: Usage,
-    usage_at: u64,
+    usage: TurnUsage,
 }
 
 impl History {
@@ -68,19 +74,16 @@ impl History {
             meta: None,
             committed: Committed {
                 len: 0,
-                usage: Usage::default(),
-                usage_at: 0,
+                usage: TurnUsage::default(),
             },
         }
     }
 
     /// Mark the current messages and this turn's usage as safe to replay.
     pub(crate) fn note_committed(&mut self) {
-        let (usage, usage_at) = self.turn_usage.last().copied().unwrap_or_default();
         self.committed = Committed {
             len: self.messages.len(),
-            usage,
-            usage_at,
+            usage: self.turn_usage.last().copied().unwrap_or_default(),
         };
     }
 
@@ -96,12 +99,11 @@ impl History {
             return;
         }
         let usage = self.committed.usage;
-        let usage_at = self.committed.usage_at;
         let old_slots = self.turn_usage.len();
         self.truncate(len);
         let dropped_user = self.turn_usage.len() < old_slots;
         if !dropped_user && let Some(slot) = self.turn_usage.last_mut() {
-            *slot = (usage, usage_at);
+            *slot = usage;
         }
     }
 
@@ -126,7 +128,7 @@ impl History {
     fn push_at(&mut self, m: Message, timestamp: Timestamp, model: Option<Arc<str>>) {
         if m.role == Role::User {
             self.users += 1;
-            self.turn_usage.push((Usage::default(), 0));
+            self.turn_usage.push(TurnUsage::default());
         }
         self.messages.push((Arc::new(m), timestamp));
         self.metadata.push(MessageMetadata {
@@ -186,13 +188,17 @@ impl History {
                     message,
                     model,
                 } => self.push_at(message, timestamp, model),
-                Record::TokenUsage { timestamp, usage } => match self.turn_usage.last_mut() {
-                    Some(last) => {
-                        last.0 = usage;
-                        last.1 = timestamp;
-                    }
-                    None => self.turn_usage.push((usage, timestamp)),
-                },
+                Record::TokenUsage {
+                    timestamp,
+                    usage,
+                    breakdown,
+                } => {
+                    self.set_usage(TurnUsage {
+                        timestamp,
+                        usage,
+                        breakdown,
+                    });
+                }
                 Record::Thinking {
                     timestamp,
                     duration_ms,
@@ -323,19 +329,32 @@ impl History {
     /// Usage of the current (last) user turn, or zero when there is none.
     /// Matches the `TokenUsage` record persisted for that turn.
     pub fn last_turn_usage(&self) -> Usage {
-        self.turn_usage.last().map(|(u, _)| *u).unwrap_or_default()
+        self.turn_usage.last().map(|u| u.usage).unwrap_or_default()
+    }
+
+    pub fn context_breakdown(&self) -> Option<ContextBreakdown> {
+        self.turn_usage.last()?.breakdown
+    }
+
+    fn set_usage(&mut self, value: TurnUsage) {
+        match self.turn_usage.last_mut() {
+            Some(last) => *last = value,
+            None => self.turn_usage.push(value),
+        }
     }
 
     /// Record a provider response's usage as the current turn's latest usage.
     pub fn record_usage(&mut self, usage: &Usage) {
+        self.record_response(usage, None);
+    }
+
+    pub(crate) fn record_response(&mut self, usage: &Usage, breakdown: Option<ContextBreakdown>) {
         let timestamp = self.messages.last().map_or(0, |(_, ts)| *ts);
-        match self.turn_usage.last_mut() {
-            Some(last) => {
-                last.0 = *usage;
-                last.1 = timestamp;
-            }
-            None => self.turn_usage.push((*usage, timestamp)),
-        }
+        self.set_usage(TurnUsage {
+            usage: *usage,
+            timestamp,
+            breakdown,
+        });
         tracing::debug!(
             target: AGENT_TARGET,
             input_tokens = usage.input_tokens,

@@ -76,7 +76,7 @@ async fn collect(path: &Path, now: u64, totals: &mut Totals) -> Result<(), Trace
                 models.insert(key, model);
                 continue;
             }
-            AgentEvent::Usage { usage }
+            AgentEvent::Usage { usage, .. }
             | AgentEvent::Turn(TurnEvent::StepRejected {
                 usage: Some(usage), ..
             }) => usage,
@@ -259,6 +259,7 @@ mod tests {
                 agent,
                 days,
                 AgentEvent::Usage {
+                    breakdown: None,
                     usage: Usage {
                         cache_read_tokens: match agent {
                             1 => Some(600),

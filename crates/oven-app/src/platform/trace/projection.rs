@@ -23,7 +23,7 @@ pub fn project(envelope: &AgentEventEnvelope) {
         AgentEvent::TodosChanged { todos } => {
             event!(info, envelope, items = todos.items.len(), "todos changed")
         }
-        AgentEvent::Usage { usage } => event!(
+        AgentEvent::Usage { usage, .. } => event!(
             info,
             envelope,
             input_tokens = usage.input_tokens,

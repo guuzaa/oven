@@ -342,7 +342,7 @@ impl Builder {
                     },
                 );
             }
-            AgentEvent::Usage { usage } => self.note_inside(
+            AgentEvent::Usage { usage, .. } => self.note_inside(
                 key,
                 Note::Usage {
                     input: usage.input_tokens as u64,
@@ -1065,6 +1065,7 @@ mod tests {
                     1,
                     15,
                     AgentEvent::Usage {
+                        breakdown: None,
                         usage: Default::default(),
                     },
                 ),

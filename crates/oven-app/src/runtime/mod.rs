@@ -551,6 +551,7 @@ impl Runtime {
             state.history = history;
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();
+            state.levels.context_breakdown = agent.context_breakdown();
             state.levels.context_tokens = context_tokens(agent);
 
             state.levels.session = self

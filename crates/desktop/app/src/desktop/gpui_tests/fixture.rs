@@ -25,6 +25,7 @@ fn state() -> AppState {
             configured_providers: vec![],
             todos: Default::default(),
             last_turn_usage: Default::default(),
+            context_breakdown: None,
             context_tokens: 0,
             context_window: None,
             session: Default::default(),

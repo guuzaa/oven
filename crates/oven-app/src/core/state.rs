@@ -38,6 +38,7 @@ pub(crate) fn app_state(
             configured_providers,
             todos: agent.todos().clone(),
             last_turn_usage: agent.last_turn_usage(),
+            context_breakdown: agent.context_breakdown(),
             context_tokens: context_tokens(agent),
             context_window: context_window(agent),
             session,

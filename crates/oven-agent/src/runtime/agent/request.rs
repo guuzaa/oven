@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use oven_llm::{
-    CallOptions, CallReport, Client, ContentBlock, Message, ModelId, Provider, Request, Response,
-    Role, collect_stream,
+    CallOptions, CallReport, Client, ContentBlock, InputEstimate, Message, ModelId, Provider,
+    Request, Response, Role, collect_stream,
 };
 
 use oven_host::{as_ms, monotonic_ms};
@@ -26,6 +26,12 @@ use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
 /// fails as a tool result.
 const TOOL_CALL_OPEN: &str = "<tool_call>";
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
+
+pub(super) struct ProviderReply {
+    pub response: Response,
+    pub thinking: Option<(u64, u64)>,
+    pub estimate: InputEstimate,
+}
 
 impl Agent {
     /// The system prompt of the next request: the configured one, or the
@@ -122,7 +128,7 @@ impl Agent {
         context: &crate::StepOptions,
         image: Option<String>,
         sink: &mut impl EventSink,
-    ) -> Result<(Response, Option<(u64, u64)>, u64), AgentError> {
+    ) -> Result<(ProviderReply, u64), AgentError> {
         let started = Instant::now();
         let options = self.build_options();
         let result = self
@@ -131,8 +137,8 @@ impl Agent {
         let provider_ms = as_ms(started.elapsed());
         if let Some(mut trace) = self.discovery.trace.take() {
             if let TurnEvent::ToolDiscovery { cache_hit_bps, .. } = &mut trace
-                && let Ok((response, _)) = &result
-                && let Some(usage) = response.usage
+                && let Ok(reply) = &result
+                && let Some(usage) = reply.response.usage
                 && usage.input_tokens > 0
                 && let Some(cached) = usage.cache_read_tokens
             {
@@ -144,7 +150,7 @@ impl Agent {
         let stop_reason = result
             .as_ref()
             .ok()
-            .and_then(|(response, _)| response.stop_reason);
+            .and_then(|reply| reply.response.stop_reason);
         tracing::debug!(
             target: AGENT_TARGET,
             model = %options.model,
@@ -152,7 +158,7 @@ impl Agent {
             ?stop_reason,
             "llm request complete"
         );
-        result.map(|(response, thinking)| (response, thinking, provider_ms))
+        result.map(|reply| (reply, provider_ms))
     }
 
     /// Bound the aggregate bytes *before* committing an input to history.
@@ -263,7 +269,7 @@ impl Agent {
         instructions: &str,
         context: &crate::StepOptions,
         image: Option<String>,
-    ) -> Result<(Response, Option<(u64, u64)>), AgentError> {
+    ) -> Result<ProviderReply, AgentError> {
         let mut req = self.step_request(instructions, context);
         let has_screenshot = image.is_some();
         if let Some(data) = image {
@@ -288,8 +294,15 @@ impl Agent {
                 "Screenshot not sent. The selected model no longer supports images.".into(),
             );
         }
+        let estimate = InputEstimate::new(&req);
         if model.is_some_and(|info| !info.capabilities.supports_streaming) {
-            return complete_unstreamed(&req, options, router.as_ref(), sink).await;
+            let (response, thinking) =
+                complete_unstreamed(&req, options, router.as_ref(), sink).await?;
+            return Ok(ProviderReply {
+                response,
+                thinking,
+                estimate,
+            });
         }
 
         let mut thinking = ThinkingSpan::default();
@@ -334,7 +347,11 @@ impl Agent {
             sink.emit(AgentEvent::Stream(StreamEvent::TextDelta { text }));
         }
         strip_tool_call_text(&mut response);
-        Ok((response, span))
+        Ok(ProviderReply {
+            response,
+            thinking: span,
+            estimate,
+        })
     }
 }
 

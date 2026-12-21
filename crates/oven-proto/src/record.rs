@@ -4,7 +4,7 @@
 //! what came before. The format is part of the protocol: a frontend that
 //! reloads a session reads the same records the runtime wrote.
 
-use oven_llm::{Message, Usage};
+use oven_llm::{ContextBreakdown, Message, Usage};
 use serde::{Deserialize, Serialize};
 
 use crate::TodoItem;
@@ -27,6 +27,8 @@ pub enum Record {
         timestamp: u64,
         #[serde(flatten)]
         usage: Usage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        breakdown: Option<ContextBreakdown>,
     },
     /// Thinking span for the preceding assistant message. `timestamp` is when
     /// thinking started; `duration_ms` is wall time until thinking ended.

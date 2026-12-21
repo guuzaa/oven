@@ -1,4 +1,4 @@
-use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
+use super::{Frame, History, Prompt, ResponseMetrics, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::{Caption, Key};
 use oven_app::{
     AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
@@ -33,7 +33,7 @@ fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Row>)]) -> Arc<
 pub struct Projection {
     frame: Frame,
     turn: live::Turn,
-    step_usage: Option<oven_llm::Usage>,
+    step_usage: Option<ResponseMetrics>,
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
@@ -131,12 +131,13 @@ impl Projection {
                     self.turn.model = model.as_deref().map(Arc::from);
                     self.step_usage = None;
                 }
-                AgentEvent::Usage { usage } => {
-                    self.step_usage = Some(*usage);
-                    self.frame.response = Some(super::ResponseMetrics {
+                AgentEvent::Usage { usage, breakdown } => {
+                    self.step_usage = Some(ResponseMetrics {
                         usage: *usage,
+                        breakdown: *breakdown,
                         provider_ms: 0,
                     });
+                    self.frame.response = self.step_usage;
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished {
                     stop: oven_app::StepStop::CandidateDiscarded,
@@ -147,11 +148,10 @@ impl Projection {
                     self.step_usage = None;
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished { provider_ms, .. }) => {
-                    self.frame.response =
-                        self.step_usage.take().map(|usage| super::ResponseMetrics {
-                            usage,
-                            provider_ms: *provider_ms,
-                        });
+                    self.frame.response = self.step_usage.take().map(|metrics| ResponseMetrics {
+                        provider_ms: *provider_ms,
+                        ..metrics
+                    });
                 }
                 AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
@@ -231,11 +231,11 @@ impl Projection {
         if idle {
             frame.recovering = false;
             self.step_usage = None;
-            if frame
-                .response
-                .is_some_and(|r| r.usage != current.levels.last_turn_usage)
-                || (frame.levels.session.id.is_some()
-                    && frame.levels.session.id != current.levels.session.id)
+            if frame.response.is_some_and(|r| {
+                r.usage != current.levels.last_turn_usage
+                    || r.breakdown != current.levels.context_breakdown
+            }) || (frame.levels.session.id.is_some()
+                && frame.levels.session.id != current.levels.session.id)
                 || frame.levels.model != current.levels.model
             {
                 frame.response = None;

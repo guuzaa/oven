@@ -1638,6 +1638,40 @@ async fn completed_usage_is_the_last_turn_not_session_total() {
 }
 
 #[tokio::test]
+async fn streamed_usage_breakdown_keeps_output_in_messages() {
+    let usage = Usage {
+        input_tokens: 400,
+        output_tokens: 71,
+        cache_read_tokens: Some(200),
+        reasoning_tokens: 15,
+    };
+    let stream = QueuedStreams::new(vec![vec![
+        message_start(),
+        LlmStreamEvent::ContentBlockStart {
+            index: 0,
+            block: ContentBlock::text("done"),
+        },
+        LlmStreamEvent::MessageDelta {
+            stop_reason: Some(StopReason::EndTurn),
+            usage: Some(usage),
+        },
+        LlmStreamEvent::MessageStop,
+    ]]);
+    let mut agent =
+        Agent::new(router_with(Box::new(stream)), Vec::new()).with_system("abc".repeat(300));
+    run_plain(&mut agent, &"xyz".repeat(100), &mut NullSink)
+        .await
+        .unwrap();
+    let parts = agent.context_breakdown().unwrap();
+    assert_eq!(parts.tools, 0);
+    assert!(parts.system > 0 && parts.messages >= usage.output_tokens);
+    assert_eq!(
+        parts.system + parts.messages,
+        usage.input_tokens + usage.output_tokens
+    );
+}
+
+#[tokio::test]
 async fn usage_is_reported_as_each_response_arrives() {
     let mock = MockProvider::new(vec![
         tool_response("call_1", "file_read", json!({"path": "note.txt"})),
@@ -1655,7 +1689,7 @@ async fn usage_is_reported_as_each_response_arrives() {
         .events
         .iter()
         .filter_map(|event| match event {
-            AgentEvent::Usage { usage } => Some(*usage),
+            AgentEvent::Usage { usage, .. } => Some(*usage),
             _ => None,
         })
         .collect();

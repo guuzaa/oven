@@ -9,10 +9,11 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use oven_llm::{ContentBlock, Message, Response, StopReason, Usage};
+use oven_llm::{ContentBlock, ContextBreakdown, Message, Response, StopReason, Usage};
 
 use super::Agent;
 use super::notify::{MAX_TOOL_OUTPUT_BYTES, call_duration, truncate};
+use super::request::ProviderReply;
 use crate::core::subagent::notice_message;
 use crate::core::tool::{Tool, suggest};
 use crate::core::turn::FinishDecision;
@@ -121,7 +122,14 @@ impl Agent {
             }
             context.instruction.push_str(extra);
         }
-        let (response, thinking, provider_ms) = self
+        let (
+            ProviderReply {
+                response,
+                thinking,
+                estimate,
+            },
+            provider_ms,
+        ) = self
             .complete_response(
                 step.instructions.as_deref().unwrap_or_default(),
                 &context,
@@ -169,8 +177,12 @@ impl Agent {
             self.history.record_thinking(started_at, duration_ms);
         }
         if let Some(usage) = &usage {
-            self.history.record_usage(usage);
-            sink.emit(AgentEvent::Usage { usage: *usage });
+            let breakdown = estimate.calibrate(*usage);
+            self.history.record_response(usage, breakdown);
+            sink.emit(AgentEvent::Usage {
+                usage: *usage,
+                breakdown,
+            });
         }
 
         // A reply with no tool call ends the turn, and the inbox is left
@@ -526,6 +538,10 @@ impl Agent {
             Some(decision) => Ok(decision),
             None => Err(AgentError::cancelled()),
         }
+    }
+
+    pub fn context_breakdown(&self) -> Option<ContextBreakdown> {
+        self.history.context_breakdown()
     }
 
     /// Token usage of the last user turn.

@@ -743,6 +743,7 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
     assert!(ui.cx.debug_bounds("cache-hit").is_none());
     ui.chat(|chat, _, _| {
         chat.frame.response = Some(ResponseMetrics {
+            breakdown: None,
             usage: Usage {
                 input_tokens: 80,
                 output_tokens: 20,
@@ -783,6 +784,47 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
             .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         assert!(ui.cx.debug_bounds("hint").is_none());
+    }
+    // Changing only the breakdown must invalidate the cached usage region.
+    for (appearance, size, system, tools) in [
+        (Appearance::Light, crate::minimum_size(), 10, 20),
+        (Appearance::Light, crate::minimum_size(), 20, 10),
+        (Appearance::Dark, gpui::size(px(1080.), px(760.)), 20, 10),
+    ] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        ui.cx.simulate_resize(size);
+        ui.chat(|chat, _, _| {
+            chat.frame.response.as_mut().unwrap().breakdown = Some(oven_llm::ContextBreakdown {
+                system,
+                tools,
+                messages: 70,
+            });
+        });
+        let bounds = ui.cx.debug_bounds("context-usage").unwrap();
+        ui.cx
+            .simulate_mouse_move(bounds.center(), None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        let panel = ui.cx.debug_bounds("context-hint").unwrap();
+        assert!(panel.left() >= px(0.) && panel.right() <= size.width);
+        assert!(panel.top() >= px(0.) && panel.bottom() <= size.height);
+        let widths = ["context-share-0", "context-share-1", "context-share-2"]
+            .map(|id| ui.cx.debug_bounds(id).unwrap().size.width);
+        let total = widths[0] + widths[1] + widths[2];
+        assert!(total > px(200.));
+        for (width, expected) in widths.into_iter().zip([system, tools, 70]) {
+            assert!((width - total * (expected as f32 / 100.)).abs() <= px(1.));
+        }
+        ui.cx
+            .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(ui.cx.debug_bounds("context-hint").is_none());
     }
     ui.chat(|chat, _, _| chat.frame.levels.context_window = None);
     assert!(ui.cx.debug_bounds("context-usage").is_none());

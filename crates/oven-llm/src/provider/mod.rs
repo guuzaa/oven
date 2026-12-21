@@ -26,7 +26,9 @@ pub use responses::ResponsesProvider;
 pub use retry::{CallReport, RetryPolicy, RetryWait};
 pub use router::{Client, Router, RouterError, RouterHandle};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-pub use validate::{ValidationError, estimate_input_tokens, validate_request};
+pub use validate::{
+    ContextBreakdown, InputEstimate, ValidationError, estimate_input_tokens, validate_request,
+};
 pub use vendor::{Dialect, EffortSupport, VendorProfile, clamp_level};
 
 use async_trait::async_trait;

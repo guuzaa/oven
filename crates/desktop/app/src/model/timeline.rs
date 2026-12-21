@@ -371,6 +371,7 @@ mod tests {
                 (
                     80,
                     AgentEvent::Usage {
+                        breakdown: None,
                         usage: oven_llm::Usage {
                             input_tokens: 100,
                             output_tokens: 50,

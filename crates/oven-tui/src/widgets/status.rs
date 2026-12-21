@@ -233,7 +233,7 @@ impl StatusBar {
         match &ev.kind {
             AppEventKind::Agent(env) => match &env.event {
                 AgentEvent::Turn(TurnEvent::Completed { usage, .. })
-                | AgentEvent::Usage { usage } => {
+                | AgentEvent::Usage { usage, .. } => {
                     self.usage = *usage;
                     self.context_tokens = usage.input_tokens.saturating_add(usage.output_tokens);
                 }
@@ -611,7 +611,10 @@ mod tests {
     #[test]
     fn the_context_gauge_follows_the_reported_usage() {
         let mut bar = bar().with_context(0, Some(100_000));
-        bar.on_event(&agent_event(AgentEvent::Usage { usage: usage() }));
+        bar.on_event(&agent_event(AgentEvent::Usage {
+            usage: usage(),
+            breakdown: None,
+        }));
         assert_eq!(
             bar.context_label().as_deref(),
             Some("ctx 1%"),

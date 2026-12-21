@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use oven_llm::{EffortSupport, Message, ProviderKind, ReasoningEffort, Usage};
+use oven_llm::{ContextBreakdown, EffortSupport, Message, ProviderKind, ReasoningEffort, Usage};
 use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, AgentMode, NodeInfo, QueuedInputView, TodoList};
@@ -108,6 +108,8 @@ pub struct AppLevels {
     pub configured_providers: Vec<String>,
     pub todos: TodoList,
     pub last_turn_usage: Usage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_breakdown: Option<ContextBreakdown>,
     /// Tokens of the last response in the current turn that the context holds:
     /// its input plus the output that joins the history. Zero until a turn
     /// completes.
@@ -318,6 +320,7 @@ mod tests {
                 configured_providers: vec!["deepseek".into()],
                 todos: TodoList::default(),
                 last_turn_usage: Usage::default(),
+                context_breakdown: None,
                 context_tokens: 0,
                 context_window: None,
                 session: SessionState::default(),

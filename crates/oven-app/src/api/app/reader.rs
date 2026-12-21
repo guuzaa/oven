@@ -109,6 +109,7 @@ async fn follow(
             state.levels.session.title = crate::session::session_title(&records);
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();
+            state.levels.context_breakdown = agent.context_breakdown();
             state.levels.context_tokens = crate::core::state::context_tokens(&agent);
             state.revision += 1;
         });

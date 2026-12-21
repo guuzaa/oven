@@ -127,14 +127,20 @@ fn review_hook_rollback_removes_live_candidate_and_usage() {
             projection.event(&event(AgentEvent::Stream(StreamEvent::TextDelta {
                 text: "candidate".into(),
             })));
+            let breakdown = Some(oven_llm::ContextBreakdown {
+                system: 0,
+                tools: 0,
+                messages: 1,
+            });
             projection.event(&event(AgentEvent::Usage {
+                breakdown,
                 usage: oven_llm::Usage {
                     input_tokens: 1,
                     ..Default::default()
                 },
             }));
             assert_eq!(projection.snapshot().live.len(), 1);
-            assert!(projection.snapshot().response.is_some());
+            assert_eq!(projection.snapshot().metrics().breakdown, breakdown);
             projection.event(&event(AgentEvent::Turn(TurnEvent::StepFinished {
                 index: 1,
                 stop: StepStop::CandidateDiscarded,
@@ -143,6 +149,7 @@ fn review_hook_rollback_removes_live_candidate_and_usage() {
             })));
             assert!(projection.snapshot().live.is_empty());
             assert!(projection.snapshot().response.is_none());
+            assert!(projection.snapshot().metrics().breakdown.is_none());
             projection.event(&event(AgentEvent::Turn(TurnEvent::Cancelled {
                 duration_ms: 5,
             })));

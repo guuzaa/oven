@@ -65,9 +65,8 @@ pub(super) struct UsageKey {
     theme: Theme,
     lang: Locale,
     branch: Option<String>,
-    usage: oven_llm::Usage,
+    metrics: crate::model::ResponseMetrics,
     window: Option<u32>,
-    provider_ms: u64,
 }
 
 impl Snapshot for UsageKey {
@@ -77,11 +76,8 @@ impl Snapshot for UsageKey {
             theme: s.theme,
             lang: s.lang,
             branch: s.git_branch.clone(),
-            usage: frame
-                .response
-                .map_or(frame.levels.last_turn_usage, |r| r.usage),
+            metrics: frame.metrics(),
             window: frame.levels.context_window,
-            provider_ms: frame.response.map_or(0, |r| r.provider_ms),
         }
     }
 }

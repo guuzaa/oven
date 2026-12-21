@@ -63,10 +63,12 @@ fn assert_records_equal(a: &[Record], b: &[Record]) {
                 Record::TokenUsage {
                     timestamp: t1,
                     usage: u1,
+                    breakdown: None,
                 },
                 Record::TokenUsage {
                     timestamp: t2,
                     usage: u2,
+                    breakdown: None,
                 },
             ) => {
                 assert_eq!(t1, t2);
@@ -384,6 +386,7 @@ fn restore_keeps_the_last_usage_record_of_a_turn() {
         Record::TokenUsage {
             timestamp: 3,
             usage: usage(100),
+            breakdown: None,
         },
         Record::Message {
             timestamp: 4,
@@ -393,6 +396,7 @@ fn restore_keeps_the_last_usage_record_of_a_turn() {
         Record::TokenUsage {
             timestamp: 5,
             usage: usage(50),
+            breakdown: None,
         },
     ];
     let mut h = History::new();
@@ -539,6 +543,7 @@ fn records_roundtrip_preserves_turn_duration() {
         Record::TokenUsage {
             timestamp: 40,
             usage: usage(3),
+            breakdown: None,
         },
         Record::Message {
             timestamp: 50,
@@ -711,7 +716,12 @@ fn drop_uncommitted_removes_the_open_step_and_restores_usage() {
     );
 
     history.push(Message::assistant_text("done"));
-    history.record_usage(&usage(10));
+    let breakdown = Some(ContextBreakdown {
+        system: 3,
+        tools: 5,
+        messages: 12,
+    });
+    history.record_response(&usage(10), breakdown);
     history.record_thinking(1, 40);
     history.note_committed();
 
@@ -724,6 +734,7 @@ fn drop_uncommitted_removes_the_open_step_and_restores_usage() {
     assert_eq!(roles, vec![Role::User, Role::Assistant]);
     assert!(matches!(&history[1].content[0], ContentBlock::Text { text } if text == "done"));
     assert_eq!(history.last_turn_usage().input_tokens, 10);
+    assert_eq!(history.context_breakdown(), breakdown);
     let thinking: Vec<Option<u64>> = history.iter_timed().map(|(_, _, span)| span).collect();
     assert_eq!(thinking, vec![None, Some(40)]);
     let inputs = usage_inputs(&history);

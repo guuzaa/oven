@@ -45,7 +45,7 @@ impl TraceStats {
                 result: ToolResult::Failed { .. } | ToolResult::Rejected { .. },
                 ..
             }) => self.failed_tools += 1,
-            AgentEvent::Usage { usage }
+            AgentEvent::Usage { usage, .. }
             | AgentEvent::Turn(TurnEvent::StepRejected {
                 usage: Some(usage), ..
             }) => {

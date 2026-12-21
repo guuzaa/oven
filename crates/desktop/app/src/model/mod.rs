@@ -33,9 +33,20 @@ pub struct Frame {
     pub awaiting_turn: bool,
     pub notice: Option<(String, Instant)>,
 }
-#[derive(Clone, Copy)]
+impl Frame {
+    pub fn metrics(&self) -> ResponseMetrics {
+        self.response.unwrap_or(ResponseMetrics {
+            usage: self.levels.last_turn_usage,
+            breakdown: self.levels.context_breakdown,
+            provider_ms: 0,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct ResponseMetrics {
     pub usage: oven_llm::Usage,
+    pub breakdown: Option<oven_llm::ContextBreakdown>,
     pub provider_ms: u64,
 }
 

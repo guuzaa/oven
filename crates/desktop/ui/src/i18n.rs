@@ -373,6 +373,11 @@ catalog! {
     ByTurn:"按轮次","By turn","ターン別","턴별";
     TraceLoading:"正在读取执行记录…","Loading traces…","実行記録を読み込み中…","실행 기록 불러오는 중…";
     TracePartial:"部分记录不完整","Some records are incomplete","一部の記録が不完全です","일부 기록이 불완전합니다";
+    ContextSystem:"系统提示词","System prompt","システムプロンプト","시스템 프롬프트";
+    ContextTools:"工具定义","Tool definitions","ツール定義","도구 정의";
+    ContextMessages:"消息","Messages","メッセージ","메시지";
+    ContextShares:"已用上下文构成（估算）","Share of used context (estimated)","使用済みコンテキストの内訳（推定）","사용한 컨텍스트 구성 (추정치)";
+    ContextSpeed:"生成速度","Generation speed","生成速度","생성 속도";
     UsageScope:"所有项目 · 本地记录","All projects · Local history","全プロジェクト · ローカル履歴","모든 프로젝트 · 로컬 기록";
     UsageWeek:"近 7 天","7 days","過去7日","최근 7일";
     UsageMonth:"近 30 天","30 days","過去30日","최근 30일";

@@ -1,27 +1,57 @@
 pub use oven_ui::i18n::{Caption, Key, Locale};
 
+#[derive(Clone)]
 pub struct UsageMeter {
     pub label: &'static str,
     pub fraction: f32,
-    pub details: String,
+    pub percent: String,
+    pub tokens: String,
+    pub speed: Option<String>,
 }
 
 impl UsageMeter {
     fn new(label: &'static str, part: u32, total: u32) -> Self {
         let tenths = u64::from(part) * 1000 / u64::from(total);
-        let percent = if part > 0 && tenths == 0 {
-            "<0.1%".into()
-        } else if tenths.is_multiple_of(10) {
-            format!("{}%", tenths / 10)
-        } else {
-            format!("{}.{}%", tenths / 10, tenths % 10)
-        };
         Self {
             label,
             fraction: (part as f32 / total as f32).min(1.),
-            details: format!("{label} {percent}  ·  {part} / {total} tokens"),
+            percent: percent(part, tenths),
+            tokens: format!("{part} / {total} tokens"),
+            speed: None,
         }
     }
+
+    pub fn details(&self) -> String {
+        let mut details = format!("{} {}  ·  {}", self.label, self.percent, self.tokens);
+        if let Some(speed) = &self.speed {
+            details.push_str("  ·  ");
+            details.push_str(speed);
+        }
+        details
+    }
+}
+
+fn percent(part: u32, tenths: u64) -> String {
+    if part > 0 && tenths == 0 {
+        "<0.1%".into()
+    } else if tenths.is_multiple_of(10) {
+        format!("{}%", tenths / 10)
+    } else {
+        format!("{}.{}%", tenths / 10, tenths % 10)
+    }
+}
+
+/// Use cumulative boundaries to keep the three displayed percentages at 100%.
+pub fn context_shares(parts: [u32; 3], used: u32) -> [String; 3] {
+    let mut sum = 0;
+    let mut previous = 0;
+    parts.map(|part| {
+        sum += u64::from(part);
+        let end = (sum * 1000 + u64::from(used) / 2) / u64::from(used);
+        let text = percent(part, end - previous);
+        previous = end;
+        text
+    })
 }
 
 pub fn token_usage(
@@ -41,7 +71,7 @@ pub fn token_usage(
         let mut meter = UsageMeter::new(label, used, limit);
         if provider_ms > 0 && usage.output_tokens > 0 {
             let speed = f64::from(usage.output_tokens) * 1000. / provider_ms as f64;
-            meter.details.push_str(&format!("  ·  {speed:.1} tokens/s"));
+            meter.speed = Some(format!("{speed:.1} tokens/s"));
         }
         meter
     });
@@ -70,11 +100,11 @@ mod tests {
         let cache = cache.unwrap();
         assert_eq!(context.fraction, 0.25);
         assert_eq!(
-            context.details,
+            context.details(),
             "上下文 25%  ·  100 / 400 tokens  ·  40.0 tokens/s"
         );
         assert_eq!(cache.fraction, 0.625);
-        assert_eq!(cache.details, "缓存命中 62.5%  ·  50 / 80 tokens");
+        assert_eq!(cache.details(), "缓存命中 62.5%  ·  50 / 80 tokens");
     }
 
     #[test]
@@ -91,22 +121,29 @@ mod tests {
             assert!(context.is_none());
             let cache = cache.unwrap();
             assert_eq!(cache.fraction, 0.);
-            assert_eq!(cache.details, "Cache hit 0%  ·  0 / 80 tokens");
+            assert_eq!(cache.details(), "Cache hit 0%  ·  0 / 80 tokens");
         }
         usage.input_tokens = 0;
         assert!(token_usage(Locale::En, usage, None, 0).1.is_none());
     }
 
     #[test]
+    fn shares_use_occupied_context_and_round_to_a_whole() {
+        assert_eq!(context_shares([10, 20, 70], 100), ["10%", "20%", "70%"]);
+        assert_eq!(context_shares([1, 1, 1], 3), ["33.3%", "33.4%", "33.3%"]);
+        assert_eq!(context_shares([0, 0, 100], 100), ["0%", "0%", "100%"]);
+    }
+
+    #[test]
     fn percentages_preserve_small_and_almost_complete_values() {
         assert!(
             UsageMeter::new("Context", 1, 200000)
-                .details
+                .details()
                 .contains("<0.1%")
         );
         assert!(
             UsageMeter::new("Cache hit", 9999, 10000)
-                .details
+                .details()
                 .contains("99.9%")
         );
         assert_eq!(UsageMeter::new("Context", 401, 400).fraction, 1.);

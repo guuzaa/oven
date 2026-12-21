@@ -709,7 +709,7 @@ async fn usage_reaches_subscribers_before_the_turn_completes() {
         matches!(
             &ev.kind,
             AppEventKind::Agent(env)
-                if matches!(env.event, AgentEvent::Usage { usage } if usage == FIRST_STEP_USAGE)
+                if matches!(env.event, AgentEvent::Usage { usage, .. } if usage == FIRST_STEP_USAGE)
         )
     });
     assert!(

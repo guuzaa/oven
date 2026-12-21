@@ -1082,7 +1082,11 @@ mod tests {
     }
 
     fn usage_record(timestamp: u64, usage: Usage) -> Record {
-        Record::TokenUsage { timestamp, usage }
+        Record::TokenUsage {
+            timestamp,
+            usage,
+            breakdown: None,
+        }
     }
 
     #[tokio::test]
@@ -1147,6 +1151,7 @@ mod tests {
                 Record::TokenUsage {
                     timestamp: t3,
                     usage: u,
+                    breakdown: None,
                 },
             ) => {
                 assert_eq!(*t1, 11);
@@ -1217,6 +1222,7 @@ mod tests {
                 Record::TokenUsage {
                     timestamp: 0,
                     usage,
+                    breakdown: None,
                 },
             ) => {
                 assert_eq!(message.role, oven_llm::Role::Assistant);

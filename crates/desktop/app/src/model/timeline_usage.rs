@@ -42,7 +42,7 @@ impl Totals {
             }
             AgentEvent::Turn(TurnEvent::StepStarted { .. }) => self.steps += 1,
             // Completed carries cumulative usage, including these same responses.
-            AgentEvent::Usage { usage }
+            AgentEvent::Usage { usage, .. }
             | AgentEvent::Turn(TurnEvent::StepRejected {
                 usage: Some(usage), ..
             }) => {
@@ -187,7 +187,13 @@ mod tests {
         let events = [
             event(root, context("deepseek/deepseek-v4-flash:responses", None)),
             event(root, step()),
-            event(root, AgentEvent::Usage { usage }),
+            event(
+                root,
+                AgentEvent::Usage {
+                    usage,
+                    breakdown: None,
+                },
+            ),
             event(
                 root,
                 AgentEvent::Tool(ToolEvent::Started {
@@ -201,7 +207,13 @@ mod tests {
                 context("deepseek/deepseek-v4-pro", Some((root, call_id))),
             ),
             event(child, step()),
-            event(child, AgentEvent::Usage { usage }),
+            event(
+                child,
+                AgentEvent::Usage {
+                    usage,
+                    breakdown: None,
+                },
+            ),
             event(
                 root,
                 AgentEvent::Turn(TurnEvent::Completed {
@@ -229,7 +241,13 @@ mod tests {
                         model: Some("deepseek/deepseek-v4-pro".into()),
                     }),
                 ),
-                event(root, AgentEvent::Usage { usage }),
+                event(
+                    root,
+                    AgentEvent::Usage {
+                        usage,
+                        breakdown: None,
+                    },
+                ),
             ],
             0,
         );
