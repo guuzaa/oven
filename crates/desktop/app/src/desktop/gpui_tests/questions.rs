@@ -65,6 +65,8 @@ fn pending_question_survives_chat_switch(cx: &mut TestAppContext) {
         assert!(question.bottom() <= options.top());
         assert!(options.bottom() + px(160.) <= w.viewport_size().height);
         chat.dismiss_error();
+        chat.dismiss_notice();
+        assert!(chat.notice().is_none());
         chat.frame.notice.as_mut().unwrap().1 -= crate::desktop::NOTICE_DURATION;
         assert!(chat.notice().is_none());
         chat.frame.error = None;

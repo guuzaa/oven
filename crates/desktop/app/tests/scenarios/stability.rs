@@ -598,3 +598,19 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
         assert!(!chat.can_submit_message(cx));
     });
 }
+
+#[gpui::test]
+fn toast_does_not_move_the_conversation(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    ui.step(|_, _, _| {});
+    let composer = bounds(&mut ui.cx, "composer");
+    let title = bounds(&mut ui.cx, "chat-title");
+    ui.chat(|chat, _, _| chat.frame.notice = Some(("saved".into(), std::time::Instant::now())));
+    ui.step(|_, _, _| {});
+    assert!(bounds(&mut ui.cx, "global-toast").top() >= title.bottom());
+    assert_eq!(bounds(&mut ui.cx, "chat-title"), title);
+    ui.chat(|chat, _, _| chat.local_error("test failure".into()));
+    ui.step(|_, _, _| {});
+    assert!(bounds(&mut ui.cx, "global-toast").bottom() < composer.top());
+    assert_eq!(bounds(&mut ui.cx, "composer"), composer);
+}

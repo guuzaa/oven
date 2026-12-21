@@ -3,9 +3,7 @@ use super::{Chat, Desktop, Icon, Key, Panel, Tool, sidebar, ui};
 use crate::ui::bar;
 #[cfg(windows)]
 use gpui::WindowControlArea;
-use gpui::{
-    Context, Div, FontWeight, MouseButton, Point, Window, div, point, prelude::*, px, relative, rgb,
-};
+use gpui::{Context, Div, FontWeight, MouseButton, Point, Window, div, point, prelude::*, px, rgb};
 
 #[cfg(windows)]
 impl Desktop {
@@ -53,7 +51,7 @@ impl Desktop {
 }
 
 impl Desktop {
-    fn header_space(&self, c: &Chat) -> Div {
+    fn header_space(&self) -> Div {
         div()
             .flex_1()
             .min_w_0()
@@ -61,14 +59,6 @@ impl Desktop {
             .flex()
             .items_center()
             .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
-            .when_some(c.notice(), |b, notice| {
-                b.child(
-                    self.theme
-                        .muted(notice.to_owned())
-                        .truncate()
-                        .line_height(px(17.)),
-                )
-            })
     }
 
     fn with_chat_title(&self, head: Div, c: &Chat, cx: &Context<Self>) -> Div {
@@ -88,7 +78,6 @@ impl Desktop {
                     .debug_selector(|| "chat-title".into())
                     .aria_label(title.clone())
                     .aria_expanded(open)
-                    .when(c.notice().is_some(), |b| b.max_w(relative(0.55)))
                     .min_w_0()
                     .flex_shrink(1.)
                     .rounded_full()
@@ -128,7 +117,7 @@ impl Desktop {
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
             let head = head
                 .when(!c.is_new_conversation(), |b| self.with_chat_title(b, c, cx))
-                .child(self.header_space(c));
+                .child(self.header_space());
             if panel != Panel::Chat {
                 return head.child(self.panel_button(
                     "conversation",
@@ -176,14 +165,7 @@ impl Desktop {
                     .min_w_0()
                     .h_full()
                     .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
-                    .px_2()
-                    .when_some(c.notice(), |slot, text| {
-                        slot.child(
-                            t.muted(text.to_owned())
-                                .text_color(rgb(t.accent))
-                                .truncate(),
-                        )
-                    }),
+                    .px_2(),
             )
             .when(!self.in_settings(), |head| head.child(t.muted("Esc")))
         }

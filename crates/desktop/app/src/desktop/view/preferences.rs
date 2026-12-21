@@ -83,7 +83,6 @@ impl Desktop {
             .size_full()
             .bg(rgb(t.page))
             .child(header)
-            .children(nested.and_then(|c| self.alert(c, cx)))
             .child(content)
     }
 

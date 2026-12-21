@@ -209,7 +209,6 @@ pub(super) struct HeaderKey {
     settings: bool,
     width: Pixels,
     title: Option<String>,
-    notice: Option<String>,
     files: usize,
     dock: bool,
 }
@@ -231,7 +230,6 @@ impl Snapshot for HeaderKey {
             settings: s.in_settings(),
             width: w.viewport_size().width,
             title: (!c.is_new_conversation()).then(|| c.title(s.lang)),
-            notice: c.notice().map(str::to_owned),
             files: c.frame.history.files.len(),
             dock: c.dock.open,
         }

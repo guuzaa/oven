@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 struct Feedback {
     local: Option<Caption>,
     dismissed: Option<Arc<Caption>>,
+    dismissed_notice: Option<std::time::Instant>,
     replying: Option<oven_app::UserRequestId>,
     cancel_sent: Option<oven_app::TurnId>,
 }
@@ -231,9 +232,16 @@ impl Chat {
                 }
             })
     }
+    pub(super) fn dismiss_notice(&mut self) {
+        self.feedback.dismissed_notice = self.frame.notice.as_ref().map(|(_, time)| *time);
+    }
+
     pub(super) fn notice(&self) -> Option<&str> {
         let (text, time) = self.frame.notice.as_ref()?;
-        if self.error().is_some() || time.elapsed() >= NOTICE_DURATION {
+        if self.feedback.dismissed_notice == Some(*time)
+            || self.error().is_some()
+            || time.elapsed() >= NOTICE_DURATION
+        {
             return None;
         }
         text.lines().map(str::trim).find(|line| !line.is_empty())

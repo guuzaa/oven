@@ -4,6 +4,7 @@ mod header;
 pub(super) mod layout;
 mod markdown;
 mod message_actions;
+mod notifications;
 mod onboarding;
 mod preferences;
 mod regions;
@@ -155,98 +156,6 @@ impl Desktop {
         )
     }
 
-    fn retry_open(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.failed_open.take() {
-            self.start_open(request, cx)
-        }
-    }
-
-    fn error_bar(
-        &self,
-        id: &'static str,
-        copy_id: &'static str,
-        message: String,
-        max_height: f32,
-    ) -> Div {
-        let t = self.theme;
-        bar()
-            .bg(rgb(t.removed))
-            .text_color(rgb(t.bad))
-            .child(
-                div()
-                    .id(id)
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .max_h(px(max_height))
-                    .child(message.clone()),
-            )
-            .child(
-                t.icon_button(copy_id, self.t(Key::CopyError), Icon::Copy.draw(15.))
-                    .w(px(30.))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
-                    }),
-            )
-    }
-
-    fn open_error(&self, cx: &Context<Self>) -> Option<Div> {
-        let t = self.theme;
-        let message = self.error.as_ref()?.render(self.lang);
-        Some(
-            self.error_bar("open-error", "copy-open-error", message, 60.)
-                .p_2()
-                .when(self.failed_open.is_some(), |b| {
-                    b.child(
-                        t.button("retry", self.t(Key::Retry), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
-                    )
-                })
-                .child(
-                    t.icon_button("dismiss", self.t(Key::Dismiss), Icon::Close.draw(16.))
-                        .w(px(30.))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.error = None;
-                            s.failed_open = None;
-                            cx.notify()
-                        })),
-                ),
-        )
-    }
-
-    fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
-        let message = c.error()?.render(self.lang);
-        let max_height = if c.pending().is_some() { 34. } else { 64. };
-        let mut alert = self
-            .error_bar("issue", "copy-issue", message, max_height)
-            .mx_5()
-            .px_3()
-            .py_1()
-            .rounded_lg();
-        if !c.composer.last.is_empty()
-            && c.panel() == Panel::Chat
-            && c.idle()
-            && c.composer.draft.read(cx).text.is_empty()
-            && c.composer.attachments.is_empty()
-        {
-            alert =
-                alert.child(
-                    self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
-                        if c.composer.draft.read(cx).text.is_empty() && c.idle() {
-                            c.composer
-                                .draft
-                                .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
-                        }
-                    }),
-                );
-        }
-        Some(alert.child(
-            self.action("clear", self.t(Key::Dismiss), false, cx, |c, _| {
-                c.dismiss_error()
-            }),
-        ))
-    }
-
     fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut main = column()
@@ -278,11 +187,7 @@ impl Desktop {
         if self.navigation.loading() || self.branching {
             main = main.child(t.muted(self.t(Key::Opening)).p_3());
         }
-        main = main.children(self.open_error(cx));
         if let Some(chat) = active {
-            if !chat.in_settings() {
-                main = main.children(self.alert(chat, cx));
-            }
             main = main.child(self.workspace(w, chat, cx));
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
@@ -422,6 +327,7 @@ impl Render for Desktop {
         let root = root
             .children(probe)
             .children(scenarios::observation::probe(cx));
+        let root = root.children(self.toast(cx));
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
         let root = root.when_some(self.preview.clone(), |root, image| {
             root.child(self.image_preview(image, cx))
