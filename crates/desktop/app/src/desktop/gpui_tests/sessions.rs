@@ -302,6 +302,10 @@ fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
         });
         d.sidebar.activate(&root);
         assert!(d.groups(cx)[0].chats.is_empty());
+        assert!(!d.groups(cx)[0].expanded);
+        d.sidebar.toggle_folder(&root);
+        d.sidebar.toggle_folder(&root);
+        assert!(!d.groups(cx)[0].expanded);
         let other = fixture::add_chat(d, cx);
         d.chats.get_mut(&other).unwrap().root = "another".into();
         d.open(root.clone(), None, cx);

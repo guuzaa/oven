@@ -614,6 +614,7 @@ impl Sidebar {
                 {
                     return None;
                 }
+                group.expanded &= !chats.is_empty();
                 Some(group)
             })
             .collect()
