@@ -58,15 +58,17 @@ impl Desktop {
             })
             .border_b_1()
             .border_color(rgb(t.line))
-            .when(
-                nested.is_some() || self.preferences.section.is_some(),
-                |bar| {
-                    bar.child(
-                        t.icon_button("settings-back", self.t(Key::GoBack), Icon::Back.draw(18.))
-                            .w(px(32.))
-                            .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                    )
-                },
+            .child(
+                t.icon_button("settings-back", self.t(Key::GoBack), Icon::Back.draw(18.))
+                    .debug_selector(|| "settings-back".into())
+                    .w(px(32.))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if s.preferences.open && s.preferences.section == Some(Section::General) {
+                            s.close_settings(cx);
+                        } else {
+                            s.navigate_back(cx);
+                        }
+                    })),
             )
             .child(
                 div()
@@ -75,15 +77,6 @@ impl Desktop {
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(16.))
                     .child(self.t(title)),
-            )
-            .child(
-                t.icon_button(
-                    "settings-close",
-                    self.t(Key::Dismiss),
-                    Icon::Close.draw(18.),
-                )
-                .w(px(32.))
-                .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             );
         column()
             .debug_selector(|| "settings-page".into())

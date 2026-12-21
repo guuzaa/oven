@@ -248,7 +248,13 @@ fn settings_page(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("down enter");
     ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::General)));
     assert_eq!(bounds(&mut ui.cx, "settings-page"), dialog);
-    ui.cx.simulate_keystrokes("escape escape");
+    let back = bounds(&mut ui.cx, "settings-back");
+    assert!(back.center().x < dialog.center().x && back.center().y < dialog.center().y);
+    ui.cx.simulate_click(back.center(), Default::default());
+    assert!(ui.cx.debug_bounds("settings-page").is_none());
+    ui.cx.simulate_click(settings.center(), Default::default());
+    assert_eq!(bounds(&mut ui.cx, "settings-back"), back);
+    ui.cx.simulate_click(back.center(), Default::default());
     assert!(ui.cx.debug_bounds("settings-page").is_none());
     assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
     assert!(
