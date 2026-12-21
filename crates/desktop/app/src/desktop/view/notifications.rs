@@ -20,28 +20,7 @@ impl Desktop {
             if let Some(error) = self.alert(c, cx) {
                 error
             } else {
-                let notice = c.notice()?.to_owned();
-                bar()
-                    .px_3()
-                    .py_1()
-                    .gap_2()
-                    .bg(rgb(t.page))
-                    .child(Icon::About.draw(16.).text_color(rgb(t.muted)))
-                    .child(div().min_w_0().flex_shrink(1.).truncate().child(notice))
-                    .child(
-                        t.icon_button(
-                            "dismiss-notice",
-                            self.t(Key::Dismiss),
-                            Icon::Close.draw(14.),
-                        )
-                        .size(px(26.))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            if let Some(c) = s.active_chat_mut() {
-                                c.dismiss_notice();
-                            }
-                            cx.notify();
-                        })),
-                    )
+                self.notice_toast(c.notice()?, cx)
             }
         };
         Some(
@@ -63,6 +42,37 @@ impl Desktop {
                         .occlude(),
                 ),
         )
+    }
+
+    fn notice_toast(&self, text: &str, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let dismiss = t
+            .icon_button(
+                "dismiss-notice",
+                self.t(Key::Dismiss),
+                Icon::Close.draw(14.),
+            )
+            .size(px(26.))
+            .on_click(cx.listener(|s, _, _, cx| {
+                if let Some(c) = s.active_chat_mut() {
+                    c.dismiss_notice();
+                }
+                cx.notify();
+            }));
+        bar()
+            .px_3()
+            .py_1()
+            .gap_2()
+            .bg(rgb(t.page))
+            .child(Icon::About.draw(16.).text_color(rgb(t.muted)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .truncate()
+                    .child(text.to_owned()),
+            )
+            .child(dismiss)
     }
 
     fn retry_open(&mut self, cx: &mut Context<Self>) {
