@@ -678,8 +678,8 @@ impl Runtime {
             .await
         {
             Ok(models) => models,
-            Err(body) => {
-                self.emit_error(format!("API key rejected: {body}"));
+            Err(()) => {
+                self.emit_error(AgentError::API_KEY_REJECTED);
                 return;
             }
         };
@@ -999,14 +999,11 @@ fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
 
 // Model discovery is optional. An explicit authentication failure is the
 // only discovery result that should prevent saving a new configuration.
-async fn discover_models(
-    provider: &dyn Provider,
-    timeout: Duration,
-) -> Result<Vec<ModelInfo>, String> {
+async fn discover_models(provider: &dyn Provider, timeout: Duration) -> Result<Vec<ModelInfo>, ()> {
     let timeout = timeout.min(Duration::from_secs(5));
     match tokio::time::timeout(timeout, provider.list_models()).await {
         Ok(Ok(list)) => Ok(list),
-        Ok(Err(ProviderError::Auth(body))) => Err(body),
+        Ok(Err(ProviderError::Auth(_))) => Err(()),
         _ => Ok(Vec::new()),
     }
 }

@@ -267,7 +267,14 @@ impl Desktop {
             oven_app::verify(&provider, Duration::from_secs(12))
                 .await
                 .map(|_| provider)
-                .map_err(|_| Key::VerifyFailed)
+                .map_err(|e| match e {
+                    oven_app::AppError::Provider(message)
+                        if message == oven_app::AgentError::API_KEY_REJECTED =>
+                    {
+                        Key::CredentialRejected
+                    }
+                    _ => Key::VerifyFailed,
+                })
         });
         Self::on_config(job, cx, |s, checked, cx| {
             let provider = match checked {
@@ -287,7 +294,12 @@ impl Desktop {
         g.form.configuring = false;
         self.refocus = true;
         match result {
-            Err(issue) => g.issue = Some(issue),
+            Err(issue) => {
+                if issue == Key::CredentialRejected {
+                    g.form.invalid = Some(g.form.key.clone());
+                }
+                g.issue = Some(issue);
+            }
             Ok(()) => {
                 g.configured = true;
                 self.guide_step(Step::Project, cx);

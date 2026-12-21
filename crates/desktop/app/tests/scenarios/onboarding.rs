@@ -38,7 +38,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                 if g.form.configuring {
                     return None;
                 }
-                assert_eq!(g.issue, Some(Key::VerifyFailed));
+                assert_eq!(g.issue, Some(Key::CredentialRejected));
                 assert!(!home.join(".oven/config.toml").exists());
                 assert_eq!(g.form.key.read(cx).text, "rejected");
                 g.form.key.update(cx, |f, cx| f.set("corrected".into(), cx));

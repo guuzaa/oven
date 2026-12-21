@@ -341,6 +341,7 @@ catalog! {
     ApiCredential:"API Key","API key","API キー","API 키";
     Endpoint:"https://…/v1","https://…/v1","https://…/v1","https://…/v1";
     InvalidProvider:"请填写服务商名称，不能包含空格、/、: 或 =。","Enter a provider name without spaces, /, : or =.","スペース、/、:、= を含まないプロバイダー名を入力してください。","공백, /, :, = 없이 제공업체 이름을 입력하세요.";
+    CredentialRejected:"提供商拒绝了请求。请检查 API Key、接口地址和访问权限。","The provider rejected the request. Check your API key, endpoint and permissions.","認証に失敗しました。API キー、接続先、権限を確認してください。","인증에 실패했습니다. API 키, 주소 및 권한을 확인하세요.";
     InvalidCredential:"请输入不含空格的 API Key。","Enter an API key without spaces.","スペースを含まない API キーを入力してください。","공백 없이 API 키를 입력하세요.";
     InvalidUrl:"请填写有效的 HTTP 或 HTTPS 服务地址，不能包含查询参数或片段。","Enter a valid HTTP or HTTPS base URL without a query or fragment.","クエリやフラグメントを含まない有効な HTTP または HTTPS URL を入力してください。","쿼리나 프래그먼트가 없는 유효한 HTTP 또는 HTTPS 주소를 입력하세요.";
     Connecting:"正在连接模型服务…","Connecting to provider…","プロバイダーに接続中…","제공업체에 연결 중…";

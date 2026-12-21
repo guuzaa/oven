@@ -235,6 +235,7 @@ impl Desktop {
         let first_save = chat.saved_id().is_none() && frame.levels.session.persisted;
         let was_running = chat.frame.levels.phase.is_active();
         let old = chat.panel();
+        let configuring = chat.setup.configuring;
         let pending = chat.pending().map(|p| p.id);
         let notify = frame.notice != chat.frame.notice;
         if !Arc::ptr_eq(&frame.history, &chat.frame.history)
@@ -262,7 +263,9 @@ impl Desktop {
             && !self.preferences.open
             && self.editor.is_none()
             && !self.sidebar.filtering
-            && (old != chat.panel() || pending_changed)
+            && (old != chat.panel()
+                || pending_changed
+                || configuring && chat.setup.invalid.is_some())
         {
             self.refocus = true
         }

@@ -349,6 +349,12 @@ impl Chat {
             && (frame.error.is_some() || frame.notice != self.frame.notice)
         {
             self.setup.configuring = false;
+            if matches!(
+                frame.error.as_deref(),
+                Some(Caption::Local(Key::CredentialRejected))
+            ) {
+                self.setup.invalid = Some(self.setup.key.clone());
+            }
             if frame.error.is_none() && !frame.levels.provider.needs_setup() {
                 if self.panel() == Panel::Setup {
                     self.switch_panel(Panel::Chat);
@@ -595,7 +601,10 @@ impl Chat {
             return;
         }
         match self.setup.arguments(cx) {
-            Ok(args) => self.setup.configuring = self.slash("setup", args),
+            Ok(args) => {
+                self.setup.invalid = None;
+                self.setup.configuring = self.slash("setup", args);
+            }
             Err((key, field)) => {
                 self.setup.invalid = Some(field.clone());
                 self.feedback.local = Some(key.into());

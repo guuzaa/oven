@@ -1,9 +1,22 @@
 use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
-use crate::i18n::Key;
+use crate::i18n::{Caption, Key};
+use oven_app::AgentError;
 use oven_app::{
     AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput, TurnEvent,
 };
 use std::{sync::Arc, time::Instant};
+
+fn error_caption(message: &str) -> Arc<Caption> {
+    Arc::new(
+        if message.strip_prefix("agent error: ").unwrap_or(message) == AgentError::API_KEY_REJECTED
+            || message.starts_with("API key rejected:")
+        {
+            Key::CredentialRejected.into()
+        } else {
+            message.to_owned().into()
+        },
+    )
+}
 
 fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Row>)]) -> Arc<History> {
     let mut history = base.clone();
@@ -94,7 +107,7 @@ impl Projection {
                 self.start_input(queued.clone());
             }
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
-                self.frame.error = Some(Arc::new(message.clone().into()))
+                self.frame.error = Some(error_caption(message))
             }
             AppEventKind::Notification { text } => {
                 self.frame.notice = Some((text.clone(), Instant::now()))
@@ -140,7 +153,7 @@ impl Projection {
                 }
                 AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
-                    self.frame.error = Some(Arc::new(error.to_string().into()))
+                    self.frame.error = Some(error_caption(&error.to_string()))
                 }
                 AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, a.at, event),
                 _ => {}
