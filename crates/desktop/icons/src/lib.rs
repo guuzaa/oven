@@ -1,5 +1,5 @@
 //! Register `Icons` with GPUI's `with_assets`, then use `Icon::Search.draw(16.)`.
-//! Add monochrome SVGs under `icons/ui` or `icons/brands` and register them below.
+//! Use [Lucide](https://lucide.dev/icons/) SVGs for `icons/ui` and register them below.
 //! GPUI uses the SVG as a mask and applies the element's text color.
 
 use gpui::{AssetSource, SharedString, Styled, Svg, px, rgb, svg};
@@ -189,22 +189,24 @@ mod tests {
     }
 
     #[test]
-    fn panel_icons_fill_only_the_open_side() {
+    fn panel_toggles_mark_the_correct_side_with_a_plus_or_divider() {
         let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(Icons));
         for (icon, expected) in [
-            (Icon::Sidebar, [0, 0, 0]),
-            (Icon::SidebarOpen, [255, 0, 0]),
-            (Icon::RightPanel, [0, 0, 0]),
-            (Icon::RightPanelOpen, [0, 0, 255]),
+            (Icon::Sidebar, [true, false, false, false]),
+            (Icon::SidebarOpen, [false, true, false, false]),
+            (Icon::RightPanel, [false, false, false, true]),
+            (Icon::RightPanelOpen, [false, false, true, false]),
         ] {
             let svg = Icons.load(icon.path()).unwrap().unwrap();
             let image = renderer.render_single_frame(&svg, 0.75).unwrap();
             let pixels = image.as_bytes(0).unwrap();
             let width = image.size(0).width.0 as usize;
-            // Sample the alpha mask across the middle of the 18px icon.
-            let alpha = [width / 4, width / 2, 3 * width / 4]
-                .map(|x| pixels[4 * (width / 2 * width + x) + 3]);
-            assert_eq!(alpha, expected, "{}", icon.path());
+            // Sample the plus centers and the dividers above the chevrons.
+            let marks = [(5, 12), (9, 6), (15, 6), (19, 12)].map(|(x, y)| {
+                let offset = (y * width / 24) * width + x * width / 24;
+                pixels[4 * offset + 3] > 127
+            });
+            assert_eq!(marks, expected, "{}", icon.path());
         }
     }
 
