@@ -41,6 +41,8 @@ Use the panel icon in the chat header, **View → Workspace**, or **⌘ Shift B*
 workspace. Narrow windows show it over the chat. Maximize fills the area
 beside the project sidebar. Click the exposed chat area or hide the workspace
 to return to the draft. Opening the model picker hides an overlapping workspace.
+The workspace and sidebar use the same spring animation. Panels move
+immediately when reduced motion is enabled or a question needs an answer.
 
 Oven remembers whether you opened or closed the sidebar and workspace, along
 with the widths you chose for the chat and workspace. These defaults apply
@@ -233,7 +235,8 @@ it stays open and clears the API key on success or when you leave the form.
 The message draft stays in the chat.
 
 If the model list request returns HTTP 401 or 403, Oven keeps the previous
-configuration. Check the key and its permission to list models. Providers
+configuration and highlights the key field. Check the endpoint, key and
+permission to list models. Providers
 that time out or lack a model list can still use a manually entered model.
 Send a message to confirm the model can respond.
 
@@ -418,7 +421,9 @@ history. Hover over the file card to check the path before sending.
 The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent projects in `~/.oven/desktop-projects.json`. If there is room,
 the sidebar also lists up to six recent CLI projects. Switching between
-live chats retains their drafts.
+live chats retains their drafts. When a new chat or a renamed chat has the
+same title as another chat in the project, Oven appends the first available
+number, for example `Review(1)` or `Review(2)`.
 
 Choose **⋯ → Delete all project chats** beside a project to remove all its chats, branches,
 drafts and chat attachments after confirmation. This includes saved chats
@@ -437,10 +442,12 @@ clear the selection. Copied table cells are separated by tabs.
 Right-click a message to copy it or a selected passage. In an input field,
 right-click to paste, or select text to also see Cut and Copy. Choose
 **Branch from here** below a saved answer to start a new chat ending with
-that answer, even while a later response is streaming. To revise your own input, choose
-**Edit in a new branch** beside it, then **Create branch** to review the revised draft and
-attachments before sending. The original chat stays in the sidebar. Branches share the project working directory,
-so branching does not undo file changes.
+that answer, even while a later response is streaming.
+
+To revise your own input, wait for the response to finish, choose **Edit and resend**
+beside the message, and select **Send**. This replaces the message in the same
+chat and removes the messages that followed it. The revised prompt keeps its
+original images. Editing and branching both leave project files unchanged.
 
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Click a tool summary for details. The copy button
@@ -490,7 +497,8 @@ Open **Settings** at the bottom of the sidebar. To change the language,
 choose **General → Language**. On the settings home and General pages,
 use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
-Esc goes back one level. The close button dismisses the dialog from any page.
+Use the back arrow in the upper left to return from a subpage or leave
+Settings from the home page. Esc goes back one level.
 
 You can change the language before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.
@@ -503,9 +511,15 @@ provider**, enter a distinct name, choose Chat Completions or Responses,
 and supply the API key, model ID and base URL. Optional context and output
 limits apply to this model only. Esc returns to the provider list.
 
+Use **Add alternate URL** to store more addresses for a provider. The up
+arrow swaps an alternate with the current base URL. Check the selected
+address and key before saving. Only the current URL receives requests.
+Switching is manual. The provider table stores the current address in
+`base_url` and additional addresses in `alternate_urls`.
+
 Under **User configuration**, edit the request timeout in seconds, retry
 count and step limit per turn. The form loads when you first open this page.
-Switching sections keeps your edits while the dialog stays open. Save to
+Switching sections keeps your edits while Settings stays open. Save to
 apply these defaults to new chats.
 Project overrides in `.oven.toml` still apply. The form preserves comments
 and unrelated settings. If the same values changed on disk, use **Reload**
@@ -592,7 +606,7 @@ colors and GPU flicker in a native window.
 | Test | What it verifies |
 | --- | --- |
 | `onboarding_verifies_before_saving_and_restores_project` | First launch, rejected and corrected credentials, project selection and restart |
-| `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history and branching |
+| `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history, branching and editing in place |
 | `restore_session_memory` | Loading a format-2 conversation and retaining unsaved note edits across sections |
 | `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |
 | `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a chat |
