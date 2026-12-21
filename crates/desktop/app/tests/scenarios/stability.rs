@@ -231,21 +231,33 @@ fn file_mentions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_overlay(cx: &mut TestAppContext) {
+fn settings_page(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     let (recording, baseline) = observe(&mut ui);
     let sidebar = bounds(&mut ui.cx, "sidebar");
     let settings = bounds(&mut ui.cx, "settings-nav");
     ui.cx.simulate_click(settings.center(), Default::default());
-    let dialog = bounds(&mut ui.cx, "settings-dialog");
+    let dialog = bounds(&mut ui.cx, "settings-page");
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert!(ui.cx.debug_bounds("composer").is_none());
+    assert_eq!(
+        dialog.size.width,
+        ui.cx.update(|w, _| w.viewport_size().width)
+    );
     assert!(bounds(&mut ui.cx, "settings-dropdown-Replies").is_contained_within(&dialog));
     ui.cx.simulate_keystrokes("down enter");
     ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::General)));
-    assert_eq!(bounds(&mut ui.cx, "settings-dialog"), dialog);
+    assert_eq!(bounds(&mut ui.cx, "settings-page"), dialog);
     ui.cx.simulate_keystrokes("escape escape");
-    assert!(ui.cx.debug_bounds("settings-dialog").is_none());
+    assert!(ui.cx.debug_bounds("settings-page").is_none());
     assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
-    recording.stable("navigate settings", baseline);
+    assert!(
+        recording
+            .take("return from settings")
+            .last()
+            .unwrap()
+            .matches(baseline)
+    );
 }
 
 #[gpui::test]

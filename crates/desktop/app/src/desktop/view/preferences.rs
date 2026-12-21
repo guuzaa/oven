@@ -11,7 +11,7 @@ use runtime::preferences::{Appearance, General};
 const SETTINGS_HEADER_HEIGHT: f32 = 44.;
 
 impl Desktop {
-    pub(super) fn settings_overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn settings_page(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let nested = self.active_chat().filter(|c| c.in_settings());
         let (title, content) = match nested {
@@ -51,7 +51,11 @@ impl Desktop {
         };
         let header = bar()
             .h(px(SETTINGS_HEADER_HEIGHT))
+            .flex_shrink_0()
             .px_4()
+            .when(cfg!(target_os = "macos") && !w.is_fullscreen(), |bar| {
+                bar.pl(px(88.))
+            })
             .border_b_1()
             .border_color(rgb(t.line))
             .when(
@@ -67,6 +71,7 @@ impl Desktop {
             .child(
                 div()
                     .flex_1()
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(16.))
                     .child(self.t(title)),
@@ -80,35 +85,13 @@ impl Desktop {
                 .w(px(32.))
                 .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             );
-        ui::overlay()
-            .child(
-                ui::backdrop(0x00000066)
-                    .id("settings-backdrop")
-                    .occlude()
-                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
-            )
-            .child(
-                t.modal_surface()
-                    .id("settings-dialog")
-                    .debug_selector(|| "settings-dialog".into())
-                    .occlude()
-                    .size_full()
-                    .max_w(px(820.))
-                    .max_h(px(660.))
-                    .rounded(px(ui::PANEL_RADIUS))
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .overflow_hidden()
-                    .child(header)
-                    .children(nested.and_then(|c| self.alert(c, cx)))
-                    .child(
-                        column()
-                            .relative()
-                            .flex_1()
-                            .child(content)
-                            .child(ui::fade_overlay("settings-enter", t.page, 0.)),
-                    ),
-            )
+        column()
+            .debug_selector(|| "settings-page".into())
+            .size_full()
+            .bg(rgb(t.page))
+            .child(header)
+            .children(nested.and_then(|c| self.alert(c, cx)))
+            .child(content)
     }
 
     pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {

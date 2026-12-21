@@ -353,19 +353,6 @@ impl Render for Desktop {
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let active = self.active_chat();
-        let mut main = self.main_panel(w, active, cx);
-        let dock = self.dock_view(w, cx);
-        if dock.is_some() && self.dock_reserved(w) == px(0.) {
-            main = main
-                .relative()
-                .child(div().absolute().inset_0().occlude().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|s, _, w, cx| {
-                        s.toggle_dock(w, cx);
-                        cx.stop_propagation();
-                    }),
-                ));
-        }
         let root = div()
             .size_full()
             .flex()
@@ -383,7 +370,26 @@ impl Render for Desktop {
             .on_key_down(cx.listener(Self::key));
         let root = if let Some(guide) = &self.guide {
             root.child(self.onboarding(w, guide, cx))
+        } else if self.in_settings() {
+            for chat in self.chats.values() {
+                chat.dock.browser.hide();
+            }
+            root.capture_key_down(cx.listener(Self::app_menu_key))
+                .child(self.settings_page(w, cx))
         } else {
+            let mut main = self.main_panel(w, active, cx);
+            let dock = self.dock_view(w, cx);
+            if dock.is_some() && self.dock_reserved(w) == px(0.) {
+                main = main
+                    .relative()
+                    .child(div().absolute().inset_0().occlude().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|s, _, w, cx| {
+                            s.toggle_dock(w, cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+            }
             root.capture_key_down(cx.listener(Self::app_menu_key))
                 .capture_key_down(cx.listener(Self::menu_key))
                 .capture_key_down(cx.listener(Self::image_key))
@@ -410,9 +416,6 @@ impl Render for Desktop {
                 .children(self.message_editor(w, cx))
                 .when_some(self.usage.as_ref(), |root, panel| {
                     root.child(self.usage_overlay(panel, w, cx))
-                })
-                .when(self.in_settings(), |root| {
-                    root.child(self.settings_overlay(w, cx))
                 })
         };
         #[cfg(test)]
