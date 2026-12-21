@@ -1,15 +1,17 @@
 use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::{Caption, Key};
-use oven_app::AgentError;
 use oven_app::{
-    AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput, TurnEvent,
+    AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
+    TurnEvent,
 };
 use std::{sync::Arc, time::Instant};
 
 fn error_caption(message: &str) -> Arc<Caption> {
+    let detail = message.strip_prefix("agent error: ").unwrap_or(message);
     Arc::new(
-        if message.strip_prefix("agent error: ").unwrap_or(message) == AgentError::API_KEY_REJECTED
-            || message.starts_with("API key rejected:")
+        if detail == AgentError::API_KEY_REJECTED
+            || detail.starts_with("provider: authentication failed:")
+            || detail.starts_with("API key rejected:")
         {
             Key::CredentialRejected.into()
         } else {
@@ -299,4 +301,23 @@ fn pending_prompt(state: &AppState) -> Option<Prompt> {
         .pending_request
         .as_ref()
         .and_then(|(_, event)| Prompt::from_event(event.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentError, Caption, Key, error_caption};
+    use oven_llm::ProviderError;
+
+    #[test]
+    fn authentication_toast_omits_response_body() {
+        let error = AgentError::from(ProviderError::Auth("sensitive response".into()));
+        assert_eq!(
+            error_caption(&error.to_string()).as_ref(),
+            &Caption::Local(Key::CredentialRejected)
+        );
+        assert_eq!(
+            error_caption("request timeout").as_ref(),
+            &Caption::Original("request timeout".into())
+        );
+    }
 }
