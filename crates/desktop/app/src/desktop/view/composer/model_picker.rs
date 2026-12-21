@@ -304,17 +304,7 @@ impl Desktop {
             .flex_1()
             .gap_3()
             .p_6()
-            .child(
-                bar()
-                    .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
-                    .child(div().flex_1())
-                    .child(
-                        self.panel_button("setup", self.t(Key::Configure), Panel::Providers, cx)
-                            .bg(rgb(t.surface))
-                            .flex_row_reverse()
-                            .child(Icon::New.draw(16.)),
-                    ),
-            )
+            .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
             .child(
                 t.muted(format!(
                     "{}   {}",
