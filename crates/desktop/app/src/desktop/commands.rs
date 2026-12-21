@@ -304,7 +304,7 @@ impl Desktop {
             && self.preview.is_none();
         let workspace = free && !self.in_settings() && !self.branching && self.deleting.is_none();
         let project = workspace && chat.is_some() && !self.navigation.loading();
-        let composer = project && chat.is_some_and(|c| c.pending().is_none());
+        let composer = project && chat.is_some_and(|c| c.showing_draft());
         let root = root
             .on_action(cx.listener(|s, _: &Close, w, cx| {
                 if s.confirm_window_close(w, cx) {

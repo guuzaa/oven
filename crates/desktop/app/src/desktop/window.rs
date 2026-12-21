@@ -167,11 +167,11 @@ impl Desktop {
         // lookups remain cancellable through the normal navigation path.
         if let Ok(project) = opening.try_recv() {
             if let Some(project) = project {
-                let id = desktop.navigation.begin(None).unwrap();
+                let id = desktop.navigation.begin_startup();
                 desktop.resume_open(id, project, cx);
             }
         } else {
-            let id = desktop.navigation.begin(None).unwrap();
+            let id = desktop.navigation.begin_startup();
             Self::on_task(opening, cx, move |s, result, cx| {
                 if let Ok(Some(project)) = result {
                     s.resume_open(id, project, cx);

@@ -231,21 +231,40 @@ fn file_mentions(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_overlay(cx: &mut TestAppContext) {
+fn settings_page(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     let (recording, baseline) = observe(&mut ui);
     let sidebar = bounds(&mut ui.cx, "sidebar");
     let settings = bounds(&mut ui.cx, "settings-nav");
     ui.cx.simulate_click(settings.center(), Default::default());
-    let dialog = bounds(&mut ui.cx, "settings-dialog");
+    let dialog = bounds(&mut ui.cx, "settings-page");
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert!(ui.cx.debug_bounds("composer").is_none());
+    assert_eq!(
+        dialog.size.width,
+        ui.cx.update(|w, _| w.viewport_size().width)
+    );
     assert!(bounds(&mut ui.cx, "settings-dropdown-Replies").is_contained_within(&dialog));
     ui.cx.simulate_keystrokes("down enter");
     ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::General)));
-    assert_eq!(bounds(&mut ui.cx, "settings-dialog"), dialog);
-    ui.cx.simulate_keystrokes("escape escape");
-    assert!(ui.cx.debug_bounds("settings-dialog").is_none());
+    assert_eq!(bounds(&mut ui.cx, "settings-page"), dialog);
+    let back = bounds(&mut ui.cx, "settings-back");
+    assert!(back.center().x < dialog.center().x && back.center().y < dialog.center().y);
+    ui.cx.simulate_click(back.center(), Default::default());
+    assert!(ui.cx.debug_bounds("settings-page").is_none());
+    ui.cx.simulate_click(settings.center(), Default::default());
+    ui.step(|d, _, cx| d.show_section(Section::About, cx));
+    assert_eq!(bounds(&mut ui.cx, "settings-back"), back);
+    ui.cx.simulate_click(back.center(), Default::default());
+    assert!(ui.cx.debug_bounds("settings-page").is_none());
     assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
-    recording.stable("navigate settings", baseline);
+    assert!(
+        recording
+            .take("return from settings")
+            .last()
+            .unwrap()
+            .matches(baseline)
+    );
 }
 
 #[gpui::test]
@@ -579,4 +598,49 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
         assert!(chat.composer.attachments.is_empty());
         assert!(!chat.can_submit_message(cx));
     });
+}
+
+#[gpui::test]
+fn toast_does_not_move_the_conversation(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    ui.step(|_, _, _| {});
+    let composer = bounds(&mut ui.cx, "composer");
+    let title = bounds(&mut ui.cx, "chat-title");
+    ui.chat(|chat, _, _| chat.frame.notice = Some(("saved".into(), std::time::Instant::now())));
+    ui.step(|_, _, _| {});
+    assert!(bounds(&mut ui.cx, "global-toast").top() >= title.bottom());
+    assert_eq!(bounds(&mut ui.cx, "chat-title"), title);
+    ui.chat(|chat, _, _| chat.local_error("test failure".into()));
+    ui.step(|_, _, _| {});
+    assert!(bounds(&mut ui.cx, "global-toast").bottom() < composer.top());
+    assert_eq!(bounds(&mut ui.cx, "composer"), composer);
+}
+
+#[gpui::test]
+fn loading_surfaces_follow_navigation_and_do_not_delay_ready_chats(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    let title = bounds(&mut ui.cx, "chat-title-label");
+    let startup = ui.step(|d, _, cx| {
+        cx.set_reduce_motion(true);
+        d.navigation.begin_startup()
+    });
+    ui.step(|_, _, _| {});
+    let logo = bounds(&mut ui.cx, "startup-logo");
+    let window = ui.cx.update(|w, _| w.viewport_size());
+    assert_eq!(logo.center().x, window.width / 2.);
+    assert!((logo.center().y - window.height / 2.).abs() <= px(20.));
+    let next = ui.step(|d, _, _| {
+        assert!(d.navigation.finish(startup, None));
+        d.navigation.begin(Some("next")).unwrap()
+    });
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("startup-logo").is_none());
+    bounds(&mut ui.cx, "chat-skeleton");
+    let placeholder = bounds(&mut ui.cx, "loading-title");
+    assert_eq!(placeholder.left(), title.left());
+    assert!((placeholder.center().y - title.center().y).abs() <= px(1.));
+    ui.step(|d, _, _| assert!(d.navigation.finish(next, Some("next"))));
+    ui.step(|_, _, _| {});
+    assert!(ui.cx.debug_bounds("chat-skeleton").is_none());
+    bounds(&mut ui.cx, "composer");
 }

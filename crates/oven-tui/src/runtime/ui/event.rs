@@ -130,7 +130,9 @@ impl Ui {
             Input::Images { text, images } => self
                 .transcript
                 .start_user_turn(&crate::widgets::input::image_prompt(text, images)),
-            Input::Chat(text) => self.transcript.start_user_turn(&display_user_input(text)),
+            Input::Chat(text) | Input::Edit { text, .. } => {
+                self.transcript.start_user_turn(&display_user_input(text))
+            }
             Input::Shell(command) if !command.is_empty() => {
                 self.transcript.start_shell_turn(command);
             }

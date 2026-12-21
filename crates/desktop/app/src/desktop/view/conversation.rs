@@ -32,6 +32,7 @@ struct Snapshot {
     activity: u64,
     reading: u64,
     can_branch: bool,
+    latest: bool,
     // While following, the top offset is an output of layout. Comparing it
     // with the previous frame forces a second layout after every append.
     offset: Option<ListOffset>,
@@ -49,6 +50,7 @@ impl Snapshot {
             activity: c.activity.revision,
             reading: c.reading.revision,
             can_branch: desktop.can_branch(c),
+            latest: c.reading.glass.latest.get().is_some(),
             offset: (!c.list.is_following_tail()).then(|| c.list.logical_scroll_top()),
         }
     }
@@ -156,6 +158,7 @@ impl Render for Transcript {
             let listener = transcript.clone();
             div()
                 .w_full()
+                .when(index == 0, |b| b.pt(px(ui::HEADER)))
                 .on_scroll(move |event, w, cx| {
                     let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
                 })

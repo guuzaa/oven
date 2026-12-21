@@ -790,3 +790,45 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
     ui.chat(|chat, _, _| chat.frame.response = None);
     assert!(ui.cx.debug_bounds("cache-hit").is_none());
 }
+
+#[gpui::test]
+fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, cx| {
+        chat.tx = tx;
+        let mut frame = chat.frame.clone();
+        frame.levels.session.id = Some("saved".into());
+        frame.levels.session.persisted = true;
+        let mut row = Row::new(RowKind::User, "original");
+        row.message_index = Some(0);
+        row.timestamp_ms = Some(42);
+        let history = Arc::make_mut(&mut frame.history);
+        history.rows = vec![Arc::new(row)];
+        history.message_count = 1;
+        chat.update(frame, cx);
+        chat.composer
+            .draft
+            .update(cx, |f, cx| f.set("draft".into(), cx));
+    });
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    ui.cx.simulate_keystrokes("x escape");
+    ui.chat(|chat, w, cx| {
+        assert!(chat.composer.edit.is_none());
+        assert!(chat.composer.draft.read(cx).focus.is_focused(w));
+        assert_eq!(chat.composer.draft.read(cx).text, "draft");
+    });
+    assert!(rx.try_recv().is_err());
+    ui.step(|d, w, cx| d.message_action(0, Key::Edit, w, cx));
+    ui.cx.simulate_keystrokes("shift-enter x");
+    assert!(rx.try_recv().is_err());
+    ui.cx.simulate_keystrokes("enter");
+    assert!(matches!(rx.try_recv(), Ok(Command::Submit {
+        input: oven_app::Input::Edit { index: 0, timestamp: 42, text, .. }
+    }) if text == "original\nx"));
+    assert!(rx.try_recv().is_err());
+    ui.chat(|chat, _, cx| {
+        assert!(chat.composer.edit.is_none());
+        assert_eq!(chat.composer.input().read(cx).text, "draft");
+    });
+}

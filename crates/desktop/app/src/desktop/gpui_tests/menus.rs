@@ -338,11 +338,74 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
 fn window_menu_navigates_back_and_dispatches_to_the_focused_chat(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| d.toggle_app_menu(cx));
+    ui.cx.simulate_keystrokes("down right");
+    #[cfg(debug_assertions)]
+    assert!(ui.cx.debug_bounds("app-menu-1-0").is_some());
     ui.cx
-        .simulate_keystrokes("down enter left down down down enter down enter");
+        .simulate_keystrokes("left down down down enter down enter");
     ui.step(|d, _, _| {
         assert!(d.app_menu.is_none());
         assert!(!d.sidebar.open);
+    });
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn windows_shortcuts_only_show_bound_keys(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|_, w, cx| {
+        use commands::app_menu::shortcut;
+        assert_eq!(shortcut(&commands::NewChat, w, cx), "Ctrl+N");
+        assert_eq!(shortcut(&commands::Reveal, w, cx), "Ctrl+Shift+R");
+        assert_eq!(shortcut(&commands::FullScreen, w, cx), "F11");
+        assert_eq!(shortcut(&commands::Terminal, w, cx), "");
+    });
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_settings_keeps_menus_without_sidebar_toggle(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| d.show_settings(cx));
+    assert!(ui.cx.debug_bounds("toggle-sidebar").is_none());
+    for menu in [
+        "window-menu-0",
+        "window-menu-1",
+        "window-menu-2",
+        "window-menu-3",
+        "window-menu-4",
+        "window-menu-5",
+        "window-menu-6",
+    ] {
+        assert!(ui.cx.debug_bounds(menu).is_some());
+    }
+    let view = ui.cx.debug_bounds("window-menu-3").unwrap();
+    ui.cx.simulate_click(view.center(), Default::default());
+    assert!(ui.cx.debug_bounds("app-menu-1-0").is_some());
+    ui.cx.simulate_keystrokes("escape");
+    assert!(ui.cx.debug_bounds("settings-page").is_some());
+}
+
+#[cfg(all(windows, debug_assertions))]
+#[gpui::test]
+fn windows_menu_opens_beside_hovered_row(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let view = ui.cx.debug_bounds("window-menu-3").unwrap();
+    ui.cx.simulate_click(view.center(), Default::default());
+    let appearance = ui.cx.debug_bounds("app-menu-1-4").unwrap();
+    ui.cx
+        .simulate_mouse_move(appearance.center(), None, Default::default());
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    assert_eq!(ui.cx.debug_bounds("app-menu-1-4"), Some(appearance));
+    let child = ui.cx.debug_bounds("app-menu-2-0").unwrap();
+    assert!(child.left() >= appearance.right());
+    assert_eq!(child.top(), appearance.top());
+    ui.cx
+        .simulate_mouse_move(child.center(), None, Default::default());
+    let light = ui.cx.debug_bounds("app-menu-2-1").unwrap();
+    ui.cx.simulate_click(light.center(), Default::default());
+    ui.step(|d, _, cx| {
+        assert!(d.app_menu.is_none());
+        assert_eq!(cx.global::<General>().appearance, Appearance::Light);
     });
 }
 

@@ -1,9 +1,24 @@
 use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
-use crate::i18n::Key;
+use crate::i18n::{Caption, Key};
 use oven_app::{
-    AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput, TurnEvent,
+    AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
+    TurnEvent,
 };
 use std::{sync::Arc, time::Instant};
+
+fn error_caption(message: &str) -> Arc<Caption> {
+    let detail = message.strip_prefix("agent error: ").unwrap_or(message);
+    Arc::new(
+        if detail == AgentError::API_KEY_REJECTED
+            || detail.starts_with("provider: authentication failed:")
+            || detail.starts_with("API key rejected:")
+        {
+            Key::CredentialRejected.into()
+        } else {
+            message.to_owned().into()
+        },
+    )
+}
 
 fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Row>)]) -> Arc<History> {
     let mut history = base.clone();
@@ -94,7 +109,7 @@ impl Projection {
                 self.start_input(queued.clone());
             }
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
-                self.frame.error = Some(Arc::new(message.clone().into()))
+                self.frame.error = Some(error_caption(message))
             }
             AppEventKind::Notification { text } => {
                 self.frame.notice = Some((text.clone(), Instant::now()))
@@ -140,7 +155,7 @@ impl Projection {
                 }
                 AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
-                    self.frame.error = Some(Arc::new(error.to_string().into()))
+                    self.frame.error = Some(error_caption(&error.to_string()))
                 }
                 AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, a.at, event),
                 _ => {}
@@ -158,7 +173,7 @@ impl Projection {
 
     fn start_input(&mut self, queued: QueuedInput) {
         let row = match queued.input {
-            Input::Chat(text) => Row::new(RowKind::User, text),
+            Input::Chat(text) | Input::Edit { text, .. } => Row::new(RowKind::User, text),
             Input::Images { text, images } => Row::with_images(text, images),
             Input::Slash { name, args } => {
                 Row::new(RowKind::User, format!("/{name} {args}").trim_end())
@@ -179,7 +194,10 @@ impl Projection {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
             Ok(CommandResult::Submitted(queued))
-                if matches!(&queued.input, Input::Chat(_) | Input::Images { .. }) =>
+                if matches!(
+                    &queued.input,
+                    Input::Edit { .. } | Input::Chat(_) | Input::Images { .. }
+                ) =>
             {
                 self.start_input(queued);
                 None
@@ -283,4 +301,23 @@ fn pending_prompt(state: &AppState) -> Option<Prompt> {
         .pending_request
         .as_ref()
         .and_then(|(_, event)| Prompt::from_event(event.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AgentError, Caption, Key, error_caption};
+    use oven_llm::ProviderError;
+
+    #[test]
+    fn authentication_toast_omits_response_body() {
+        let error = AgentError::from(ProviderError::Auth("sensitive response".into()));
+        assert_eq!(
+            error_caption(&error.to_string()).as_ref(),
+            &Caption::Local(Key::CredentialRejected)
+        );
+        assert_eq!(
+            error_caption("request timeout").as_ref(),
+            &Caption::Original("request timeout".into())
+        );
+    }
 }

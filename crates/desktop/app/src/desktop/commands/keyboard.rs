@@ -1,8 +1,7 @@
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
-    Chat, Desktop, Dropdown, EditTarget, Field, Locale, MODES, Panel, Section, preferences,
-    runtime, sidebar,
+    Chat, Desktop, Dropdown, Field, Locale, MODES, Panel, Section, preferences, runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
 
@@ -41,21 +40,16 @@ impl Desktop {
     fn chat_composing(&self, w: &Window, cx: &App) -> bool {
         self.active_chat().is_some_and(|c| {
             [
-                &c.composer.draft,
+                c.composer.input(),
                 &c.prompt.answer,
                 &c.notes.search,
                 &c.notes.description,
                 &c.notes.body,
                 &c.provider_filter,
-                &c.setup.provider,
-                &c.setup.key,
-                &c.setup.endpoint,
-                &c.setup.model,
-                &c.setup.window,
-                &c.setup.output,
                 &c.model,
             ]
-            .iter()
+            .into_iter()
+            .chain(c.setup.fields())
             .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
         })
     }
@@ -210,7 +204,7 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
-            "enter" if matches!(editor.target, EditTarget::Title(_)) => self.save_editor(cx),
+            "enter" => self.save_editor(cx),
             "escape" => self.close_editor(cx),
             _ => return,
         }
@@ -448,8 +442,15 @@ impl Desktop {
             return;
         }
         match k.key.as_str() {
+            "escape" if c.composer.expanded => {
+                c.composer.expanded = false;
+                self.refocus = true;
+            }
             "escape" if c.panel() != Panel::Chat => {
                 self.navigate_back(cx);
+            }
+            "escape" if c.composer.edit.is_some() && c.pending().is_none() => {
+                self.cancel_message_edit(cx);
             }
             "escape" => c.cancel(),
             "tab" if c.panel() == Panel::Setup => {
@@ -457,6 +458,14 @@ impl Desktop {
                 if let Some(next) = cycle_focus(&fields, k.modifiers.shift, w, cx) {
                     c.setup.reveal(fields[next], w);
                 }
+            }
+            "enter"
+                if !k.modifiers.shift
+                    && c.panel() == Panel::Chat
+                    && c.composer.edit.is_some()
+                    && c.pending().is_none() =>
+            {
+                self.confirm_message_edit(cx);
             }
             "enter" if !k.modifiers.shift => {
                 self.chat_action(i, cx, Chat::send);

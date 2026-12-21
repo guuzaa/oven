@@ -33,6 +33,7 @@ pub enum AppError {
 impl From<ProviderError> for AppError {
     fn from(err: ProviderError) -> Self {
         match &err {
+            ProviderError::Auth(_) => Self::Provider(AgentError::API_KEY_REJECTED.into()),
             ProviderError::InvalidRequest(reason) => {
                 Self::Provider(format!("invalid request: {reason}"))
             }

@@ -52,6 +52,14 @@ pub enum Input {
         name: String,
         args: String,
     },
+    /// Replace a saved prompt and everything after it in the same session.
+    Edit {
+        index: usize,
+        timestamp: u64,
+        history_len: usize,
+        question: Option<String>,
+        text: String,
+    },
     Rewind,
 }
 
@@ -64,7 +72,7 @@ impl Input {
 
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Chat(_) | Self::Images { .. } => "prompt",
+            Self::Edit { .. } | Self::Chat(_) | Self::Images { .. } => "prompt",
             Self::Shell(_) => "shell",
             Self::Slash { .. } => "slash",
             Self::Rewind => "rewind",

@@ -62,7 +62,7 @@ impl Scheduler {
                     return None;
                 };
                 let label = match &queued.input {
-                    Input::Chat(text) => text.clone(),
+                    Input::Chat(text) | Input::Edit { text, .. } => text.clone(),
                     Input::Images { text, images } => format!("[{} image(s)] {text}", images.len()),
                     Input::Slash { name, .. } => format!("/{name}"),
                     Input::Shell(command) => format!("! {command}"),

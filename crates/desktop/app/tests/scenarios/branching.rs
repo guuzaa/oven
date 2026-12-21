@@ -83,7 +83,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     }
     #[cfg(not(debug_assertions))]
     run.step("Branch the first answer", |d, _, cx| {
-        d.branch(1, None, cx);
+        d.branch(1, cx);
         Some(())
     })?;
     run.step("Then the new session retains the reply", |desktop, _, _| {
@@ -93,6 +93,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
         assert_eq!(source.frame.live.last()?.body, "后续");
         let chat = &desktop.chats[&active];
         assert_ne!(chat.frame.levels.session.id, source.frame.levels.session.id);
+        assert_eq!(chat.title(desktop.lang), "首次对话测试(1)");
         assert_eq!(chat.frame.history.rows.len(), 2);
         assert_eq!(chat.frame.history.rows.last()?.body, "流式回复");
         assert_eq!(
@@ -123,16 +124,61 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
 }
 
 fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
-    run.step("When the original prompt is edited", |desktop, w, cx| {
+    run.step(
+        "Given a separate draft with an attachment",
+        |desktop, w, cx| {
+            let chat = desktop.chats.get_mut(&desktop.active?)?;
+            chat.composer
+                .draft
+                .update(cx, |f, cx| f.set("未发送的草稿".into(), cx));
+            chat.composer
+                .attachments
+                .images
+                .push(oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap());
+            desktop.message_action(0, Key::Edit, w, cx);
+            Some(())
+        },
+    )?;
+    run.step("When the inline edit is blank", |desktop, w, cx| {
+        assert!(desktop.editor.is_none());
         let chat = &desktop.chats[&desktop.active?];
-        assert_eq!(chat.frame.history.rows.first()?.kind, RowKind::User);
-        desktop.message_action(0, Key::Edit, w, cx);
+        let input = chat.composer.input();
+        assert!(input.read(cx).focus.is_focused(w));
+        assert_eq!(input.read(cx).text, "首次对话测试");
+        input.update(cx, |f, cx| f.set("  ".into(), cx));
+        assert!(!desktop.can_confirm_edit(chat, cx));
         Some(())
+    })?;
+    #[cfg(debug_assertions)]
+    {
+        let card = run.app.debug_bounds("composer").unwrap();
+        for action in ["confirm-message-edit", "back-message-edit"] {
+            let button = run.app.debug_bounds(action).unwrap();
+            assert!(card.contains(&button.center()));
+            assert!(run.app.debug_bounds("send").is_none());
+            run.app.simulate_click(button.center(), Default::default());
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    run.app.simulate_keystrokes("escape");
+    let original = run.step("When the original prompt is edited", |desktop, w, cx| {
+        let chat = &desktop.chats[&desktop.active?];
+        assert!(chat.composer.edit.is_none());
+        assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿");
+        assert_eq!(chat.composer.attachments.images.len(), 1);
+        assert_eq!(chat.frame.history.rows.first()?.kind, RowKind::User);
+        let original = (
+            desktop.active?,
+            chat.saved_id()?.to_owned(),
+            desktop.chats.len(),
+        );
+        desktop.message_action(0, Key::Edit, w, cx);
+        Some(original)
     })?;
     let selection = run.step(
         "When the user selects the original prompt",
         |desktop, w, cx| {
-            let editor = desktop.editor.as_ref()?;
+            let editor = desktop.chats[&desktop.active?].composer.edit.as_ref()?;
             assert_eq!(editor.field.read(cx).text, "首次对话测试");
             // A freshly created editor has no hit target until its first layout.
             let bounds = editor.field.read(cx).bounds();
@@ -155,8 +201,8 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     )?;
     run.app
         .simulate_mouse_down(selection, gpui::MouseButton::Right, Default::default());
-    run.step("When the edited prompt is branched", |desktop, w, cx| {
-        let editor = desktop.editor.as_ref()?;
+    run.step("When the edited prompt is resent", |desktop, w, cx| {
+        let editor = desktop.chats[&desktop.active?].composer.edit.as_ref()?;
         assert_eq!(
             editor.field.read(cx).menu_actions(),
             [Key::Cut, Key::Copy, Key::Paste]
@@ -175,25 +221,33 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
             true
         });
         assert!(valid);
-        desktop.save_editor(cx);
         Some(())
     })?;
+    #[cfg(debug_assertions)]
+    {
+        let button = run.app.debug_bounds("confirm-message-edit").unwrap();
+        run.app.simulate_click(button.center(), Default::default());
+    }
+    #[cfg(not(debug_assertions))]
+    run.app.simulate_keystrokes("enter");
     run.step(
-        "Then the draft and original history are separate",
+        "Then the same session contains the replacement and its reply",
         |desktop, _, cx| {
             let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            assert!(
-                chat.frame.history.rows.is_empty()
-                    && chat.composer.draft.read(cx).text == "修改后的输入"
-                    && desktop.chats.values().any(|c| {
-                        c.frame
-                            .history
-                            .rows
-                            .last()
-                            .is_some_and(|r| r.body == "流式回复")
-                    }),
+            let chat = &desktop.chats[&active];
+            assert!(chat.composer.edit.is_none());
+            assert_eq!(chat.composer.last, "修改后的输入");
+            assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿");
+            assert_eq!(chat.composer.attachments.images.len(), 1);
+            if !chat.idle() || chat.frame.history.rows.first()?.body != "修改后的输入" {
+                return None;
+            }
+            assert_eq!(
+                (active, chat.saved_id()?.to_owned(), desktop.chats.len()),
+                original
             );
+            assert_eq!(chat.frame.history.rows.len(), 2);
+            assert_eq!(chat.frame.history.rows[1].kind, RowKind::Assistant);
             Some(())
         },
     )?;

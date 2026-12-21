@@ -17,14 +17,8 @@ pub fn sidebar(width: Pixels) -> Div {
 }
 
 impl Theme {
-    pub fn chat_header(self, left: Pixels) -> Div {
-        bar()
-            .debug_selector(|| "chat-header".into())
-            .w_full()
-            .h(px(HEADER))
-            .px_4()
-            .gap_1()
-            .pl(left)
+    pub fn panel_header(self, left: Pixels) -> Div {
+        bar().w_full().h(px(HEADER)).px_4().gap_1().pl(left)
     }
 
     pub fn attachment_button(self, lang: Locale) -> Stateful<Div> {

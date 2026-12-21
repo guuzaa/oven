@@ -11,59 +11,108 @@ use runtime::preferences::{Appearance, General};
 const SETTINGS_HEADER_HEIGHT: f32 = 44.;
 
 impl Desktop {
-    pub(super) fn settings_overlay(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn settings_page(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let nested = self.active_chat().filter(|c| c.in_settings());
-        let (title, content) = match nested {
-            None if matches!(self.preferences.section, None | Some(Section::General))
-                && self.preferences.dropdown.is_none() =>
-            {
-                (
-                    Key::Preferences,
-                    self.regions
-                        .general
-                        .element(self, w, cx, div().flex_1().min_h_0()),
-                )
-            }
-            None if self.preferences.section == Some(Section::Memory)
-                && self.active.is_some_and(|id| {
-                    let n = &self.chats[&id].notes;
-                    n.selected.is_none() && !n.busy && n.error.is_none()
+        let dialog = self.settings_dialog(w, cx);
+        let content = match self.preferences.section {
+            None | Some(Section::General) if self.preferences.dropdown.is_none() => self
+                .regions
+                .general
+                .element(self, w, cx, div().flex_1().min_h_0()),
+            Some(Section::Memory)
+                if self.active_chat().is_some_and(|c| {
+                    c.notes.selected.is_none() && !c.notes.busy && c.notes.error.is_none()
                 }) =>
             {
-                (
-                    Key::Preferences,
-                    self.regions
-                        .notes
-                        .element(self, w, cx, div().flex_1().min_h_0()),
-                )
+                self.regions
+                    .notes
+                    .element(self, w, cx, div().flex_1().min_h_0())
             }
-            None => (
-                Key::Preferences,
-                self.preferences_view(w, cx).into_any_element(),
-            ),
-            Some(c) => match c.panel() {
-                Panel::Providers => (Key::Providers, self.providers(w, c, cx).into_any_element()),
-                Panel::Models => (Key::Models, self.models(w, c, cx).into_any_element()),
-                Panel::Setup => (Key::Configure, self.setup(w, c, cx).into_any_element()),
-                _ => unreachable!("unexpected settings panel"),
-            },
+            _ => self.preferences_view(w, cx).into_any_element(),
         };
         let header = bar()
             .h(px(SETTINGS_HEADER_HEIGHT))
+            .flex_shrink_0()
+            .px_4()
+            .when(cfg!(target_os = "macos") && !w.is_fullscreen(), |bar| {
+                bar.pl(px(88.))
+            })
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .child(
+                t.icon_button(
+                    "settings-back",
+                    self.t(Key::BackToApp),
+                    Icon::Back.draw(18.),
+                )
+                .debug_selector(|| "settings-back".into())
+                .w(px(32.))
+                .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(16.))
+                    .child(self.t(Key::Preferences)),
+            );
+        column()
+            .relative()
+            .debug_selector(|| "settings-page".into())
+            .size_full()
+            .bg(rgb(t.page))
+            .child(header)
+            .child(content)
+            .children(dialog)
+    }
+
+    fn settings_dialog(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
+        let t = self.theme;
+        let (title, content, back) = if let Some(c) = self.active_chat().filter(|c| c.in_settings())
+        {
+            match c.panel() {
+                Panel::Providers => (Key::Providers, self.providers(w, c, cx), true),
+                Panel::Models => (Key::Models, self.models(w, c, cx), true),
+                Panel::Setup => (Key::Configure, self.setup(w, c, cx), true),
+                _ => unreachable!("unexpected settings panel"),
+            }
+        } else if let Some(id) = self.memory_chat() {
+            let c = &self.chats[&id];
+            let n = &c.notes;
+            (
+                Key::Memory,
+                self.note_detail(c, n.selected?, w, cx),
+                n.editing && !n.importing,
+            )
+        } else if self.preferences.section == Some(Section::Mcp) {
+            let ext = self
+                .preferences
+                .extension
+                .as_ref()
+                .filter(|ext| ext.editing)?;
+            let title = match &ext.server {
+                Some(form) if form.original.is_none() => Key::McpAdd,
+                _ => Key::EditMcp,
+            };
+            (title, self.mcp_editor(ext, w, cx), false)
+        } else {
+            return None;
+        };
+        let header = bar()
+            .h(px(48.))
+            .flex_shrink_0()
             .px_4()
             .border_b_1()
             .border_color(rgb(t.line))
-            .when(
-                nested.is_some() || self.preferences.section.is_some(),
-                |bar| {
-                    bar.child(
-                        t.icon_button("settings-back", self.t(Key::GoBack), Icon::Back.draw(18.))
-                            .w(px(32.))
-                            .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
-                    )
-                },
-            )
+            .when(back, |b| {
+                b.child(
+                    t.icon_button("dialog-back", self.t(Key::GoBack), Icon::Back.draw(18.))
+                        .debug_selector(|| "dialog-back".into())
+                        .w(px(32.))
+                        .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -77,38 +126,36 @@ impl Desktop {
                     self.t(Key::Dismiss),
                     Icon::Close.draw(18.),
                 )
+                .debug_selector(|| "settings-close".into())
                 .w(px(32.))
-                .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
+                .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
             );
-        ui::overlay()
-            .child(
-                ui::backdrop(0x00000066)
-                    .id("settings-backdrop")
-                    .occlude()
-                    .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
-            )
-            .child(
-                t.modal_surface()
-                    .id("settings-dialog")
-                    .debug_selector(|| "settings-dialog".into())
-                    .occlude()
-                    .size_full()
-                    .max_w(px(820.))
-                    .max_h(px(660.))
-                    .rounded(px(ui::PANEL_RADIUS))
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .overflow_hidden()
-                    .child(header)
-                    .children(nested.and_then(|c| self.alert(c, cx)))
-                    .child(
-                        column()
-                            .relative()
-                            .flex_1()
-                            .child(content)
-                            .child(ui::fade_overlay("settings-enter", t.page, 0.)),
-                    ),
-            )
+        Some(
+            ui::overlay()
+                .child(
+                    ui::backdrop(0x00000033)
+                        .bg(rgb(t.page).opacity(0.46))
+                        .id("settings-backdrop")
+                        .occlude()
+                        .on_click(cx.listener(|s, _, _, cx| s.dismiss_settings_dialog(cx))),
+                )
+                .child(
+                    t.modal_surface()
+                        .id("settings-dialog")
+                        .debug_selector(|| "settings-dialog".into())
+                        .occlude()
+                        .w(gpui::Length::Auto)
+                        .min_w(px(400.).min((w.viewport_size().width - px(48.)).max(px(0.))))
+                        .max_w(px(640.))
+                        .max_h(w.viewport_size().height * 0.85)
+                        .rounded(px(16.))
+                        .border_1()
+                        .border_color(rgb(t.line))
+                        .overflow_hidden()
+                        .child(header)
+                        .child(content.flex_auto()),
+                ),
+        )
     }
 
     pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
@@ -159,7 +206,7 @@ impl Desktop {
         let page = div().flex().size_full().flex_1().min_h_0().child(menu);
         let content = match p.section {
             None | Some(Section::General) => self.general_preferences(w, cx),
-            // The virtualized list and note detail own their scroll view.
+            // The virtualized list owns its scroll view.
             Some(Section::Memory) => {
                 if let Some(id) = self.active {
                     return page.child(self.notes_panel(w, &self.chats[&id], cx));
@@ -559,7 +606,7 @@ impl Desktop {
             if !chat.frame.levels.provider.needs_setup() {
                 let picker = chat.model_picker("");
                 if !picker.groups.is_empty() {
-                    model = model.child(self.model_groups(picker, cx));
+                    model = model.child(self.model_groups(picker, true, cx));
                 }
             }
             model = model.child(buttons);
@@ -803,6 +850,20 @@ impl Desktop {
 }
 
 impl Desktop {
+    fn extension_actions(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        bar()
+            .justify_end()
+            .child(
+                t.button("cancel-extension", self.t(Key::CancelDelete), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.edit_extension(false, cx))),
+            )
+            .child(
+                t.button("save-extension", self.t(Key::NoteSave), true)
+                    .on_click(cx.listener(|s, _, _, cx| s.save_extension(cx))),
+            )
+    }
+
     fn extension_preferences(&self, section: Section, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut content = column().gap_3();
@@ -811,58 +872,33 @@ impl Desktop {
         };
         let mcp = section == Section::Mcp;
         if mcp {
-            let title = match &ext.server {
-                Some(form) if form.original.is_none() => Key::McpAdd,
-                _ if ext.editing && ext.server.is_none() => Key::EditMcp,
-                _ => Key::Mcp,
-            };
-            content = content.child(heading(self.t(title)));
-            if !ext.editing {
-                content = content.child(t.muted(self.t(Key::McpIntro)));
-            }
+            content = content
+                .child(heading(self.t(Key::Mcp)))
+                .child(t.muted(self.t(Key::McpIntro)));
         } else {
             content = content.child(t.muted(self.t(Key::SkillHint)));
         }
-        if ext.busy {
+        if ext.busy && (!mcp || !ext.editing) {
             return content.child(t.muted(self.t(Key::Running)));
         }
-        if let Some(key) = ext.status {
+        if let Some(key) = ext.status.filter(|_| !mcp || !ext.editing) {
             content = content.child(
                 t.muted(self.t(key))
                     .when(key != Key::ConfigSaved, |d| d.text_color(rgb(t.bad))),
             );
         }
-        if ext.editing {
-            if let Some(form) = &ext.server {
-                content = content.child(self.server_form(ext, form, w, cx));
-            } else if mcp {
-                content = content
-                    .child(t.muted(self.t(Key::McpHint)))
-                    .child(t.field(&ext.fields[0], w, cx).min_h(px(128.)));
-            } else {
-                for (field, label) in
-                    ext.fields
-                        .iter()
-                        .zip([Key::SkillName, Key::NoteSummary, Key::NoteBody])
-                {
-                    content = content.child(ui::labeled_field(
-                        t.muted(self.t(label)),
-                        t.field(field, w, cx),
-                    ));
-                }
+        if !mcp && ext.editing {
+            for (field, label) in
+                ext.fields
+                    .iter()
+                    .zip([Key::SkillName, Key::NoteSummary, Key::NoteBody])
+            {
+                content = content.child(ui::labeled_field(
+                    t.muted(self.t(label)),
+                    t.field(field, w, cx),
+                ));
             }
-            return content.child(
-                bar()
-                    .justify_end()
-                    .child(
-                        t.button("cancel-extension", self.t(Key::CancelDelete), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.edit_extension(false, cx))),
-                    )
-                    .child(
-                        t.button("save-extension", self.t(Key::NoteSave), true)
-                            .on_click(cx.listener(|s, _, _, cx| s.save_extension(cx))),
-                    ),
-            );
+            return content.child(self.extension_actions(cx));
         }
         let mut buttons = bar().flex_wrap().child(
             t.button("reload-extension", self.t(Key::Reload), false)
@@ -884,7 +920,8 @@ impl Desktop {
             );
         }
         if mcp {
-            if ext.status.is_some_and(|key| key != Key::ConfigSaved)
+            if !ext.editing
+                && ext.status.is_some_and(|key| key != Key::ConfigSaved)
                 && ext.catalog.servers.is_empty()
             {
                 return content.child(buttons);

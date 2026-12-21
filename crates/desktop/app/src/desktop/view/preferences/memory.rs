@@ -92,22 +92,23 @@ impl Desktop {
                         .text_ellipsis_start(),
                 ),
             );
-        if n.busy {
+        if n.busy && n.selected.is_none() {
             return panel.child(t.muted(self.t(Key::NoteBusy)));
         }
-        if let Some(e) = &n.error {
+        if n.selected.is_none()
+            && let Some(e) = &n.error
+        {
             panel = panel.child(t.muted(e.render(self.lang)).text_color(rgb(t.bad)));
         }
-        if let Some(i) = n.selected {
-            return self.note_detail(panel, chat, i, w, cx);
-        }
-        let count = n.results.len(n.rows.len());
+        // Imported drafts are appended to rows until saved or cancelled.
+        let total = n.rows.len() - usize::from(n.importing);
+        let count = n.results.len(total);
         panel
             .child(
                 bar()
                     .child(div().flex_1().min_w_0().child(t.field(&n.search, w, cx)))
                     .child(
-                        t.muted(format!("{count} / {}", n.rows.len()))
+                        t.muted(format!("{count} / {total}"))
                             .px_2()
                             .rounded(px(ui::RADIUS))
                             .bg(rgb(t.surface)),
@@ -166,7 +167,7 @@ impl Desktop {
                 ),
             )
             .when(count == 0 && n.error.is_none(), |d| {
-                let (icon, key) = if n.rows.is_empty() {
+                let (icon, key) = if total == 0 {
                     (Icon::Folder, Key::NoteStart)
                 } else {
                     (Icon::Search, Key::NoteEmpty)
@@ -278,18 +279,18 @@ impl Desktop {
                 }
             }))
     }
-    fn note_detail(
-        &self,
-        panel: Div,
-        chat: &Chat,
-        i: usize,
-        w: &Window,
-        cx: &Context<Self>,
-    ) -> Div {
+    pub(super) fn note_detail(&self, chat: &Chat, i: usize, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let n = &chat.notes;
+        let mut panel = column().p_4().gap_2();
+        if n.busy {
+            return panel.child(t.muted(self.t(Key::NoteBusy)));
+        }
+        if let Some(e) = &n.error {
+            panel = panel.child(t.muted(e.render(self.lang)).text_color(rgb(t.bad)));
+        }
         let row = &n.rows[i];
-        let mut actions = bar().child(div().flex_1());
+        let mut actions = bar().flex_shrink_0().child(div().flex_1());
         if !n.editing {
             let id = self.active.unwrap();
             actions = actions
@@ -308,6 +309,10 @@ impl Desktop {
                     }),
                 );
         } else {
+            actions = actions.child(
+                t.button("cancel-note", self.t(Key::CancelDelete), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.navigate_back(cx))),
+            );
             if !n.importing && row.metadata.current() {
                 actions = actions.child(
                     t.button(
@@ -336,7 +341,6 @@ impl Desktop {
                     } else {
                         "note-preview"
                     })
-                    .flex_1()
                     .gap_2()
                     .overflow_y_scroll()
                     .when(!n.editing, |d| d.child(heading(row.description.clone())))

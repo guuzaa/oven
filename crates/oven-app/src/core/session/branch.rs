@@ -11,7 +11,56 @@ impl Session {
         index: usize,
         answer: Option<String>,
     ) -> Result<Option<String>, SessionError> {
+        self.branch_with_title(root, index, answer, None).await
+    }
+
+    /// Persist the branch title together with its initial history.
+    pub async fn branch_with_title(
+        &self,
+        root: &Path,
+        index: usize,
+        answer: Option<String>,
+        title: Option<String>,
+    ) -> Result<Option<String>, SessionError> {
         let mut records = self.load_records().await?;
+        Self::retain_prefix(&mut records, index, answer)?;
+        if !records
+            .iter()
+            .any(|r| matches!(r, Record::Message { message, .. } if message.role == Role::User))
+        {
+            return Ok(None);
+        }
+        records.retain(|r| !matches!(r, Record::SessionMeta(_)));
+        let root = canonical_root(root);
+        records.insert(
+            0,
+            Record::SessionMeta(SessionMeta {
+                title,
+                working_dir: Some(root.clone()),
+                root,
+                format_version: SESSION_FORMAT_VERSION,
+                created_at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64,
+            }),
+        );
+        let dir = self.path.parent().unwrap();
+        let branch = Session::resolve(dir, None).await?.lock_writer().await?;
+        let result = branch.write_branch(&records).await;
+        if let Err(e) = result {
+            let _ = fs::remove_file(branch.path()).await;
+            let _ = fs::remove_dir_all(branch.path.with_extension("assets")).await;
+            return Err(e);
+        }
+        Ok(Some(branch.id))
+    }
+
+    pub(crate) fn retain_prefix(
+        records: &mut Vec<Record>,
+        index: usize,
+        answer: Option<String>,
+    ) -> Result<(), SessionError> {
         let mut positions = records
             .iter()
             .enumerate()
@@ -38,36 +87,7 @@ impl Session {
             }
             _ => return Err(SessionError::InvalidBranch),
         }
-        if !records
-            .iter()
-            .any(|r| matches!(r, Record::Message { message, .. } if message.role == Role::User))
-        {
-            return Ok(None);
-        }
-        records.retain(|r| !matches!(r, Record::SessionMeta(_)));
-        let root = canonical_root(root);
-        records.insert(
-            0,
-            Record::SessionMeta(SessionMeta {
-                title: None,
-                working_dir: Some(root.clone()),
-                root,
-                format_version: SESSION_FORMAT_VERSION,
-                created_at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64,
-            }),
-        );
-        let dir = self.path.parent().unwrap();
-        let branch = Session::resolve(dir, None).await?.lock_writer().await?;
-        let result = branch.write_branch(&records).await;
-        if let Err(e) = result {
-            let _ = fs::remove_file(branch.path()).await;
-            let _ = fs::remove_dir_all(branch.path.with_extension("assets")).await;
-            return Err(e);
-        }
-        Ok(Some(branch.id))
+        Ok(())
     }
 
     async fn write_branch(&self, records: &[Record]) -> Result<(), SessionError> {

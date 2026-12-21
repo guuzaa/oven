@@ -180,7 +180,7 @@ impl Desktop {
         picker: ModelPicker<'_>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        self.model_groups(picker, cx)
+        self.model_groups(picker, false, cx)
             .id(id)
             .track_scroll(&c.model_scroll)
             .flex_1()
@@ -190,6 +190,7 @@ impl Desktop {
     pub(in crate::desktop::view) fn model_groups(
         &self,
         picker: ModelPicker<'_>,
+        settings_page: bool,
         cx: &Context<Self>,
     ) -> Div {
         let ModelPicker {
@@ -212,10 +213,11 @@ impl Desktop {
         }
         let id = self.active.unwrap();
         let menu = self.chats[&id].model_menu;
-        let searching = menu
-            || !query.is_empty()
-            || (!self.preferences.open && self.chats[&id].model_cursor.is_some());
-        let expanded_provider = if self.preferences.open {
+        let searching = !settings_page
+            && (menu
+                || !query.is_empty()
+                || (!self.preferences.open && self.chats[&id].model_cursor.is_some()));
+        let expanded_provider = if settings_page {
             self.preferences.expanded_provider.as_deref()
         } else {
             self.chats[&id].expanded_provider.as_deref()
@@ -295,22 +297,14 @@ impl Desktop {
         let picker = c.model_picker(&c.model.read(cx).text);
         let has_matches = !picker.groups.is_empty();
         let can_switch = c.model_cursor.is_none() && picker.valid_id();
-        let rows = self.model_list("choices", c, picker, cx);
+        let rows = self
+            .model_list("choices", c, picker, cx)
+            .when(c.in_settings(), |rows| rows.flex_auto());
         column()
             .flex_1()
             .gap_3()
             .p_6()
-            .child(
-                bar()
-                    .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
-                    .child(div().flex_1())
-                    .child(
-                        self.panel_button("setup", self.t(Key::Configure), Panel::Providers, cx)
-                            .bg(rgb(t.surface))
-                            .flex_row_reverse()
-                            .child(Icon::New.draw(16.)),
-                    ),
-            )
+            .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
             .child(
                 t.muted(format!(
                     "{}   {}",

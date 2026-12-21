@@ -9,24 +9,44 @@ use crate::desktop::workspace::Entry;
 use ui::workspace::geometry;
 const RESIZE_INSET: f32 = 5.;
 const MIN_TAB_WIDTH: f32 = 80.;
-const TAB_HEADER_ACTIONS: f32 = 123.;
+// Three action buttons, four gaps, drag handle, right inset and divider.
+const TAB_HEADER_ACTIONS: f32 = 3. * 32. + 4. * 4. + 4. + sidebar::INSET + 1.;
 
 impl Desktop {
     fn visible_dock(&self) -> Option<&Chat> {
         self.active_chat()
-            .filter(|c| c.dock.open && c.background_panel() == Panel::Chat)
+            .filter(|c| c.dock.open && !c.composer.expanded && c.background_panel() == Panel::Chat)
     }
 
-    pub(in crate::desktop) fn dock_reserved(&self, w: &Window) -> Pixels {
-        let Some(c) = self.visible_dock() else {
+    pub(in crate::desktop) fn dock_overlay(&self, w: &Window) -> bool {
+        self.visible_dock().is_some_and(|c| {
+            geometry(
+                w.viewport_size().width - self.visible_sidebar(w),
+                c.dock.width,
+                c.dock.maximized,
+            )
+            .1
+        })
+    }
+
+    fn dock_geometry(&self, w: &Window, c: &Chat) -> (Pixels, Pixels, bool) {
+        let available = w.viewport_size().width - self.visible_sidebar(w);
+        let (normal, narrow) = geometry(available, c.dock.width, false);
+        let zoom = self.chat_layout.maximize.fraction();
+        let width = normal + (available - normal) * zoom;
+        (
+            width,
+            width * self.chat_layout.dock.fraction(),
+            narrow || zoom > 0.,
+        )
+    }
+
+    pub(super) fn dock_reserved(&self, w: &Window) -> Pixels {
+        let Some(c) = self.active_chat() else {
             return px(0.);
         };
-        let (width, overlay) = geometry(
-            w.viewport_size().width - self.visible_sidebar(w),
-            c.dock.width,
-            c.dock.maximized,
-        );
-        if overlay { px(0.) } else { width }
+        let (_, visible, overlay) = self.dock_geometry(w, c);
+        if overlay { px(0.) } else { visible }
     }
 
     pub(super) fn sync_workspace_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -34,7 +54,7 @@ impl Desktop {
         if self.in_settings()
             || self.usage.is_some()
             || self.editor.is_some()
-            || self.dock_reserved(w) != px(0.)
+            || !self.dock_overlay(w)
         {
             return;
         }
@@ -42,7 +62,7 @@ impl Desktop {
             self.active_chat_mut().unwrap().dock.set_open(false);
             self.refocus = true;
         } else if !self.refocus
-            && (c.composer.draft.read(cx).focus.is_focused(w)
+            && (c.composer.input().read(cx).focus.is_focused(w)
                 || c.prompt.answer.read(cx).focus.is_focused(w)
                 || self.focus.is_focused(w))
         {
@@ -78,7 +98,10 @@ impl Desktop {
     pub(super) fn dock_drag_layer(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.active?;
         let dock = &self.visible_dock()?.dock;
-        if dock.maximized {
+        if dock.maximized
+            || self.chat_layout.maximize.fraction() > 0.
+            || self.chat_layout.dock.fraction() < 1.
+        {
             return None;
         }
         let Some(offset) = dock.drag_offset else {
@@ -160,25 +183,31 @@ impl Desktop {
                 c.dock.browser.hide();
             }
         }
-        let c = self.visible_dock()?;
+        let c = self.active_chat()?;
         let dock = &c.dock;
         let t = self.theme;
-        let (width, overlay) = geometry(
-            w.viewport_size().width - self.visible_sidebar(w),
-            dock.width,
-            dock.maximized,
-        );
+        let (width, visible, overlay) = self.dock_geometry(w, c);
+        if c.composer.expanded
+            || !dock.open && visible == px(0.)
+            || c.background_panel() != Panel::Chat
+        {
+            return None;
+        }
         let entries = c.tools(self.lang);
+        // Only the checklist scrolls directly below the tab strip. Other tools
+        // need the full area below it for their toolbars or native views.
+        let mut header_glass = None;
         let body = match &dock.active {
             None => self.launcher(c, &entries, cx).into_any_element(),
             Some(Tool::Tasks) if c.frame.levels.todos.items.is_empty() => {
                 self.dock_empty(Key::NoTasks).into_any_element()
             }
-            Some(Tool::Tasks) => column()
-                .flex_1()
-                .py_3()
-                .child(self.checklist(c).flex_1())
-                .into_any_element(),
+            Some(Tool::Tasks) => {
+                let glass = std::rc::Rc::new(glass::Glass::default());
+                let list = self.checklist(c, &glass);
+                header_glass = Some(glass);
+                list.flex_1().into_any_element()
+            }
             Some(Tool::Changes) => column()
                 .flex_1()
                 .child(
@@ -234,12 +263,26 @@ impl Desktop {
                     .into_any_element()
             }
         };
+        let floating = header_glass.is_some();
+        let header = self.header_layer(self.dock_header(w, c, width, &entries, cx), header_glass);
+        let panel = t.workspace_panel(width).track_focus(&dock.focus);
+        let panel = if floating {
+            panel.child(body).child(header)
+        } else {
+            panel.child(header).child(body)
+        };
         Some(
-            t.workspace_panel(width)
-                .track_focus(&dock.focus)
+            div()
+                .flex()
+                .flex_shrink_0()
+                .w(visible)
+                .h_full()
+                .overflow_hidden()
                 .when(overlay, |b| b.absolute().top_0().right_0().occlude())
-                .child(self.dock_header(w, c, width, &entries, cx))
-                .child(body)
+                .child(panel)
+                .when(!dock.open, |b| {
+                    b.child(div().absolute().inset_0().occlude())
+                })
                 .into_any_element(),
         )
     }
@@ -252,7 +295,10 @@ impl Desktop {
         tabs: Stateful<Div>,
         cx: &Context<Self>,
     ) -> Div {
-        let header = self.theme.workspace_header(inset);
+        let header = self
+            .theme
+            .panel_header(inset)
+            .debug_selector(|| "workspace-header".into());
         let dock = &c.dock;
         #[cfg(any(target_os = "macos", windows))]
         let header = if self.browser_unobscured() && dock.browser.controlling() {
@@ -281,7 +327,7 @@ impl Desktop {
         let inset = if max {
             sidebar::header_padding(w, self.visible_sidebar(w))
         } else {
-            px(9.)
+            px(sidebar::INSET)
         };
         let available = width - inset - px(TAB_HEADER_ACTIONS);
         let compact = available < px((MIN_TAB_WIDTH + 4.) * dock.tabs.len() as f32);
@@ -329,9 +375,11 @@ impl Desktop {
                 tabs.child(
                     bar()
                         .when(!icon_only, |b| b.flex_shrink(1.).min_w(px(MIN_TAB_WIDTH)))
-                        .rounded(px(7.))
+                        .rounded_full()
                         .gap_0()
-                        .when(active, |b| b.bg(rgb(t.faint)))
+                        .when(active, |b| {
+                            b.bg(rgb(t.faint)).font_weight(FontWeight::SEMIBOLD)
+                        })
                         .child(
                             t.control(("workspace-tab", i))
                                 .flex_shrink(1.)
@@ -341,6 +389,7 @@ impl Desktop {
                                 .debug_selector(move || format!("workspace-tab-{i}"))
                                 .tooltip(ui::hint(t, label.clone()))
                                 .h(px(30.))
+                                .rounded_full()
                                 .pl_1()
                                 .when(icon_only, |b| b.w(px(24.)))
                                 .gap_1()
@@ -382,10 +431,11 @@ impl Desktop {
                 t.icon_button(
                     "workspace-add",
                     self.t(Key::OpenTool),
-                    Icon::Plus.draw(15.).text_color(rgb(t.muted)),
+                    Icon::Plus.draw(18.).text_color(rgb(t.muted)),
                 )
                 .debug_selector(|| "workspace-add".into())
-                .size(px(28.))
+                .w(px(32.))
+                .h(px(30.))
                 .on_click(cx.listener(|s, _, w, cx| s.select_tool(None, w, cx))),
             )
             .child(
@@ -404,11 +454,12 @@ impl Desktop {
                         Key::MaximizeTool
                     }),
                     (if max { Icon::Restore } else { Icon::Maximize })
-                        .draw(16.)
-                        .text_color(rgb(t.ink)),
+                        .draw(18.)
+                        .text_color(rgb(t.muted)),
                 )
                 .debug_selector(|| "workspace-max".into())
-                .size(px(30.))
+                .w(px(32.))
+                .h(px(30.))
                 .on_click(cx.listener(move |s, _, w, cx| {
                     let dock = &mut s.chats.get_mut(&id).unwrap().dock;
                     dock.maximized = !dock.maximized;
@@ -675,7 +726,7 @@ impl Desktop {
                             c.composer
                                 .draft
                                 .update(cx, |f, cx| f.set(value.clone(), cx));
-                            if s.dock_reserved(w) == px(0.) {
+                            if s.dock_overlay(w) {
                                 s.chats
                                     .get_mut(&s.active.unwrap())
                                     .unwrap()

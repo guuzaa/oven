@@ -469,6 +469,21 @@ impl Desktop {
         }
         cx.notify()
     }
+    pub(super) fn dismiss_settings_dialog(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.memory_chat() {
+            let notes = &mut self.chats.get_mut(&id).unwrap().notes;
+            if !notes.busy {
+                notes.select(None, cx);
+                self.refocus = true;
+                cx.notify();
+            }
+        } else if self.preferences.section == Some(Section::Mcp) {
+            self.edit_extension(false, cx);
+        } else {
+            self.show_settings(cx);
+        }
+    }
+
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.leave_memory();
         if let Some(chat) = self.active_chat_mut() {

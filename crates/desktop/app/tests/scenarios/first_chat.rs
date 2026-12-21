@@ -40,7 +40,11 @@ fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
             if chat.setup.configuring {
                 return None;
             }
-            assert!(chat.error().is_some());
+            assert_eq!(
+                chat.error()?.render(desktop.lang),
+                desktop.lang.get(Key::CredentialRejected)
+            );
+            assert_eq!(chat.setup.invalid.as_ref(), Some(&chat.setup.key));
             assert_eq!(chat.panel(), Panel::Setup);
             assert_eq!(chat.setup.key.read(cx).text, "rejected");
             assert!(chat.frame.levels.provider.needs_setup());

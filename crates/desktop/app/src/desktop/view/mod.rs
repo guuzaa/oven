@@ -1,9 +1,12 @@
 mod composer;
 pub(super) mod conversation;
+mod glass;
 mod header;
 pub(super) mod layout;
+mod loading;
 mod markdown;
 mod message_actions;
+mod notifications;
 mod onboarding;
 mod preferences;
 mod regions;
@@ -155,96 +158,40 @@ impl Desktop {
         )
     }
 
-    fn retry_open(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.failed_open.take() {
-            self.start_open(request, cx)
-        }
-    }
-
-    fn error_bar(
-        &self,
-        id: &'static str,
-        copy_id: &'static str,
-        message: String,
-        max_height: f32,
-    ) -> Div {
-        let t = self.theme;
-        bar()
-            .bg(rgb(t.removed))
-            .text_color(rgb(t.bad))
-            .child(
-                div()
-                    .id(id)
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .max_h(px(max_height))
-                    .child(message.clone()),
-            )
-            .child(
-                t.icon_button(copy_id, self.t(Key::CopyError), Icon::Copy.draw(15.))
-                    .w(px(30.))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
-                    }),
-            )
-    }
-
-    fn open_error(&self, cx: &Context<Self>) -> Option<Div> {
-        let t = self.theme;
-        let message = self.error.as_ref()?.render(self.lang);
-        Some(
-            self.error_bar("open-error", "copy-open-error", message, 60.)
-                .p_2()
-                .when(self.failed_open.is_some(), |b| {
-                    b.child(
-                        t.button("retry", self.t(Key::Retry), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.retry_open(cx))),
-                    )
-                })
-                .child(
-                    t.icon_button("dismiss", self.t(Key::Dismiss), Icon::Close.draw(16.))
-                        .w(px(30.))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            s.error = None;
-                            s.failed_open = None;
-                            cx.notify()
-                        })),
-                ),
-        )
-    }
-
-    fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
-        let message = c.error()?.render(self.lang);
-        let max_height = if c.pending().is_some() { 34. } else { 64. };
-        let mut alert = self
-            .error_bar("issue", "copy-issue", message, max_height)
-            .mx_5()
-            .px_3()
-            .py_1()
-            .rounded_lg();
-        if !c.composer.last.is_empty()
-            && c.panel() == Panel::Chat
-            && c.idle()
-            && c.composer.draft.read(cx).text.is_empty()
-            && c.composer.attachments.is_empty()
+    fn control_tint(&self) -> Rgba {
+        let page = rgb(self.theme.page);
+        #[cfg(target_os = "macos")]
         {
-            alert =
-                alert.child(
-                    self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
-                        if c.composer.draft.read(cx).text.is_empty() && c.idle() {
-                            c.composer
-                                .draft
-                                .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
-                        }
-                    }),
-                );
+            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            if workspace.accessibilityDisplayShouldReduceTransparency()
+                || workspace.accessibilityDisplayShouldIncreaseContrast()
+            {
+                return page;
+            }
         }
-        Some(alert.child(
-            self.action("clear", self.t(Key::Dismiss), false, cx, |c, _| {
-                c.dismiss_error()
-            }),
-        ))
+        page.opacity(0.52)
+    }
+
+    fn header_layer(
+        &self,
+        content: impl IntoElement,
+        overlay: Option<std::rc::Rc<glass::Glass>>,
+    ) -> Div {
+        div()
+            .h(px(ui::HEADER))
+            .w_full()
+            .flex_shrink_0()
+            .when_some(overlay, |b, glass| {
+                b.absolute()
+                    .top_0()
+                    .left_0()
+                    .block_mouse_except_scroll()
+                    .bg(self.control_tint())
+                    .on_children_prepainted(move |children, _, _| {
+                        glass.header.set(children.first().copied());
+                    })
+            })
+            .child(content)
     }
 
     fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
@@ -267,27 +214,24 @@ impl Desktop {
                     .border_b_1()
                     .border_color(rgb(t.line).opacity(0.7)),
             );
-        if active.is_some() {
-            main = main.child(self.regions.header.element(
-                self,
-                w,
-                cx,
-                div().h(px(ui::HEADER)).flex_shrink_0(),
-            ));
-        }
-        if self.navigation.loading() || self.branching {
-            main = main.child(t.muted(self.t(Key::Opening)).p_3());
-        }
-        main = main.children(self.open_error(cx));
         if let Some(chat) = active {
-            if !chat.in_settings() {
-                main = main.children(self.alert(chat, cx));
-            }
-            main = main.child(self.workspace(w, chat, cx));
+            let overlay = chat.background_panel() == Panel::Chat && !chat.show_empty_chat();
+            let header = self.header_layer(
+                self.regions.header.element(self, w, cx, div().size_full()),
+                overlay.then(|| chat.reading.glass.clone()),
+            );
+            let workspace = self.workspace(w, chat, cx);
+            main = if overlay {
+                main.child(workspace).child(header)
+            } else {
+                main.child(header).child(workspace)
+            };
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
-        main
+        main.when(self.navigation.loading() || self.branching, |b| {
+            b.child(self.loading_chat(w, cx))
+        })
     }
 
     fn workspace(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
@@ -309,15 +253,13 @@ impl Desktop {
                 )
                 .child(self.messages(chat, cx)),
             Panel::Chat => {
+                let composer = self.composer(w, chat, cx);
                 let body = if chat.show_empty_chat() {
                     self.empty_chat(chat, cx).into_any_element()
                 } else {
                     self.messages(chat, cx)
                 };
-                column()
-                    .flex_1()
-                    .child(body)
-                    .child(self.composer(w, chat, cx))
+                column().flex_1().child(body).child(composer)
             }
         };
         let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);
@@ -348,24 +290,12 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
-        self.advance_sidebar(w, cx);
+        self.advance_panels(w, cx);
         self.sync_workspace_focus(w, cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let active = self.active_chat();
-        let mut main = self.main_panel(w, active, cx);
-        let dock = self.dock_view(w, cx);
-        if dock.is_some() && self.dock_reserved(w) == px(0.) {
-            main = main
-                .relative()
-                .child(div().absolute().inset_0().occlude().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|s, _, w, cx| {
-                        s.toggle_dock(w, cx);
-                        cx.stop_propagation();
-                    }),
-                ));
-        }
+        let expanded = active.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
         let root = div()
             .size_full()
             .flex()
@@ -381,9 +311,34 @@ impl Render for Desktop {
             )
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key));
-        let root = if let Some(guide) = &self.guide {
+        let root = if self.navigation.starting && self.guide.is_none() && !self.in_settings() {
+            root.child(self.startup_surface(cx))
+        } else if let Some(guide) = &self.guide {
             root.child(self.onboarding(w, guide, cx))
+        } else if self.in_settings() {
+            for chat in self.chats.values() {
+                chat.dock.browser.hide();
+            }
+            root.capture_key_down(cx.listener(Self::app_menu_key))
+                .child(self.settings_page(w, cx))
         } else {
+            let mut main = if let Some(chat) = active.filter(|_| expanded) {
+                self.composer(w, chat, cx)
+            } else {
+                self.main_panel(w, active, cx)
+            };
+            let dock = self.dock_view(w, cx);
+            if self.dock_overlay(w) {
+                main = main
+                    .relative()
+                    .child(div().absolute().inset_0().occlude().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|s, _, w, cx| {
+                            s.toggle_dock(w, cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+            }
             root.capture_key_down(cx.listener(Self::app_menu_key))
                 .capture_key_down(cx.listener(Self::menu_key))
                 .capture_key_down(cx.listener(Self::image_key))
@@ -393,32 +348,32 @@ impl Render for Desktop {
                         app.reading_mut().end_drag();
                     }
                 }))
-                .when(visible > px(0.), |root| {
+                .when(!expanded && visible > px(0.), |root| {
                     root.child(self.sidebar_frame(w, visible, cx))
                 })
                 .child(main)
                 .children(dock)
-                .when(!cfg!(windows) && active.is_some(), |root| {
+                .when(!cfg!(windows) && active.is_some() && !expanded, |root| {
                     root.child(self.sidebar_toggle(w, visible, cx))
                 })
-                .children(self.resize_layer(cx))
-                .children(self.dock_drag_layer(w, cx))
+                .when(!expanded, |root| {
+                    root.children(self.resize_layer(cx))
+                        .children(self.dock_drag_layer(w, cx))
+                })
                 .when(self.sidebar.filtering, |root| {
                     root.child(self.search_overlay(cx))
                 })
                 .children(self.popup(cx))
-                .children(self.message_editor(w, cx))
+                .children(self.rename_editor(w, cx))
                 .when_some(self.usage.as_ref(), |root, panel| {
                     root.child(self.usage_overlay(panel, w, cx))
-                })
-                .when(self.in_settings(), |root| {
-                    root.child(self.settings_overlay(w, cx))
                 })
         };
         #[cfg(test)]
         let root = root
             .children(probe)
             .children(scenarios::observation::probe(cx));
+        let root = root.children(self.toast(cx));
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
         let root = root.when_some(self.preview.clone(), |root, image| {
             root.child(self.image_preview(image, cx))
@@ -436,11 +391,15 @@ impl Render for Desktop {
                 && self.editor.is_none()
                 && self.usage.is_none()
                 && self.preview.is_none()
-                && !self.in_settings()
             {
-                title = title
-                    .child(self.sidebar_toggle(w, visible, cx))
-                    .children(self.menu_buttons(cx));
+                let menu_left = if self.in_settings() || expanded {
+                    title = title.pl(px(8.));
+                    px(8.)
+                } else {
+                    title = title.child(self.sidebar_toggle(w, visible, cx));
+                    px(40.) // Sidebar toggle including its margins.
+                };
+                title = title.children(self.menu_buttons(menu_left, cx));
             }
             title = title
                 .child(

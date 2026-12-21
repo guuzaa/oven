@@ -43,25 +43,30 @@ fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    run.step(
-        "Then the new model is ready in the conversation",
-        |d, _, _| {
-            let chat = &d.chats[&d.active?];
-            if !chat.idle() {
-                return None;
-            }
-            assert_eq!(chat.panel(), Panel::Chat);
-            assert_eq!(chat.frame.levels.model, "fixture/first");
-            assert!(
-                chat.frame
-                    .levels
-                    .models
-                    .iter()
-                    .any(|m| m.id == "fixture/first")
-            );
-            Some(())
-        },
-    )
+    run.step("Then saving returns to model settings", |d, _, _| {
+        let chat = &d.chats[&d.active?];
+        if !chat.idle() {
+            return None;
+        }
+        assert!(d.preferences.open);
+        assert_eq!(d.preferences.section, Some(Section::Models));
+        assert_eq!(chat.panel(), Panel::Chat);
+        assert_eq!(chat.frame.levels.model, "fixture/first");
+        assert!(
+            chat.frame
+                .levels
+                .models
+                .iter()
+                .any(|m| m.id == "fixture/first")
+        );
+        Some(())
+    })?;
+    run.click_setting(
+        "settings-back",
+        if cfg!(target_os = "macos") { 104. } else { 32. },
+        22.,
+    );
+    Ok(())
 }
 
 fn review(run: &mut Scenario) -> anyhow::Result<()> {

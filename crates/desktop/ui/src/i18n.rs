@@ -298,9 +298,9 @@ catalog! {
     ShowWorkspace:"展开工作区","Show workspace","ワークスペースを表示","작업 공간 표시";
     HideWorkspace:"收起工作区","Hide workspace","ワークスペースを隠す","작업 공간 숨기기";
     ProjectActions:"项目操作","Project actions","プロジェクト操作","프로젝트 메뉴";
-    EditBranch:"在新分支中修改","Edit in a new branch","新しい分岐で編集","새 분기에서 수정";
-    BranchHint:"原对话会保留。改好的消息会存为草稿，等你发送。","Your edit opens as a draft. The original chat stays unchanged.","編集したメッセージは下書きになります。元のチャットはそのまま残ります。","수정한 메시지는 초안으로 열립니다. 원래 채팅은 그대로 남습니다.";
-    CreateBranch:"创建分支","Create branch","分岐を作成","분기 만들기";
+    EditSend:"编辑并重新发送","Edit and resend","編集して再送信","수정 후 다시 보내기";
+    ConfirmEdit:"确认","Confirm","確定","확인";
+    EditHint:"重新发送会替换这条消息，并移除之后的所有消息。","Resending replaces this message and removes all later messages.","再送信するとこのメッセージが置き換わり、以降のメッセージが削除されます。","다시 보내면 이 메시지가 교체되고 이후 메시지가 모두 삭제됩니다.";
     ChatActions:"对话操作","Chat actions","チャット操作","채팅 메뉴";
     Queued:"待发送","Queued","送信待ち","전송 대기";
     Unqueue:"取消排队","Remove from queue","送信待ちから削除","대기열에서 제거";
@@ -313,6 +313,7 @@ catalog! {
     SearchLabel:"搜索","Search","検索","검색";
     Search:"搜索项目或对话","Search projects and chats","プロジェクトやチャットを検索","프로젝트 및 채팅 검색";
     NoMatch:"未找到匹配的项目或对话","No matching projects or chats","該当する項目がありません","검색 결과 없음";
+    LoadingChat:"正在加载会话…","Loading conversation…","会話を読み込み中…","대화 불러오는 중…";
     Opening:"正在打开项目…","Opening project…","プロジェクトを開いています…","프로젝트 여는 중…";
     NoDirectory:"项目目录不可用","Project folder is unavailable","プロジェクトフォルダを利用できません","프로젝트 폴더를 사용할 수 없습니다";
     NoStore:"找不到保存对话的目录","Session storage is unavailable","チャットの保存先が見つかりません","채팅 저장소를 찾을 수 없습니다";
@@ -342,7 +343,13 @@ catalog! {
     ApiCredential:"API Key","API key","API キー","API 키";
     Endpoint:"https://…/v1","https://…/v1","https://…/v1","https://…/v1";
     InvalidProvider:"请填写服务商名称，不能包含空格、/、: 或 =。","Enter a provider name without spaces, /, : or =.","スペース、/、:、= を含まないプロバイダー名を入力してください。","공백, /, :, = 없이 제공업체 이름을 입력하세요.";
+    CredentialRejected:"提供商拒绝了请求。请检查 API Key、接口地址和访问权限。","The provider rejected the request. Check your API key, endpoint and permissions.","認証に失敗しました。API キー、接続先、権限を確認してください。","인증에 실패했습니다. API 키, 주소 및 권한을 확인하세요.";
     InvalidCredential:"请输入不含空格的 API Key。","Enter an API key without spaces.","スペースを含まない API キーを入力してください。","공백 없이 API 키를 입력하세요.";
+    AddUrl:"添加备用地址","Add alternate URL","予備の URL を追加","대체 URL 추가";
+    ActivateUrl:"设为当前地址","Use this URL","この URL を使用","이 URL 사용";
+    RemoveUrl:"移除地址","Remove URL","URL を削除","URL 삭제";
+    DuplicateUrl:"该地址已经添加。","This URL is already listed.","追加済みの URL です。","이미 추가된 URL입니다.";
+    AlternateUrl:"备用地址（仅手动切换）","Alternate URL (manual switch only)","予備の URL（手動切替のみ）","대체 URL (수동 전환만 가능)";
     InvalidUrl:"请填写有效的 HTTP 或 HTTPS 服务地址，不能包含查询参数或片段。","Enter a valid HTTP or HTTPS base URL without a query or fragment.","クエリやフラグメントを含まない有効な HTTP または HTTPS URL を入力してください。","쿼리나 프래그먼트가 없는 유효한 HTTP 또는 HTTPS 주소를 입력하세요.";
     Connecting:"正在连接模型服务…","Connecting to provider…","プロバイダーに接続中…","제공업체에 연결 중…";
     WaitForTurn:"本轮结束后可保存","Save when the turn finishes","ターン終了後に保存できます","턴 종료 후 저장 가능";
@@ -352,6 +359,7 @@ catalog! {
     Switch:"使用输入的 ID","Use typed ID","入力した ID を使用","입력한 ID 사용";
     Configure:"添加模型","Add model","モデルを追加","모델 추가";
     GoBack:"返回","Back","戻る","뒤로";
+    BackToApp:"返回应用","Back to app","アプリに戻る","앱으로 돌아가기";
     Back:"返回对话","Back to chat","チャットに戻る","채팅으로 돌아가기";
     Dismiss:"关闭","Dismiss","閉じる","닫기";
     Restore:"恢复输入","Restore draft","下書きを復元","초안 복원";
@@ -444,6 +452,8 @@ catalog! {
     Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm","↑ ↓ 選択   ·   Enter 確定","↑ ↓ 선택   ·   Enter 확인";
     CopyError:"复制完整错误信息","Copy full error","エラー全文をコピー","전체 오류 복사";
     Copy:"复制","Copy","コピー","복사";
+    ExpandComposer:"全屏编辑","Expand editor","全画面で編集","전체 화면 편집";
+    CollapseComposer:"退出全屏编辑 (Esc)","Exit expanded editor (Esc)","全画面編集を終了 (Esc)","전체 화면 편집 종료 (Esc)";
     Expand:"展开","Expand","展開","펼치기";
     Collapse:"收起","Collapse","折りたたむ","접기";
     Failed:"失败","Failed","失敗","실패";

@@ -100,7 +100,14 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )?;
-    click_section(run, Section::General);
+    // A section change from the app menu can still interrupt a modal draft.
+    run.step(
+        "When switching sections programmatically",
+        |desktop, _, cx| {
+            desktop.show_section(Section::General, cx);
+            Some(())
+        },
+    )?;
     run.step("When returning from General", |desktop, _, _| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -109,7 +116,10 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
         assert_eq!(chat.panel(), Panel::Chat);
         Some(())
     })?;
-    click_section(run, Section::Memory);
+    let index = Section::available(true)
+        .position(|item| item == Section::Memory)
+        .unwrap();
+    run.click_setting("settings-section-Memory", 100., 110. + 46. * index as f32);
     run.step("Then the draft and focus survive", |desktop, w, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;
@@ -167,16 +177,4 @@ fn check_note_list(notes: &mut crate::desktop::preferences::memory::Notes) -> bo
     let empty = notes.results.len(count) == 0;
     notes.filter(None);
     empty
-}
-
-fn click_section(run: &mut Scenario, section: Section) {
-    let index = Section::available(true)
-        .position(|item| item == section)
-        .unwrap();
-    let selector = match section {
-        Section::General => "settings-section-General",
-        Section::Memory => "settings-section-Memory",
-        _ => unreachable!(),
-    };
-    run.click_setting(selector, 100., 110. + 46. * index as f32);
 }

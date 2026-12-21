@@ -302,6 +302,10 @@ fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
         });
         d.sidebar.activate(&root);
         assert!(d.groups(cx)[0].chats.is_empty());
+        assert!(!d.groups(cx)[0].expanded);
+        d.sidebar.toggle_folder(&root);
+        d.sidebar.toggle_folder(&root);
+        assert!(!d.groups(cx)[0].expanded);
         let other = fixture::add_chat(d, cx);
         d.chats.get_mut(&other).unwrap().root = "another".into();
         d.open(root.clone(), None, cx);
@@ -462,5 +466,42 @@ fn draft_pins_follow_saved_frames_and_history_after_a_short_turn(cx: &mut TestAp
             unreachable!()
         };
         assert_eq!(ids, ["first".to_owned(), "fast".to_owned()].into());
+    });
+}
+
+#[gpui::test]
+fn new_chat_title_uses_the_first_free_project_suffix(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let i = d.active.unwrap();
+        let chat = d.chats.get_mut(&i).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        chat.rename = Some(tx);
+        let mut frame = chat.frame.clone();
+        frame.levels.session.id = Some("current".into());
+        frame.levels.session.persisted = true;
+        chat.composer.last = "Review".into();
+        d.sidebar.update_history(
+            [(
+                chat.root.clone(),
+                ["Review", "Review(1)", "Review(3)"]
+                    .into_iter()
+                    .map(|title| {
+                        (
+                            title.to_string(),
+                            runtime::SavedChat {
+                                title: title.into(),
+                                custom_title: None,
+                                modified: std::time::SystemTime::UNIX_EPOCH,
+                            },
+                        )
+                    })
+                    .collect(),
+            )]
+            .into(),
+        );
+        d.apply_frame(i, frame, cx);
+        assert_eq!(rx.try_recv().unwrap().title.as_deref(), Some("Review(2)"));
+        d.save_title("current".into(), "Review".into(), cx);
+        assert_eq!(rx.try_recv().unwrap().title.as_deref(), Some("Review(2)"));
     });
 }

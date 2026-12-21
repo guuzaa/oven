@@ -140,6 +140,8 @@ pub struct ProviderView {
     pub name: Option<String>,
     pub model: Option<String>,
     pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alternate_urls: Vec<String>,
     pub protocol: Option<ProviderKind>,
     /// Whether a usable API key is configured.
     pub has_api_key: bool,

@@ -23,6 +23,9 @@ impl fmt::Display for AgentError {
 impl std::error::Error for AgentError {}
 
 impl AgentError {
+    pub const API_KEY_REJECTED: &str =
+        "API key rejected. Check the key, endpoint and provider permissions.";
+
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),

@@ -3,6 +3,7 @@ use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, b
 use crate::desktop::images;
 use crate::{desktop::chat::activity::Page, ui};
 mod files;
+use super::glass;
 mod passage;
 mod selection;
 mod syntax;
@@ -126,6 +127,7 @@ type BlockId = (usize, usize, usize);
 
 #[derive(Default)]
 pub struct Reading {
+    pub(in crate::desktop) glass: std::rc::Rc<glass::Glass>,
     pub(super) revision: u64,
     expanded: HashSet<usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
@@ -152,11 +154,7 @@ impl Chat {
         } else {
             ("branch", Icon::Fork)
         };
-        let label = lang.get(if key == Key::Edit {
-            Key::EditBranch
-        } else {
-            key
-        });
+        let label = lang.get(if key == Key::Edit { Key::EditSend } else { key });
         t.icon_button((id, index), label, icon.draw(15.).text_color(rgb(t.muted)))
             .debug_selector(move || format!("{id}-{index}"))
             .w(px(28.))
@@ -191,7 +189,10 @@ impl Chat {
             .gap_0()
             .invisible()
             .group_hover("chat-message", |b| b.visible());
-        if can_branch && let Some(key) = row.branch_action() {
+        if can_branch
+            && let Some(key) = row.branch_action()
+            && (key != Key::Edit || self.idle())
+        {
             actions = actions.child(Self::branch_button(index, key, view.clone(), style));
         }
         let copy_view = view.clone();

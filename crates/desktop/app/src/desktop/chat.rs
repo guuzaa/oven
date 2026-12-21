@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     i18n::{Caption, Key, Locale},
-    model::{Frame, Prompt, RowKind},
+    model::{Frame, History, Prompt, RowKind},
 };
 use activity::Activity;
 use attachments::Attachments;
@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 struct Feedback {
     local: Option<Caption>,
     dismissed: Option<Arc<Caption>>,
+    dismissed_notice: Option<std::time::Instant>,
     replying: Option<oven_app::UserRequestId>,
     cancel_sent: Option<oven_app::TurnId>,
 }
@@ -56,7 +57,21 @@ pub(super) struct PromptState {
     pub(super) question: ScrollHandle,
     pub(super) options: ScrollHandle,
 }
+pub(super) struct MessageEdit {
+    pub(super) index: usize,
+    pub(super) history: Arc<History>,
+    pub(super) field: Entity<Field>,
+}
+
+impl Composer {
+    pub(super) fn input(&self) -> &Entity<Field> {
+        self.edit.as_ref().map_or(&self.draft, |edit| &edit.field)
+    }
+}
+
 pub(super) struct Composer {
+    pub(super) expanded: bool,
+    pub(super) edit: Option<MessageEdit>,
     pub(super) command_cursor: Option<usize>,
     pub(super) commands_hidden: bool,
     pub(super) mentions: mentions::Mentions,
@@ -187,10 +202,12 @@ impl Chat {
                 options: ScrollHandle::new(),
             },
             composer: Composer {
+                expanded: false,
                 command_cursor: None,
                 commands_hidden: false,
                 mentions: Default::default(),
                 draft: Field::new(Key::Draft, false, cx),
+                edit: None,
                 last: String::new(),
                 attachments: Attachments::default(),
                 submission: None,
@@ -231,9 +248,16 @@ impl Chat {
                 }
             })
     }
+    pub(super) fn dismiss_notice(&mut self) {
+        self.feedback.dismissed_notice = self.frame.notice.as_ref().map(|(_, time)| *time);
+    }
+
     pub(super) fn notice(&self) -> Option<&str> {
         let (text, time) = self.frame.notice.as_ref()?;
-        if self.error().is_some() || time.elapsed() >= NOTICE_DURATION {
+        if self.feedback.dismissed_notice == Some(*time)
+            || self.error().is_some()
+            || time.elapsed() >= NOTICE_DURATION
+        {
             return None;
         }
         text.lines().map(str::trim).find(|line| !line.is_empty())
@@ -262,6 +286,7 @@ impl Chat {
     pub(super) fn can_drop_local_state(&self, cx: &App) -> bool {
         self.dock.terminal.is_none()
             && !self.dock.unsaved(cx)
+            && self.composer.edit.is_none()
             && !self.notes.busy
             && self.notes.selected.is_none()
             && self.composer.attachments.is_empty()
@@ -336,6 +361,7 @@ impl Chat {
                 .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
         }
         if frame.pending.as_ref().map(|p| p.id) != previous {
+            self.composer.expanded = false;
             self.prompt.selected = None;
             self.prompt.question = ScrollHandle::new();
             self.prompt.options = ScrollHandle::new();
@@ -348,13 +374,7 @@ impl Chat {
             && processed
             && (frame.error.is_some() || frame.notice != self.frame.notice)
         {
-            self.setup.configuring = false;
-            if frame.error.is_none() && !frame.levels.provider.needs_setup() {
-                if self.panel() == Panel::Setup {
-                    self.switch_panel(Panel::Chat);
-                }
-                self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
-            }
+            self.finish_setup(&frame, cx);
         }
         if !Arc::ptr_eq(&self.frame.history, &frame.history)
             && frame.history.has_new_activity_since(&self.frame.history)
@@ -465,6 +485,7 @@ impl Chat {
             })
         {
             self.feedback.replying = Some(request_id);
+            self.composer.expanded = false;
             self.list.set_follow_mode(FollowMode::Tail);
         }
     }
@@ -491,6 +512,27 @@ impl Chat {
     }
     pub(super) fn panel(&self) -> Panel {
         self.panels.current()
+    }
+
+    fn finish_setup(&mut self, frame: &Frame, cx: &mut App) {
+        self.setup.configuring = false;
+        if let Some(error) = frame.error.as_deref() {
+            if matches!(error, Caption::Local(Key::CredentialRejected)) {
+                self.setup.invalid = Some(self.setup.key.clone());
+            }
+            return;
+        }
+        if frame.levels.provider.needs_setup() {
+            return;
+        }
+        if self.panel() == Panel::Setup {
+            if self.in_settings() {
+                self.panels.leave_settings();
+            } else {
+                self.switch_panel(Panel::Chat);
+            }
+        }
+        self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
     }
 
     fn clear_setup(&mut self, cx: &mut App) {
@@ -550,6 +592,9 @@ impl Chat {
         self.model_menu = true;
     }
     pub(super) fn switch_panel(&mut self, panel: Panel) {
+        if panel != Panel::Chat {
+            self.composer.expanded = false;
+        }
         self.close_pickers();
         self.model_cursor = None;
         let previous = self.panels.switch(panel);
@@ -595,7 +640,10 @@ impl Chat {
             return;
         }
         match self.setup.arguments(cx) {
-            Ok(args) => self.setup.configuring = self.slash("setup", args),
+            Ok(args) => {
+                self.setup.invalid = None;
+                self.setup.configuring = self.slash("setup", args);
+            }
             Err((key, field)) => {
                 self.setup.invalid = Some(field.clone());
                 self.feedback.local = Some(key.into());
@@ -620,6 +668,10 @@ impl Chat {
         }
     }
 
+    pub(super) fn showing_draft(&self) -> bool {
+        self.pending().is_none() && self.composer.edit.is_none()
+    }
+
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
         self.frame.levels.provider.needs_setup()
             && (!self.composer.attachments.is_empty()
@@ -627,7 +679,8 @@ impl Chat {
     }
 
     pub(super) fn can_submit_message(&self, cx: &App) -> bool {
-        if self.read_only()
+        if self.composer.edit.is_some()
+            || self.read_only()
             || !(self.frame.levels.phase.is_idle() || self.frame.levels.phase.is_active())
             || self.frame.pending.is_some()
             || self.composer.draft.read(cx).composing()
@@ -668,12 +721,18 @@ impl Chat {
         if !self.command(command) {
             return;
         }
-        self.composer.last = text;
-        self.composer.sent_attachments = std::mem::take(&mut self.composer.attachments);
-        self.composer.submission = Some(self.commands_sent);
+        let attachments = std::mem::take(&mut self.composer.attachments);
+        self.track_submission(text, attachments);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
+    }
+
+    pub(super) fn track_submission(&mut self, text: String, attachments: Attachments) {
+        self.composer.expanded = false;
+        self.composer.last = text;
+        self.composer.sent_attachments = attachments;
+        self.composer.submission = Some(self.commands_sent);
         self.list.set_follow_mode(FollowMode::Tail);
     }
 }

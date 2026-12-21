@@ -2512,6 +2512,52 @@ async fn rewind_while_idle_emits_rewound_and_drops_last_exchange() {
 }
 
 #[tokio::test]
+async fn edit_replaces_a_saved_suffix_in_place() {
+    let tmp = tempdir::TempDir::new("edit").unwrap();
+    let dir = tmp.path().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let session = Session::open(&dir, "original").await.unwrap();
+    let mock = MockProvider::new(vec![
+        text_response("one"),
+        text_response("two"),
+        text_response("three"),
+        text_response("revised"),
+    ]);
+    let app = spawn_app_session(&AppBuilder::new(tmp.path()), Box::new(mock), session).await;
+    for prompt in ["keep", "change", "later"] {
+        app.prompt(prompt).await.unwrap();
+    }
+    let snapshot = app.state();
+    let mut sub = app.subscribe();
+    app.apply(Command::Submit {
+        input: Input::Edit {
+            index: 2,
+            timestamp: snapshot.history[2].timestamp,
+            history_len: snapshot.history.len(),
+            text: "replacement".into(),
+            question: None,
+        },
+    })
+    .await
+    .unwrap();
+    wait_rewound(&mut sub).await;
+    wait_state(&app, |s| s.levels.phase.is_idle() && s.history.len() == 4).await;
+    assert_eq!(app.session_id().as_deref(), Some("original"));
+    assert_eq!(user_texts(&history(&app)), vec!["keep", "replacement"]);
+    app.shutdown().await;
+    let records = Session::open(&dir, "original")
+        .await
+        .unwrap()
+        .load_records()
+        .await
+        .unwrap();
+    assert_eq!(
+        user_texts(&saved_messages(&records)),
+        vec!["keep", "replacement"]
+    );
+}
+
+#[tokio::test]
 async fn rewind_with_nothing_to_remove_emits_none() {
     let tmp = tempdir::TempDir::new("app-runtime-rewind-empty").unwrap();
     let app = AppBuilder::new(tmp.path());

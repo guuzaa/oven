@@ -1,5 +1,5 @@
 use super::keyboard;
-use crate::desktop::{Activity, Chat, Desktop, EditTarget, Key, sessions};
+use crate::desktop::{Activity, Chat, Desktop, Key, sessions};
 use crate::ui::{Icon, column};
 use gpui::{
     AnyElement, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window, div, prelude::*, px,
@@ -71,9 +71,10 @@ impl Desktop {
                 }
                 if self.can_branch(chat)
                     && let Some(action) = row.and_then(|r| r.branch_action())
+                    && (action != Key::Edit || chat.idle())
                 {
                     items.push(if action == Key::Edit {
-                        (Key::EditBranch, Icon::New)
+                        (Key::EditSend, Icon::New)
                     } else {
                         (Key::Fork, Icon::Fork)
                     });
@@ -114,7 +115,7 @@ impl Desktop {
         match menu.subject {
             Subject::Message(index) => self.message_action(
                 index,
-                if action == Key::EditBranch {
+                if action == Key::EditSend {
                     Key::Edit
                 } else {
                     action
@@ -132,12 +133,7 @@ impl Desktop {
                 }
                 Key::RenameChat => {
                     if let Some(id) = self.session_id(&item.target) {
-                        self.open_editor(
-                            EditTarget::Title(id.to_owned()),
-                            item.title.to_string(),
-                            w,
-                            cx,
-                        );
+                        self.open_editor(id.to_owned(), item.title.to_string(), w, cx);
                     }
                 }
                 Key::DeleteChat => self.confirm_delete(item, w, cx),
@@ -190,6 +186,24 @@ impl Desktop {
         }));
         if matches!(menu.subject, Subject::Session(_)) {
             content = content.debug_selector(|| "session-menu".into());
+            if menu.from_header
+                && let Some(chat) = self.active_chat()
+            {
+                content = content
+                    .child(
+                        crate::ui::bar()
+                            .px_2()
+                            .py_1()
+                            .gap_2()
+                            .child(Icon::Folder.draw(15.).text_color(rgb(t.muted)))
+                            .child(
+                                t.muted(crate::desktop::sidebar::name(&chat.root))
+                                    .truncate()
+                                    .flex_1(),
+                            ),
+                    )
+                    .child(div().mx_2().my_1().h(px(1.)).bg(rgb(t.line)));
+            }
         }
         for (index, (action, icon)) in self.menu_items(&menu.subject).into_iter().enumerate() {
             if action == Key::DeleteChat {

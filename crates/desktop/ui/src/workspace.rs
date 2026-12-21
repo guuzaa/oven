@@ -77,16 +77,6 @@ impl Theme {
             .border_color(rgb(self.line))
     }
 
-    pub fn workspace_header(self, inset: Pixels) -> Div {
-        bar()
-            .h(px(HEADER))
-            .pl(inset)
-            .pr_3()
-            .gap_1()
-            .border_b_1()
-            .border_color(rgb(self.line))
-    }
-
     pub fn tool_row(self, i: usize, entry: &Entry, selected: bool) -> Stateful<Div> {
         self.nav(("tool", i), entry.icon, entry.title.clone())
             .debug_selector(move || format!("workspace-tool-{i}"))

@@ -1,5 +1,5 @@
 use crate::desktop::{Desktop, Panel};
-use gpui::{Context, Window, px};
+use gpui::{Context, Window};
 
 impl Desktop {
     pub(in crate::desktop) fn restore_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -59,7 +59,7 @@ impl Desktop {
             // A background request must not turn workspace keystrokes into a response.
             return;
         }
-        if c.panel() == Panel::Chat && c.dock.open && self.dock_reserved(w) == px(0.) {
+        if c.panel() == Panel::Chat && c.dock.open && self.dock_overlay(w) {
             c.dock.target(cx).focus(w, cx);
             return;
         }
@@ -80,7 +80,7 @@ impl Desktop {
             Panel::Chat => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
                 Some(_) => None,
-                None => Some(&c.composer.draft),
+                None => Some(c.composer.input()),
             },
         };
         input

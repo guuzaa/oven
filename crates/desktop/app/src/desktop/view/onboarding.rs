@@ -4,18 +4,13 @@ use crate::desktop::onboarding::{Guide, Step};
 impl Desktop {
     pub(super) fn onboarding(&self, w: &Window, guide: &Guide, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut page = column()
-            .size_full()
-            .bg(rgb(t.page))
-            .items_center()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(ui::HEADER))
-                    .flex_shrink_0()
-                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
-            )
-            .children(self.open_error(cx));
+        let mut page = column().size_full().bg(rgb(t.page)).items_center().child(
+            div()
+                .w_full()
+                .h(px(ui::HEADER))
+                .flex_shrink_0()
+                .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
+        );
         if self.navigation.loading() || guide.form.configuring {
             let message = if guide.form.configuring {
                 Key::Connecting
