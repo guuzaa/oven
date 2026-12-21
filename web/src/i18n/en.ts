@@ -59,6 +59,23 @@ export default {
     warning: "Oven is a preview. Try it in a test project first.",
     session: "Start your first session",
   },
+  benchmark: {
+    hero: "Desktop on {chip:string} · {ms:number} ms to first window · {rss:number} MiB idle RSS",
+    title: "Desktop benchmark",
+    startup: "Cold start to first window",
+    memory: "Idle RSS after {s:number} seconds",
+    replay: "Replay",
+    method: "How we measured",
+    summary:
+      "Median of {n:number} launches per app on {chip:string}. At idle, DeepSeek Harness used about {ratio:string} times as much memory as Oven.",
+    setup:
+      "We launched each desktop app once to set it up, then alternated the launch order with separate, signed-out profiles. Each run started a new process with the OS file cache intact. We left both apps on their opening screens without opening a project or sending a prompt.",
+    timing:
+      "Time runs from process launch to the first visible window. This can include a welcome screen. It does not measure chat readiness or model latency.",
+    rss: "We summed resident memory across each app’s processes {s:number} seconds after the window appeared. Shared pages may count more than once. Results vary by machine and workload.",
+    raw: "Raw samples (JSON)",
+    script: "Run the benchmark",
+  },
   roadmap: {
     title: "Roadmap",
     description:

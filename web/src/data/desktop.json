@@ -1,0 +1,157 @@
+{
+  "chip" : "Apple M3 Max",
+  "date" : "2026-12-21",
+  "idleSeconds" : 5,
+  "macOS" : "27.2",
+  "ramGiB" : 36,
+  "samples" : [
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1189024,
+      "windowMs" : 1392.3
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 108672,
+      "windowMs" : 217.6
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110928,
+      "windowMs" : 216.6
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1177488,
+      "windowMs" : 1456.8
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1186576,
+      "windowMs" : 1470.3
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110704,
+      "windowMs" : 229.8
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 111120,
+      "windowMs" : 232.1
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1191056,
+      "windowMs" : 1392.4
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1176720,
+      "windowMs" : 1397.9
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110640,
+      "windowMs" : 210.2
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110656,
+      "windowMs" : 237.2
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1187952,
+      "windowMs" : 1403.1
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1182144,
+      "windowMs" : 1405.1
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110816,
+      "windowMs" : 212.2
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 111040,
+      "windowMs" : 229.8
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1182032,
+      "windowMs" : 1395.5
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1183440,
+      "windowMs" : 1417.6
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110832,
+      "windowMs" : 244.5
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110928,
+      "windowMs" : 239.7
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1178640,
+      "windowMs" : 1396
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1186144,
+      "windowMs" : 1431.3
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 110976,
+      "windowMs" : 215.5
+    },
+    {
+      "app" : "Oven",
+      "processes" : 1,
+      "rssKiB" : 111056,
+      "windowMs" : 233.3
+    },
+    {
+      "app" : "DeepSeek Harness",
+      "processes" : 6,
+      "rssKiB" : 1188288,
+      "windowMs" : 1412.1
+    }
+  ],
+  "versions" : {
+    "DeepSeek Harness" : "0.3.0-rc.4",
+    "Oven" : "0.4.0"
+  }
+}

@@ -1,15 +1,18 @@
 ---
 import { typesafeI18nObject } from "typesafe-i18n";
 import { locale, localPath, localePaths } from "../i18n";
+import Benchmark from "../components/Benchmark.astro";
+import { chip, memory, startup } from "../lib/benchmark";
 import Phrases from "../components/Phrases.astro";
 import Rich from "../components/Rich.astro";
 import Layout from "../layouts/Layout.astro";
 import Preview from "../components/Preview.astro";
 import Install from "../components/Install.astro";
-import { ArrowRight, Download, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
+import { ArrowDown, ArrowRight, Download, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
 import Terminal from "../../../crates/desktop/icons/icons/ui/terminal.svg";
 const { messages, lang, prefix } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.home);
+const benchmark = typesafeI18nObject(lang, messages.benchmark);
 const description = m.description();
 const features = [
   [m.code(), m.codeTitle(), m.codeBody(), m.codeLink(), "trace"],
@@ -44,7 +47,14 @@ export function getStaticPaths() {
       <p class="mx-auto mt-6 max-w-[36rem] text-base leading-relaxed text-balance text-secondary sm:text-lg">
         <Phrases text={description} />
       </p>
-      <div class="mx-auto mt-7 flex flex-wrap justify-center gap-3 max-[420px]:max-w-60 max-[420px]:[&>a]:w-full">
+      <a
+        href="#benchmark"
+        class="mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-balance text-accent hover:underline"
+      >
+        {benchmark.hero({ chip, ms: startup.rows[0].value, rss: memory.rows[0].value })}
+        <ArrowDown size={15} class="shrink-0" aria-hidden="true" />
+      </a>
+      <div class="mx-auto mt-3 flex flex-wrap justify-center gap-3 max-[420px]:max-w-60 max-[420px]:[&>a]:w-full">
         <a class="action" id="primary" href={localPath(prefix, "/downloads#desktop")}>
           <Download size={17} />
           <span>{m.desktop()}</span>
@@ -102,6 +112,7 @@ export function getStaticPaths() {
     </div>
     <Preview />
   </section>
+  <Benchmark />
   <div id="features" class="wrap max-w-5xl!">
     {features.map(([title, headline, body, link, anchor], i) => (
       <section class="grid items-center gap-6 border-t border-rule py-12 md:grid-cols-2 md:gap-10 md:py-20 lg:gap-20">

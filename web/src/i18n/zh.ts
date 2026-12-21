@@ -55,6 +55,22 @@ export default {
     warning: "Oven 目前是预览版，请先在测试项目中试用。",
     session: "开始首次会话",
   },
+  benchmark: {
+    hero: "桌面版实测 · {chip:string} · {ms:number} ms 显示窗口 · 空闲 RSS {rss:number} MiB",
+    title: "桌面版实测",
+    startup: "冷启动至窗口显示",
+    memory: "空闲 {s:number} 秒后的内存占用（RSS）",
+    replay: "重播",
+    method: "测试方法与原始数据",
+    summary:
+      "在 {chip:string} 上各启动 {n:number} 次，取中位数。DeepSeek Harness 的空闲内存占用约为 Oven 的 {ratio:string} 倍。",
+    setup:
+      "两款桌面应用分别使用独立的未登录配置。各预热一次后，两款应用轮流先启动。每次都重新启动进程，保留系统文件缓存。应用停留在初始界面，未打开项目或发送消息。",
+    timing: "从启动进程计时，直到首个窗口可见，欢迎页也计入。该指标不代表对话界面就绪时间或模型响应速度。",
+    rss: "窗口出现 {s:number} 秒后，汇总应用主进程和相关辅助进程的常驻内存（RSS）。共享内存页可能重复计入。不同设备和工作负载下的结果会有差异。",
+    raw: "原始数据（JSON）",
+    script: "复测脚本",
+  },
   roadmap: {
     title: "路线图",
     description: "了解 Oven 的后续计划，包括原生桌面应用、JavaScript 插件、跨端会话、项目知识和任务恢复。",

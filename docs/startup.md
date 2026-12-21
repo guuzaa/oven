@@ -50,3 +50,60 @@ To check the terminal, build `cargo build --release --locked --offline -p oven-c
 | Without model cache | 31.245 / 34.853 | 28.126 / 34.871 |
 
 The release CLI measured 41,209,008 bytes before and 41,207,904 bytes after. The terminal harness reported peak child RSS of 24,035,328 and 17,711,104 bytes respectively across its runs, using macOS `getrusage(RUSAGE_CHILDREN)`. That statistic does not sum the memory used by both processes. Desktop startup runs the connection in parallel with the frontend cache load. These timings do not include a native desktop window.
+
+## Desktop comparison on the landing page
+
+By default the script uses both macOS app bundles in `/Applications`. Set
+`OVEN_APP` to the absolute path of a local release build to test that bundle.
+The standalone `dsh` launcher has its own version. The comparison reads each app's
+`CFBundleShortVersionString` and measures desktop launches only.
+
+The Oven v0.4.0 samples used a local release build of commit `c9ee0abb5`.
+The source archive had the workspace version set to `0.4.0` in `Cargo.toml`
+and the matching package entries in `Cargo.lock`. The macOS packaging script
+built the bundle with local signing. The comparison used this bundle via
+`OVEN_APP="$PWD/target/release/Oven.app"` and DeepSeek Harness 0.3.0-rc.4
+from `/Applications`.
+
+| Approach | Startup | Resident memory | Artifact size | User steps |
+| --- | --- | --- | --- | --- |
+| App-specific timing hooks | Can identify internal readiness in Oven only | Instrumentation runs inside the app | Requires a custom build | Rebuild before testing |
+| External window polling and process snapshot | Adds polling uncertainty but uses one endpoint for both apps | Includes helpers, shared pages may count twice | No change to either binary | Run one Swift script on a logged-in Mac |
+
+Quit both apps, leave the display awake and avoid other work during the test.
+Use the macOS command line tools from the repository root. The test opens real
+windows and leaves normal startup work, including update checks, enabled.
+
+```sh
+report=$(mktemp) &&
+  swift scripts/benchmark-desktop.swift > "$report" &&
+  cp "$report" web/src/data/desktop.json &&
+  (cd web && pnpm test && pnpm build)
+```
+
+The script runs each bundle executable directly with a separate temporary
+home and no account, project or prompt. One unmeasured launch per app initializes
+its profile. Twelve paired rounds alternate which app goes first, with only
+one app running at a time. Profiles and OS file caches persist between runs.
+The script waits for the sampled processes to exit. A timeout invalidates the
+run. No measured samples are discarded.
+
+- **Process cold start** runs from just before launching the executable until
+  WindowServer reports a visible, nontransparent, normal-layer window owned
+  by the new PID, at least 400 × 300 points. Polls sleep 5 ms between checks.
+  This includes welcome screens and does not verify painted content, an
+  interactive composer or a model response.
+- **Idle RSS** is a single snapshot five seconds after window detection.
+  Sum `ps` RSS in KiB across the main PID, its descendants and any Oven server
+  identified by the isolated profile's PID file, counting each PID once.
+  It is neither peak usage nor unique physical memory. Shared pages can appear
+  in several processes and unrelated system services are excluded.
+
+Astro derives the medians and relative changes from the
+[ordered samples](../web/src/data/desktop.json). The startup change is
+`100 × (Oven median / DeepSeek Harness median − 1)`, rounded after division.
+One MiB is 1,024 KiB. The startup animation lasts the displayed number of
+milliseconds. The memory chart divides the DeepSeek Harness median RSS by
+the Oven median RSS before rounding to one decimal place. Each full block
+represents one Oven median. The last block shows the fractional remainder.
+The blocks appear one by one to illustrate the ratio. No allocation timeline is sampled.

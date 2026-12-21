@@ -59,6 +59,23 @@ export default {
     warning: "Oven はプレビュー版です。まずはテスト用のプロジェクトでお試しください。",
     session: "最初のセッションを始める",
   },
+  benchmark: {
+    hero: "デスクトップ版 · {chip:string} · 初回表示 {ms:number} ms · RSS {rss:number} MiB",
+    title: "デスクトップ版の実測値",
+    startup: "コールドスタートから表示まで",
+    memory: "表示から {s:number} 秒後の RSS",
+    replay: "再生",
+    method: "測定方法とデータ",
+    summary:
+      "{chip:string} で各アプリを {n:number} 回起動した中央値です。アイドル時の DeepSeek Harness のメモリ使用量は Oven の約 {ratio:string} 倍でした。",
+    setup:
+      "アプリごとに独立した未ログインの環境で一度起動した後、起動順を交互に入れ替えて測定しました。毎回プロセスを新たに起動し、OS のファイルキャッシュは保持しました。プロジェクトを開いたり、メッセージを送ったりせず、最初の画面で待機しました。",
+    timing:
+      "プロセスの起動から最初のウィンドウが表示されるまでの時間です。ようこそ画面も対象です。チャットの準備時間やモデルの応答速度は測定していません。",
+    rss: "表示から {s:number} 秒後にアプリ本体と関連プロセスの常駐メモリ（RSS）を合計しました。共有ページが重複して集計される場合があります。環境や負荷により結果は異なります。",
+    raw: "測定データ（JSON）",
+    script: "測定スクリプト",
+  },
   roadmap: {
     title: "ロードマップ",
     description:

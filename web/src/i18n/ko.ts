@@ -59,6 +59,23 @@ export default {
     warning: "Oven은 미리 보기 버전입니다. 테스트 프로젝트에서 먼저 사용해 보세요.",
     session: "첫 세션 시작",
   },
+  benchmark: {
+    hero: "데스크톱 · {chip:string} · 첫 창 표시 {ms:number} ms · RSS {rss:number} MiB",
+    title: "데스크톱 성능 측정",
+    startup: "콜드 스타트부터 첫 창 표시까지",
+    memory: "{s:number}초 후 유휴 메모리(RSS)",
+    replay: "다시 재생",
+    method: "측정 방법과 원본 데이터",
+    summary:
+      "{chip:string}에서 앱마다 {n:number}회 실행한 중앙값입니다. DeepSeek Harness의 유휴 메모리 사용량은 Oven의 약 {ratio:string}배였습니다.",
+    setup:
+      "앱마다 로그인하지 않은 별도 환경에서 한 번씩 예열한 후 실행 순서를 번갈아 바꿨습니다. 매번 새 프로세스를 시작하고 OS 파일 캐시는 유지했습니다. 프로젝트를 열거나 메시지를 보내지 않고 첫 화면에서 대기했습니다.",
+    timing:
+      "프로세스를 시작한 순간부터 첫 창이 보일 때까지 측정했습니다. 환영 화면도 포함됩니다. 채팅 준비 시간이나 모델 응답 속도는 측정하지 않았습니다.",
+    rss: "창이 나타난 지 {s:number}초 후에 앱과 관련 프로세스의 상주 메모리(RSS)를 합산했습니다. 공유 페이지는 중복 집계될 수 있습니다. 기기와 작업에 따라 결과가 달라집니다.",
+    raw: "원본 데이터(JSON)",
+    script: "측정 스크립트",
+  },
   roadmap: {
     title: "로드맵",
     description:
