@@ -348,7 +348,7 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
-        self.advance_sidebar(w, cx);
+        self.advance_panels(w, cx);
         self.sync_workspace_focus(w, cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
@@ -379,7 +379,7 @@ impl Render for Desktop {
         } else {
             let mut main = self.main_panel(w, active, cx);
             let dock = self.dock_view(w, cx);
-            if dock.is_some() && self.dock_reserved(w) == px(0.) {
+            if self.dock_overlay(w) {
                 main = main
                     .relative()
                     .child(div().absolute().inset_0().occlude().on_mouse_down(

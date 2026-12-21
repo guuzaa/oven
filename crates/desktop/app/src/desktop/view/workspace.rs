@@ -17,16 +17,35 @@ impl Desktop {
             .filter(|c| c.dock.open && c.background_panel() == Panel::Chat)
     }
 
-    pub(in crate::desktop) fn dock_reserved(&self, w: &Window) -> Pixels {
-        let Some(c) = self.visible_dock() else {
+    pub(in crate::desktop) fn dock_overlay(&self, w: &Window) -> bool {
+        self.visible_dock().is_some_and(|c| {
+            geometry(
+                w.viewport_size().width - self.visible_sidebar(w),
+                c.dock.width,
+                c.dock.maximized,
+            )
+            .1
+        })
+    }
+
+    fn dock_geometry(&self, w: &Window, c: &Chat) -> (Pixels, Pixels, bool) {
+        let available = w.viewport_size().width - self.visible_sidebar(w);
+        let (normal, narrow) = geometry(available, c.dock.width, false);
+        let zoom = self.chat_layout.maximize.fraction();
+        let width = normal + (available - normal) * zoom;
+        (
+            width,
+            width * self.chat_layout.dock.fraction(),
+            narrow || zoom > 0.,
+        )
+    }
+
+    pub(super) fn dock_reserved(&self, w: &Window) -> Pixels {
+        let Some(c) = self.active_chat() else {
             return px(0.);
         };
-        let (width, overlay) = geometry(
-            w.viewport_size().width - self.visible_sidebar(w),
-            c.dock.width,
-            c.dock.maximized,
-        );
-        if overlay { px(0.) } else { width }
+        let (_, visible, overlay) = self.dock_geometry(w, c);
+        if overlay { px(0.) } else { visible }
     }
 
     pub(super) fn sync_workspace_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -34,7 +53,7 @@ impl Desktop {
         if self.in_settings()
             || self.usage.is_some()
             || self.editor.is_some()
-            || self.dock_reserved(w) != px(0.)
+            || !self.dock_overlay(w)
         {
             return;
         }
@@ -78,7 +97,10 @@ impl Desktop {
     pub(super) fn dock_drag_layer(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let id = self.active?;
         let dock = &self.visible_dock()?.dock;
-        if dock.maximized {
+        if dock.maximized
+            || self.chat_layout.maximize.fraction() > 0.
+            || self.chat_layout.dock.fraction() < 1.
+        {
             return None;
         }
         let Some(offset) = dock.drag_offset else {
@@ -160,14 +182,13 @@ impl Desktop {
                 c.dock.browser.hide();
             }
         }
-        let c = self.visible_dock()?;
+        let c = self.active_chat()?;
         let dock = &c.dock;
         let t = self.theme;
-        let (width, overlay) = geometry(
-            w.viewport_size().width - self.visible_sidebar(w),
-            dock.width,
-            dock.maximized,
-        );
+        let (width, visible, overlay) = self.dock_geometry(w, c);
+        if !dock.open && visible == px(0.) || c.background_panel() != Panel::Chat {
+            return None;
+        }
         let entries = c.tools(self.lang);
         let body = match &dock.active {
             None => self.launcher(c, &entries, cx).into_any_element(),
@@ -235,11 +256,22 @@ impl Desktop {
             }
         };
         Some(
-            t.workspace_panel(width)
-                .track_focus(&dock.focus)
+            div()
+                .flex()
+                .flex_shrink_0()
+                .w(visible)
+                .h_full()
+                .overflow_hidden()
                 .when(overlay, |b| b.absolute().top_0().right_0().occlude())
-                .child(self.dock_header(w, c, width, &entries, cx))
-                .child(body)
+                .child(
+                    t.workspace_panel(width)
+                        .track_focus(&dock.focus)
+                        .child(self.dock_header(w, c, width, &entries, cx))
+                        .child(body),
+                )
+                .when(!dock.open, |b| {
+                    b.child(div().absolute().inset_0().occlude())
+                })
                 .into_any_element(),
         )
     }
@@ -675,7 +707,7 @@ impl Desktop {
                             c.composer
                                 .draft
                                 .update(cx, |f, cx| f.set(value.clone(), cx));
-                            if s.dock_reserved(w) == px(0.) {
+                            if s.dock_overlay(w) {
                                 s.chats
                                     .get_mut(&s.active.unwrap())
                                     .unwrap()

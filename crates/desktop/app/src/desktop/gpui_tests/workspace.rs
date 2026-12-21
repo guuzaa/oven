@@ -216,6 +216,9 @@ fn resized_workspace_blocks_hidden_composer_input(cx: &mut TestAppContext) {
         c.frame.levels.provider.has_api_key = true;
     });
     ui.cx.simulate_keystrokes("secondary-shift-b k");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
     let composer = ui.cx.debug_bounds("composer").unwrap();
     ui.cx.simulate_click(
         composer.center() - point(px(0.), px(12.)),
@@ -264,6 +267,9 @@ fn editing_crlf_preserves_unmodified_lines_and_inserts_crlf(cx: &mut TestAppCont
 
 #[cfg(debug_assertions)]
 fn click(ui: &mut Ui, selector: &'static str) {
+    ui.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
     let bounds = ui
         .cx
@@ -276,6 +282,7 @@ fn click(ui: &mut Ui, selector: &'static str) {
 #[gpui::test]
 fn workspace_focus_tabs_resize_and_restore(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
     ui.chat(|chat, _, cx| {
         chat.composer
@@ -465,6 +472,7 @@ fn workspace_inspects_recorded_actions_without_replaying_them(cx: &mut TestAppCo
 #[gpui::test]
 fn browser_divider_stays_clear_of_webview_and_resizes_live(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
     ui.cx.simulate_keystrokes("secondary-shift-b b");
     ui.chat(|c, _, _| assert_eq!(c.dock.active, Some(Tool::Browser)));
@@ -812,4 +820,36 @@ fn browser_permissions_follow_settings_in_open_chat(cx: &mut TestAppContext) {
     ui.cx.run_until_parked();
     assert!(matches!(result.try_recv(),Ok(Err(e)) if e.contains("disabled")));
     ui.chat(|c, _, _| assert!(c.dock.browser.running.is_none()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn workspace_slides_reverses_and_zooms(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1440.), px(860.)));
+    let frame = |ui: &mut Ui, ms| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+    };
+    click(&mut ui, "toggle-workspace");
+    frame(&mut ui, 48);
+    let moving = ui.cx.debug_bounds("workspace").unwrap();
+    assert!(moving.left() > px(1040.) && moving.left() < px(1440.));
+    ui.cx.simulate_keystrokes("secondary-shift-b");
+    frame(&mut ui, 0);
+    assert_eq!(ui.cx.debug_bounds("workspace"), Some(moving));
+    frame(&mut ui, 300);
+    assert!(ui.cx.debug_bounds("workspace").is_none());
+    click(&mut ui, "toggle-workspace");
+    frame(&mut ui, 300);
+    click(&mut ui, "workspace-max");
+    frame(&mut ui, 48);
+    let zoom = ui.cx.debug_bounds("workspace").unwrap().size.width;
+    assert!(zoom > px(400.) && zoom < px(1180.));
+    frame(&mut ui, 300);
+    assert_eq!(
+        ui.cx.debug_bounds("workspace").unwrap().size.width,
+        px(1180.)
+    );
 }

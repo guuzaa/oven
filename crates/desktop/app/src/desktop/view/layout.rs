@@ -7,8 +7,10 @@ const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
 
 #[derive(Default)]
 pub(in crate::desktop) struct ChatLayout {
-    sidebar_hidden: SpringState,
-    sidebar_frame: Option<Instant>,
+    sidebar: PanelMotion,
+    dock_chat: Option<ChatId>,
+    pub(super) dock: PanelMotion,
+    pub(super) maximize: PanelMotion,
     width: Pixels,
     pub(super) composer_top: Rc<Cell<Option<Pixels>>>,
     drag: Option<Drag>,
@@ -22,10 +24,7 @@ pub(in crate::desktop) struct ChatLayout {
 impl ChatLayout {
     pub(in crate::desktop) fn new(layout: &runtime::preferences::Layout) -> Self {
         Self {
-            sidebar_hidden: SpringState {
-                position: if layout.sidebar_open { 0. } else { 1. },
-                velocity: 0.,
-            },
+            sidebar: PanelMotion::new(layout.sidebar_open),
             width: px(layout.chat_width),
             ..Default::default()
         }
@@ -81,38 +80,66 @@ pub(super) fn resize_overlay(
         .on_mouse_up_out(MouseButton::Left, cx.listener(end))
 }
 
-impl Desktop {
-    pub(super) fn advance_sidebar(&mut self, w: &mut Window, cx: &App) {
-        let welcome = self.active.is_none() && !self.navigation.loading();
-        let target = if self.sidebar.open || welcome { 0. } else { 1. };
-        let layout = &mut self.chat_layout;
-        if layout.sidebar_frame.is_none() && layout.sidebar_hidden.position == target {
-            return;
-        }
-        let now = cx.background_executor().now();
-        let state = &mut layout.sidebar_hidden;
-        if let Some(last) = layout.sidebar_frame {
-            *state = ui::PANEL_SPRING.step(*state, target, (now - last).as_secs_f32());
-        }
-        if cx.reduce_motion()
-            || self
-                .active
-                .is_none_or(|id| self.chats[&id].pending().is_some())
-            || ui::PANEL_SPRING.is_settled(*state, target, 0.001)
-        {
-            *state = SpringState {
-                position: target,
+#[derive(Default)]
+pub(super) struct PanelMotion {
+    state: SpringState,
+    frame: Option<Instant>,
+}
+
+impl PanelMotion {
+    fn new(open: bool) -> Self {
+        Self {
+            state: SpringState {
+                position: if open { 1. } else { 0. },
                 velocity: 0.,
-            };
-            layout.sidebar_frame = None;
-        } else {
-            layout.sidebar_frame = Some(now);
-            w.request_animation_frame();
+            },
+            frame: None,
         }
     }
 
+    pub(super) fn fraction(&self) -> f32 {
+        self.state.position.clamp(0., 1.)
+    }
+
+    fn advance(&mut self, open: bool, snap: bool, now: Instant, w: &mut Window) {
+        let target = if open { 1. } else { 0. };
+        if self.frame.is_none() && self.state.position == target {
+            return;
+        }
+        if let Some(last) = self.frame {
+            self.state = ui::PANEL_SPRING.step(self.state, target, (now - last).as_secs_f32());
+        }
+        if snap || ui::PANEL_SPRING.is_settled(self.state, target, 0.001) {
+            *self = Self::new(open);
+        } else {
+            self.frame = Some(now);
+            w.request_animation_frame();
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn advance_panels(&mut self, w: &mut Window, cx: &App) {
+        let now = cx.background_executor().now();
+        let chat = self.active_chat();
+        let snap = cx.reduce_motion() || chat.is_none_or(|c| c.pending().is_some());
+        let show_sidebar = self.sidebar.open || (chat.is_none() && !self.navigation.loading());
+        let dock = chat
+            .filter(|c| c.background_panel() == Panel::Chat)
+            .map(|c| &c.dock);
+        let open = dock.is_some_and(|d| d.open);
+        let maximized = dock.is_some_and(|d| d.maximized);
+        let id = dock.and(self.active);
+        let layout = &mut self.chat_layout;
+        layout.sidebar.advance(show_sidebar, snap, now, w);
+        let snap = snap || layout.dock_chat != id;
+        layout.dock_chat = id;
+        layout.dock.advance(open, snap, now, w);
+        layout.maximize.advance(maximized, snap, now, w);
+    }
+
     pub(super) fn visible_sidebar(&self, w: &Window) -> Pixels {
-        sidebar::width(w) * (1. - self.chat_layout.sidebar_hidden.position)
+        sidebar::width(w) * self.chat_layout.sidebar.fraction()
     }
 
     fn available_width(&self, w: &Window) -> Pixels {
