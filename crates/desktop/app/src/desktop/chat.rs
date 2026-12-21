@@ -374,23 +374,7 @@ impl Chat {
             && processed
             && (frame.error.is_some() || frame.notice != self.frame.notice)
         {
-            self.setup.configuring = false;
-            if matches!(
-                frame.error.as_deref(),
-                Some(Caption::Local(Key::CredentialRejected))
-            ) {
-                self.setup.invalid = Some(self.setup.key.clone());
-            }
-            if frame.error.is_none() && !frame.levels.provider.needs_setup() {
-                if self.panel() == Panel::Setup {
-                    if self.in_settings() {
-                        self.panels.leave_settings();
-                    } else {
-                        self.switch_panel(Panel::Chat);
-                    }
-                }
-                self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
-            }
+            self.finish_setup(&frame, cx);
         }
         if !Arc::ptr_eq(&self.frame.history, &frame.history)
             && frame.history.has_new_activity_since(&self.frame.history)
@@ -528,6 +512,27 @@ impl Chat {
     }
     pub(super) fn panel(&self) -> Panel {
         self.panels.current()
+    }
+
+    fn finish_setup(&mut self, frame: &Frame, cx: &mut App) {
+        self.setup.configuring = false;
+        if let Some(error) = frame.error.as_deref() {
+            if matches!(error, Caption::Local(Key::CredentialRejected)) {
+                self.setup.invalid = Some(self.setup.key.clone());
+            }
+            return;
+        }
+        if frame.levels.provider.needs_setup() {
+            return;
+        }
+        if self.panel() == Panel::Setup {
+            if self.in_settings() {
+                self.panels.leave_settings();
+            } else {
+                self.switch_panel(Panel::Chat);
+            }
+        }
+        self.setup.key.update(cx, |s, cx| s.set(String::new(), cx));
     }
 
     fn clear_setup(&mut self, cx: &mut App) {
