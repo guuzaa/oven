@@ -1,7 +1,7 @@
 use crate::desktop::{Desktop, Field, Key, runtime};
 use crate::model::History;
 use gpui::{Context, Entity, Window};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::Path, sync::Arc};
 
 pub(in crate::desktop) enum EditTarget {
     Message(usize, Arc<History>),
@@ -81,11 +81,11 @@ impl Desktop {
     ) {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         self.close_editor(cx);
-        let title = (!text.is_empty()).then(|| self.unique_title(&id, &text));
+        let title = (!text.is_empty()).then(|| self.rename_title(&id, &text));
         self.persist_title(id, title, cx);
     }
 
-    fn unique_title(&self, id: &str, base: &str) -> String {
+    fn rename_title(&self, id: &str, base: &str) -> String {
         let Some(root) = self
             .chats
             .values()
@@ -100,6 +100,10 @@ impl Desktop {
         else {
             return base.to_owned();
         };
+        self.unique_title(root, Some(id), base)
+    }
+
+    pub(super) fn unique_title(&self, root: &Path, exclude: Option<&str>, base: &str) -> String {
         let mut occupied = HashSet::new();
         let mut record = |title: &str| {
             if title == base {
@@ -115,9 +119,9 @@ impl Desktop {
             }
         };
         let mut live = HashSet::new();
-        for chat in self.chats.values().filter(|c| &c.root == root) {
+        for chat in self.chats.values().filter(|c| c.root == root) {
             if let Some(other) = chat.saved_id()
-                && other != id
+                && Some(other) != exclude
             {
                 live.insert(other);
                 record(&chat.title(self.lang));
@@ -125,7 +129,10 @@ impl Desktop {
         }
         if let Some(history) = self.sidebar.history(root) {
             for (other, chat) in history {
-                if other != id && !live.contains(other.as_str()) && !self.sidebar.removed(other) {
+                if Some(other.as_str()) != exclude
+                    && !live.contains(other.as_str())
+                    && !self.sidebar.removed(other)
+                {
                     record(chat.custom_title.as_ref().unwrap_or(&chat.title));
                 }
             }
@@ -148,7 +155,7 @@ impl Desktop {
             return;
         }
         let base = chat.default_title(self.lang);
-        let title = self.unique_title(id, &base);
+        let title = self.unique_title(&chat.root, Some(id), &base);
         if title != base {
             self.persist_title(id.to_owned(), Some(title), cx);
         }

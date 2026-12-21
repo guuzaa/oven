@@ -93,6 +93,7 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
         assert_eq!(source.frame.live.last()?.body, "后续");
         let chat = &desktop.chats[&active];
         assert_ne!(chat.frame.levels.session.id, source.frame.levels.session.id);
+        assert_eq!(chat.title(desktop.lang), "首次对话测试(1)");
         assert_eq!(chat.frame.history.rows.len(), 2);
         assert_eq!(chat.frame.history.rows.last()?.body, "流式回复");
         assert_eq!(

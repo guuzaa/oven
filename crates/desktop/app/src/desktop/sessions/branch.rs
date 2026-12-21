@@ -200,6 +200,9 @@ impl Desktop {
         let Some(branch) = Branch::at(&c.frame.history.rows, index, false) else {
             return;
         };
+        let base = c.default_title(self.lang);
+        let title = self.unique_title(&c.root, None, &base);
+        let title = (title != base).then_some(title);
         let root = c.root.clone();
         let path = root.clone();
         self.branching = true;
@@ -207,7 +210,9 @@ impl Desktop {
         let task = self.workers.background(async move {
             let dir = oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
             let session = oven_app::session::Session::open(&dir, &source).await?;
-            let key = session.branch(&path, branch.index, branch.answer).await?;
+            let key = session
+                .branch_with_title(&path, branch.index, branch.answer, title)
+                .await?;
             Ok::<_, anyhow::Error>(key)
         });
         Self::on_result(task, cx, move |s, result, cx| {

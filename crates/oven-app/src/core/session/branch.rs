@@ -11,6 +11,17 @@ impl Session {
         index: usize,
         answer: Option<String>,
     ) -> Result<Option<String>, SessionError> {
+        self.branch_with_title(root, index, answer, None).await
+    }
+
+    /// Persist the branch title together with its initial history.
+    pub async fn branch_with_title(
+        &self,
+        root: &Path,
+        index: usize,
+        answer: Option<String>,
+        title: Option<String>,
+    ) -> Result<Option<String>, SessionError> {
         let mut records = self.load_records().await?;
         Self::retain_prefix(&mut records, index, answer)?;
         if !records
@@ -24,7 +35,7 @@ impl Session {
         records.insert(
             0,
             Record::SessionMeta(SessionMeta {
-                title: None,
+                title,
                 working_dir: Some(root.clone()),
                 root,
                 format_version: SESSION_FORMAT_VERSION,
