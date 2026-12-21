@@ -47,15 +47,10 @@ impl Desktop {
                 &c.notes.description,
                 &c.notes.body,
                 &c.provider_filter,
-                &c.setup.provider,
-                &c.setup.key,
-                &c.setup.endpoint,
-                &c.setup.model,
-                &c.setup.window,
-                &c.setup.output,
                 &c.model,
             ]
-            .iter()
+            .into_iter()
+            .chain(c.setup.fields())
             .any(|f| f.read(cx).focus.is_focused(w) && f.read(cx).composing())
         })
     }
