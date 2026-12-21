@@ -259,6 +259,7 @@ impl Desktop {
             self.preview = None;
             self.pictures.clear(cx);
         }
+        let first_save = chat.saved_id().is_none() && frame.levels.session.persisted;
         let was_running = chat.frame.levels.phase.is_active();
         let old = chat.panel();
         let pending = chat.pending().map(|p| p.id);
@@ -294,6 +295,9 @@ impl Desktop {
         }
         if self.sidebar.promote(i, chat) {
             self.save_pins(cx);
+        }
+        if first_save {
+            self.name_new_chat(i, cx);
         }
         if finished && self.active == Some(i) {
             self.refresh_branch(i, cx);
