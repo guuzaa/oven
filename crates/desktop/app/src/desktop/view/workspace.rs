@@ -224,7 +224,7 @@ impl Desktop {
                 )
                 .child(self.transcript_view(c, true, cx))
                 .into_any_element(),
-            Some(Tool::Trace) => self.trace_panel(c, cx).into_any_element(),
+            Some(Tool::Trace) => self.trace_panel(c, width, w, cx).into_any_element(),
             Some(Tool::Patch) => self.patch_panel(c, cx).into_any_element(),
             Some(Tool::Terminal) => dock.terminal.as_ref().unwrap().clone().into_any_element(),
             Some(Tool::Files) => self.explorer(c, cx).into_any_element(),

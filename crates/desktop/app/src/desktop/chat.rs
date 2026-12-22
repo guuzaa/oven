@@ -573,6 +573,7 @@ impl Chat {
         self.panels.leave_settings();
     }
     pub(super) fn close_pickers(&mut self) {
+        self.trace.picker = None;
         self.mode_cursor = None;
         if self.model_menu {
             self.model_menu = false;

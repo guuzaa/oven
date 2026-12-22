@@ -276,7 +276,12 @@ impl Desktop {
             Panel::Providers => self.providers(w, chat, cx),
             Panel::Setup => self.setup(w, chat, cx),
             Panel::Models => self.models(w, chat, cx),
-            Panel::Trace => column().flex_1().child(self.trace_panel(chat, cx)),
+            Panel::Trace => column().flex_1().child(self.trace_panel(
+                chat,
+                w.viewport_size().width - self.visible_sidebar(w),
+                w,
+                cx,
+            )),
             Panel::Patch => self.patch_panel(chat, cx),
             Panel::Files => column()
                 .flex_1()
@@ -335,6 +340,7 @@ impl Render for Desktop {
         self.sync_pictures(cx);
         self.advance_panels(w, cx);
         self.sync_workspace_focus(w, cx);
+        self.sync_trace(cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let settings = self.in_settings();

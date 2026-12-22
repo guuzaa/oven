@@ -59,6 +59,7 @@ impl Projection {
             recovering: false,
             response: None,
             live: Default::default(),
+            trace: Default::default(),
             commands_processed: 0,
             awaiting_turn: false,
             end: None,
@@ -94,6 +95,9 @@ impl Projection {
         frame
     }
     pub fn event(&mut self, kind: &AppEventKind) {
+        if let AppEventKind::Agent(event) = kind {
+            self.frame.trace.push(event, self.frame.levels.agent_id);
+        }
         match kind {
             AppEventKind::HistoryChanged {
                 reason: oven_app::HistoryChangeReason::External,
@@ -185,6 +189,7 @@ impl Projection {
     }
 
     pub fn lagged(&mut self) {
+        self.frame.trace = Default::default();
         self.frame.recovering = true;
         self.frame.live = Default::default();
         self.turn = Default::default();
@@ -303,6 +308,12 @@ impl Projection {
         }
         if starting && let Some((_, row)) = self.submitted.take() {
             Arc::make_mut(&mut frame.history).rows.push(row);
+        }
+        if idle
+            || frame.levels.session.id != current.levels.session.id
+                && frame.levels.session.id.is_some()
+        {
+            frame.trace = Default::default();
         }
         if idle {
             self.turn = Default::default();

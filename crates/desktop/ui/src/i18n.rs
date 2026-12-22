@@ -369,7 +369,17 @@ catalog! {
     TraceDuration:"耗时","Duration","所要時間","소요 시간";
     TraceTitle:"时间线","Timeline","タイムライン","타임라인";
     TraceEmpty:"暂无执行记录","No activity yet","実行履歴はまだありません","아직 실행 기록이 없습니다";
-    TraceEmptyHint:"任务结束后，点击「重新加载」查看执行记录。","Reload after the task finishes to see its activity.","タスクが終わったら再読み込みして履歴を確認してください。","작업이 끝나면 새로고침하여 실행 기록을 확인하세요.";
+    TraceEmptyHint:"开始任务后，可以在这里查看执行过程。","Start a task to see its progress here.","タスクを開始すると、ここに進捗が表示されます。","작업을 시작하면 여기에 진행 상황이 표시됩니다.";
+    TraceOverview:"概览","Overview","概要","개요";
+    TraceRaw:"原始数据","Raw","生データ","원본";
+    TraceLive:"当前轮次","Live turn","現在のターン","현재 턴";
+    TraceResize:"调整详情高度","Resize details","詳細の高さを調整","세부 정보 높이 조절";
+    TraceClose:"关闭详情","Close details","詳細を閉じる","세부 정보 닫기";
+    TraceRead:"读取","Read","読取","읽기";
+    TraceEdit:"编辑","Edit","編集","편집";
+    TraceWrite:"写入","Write","書込","쓰기";
+    TraceSearch:"搜索","Search","検索","검색";
+    TraceRun:"执行","Run","実行","실행";
     ByModel:"按模型","By model","モデル別","모델별";
     ByTurn:"按轮次","By turn","ターン別","턴별";
     TraceLoading:"正在读取执行记录…","Loading traces…","実行記録を読み込み中…","실행 기록 불러오는 중…";

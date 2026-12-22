@@ -1,8 +1,14 @@
 //! Retain only structural details after reading a session's traces off the UI thread.
-pub use super::timeline_usage::Totals;
-use super::timeline_usage::{TaskUsage, tasks};
+mod detail;
+mod live;
+use super::timeline_usage::tasks;
+pub use super::timeline_usage::{TaskUsage, Totals};
 use crate::i18n::Key;
-use oven_app::{AgentEvent, ToolEvent, ToolResult, TurnEvent, trace};
+pub use detail::{Details, describe, detail};
+pub use live::Live;
+use oven_app::{
+    AgentEvent, AgentEventEnvelope, AgentId, ToolEvent, ToolResult, TurnEvent, TurnId, trace,
+};
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 pub struct Run {
@@ -16,7 +22,13 @@ pub struct Run {
     pub damaged: usize,
 }
 
+pub type Turn = (AgentId, TurnId);
+
 pub struct Span {
+    pub turn: Turn,
+    pub parent: Option<Turn>,
+    pub summary: String,
+    pub origin: usize,
     pub event: usize,
     pub task: usize,
     pub kind: Kind,
@@ -25,12 +37,23 @@ pub struct Span {
     pub status: Option<Key>,
 }
 
+impl Span {
+    pub fn elapsed(&self, extra: u64) -> u64 {
+        if self.status == Some(Key::Running) {
+            self.duration_ms.saturating_add(extra)
+        } else {
+            self.duration_ms
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
 pub enum Kind {
     Turn,
     ChildTurn,
     Retry(u32),
     Step(usize),
-    Tool(String),
+    Tool(String, oven_app::ToolCallId),
 }
 
 pub async fn load(root: &Path, session: &str) -> Result<Vec<Run>, trace::TraceError> {
@@ -52,81 +75,39 @@ pub async fn load(root: &Path, session: &str) -> Result<Vec<Run>, trace::TraceEr
 }
 
 fn project(trace: trace::Trace) -> Run {
-    let tasks = tasks(&trace.events, trace.damaged);
-    let stats = trace::TraceStats::from_events(&trace.events);
-    let base = trace.events.iter().map(|e| e.elapsed_ms).min().unwrap_or(0);
-    let mut children = std::collections::HashSet::new();
-    let mut steps = HashMap::new();
-    let mut spans = Vec::new();
-    let at = trace.events.first().map_or(0, |e| e.at);
-    for (event, e) in trace.events.into_iter().enumerate() {
-        let now = e.elapsed_ms - base;
-        let (kind, duration_ms, status) = match e.event {
-            AgentEvent::Turn(TurnEvent::Context {
-                parent: Some(_), ..
-            }) => {
-                children.insert((e.agent_id, e.turn_id));
-                continue;
-            }
-            AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
-                steps.insert((e.agent_id, e.turn_id, index), now);
-                continue;
-            }
-            AgentEvent::Turn(TurnEvent::StepFinished {
-                index, provider_ms, ..
-            }) => (Kind::Step(index), provider_ms, None),
-            AgentEvent::Turn(TurnEvent::StepRejected {
-                index, provider_ms, ..
-            }) => (Kind::Step(index), provider_ms, Some(Key::Failed)),
-            AgentEvent::Turn(TurnEvent::ProviderRetried {
-                retry, waited_ms, ..
-            }) => (Kind::Retry(retry), waited_ms, None),
-            AgentEvent::Tool(ToolEvent::Finished {
-                name,
-                duration_ms,
-                result,
-                ..
-            }) => {
-                let status = match result {
-                    ToolResult::Success { .. } => None,
-                    ToolResult::Cancelled => Some(Key::Stopped),
-                    ToolResult::Rejected { .. } => Some(Key::TraceRejected),
-                    ToolResult::Failed { .. } => Some(Key::Failed),
-                };
-                (Kind::Tool(name), duration_ms, status)
-            }
-            AgentEvent::Turn(TurnEvent::Completed { duration_ms, .. }) => {
-                (Kind::Turn, duration_ms, None)
-            }
-            AgentEvent::Turn(TurnEvent::Cancelled { duration_ms }) => {
-                (Kind::Turn, duration_ms, Some(Key::Stopped))
-            }
-            AgentEvent::Turn(TurnEvent::Failed { duration_ms, .. }) => {
-                (Kind::Turn, duration_ms, Some(Key::Failed))
-            }
-            _ => continue,
-        };
-        // A step may finish after its tools. Anchor provider time at step start.
-        let start_ms = match kind {
-            Kind::Step(index) => steps.remove(&(e.agent_id, e.turn_id, index)),
-            _ => None,
-        }
-        .unwrap_or_else(|| now.saturating_sub(duration_ms));
-        let kind = if matches!(kind, Kind::Turn) && children.contains(&(e.agent_id, e.turn_id)) {
-            Kind::ChildTurn
-        } else {
-            kind
-        };
-        spans.push(Span {
-            event,
-            task: tasks.indices[&(e.agent_id, e.turn_id)],
-            kind,
-            start_ms,
-            duration_ms,
-            status,
-        });
+    let id = trace.run.map(|r| r.id().to_owned()).unwrap_or_default();
+    project_events(&trace.events, id, trace.damaged, false)
+}
+
+fn summary(text: &str) -> String {
+    let first = text.trim().split(['\n', '\r']).next().unwrap_or_default();
+    let mut label: String = first.chars().take(160).collect();
+    if label.len() < text.trim().len() {
+        label.push('…');
     }
-    spans.sort_by_key(|s| (s.start_ms, !matches!(s.kind, Kind::Turn)));
+    label
+}
+
+fn project_events(events: &[AgentEventEnvelope], id: String, damaged: usize, live: bool) -> Run {
+    let tasks = tasks(events, damaged);
+    let mut stats = trace::TraceStats::from_events(events);
+    let base = events.iter().map(|e| e.elapsed_ms).min().unwrap_or(0);
+    let at = events.first().map_or(0, |e| e.at);
+    let spans = collect_spans(events, &tasks, base, stats.elapsed_ms, live);
+    if live {
+        let intervals = |provider| {
+            spans
+                .iter()
+                .filter(|s| match s.kind {
+                    Kind::Step(_) => provider,
+                    Kind::Tool(..) => !provider,
+                    _ => false,
+                })
+                .map(|s| (s.start_ms, s.start_ms.saturating_add(s.duration_ms)))
+                .collect()
+        };
+        stats.attribute_time(intervals(true), intervals(false));
+    }
     let mut total = Totals::default();
     let mut models = std::collections::BTreeMap::<String, Totals>::new();
     for task in &tasks.usage {
@@ -142,88 +123,226 @@ fn project(trace: trace::Trace) -> Run {
         at,
         total,
         models: Arc::new(models.into_iter().collect()),
-        id: trace.run.map(|r| r.id().to_owned()).unwrap_or_default(),
+        id,
         tasks: Arc::new(tasks.usage),
         stats,
         spans: Arc::new(spans),
-        damaged: trace.damaged,
+        damaged,
     }
 }
 
-/// Only reload the selected run. An event index is relative to the filtered session.
-pub async fn detail(
-    session: &str,
-    id: &str,
-    index: usize,
-) -> Result<Option<String>, trace::TraceError> {
-    let Some(dir) = oven_app::dirs::traces_dir() else {
-        return Ok(None);
+fn open_span(
+    e: &AgentEventEnvelope,
+    event: usize,
+    task: usize,
+    base: u64,
+    elapsed: u64,
+    answer: Option<u64>,
+) -> Option<Span> {
+    let key = (e.agent_id, e.turn_id);
+    let start_ms = e.elapsed_ms - base;
+    let mut end = None;
+    let mut label = String::new();
+    let kind = match &e.event {
+        AgentEvent::Turn(TurnEvent::Started) => Kind::Turn,
+        AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
+            end = answer;
+            Kind::Step(*index)
+        }
+        AgentEvent::Tool(ToolEvent::Started {
+            name,
+            view,
+            call_id,
+        }) => {
+            label = summary(&view.summary);
+            Kind::Tool(name.clone(), *call_id)
+        }
+        _ => return None,
     };
-    let trace = trace::history_run(&dir, session, id, None).await?;
-    Ok(describe(&trace.events, index))
+    Some(Span {
+        event,
+        origin: event,
+        turn: key,
+        parent: None,
+        summary: label,
+        kind,
+        task,
+        start_ms,
+        duration_ms: end.unwrap_or(elapsed).saturating_sub(start_ms),
+        status: end.is_none().then_some(Key::Running),
+    })
 }
 
-fn describe(events: &[oven_app::AgentEventEnvelope], index: usize) -> Option<String> {
-    let event = events.get(index)?;
-    let mut prior = events[..index]
-        .iter()
-        .rev()
-        .filter(|e| e.agent_id == event.agent_id && e.turn_id == event.turn_id);
-    let mut text = String::new();
-    if let Some(model) = prior.clone().find_map(|e| match &e.event {
-        AgentEvent::Turn(TurnEvent::Context { model, .. }) => Some(model),
-        _ => None,
-    }) {
-        text.push_str(model);
-        text.push('\n');
-    }
-    if let AgentEvent::Tool(ToolEvent::Finished {
-        call_id,
-        result,
-        detail,
-        ..
-    }) = &event.event
-    {
-        if let Some(view) = prior.find_map(|e| match &e.event {
-            AgentEvent::Tool(
-                ToolEvent::Started {
-                    call_id: id, view, ..
+fn collect_spans(
+    events: &[AgentEventEnvelope],
+    tasks: &super::timeline_usage::Tasks,
+    base: u64,
+    elapsed: u64,
+    live: bool,
+) -> Vec<Span> {
+    let mut parents = HashMap::new();
+    let mut calls = HashMap::new();
+    let mut turns = HashMap::new();
+    let mut steps = HashMap::new();
+    let mut tools = HashMap::new();
+    let mut answers = HashMap::new();
+    let mut spans = Vec::new();
+    for (event, e) in events.iter().enumerate() {
+        let now = e.elapsed_ms - base;
+        let key = (e.agent_id, e.turn_id);
+        let mut label = String::new();
+        let (kind, origin, duration_ms, status) = match &e.event {
+            AgentEvent::Turn(TurnEvent::Context {
+                parent: Some(parent),
+                ..
+            }) => {
+                parents.insert(key, calls.get(parent).copied());
+                continue;
+            }
+            AgentEvent::Turn(TurnEvent::Started) => {
+                turns.insert(key, event);
+                continue;
+            }
+            AgentEvent::Turn(TurnEvent::StepStarted { index, .. }) => {
+                steps.insert((key, *index), event);
+                if live {
+                    answers.remove(&key);
                 }
-                | ToolEvent::ApprovalRequested {
-                    call_id: id, view, ..
+                continue;
+            }
+            AgentEvent::Usage { .. } if live => {
+                answers.entry(key).or_insert(now);
+                continue;
+            }
+            AgentEvent::Turn(
+                TurnEvent::StepFinished {
+                    index, provider_ms, ..
+                }
+                | TurnEvent::StepRejected {
+                    index, provider_ms, ..
                 },
-            ) if id == call_id => Some(view),
-            _ => None,
-        }) {
-            text.push_str(&view.summary);
-            text.push('\n');
-            if let Some(body) = &view.detail {
-                text.push_str(body);
-                text.push('\n');
+            ) => {
+                let rejected = matches!(e.event, AgentEvent::Turn(TurnEvent::StepRejected { .. }));
+                (
+                    Kind::Step(*index),
+                    steps.remove(&(key, *index)),
+                    *provider_ms,
+                    rejected.then_some(Key::Failed),
+                )
+            }
+            AgentEvent::Turn(TurnEvent::ProviderRetried {
+                retry, waited_ms, ..
+            }) => (Kind::Retry(*retry), None, *waited_ms, None),
+            AgentEvent::Tool(ToolEvent::Started { call_id, .. }) => {
+                calls.insert((e.agent_id, *call_id), key);
+                tools.insert((key, *call_id), event);
+                if live {
+                    answers.entry(key).or_insert(now);
+                }
+                continue;
+            }
+            AgentEvent::Tool(ToolEvent::Finished {
+                call_id,
+                name,
+                duration_ms,
+                result,
+                ..
+            }) => {
+                let origin = tools.remove(&(key, *call_id));
+                if let Some(i) = origin
+                    && let AgentEvent::Tool(ToolEvent::Started { view, .. }) = &events[i].event
+                {
+                    label = summary(&view.summary);
+                }
+                let status = match result {
+                    ToolResult::Success { .. } => None,
+                    ToolResult::Cancelled => Some(Key::Stopped),
+                    ToolResult::Rejected { .. } => Some(Key::TraceRejected),
+                    ToolResult::Failed { .. } => Some(Key::Failed),
+                };
+                (
+                    Kind::Tool(name.clone(), *call_id),
+                    origin,
+                    *duration_ms,
+                    status,
+                )
+            }
+            AgentEvent::Turn(TurnEvent::Completed { duration_ms, .. }) => {
+                (Kind::Turn, turns.remove(&key), *duration_ms, None)
+            }
+            AgentEvent::Turn(TurnEvent::Cancelled { duration_ms }) => (
+                Kind::Turn,
+                turns.remove(&key),
+                *duration_ms,
+                Some(Key::Stopped),
+            ),
+            AgentEvent::Turn(TurnEvent::Failed { duration_ms, .. }) => (
+                Kind::Turn,
+                turns.remove(&key),
+                *duration_ms,
+                Some(Key::Failed),
+            ),
+            _ => continue,
+        };
+        // StepFinished can arrive after the tools started by the response.
+        let start_ms = origin
+            .filter(|_| matches!(kind, Kind::Step(_)))
+            .map_or_else(
+                || now.saturating_sub(duration_ms),
+                |i| events[i].elapsed_ms - base,
+            );
+        spans.push(Span {
+            event,
+            origin: origin.unwrap_or(event),
+            turn: key,
+            parent: None,
+            summary: label,
+            kind,
+            task: tasks.indices[&key],
+            start_ms,
+            duration_ms,
+            status,
+        });
+    }
+    if live {
+        for &event in turns.values().chain(steps.values()).chain(tools.values()) {
+            let e = &events[event];
+            let key = (e.agent_id, e.turn_id);
+            if !turns.contains_key(&key) && !turns.is_empty() {
+                continue;
+            }
+            if let Some(span) = open_span(
+                e,
+                event,
+                tasks.indices[&key],
+                base,
+                elapsed,
+                answers.get(&key).copied(),
+            ) {
+                spans.push(span);
             }
         }
-        if let Some(body) = detail {
-            text.push_str(body);
-            text.push('\n');
-        }
-        match result {
-            ToolResult::Success { output } => text.push_str(output),
-            ToolResult::Failed { error, output } => {
-                text.push_str(error);
-                text.push('\n');
-                text.push_str(output.as_deref().unwrap_or_default());
-            }
-            ToolResult::Rejected { reason } => text.push_str(reason),
-            ToolResult::Cancelled => {}
-        }
-    } else {
-        text.push_str(&serde_json::to_string_pretty(&event.event).ok()?);
     }
-    if let Some((end, _)) = text.char_indices().nth(8192) {
-        text.truncate(end);
-        text.push('…');
+    group_children(&mut spans, parents);
+    spans
+}
+
+fn group_children(spans: &mut [Span], parents: HashMap<Turn, Option<Turn>>) {
+    for s in spans.iter_mut() {
+        if matches!(s.kind, Kind::Turn)
+            && let Some(parent) = parents.get(&s.turn)
+        {
+            s.kind = Kind::ChildTurn;
+            s.parent = *parent;
+        }
     }
-    (!text.is_empty()).then_some(text)
+    spans.sort_by_key(|s| {
+        (
+            s.start_ms,
+            !matches!(s.kind, Kind::Turn | Kind::ChildTurn),
+            s.origin,
+        )
+    });
 }
 
 #[cfg(test)]
@@ -333,8 +452,8 @@ mod tests {
             }),
         ];
         let body = describe(&events, 2).unwrap();
-        assert!(body.starts_with("first\n文"));
-        assert!(body.ends_with("文…"));
+        assert_eq!(body.input, "first");
+        assert!(body.output.ends_with("文…"));
         assert!(describe(&events, 3).is_none());
     }
 

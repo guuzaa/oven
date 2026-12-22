@@ -18,6 +18,7 @@ pub use history::{catalog, history_run, migrate_session, read_session, remove_hi
 pub use projection::project;
 pub use reader::{Trace, TraceSummary, list_traces, read_trace, session_matches};
 pub use retention::{prune_traces, remove_trace};
+pub use skeleton::skeleton;
 pub use stats::TraceStats;
 pub use writer::TraceWriter;
 

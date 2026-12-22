@@ -321,6 +321,16 @@ impl Desktop {
             return false;
         };
         let dock = &c.dock;
+        if k.key == "escape"
+            && !cmd
+            && c.trace.picker.is_some()
+            && (c.panel() == Panel::Trace || dock.open && dock.active == Some(Tool::Trace))
+        {
+            self.active_chat_mut().unwrap().trace.picker = None;
+            cx.stop_propagation();
+            cx.notify();
+            return true;
+        }
         if c.panel() != Panel::Chat || !dock.open || !dock.focus.contains_focused(w, cx) {
             return false;
         }

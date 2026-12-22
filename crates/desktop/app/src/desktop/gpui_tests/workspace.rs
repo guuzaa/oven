@@ -899,3 +899,219 @@ fn checklist_scrolls_under_the_workspace_header(cx: &mut TestAppContext) {
             .intersects(&header)
     );
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn trace_layout_live_inspection_and_folding(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    use oven_app::{AgentEventEnvelope, ToolCallId, ToolView, TurnEvent};
+    let mut ui = Ui::new(cx);
+    let turn_id = TurnId::next();
+    let call_id = ToolCallId::next();
+    ui.chat(|c, _, cx| {
+        cx.set_reduce_motion(true);
+        c.frame.levels.phase = AppPhase::Running { turn_id };
+        c.dock.select(Some(Tool::Trace));
+        let agent_id = c.frame.levels.agent_id;
+        for (ms, event) in [
+            (0, AgentEvent::Turn(TurnEvent::Started)),
+            (
+                5,
+                AgentEvent::Turn(TurnEvent::StepStarted {
+                    index: 1,
+                    model: None,
+                }),
+            ),
+            (
+                115,
+                AgentEvent::Tool(ToolEvent::Started {
+                    name: "bash".into(),
+                    call_id,
+                    view: ToolView::named("Ran cargo check ".repeat(30)),
+                }),
+            ),
+        ] {
+            c.frame.trace.push(
+                &AgentEventEnvelope {
+                    agent_id,
+                    turn_id,
+                    event,
+                    at: ms,
+                    elapsed_ms: ms,
+                },
+                agent_id,
+            );
+        }
+    });
+    for (width, height, dock, appearance) in [
+        (780., 580., 300., Appearance::Light),
+        (1080., 760., 400., Appearance::Dark),
+        (1600., 900., 720., Appearance::Light),
+    ] {
+        ui.cx.simulate_resize(gpui::size(px(width), px(height)));
+        ui.chat(|c, _, cx| {
+            c.dock.width = px(dock);
+            cx.global_mut::<General>().appearance = appearance;
+        });
+        ui.advance_frame(300);
+        let workspace = ui.cx.debug_bounds("workspace").unwrap();
+        let strip = ui.cx.debug_bounds("trace-distribution").unwrap();
+        let row = ui.cx.debug_bounds("trace-event-2").unwrap();
+        assert!(
+            row.is_contained_within(&workspace) && strip.is_contained_within(&workspace),
+            "{workspace:?} {row:?} {strip:?}"
+        );
+        assert_eq!(
+            row.size.height,
+            if workspace.size.width < px(360.) {
+                px(46.)
+            } else {
+                px(40.)
+            }
+        );
+        click(&mut ui, "trace-event-2");
+        ui.advance_frame(30);
+        let inspector = ui.cx.debug_bounds("trace-inspector").unwrap();
+        assert!(inspector.is_contained_within(&workspace));
+        click(&mut ui, "trace-section-1");
+        ui.chat(|c, _, _| assert_eq!(c.trace.detail.as_ref().unwrap().tab, Key::TraceInput));
+        let handle = ui.cx.debug_bounds("resize-trace").unwrap().center();
+        let end = handle + point(px(0.), px(28.));
+        let button = gpui::MouseButton::Left;
+        ui.cx
+            .simulate_mouse_down(handle, button, Default::default());
+        ui.cx.simulate_mouse_move(end, button, Default::default());
+        ui.cx.simulate_mouse_up(end, button, Default::default());
+        ui.advance_frame(30);
+        assert!(ui.cx.debug_bounds("trace-inspector").unwrap().size.height < inspector.size.height);
+        click(&mut ui, "close-event");
+        click(&mut ui, "trace-fold-0");
+        ui.chat(|c, _, _| assert_eq!(c.trace.rows.len(), 1));
+        click(&mut ui, "trace-fold-0");
+        ui.chat(|c, _, _| assert_eq!(c.trace.rows.len(), 3));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn trace_follows_the_tail_until_the_reader_scrolls_away(cx: &mut TestAppContext) {
+    use oven_app::{AgentEventEnvelope, TurnEvent};
+    let mut ui = Ui::new(cx);
+    let turn_id = TurnId::next();
+    let append = |c: &mut Chat, step: u32| {
+        let agent_id = c.frame.levels.agent_id;
+        let event = if step == 0 {
+            TurnEvent::Started
+        } else {
+            TurnEvent::ProviderRetried {
+                retry: step,
+                waited_ms: 100,
+                status: None,
+            }
+        };
+        c.frame.trace.push(
+            &AgentEventEnvelope {
+                agent_id,
+                turn_id,
+                at: 0,
+                elapsed_ms: 100 * u64::from(step),
+                event: AgentEvent::Turn(event),
+            },
+            agent_id,
+        );
+    };
+    ui.cx.simulate_resize(crate::minimum_size());
+    ui.chat(|c, _, cx| {
+        cx.set_reduce_motion(true);
+        c.frame.levels.phase = AppPhase::Running { turn_id };
+        c.dock.select(Some(Tool::Trace));
+        for step in 0..40 {
+            append(c, step);
+        }
+    });
+    ui.advance_frame(300);
+    ui.chat(|c, _, _| append(c, 40));
+    ui.advance_frame(300);
+    let last = ui.cx.debug_bounds("trace-event-40").unwrap();
+    ui.cx.simulate_event(gpui::ScrollEvent {
+        position: last.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(300.))),
+        ..Default::default()
+    });
+    ui.advance_frame(30);
+    let top = ui.chat(|c, _, _| {
+        assert_eq!(c.trace.scroll.is_scrolled_to_end(), Some(false));
+        append(c, 41);
+        c.trace.scroll.logical_scroll_top_index()
+    });
+    ui.advance_frame(300);
+    ui.chat(|c, _, _| {
+        assert_eq!(c.trace.rows.len(), 42);
+        assert_eq!(c.trace.scroll.logical_scroll_top_index(), top);
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn trace_picker_is_an_overlay_and_preserves_the_current_run(cx: &mut TestAppContext) {
+    use crate::desktop::chat::trace::TracePanel;
+    use crate::model::timeline::Live;
+
+    let mut ui = Ui::new(cx);
+    let saved = |i: usize| {
+        let mut run = Live::default().project();
+        run.id = format!("saved-{i}");
+        run.at = 1_798_000_000_000 + i as u64 * 60_000;
+        run.stats.elapsed_ms = 282_000;
+        run.stats.tools = 13;
+        run
+    };
+    ui.chat(|c, _, cx| {
+        cx.set_reduce_motion(true);
+        c.trace = TracePanel::from_runs(vec![saved(0)]);
+        c.dock.select(Some(Tool::Trace));
+    });
+    ui.advance_frame(300);
+    assert!(ui.cx.debug_bounds("single-trace").is_some());
+    assert!(ui.cx.debug_bounds("history-trace").is_none());
+    for width in [300., 400., 620.] {
+        ui.cx.simulate_resize(gpui::size(px(1600.), px(760.)));
+        ui.chat(|c, _, _| {
+            c.dock.width = px(width);
+            c.trace = TracePanel::from_runs(vec![saved(0), saved(1)]);
+        });
+        ui.advance_frame(300);
+        let strip = ui.cx.debug_bounds("trace-distribution").unwrap();
+        let workspace = ui.cx.debug_bounds("workspace").unwrap();
+        click(&mut ui, "history-trace");
+        ui.advance_frame(30);
+        let picker = ui.cx.debug_bounds("trace-picker").unwrap();
+        assert!(
+            picker.is_contained_within(&workspace),
+            "{picker:?} {workspace:?}"
+        );
+        assert_eq!(ui.cx.debug_bounds("trace-distribution"), Some(strip));
+        let newest = ui.cx.debug_bounds("pick-run-1").unwrap();
+        let older = ui.cx.debug_bounds("pick-run-0").unwrap();
+        assert!(newest.top() < older.top());
+        assert_eq!(
+            newest.size.height,
+            if width < 440. { px(52.) } else { px(38.) }
+        );
+        click(&mut ui, "pick-run-0");
+        ui.chat(|c, _, _| {
+            assert_eq!(c.trace.selected, 0);
+            assert!(c.trace.picker.is_none());
+        });
+        click(&mut ui, "history-trace");
+        ui.cx.simulate_keystrokes("escape");
+        ui.chat(|c, _, _| assert!(c.trace.picker.is_none() && c.dock.open));
+        click(&mut ui, "history-trace");
+        click(&mut ui, "history-trace");
+        ui.chat(|c, _, _| assert!(c.trace.picker.is_none()));
+        click(&mut ui, "history-trace");
+        ui.advance_frame(30);
+        ui.cx.simulate_click(workspace.center(), Default::default());
+        ui.chat(|c, _, _| assert!(c.trace.picker.is_none()));
+    }
+}

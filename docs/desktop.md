@@ -254,9 +254,25 @@ a step finishes. Missing timing or window information appears as a dash.
 
 Choose **Workspace → Trace** to see the recorded runs for a chat.
 The timeline shows turns, model requests and tool calls on a shared time
-axis, including overlapping work. Click the run number and timestamp to
-switch runs. Use **Reload** after a turn finishes. Select a timeline row to
-inspect the recorded event. Details can include tool arguments and output.
+axis, including overlapping work. The strip above it divides wall time into
+model, tool and other time. Hover a segment for exact durations. Narrow
+workspaces place timing bars below each event. **Slowest** compares call
+durations from a common zero. **Failures** includes rejected calls.
+
+**Live turn** follows the current turn while it runs. Scroll up to pause
+following. When multiple runs are available, use the menu next to the
+start time. Runs are numbered from the oldest saved run in the session,
+and the menu lists the newest first. One run can span multiple turns.
+Press Escape to dismiss the menu without switching runs. When the turn
+finishes, Trace automatically reads the saved session. **Reload** refreshes
+the current view. Earlier turns start folded and keep their failure markers.
+Use the chevrons to expand turns and nested subagent calls.
+
+Select a row to inspect timing, model and available usage or error details.
+Drag the handle above the inspector to adjust its height. The input, output
+and raw event views reflect the data available for that event. The live
+view keeps short tool summaries in memory. Skeleton traces omit tool
+arguments and output, and quiet mode leaves no saved run.
 
 Choose **Usage → By model** to group usage by model ID. **By turn**
 returns to the turn totals. The ↻ indicator shows the retry count and

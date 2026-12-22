@@ -34,7 +34,7 @@ impl Totals {
         self.unpriced |= other.unpriced || other.steps != other.reports;
     }
 
-    fn add(&mut self, event: &AgentEvent, price: Option<Pricing>) {
+    pub(super) fn add(&mut self, event: &AgentEvent, price: Option<Pricing>) {
         match event {
             AgentEvent::Turn(TurnEvent::ProviderRetried { waited_ms, .. }) => {
                 self.retries += 1;
@@ -66,7 +66,7 @@ impl Totals {
     }
 }
 
-fn pricing(model: &str) -> Option<Pricing> {
+pub(super) fn pricing(model: &str) -> Option<Pricing> {
     let id = ModelId::new(model);
     ProviderName::from(id.vendor()?)
         .known_models()

@@ -24,6 +24,7 @@ pub struct Frame {
     pub queued_inputs: Arc<Vec<oven_app::QueuedInputView>>,
     pub pending: Option<Prompt>,
     pub live: Vec<Arc<Row>>,
+    pub trace: timeline::Live,
     pub recovering: bool,
     // Latest provider response in this window. Timings are not persisted in chat history.
     pub response: Option<ResponseMetrics>,

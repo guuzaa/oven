@@ -447,6 +447,10 @@ fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
             damaged: 0,
             tasks: Arc::new(vec![Default::default()]),
             spans: Arc::new(vec![Span {
+                turn: (oven_app::AgentId(1), oven_app::TurnId(1)),
+                parent: None,
+                summary: String::new(),
+                origin: 0,
                 event: 0,
                 task: 0,
                 kind: Kind::Step(1),
