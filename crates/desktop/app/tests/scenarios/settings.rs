@@ -12,6 +12,7 @@ fn panel_layout_survives_restart_and_window_resize(cx: &mut TestAppContext) {
             assert_eq!(d.sidebar.open, !restarted());
             assert_eq!(dock.open, restarted());
             assert!(!dock.maximized && dock.tabs.is_empty());
+            stability::conversation(d.chats.get_mut(&d.active?)?, "Review", cx);
             Some(())
         })?;
         run.app.simulate_resize(gpui::size(px(1600.), px(900.)));

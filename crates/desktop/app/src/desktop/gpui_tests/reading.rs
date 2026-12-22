@@ -838,3 +838,22 @@ fn wrapped_paste_pages_are_bounded_and_can_be_collapsed(cx: &mut TestAppContext)
         bubble.size
     );
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn resize_indicator_expires_after_100ms_without_hiding_the_hit_area(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.live.push(Arc::new(Row::new(RowKind::User, "Hello")));
+        chat.update(frame, cx);
+    });
+    let handle = ui.cx.debug_bounds("chat-right").unwrap();
+    ui.cx
+        .simulate_mouse_move(handle.center(), None, Default::default());
+    ui.advance_frame(50);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    ui.advance_frame(50);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_none());
+    assert_eq!(ui.cx.debug_bounds("chat-right"), Some(handle));
+}

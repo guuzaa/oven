@@ -15,7 +15,7 @@ use std::{sync::Arc, time::Duration};
 
 mod streaming;
 
-fn conversation(chat: &mut Chat, title: &str, cx: &mut App) {
+pub(super) fn conversation(chat: &mut Chat, title: &str, cx: &mut App) {
     let mut frame = chat.frame.clone();
     frame.levels.provider.has_api_key = true;
     Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, title))];
@@ -99,6 +99,8 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
             ui.chat(|chat, _, _| chat.root = "long-project-name-".repeat(10).into());
             let intro = bounds(&mut ui.cx, "intro");
             let card = bounds(&mut ui.cx, "composer");
+            assert!(ui.cx.debug_bounds("chat-left").is_none());
+            assert!(ui.cx.debug_bounds("chat-right").is_none());
             let sidebar = bounds(&mut ui.cx, "sidebar");
             assert!(sidebar.size.width <= px(260.));
             assert!(intro.bottom() < card.top());
@@ -118,6 +120,12 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
                 ui.step(|_, _, _| {});
                 assert!(bounds(&mut ui.cx, "chat-right").center().x > start.x);
                 assert_eq!(bounds(&mut ui.cx, "composer").size.width, px(800.));
+                ui.step(|d, _, cx| fixture::add_chat(d, cx));
+                assert_eq!(bounds(&mut ui.cx, "composer"), card);
+                assert!(ui.cx.debug_bounds("chat-left").is_none());
+                assert!(ui.cx.debug_bounds("chat-right").is_none());
+                ui.chat(|chat, _, cx| conversation(chat, "Hello", cx));
+                assert_eq!(bounds(&mut ui.cx, "chat-right").center().x, end.x);
             }
         }
     }
