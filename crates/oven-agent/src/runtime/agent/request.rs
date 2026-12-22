@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use oven_llm::{
     CallOptions, CallReport, Client, ContentBlock, InputEstimate, Message, ModelId, Provider,
-    Request, Response, Role, collect_stream,
+    ProviderError, Request, Response, Role, collect_stream,
 };
 
 use oven_host::{as_ms, monotonic_ms};
@@ -26,6 +26,29 @@ use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
 /// fails as a tool result.
 const TOOL_CALL_OPEN: &str = "<tool_call>";
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
+
+pub(super) struct RequestError {
+    pub error: AgentError,
+    pub rejected: bool,
+}
+
+impl From<ProviderError> for RequestError {
+    fn from(error: ProviderError) -> Self {
+        Self {
+            rejected: matches!(error, ProviderError::InvalidRequest(_)),
+            error: error.into(),
+        }
+    }
+}
+
+impl From<AgentError> for RequestError {
+    fn from(error: AgentError) -> Self {
+        Self {
+            error,
+            rejected: true,
+        }
+    }
+}
 
 pub(super) struct ProviderReply {
     pub response: Response,
@@ -83,13 +106,21 @@ impl Agent {
     }
 
     pub(crate) fn history_request(&self, context: &crate::StepOptions) -> (Request, Vec<usize>) {
-        let mode = self.selection.mode();
-        let mut messages: Vec<Arc<Message>> = self
+        let messages = self
             .history
             .shared_messages()
             .filter(|message| message.role != Role::System)
             .cloned()
             .collect();
+        self.request_with_messages(context, messages)
+    }
+
+    fn request_with_messages(
+        &self,
+        context: &crate::StepOptions,
+        mut messages: Vec<Arc<Message>>,
+    ) -> (Request, Vec<usize>) {
+        let mode = self.selection.mode();
         if let Some(root) = &self.workspace {
             messages.push(Arc::new(Message::system(prompt_template::env_block(root))))
         }
@@ -122,13 +153,43 @@ impl Agent {
         (builder.build(), visible)
     }
 
+    /// Check the draft alone before considering a summary of the older messages.
+    /// No history, tool discovery state or usage is committed by this check.
+    pub fn needs_compaction<'a>(
+        &self,
+        text: &str,
+        images: usize,
+        history: impl Iterator<Item = &'a Message>,
+    ) -> Result<bool, AgentError> {
+        let Some(window) = self
+            .router()
+            .resolve_model(&self.model())
+            .map(|m| m.context_window)
+            .filter(|w| *w > 0)
+        else {
+            return Ok(false);
+        };
+        let options = crate::StepOptions::default();
+        let (mut req, visible) = self.request_with_messages(&options, Vec::new());
+        self.preview_tools(&mut req, &options, &visible);
+        let base = InputEstimate::new(&req);
+        let alone = base.with_draft(text, images);
+        if alone > window {
+            return Err(format!(
+                "Message too long. Estimated input with system and tools is {alone} tokens, model window is {window}. Shorten or split the message."
+            ).into());
+        }
+        let history = history.filter(|m| m.role != Role::System);
+        Ok(base.with_messages(history).with_draft(text, images) > window)
+    }
+
     pub(super) async fn complete_response(
         &mut self,
         instructions: &str,
         context: &crate::StepOptions,
         image: Option<String>,
         sink: &mut impl EventSink,
-    ) -> Result<(ProviderReply, u64), AgentError> {
+    ) -> Result<(ProviderReply, u64), RequestError> {
         let started = Instant::now();
         let options = self.build_options();
         let result = self
@@ -269,7 +330,7 @@ impl Agent {
         instructions: &str,
         context: &crate::StepOptions,
         image: Option<String>,
-    ) -> Result<ProviderReply, AgentError> {
+    ) -> Result<ProviderReply, RequestError> {
         let mut req = self.step_request(instructions, context);
         let has_screenshot = image.is_some();
         if let Some(data) = image {
@@ -290,9 +351,10 @@ impl Agent {
         let router = self.router();
         let model = router.resolve_model(&options.model);
         if has_screenshot && !model.is_some_and(|info| info.capabilities.supports_vision) {
-            return Err(
-                "Screenshot not sent. The selected model no longer supports images.".into(),
-            );
+            return Err(AgentError::from(
+                "Screenshot not sent. The selected model no longer supports images.",
+            )
+            .into());
         }
         let estimate = InputEstimate::new(&req);
         if model.is_some_and(|info| !info.capabilities.supports_streaming) {
@@ -340,7 +402,12 @@ impl Agent {
         .await
         {
             Ok(response) => response,
-            Err(error) => return Err(error.into()),
+            Err(error) => {
+                return Err(RequestError {
+                    error: error.into(),
+                    rejected: false,
+                });
+            }
         };
         let span = thinking.finish(sink);
         if let Some(text) = calls.finish() {
@@ -468,7 +535,7 @@ async fn complete_unstreamed(
     options: &CallOptions,
     router: &Client,
     sink: &mut impl EventSink,
-) -> Result<(Response, Option<(u64, u64)>), AgentError> {
+) -> Result<(Response, Option<(u64, u64)>), ProviderError> {
     let started = Instant::now();
     let call_started_ms = monotonic_ms();
     let (outcome, report) = router.complete_with_report(req, options).await;

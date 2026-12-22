@@ -261,11 +261,12 @@ async fn pump(
 ) -> Result<()> {
     let (mut reader, mut writer) = tokio::io::split(socket);
     let (tx, mut incoming) = mpsc::channel(32);
+    let mut history = wire::HistorySync::from_state(&bridge.state.borrow());
     tokio::spawn(async move {
         loop {
             let msg = tokio::select! {
                 _=tx.closed()=>return,
-                msg=wire::read_update(&mut reader)=>msg,
+                msg=history.read_update(&mut reader)=>msg,
             };
             let Ok(msg) = msg else { return };
             if tx.send(msg).await.is_err() {
@@ -306,11 +307,11 @@ async fn pump(
                     continue;
                 }
                 subscribed = true;
-                let attachments=match wire::prepare_action(&mut action) {
+                let packet=match wire::prepare_action(&mut action) {
                     Ok(data)=>data,
                     Err(e)=>{let _=reply.send(Err(e));continue;}
                 };
-                wire::send_packet(&mut writer, &action, attachments).await?;
+                wire::send_packet(&mut writer, packet).await?;
                 if matches!(action, Action::Detach) {
                     let _ = reply.send(Ok(CommandResult::Applied));
                     return Ok(());

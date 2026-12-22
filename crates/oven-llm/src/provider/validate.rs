@@ -11,6 +11,7 @@ use crate::domain::response::Usage;
 use crate::domain::tool::Tool;
 
 const CHARS_PER_TOKEN: usize = 3;
+const IMAGE_CHARS: usize = CHARS_PER_TOKEN * 1024;
 const MIN_SCALE: f64 = 0.3;
 const MAX_SCALE: f64 = 3.0;
 
@@ -55,7 +56,7 @@ pub struct ContextBreakdown {
 }
 
 /// Character weights of the final request. Round only once for validation.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct InputEstimate {
     system: usize,
     tools: usize,
@@ -67,17 +68,27 @@ impl InputEstimate {
         Self {
             system: req.system.as_deref().map_or(0, |s| s.chars().count()),
             tools: req.tools.iter().map(tool_char_count).sum(),
-            messages: req
-                .messages
-                .iter()
-                .flat_map(|m| &m.content)
-                .map(content_block_char_count)
-                .sum(),
+            messages: 0,
         }
+        .with_messages(req.messages.iter().map(AsRef::as_ref))
+    }
+
+    pub fn with_messages<'a>(mut self, messages: impl Iterator<Item = &'a crate::Message>) -> Self {
+        self.messages += messages
+            .flat_map(|m| &m.content)
+            .map(content_block_char_count)
+            .sum::<usize>();
+        self
     }
 
     fn chars(&self) -> usize {
         self.system + self.tools + self.messages
+    }
+
+    /// Estimate an unsent draft with the same rounding and image weights as validation.
+    pub fn with_draft(mut self, text: &str, images: usize) -> u32 {
+        self.messages += text.chars().count() + images * IMAGE_CHARS;
+        self.tokens()
     }
 
     fn tokens(&self) -> u32 {
@@ -119,7 +130,7 @@ fn content_block_char_count(block: &ContentBlock) -> usize {
     match block {
         ContentBlock::Thinking { thinking } => thinking.chars().count(),
         ContentBlock::Text { text } => text.chars().count(),
-        ContentBlock::Image { .. } => CHARS_PER_TOKEN * 1024,
+        ContentBlock::Image { .. } => IMAGE_CHARS,
         ContentBlock::ToolUse(call) => {
             call.name().chars().count() + call.input().to_string().chars().count()
         }

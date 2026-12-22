@@ -370,7 +370,7 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
                 Open::Session { .. }
             ));
             snapshot.levels.session.read_only = seq == 12;
-            // An older v1 host sends no browser capability. Desktop must not
+            // The host sends no browser capability. Desktop must not
             // send a browser action on either connection.
             let ready = json!({"Ready": {
                 "live": [], "state": snapshot, "notice": null, "slash": [], "seq": seq

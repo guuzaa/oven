@@ -346,14 +346,7 @@ impl Agent {
             .collect()
     }
 
-    fn refresh_window(
-        &mut self,
-        req: &Request,
-        options: &StepOptions,
-        visible: Vec<usize>,
-    ) -> &'static str {
-        let mode = self.mode();
-        let model = self.model().to_string();
+    fn declaration_limits(&self) -> (usize, usize) {
         let router = self.router();
         let info = router.resolve_model(&self.model());
         let cap = info
@@ -365,6 +358,50 @@ impl Agent {
         } else {
             (context / 8).clamp(512, 8192)
         };
+        (budget, cap)
+    }
+
+    // Preflight must not consume pending tool notices or freeze a discovery window.
+    pub(super) fn preview_tools(
+        &self,
+        req: &mut Request,
+        options: &StepOptions,
+        visible: &[usize],
+    ) {
+        let (budget, cap) = self.declaration_limits();
+        let (tools, catalog) = if let Some(w) = &self.discovery.window
+            && self.discovery.active.as_deref() == Some(visible)
+            && w.mode == self.mode()
+            && w.model == self.model().as_str()
+            && w.limits == (budget, cap)
+            && w.system == req.system
+        {
+            (w.tools.clone(), w.catalog.clone())
+        } else {
+            plan(
+                &self.entries(options),
+                &options.prefer_tools,
+                budget,
+                cap,
+                &[],
+                self.discovery_mode,
+            )
+        };
+        req.tools = tools;
+        if !catalog.is_empty() {
+            req.push_message(Message::user_text(catalog));
+        }
+    }
+
+    fn refresh_window(
+        &mut self,
+        req: &Request,
+        options: &StepOptions,
+        visible: Vec<usize>,
+    ) -> &'static str {
+        let mode = self.mode();
+        let model = self.model().to_string();
+        let (budget, cap) = self.declaration_limits();
         if self.discovery.active.as_ref() == Some(&visible)
             && let Some(w) = &self.discovery.window
             && w.mode == mode

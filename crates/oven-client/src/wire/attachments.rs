@@ -1,6 +1,6 @@
 //! Draft bytes follow the update or action frame in metadata order.
 //! Persisted messages are always metadata-only and read from the shared store.
-use super::{LIMIT, frame, read, read_frame, send, write_frame};
+use super::{HEADER, HistorySync, LIMIT, frame, history, read, write_frame};
 use anyhow::{Error, Result};
 use oven_app::{AppEventKind, Command, CommandResult, Input, QueuedInput, images};
 use oven_llm::ImageRef;
@@ -8,7 +8,6 @@ use oven_proto::{
     codec,
     local::{Action, Update},
 };
-use serde::Serialize;
 use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -81,17 +80,24 @@ fn prepare<'a>(groups: impl IntoIterator<Item = &'a mut [ImageRef]>) -> Result<D
         .collect()
 }
 
-pub(crate) fn prepare_action(action: &mut Action) -> Result<Data, String> {
-    prepare(action_images(action))
+pub(crate) struct Packet {
+    buf: Vec<u8>,
+    data: Data,
 }
 
-pub(crate) async fn send_packet(
-    w: &mut (impl AsyncWrite + Unpin),
-    value: &impl Serialize,
-    data: Data,
-) -> Result<()> {
-    send(w, value).await?;
-    send_data(w, data).await
+pub(crate) fn prepare_action(action: &mut Action) -> Result<Packet, String> {
+    let data = prepare(action_images(action))?;
+    let mut buf = frame();
+    serde_json::to_writer(&mut buf, action).map_err(|e| e.to_string())?;
+    if buf.len() - HEADER > LIMIT {
+        return Err("Message exceeds the local 64 MiB limit. Shorten or split the message.".into());
+    }
+    Ok(Packet { buf, data })
+}
+
+pub(crate) async fn send_packet(w: &mut (impl AsyncWrite + Unpin), packet: Packet) -> Result<()> {
+    write_frame(w, packet.buf).await?;
+    send_data(w, packet.data).await
 }
 
 async fn send_data(w: &mut (impl AsyncWrite + Unpin), data: Data) -> Result<()> {
@@ -101,12 +107,23 @@ async fn send_data(w: &mut (impl AsyncWrite + Unpin), data: Data) -> Result<()> 
     Ok(())
 }
 
-pub async fn send_update(w: &mut (impl AsyncWrite + Unpin), mut update: Update) -> Result<()> {
-    let data = prepare(update_images(&mut update)).map_err(Error::msg)?;
-    let mut buf = frame();
-    codec::encode_update(&mut buf, update)?;
-    write_frame(w, buf).await?;
-    send_data(w, data).await
+pub async fn send_update(w: &mut (impl AsyncWrite + Unpin), update: Update) -> Result<()> {
+    HistorySync::default().send_update(w, update).await
+}
+
+impl HistorySync {
+    pub async fn send_update(
+        &mut self,
+        w: &mut (impl AsyncWrite + Unpin),
+        mut update: Update,
+    ) -> Result<()> {
+        let data = prepare(update_images(&mut update)).map_err(Error::msg)?;
+        let mut buf = frame();
+        self.prepare(&mut update, &mut buf);
+        codec::encode_update(&mut buf, update)?;
+        history::write_update(w, buf).await?;
+        send_data(w, data).await
+    }
 }
 
 async fn receive<'a>(
@@ -128,17 +145,28 @@ pub async fn read_action(r: &mut (impl AsyncRead + Unpin)) -> Result<Action> {
 }
 
 pub(crate) async fn read_update(r: &mut (impl AsyncRead + Unpin)) -> Result<Update> {
-    let mut update = codec::decode_update(&read_frame(r).await?)?;
-    receive(r, update_images(&mut update)).await?;
-    if let Update::Ready { state, .. }
-    | Update::State {
-        state,
-        same_history: false,
-    } = &mut update
-    {
-        images::bind_history(state).map_err(Error::msg)?;
+    HistorySync::default().read_update(r).await
+}
+
+impl HistorySync {
+    pub(crate) async fn read_update(&mut self, r: &mut (impl AsyncRead + Unpin)) -> Result<Update> {
+        let (prefix, mut update) = {
+            let buf = history::read_payload(r).await?;
+            let (prefix, payload) = history::split_prefix(&buf);
+            (prefix, codec::decode_update(payload)?)
+        };
+        receive(r, update_images(&mut update)).await?;
+        if let Update::Ready { state, .. }
+        | Update::State {
+            state,
+            same_history: false,
+        } = &mut update
+        {
+            images::bind_history(state).map_err(Error::msg)?;
+        }
+        self.restore(&mut update, prefix)?;
+        Ok(update)
     }
-    Ok(update)
 }
 
 #[cfg(test)]
@@ -156,6 +184,23 @@ mod tests {
             },
         });
         assert!(prepare_action(&mut action).is_err());
+    }
+
+    #[test]
+    fn action_overflow_includes_json_overhead_and_fails_before_sending() {
+        let mut action = Action::Apply(Command::Submit {
+            input: Input::Chat("x".repeat(LIMIT)),
+        });
+        assert!(
+            prepare_action(&mut action)
+                .err()
+                .unwrap()
+                .contains("64 MiB")
+        );
+        let mut short = Action::Apply(Command::Submit {
+            input: Input::Chat("hi".into()),
+        });
+        assert!(prepare_action(&mut short).is_ok());
     }
 
     #[tokio::test]

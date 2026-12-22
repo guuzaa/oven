@@ -78,7 +78,7 @@ impl Agent {
         index: usize,
     ) -> Result<Step, AgentError> {
         let mut step = ctx.for_step(self.selection());
-        self.step_with_context(sink, &mut step, index).await
+        self.step_with_context(sink, &mut step, index, None).await
     }
 
     async fn step_with_context(
@@ -86,6 +86,7 @@ impl Agent {
         sink: &mut impl EventSink,
         step: &mut TurnContext,
         index: usize,
+        prompt_start: Option<usize>,
     ) -> Result<Step, AgentError> {
         step.refresh()?;
         self.refresh_groups();
@@ -136,7 +137,19 @@ impl Agent {
                 image,
                 sink,
             )
-            .await?;
+            .await
+            .map_err(|failure| {
+                // Hooks or a model switch can still invalidate the actual first request.
+                // Never roll back a cancelled step or one following tool side effects.
+                if failure.rejected
+                    && let Some(start) = prompt_start
+                {
+                    self.history.truncate(start);
+                    self.history.note_committed();
+                    self.reset_discovery();
+                }
+                failure.error
+            })?;
         if let Some(error) = reply_problem(&response) {
             sink.emit(AgentEvent::Turn(TurnEvent::StepRejected {
                 index,
@@ -395,6 +408,7 @@ impl Agent {
         // before its future is polled.
         self.history.note_committed();
         let mut pending_candidate = None;
+        let mut prompt_start = prompt.as_ref().map(|_| self.history.messages().len());
         let turn = async {
             match prompt {
                 Some(input) => self.history.push(input),
@@ -418,7 +432,9 @@ impl Agent {
                 for _ in 0..policy.max_iters {
                     index += 1;
                     let mut step_ctx = turn_ctx.for_step(self.selection());
-                    let step = self.step_with_context(sink, &mut step_ctx, index).await?;
+                    let step = self
+                        .step_with_context(sink, &mut step_ctx, index, prompt_start.take())
+                        .await?;
                     turn_ctx.continuation = None;
                     let mut stop = step.stop();
                     let mut sources = Vec::new();

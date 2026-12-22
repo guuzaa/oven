@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::string::String;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use oven_llm::Usage;
+use oven_llm::{InputEstimate, Usage};
 use oven_proto::{
     AgentId, AgentMode, AppEvent, AppId, AppState, Command, CommandResult, Input, NodeInfo,
     ProviderView, TodoList, TurnId, UserRequestId, UserResponse,
@@ -379,6 +379,23 @@ impl App {
     /// Applies one protocol command. The single entry a frontend needs: a
     /// transport turns what it received into a [`Command`] and hands it here.
     pub async fn apply(&self, command: Command) -> Result<CommandResult, AppError> {
+        // Reject obviously oversized drafts before cloning them into the queue,
+        // echoing to observers or sending them through the local transport.
+        if let Command::Submit { input } | Command::Schedule { input, .. } = &command
+            && let Some(window) = self.state.borrow().levels.context_window.filter(|w| *w > 0)
+        {
+            let (text, images) = match input {
+                Input::Chat(text) | Input::Edit { text, .. } => (text.as_str(), 0),
+                Input::Images { text, images } => (text.as_str(), images.len()),
+                _ => ("", 0),
+            };
+            let estimated = InputEstimate::default().with_draft(text, images);
+            if estimated > window {
+                return Err(AppError::Runtime(format!(
+                    "Message too long. Estimated input is {estimated} tokens, model window is {window}. Shorten or split the message."
+                )));
+            }
+        }
         if let Some(remote) = &self.remote {
             if self.is_read_only() {
                 return Err(crate::session::SessionError::ReadOnly.into());

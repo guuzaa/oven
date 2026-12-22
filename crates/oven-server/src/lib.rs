@@ -163,11 +163,12 @@ impl Server {
             }
         };
         let outgoing = async {
+            let mut history = wire::HistorySync::default();
             while let Some(msg) = updates.recv().await {
                 if !matches!(
                     timeout(
                         Duration::from_secs(5),
-                        wire::send_update(&mut writer, Arc::unwrap_or_clone(msg))
+                        history.send_update(&mut writer, Arc::unwrap_or_clone(msg))
                     )
                     .await,
                     Ok(Ok(()))

@@ -4,7 +4,7 @@ use crate::{AppEventKind, AppState, Command, CommandResult};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
@@ -41,7 +41,7 @@ pub enum Update {
     Directory(Vec<Summary>),
     NeedEnvironment,
     Ready {
-        /// Older v1 servers omit this field and cannot decode browser actions.
+        /// A missing field disables browser actions for this connection.
         #[serde(default)]
         supports_browser: bool,
         live: Vec<AppEventKind>,

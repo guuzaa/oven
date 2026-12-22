@@ -184,12 +184,14 @@ fn router_with(provider: Box<dyn Provider>) -> Router {
 }
 
 struct MockProvider {
+    info: Option<ModelInfo>,
     responses: Mutex<VecDeque<Response>>,
 }
 
 impl MockProvider {
     fn new(responses: Vec<Response>) -> Self {
         Self {
+            info: None,
             responses: Mutex::new(responses.into()),
         }
     }
@@ -197,7 +199,10 @@ impl MockProvider {
 
 #[async_trait]
 impl Provider for MockProvider {
-    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
+        if let Some(info) = &self.info {
+            oven_llm::validate_request(req, options, info, false)?;
+        }
         self.responses
             .lock()
             .unwrap()
@@ -220,7 +225,9 @@ impl Provider for MockProvider {
     }
 
     fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        self.info
+            .as_ref()
+            .or_else(|| ModelInfo::non_streaming(&self.provider_name(), id))
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -463,6 +470,26 @@ fn content_has(m: &Message, needle: &str) -> bool {
 
 fn tmp_dir() -> tempdir::TempDir {
     tempdir::TempDir::new("oven-test-agent").unwrap()
+}
+
+#[tokio::test]
+async fn final_request_validation_rolls_back_only_the_rejected_prompt() {
+    let mut mock = MockProvider::new(vec![text_response("first"), text_response("next")]);
+    let mut info = ModelInfo::minimal("default", mock.provider_name());
+    info.context_window = 12_000;
+    info.capabilities.supports_streaming = false;
+    mock.info = Some(info);
+    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]);
+    assert_eq!(run_text(&mut agent, "hi").await, "first");
+    let usage = agent.last_turn_usage();
+    let rejected = "x".repeat(42_000);
+    let result = run_plain(&mut agent, &rejected, &mut NullSink).await;
+    assert!(result.err().unwrap().message.contains("context_window"));
+    assert_eq!(agent.history().len(), 2);
+    assert_eq!(agent.last_turn_usage(), usage);
+    assert_eq!(run_text(&mut agent, "again").await, "next");
+    assert_eq!(agent.history().len(), 4);
+    assert!(!agent.history().any(|m| content_has(m, &rejected)));
 }
 
 #[tokio::test]

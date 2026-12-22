@@ -107,7 +107,7 @@ impl History {
         }
     }
 
-    fn truncate(&mut self, len: usize) {
+    pub(crate) fn truncate(&mut self, len: usize) {
         self.users -= self.messages[len..]
             .iter()
             .filter(|(m, _)| m.role == Role::User)
