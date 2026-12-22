@@ -148,7 +148,8 @@ impl Render for Transcript {
         let style = snapshot.style;
         let can_branch = snapshot.can_branch;
         self.last = Some(snapshot);
-        list(c.list.clone(), move |index, _, cx| {
+        let width = desktop.chat_width(w);
+        list(c.list.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -162,7 +163,9 @@ impl Render for Transcript {
                 .on_scroll(move |event, w, cx| {
                     let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
                 })
-                .child(transcript_item(c, index, &view, style, can_branch))
+                .child(transcript_item(
+                    c, index, &view, style, can_branch, w, width,
+                ))
                 .into_any_element()
         })
         .flex_1()
@@ -378,10 +381,24 @@ fn transcript_item(
     view: &WeakEntity<Desktop>,
     style: TranscriptContext,
     can_branch: bool,
+    w: &Window,
+    width: Pixels,
 ) -> AnyElement {
     let t = style.theme;
     let item = c.activity.item(index);
     match item {
+        Item::Compacting => {
+            let label = style.lang.get(Key::Compacting);
+            transcript::activity_preview(t)
+                .id("compacting")
+                .debug_selector(|| "compacting".into())
+                .role(Role::Status)
+                .aria_label(label)
+                .text_size(px(ui::LABEL))
+                .text_color(rgb(t.muted))
+                .child(process_title(label.to_owned(), index, t, true))
+                .into_any_element()
+        }
         Item::Row(raw) | Item::Page(raw, _) => {
             let Some(row) = Activity::row(&c.frame, raw) else {
                 return div().into_any_element();
@@ -391,6 +408,9 @@ fn transcript_item(
             }
             let page = match item {
                 Item::Page(_, page) => page,
+                _ if matches!(row.kind, RowKind::User | RowKind::Reply) => {
+                    c.reading.user_page(raw, row, t, w, width)
+                }
                 _ => activity::Page::whole(row),
             };
             let target = view.clone();
@@ -441,69 +461,64 @@ fn transcript_item(
             };
             let timed = duration_ms.is_some() && failed == 0;
             let active = live
+                && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
                 && c.frame.levels.phase.is_active()
                 && c.frame.pending.is_none()
                 && first + thoughts + tools == c.frame.history.rows.len() + c.frame.live.len();
             let toggle = view.clone();
+            let button = bar()
+                .id(("process", first))
+                .debug_selector(|| "process-toggle".into())
+                .h(px(32.))
+                .w_full()
+                .text_color(rgb(t.muted))
+                .aria_label(label.clone())
+                .tooltip(ui::hint(t, label))
+                .on_click(move |_, _, cx| {
+                    let _ = toggle.update(cx, |app, cx| {
+                        let Some(chat) = style.current(app) else {
+                            return;
+                        };
+                        // Grow the group below the pointer instead of lifting it to follow the tail.
+                        if !open {
+                            chat.list.pause_following_tail();
+                        }
+                        if live {
+                            chat.activity
+                                .refresh_live(&chat.frame, &chat.list, Some(first));
+                        } else {
+                            chat.activity
+                                .toggle(first, &chat.frame.history.rows, &chat.list);
+                        }
+                        cx.notify();
+                    });
+                });
             div()
                 .px_6()
                 .h(px(40.))
                 .flex()
                 .items_center()
-                .child(
-                    t.control(("process", first))
-                        .debug_selector(|| "process-toggle".into())
-                        .h(px(32.))
-                        .justify_start()
-                        .w_full()
-                        .gap_2()
-                        .text_size(px(ui::LABEL))
-                        .text_color(rgb(t.muted))
-                        .aria_label(label.clone())
-                        .tooltip(ui::hint(t, label))
-                        .when(!timed, |b| {
-                            b.child(if failed > 0 {
-                                Icon::Close.draw(14.).text_color(rgb(t.bad))
-                            } else if tools > 0 {
-                                Icon::Terminal.draw(15.).text_color(rgb(t.muted))
-                            } else {
-                                Icon::New.draw(15.).text_color(rgb(t.muted))
-                            })
-                        })
-                        .aria_expanded(open)
-                        .child(process_title(
-                            if timed {
-                                Activity::title(duration_ms, style.lang)
-                            } else {
-                                title
-                            },
-                            first,
-                            t,
-                            active,
-                        ))
-                        .child(if open { Icon::Down } else { Icon::Forward }.draw(13.))
-                        .on_click(move |_, _, cx| {
-                            let _ = toggle.update(cx, |app, cx| {
-                                let Some(chat) = style.current(app) else {
-                                    return;
-                                };
-                                if live {
-                                    chat.activity.refresh_live(
-                                        &chat.frame,
-                                        &chat.list,
-                                        Some(first),
-                                    );
-                                } else {
-                                    chat.activity.toggle(
-                                        first,
-                                        &chat.frame.history.rows,
-                                        &chat.list,
-                                    );
-                                }
-                                cx.notify();
-                            });
-                        }),
-                )
+                .child(ActivityToggle {
+                    button,
+                    title: process_title(
+                        if timed {
+                            Activity::title(duration_ms, style.lang)
+                        } else {
+                            title
+                        },
+                        first,
+                        t,
+                        active,
+                    ),
+                    icon: if failed > 0 {
+                        Icon::Close
+                    } else {
+                        Icon::Layers
+                    },
+                    cycling: active && failed == 0,
+                    expanded: open,
+                    theme: t,
+                })
                 .into_any_element()
         }
     }

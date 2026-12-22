@@ -59,6 +59,7 @@ pub(crate) fn idle_levels() -> oven_app::AppLevels {
         configured_providers: Vec::new(),
         todos: TodoList::default(),
         last_turn_usage: Usage::default(),
+        context_breakdown: None,
         context_tokens: 0,
         context_window: None,
         session: SessionState::default(),

@@ -184,12 +184,14 @@ fn router_with(provider: Box<dyn Provider>) -> Router {
 }
 
 struct MockProvider {
+    info: Option<ModelInfo>,
     responses: Mutex<VecDeque<Response>>,
 }
 
 impl MockProvider {
     fn new(responses: Vec<Response>) -> Self {
         Self {
+            info: None,
             responses: Mutex::new(responses.into()),
         }
     }
@@ -197,7 +199,10 @@ impl MockProvider {
 
 #[async_trait]
 impl Provider for MockProvider {
-    async fn complete(&self, _req: &Request, _options: &CallOptions) -> LlmResult<Response> {
+    async fn complete(&self, req: &Request, options: &CallOptions) -> LlmResult<Response> {
+        if let Some(info) = &self.info {
+            oven_llm::validate_request(req, options, info, false)?;
+        }
         self.responses
             .lock()
             .unwrap()
@@ -220,7 +225,9 @@ impl Provider for MockProvider {
     }
 
     fn resolve_model(&self, id: &ModelId) -> Option<&ModelInfo> {
-        ModelInfo::non_streaming(&self.provider_name(), id)
+        self.info
+            .as_ref()
+            .or_else(|| ModelInfo::non_streaming(&self.provider_name(), id))
     }
 
     fn provider_name(&self) -> ProviderName {
@@ -463,6 +470,26 @@ fn content_has(m: &Message, needle: &str) -> bool {
 
 fn tmp_dir() -> tempdir::TempDir {
     tempdir::TempDir::new("oven-test-agent").unwrap()
+}
+
+#[tokio::test]
+async fn final_request_validation_rolls_back_only_the_rejected_prompt() {
+    let mut mock = MockProvider::new(vec![text_response("first"), text_response("next")]);
+    let mut info = ModelInfo::minimal("default", mock.provider_name());
+    info.context_window = 12_000;
+    info.capabilities.supports_streaming = false;
+    mock.info = Some(info);
+    let mut agent = Agent::new(router_with(Box::new(mock)), vec![]);
+    assert_eq!(run_text(&mut agent, "hi").await, "first");
+    let usage = agent.last_turn_usage();
+    let rejected = "x".repeat(42_000);
+    let result = run_plain(&mut agent, &rejected, &mut NullSink).await;
+    assert!(result.err().unwrap().message.contains("context_window"));
+    assert_eq!(agent.history().len(), 2);
+    assert_eq!(agent.last_turn_usage(), usage);
+    assert_eq!(run_text(&mut agent, "again").await, "next");
+    assert_eq!(agent.history().len(), 4);
+    assert!(!agent.history().any(|m| content_has(m, &rejected)));
 }
 
 #[tokio::test]
@@ -1489,6 +1516,7 @@ async fn stream_auth_failure_is_not_requested_again() {
         .unwrap_err();
     assert!(err.to_string().contains("bad key"), "{err}");
     assert_eq!(completes.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.history().len(), 0);
 }
 
 #[tokio::test]
@@ -1638,6 +1666,40 @@ async fn completed_usage_is_the_last_turn_not_session_total() {
 }
 
 #[tokio::test]
+async fn streamed_usage_breakdown_keeps_output_in_messages() {
+    let usage = Usage {
+        input_tokens: 400,
+        output_tokens: 71,
+        cache_read_tokens: Some(200),
+        reasoning_tokens: 15,
+    };
+    let stream = QueuedStreams::new(vec![vec![
+        message_start(),
+        LlmStreamEvent::ContentBlockStart {
+            index: 0,
+            block: ContentBlock::text("done"),
+        },
+        LlmStreamEvent::MessageDelta {
+            stop_reason: Some(StopReason::EndTurn),
+            usage: Some(usage),
+        },
+        LlmStreamEvent::MessageStop,
+    ]]);
+    let mut agent =
+        Agent::new(router_with(Box::new(stream)), Vec::new()).with_system("abc".repeat(300));
+    run_plain(&mut agent, &"xyz".repeat(100), &mut NullSink)
+        .await
+        .unwrap();
+    let parts = agent.context_breakdown().unwrap();
+    assert_eq!(parts.tools, 0);
+    assert!(parts.system > 0 && parts.messages >= usage.output_tokens);
+    assert_eq!(
+        parts.system + parts.messages,
+        usage.input_tokens + usage.output_tokens
+    );
+}
+
+#[tokio::test]
 async fn usage_is_reported_as_each_response_arrives() {
     let mock = MockProvider::new(vec![
         tool_response("call_1", "file_read", json!({"path": "note.txt"})),
@@ -1655,7 +1717,7 @@ async fn usage_is_reported_as_each_response_arrives() {
         .events
         .iter()
         .filter_map(|event| match event {
-            AgentEvent::Usage { usage } => Some(*usage),
+            AgentEvent::Usage { usage, .. } => Some(*usage),
             _ => None,
         })
         .collect();
@@ -1711,6 +1773,20 @@ fn looping_read_agent(responses: Vec<Response>) -> Agent {
 
 fn read_note(id: &str) -> Response {
     tool_response(id, "file_read", json!({"path": "note.txt"}))
+}
+
+#[tokio::test]
+async fn failed_provider_request_preserves_completed_tool_steps() {
+    let mut agent = looping_read_agent(vec![read_note("c1")]);
+    run_plain(&mut agent, "read it", &mut NullSink)
+        .await
+        .unwrap_err();
+    assert_eq!(agent.history().len(), 3);
+    assert!(
+        agent
+            .history()
+            .any(|message| content_has(message, "read it"))
+    );
 }
 
 #[tokio::test]

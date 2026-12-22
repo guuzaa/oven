@@ -143,7 +143,11 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
                 ..Default::default()
             })
         });
-        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+        for size in [
+            crate::minimum_size(),
+            gpui::size(px(1080.), px(760.)),
+            gpui::size(px(1920.), px(1200.)),
+        ] {
             ui.cx.simulate_resize(size);
             ui.chat(|c, w, cx| {
                 let question = c.prompt.question.bounds();
@@ -176,14 +180,30 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn expanded_draft_fills_window_and_keeps_cursor(cx: &mut TestAppContext) {
+fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_keystrokes("a b left");
     toggle_composer(&mut ui);
-    ui.chat(|c, w, cx| {
-        let size = c.composer.draft.read(cx).bounds().size;
-        assert!(size.height > w.viewport_size().height * 0.6);
-    });
+    for size in [
+        crate::minimum_size(),
+        gpui::size(px(1080.), px(760.)),
+        gpui::size(px(1920.), px(1200.)),
+    ] {
+        ui.cx.simulate_resize(size);
+        ui.chat(|c, _, cx| {
+            let input = c.composer.draft.read(cx).bounds();
+            assert!(input.top() >= px(crate::ui::HEADER));
+            assert!(input.size.height > px(300.));
+        });
+        let card = ui.cx.debug_bounds("composer").unwrap();
+        assert!(card.top() >= px(crate::ui::HEADER));
+        assert!(card.bottom() <= size.height - px(48.));
+        assert!(card.size.width <= px(crate::ui::CONTENT));
+        assert!(card.size.height <= px(640.));
+        assert!((card.center().x - size.width * 0.5).abs() <= px(1.));
+        let toggle = ui.cx.debug_bounds("expand-composer").unwrap();
+        assert!(toggle.is_contained_within(&card));
+    }
     ui.cx.simulate_keystrokes("shift-enter");
     toggle_composer(&mut ui);
     ui.cx.simulate_keystrokes("x");

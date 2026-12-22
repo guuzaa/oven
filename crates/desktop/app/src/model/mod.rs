@@ -24,6 +24,7 @@ pub struct Frame {
     pub queued_inputs: Arc<Vec<oven_app::QueuedInputView>>,
     pub pending: Option<Prompt>,
     pub live: Vec<Arc<Row>>,
+    pub trace: timeline::Live,
     pub recovering: bool,
     // Latest provider response in this window. Timings are not persisted in chat history.
     pub response: Option<ResponseMetrics>,
@@ -31,11 +32,23 @@ pub struct Frame {
     pub error: Option<Arc<Caption>>,
     pub commands_processed: u64,
     pub awaiting_turn: bool,
+    pub end: Option<oven_client::TurnEnd>,
     pub notice: Option<(String, Instant)>,
 }
-#[derive(Clone, Copy)]
+impl Frame {
+    pub fn metrics(&self) -> ResponseMetrics {
+        self.response.unwrap_or(ResponseMetrics {
+            usage: self.levels.last_turn_usage,
+            breakdown: self.levels.context_breakdown,
+            provider_ms: 0,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct ResponseMetrics {
     pub usage: oven_llm::Usage,
+    pub breakdown: Option<oven_llm::ContextBreakdown>,
     pub provider_ms: u64,
 }
 

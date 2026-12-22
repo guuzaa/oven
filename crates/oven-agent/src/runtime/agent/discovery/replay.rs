@@ -70,6 +70,45 @@ fn prefix(req: &Request) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn usage_breakdown_tracks_the_sent_tools_and_survives_reload() {
+    let mut response = text_response("done");
+    response.usage.as_mut().unwrap().input_tokens = 1600;
+    let (provider, captured) = CaptureRequests::new(vec![response]);
+    let mut agent = Agent::new(router_with(Box::new(provider)), fixtures(100))
+        .with_system("stable ".repeat(300))
+        .with_discovery(DiscoveryMode::Always);
+    let mut sink = VecEventSink::default();
+    run_plain(&mut agent, "find a project", &mut sink)
+        .await
+        .unwrap();
+    let requests = captured.lock().unwrap();
+    let request = &requests[0];
+    assert!(request.tools.len() < 100 && !request.tools.is_empty());
+    let usage = agent.last_turn_usage();
+    let parts = agent.context_breakdown().unwrap();
+    assert!(parts.system > 0 && parts.tools > 0 && parts.messages > usage.output_tokens);
+    assert_eq!(
+        parts.system + parts.tools + parts.messages,
+        usage.input_tokens + usage.output_tokens
+    );
+    assert_eq!(
+        oven_llm::InputEstimate::new(request).calibrate(usage),
+        Some(parts)
+    );
+    assert!(
+        sink.events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Usage { breakdown: Some(b), .. } if *b == parts))
+    );
+
+    let persisted = serde_json::to_vec(&agent.history_records()).unwrap();
+    agent.clear_history();
+    assert_eq!(agent.context_breakdown(), None);
+    agent.restore_history(serde_json::from_slice(&persisted).unwrap());
+    assert_eq!(agent.context_breakdown(), Some(parts));
+}
+
+#[tokio::test]
 async fn compare_discovery_strategies() {
     for count in [4, 100] {
         for strategy in ["full", "dynamic", "frozen"] {

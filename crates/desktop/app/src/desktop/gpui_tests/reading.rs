@@ -2,6 +2,77 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn expanding_activity_at_the_tail_keeps_the_clicked_row_in_place(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows = vec![
+            Arc::new(Row::new(RowKind::User, "Earlier question")),
+            Arc::new(Row::new(RowKind::Assistant, "Earlier reply\n".repeat(60))),
+            Arc::new(Row::new(RowKind::User, "Check the project")),
+            Arc::new(Row::new(
+                RowKind::Tool("read".into()),
+                "output\n".repeat(40),
+            )),
+            Arc::new(Row::new(RowKind::Assistant, "Done.")),
+        ];
+        chat.update(frame, cx);
+    });
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    ui.cx.simulate_click(summary.center(), Default::default());
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    let tool = ui.cx.debug_bounds("activity-toggle").unwrap();
+    let latest = ui.cx.debug_bounds("jump-latest").unwrap();
+    ui.cx.simulate_click(latest.center(), Default::default());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    let at_tail = ui.cx.debug_bounds("activity-toggle").unwrap();
+    assert!(at_tail.top() < tool.top());
+    ui.cx.simulate_click(at_tail.center(), Default::default());
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("activity-toggle"), Some(at_tail));
+    ui.chat(|chat, _, _| assert!(!chat.list.is_following_tail()));
+    ui.cx.simulate_click(at_tail.center(), Default::default());
+    ui.advance_frame(160);
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn live_activity_stays_put_as_more_steps_arrive(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Go"))];
+        frame.live = (0..30)
+            .map(|_| Arc::new(Row::new(RowKind::Tool("read".into()), "ok")))
+            .collect();
+        chat.update(frame, cx);
+    });
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    ui.cx.simulate_click(summary.center(), Default::default());
+    ui.chat(|chat, _, cx| {
+        assert!(!chat.list.is_following_tail());
+        let mut frame = chat.frame.clone();
+        frame
+            .live
+            .push(Arc::new(Row::new(RowKind::Tool("edit".into()), "ok")));
+        chat.update(frame, cx);
+    });
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    ui.cx.simulate_click(summary.center(), Default::default());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
@@ -24,6 +95,38 @@ fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
         assert_eq!(bubble.right(), code.right());
         assert!(bubble.size.width <= code.size.width * 0.7 + px(1.));
         assert!(bubble.bottom() <= summary.top() && summary.bottom() <= code.top());
+        ui.cx
+            .simulate_mouse_move(bubble.center(), None, Default::default());
+        let icon = ui.cx.debug_bounds("activity-icon").unwrap();
+        assert_eq!(icon.left(), summary.left());
+        assert!(ui.cx.debug_bounds("activity-down").is_none());
+        ui.cx
+            .simulate_mouse_move(summary.center(), None, Default::default());
+        ui.advance_frame(160);
+        assert!(ui.cx.debug_bounds("activity-icon").is_none());
+        assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+        ui.cx.simulate_click(icon.center(), Default::default());
+        ui.advance_frame(40);
+        assert_eq!(ui.cx.debug_bounds("activity-turning"), Some(icon));
+        ui.advance_frame(120);
+        assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        assert!(ui.cx.debug_bounds("jump-latest").is_none());
+        ui.cx
+            .simulate_mouse_move(bubble.center(), None, Default::default());
+        ui.advance_frame(40);
+        assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        ui.cx
+            .simulate_mouse_move(icon.center(), None, Default::default());
+        ui.advance_frame(160);
+        assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        ui.cx.simulate_click(icon.center(), Default::default());
+        ui.cx
+            .simulate_mouse_move(code.center(), None, Default::default());
+        ui.advance_frame(160);
+        assert!(ui.cx.debug_bounds("activity-right").is_none());
+        assert!(ui.cx.debug_bounds("activity-down").is_none());
+        assert_eq!(ui.cx.debug_bounds("activity-icon"), Some(icon));
+        assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
     }
 }
 
@@ -416,6 +519,10 @@ fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
             damaged: 0,
             tasks: Arc::new(vec![Default::default()]),
             spans: Arc::new(vec![Span {
+                turn: (oven_app::AgentId(1), oven_app::TurnId(1)),
+                parent: None,
+                summary: String::new(),
+                origin: 0,
                 event: 0,
                 task: 0,
                 kind: Kind::Step(1),
@@ -682,4 +789,147 @@ fn jump_to_latest_floats_above_the_composer(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("jump-latest").is_none());
     ui.chat(|chat, _, _| assert!(chat.reading.glass.latest.get().is_none()));
     assert_eq!(ui.cx.debug_bounds("composer"), Some(composer));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn compacting_is_a_transient_activity_even_without_new_messages(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows = vec![
+            Arc::new(Row::new(RowKind::User, "hello")),
+            Arc::new(Row::new(RowKind::Assistant, "ok")),
+        ];
+        chat.update(frame, cx);
+    });
+    for next in [
+        AppPhase::Idle,
+        AppPhase::Running {
+            turn_id: TurnId::next(),
+        },
+    ] {
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            frame.levels.phase = AppPhase::Compacting { id: TurnId::next() };
+            chat.update(frame, cx);
+            assert_eq!(chat.list.item_count(), 3);
+            assert_eq!(chat.activity.item(2), Item::Compacting);
+        });
+        let status = ui.cx.debug_bounds("compacting").unwrap();
+        assert!(status.top() >= ui.cx.debug_bounds("user-bubble-0").unwrap().bottom());
+        assert!(status.bottom() <= ui.cx.debug_bounds("composer").unwrap().top());
+        assert!(ui.cx.debug_bounds("process-shimmer").is_some());
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            frame.levels.phase = next;
+            chat.update(frame, cx);
+            assert_eq!(chat.list.item_count(), 2);
+        });
+        assert!(ui.cx.debug_bounds("compacting").is_none());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn long_user_messages_fold_by_visible_lines_and_copy_in_full(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    let mut ui = Ui::new(cx);
+    let six = "一\n二\n三\n四\n五\n六";
+    let long = format!("{six}\n七\n八\n九");
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            let mut show = |text: &str| {
+                ui.chat(|chat, _, cx| {
+                    let mut frame = chat.frame.clone();
+                    Arc::make_mut(&mut frame.history).rows =
+                        vec![Arc::new(Row::new(RowKind::User, text))];
+                    chat.update(frame, cx);
+                });
+                (
+                    ui.cx.debug_bounds("user-bubble-0").unwrap(),
+                    ui.cx.debug_bounds("user-toggle-0"),
+                )
+            };
+            let (full, toggle) = show(six);
+            assert!(toggle.is_none());
+            let (wrapped, toggle) = show(&"这是一段没有换行的消息。".repeat(45));
+            assert!(toggle.is_some());
+            assert!(wrapped.size.height <= full.size.height + px(1.));
+            let (folded, _) = show(&long);
+            assert_eq!(full.size.height, folded.size.height);
+            let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+            ui.cx.simulate_click(toggle.center(), Default::default());
+            let expanded = ui.cx.debug_bounds("user-bubble-0").unwrap();
+            assert!(expanded.size.height > folded.size.height);
+            let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+            ui.cx.simulate_click(toggle.center(), Default::default());
+            assert_eq!(
+                ui.cx.debug_bounds("user-bubble-0").unwrap().size,
+                folded.size
+            );
+            ui.cx
+                .simulate_mouse_move(folded.center(), None, Default::default());
+            let copy = ui.cx.debug_bounds("message-copy-0").unwrap();
+            ui.cx.simulate_click(copy.center(), Default::default());
+            assert_eq!(cx.read_from_clipboard().unwrap().text(), Some(long.clone()));
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn wrapped_paste_pages_are_bounded_and_can_be_collapsed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows =
+            vec![Arc::new(Row::new(RowKind::User, "中".repeat(3_333_334)))];
+        chat.update(frame, cx);
+    });
+    let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
+    let line_height = ui.step(|d, _, _| d.theme.chat_size + 9.);
+    assert!(bubble.size.height <= px(6. * line_height + 19.));
+    let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    let next = ui.cx.debug_bounds("user-next-0").unwrap();
+    ui.cx.simulate_click(next.center(), Default::default());
+    // The first character crossing the byte limit starts on the next page.
+    assert!(ui.cx.debug_bounds("text-0-8190-0").is_some());
+    let prev = ui.cx.debug_bounds("user-prev-0").unwrap();
+    ui.cx.simulate_click(prev.center(), Default::default());
+    assert!(ui.cx.debug_bounds("text-0-0-0").is_some());
+    let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("user-next-0").is_none());
+    assert_eq!(
+        ui.cx.debug_bounds("user-bubble-0").unwrap().size,
+        bubble.size
+    );
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn resize_indicator_expires_after_100ms_without_hiding_the_hit_area(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.live.push(Arc::new(Row::new(RowKind::User, "Hello")));
+        chat.update(frame, cx);
+    });
+    let handle = ui.cx.debug_bounds("chat-right").unwrap();
+    ui.cx
+        .simulate_mouse_move(handle.center(), None, Default::default());
+    ui.advance_frame(50);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    ui.advance_frame(50);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_none());
+    assert_eq!(ui.cx.debug_bounds("chat-right"), Some(handle));
 }

@@ -71,7 +71,7 @@ impl Desktop {
             .child(line(0.94))
             .child(line(0.56));
         let header = self
-            .chat_header_bar(w)
+            .panel_header(w)
             .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
             .child(
                 div()

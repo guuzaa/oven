@@ -3,7 +3,7 @@ use super::*;
 use crate::model::Projection;
 use oven_app::{AgentId, AgentMode, AppLevels, AppPhase, AppState};
 
-fn state() -> AppState {
+pub(super) fn state() -> AppState {
     AppState {
         modes: Arc::new(vec![AgentMode::Agent, AgentMode::Ask, AgentMode::Plan]),
         plugins: Default::default(),
@@ -25,6 +25,7 @@ fn state() -> AppState {
             configured_providers: vec![],
             todos: Default::default(),
             last_turn_usage: Default::default(),
+            context_breakdown: None,
             context_tokens: 0,
             context_window: None,
             session: Default::default(),
@@ -59,6 +60,14 @@ impl Ui {
         let (view, mut cx) = desktop(cx);
         view.update(&mut cx, add_chat);
         Self { view, cx }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn advance_frame(&mut self, ms: u64) {
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        self.cx.update(|w, cx| w.simulate_next_frame(cx));
     }
 
     pub fn chat<R>(

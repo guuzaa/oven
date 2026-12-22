@@ -1,9 +1,10 @@
-use super::{Frame, History, Prompt, Row, RowKind, history::HistoryCache, live};
+use super::{Frame, History, Prompt, ResponseMetrics, Row, RowKind, history::HistoryCache, live};
 use crate::i18n::{Caption, Key};
 use oven_app::{
     AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
     TurnEvent,
 };
+use oven_client::TurnEnd;
 use std::{sync::Arc, time::Instant};
 
 fn error_caption(message: &str) -> Arc<Caption> {
@@ -33,7 +34,7 @@ fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Row>)]) -> Arc<
 pub struct Projection {
     frame: Frame,
     turn: live::Turn,
-    step_usage: Option<oven_llm::Usage>,
+    step_usage: Option<ResponseMetrics>,
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
@@ -58,8 +59,10 @@ impl Projection {
             recovering: false,
             response: None,
             live: Default::default(),
+            trace: Default::default(),
             commands_processed: 0,
             awaiting_turn: false,
+            end: None,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
             notice: initial
                 .plugin_notice
@@ -92,6 +95,9 @@ impl Projection {
         frame
     }
     pub fn event(&mut self, kind: &AppEventKind) {
+        if let AppEventKind::Agent(event) = kind {
+            self.frame.trace.push(event, self.frame.levels.agent_id);
+        }
         match kind {
             AppEventKind::HistoryChanged {
                 reason: oven_app::HistoryChangeReason::External,
@@ -131,12 +137,13 @@ impl Projection {
                     self.turn.model = model.as_deref().map(Arc::from);
                     self.step_usage = None;
                 }
-                AgentEvent::Usage { usage } => {
-                    self.step_usage = Some(*usage);
-                    self.frame.response = Some(super::ResponseMetrics {
+                AgentEvent::Usage { usage, breakdown } => {
+                    self.step_usage = Some(ResponseMetrics {
                         usage: *usage,
+                        breakdown: *breakdown,
                         provider_ms: 0,
                     });
+                    self.frame.response = self.step_usage;
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished {
                     stop: oven_app::StepStop::CandidateDiscarded,
@@ -147,15 +154,17 @@ impl Projection {
                     self.step_usage = None;
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished { provider_ms, .. }) => {
-                    self.frame.response =
-                        self.step_usage.take().map(|usage| super::ResponseMetrics {
-                            usage,
-                            provider_ms: *provider_ms,
-                        });
+                    self.frame.response = self.step_usage.take().map(|metrics| ResponseMetrics {
+                        provider_ms: *provider_ms,
+                        ..metrics
+                    });
                 }
-                AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
+                    self.turn.end = Some(TurnEnd::Failed(a.turn_id));
                     self.frame.error = Some(error_caption(&error.to_string()))
+                }
+                AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Cancelled { .. }) => {
+                    self.turn.end = TurnEnd::from_event(a);
                 }
                 AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, a.at, event),
                 _ => {}
@@ -163,7 +172,24 @@ impl Projection {
             _ => {}
         }
     }
+    pub fn disconnected(&mut self, current: &AppState) {
+        let mut state = current.clone();
+        if let Some(id) = state.levels.phase.turn_id() {
+            self.turn.end.get_or_insert(TurnEnd::Failed(id));
+        }
+        state.levels.phase = oven_app::AppPhase::Idle;
+        state.levels.session.read_only = true;
+        state.pending_request = None;
+        state.queued_inputs = Default::default();
+        self.submitted = None;
+        self.frame
+            .error
+            .get_or_insert_with(|| Arc::new(Key::Closed.into()));
+        self.reconcile(&state);
+    }
+
     pub fn lagged(&mut self) {
+        self.frame.trace = Default::default();
         self.frame.recovering = true;
         self.frame.live = Default::default();
         self.turn = Default::default();
@@ -229,13 +255,16 @@ impl Projection {
         let idle = current.levels.phase.is_idle();
         let starting = current.levels.phase.is_active() && !queued && self.submitted.is_some();
         if idle {
+            if let Some(end) = self.turn.end {
+                frame.end = Some(end);
+            }
             frame.recovering = false;
             self.step_usage = None;
-            if frame
-                .response
-                .is_some_and(|r| r.usage != current.levels.last_turn_usage)
-                || (frame.levels.session.id.is_some()
-                    && frame.levels.session.id != current.levels.session.id)
+            if frame.response.is_some_and(|r| {
+                r.usage != current.levels.last_turn_usage
+                    || r.breakdown != current.levels.context_breakdown
+            }) || (frame.levels.session.id.is_some()
+                && frame.levels.session.id != current.levels.session.id)
                 || frame.levels.model != current.levels.model
             {
                 frame.response = None;
@@ -256,7 +285,7 @@ impl Projection {
             if idle && !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
                 self.submitted = None;
             }
-            let cancelled = idle && self.turn.cancelled;
+            let cancelled = idle && matches!(self.turn.end, Some(TurnEnd::Cancelled(_)));
             if cancelled
                 && let Some(last) = frame.live.last()
                 && last.kind == RowKind::Assistant
@@ -279,6 +308,12 @@ impl Projection {
         }
         if starting && let Some((_, row)) = self.submitted.take() {
             Arc::make_mut(&mut frame.history).rows.push(row);
+        }
+        if idle
+            || frame.levels.session.id != current.levels.session.id
+                && frame.levels.session.id.is_some()
+        {
+            frame.trace = Default::default();
         }
         if idle {
             self.turn = Default::default();

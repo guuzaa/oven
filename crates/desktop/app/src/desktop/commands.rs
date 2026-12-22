@@ -279,6 +279,13 @@ impl Bar {
 }
 
 impl Desktop {
+    pub(super) fn menus_available(&self) -> bool {
+        self.guide.is_none()
+            && self.editor.is_none()
+            && self.usage.is_none()
+            && self.preview.is_none()
+    }
+
     pub(super) fn menu_bar(&mut self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
         let chat = self.active.map(|id| &self.chats[&id]);
         let bar = Bar {
@@ -298,10 +305,7 @@ impl Desktop {
             self.bar = Some(bar);
         }
 
-        let free = self.guide.is_none()
-            && self.editor.is_none()
-            && self.usage.is_none()
-            && self.preview.is_none();
+        let free = self.menus_available();
         let workspace = free && !self.in_settings() && !self.branching && self.deleting.is_none();
         let project = workspace && chat.is_some() && !self.navigation.loading();
         let composer = project && chat.is_some_and(|c| c.showing_draft());
@@ -353,9 +357,11 @@ impl Desktop {
                         }
                     }))
             })
+            .when(project || (free && self.preferences.open), |r| {
+                r.on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
+            })
             .when(project, |r| {
                 r.on_action(cx.listener(|s, _: &ToggleWorkspace, w, cx| s.toggle_dock(w, cx)))
-                    .on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
                     .on_action(cx.listener(|s, _: &NewChat, _, cx| {
                         if let Some(i) = s.active {
                             s.open(s.chats[&i].root.clone(), None, cx);

@@ -42,12 +42,13 @@ impl History {
                 }
                 Role::Assistant if !final_seen && turn > 0 => {
                     final_seen = true;
-                    if let Some((usage, timestamp)) = self.turn_usage.get(turn - 1)
-                        && *usage != Usage::default()
+                    if let Some(last) = self.turn_usage.get(turn - 1)
+                        && last.usage != Usage::default()
                     {
                         out.push(Record::TokenUsage {
-                            timestamp: *timestamp,
-                            usage: *usage,
+                            timestamp: last.timestamp,
+                            usage: last.usage,
+                            breakdown: last.breakdown,
                         });
                     }
                 }

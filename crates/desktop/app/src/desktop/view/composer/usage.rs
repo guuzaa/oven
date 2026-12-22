@@ -1,21 +1,154 @@
 use super::*;
-use crate::i18n::UsageMeter;
+use crate::desktop::view::usage::exact;
+use crate::i18n::{UsageMeter, context_shares};
+use crate::model::ResponseMetrics;
 use std::f32::consts::TAU;
+use std::fmt::Write;
 
 const RING_SIZE: f32 = 14.;
 const RING_STROKE: f32 = 2.;
 
-fn usage_meter(t: Theme, id: &'static str, meter: UsageMeter) -> Stateful<Div> {
-    let details = SharedString::from(meter.details);
+#[derive(Clone)]
+struct ContextHint {
+    theme: Theme,
+    lang: Locale,
+    meter: UsageMeter,
+    rows: [Share; 3],
+}
+
+#[derive(Clone)]
+struct Share {
+    label: &'static str,
+    tokens: String,
+    percent: String,
+    fraction: f32,
+    color: u32,
+}
+
+fn shares(t: Theme, lang: Locale, metrics: ResponseMetrics) -> Option<[Share; 3]> {
+    let breakdown = metrics.breakdown?;
+    let usage = metrics.usage;
+    let used = usage.input_tokens.checked_add(usage.output_tokens)?;
+    let parts = [breakdown.system, breakdown.tools, breakdown.messages];
+    if usage.input_tokens == 0
+        || breakdown.messages < usage.output_tokens
+        || parts.into_iter().try_fold(0u32, u32::checked_add)? != used
+    {
+        return None;
+    }
+    let labels = [Key::ContextSystem, Key::ContextTools, Key::ContextMessages];
+    let colors = t.context_colors();
+    let mut percentages = context_shares(parts, used);
+    Some(std::array::from_fn(|i| Share {
+        label: lang.get(labels[i]),
+        tokens: exact(u64::from(parts[i])),
+        percent: std::mem::take(&mut percentages[i]),
+        fraction: parts[i] as f32 / used as f32,
+        color: colors[i],
+    }))
+}
+
+impl Render for ContextHint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let meter = &self.meter;
+        column()
+            .debug_selector(|| "context-hint".into())
+            .w(px(300.))
+            .p_3()
+            .gap_1()
+            .rounded(px(ui::PANEL_RADIUS))
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .shadow_lg()
+            .text_size(px(ui::LABEL))
+            .line_height(px(19.))
+            .text_color(rgb(t.ink))
+            .child(
+                bar()
+                    .justify_between()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(meter.label)
+                    .child(meter.percent.clone()),
+            )
+            .child(t.muted(meter.tokens.clone()))
+            .child(t.muted(self.lang.get(Key::ContextShares)).mt_1())
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .h(px(7.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .mb_1()
+                    .children(self.rows.iter().enumerate().map(|(i, row)| {
+                        div()
+                            .debug_selector(move || format!("context-share-{i}"))
+                            .h_full()
+                            .w(relative(row.fraction))
+                            .bg(rgb(row.color))
+                    })),
+            )
+            .children(self.rows.iter().map(|row| {
+                bar()
+                    .child(div().size(px(8.)).rounded_full().bg(rgb(row.color)))
+                    .child(div().flex_1().child(row.label))
+                    .child(row.tokens.clone())
+                    .child(div().w(px(54.)).text_right().child(row.percent.clone()))
+            }))
+            .when_some(meter.speed.clone(), |panel, speed| {
+                panel.child(
+                    bar()
+                        .mt_1()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(rgb(t.line))
+                        .justify_between()
+                        .child(t.muted(self.lang.get(Key::ContextSpeed)))
+                        .child(speed),
+                )
+            })
+    }
+}
+
+fn usage_meter(t: Theme, id: &'static str, meter: &UsageMeter) -> Stateful<Div> {
     bar()
         .id(id)
         .debug_selector(move || id.into())
         .role(Role::Meter)
-        .aria_label(details.clone())
-        .tooltip(ui::hint(t, details))
         .gap_1()
         .child(t.muted(meter.label))
         .child(usage_ring(t, meter.fraction))
+}
+
+fn context_meter(
+    t: Theme,
+    lang: Locale,
+    meter: UsageMeter,
+    metrics: ResponseMetrics,
+) -> Stateful<Div> {
+    let element = usage_meter(t, "context-usage", &meter);
+    let mut details = meter.details();
+    let Some(rows) = shares(t, lang, metrics) else {
+        return element
+            .aria_label(details.clone())
+            .tooltip(ui::hint(t, details));
+    };
+    details.push_str(" · ");
+    details.push_str(lang.get(Key::ContextShares));
+    for row in &rows {
+        let _ = write!(details, " · {} {} {}", row.label, row.tokens, row.percent);
+    }
+    let hint = ContextHint {
+        theme: t,
+        lang,
+        meter,
+        rows,
+    };
+    element
+        .aria_label(details)
+        .tooltip(move |_, cx| cx.new(|_| hint.clone()).into())
 }
 
 fn usage_ring(t: Theme, progress: f32) -> impl IntoElement {
@@ -60,12 +193,12 @@ impl Desktop {
     pub(in crate::desktop::view) fn usage_bar(&self) -> Div {
         let t = self.theme;
         let c = self.active_chat().unwrap();
-        let levels = &c.frame.levels;
+        let metrics = c.frame.metrics();
         let (context, cache) = crate::i18n::token_usage(
             self.lang,
-            c.frame.response.map_or(levels.last_turn_usage, |r| r.usage),
-            levels.context_window,
-            c.frame.response.map_or(0, |r| r.provider_ms),
+            metrics.usage,
+            c.frame.levels.context_window,
+            metrics.provider_ms,
         );
         bar()
             .w_full()
@@ -78,10 +211,16 @@ impl Desktop {
             })
             .child(div().flex_1())
             .when_some(context, |b, meter| {
-                b.child(usage_meter(t, "context-usage", meter))
+                b.child(context_meter(t, self.lang, meter, metrics))
             })
             .when_some(cache, |b, meter| {
-                b.child(usage_meter(t, "cache-hit", meter).ml_2())
+                let details = SharedString::from(meter.details());
+                b.child(
+                    usage_meter(t, "cache-hit", &meter)
+                        .ml_2()
+                        .aria_label(details.clone())
+                        .tooltip(ui::hint(t, details)),
+                )
             })
     }
 }

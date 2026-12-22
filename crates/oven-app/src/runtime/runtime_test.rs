@@ -709,7 +709,7 @@ async fn usage_reaches_subscribers_before_the_turn_completes() {
         matches!(
             &ev.kind,
             AppEventKind::Agent(env)
-                if matches!(env.event, AgentEvent::Usage { usage } if usage == FIRST_STEP_USAGE)
+                if matches!(env.event, AgentEvent::Usage { usage, .. } if usage == FIRST_STEP_USAGE)
         )
     });
     assert!(
@@ -810,10 +810,10 @@ async fn auto_compact_triggers_when_context_exceeds_threshold() {
     let tmp = tempdir::TempDir::new("app-runtime-autocompact").unwrap();
     let app = AppBuilder::new(tmp.path());
     let provider = WindowedProvider::new(
-        100,
+        10_000,
         vec![
-            response_with_usage("one", 90, 5),
-            response_with_usage("the summary", 90, 5),
+            response_with_usage("one", 9_000, 5),
+            response_with_usage("the summary", 9_000, 5),
         ],
     );
     let handle = spawn_app(&app, Box::new(provider)).await;
@@ -835,8 +835,162 @@ async fn auto_compact_triggers_when_context_exceeds_threshold() {
     })
     .await
     .expect("auto-compaction should complete");
-    assert_eq!(completed, (90, 5));
+    assert_eq!(completed, (9_000, 5));
     assert_eq!(history(&handle).len(), 1);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn oversized_drafts_leave_history_and_usage_untouched() {
+    let tmp = tempdir::TempDir::new("draft-overflow").unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let dir = tmp.path().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    let session = Session::open(&dir, "draft").await.unwrap();
+    let provider = WindowedProvider::new(
+        12_000,
+        vec![
+            response_with_usage("first", 2600, 10),
+            text_response("next"),
+        ],
+    );
+    let handle = spawn_app_session(&app, Box::new(provider), session.clone()).await;
+    let big = "X".repeat(42_000);
+    let mut events = handle.subscribe();
+    for initial in [true, false] {
+        let before = handle.state();
+        // Also check a draft that only overflows once tools and system are included.
+        for draft in [&big, &big, &big[..35_000]] {
+            let err = handle.prompt(draft).await.unwrap_err();
+            assert!(err.to_string().contains("Shorten or split"), "{err}");
+            assert_eq!(history(&handle).len(), before.history.len());
+            assert_eq!(
+                handle.state().levels.last_turn_usage,
+                before.levels.last_turn_usage
+            );
+        }
+        let answer = handle.prompt("hi").await.unwrap();
+        assert_eq!(answer, if initial { "first" } else { "next" });
+    }
+    assert_eq!(history(&handle).len(), 4);
+    while let Ok(event) = events.try_recv() {
+        assert!(compaction_of(&event).is_none());
+    }
+    handle.shutdown().await;
+    let records = session.load_records().await.unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| matches!(r, Record::Message { .. }))
+            .count(),
+        4
+    );
+    assert!(
+        !std::fs::read_to_string(session.path())
+            .unwrap()
+            .contains(&big)
+    );
+}
+
+#[tokio::test]
+async fn preflight_compacts_only_old_messages_and_runs_the_draft_once() {
+    let tmp = tempdir::TempDir::new("preflight-compact").unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let mut provider = WindowedProvider::new(
+        12_000,
+        vec![
+            text_response("first"),
+            text_response("brief summary"),
+            text_response("second"),
+        ],
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    provider.image_requests = Some(requests.clone());
+    let handle = spawn_app(&app, Box::new(provider)).await;
+    let old = "a".repeat(18_000);
+    let draft = "b".repeat(18_000);
+    assert_eq!(handle.prompt(&old).await.unwrap(), "first");
+    assert_eq!(handle.prompt(&draft).await.unwrap(), "second");
+    assert_eq!(history(&handle).len(), 3);
+    {
+        let sent = requests.lock().unwrap();
+        assert_eq!(sent.len(), 3);
+        let body = |i: usize| serde_json::to_string(&sent[i].messages).unwrap();
+        assert!(body(1).contains(&old) && !body(1).contains(&draft));
+        assert!(body(2).contains("brief summary") && !body(2).contains(&old));
+        assert_eq!(body(2).matches(&draft).count(), 1);
+    }
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn preflight_respects_disabled_compaction_and_rechecks_after_one_summary() {
+    for enabled in [false, true] {
+        let tmp = tempdir::TempDir::new("preflight-limit").unwrap();
+        let app = AppBuilder::new(tmp.path())
+            .with_config(AppConfig {
+                compact_threshold: if enabled { 0.9 } else { 0.0 },
+                ..Default::default()
+            })
+            .await;
+        let mut provider = WindowedProvider::new(
+            12_000,
+            vec![text_response("ok"), text_response(&"s".repeat(18_000))],
+        );
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        provider.image_requests = Some(requests.clone());
+        let handle = spawn_app(&app, Box::new(provider)).await;
+        handle.prompt(&"a".repeat(18_000)).await.unwrap();
+        let draft = "b".repeat(18_000);
+        let err = handle.prompt(&draft).await.unwrap_err();
+        assert!(err.to_string().contains("context window"), "{err}");
+        assert_eq!(requests.lock().unwrap().len(), if enabled { 2 } else { 1 });
+        assert!(!user_texts(&history(&handle)).contains(&draft));
+        handle.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn cancelling_preflight_keeps_the_original_session_and_does_not_send() {
+    let mut armed = arm_summary(CompactKind::Manual, CompactPoint::Before);
+    armed.provider.info = gate_info(12_000);
+    let calls = armed.provider.calls.clone();
+    let (_tmp, handle, dir) = open_compact_session(Box::new(armed.provider)).await;
+    handle.prompt(&"a".repeat(18_000)).await.unwrap();
+    let before = compact_snap(&handle, &dir).await;
+    let mut events = handle.subscribe();
+    handle
+        .submit(handle.classify(&"b".repeat(18_000)))
+        .await
+        .unwrap();
+    tokio::time::timeout(settle_timeout(), armed.started)
+        .await
+        .unwrap()
+        .unwrap();
+    handle.cancel_compaction();
+    let report = wait_compaction_cancelled(&handle, &mut events).await;
+    assert_eq!(report.cancel_count, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let after = compact_snap(&handle, &dir).await;
+    assert_eq!(before.id, after.id);
+    assert_eq!(before.history, after.history);
+    assert_eq!(before.session_bytes, after.session_bytes);
+    assert_eq!(before.files, after.files);
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn preflight_failure_preserves_the_original_conversation() {
+    let tmp = tempdir::TempDir::new("preflight-failure").unwrap();
+    let app = AppBuilder::new(tmp.path());
+    let provider = WindowedProvider::new(12_000, vec![text_response("first")]);
+    let handle = spawn_app(&app, Box::new(provider)).await;
+    let big = "a".repeat(18_000);
+    handle.prompt(&big).await.unwrap();
+    let before = replay_shape(&history(&handle));
+    let err = handle.prompt(&big).await.unwrap_err();
+    assert!(err.to_string().contains("compact failed"), "{err}");
+    assert_eq!(replay_shape(&history(&handle)), before);
     handle.shutdown().await;
 }
 
@@ -2508,6 +2662,36 @@ async fn rewind_while_idle_emits_rewound_and_drops_last_exchange() {
     assert_eq!(wait_rewound(&mut sub).await, HistoryChangeReason::Rewound);
     assert_eq!(user_texts(&history(&handle)), vec!["first"]);
 
+    handle.shutdown().await;
+}
+
+#[tokio::test]
+async fn overflowing_edit_preserves_the_saved_suffix() {
+    let provider = WindowedProvider::new(
+        12_000,
+        vec![text_response("first"), text_response("second")],
+    );
+    let (_tmp, handle, dir) = open_compact_session(Box::new(provider)).await;
+    handle.prompt(&"x".repeat(18_000)).await.unwrap();
+    handle.prompt("keep").await.unwrap();
+    let before = compact_snap(&handle, &dir).await;
+    let snapshot = handle.state();
+    let mut events = handle.subscribe();
+    handle
+        .submit(Input::Edit {
+            index: 2,
+            timestamp: snapshot.history[2].timestamp,
+            history_len: snapshot.history.len(),
+            text: "y".repeat(18_000),
+            question: None,
+        })
+        .await
+        .unwrap();
+    wait_settled(&mut events).await;
+    handle.wait_until_idle().await;
+    let after = compact_snap(&handle, &dir).await;
+    assert_eq!(before.history, after.history);
+    assert_eq!(before.session_bytes, after.session_bytes);
     handle.shutdown().await;
 }
 
@@ -6271,11 +6455,11 @@ fn arm_summary(kind: CompactKind, point: CompactPoint) -> ArmedSummary {
     };
     let window = match kind {
         CompactKind::Manual => 0,
-        CompactKind::Auto => 100,
+        CompactKind::Auto => 10_000,
     };
     let input_tokens = match kind {
         CompactKind::Manual => 10,
-        CompactKind::Auto => 90,
+        CompactKind::Auto => 9_000,
     };
     ArmedSummary {
         provider: SummaryGate {

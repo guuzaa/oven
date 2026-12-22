@@ -117,6 +117,9 @@ impl Desktop {
                         .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
                 )
             });
+        if self.in_settings() {
+            return side.child(self.settings_navigation(cx));
+        }
         side = side
             .child(
                 bar()
@@ -402,7 +405,7 @@ impl Desktop {
             for (j, item) in visible_sessions(&group.chats, limit, |item| {
                 matches!(item.target, Target::Live(id) if self.active == Some(id))
                     || self.sidebar.status(&item.target, &self.chats).is_some()
-                    || self.sidebar.unread(&item.target, &self.chats)
+                    || self.sidebar.unread(&item.target, &self.chats).is_some()
             }) {
                 folder = folder.child(self.session_row(j, item.clone(), false, cx));
                 shown += 1;
@@ -442,12 +445,16 @@ impl Desktop {
         };
         let selected = !search_result
             && matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
-        let status = self.sidebar.status(&item.target, &self.chats).or_else(|| {
-            self.sidebar
-                .unread(&item.target, &self.chats)
-                .then_some(Key::Unread)
-        });
-        let unread = matches!(status, Some(Key::Unread));
+        let status = self
+            .sidebar
+            .status(&item.target, &self.chats)
+            .or_else(|| self.sidebar.unread(&item.target, &self.chats));
+        let unread = matches!(status, Some(Key::Unread | Key::Failed));
+        let color = match status {
+            Some(Key::Failed) => t.bad,
+            Some(Key::Unread) => t.good,
+            _ => t.accent,
+        };
         let caption = status.map(|key| self.t(key).to_owned()).or_else(|| {
             item.modified
                 .map(|time| self.lang.age(time.elapsed().unwrap_or_default().as_secs()))
@@ -465,8 +472,8 @@ impl Desktop {
         t.control(("session", index))
             .group("session-row")
             .debug_selector(move || format!("session-row-{index}"))
-            .aria_label(if unread {
-                format!("{} · {}", item.title, self.t(Key::Unread)).into()
+            .aria_label(if let Some(key) = status {
+                format!("{} · {}", item.title, self.t(key)).into()
             } else {
                 item.title.clone()
             })
@@ -506,7 +513,7 @@ impl Desktop {
                         .flex_shrink_0()
                         .size(px(6.))
                         .rounded_full()
-                        .bg(rgb(t.good)),
+                        .bg(rgb(color)),
                 )
             })
             .when_some(
@@ -515,7 +522,7 @@ impl Desktop {
                     b.child(
                         t.muted(text)
                             .flex_shrink_0()
-                            .when(status.is_some(), |b| b.text_color(rgb(t.accent)))
+                            .when(status.is_some(), |b| b.text_color(rgb(color)))
                             .when(status.is_none(), |b| {
                                 b.invisible().group_hover("session-row", |b| b.visible())
                             }),

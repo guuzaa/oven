@@ -100,6 +100,8 @@ pub fn lock(name: &str) -> Result<std::fs::File> {
     Ok(file)
 }
 
+mod history;
+pub use history::HistorySync;
 mod attachments;
 pub(crate) use attachments::{prepare_action, read_update, send_packet};
 pub use attachments::{read_action, send_update};
@@ -107,7 +109,7 @@ pub use attachments::{read_action, send_update};
 #[cfg(test)]
 mod tests {
     //! Transport tests exercise the real frame and attachment paths.
-    use super::{HEADER, read_update, send, send_update};
+    use super::{HEADER, HistorySync, LIMIT, read_update, send, send_update};
     use oven_app::images;
     use oven_llm::{ContentBlock, Message, Usage};
     use oven_proto::{
@@ -115,7 +117,7 @@ mod tests {
         ProviderView, SessionState, StreamEvent, TurnId, local::Update,
     };
     use serde_json::{from_value, json, to_value};
-    use std::{hint::black_box, time::Instant};
+    use std::{hint::black_box, sync::Arc, time::Instant};
 
     fn text() -> Update {
         Update::Event {
@@ -190,6 +192,98 @@ mod tests {
             to_value(text()).unwrap()
         );
         assert!(reader.is_empty());
+    }
+
+    #[tokio::test]
+    async fn append_reuses_prefix_but_rewind_and_replacement_resend_history() {
+        let mut sender = HistorySync::default();
+        let mut receiver = HistorySync::default();
+        let original = state([Message::user_text("x".repeat(8192))]);
+        let mut grown = original.clone();
+        let mut rows = original.history.to_vec();
+        rows.push(state([Message::user_text("next")]).history[0].clone());
+        grown.history = rows.into();
+        let mut edited = grown.clone();
+        Arc::make_mut(&mut edited.history)[0].timestamp += 1;
+        for (source, append) in [
+            (original.clone(), false),
+            (grown.clone(), true),
+            (original.clone(), false),
+            (edited, false),
+        ] {
+            let update = Update::State {
+                state: source,
+                same_history: false,
+            };
+            let mut bytes = Vec::new();
+            sender
+                .send_update(&mut bytes, update.clone())
+                .await
+                .unwrap();
+            assert_eq!(bytes.len() < 8192, append);
+            if append {
+                assert!(read_update(&mut bytes.as_slice()).await.is_err());
+            }
+            let got = receiver.read_update(&mut bytes.as_slice()).await.unwrap();
+            assert_eq!(to_value(got).unwrap(), to_value(update).unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_boundaries_use_encoded_size_and_preserve_the_next_frame() {
+        check_snapshot_boundary(true).await;
+        check_snapshot_boundary(false).await;
+    }
+
+    async fn check_snapshot_boundary(ready: bool) {
+        let message = |size| {
+            let state = state([Message::user_text("x".repeat(size))]);
+            if ready {
+                Update::Ready {
+                    supports_browser: true,
+                    state,
+                    live: vec![],
+                    notice: None,
+                    slash: vec![],
+                    seq: 0,
+                }
+            } else {
+                Update::State {
+                    state,
+                    same_history: false,
+                }
+            }
+        };
+        let mut sample = Vec::new();
+        send_update(&mut sample, message(1024)).await.unwrap();
+        let overhead = sample.len() - HEADER - 1024;
+        for size in [LIMIT - 1, LIMIT, LIMIT + 1] {
+            let mut bytes = Vec::new();
+            send_update(&mut bytes, message(size - overhead))
+                .await
+                .unwrap();
+            let first = u32::from_be_bytes(bytes[..HEADER].try_into().unwrap()) as usize;
+            assert!(first <= LIMIT);
+            assert_eq!(first == size, size <= LIMIT);
+            send_update(&mut bytes, text()).await.unwrap();
+            let mut reader = bytes.as_slice();
+            let got = read_update(&mut reader).await.unwrap();
+            assert_eq!(matches!(got, Update::Ready { .. }), ready);
+            let (Update::Ready { state, .. } | Update::State { state, .. }) = got else {
+                panic!()
+            };
+            let [ContentBlock::Text { text: body }] = state.history[0].message.content.as_slice()
+            else {
+                panic!()
+            };
+            assert_eq!(body.len(), size - overhead);
+            assert!(body.bytes().all(|b| b == b'x'));
+            assert_eq!(
+                to_value(read_update(&mut reader).await.unwrap()).unwrap(),
+                to_value(text()).unwrap()
+            );
+            assert!(reader.is_empty());
+        }
     }
 
     // Include the frame header, validation, buffer copies and construction of owned UI state.

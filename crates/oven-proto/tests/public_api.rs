@@ -17,6 +17,7 @@ use oven_proto::{
 fn public_paths_resolve() {
     let mut sink = VecEventSink::default();
     sink.emit(AgentEvent::Usage {
+        breakdown: None,
         usage: oven_llm::Usage::default(),
     });
     assert_eq!(sink.events.len(), 1);

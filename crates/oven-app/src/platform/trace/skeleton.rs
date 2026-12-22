@@ -5,7 +5,7 @@ use oven_proto::{
 
 /// Keep structural facts only. Match every variant explicitly so new text
 /// fields require a deliberate decision before being persisted by default.
-pub(super) fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelope> {
+pub fn skeleton(envelope: &AgentEventEnvelope) -> Option<AgentEventEnvelope> {
     const OMITTED: &str = "[omitted]";
     let event = match &envelope.event {
         AgentEvent::Stream(StreamEvent::TextDelta { .. } | StreamEvent::ThinkingDelta { .. })

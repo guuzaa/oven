@@ -370,7 +370,7 @@ async fn lost_receipt(root: &std::path::Path, id: &str, mut snapshot: oven_app::
                 Open::Session { .. }
             ));
             snapshot.levels.session.read_only = seq == 12;
-            // An older v1 host sends no browser capability. Desktop must not
+            // The host sends no browser capability. Desktop must not
             // send a browser action on either connection.
             let ready = json!({"Ready": {
                 "live": [], "state": snapshot, "notice": null, "slash": [], "seq": seq
@@ -409,19 +409,43 @@ async fn interrupted_stream(root: &std::path::Path) {
     use oven_app::{AppEventKind, TurnEvent};
     assert!(!root.join(".oven/logs/oven-server.log").exists());
     let app = oven_client::open(root, None, true).await.unwrap();
+    let id = app.session_id().unwrap();
+    let (tx, mut directory) = mpsc::channel(8);
+    let follow = tokio::spawn(oven_client::directory(tx));
+    while !directory.recv().await.unwrap().iter().any(|s| s.id == id) {}
     let mut events = app.subscribe();
     app.submit(Input::Chat("private-prompt".into()))
         .await
         .unwrap();
-    loop {
+    let turn = loop {
         if let AppEventKind::Agent(agent) = &events.recv().await.unwrap().kind
             && let AgentEvent::Turn(TurnEvent::Failed { error, .. }) = &agent.event
         {
             assert!(error.message.contains("error decoding response body"));
+            break agent.turn_id;
+        }
+    };
+    app.watch_state()
+        .wait_for(|state| state.levels.phase.is_idle())
+        .await
+        .unwrap();
+    assert!(app.state().history.is_empty());
+    app.shutdown().await;
+    // Even if the UI reads after shutdown, the result precedes removal.
+    let mut failed = false;
+    loop {
+        let list = directory.recv().await.unwrap();
+        let Some(entry) = list.iter().find(|s| s.id == id) else {
             break;
+        };
+        if !entry.active && entry.end.is_some() {
+            assert_eq!(entry.end, Some(oven_client::TurnEnd::Failed(turn)));
+            failed = true;
         }
     }
-    app.shutdown().await;
+    assert!(failed);
+    drop(directory);
+    follow.await.unwrap().unwrap();
 }
 
 fn check_stream_log(root: &std::path::Path) {

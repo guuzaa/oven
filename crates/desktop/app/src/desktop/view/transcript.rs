@@ -1,12 +1,12 @@
 use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
-use crate::desktop::images;
 use crate::{desktop::chat::activity::Page, ui};
 mod files;
 use super::glass;
 mod passage;
 mod selection;
 mod syntax;
+mod user;
 pub use files::FileList;
 use gpui::{prelude::*, *};
 use std::{
@@ -68,8 +68,7 @@ fn current_line(text: &str) -> &str {
     text.rsplit(['\n', '\r']).next().unwrap_or_default()
 }
 
-pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
-    let t = style.theme;
+pub(super) fn activity_preview(t: Theme) -> Div {
     bar()
         .w_full()
         .h(px(40.))
@@ -84,6 +83,11 @@ pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyEleme
                 .rounded_full()
                 .bg(rgb(t.accent)),
         )
+}
+
+pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
+    let t = style.theme;
+    activity_preview(t)
         .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
         .child(
             div()
@@ -130,12 +134,14 @@ pub struct Reading {
     pub(in crate::desktop) glass: std::rc::Rc<glass::Glass>,
     pub(super) revision: u64,
     expanded: HashSet<usize>,
+    user_pages: HashMap<usize, usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
 }
 impl Reading {
     pub fn end_turn(&mut self, start: usize) {
         self.revision += 1;
+        self.user_pages.retain(|&i, _| i < start);
         self.expanded.retain(|&i| i < start);
         self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
     }
@@ -177,9 +183,8 @@ impl Chat {
         can_branch: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
-        if page.end < row.body.len()
-            || (matches!(row.kind, RowKind::Assistant | RowKind::Stopped)
-                && (row.running || !self.activity.is_final_reply(index)))
+        if matches!(row.kind, RowKind::Assistant | RowKind::Stopped)
+            && (page.end < row.body.len() || row.running || !self.activity.is_final_reply(index))
         {
             return self
                 .reading
@@ -220,8 +225,14 @@ impl Chat {
                         .py_2()
                         .child(t.muted(lang.get(Key::Skipped)))
                 } else {
-                    self.reading
-                        .user_message(index, row, view, style, actions.child(copy))
+                    self.reading.user_message(
+                        (index, position),
+                        row,
+                        page,
+                        view,
+                        style,
+                        actions.child(copy),
+                    )
                 };
                 message
                     .group("chat-message")
@@ -247,56 +258,6 @@ impl Chat {
 }
 
 impl Reading {
-    fn user_message(
-        &self,
-        index: usize,
-        row: &Row,
-        view: WeakEntity<crate::Desktop>,
-        style: TranscriptContext,
-        actions: Div,
-    ) -> Div {
-        let TranscriptContext { theme: t, lang, .. } = style;
-        let bubble = t
-            .user_bubble()
-            .debug_selector(move || format!("user-bubble-{index}"));
-        bar()
-            .w_full()
-            .justify_end()
-            .items_end()
-            .px_6()
-            .py_3()
-            .gap_1()
-            .child(actions)
-            .child(
-                column()
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .max_w(relative(0.7))
-                    .items_end()
-                    .gap_2()
-                    .children(row.images.iter().cloned().enumerate().map(|(i, image)| {
-                        images::image_thumbnail(
-                            ("history-image", index * 4 + i),
-                            images::Thumbnail::History,
-                            image,
-                            size(px(220.), px(144.)),
-                            lang,
-                            style.chat,
-                            view.clone(),
-                        )
-                    }))
-                    .when(!row.body.is_empty(), |b| {
-                        b.child(self.text(
-                            (index, 0, 0),
-                            row.body.clone(),
-                            syntax::user_message(&row.body, t),
-                            (style, false),
-                            bubble,
-                            view,
-                        ))
-                    }),
-            )
-    }
     fn code_block(
         &self,
         id: BlockId,
@@ -461,6 +422,15 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let thinking = matches!(row.kind, RowKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
+        let icon = if row.failed {
+            Icon::Close
+        } else if thinking {
+            Icon::NotebookPen
+        } else if row.running {
+            Icon::Terminal
+        } else {
+            Icon::Check
+        };
         let toggle = view.clone();
         let label = activity_label(row, lang);
         let inspect = view.clone();
@@ -471,46 +441,46 @@ impl Reading {
                 }
             });
         };
+        let button = bar()
+            .id(("expand", index))
+            .debug_selector(|| "activity-toggle".into())
+            .h(px(ui::CONTROL))
+            .flex_1()
+            .min_w_0()
+            .px_2()
+            .on_click(move |_, _, cx| {
+                let _ = toggle.update(cx, |app, cx| {
+                    let Some(chat) = style.current(app) else {
+                        return;
+                    };
+                    chat.reading.revision += 1;
+                    if !chat.reading.expanded.remove(&index) {
+                        chat.list.pause_following_tail();
+                        chat.reading.expanded.insert(index);
+                    }
+                    chat.list.remeasure_items(position..position + 1);
+                    cx.notify()
+                });
+            });
+        let title = bar()
+            .min_w_0()
+            .flex_1()
+            .when(row.running && !thinking, |b| {
+                b.child(lang.get(Key::Running))
+            })
+            .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+            .child(div().min_w_0().truncate().child(label));
         let header = bar()
             .gap_1()
-            .text_size(px(ui::LABEL))
             .text_color(rgb(if row.failed { t.bad } else { t.muted }))
-            .child(
-                t.control(("expand", index))
-                    .debug_selector(|| "activity-toggle".into())
-                    .aria_expanded(expanded)
-                    .flex_1()
-                    .min_w_0()
-                    .justify_start()
-                    .px_2()
-                    .when(row.running && !thinking, |b| {
-                        b.child(lang.get(Key::Running))
-                    })
-                    .when(row.failed, |b| b.child(lang.get(Key::Failed)))
-                    .when(!thinking && !row.failed && !row.running, |b| {
-                        b.child(Icon::Check.draw(14.).text_color(rgb(t.good)))
-                    })
-                    .child(div().min_w_0().truncate().child(label))
-                    .child(
-                        if expanded { Icon::Up } else { Icon::Down }
-                            .draw(13.)
-                            .text_color(rgb(t.muted)),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = toggle.update(cx, |app, cx| {
-                            let Some(chat) = style.current(app) else {
-                                return;
-                            };
-                            chat.reading.revision += 1;
-                            let open = &mut chat.reading.expanded;
-                            if !open.remove(&index) {
-                                open.insert(index);
-                            }
-                            chat.list.remeasure_items(position..position + 1);
-                            cx.notify()
-                        });
-                    }),
-            )
+            .child(super::ActivityToggle {
+                button,
+                title: title.into_any_element(),
+                icon,
+                cycling: false,
+                expanded,
+                theme: t,
+            })
             .when(!thinking && !row.running, |b| {
                 b.child(
                     t.icon_button(

@@ -44,7 +44,7 @@ fn compact(n: u64) -> String {
     )
 }
 
-fn exact(n: u64) -> String {
+pub(super) fn exact(n: u64) -> String {
     let mut s = n.to_string();
     for i in (1..s.len()).rev().skip(2).step_by(3) {
         s.insert(i, ',');

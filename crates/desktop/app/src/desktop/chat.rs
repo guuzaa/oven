@@ -19,6 +19,7 @@ use activity::Activity;
 use attachments::Attachments;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
+use oven_client::TurnEnd;
 use panels::{Panel, PanelNavigation};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
@@ -79,7 +80,7 @@ pub(super) struct Composer {
     pub(super) last: String,
     pub(super) attachments: Attachments,
     pub(super) importing: bool,
-    sent_attachments: Attachments,
+    sent: Option<(usize, Attachments)>,
     submission: Option<u64>,
 }
 pub(super) struct Chat {
@@ -211,7 +212,7 @@ impl Chat {
                 last: String::new(),
                 attachments: Attachments::default(),
                 submission: None,
-                sent_attachments: Attachments::default(),
+                sent: None,
                 importing: false,
             },
         }
@@ -346,19 +347,21 @@ impl Chat {
         if submitted {
             self.composer.submission = None;
         }
-        if frame.error.is_some()
-            && (!self.composer.last.is_empty() || !self.composer.sent_attachments.is_empty())
-            && (submitted
-                || self.frame.error.is_none()
-                    && (self.frame.levels.phase.is_active()
-                        || !self.composer.sent_attachments.is_empty()))
-            && self.composer.attachments.is_empty()
-            && self.composer.draft.read(cx).text.is_empty()
+        let settled =
+            frame.levels.phase.is_idle() && !frame.awaiting_turn && frame.queued_inputs.is_empty();
+        let ended = frame.end != self.frame.end && frame.end.is_some();
+        if settled
+            && (ended
+                || self.frame.levels.phase.is_active()
+                || self.frame.awaiting_turn
+                || submitted)
         {
-            self.composer.attachments = std::mem::take(&mut self.composer.sent_attachments);
-            self.composer
-                .draft
-                .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
+            let failed = if ended {
+                matches!(frame.end, Some(TurnEnd::Failed(_)))
+            } else {
+                frame.error.is_some()
+            };
+            self.settle_submission(failed, frame.history.message_count, cx);
         }
         if frame.pending.as_ref().map(|p| p.id) != previous {
             self.composer.expanded = false;
@@ -387,17 +390,11 @@ impl Chat {
         if frame.pending.is_some() {
             self.close_pickers();
         }
-        if frame.levels.phase.is_idle()
-            && !frame.awaiting_turn
-            && (self.frame.levels.phase.is_active()
-                || !Arc::ptr_eq(&frame.history, &self.frame.history))
-        {
-            self.composer.sent_attachments = Attachments::default();
-        }
         if frame.levels.phase.is_idle() && !self.frame.levels.phase.is_idle() {
             self.reading.end_turn(self.frame.history.rows.len());
         }
         if let Some(first) = self.activity.update_list(&frame, &self.list, &self.frame) {
+            self.reading.retain_user_pages(&self.frame, &frame);
             self.transcript
                 .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
         }
@@ -576,6 +573,7 @@ impl Chat {
         self.panels.leave_settings();
     }
     pub(super) fn close_pickers(&mut self) {
+        self.trace.picker = None;
         self.mode_cursor = None;
         if self.model_menu {
             self.model_menu = false;
@@ -606,6 +604,47 @@ impl Chat {
     pub(super) fn select_model(&mut self, model: String) {
         if !model.is_empty() && self.slash("model", model) {
             self.switch_panel(Panel::Chat);
+        }
+    }
+
+    pub(super) fn showing_restored_draft(&self, cx: &App) -> bool {
+        self.showing_draft()
+            && self.error().is_some()
+            && self.composer.sent.is_none()
+            && (!self.composer.attachments.is_empty()
+                || !self.composer.last.is_empty()
+                    && self.composer.draft.read(cx).text == self.composer.last)
+    }
+
+    pub(super) fn can_restore(&self, cx: &App) -> bool {
+        self.composer.sent.is_some()
+            && !self.composer.importing
+            && self.composer.attachments.is_empty()
+            && self.composer.draft.read(cx).text.is_empty()
+    }
+
+    pub(super) fn settle_submission(&mut self, failed: bool, messages: usize, cx: &mut App) {
+        if failed
+            && self
+                .composer
+                .sent
+                .as_ref()
+                .is_some_and(|(before, _)| messages <= *before)
+        {
+            self.restore_submission(cx);
+        } else {
+            self.composer.sent = None;
+        }
+    }
+
+    pub(super) fn restore_submission(&mut self, cx: &mut App) {
+        if self.can_restore(cx)
+            && let Some((_, attachments)) = self.composer.sent.take()
+        {
+            self.composer.attachments = attachments;
+            self.composer
+                .draft
+                .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
         }
     }
 
@@ -731,7 +770,7 @@ impl Chat {
     pub(super) fn track_submission(&mut self, text: String, attachments: Attachments) {
         self.composer.expanded = false;
         self.composer.last = text;
-        self.composer.sent_attachments = attachments;
+        self.composer.sent = Some((self.frame.history.message_count, attachments));
         self.composer.submission = Some(self.commands_sent);
         self.list.set_follow_mode(FollowMode::Tail);
     }

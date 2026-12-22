@@ -7,6 +7,42 @@ use super::*;
 use crate::desktop::chat::attachments::FileAttachment;
 
 const USAGE_HEIGHT: f32 = 21.;
+const MAX_EDITOR_HEIGHT: f32 = 640.;
+
+fn expanded_height(w: &Window) -> Pixels {
+    let height = w.viewport_size().height;
+    #[cfg(windows)]
+    let height = height - px(app_menu::TITLE_HEIGHT);
+    (height * 0.75).min(px(MAX_EDITOR_HEIGHT))
+}
+
+fn expanded_editor(footer: Div, w: &Window) -> Div {
+    column()
+        .relative()
+        .flex_1()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .px_6()
+        .when(cfg!(target_os = "macos") && !w.is_fullscreen(), |page| {
+            page.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(ui::HEADER))
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
+            )
+        })
+        .child(
+            footer
+                .w_full()
+                .max_w(px(ui::CONTENT))
+                .h(expanded_height(w))
+                .py_0(),
+        )
+}
 
 fn file_tile(
     t: Theme,
@@ -769,33 +805,33 @@ impl Desktop {
                         let field = div().px_1().when(expanded, |f| f.flex_1().min_h_0());
                         #[cfg(test)]
                         let field = scenarios::observation::track_draft(field, cx);
-                        card.child(
-                            field
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|s, _, _, cx| {
-                                        let Some(i) = s.active else {
-                                            return;
-                                        };
-                                        if matches!(
-                                            s.chats[&i].panel(),
-                                            Panel::Files | Panel::Trace
-                                        ) {
-                                            s.open_panel(Panel::Chat, cx);
-                                        }
-                                    }),
-                                )
-                                .child(Field::composer_input(
-                                    input,
-                                    (!expanded
-                                        && pending.is_none()
-                                        && c.background_panel() == Panel::Chat)
-                                        .then(|| self.chat_width(w)),
-                                    expanded,
-                                    w,
-                                    cx,
-                                )),
-                        )
+                        let field = field
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|s, _, _, cx| {
+                                    let Some(i) = s.active else {
+                                        return;
+                                    };
+                                    if matches!(s.chats[&i].panel(), Panel::Files | Panel::Trace) {
+                                        s.open_panel(Panel::Chat, cx);
+                                    }
+                                }),
+                            )
+                            .child(Field::composer_input(
+                                input,
+                                (!expanded
+                                    && pending.is_none()
+                                    && c.background_panel() == Panel::Chat)
+                                    .then(|| self.chat_width(w)),
+                                expanded,
+                                w,
+                                cx,
+                            ));
+                        if !cx.reduce_motion() && c.showing_restored_draft(cx) {
+                            card.child(ui::reveal(field, "restore-draft"))
+                        } else {
+                            card.child(field)
+                        }
                     })
                     .child(controls)
                     .when(
@@ -836,7 +872,7 @@ impl Desktop {
                     }),
             );
         if expanded {
-            return footer.flex_1().h_full().px_3();
+            return expanded_editor(footer, w);
         }
         let footer = footer.child(self.regions.usage.element(
             self,

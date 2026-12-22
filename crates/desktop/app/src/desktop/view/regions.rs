@@ -65,9 +65,8 @@ pub(super) struct UsageKey {
     theme: Theme,
     lang: Locale,
     branch: Option<String>,
-    usage: oven_llm::Usage,
+    metrics: crate::model::ResponseMetrics,
     window: Option<u32>,
-    provider_ms: u64,
 }
 
 impl Snapshot for UsageKey {
@@ -77,11 +76,8 @@ impl Snapshot for UsageKey {
             theme: s.theme,
             lang: s.lang,
             branch: s.git_branch.clone(),
-            usage: frame
-                .response
-                .map_or(frame.levels.last_turn_usage, |r| r.usage),
+            metrics: frame.metrics(),
             window: frame.levels.context_window,
-            provider_ms: frame.response.map_or(0, |r| r.provider_ms),
         }
     }
 }
@@ -173,29 +169,52 @@ impl Snapshot for ControlsKey {
 
 #[derive(PartialEq)]
 pub(super) struct SidebarKey {
-    revision: u64,
     active: Option<ChatId>,
-    settings: bool,
     theme: Theme,
     lang: Locale,
-    status: Vec<(ChatId, bool, bool)>,
-    offset: Point<Pixels>,
+    content: SidebarContent,
+}
+
+#[derive(PartialEq)]
+enum SidebarContent {
+    Projects {
+        revision: u64,
+        status: Vec<(ChatId, bool, bool)>,
+        offset: Point<Pixels>,
+    },
+    Settings {
+        section: Option<Section>,
+        cursor: Option<usize>,
+    },
 }
 
 impl Snapshot for SidebarKey {
     fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
         Self {
-            revision: s.sidebar.revision,
             active: s.active,
-            settings: s.in_settings(),
             theme: s.sidebar_theme(),
             lang: s.lang,
-            status: s
-                .chats
-                .iter()
-                .map(|(&id, c)| (id, c.pending().is_some(), c.frame.levels.phase.is_active()))
-                .collect(),
-            offset: s.sidebar.tree_scroll.offset(),
+            content: if s.in_settings() {
+                SidebarContent::Settings {
+                    section: s.preferences.section,
+                    cursor: s
+                        .preferences
+                        .cursor
+                        .filter(|_| s.preferences.section.is_none()),
+                }
+            } else {
+                SidebarContent::Projects {
+                    revision: s.sidebar.revision,
+                    status: s
+                        .chats
+                        .iter()
+                        .map(|(&id, c)| {
+                            (id, c.pending().is_some(), c.frame.levels.phase.is_active())
+                        })
+                        .collect(),
+                    offset: s.sidebar.tree_scroll.offset(),
+                }
+            },
         }
     }
 }
@@ -273,8 +292,6 @@ pub(super) struct GeneralKey {
     theme: Theme,
     lang: Locale,
     settings: runtime::preferences::General,
-    has_project: bool,
-    section: Option<Section>,
     cursor: Option<usize>,
 }
 
@@ -284,9 +301,7 @@ impl Snapshot for GeneralKey {
             theme: s.theme,
             lang: s.lang,
             settings: cx.global::<runtime::preferences::General>().clone(),
-            has_project: s.active.is_some(),
-            section: s.preferences.section,
-            cursor: s.preferences.cursor,
+            cursor: s.preferences.section.and(s.preferences.cursor),
         }
     }
 }

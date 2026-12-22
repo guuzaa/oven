@@ -9,10 +9,11 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
-use oven_llm::{ContentBlock, Message, Response, StopReason, Usage};
+use oven_llm::{ContentBlock, ContextBreakdown, Message, Response, StopReason, Usage};
 
 use super::Agent;
 use super::notify::{MAX_TOOL_OUTPUT_BYTES, call_duration, truncate};
+use super::request::ProviderReply;
 use crate::core::subagent::notice_message;
 use crate::core::tool::{Tool, suggest};
 use crate::core::turn::FinishDecision;
@@ -77,7 +78,7 @@ impl Agent {
         index: usize,
     ) -> Result<Step, AgentError> {
         let mut step = ctx.for_step(self.selection());
-        self.step_with_context(sink, &mut step, index).await
+        self.step_with_context(sink, &mut step, index, None).await
     }
 
     async fn step_with_context(
@@ -85,6 +86,7 @@ impl Agent {
         sink: &mut impl EventSink,
         step: &mut TurnContext,
         index: usize,
+        prompt_start: Option<usize>,
     ) -> Result<Step, AgentError> {
         step.refresh()?;
         self.refresh_groups();
@@ -121,14 +123,32 @@ impl Agent {
             }
             context.instruction.push_str(extra);
         }
-        let (response, thinking, provider_ms) = self
+        let (
+            ProviderReply {
+                response,
+                thinking,
+                estimate,
+            },
+            provider_ms,
+        ) = self
             .complete_response(
                 step.instructions.as_deref().unwrap_or_default(),
                 &context,
                 image,
                 sink,
             )
-            .await?;
+            .await
+            .inspect_err(|error| {
+                // Only the first request is safe to retry from the composer.
+                // Later steps may already have produced tool side effects.
+                if !error.is_cancelled()
+                    && let Some(start) = prompt_start
+                {
+                    self.history.truncate(start);
+                    self.history.note_committed();
+                    self.reset_discovery();
+                }
+            })?;
         if let Some(error) = reply_problem(&response) {
             sink.emit(AgentEvent::Turn(TurnEvent::StepRejected {
                 index,
@@ -169,8 +189,12 @@ impl Agent {
             self.history.record_thinking(started_at, duration_ms);
         }
         if let Some(usage) = &usage {
-            self.history.record_usage(usage);
-            sink.emit(AgentEvent::Usage { usage: *usage });
+            let breakdown = estimate.calibrate(*usage);
+            self.history.record_response(usage, breakdown);
+            sink.emit(AgentEvent::Usage {
+                usage: *usage,
+                breakdown,
+            });
         }
 
         // A reply with no tool call ends the turn, and the inbox is left
@@ -383,6 +407,7 @@ impl Agent {
         // before its future is polled.
         self.history.note_committed();
         let mut pending_candidate = None;
+        let mut prompt_start = prompt.as_ref().map(|_| self.history.messages().len());
         let turn = async {
             match prompt {
                 Some(input) => self.history.push(input),
@@ -406,7 +431,9 @@ impl Agent {
                 for _ in 0..policy.max_iters {
                     index += 1;
                     let mut step_ctx = turn_ctx.for_step(self.selection());
-                    let step = self.step_with_context(sink, &mut step_ctx, index).await?;
+                    let step = self
+                        .step_with_context(sink, &mut step_ctx, index, prompt_start.take())
+                        .await?;
                     turn_ctx.continuation = None;
                     let mut stop = step.stop();
                     let mut sources = Vec::new();
@@ -526,6 +553,10 @@ impl Agent {
             Some(decision) => Ok(decision),
             None => Err(AgentError::cancelled()),
         }
+    }
+
+    pub fn context_breakdown(&self) -> Option<ContextBreakdown> {
+        self.history.context_breakdown()
     }
 
     /// Token usage of the last user turn.

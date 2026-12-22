@@ -12,6 +12,7 @@ impl Desktop {
         let height = w.viewport_size().height;
         let limit = (height * 0.5 - px(238.)).clamp(px(52.), px(112.));
         let (question_height, options_height) = if c.composer.expanded {
+            let height = expanded_height(w);
             (height * 0.35, height * 0.2)
         } else {
             (limit, limit)

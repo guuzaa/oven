@@ -1,6 +1,7 @@
 use super::{ChatId, Group, Item, Pins, Target, sort_chats};
 use crate::desktop::{Chat, Desktop, Field, Key, Locale, runtime};
 use gpui::{App, Context, Entity, ScrollHandle, UniformListScrollHandle};
+use oven_client::{Summary, TurnEnd};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
@@ -97,10 +98,16 @@ pub(in crate::desktop) fn result_at(
     None
 }
 
+struct Unread {
+    root: PathBuf,
+    status: Key,
+    end: Option<TurnEnd>,
+}
+
 pub(in crate::desktop) struct Sidebar {
     pub revision: u64,
-    remote: Vec<oven_client::Summary>,
-    unread: HashSet<String>,
+    remote: Vec<Summary>,
+    unread: HashMap<String, Unread>,
     saved: runtime::ProjectHistory,
     scan: u64,
     last_scan: HashMap<PathBuf, u64>,
@@ -144,7 +151,7 @@ impl Sidebar {
             recent: Default::default(),
             loading_history: true,
             remote: Vec::new(),
-            unread: HashSet::new(),
+            unread: HashMap::new(),
             saved: Default::default(),
             scan: 0,
             last_scan: HashMap::new(),
@@ -176,30 +183,39 @@ impl Sidebar {
     pub fn timestamps_visible(&self) -> bool {
         self.open && (!self.expanded.is_empty() || self.filtering)
     }
-    pub fn directory(&mut self, list: Vec<oven_client::Summary>) -> Vec<PathBuf> {
+    pub(super) fn directory(
+        &mut self,
+        list: Vec<Summary>,
+        cx: &App,
+    ) -> (Vec<PathBuf>, Vec<(Summary, bool)>) {
         let mut roots = HashSet::new();
+        let mut finished = Vec::new();
         for old in &self.remote {
             if !list
                 .iter()
                 .any(|new| new.root == old.root && new.id == old.id)
             {
                 roots.insert(old.root.clone());
+                if old.active {
+                    finished.push((old.clone(), true));
+                }
             }
         }
         for new in &list {
+            let old = self.remote_session(&new.root, &new.id);
             if new.active {
-                self.mark_read(&new.id);
+                if !old.is_some_and(|s| s.active) {
+                    self.mark_read(&new.id, cx);
+                }
                 continue;
             }
-            let old = self
-                .remote
-                .iter()
-                .find(|s| s.root == new.root && s.id == new.id);
             // A short turn may finish before we see its active notification.
-            if old.is_some_and(|s| s.active) || new.persisted && !old.is_some_and(|s| s.persisted) {
+            let ended = old.is_some_and(|s| s.active || new.end.is_some() && new.end != s.end);
+            let saved = new.persisted && !old.is_some_and(|s| s.persisted);
+            if ended || saved {
                 roots.insert(new.root.clone());
-                if old.is_some() {
-                    self.mark_finished(&new.id);
+                if old.is_some() && !matches!(new.end, Some(TurnEnd::Cancelled(_))) {
+                    finished.push((new.clone(), matches!(new.end, Some(TurnEnd::Failed(_)))));
                 }
             }
         }
@@ -210,33 +226,57 @@ impl Sidebar {
                 .collect(),
         );
         self.remote = list;
-        roots.into_iter().collect()
+        (roots.into_iter().collect(), finished)
     }
-    pub(super) fn mark_finished(&mut self, id: &str) {
-        if self.unread.insert(id.to_owned()) {
+
+    pub(super) fn mark_finished(
+        &mut self,
+        root: &Path,
+        id: &str,
+        failed: bool,
+        end: Option<TurnEnd>,
+    ) -> bool {
+        let status = if failed { Key::Failed } else { Key::Unread };
+        if self
+            .unread
+            .get(id)
+            .is_some_and(|old| old.status == status && (end.is_none() || old.end == end))
+        {
+            return false;
+        }
+        self.unread.insert(
+            id.to_owned(),
+            Unread {
+                root: root.to_owned(),
+                status,
+                end,
+            },
+        );
+        self.revision += 1;
+        true
+    }
+
+    pub(super) fn mark_read(&mut self, id: &str, cx: &App) {
+        if self.unread.remove(id).is_some() {
+            cx.dismiss_system_notification(id).detach();
             self.revision += 1;
         }
     }
-    pub(super) fn mark_read(&mut self, id: &str) {
-        if self.unread.remove(id) {
-            self.revision += 1;
-        }
+
+    pub(super) fn unread_root(&self, id: &str) -> Option<PathBuf> {
+        self.unread.get(id).map(|entry| entry.root.clone())
     }
+
     pub(in crate::desktop) fn unread(
         &self,
         target: &Target,
         live: &BTreeMap<ChatId, Chat>,
-    ) -> bool {
-        match target {
-            Target::Saved(_, id) => self.unread.contains(id),
-            Target::Live(i) => live[i]
-                .frame
-                .levels
-                .session
-                .id
-                .as_ref()
-                .is_some_and(|id| self.unread.contains(id)),
-        }
+    ) -> Option<Key> {
+        let id = match target {
+            Target::Saved(_, id) => id,
+            Target::Live(i) => live[i].frame.levels.session.id.as_ref()?,
+        };
+        self.unread.get(id).map(|entry| entry.status)
     }
     // After detach the last frame is frozen. Only local operations and
     // the directory can tell us whether the chat is still busy.
@@ -273,7 +313,7 @@ impl Sidebar {
         chat.unsent_draft() && self.can_evict(chat, cx)
     }
 
-    fn remote_session(&self, root: &Path, id: &str) -> Option<&oven_client::Summary> {
+    fn remote_session(&self, root: &Path, id: &str) -> Option<&Summary> {
         self.remote.iter().find(|s| s.root == root && s.id == id)
     }
 
@@ -412,21 +452,26 @@ impl Sidebar {
         self.removed.remove(id);
     }
     pub fn forget(&mut self, root: &Path, id: &str) -> bool {
-        self.unread.remove(id);
         self.invalidate();
         if let Some(entries) = self.saved.get_mut(root) {
             entries.shift_remove(id);
         }
         self.pins.saved.remove(id)
     }
-    pub fn forget_project(&mut self, root: &Path, ids: Vec<String>) {
+    pub fn forget_project(&mut self, root: &Path, ids: Vec<String>, cx: &App) {
+        self.unread.retain(|id, entry| {
+            if entry.root != root {
+                return true;
+            }
+            cx.dismiss_system_notification(id).detach();
+            false
+        });
         self.invalidate();
         self.saved.remove(root);
         self.expanded.remove(root);
         self.session_limits.remove(root);
         Arc::make_mut(&mut self.recent).retain(|p| p != root);
         for id in ids {
-            self.unread.remove(&id);
             self.pins.saved.remove(&id);
             self.removed.insert(id);
         }

@@ -15,7 +15,7 @@ use std::{sync::Arc, time::Duration};
 
 mod streaming;
 
-fn conversation(chat: &mut Chat, title: &str, cx: &mut App) {
+pub(super) fn conversation(chat: &mut Chat, title: &str, cx: &mut App) {
     let mut frame = chat.frame.clone();
     frame.levels.provider.has_api_key = true;
     Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, title))];
@@ -99,6 +99,8 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
             ui.chat(|chat, _, _| chat.root = "long-project-name-".repeat(10).into());
             let intro = bounds(&mut ui.cx, "intro");
             let card = bounds(&mut ui.cx, "composer");
+            assert!(ui.cx.debug_bounds("chat-left").is_none());
+            assert!(ui.cx.debug_bounds("chat-right").is_none());
             let sidebar = bounds(&mut ui.cx, "sidebar");
             assert!(sidebar.size.width <= px(260.));
             assert!(intro.bottom() < card.top());
@@ -118,6 +120,12 @@ fn composer_stays_docked_across_first_message_and_wide_layout(cx: &mut TestAppCo
                 ui.step(|_, _, _| {});
                 assert!(bounds(&mut ui.cx, "chat-right").center().x > start.x);
                 assert_eq!(bounds(&mut ui.cx, "composer").size.width, px(800.));
+                ui.step(|d, _, cx| fixture::add_chat(d, cx));
+                assert_eq!(bounds(&mut ui.cx, "composer"), card);
+                assert!(ui.cx.debug_bounds("chat-left").is_none());
+                assert!(ui.cx.debug_bounds("chat-right").is_none());
+                ui.chat(|chat, _, cx| conversation(chat, "Hello", cx));
+                assert_eq!(bounds(&mut ui.cx, "chat-right").center().x, end.x);
             }
         }
     }
@@ -238,7 +246,8 @@ fn settings_page(cx: &mut TestAppContext) {
     let settings = bounds(&mut ui.cx, "settings-nav");
     ui.cx.simulate_click(settings.center(), Default::default());
     let dialog = bounds(&mut ui.cx, "settings-page");
-    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
+    assert!(ui.cx.debug_bounds("settings-nav").is_none());
     assert!(ui.cx.debug_bounds("composer").is_none());
     assert_eq!(
         dialog.size.width,
@@ -328,6 +337,56 @@ fn rapid_chat_switch(cx: &mut TestAppContext) {
             assert!(draft.focus.is_focused(w));
         });
         recording.stable("switch between live chats", baseline);
+    }
+}
+
+#[gpui::test]
+fn settings_sidebar_tracks_the_header_and_keeps_the_selected_section(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(window);
+            ui.step(|_, _, cx| {
+                cx.set_global(General {
+                    appearance,
+                    ..Default::default()
+                })
+            });
+            ui.advance_frame(0);
+            let sidebar = bounds(&mut ui.cx, "sidebar");
+            let toggle = bounds(&mut ui.cx, "toggle-sidebar");
+            ui.cx.simulate_keystrokes("secondary-,");
+            assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
+            assert_eq!(bounds(&mut ui.cx, "toggle-sidebar"), toggle);
+            assert_eq!(
+                bounds(&mut ui.cx, "settings-header").left(),
+                sidebar.right()
+            );
+            let about = bounds(&mut ui.cx, "settings-section-About");
+            assert!(about.is_contained_within(&sidebar));
+            ui.cx.simulate_click(about.center(), Default::default());
+            ui.cx.simulate_click(toggle.center(), Default::default());
+            ui.advance_frame(0);
+            ui.advance_frame(48);
+            let sliding = ui.cx.debug_bounds("sidebar").unwrap();
+            assert!(sliding.left() < px(0.) && sliding.right() > px(0.));
+            assert!(
+                (bounds(&mut ui.cx, "settings-header").left() - sliding.right()).abs() <= px(1.)
+            );
+            ui.advance_frame(300);
+            assert!(ui.cx.debug_bounds("sidebar").is_none());
+            assert_eq!(bounds(&mut ui.cx, "settings-header").left(), px(0.));
+            let button = bounds(&mut ui.cx, "toggle-sidebar");
+            let back = bounds(&mut ui.cx, "settings-back");
+            assert!(button.bottom() <= back.top() || button.right() <= back.left());
+            ui.cx.simulate_keystrokes("secondary-b");
+            ui.advance_frame(300);
+            assert_eq!(bounds(&mut ui.cx, "settings-section-About"), about);
+            ui.step(|d, _, _| assert_eq!(d.preferences.section, Some(Section::About)));
+            let back = bounds(&mut ui.cx, "settings-back");
+            ui.cx.simulate_click(back.center(), Default::default());
+            assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
+        }
     }
 }
 

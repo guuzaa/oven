@@ -45,7 +45,7 @@ impl TraceStats {
                 result: ToolResult::Failed { .. } | ToolResult::Rejected { .. },
                 ..
             }) => self.failed_tools += 1,
-            AgentEvent::Usage { usage }
+            AgentEvent::Usage { usage, .. }
             | AgentEvent::Turn(TurnEvent::StepRejected {
                 usage: Some(usage), ..
             }) => {
@@ -90,10 +90,15 @@ impl TraceStats {
                 _ => {}
             }
         }
-        stats.provider_ms = covered(&mut providers);
-        tools.extend(providers);
-        stats.tool_ms = covered(&mut tools) - stats.provider_ms;
+        stats.attribute_time(providers, tools);
         stats
+    }
+
+    /// Compute wall time for recorded or still-open intervals on the same clock.
+    pub fn attribute_time(&mut self, mut providers: Vec<(u64, u64)>, mut tools: Vec<(u64, u64)>) {
+        self.provider_ms = covered(&mut providers);
+        tools.extend(providers);
+        self.tool_ms = covered(&mut tools) - self.provider_ms;
     }
 
     pub fn counts(&self) -> String {

@@ -1,42 +1,21 @@
 //! The local session owner. Both binaries can re-exec themselves in this
 //! mode, so neither installation needs the other binary on PATH.
+mod directory;
 mod runtime;
 mod session;
 mod stream;
 mod transport;
 use anyhow::{Result, ensure};
-use oven_app::{App, AppBuilder, AppState};
+use directory::Directory;
+use oven_app::{App, AppBuilder};
 use oven_client::wire::{self, read, send};
-use oven_proto::local::{Action, Open, Summary, Update, VERSION};
+use oven_proto::local::{Action, Open, Update, VERSION};
 use session::Request;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Mutex, mpsc, watch};
 use tokio::time::timeout;
 pub use transport::serve;
-
-#[derive(Clone, Default)]
-struct Directory(watch::Sender<BTreeMap<u64, Summary>>);
-impl Directory {
-    fn publish(&self, app: &App, state: &AppState) {
-        let Some(id) = app.live_id() else { return };
-        let summary = Summary {
-            root: app.root().to_owned(),
-            id,
-            title: state.levels.session.title.clone(),
-            persisted: state.levels.session.persisted,
-            active: session::busy(state),
-            waiting: state.pending_request.is_some(),
-        };
-        self.0.send_if_modified(|map| {
-            if map.get(&app.id().0) == Some(&summary) {
-                return false;
-            }
-            map.insert(app.id().0, summary);
-            true
-        });
-    }
-}
 
 #[derive(Clone)]
 struct Session {
@@ -132,13 +111,12 @@ impl Server {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
         let Open::Session { root, id, amnesia } = open else {
-            let mut changes = self.directory.0.subscribe();
+            let (mut entries, mut changes) = self.directory.subscribe();
             let mut b = [0u8; 1];
             loop {
-                let entries = changes.borrow_and_update().values().cloned().collect();
-                send(&mut io, &Update::Directory(entries)).await?;
+                send(&mut io, entries.as_ref()).await?;
                 tokio::select! {
-                    result=changes.changed()=>result?,
+                    result=changes.recv()=>entries = result?,
                     _=tokio::io::AsyncReadExt::read(&mut io,&mut b)=>return Ok(()),
                 }
             }
@@ -163,11 +141,12 @@ impl Server {
             }
         };
         let outgoing = async {
+            let mut history = wire::HistorySync::default();
             while let Some(msg) = updates.recv().await {
                 if !matches!(
                     timeout(
                         Duration::from_secs(5),
-                        wire::send_update(&mut writer, Arc::unwrap_or_clone(msg))
+                        history.send_update(&mut writer, Arc::unwrap_or_clone(msg))
                     )
                     .await,
                     Ok(Ok(()))

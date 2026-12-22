@@ -1,6 +1,7 @@
 use crate::desktop::{Chat, ChatId, Desktop, NOTICE_DURATION, Panel, runtime};
 use crate::model::Frame;
 use gpui::Context;
+use oven_client::TurnEnd;
 use std::{path::PathBuf, sync::Arc, time::SystemTime};
 use tokio::sync::oneshot;
 
@@ -244,7 +245,15 @@ impl Desktop {
         {
             self.sidebar.invalidate();
         }
-        let finished = was_running && frame.levels.phase.is_idle();
+        let end = frame.end.filter(|end| Some(*end) != chat.frame.end);
+        let finished = frame.levels.phase.is_idle() && (was_running || end.is_some());
+        let outcome = match end {
+            Some(TurnEnd::Completed(_)) => Some(false),
+            Some(TurnEnd::Failed(_)) => Some(true),
+            Some(TurnEnd::Cancelled(_)) => None,
+            None if finished && frame.error.is_some() => Some(true),
+            _ => None,
+        };
         #[cfg(any(target_os = "macos", windows))]
         if chat.frame.levels.session.id != frame.levels.session.id
             || (!chat.frame.levels.session.read_only && frame.levels.session.read_only)
@@ -255,12 +264,6 @@ impl Desktop {
         if self.active == Some(i) && settings_dialog && !chat.in_settings() {
             self.preferences.open = true;
             self.refocus = true;
-        }
-        if finished
-            && self.active != Some(i)
-            && let Some(id) = chat.frame.levels.session.id.as_deref()
-        {
-            self.sidebar.mark_finished(id);
         }
         let pending_changed = pending != chat.pending().map(|p| p.id);
         let status_changed = was_running != chat.frame.levels.phase.is_active() || pending_changed;
@@ -276,6 +279,12 @@ impl Desktop {
         }
         if self.sidebar.promote(i, chat) {
             self.save_pins(cx);
+        }
+        if let Some(failed) = outcome {
+            let chat = &self.chats[&i];
+            if let Some(id) = chat.frame.levels.session.id.clone() {
+                self.notify_finished(&chat.root.clone(), &id, failed, end, cx);
+            }
         }
         if first_save {
             self.name_new_chat(i, cx);

@@ -119,7 +119,12 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     let index = Section::available(true)
         .position(|item| item == Section::Memory)
         .unwrap();
-    run.click_setting("settings-section-Memory", 100., 110. + 46. * index as f32);
+    let header = if cfg!(windows) { 0. } else { crate::ui::HEADER };
+    run.click_setting(
+        "settings-section-Memory",
+        100.,
+        header + 60. + (crate::ui::CONTROL + 2.) * index as f32,
+    );
     run.step("Then the draft and focus survive", |desktop, w, cx| {
         let active = desktop.active?;
         let chat = desktop.chats.get_mut(&active)?;

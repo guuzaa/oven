@@ -19,10 +19,12 @@ const EMPTY_SHELL: &str = "empty shell command";
 impl Runtime {
     pub(super) async fn prepare_images(
         &mut self,
+        text: &str,
         mut images: Vec<oven_llm::ImageRef>,
     ) -> Result<Vec<oven_llm::ImageRef>, String> {
         crate::images::validate(&images)?;
         self.shared.check_vision()?;
+        self.make_room(text, images.len()).await?;
         let bytes = images.iter().map(|i| i.bytes).sum::<usize>();
         self.agent
             .check_image_budget(bytes)
@@ -212,7 +214,7 @@ impl Runtime {
 
         self.sync_state();
         if let Some(cancel) = auto_compact {
-            self.drive_compaction(cancel).await;
+            self.compact_standalone(cancel).await;
         } else if !self.shared.shutdown.is_cancelled() {
             self.control.settle();
         }

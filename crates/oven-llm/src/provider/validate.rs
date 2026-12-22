@@ -1,12 +1,19 @@
 //! 请求校验：`validate_request` / `estimate_input_tokens`。
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::model::ModelInfo;
 use crate::domain::message::ContentBlock;
 use crate::domain::options::CallOptions;
 use crate::domain::request::Request;
+use crate::domain::response::Usage;
 use crate::domain::tool::Tool;
+
+const CHARS_PER_TOKEN: usize = 3;
+const IMAGE_CHARS: usize = CHARS_PER_TOKEN * 1024;
+const MIN_SCALE: f64 = 0.3;
+const MAX_SCALE: f64 = 3.0;
 
 /// `validate_request` 的校验失败原因。
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -40,9 +47,81 @@ pub enum ValidationError {
     ParallelToolCallsUnsupported,
 }
 
-/// 估算一段文本的 token 数：按 ~3 字符/token 的保守估算，向上取整。
-fn estimate_text_tokens(char_count: usize) -> u32 {
-    (char_count as u32).div_ceil(3)
+/// Estimated shares of a single response's occupied context, including its output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    pub system: u32,
+    pub tools: u32,
+    pub messages: u32,
+}
+
+/// Character weights of the final request. Round only once for validation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InputEstimate {
+    system: usize,
+    tools: usize,
+    messages: usize,
+}
+
+impl InputEstimate {
+    pub fn new(req: &Request) -> Self {
+        Self {
+            system: req.system.as_deref().map_or(0, |s| s.chars().count()),
+            tools: req.tools.iter().map(tool_char_count).sum(),
+            messages: 0,
+        }
+        .with_messages(req.messages.iter().map(AsRef::as_ref))
+    }
+
+    pub fn with_messages<'a>(mut self, messages: impl Iterator<Item = &'a crate::Message>) -> Self {
+        self.messages += messages
+            .flat_map(|m| &m.content)
+            .map(content_block_char_count)
+            .sum::<usize>();
+        self
+    }
+
+    fn chars(&self) -> usize {
+        self.system + self.tools + self.messages
+    }
+
+    /// Estimate an unsent draft with the same rounding and image weights as validation.
+    pub fn with_draft(mut self, text: &str, images: usize) -> u32 {
+        self.messages += text.chars().count() + images * IMAGE_CHARS;
+        self.tokens()
+    }
+
+    fn tokens(&self) -> u32 {
+        self.chars()
+            .div_ceil(CHARS_PER_TOKEN)
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
+
+    pub fn calibrate(&self, usage: Usage) -> Option<ContextBreakdown> {
+        let input = usage.input_tokens;
+        let total = input.checked_add(usage.output_tokens)?;
+        let estimated = self.tokens();
+        if estimated == 0 || input == 0 {
+            return None;
+        }
+        let scale = f64::from(input) / f64::from(estimated);
+        if !(MIN_SCALE..=MAX_SCALE).contains(&scale) {
+            return None;
+        }
+        // Round cumulative boundaries so the parts add up even for very small requests.
+        let boundary = |weight: usize| {
+            let chars = self.chars() as u128;
+            ((weight as u128 * u128::from(input) + chars / 2) / chars) as u32
+        };
+        let system = boundary(self.system);
+        let prefix = boundary(self.system + self.tools);
+        Some(ContextBreakdown {
+            system,
+            tools: prefix - system,
+            messages: total - prefix,
+        })
+    }
 }
 
 /// 递归统计一个 `ContentBlock` 中所有文本内容的字符数（`Text`、
@@ -51,7 +130,7 @@ fn content_block_char_count(block: &ContentBlock) -> usize {
     match block {
         ContentBlock::Thinking { thinking } => thinking.chars().count(),
         ContentBlock::Text { text } => text.chars().count(),
-        ContentBlock::Image { .. } => 3 * 1024,
+        ContentBlock::Image { .. } => IMAGE_CHARS,
         ContentBlock::ToolUse(call) => {
             call.name().chars().count() + call.input().to_string().chars().count()
         }
@@ -88,23 +167,7 @@ fn contains_image(blocks: &[ContentBlock]) -> bool {
 /// `system`、`messages` 中所有内容块（递归展开 `ToolResult`）以及 `tools`
 /// 定义。
 pub fn estimate_input_tokens(req: &Request) -> u32 {
-    let mut char_count: usize = 0;
-
-    if let Some(system) = &req.system {
-        char_count += system.chars().count();
-    }
-
-    for message in &req.messages {
-        for block in &message.content {
-            char_count += content_block_char_count(block);
-        }
-    }
-
-    for tool in &req.tools {
-        char_count += tool_char_count(tool);
-    }
-
-    estimate_text_tokens(char_count)
+    InputEstimate::new(req).tokens()
 }
 
 /// 在发送请求前，依据所选 `ModelInfo` 的能力、限制和响应交付模式做静态校验。
@@ -508,6 +571,51 @@ mod tests {
         };
         // total chars = 3 + 3 + 3 + 2 = 11, ceil(11/3) = 4
         assert_eq!(estimate_input_tokens(&req), 4);
+        let estimate = InputEstimate::new(&req);
+        let usage = Usage {
+            input_tokens: 11,
+            output_tokens: 4,
+            cache_read_tokens: Some(7),
+            reasoning_tokens: 2,
+        };
+        assert_eq!(
+            estimate.calibrate(usage),
+            Some(ContextBreakdown {
+                system: 3,
+                tools: 5,
+                messages: 7
+            })
+        );
+    }
+
+    #[test]
+    fn calibration_rejects_missing_or_implausible_counts() {
+        let req = Request {
+            system: Some("x".repeat(300)),
+            ..Default::default()
+        };
+        let estimate = InputEstimate::new(&req);
+        let usage = |input_tokens| Usage {
+            input_tokens,
+            ..Default::default()
+        };
+        for n in [0, 29, 301] {
+            assert_eq!(estimate.calibrate(usage(n)), None);
+        }
+        for n in [30, 300] {
+            assert_eq!(
+                estimate.calibrate(usage(n)),
+                Some(ContextBreakdown {
+                    system: n,
+                    tools: 0,
+                    messages: 0
+                })
+            );
+        }
+        assert_eq!(
+            InputEstimate::new(&Request::default()).calibrate(usage(1)),
+            None
+        );
     }
 
     #[test]

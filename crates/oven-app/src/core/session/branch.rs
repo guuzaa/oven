@@ -210,12 +210,14 @@ mod tests {
                 Record::TokenUsage {
                     timestamp: 11,
                     usage: Usage::default(),
+                    breakdown: None,
                 },
                 message(12, Message::user_text("second")),
                 message(13, Message::assistant_text("later")),
                 Record::TokenUsage {
                     timestamp: 13,
                     usage: Usage::default(),
+                    breakdown: None,
                 },
             ])
             .await

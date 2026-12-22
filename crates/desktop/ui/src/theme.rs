@@ -89,6 +89,18 @@ impl Theme {
         self
     }
 
+    pub fn trace_tools(self) -> u32 {
+        if self.dark { 0x67bdb4 } else { 0x318c85 }
+    }
+
+    pub fn context_colors(self) -> [u32; 3] {
+        if self.dark {
+            [0xba9ce6, 0x64c3bb, 0xa2b0c4]
+        } else {
+            [0x8356b3, 0x208880, 0x8794a7]
+        }
+    }
+
     pub fn swatches(self, preset: Preset) -> [u32; 3] {
         let appearance = if self.dark {
             WindowAppearance::Dark

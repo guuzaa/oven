@@ -11,6 +11,8 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+pub(crate) const APP_ID: &str = "io.github.guuzaa.oven";
+
 type Advance = fn(&mut Desktop, &mut Window, &mut Context<Desktop>) -> Option<bool>;
 
 pub(crate) struct Check {
@@ -97,6 +99,7 @@ pub(crate) fn run(
         .with_assets(ui::Icons)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
+            cx.set_app_identity(APP_ID, "Oven");
             let app_ready = started.elapsed();
             let ((lang, general, layout), pins, onboarding) = owner
                 .rt
@@ -186,7 +189,7 @@ fn window_options(is_check: bool, cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         #[cfg(target_os = "linux")]
-        app_id: Some("io.github.guuzaa.oven".into()),
+        app_id: Some(APP_ID.into()),
         #[cfg(any(windows, target_os = "macos"))]
         titlebar: Some(TitlebarOptions {
             appears_transparent: true,

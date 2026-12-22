@@ -47,22 +47,34 @@ impl Desktop {
     }
 
     fn follow_directory(&self, cx: &mut Context<Self>) {
-        let (tx, directory) = tokio::sync::watch::channel(Vec::new());
+        let (tx, mut directory) = tokio::sync::mpsc::channel(16);
         self.workers.rt.spawn(async move {
             while !tx.is_closed() {
                 if oven_client::directory(tx.clone()).await.is_ok() {
                     break;
                 }
+                if tx.send(Vec::new()).await.is_err() {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
-        Self::watch(directory, cx, |s, list, cx| {
-            let roots = s.sidebar.directory(list);
-            s.mark_active_read();
-            s.sync_saved_chats(cx);
-            s.load_history(roots, cx);
-            cx.notify();
-        });
+        cx.spawn(async move |view, cx| {
+            while let Some(list) = directory.recv().await {
+                if view
+                    .update(cx, |s, cx| {
+                        let roots = s.apply_directory(list, cx);
+                        s.sync_saved_chats(cx);
+                        s.load_history(roots, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn refresh_timestamps(&mut self, cx: &mut Context<Self>) {
@@ -88,7 +100,6 @@ impl Desktop {
         focus.focus(w, cx);
         cx.on_release(|d, cx| d.pictures.clear(cx)).detach();
         let mut desktop = Desktop {
-            #[cfg(any(target_os = "macos", windows))]
             window: w.window_handle(),
             theme: crate::ui::current_theme(w, cx),
             lang: *cx.global::<Locale>(),
@@ -125,13 +136,18 @@ impl Desktop {
         #[cfg(target_os = "macos")]
         if !cx.is_test() {
             desktop.sync_display_options(w, cx);
-            cx.observe_window_activation(w, |s, w, cx| {
-                if w.is_window_active() {
-                    s.sync_display_options(w, cx);
-                }
-            })
-            .detach();
         }
+        cx.observe_window_activation(w, |_s, w, cx| {
+            if w.is_window_active() {
+                #[cfg(target_os = "macos")]
+                if !cx.is_test() {
+                    _s.sync_display_options(w, cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        desktop.listen_notifications(cx);
         if !cx.is_test() {
             desktop.follow_directory(cx);
             Self::on_task(

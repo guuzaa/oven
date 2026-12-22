@@ -1,6 +1,7 @@
 use super::*;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
+const HANDLE_DURATION: Duration = Duration::from_millis(100);
 const RAIL: f32 = 28.;
 const MARK: f32 = 17.5;
 const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
@@ -119,18 +120,37 @@ impl PanelMotion {
 }
 
 impl Desktop {
+    fn new_chat_page(&self) -> bool {
+        self.active_chat()
+            .is_some_and(|chat| chat.background_panel() == Panel::Chat && chat.show_empty_chat())
+    }
+
     pub(super) fn advance_panels(&mut self, w: &mut Window, cx: &App) {
         let now = cx.background_executor().now();
         let chat = self.active_chat();
         let snap = cx.reduce_motion() || chat.is_none_or(|c| c.pending().is_some());
-        let show_sidebar = self.sidebar.open || (chat.is_none() && !self.navigation.loading());
+        let welcome = chat.is_none() && !self.navigation.loading() && !self.in_settings();
+        let show_sidebar = self.sidebar.open || welcome;
         let dock = chat
             .filter(|c| c.background_panel() == Panel::Chat)
             .map(|c| &c.dock);
         let open = dock.is_some_and(|d| d.open);
         let maximized = dock.is_some_and(|d| d.maximized);
         let id = dock.and(self.active);
+        let new_chat = self.new_chat_page();
         let layout = &mut self.chat_layout;
+        if new_chat {
+            if layout.drag.take().is_some() {
+                layout.width = px(cx.global::<runtime::preferences::Layout>().chat_width);
+            }
+            layout.handles_until = None;
+        } else if let Some(until) = layout.handles_until {
+            if now >= until {
+                layout.handles_until = None;
+            } else {
+                w.request_animation_frame();
+            }
+        }
         layout.sidebar.advance(show_sidebar, snap, now, w);
         let snap = snap || layout.dock_chat != id;
         layout.dock_chat = id;
@@ -147,38 +167,17 @@ impl Desktop {
     }
 
     pub(super) fn chat_width(&self, w: &Window) -> Pixels {
-        constrain(self.chat_layout.width, self.available_width(w))
-    }
-
-    fn expire_resize_handles(&mut self, cx: &mut Context<Self>) -> Option<Instant> {
-        let deadline = self.chat_layout.handles_until?;
-        if deadline > Instant::now() {
-            return Some(deadline);
-        }
-        self.chat_layout.handles_until = None;
-        cx.notify();
-        None
+        let width = if self.new_chat_page() {
+            px(ui::CONTENT)
+        } else {
+            self.chat_layout.width
+        };
+        constrain(width, self.available_width(w))
     }
 
     fn show_resize_handles(&mut self, cx: &mut Context<Self>) {
-        let mut until = Instant::now() + Duration::from_millis(1500);
-        // Pointer movement extends the same timer without repainting each time.
-        if self.chat_layout.handles_until.replace(until).is_some() {
-            return;
-        }
+        self.chat_layout.handles_until = Some(cx.background_executor().now() + HANDLE_DURATION);
         cx.notify();
-        cx.spawn(async move |view, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(until.saturating_duration_since(Instant::now()))
-                    .await;
-                let Ok(Some(next)) = view.update(cx, Self::expire_resize_handles) else {
-                    break;
-                };
-                until = next;
-            }
-        })
-        .detach();
     }
 
     pub(super) fn chat_workspace(
@@ -190,6 +189,19 @@ impl Desktop {
     ) -> Div {
         let width = self.chat_width(w);
         let mut body = content.w_full().max_w(width).relative();
+        let workspace = column().relative().flex_1().items_center();
+        if self.new_chat_page() {
+            return workspace.child(body);
+        }
+        let opacity = self.chat_layout.handles_until.map_or(0., |until| {
+            let left = until.saturating_duration_since(cx.background_executor().now());
+            if cx.reduce_motion() {
+                1.
+            } else {
+                let t = (left.as_secs_f32() / HANDLE_DURATION.as_secs_f32()).min(1.);
+                t * t * (3. - 2. * t)
+            }
+        });
         for right in [false, true] {
             let t = self.theme;
             let active = self.chat_layout.drag.is_some_and(|d| d.right == right);
@@ -211,9 +223,11 @@ impl Desktop {
                 .on_mouse_move(cx.listener(|s, _: &MouseMoveEvent, _, cx| {
                     s.show_resize_handles(cx);
                 }))
-                .when(active || self.chat_layout.handles_until.is_some(), |b| {
+                .when(active || opacity > 0., |b| {
                     b.child(
                         div()
+                            .debug_selector(|| "chat-width-indicator".into())
+                            .opacity(if active { 1. } else { opacity })
                             .w(px(2.))
                             .h(px(56.))
                             .rounded_full()
@@ -235,10 +249,7 @@ impl Desktop {
                 );
             body = body.child(handle);
         }
-        column()
-            .relative()
-            .flex_1()
-            .items_center()
+        workspace
             .child(body)
             .when(chat.background_panel() == Panel::Chat, |b| {
                 b.children(self.outline(w, chat, cx))

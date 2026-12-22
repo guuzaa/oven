@@ -110,6 +110,14 @@ async fn first_turn() -> (PathBuf, String) {
         {
             assert_eq!(p.text.render(crate::i18n::Locale::En), "选择语言");
             assert!(f.live.is_empty());
+            let trace = f.trace.project();
+            assert!(
+                trace
+                    .spans
+                    .iter()
+                    .any(|span| span.status == Some(crate::i18n::Key::Running))
+            );
+            assert!(trace.stats.steps > 0);
             // Keep the first window subscribed while working in another chat.
             let (other_quit, rx) = watch::channel(false);
             let (tx, ready) = tokio::sync::oneshot::channel();
@@ -171,6 +179,7 @@ async fn first_turn() -> (PathBuf, String) {
         }
     }
     assert!(streamed && answered && thinking);
+    assert!(conn.frames.borrow().trace.events.is_empty());
     let metrics = conn.frames.borrow().response.unwrap();
     assert_eq!(metrics.usage.cache_read_tokens, Some(50));
     assert_eq!(metrics.usage.output_tokens, 20);

@@ -5,7 +5,7 @@
 //! carries the moment it happened, so a trace reads as a timeline and not
 //! only as an order.
 
-use oven_llm::{StopReason, Usage};
+use oven_llm::{ContextBreakdown, StopReason, Usage};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -46,8 +46,14 @@ pub enum AgentEvent {
     Turn(TurnEvent),
     Stream(StreamEvent),
     Tool(ToolEvent),
-    TodosChanged { todos: TodoList },
-    Usage { usage: Usage },
+    TodosChanged {
+        todos: TodoList,
+    },
+    Usage {
+        usage: Usage,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        breakdown: Option<ContextBreakdown>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

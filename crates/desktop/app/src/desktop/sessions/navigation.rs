@@ -1,5 +1,5 @@
 use crate::desktop::{ChatId, Desktop, Key, Panel, runtime};
-use gpui::{Context, PathPromptOptions};
+use gpui::{App, Context, PathPromptOptions};
 use std::path::PathBuf;
 
 impl Desktop {
@@ -43,17 +43,17 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(in crate::desktop) fn mark_active_read(&mut self) {
+    pub(in crate::desktop) fn mark_active_read(&mut self, cx: &App) {
         if let Some(i) = self.active
             && let Some(id) = self.chats[&i].frame.levels.session.id.as_deref()
         {
-            self.sidebar.mark_read(id);
+            self.sidebar.mark_read(id, cx);
         }
     }
 
     pub(in crate::desktop) fn set_active(&mut self, next: Option<ChatId>, cx: &mut Context<Self>) {
         let previous = std::mem::replace(&mut self.active, next);
-        self.mark_active_read();
+        self.mark_active_read(cx);
         if previous != next {
             self.preview = None;
             self.pictures.clear(cx);

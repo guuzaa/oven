@@ -31,6 +31,12 @@ use crate::runtime::scheduler::Scheduler;
 use crate::runtime::shared::{Shared, apply_without_driver};
 use oven_proto::{AppEventKind, AppId, COMPACTION_CANCELLED, CompactionEvent};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Compaction {
+    BeforePrompt,
+    Standalone,
+}
+
 const NOTHING_TO_COMPACT_NOTICE: &str = "nothing to compact";
 
 /// One app's agents and the bus they report on.
@@ -258,15 +264,20 @@ impl Runtime {
                 self.run_plugin_command(name, args, &queued).await
             }
             Input::Slash { name, args } => self.run_slash(&name, &args).await,
-            Input::Chat(text) => self.start_turn(Some((text, Vec::new()))).await,
-            Input::Images { text, images } => match self.prepare_images(images.clone()).await {
-                Ok(images) => self.start_turn(Some((text, images))).await,
-                Err(message) => self.emit(AppEventKind::ImagesRejected {
-                    text,
-                    images,
-                    message,
-                }),
+            Input::Chat(text) => match self.make_room(&text, 0).await {
+                Ok(()) => self.start_turn(Some((text, Vec::new()))).await,
+                Err(message) => self.emit_error(message),
             },
+            Input::Images { text, images } => {
+                match self.prepare_images(&text, images.clone()).await {
+                    Ok(images) => self.start_turn(Some((text, images))).await,
+                    Err(message) => self.emit(AppEventKind::ImagesRejected {
+                        text,
+                        images,
+                        message,
+                    }),
+                }
+            }
         }
     }
 
@@ -360,6 +371,31 @@ impl Runtime {
         self.shared.events.emit_error(message);
     }
 
+    /// The incoming message must never be part of the history being summarized.
+    async fn make_room(&mut self, text: &str, images: usize) -> Result<(), String> {
+        self.sync_selection();
+        let over_window = |agent: &Agent| {
+            agent
+                .needs_compaction(text, images, agent.history())
+                .map_err(|e| e.message)
+        };
+        if !over_window(&self.agent)? {
+            return Ok(());
+        }
+        if self.control.config.compact_threshold <= 0.0 {
+            return Err("Conversation exceeds the model context window. Shorten the message, use /compact or start a new chat.".into());
+        }
+        let cancel = self.control.begin_compaction();
+        self.emit(AppEventKind::Compaction(CompactionEvent::Started));
+        self.drive_compaction(cancel, Compaction::BeforePrompt)
+            .await?;
+        self.sync_selection();
+        if over_window(&self.agent)? {
+            return Err("Conversation still exceeds the model context window after compaction. Shorten the message or start a new chat.".into());
+        }
+        Ok(())
+    }
+
     fn should_auto_compact(&self) -> bool {
         let threshold = self.control.config.compact_threshold;
         if threshold <= 0.0 {
@@ -384,7 +420,13 @@ impl Runtime {
         }
         let cancel = self.control.begin_compaction();
         self.emit(AppEventKind::Compaction(CompactionEvent::Started));
-        self.drive_compaction(cancel).await;
+        self.compact_standalone(cancel).await;
+    }
+
+    async fn compact_standalone(&mut self, cancel: CancellationToken) {
+        if let Err(message) = self.drive_compaction(cancel, Compaction::Standalone).await {
+            self.emit_error(message);
+        }
     }
 
     /// Arms auto-compaction before the turn is persisted, so a cancel during
@@ -402,7 +444,11 @@ impl Runtime {
     /// the history has been replaced, so the new session file is written
     /// even if shutdown arrives in the same moment. A cancel or a shutdown
     /// before that returns the summary request without touching the session.
-    async fn drive_compaction(&mut self, cancel: CancellationToken) {
+    async fn drive_compaction(
+        &mut self,
+        cancel: CancellationToken,
+        mode: Compaction,
+    ) -> Result<(), String> {
         // A failed lock must leave the old history and writer intact.
         let next = match self
             .control
@@ -411,9 +457,9 @@ impl Runtime {
         {
             Ok(next) => next,
             Err(error) => {
-                self.finish_compaction(Err(AgentError::from(error.to_string())), Vec::new())
+                return self
+                    .finish_compaction(Err(AgentError::from(error.to_string())), Vec::new(), mode)
                     .await;
-                return;
             }
         };
         self.sync_selection();
@@ -442,7 +488,7 @@ impl Runtime {
         };
         let (stats, candidates) = match outcome {
             Ok(result) => result,
-            Err(err) => return self.finish_compaction(Err(err), Vec::new()).await,
+            Err(err) => return self.finish_compaction(Err(err), Vec::new(), mode).await,
         };
         let mut saved = Vec::new();
         if let Some(store) = &self.memory {
@@ -458,15 +504,16 @@ impl Runtime {
             }
         }
         self.switch_session(next);
-        self.finish_compaction(Ok(stats), saved).await;
+        self.finish_compaction(Ok(stats), saved, mode).await
     }
 
     async fn finish_compaction(
         &mut self,
         outcome: Result<CompactStats, AgentError>,
         saved: Vec<String>,
-    ) {
-        match outcome {
+        mode: Compaction,
+    ) -> Result<(), String> {
+        let result = match outcome {
             Ok(stats) => {
                 if let Some(store) = &self.session {
                     self.agent.ensure_session_meta(store.root.clone());
@@ -478,29 +525,45 @@ impl Runtime {
                     before_tokens: stats.before_tokens,
                     after_tokens: stats.after_tokens,
                 }));
-                let mut text = format_compacted(stats.before_tokens, stats.after_tokens);
-                if !saved.is_empty() {
-                    text.push_str(&format!("\nSaved memories: {}", saved.join(", ")));
+                if mode == Compaction::Standalone {
+                    let mut text = format_compacted(stats.before_tokens, stats.after_tokens);
+                    if !saved.is_empty() {
+                        text.push_str(&format!("\nSaved memories: {}", saved.join(", ")));
+                    }
+                    self.emit(AppEventKind::Notification { text });
                 }
-                self.emit(AppEventKind::Notification { text });
+                Ok(())
             }
             Err(error) if error.is_cancelled() => {
                 tracing::info!("compaction cancelled");
                 self.emit(AppEventKind::Compaction(CompactionEvent::Cancelled));
-                if !self.shared.shutdown.is_cancelled() {
-                    self.emit(AppEventKind::Notification {
-                        text: COMPACTION_CANCELLED.into(),
-                    });
+                if mode == Compaction::BeforePrompt {
+                    Err("Compaction cancelled. Message not sent.".into())
+                } else {
+                    if !self.shared.shutdown.is_cancelled() {
+                        self.emit(AppEventKind::Notification {
+                            text: COMPACTION_CANCELLED.into(),
+                        });
+                    }
+                    Ok(())
                 }
             }
             Err(error) => {
                 self.emit(AppEventKind::Compaction(CompactionEvent::Failed {
                     error: error.message.clone(),
                 }));
-                self.emit_error(format!("compact failed: {}", error.message));
+                Err(format!("compact failed: {}", error.message))
+            }
+        };
+        if mode == Compaction::BeforePrompt && !self.shared.shutdown.is_cancelled() {
+            self.control.prepare_input();
+        } else {
+            self.control.end_compaction();
+            if mode == Compaction::BeforePrompt {
+                return Err("Shutting down. Message not sent.".into());
             }
         }
-        self.control.end_compaction();
+        result
     }
 
     /// Write the compacted history (summary message) into the freshly
@@ -551,6 +614,7 @@ impl Runtime {
             state.history = history;
             state.levels.todos = agent.todos().clone();
             state.levels.last_turn_usage = agent.last_turn_usage();
+            state.levels.context_breakdown = agent.context_breakdown();
             state.levels.context_tokens = context_tokens(agent);
 
             state.levels.session = self
@@ -759,13 +823,21 @@ impl Runtime {
         if !images.is_empty() {
             self.shared.check_vision()?;
         }
+        self.sync_selection();
         let mut records = self.agent.history_records();
         Session::retain_prefix(&mut records, index, question).map_err(|e| e.to_string())?;
-        let todos = TodoList::from_history(records.iter().filter_map(|r| match r {
+        let prefix = records.iter().filter_map(|r| match r {
             Record::Message { message, .. } => Some(message),
             _ => None,
-        }))
-        .unwrap_or_default();
+        });
+        if self
+            .agent
+            .needs_compaction(&text, images.len(), prefix.clone())
+            .map_err(|e| e.message)?
+        {
+            return Err("Edited conversation exceeds the model context window. Shorten the message or edit an earlier turn.".into());
+        }
+        let todos = TodoList::from_history(prefix).unwrap_or_default();
         if let Some(store) = &self.session {
             let mut saved = records.clone();
             if !todos.items.is_empty() {

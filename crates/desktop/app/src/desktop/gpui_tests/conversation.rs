@@ -205,7 +205,7 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn only_current_process_shimmers(cx: &mut TestAppContext) {
+fn only_current_process_animates(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
         start_streaming(chat, cx);
@@ -218,10 +218,50 @@ fn only_current_process_shimmers(cx: &mut TestAppContext) {
     });
     let summary = ui.cx.debug_bounds("process-toggle").unwrap();
     assert!(ui.cx.debug_bounds("process-shimmer").is_some());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    let icon = ui.cx.debug_bounds("process-cycle").unwrap();
+    assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
+    let cycle = [
+        "process-layers",
+        "process-search",
+        "process-cpu",
+        "process-briefcase",
+        "process-layers",
+    ];
+    // Sample halfway through each transition and each hold.
+    ui.advance_frame(480);
+    for &[current, next] in cycle.array_windows() {
+        ui.advance_frame(600);
+        assert_eq!(ui.cx.debug_bounds(current), Some(icon));
+        assert_eq!(ui.cx.debug_bounds(next), Some(icon));
+        ui.advance_frame(600);
+        assert!(ui.cx.debug_bounds(current).is_none());
+        assert_eq!(ui.cx.debug_bounds(next), Some(icon));
+        assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    }
+    ui.cx
+        .simulate_mouse_move(summary.center(), None, Default::default());
+    ui.advance_frame(40);
+    assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+    ui.advance_frame(120);
+    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+    let outside = summary.bottom_right() + gpui::point(px(1.), px(1.));
+    ui.cx.simulate_mouse_move(outside, None, Default::default());
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.advance_frame(1200);
+    assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
+    assert!(ui.cx.debug_bounds("process-search").is_none());
+    ui.cx
+        .simulate_mouse_move(summary.center(), None, Default::default());
+    assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    ui.cx.simulate_mouse_move(outside, None, Default::default());
+    assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
+    assert!(ui.cx.debug_bounds("activity-down").is_none());
+    ui.step(|_, _, cx| cx.set_reduce_motion(false));
     ui.chat(|chat, _, cx| {
         let mut frame = chat.frame.clone();
         Arc::make_mut(&mut frame.live[1]).running = false;
@@ -231,7 +271,8 @@ fn only_current_process_shimmers(cx: &mut TestAppContext) {
         chat.update(frame, cx);
     });
     assert!(ui.cx.debug_bounds("process-shimmer").is_none());
-    assert!(ui.cx.debug_bounds("process-toggle").is_some());
+    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    assert_eq!(ui.cx.debug_bounds("activity-icon"), Some(icon));
 }
 
 #[gpui::test]
@@ -743,6 +784,7 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
     assert!(ui.cx.debug_bounds("cache-hit").is_none());
     ui.chat(|chat, _, _| {
         chat.frame.response = Some(ResponseMetrics {
+            breakdown: None,
             usage: Usage {
                 input_tokens: 80,
                 output_tokens: 20,
@@ -783,6 +825,47 @@ fn usage_meters_follow_the_current_response_and_show_details_on_hover(cx: &mut T
             .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         assert!(ui.cx.debug_bounds("hint").is_none());
+    }
+    // Changing only the breakdown must invalidate the cached usage region.
+    for (appearance, size, system, tools) in [
+        (Appearance::Light, crate::minimum_size(), 10, 20),
+        (Appearance::Light, crate::minimum_size(), 20, 10),
+        (Appearance::Dark, gpui::size(px(1080.), px(760.)), 20, 10),
+    ] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        ui.cx.simulate_resize(size);
+        ui.chat(|chat, _, _| {
+            chat.frame.response.as_mut().unwrap().breakdown = Some(oven_llm::ContextBreakdown {
+                system,
+                tools,
+                messages: 70,
+            });
+        });
+        let bounds = ui.cx.debug_bounds("context-usage").unwrap();
+        ui.cx
+            .simulate_mouse_move(bounds.center(), None, Default::default());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        let panel = ui.cx.debug_bounds("context-hint").unwrap();
+        assert!(panel.left() >= px(0.) && panel.right() <= size.width);
+        assert!(panel.top() >= px(0.) && panel.bottom() <= size.height);
+        let widths = ["context-share-0", "context-share-1", "context-share-2"]
+            .map(|id| ui.cx.debug_bounds(id).unwrap().size.width);
+        let total = widths[0] + widths[1] + widths[2];
+        assert!(total > px(200.));
+        for (width, expected) in widths.into_iter().zip([system, tools, 70]) {
+            assert!((width - total * (expected as f32 / 100.)).abs() <= px(1.));
+        }
+        ui.cx
+            .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        assert!(ui.cx.debug_bounds("context-hint").is_none());
     }
     ui.chat(|chat, _, _| chat.frame.levels.context_window = None);
     assert!(ui.cx.debug_bounds("context-usage").is_none());
@@ -831,4 +914,73 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
         assert!(chat.composer.edit.is_none());
         assert_eq!(chat.composer.input().read(cx).text, "draft");
     });
+}
+
+#[gpui::test]
+fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContext) {
+    use crate::model::Projection;
+    use oven_app::{
+        AgentError, AgentEvent, AgentEventEnvelope, AppEventKind, CommandResult, Input,
+        QueuedInput, TurnEvent,
+    };
+    for fast in [true, false] {
+        let mut ui = Ui::new(cx);
+        let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        ui.chat(|chat, _, cx| {
+            let mut state = fixture::state();
+            state.levels.provider.has_api_key = true;
+            let mut projection = Projection::new(state.clone(), None);
+            chat.tx = send;
+            chat.update(projection.snapshot(), cx);
+            chat.composer
+                .draft
+                .update(cx, |f, cx| f.set("retry me".into(), cx));
+            chat.send(cx);
+            let Command::Submit {
+                input: Input::Chat(text),
+            } = commands.try_recv().unwrap()
+            else {
+                panic!()
+            };
+            projection.applied(Ok(CommandResult::Submitted(QueuedInput::new(Input::Chat(
+                text,
+            )))));
+            let turn_id = TurnId::next();
+            state.levels.phase = AppPhase::Running { turn_id };
+            projection.reconcile(&state);
+            if !fast {
+                chat.update(projection.snapshot(), cx);
+                assert_eq!(chat.list.item_count(), 1);
+                chat.composer
+                    .draft
+                    .update(cx, |f, cx| f.set("newer".into(), cx));
+            }
+            projection.event(&AppEventKind::Agent(AgentEventEnvelope {
+                agent_id: state.levels.agent_id,
+                turn_id,
+                elapsed_ms: 0,
+                at: 0,
+                event: AgentEvent::Turn(TurnEvent::Failed {
+                    error: AgentError::from(AgentError::API_KEY_REJECTED),
+                    duration_ms: 0,
+                }),
+            }));
+            state.levels.phase = AppPhase::Idle;
+            projection.reconcile(&state);
+            chat.update(projection.snapshot(), cx);
+            assert_eq!(chat.list.item_count(), 0);
+            assert!(chat.error().is_some());
+            assert_eq!(
+                chat.composer.draft.read(cx).text,
+                if fast { "retry me" } else { "newer" }
+            );
+            if !fast {
+                chat.composer
+                    .draft
+                    .update(cx, |f, cx| f.set(String::new(), cx));
+                chat.restore_submission(cx);
+                assert_eq!(chat.composer.draft.read(cx).text, "retry me");
+            }
+        });
+    }
 }

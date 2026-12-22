@@ -16,7 +16,7 @@ pub(super) struct Turn {
     pub model: Option<Arc<str>>,
     calls: HashMap<ToolCallId, usize>,
     question: Option<Arc<Row>>,
-    pub cancelled: bool,
+    pub end: Option<oven_client::TurnEnd>,
 }
 
 impl Turn {

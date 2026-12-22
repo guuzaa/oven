@@ -48,7 +48,7 @@ Oven remembers whether you opened or closed the sidebar and workspace, along
 with the widths you chose for the chat and workspace. These defaults apply
 on restart and to newly opened chats. A narrow window can temporarily limit
 the widths. Opening search or the model picker leaves the saved layout alone.
-Outside the setup guide, the sidebar stays visible until you open a project.
+The welcome screen keeps the project sidebar visible until you open a project.
 
 Each open chat keeps its own workspace and tabs while it stays in memory.
 On restart, an open workspace shows the tool launcher at normal size.
@@ -254,9 +254,25 @@ a step finishes. Missing timing or window information appears as a dash.
 
 Choose **Workspace → Trace** to see the recorded runs for a chat.
 The timeline shows turns, model requests and tool calls on a shared time
-axis, including overlapping work. Click the run number and timestamp to
-switch runs. Use **Reload** after a turn finishes. Select a timeline row to
-inspect the recorded event. Details can include tool arguments and output.
+axis, including overlapping work. The strip above it divides wall time into
+model, tool and other time. Hover a segment for exact durations. Narrow
+workspaces place timing bars below each event. **Slowest** compares call
+durations from a common zero. **Failures** includes rejected calls.
+
+**Live turn** follows the current turn while it runs. Scroll up to pause
+following. When multiple runs are available, use the menu next to the
+start time. Runs are numbered from the oldest saved run in the session,
+and the menu lists the newest first. One run can span multiple turns.
+Press Escape to dismiss the menu without switching runs. When the turn
+finishes, Trace automatically reads the saved session. **Reload** refreshes
+the current view. Earlier turns start folded and keep their failure markers.
+Use the chevrons to expand turns and nested subagent calls.
+
+Select a row to inspect timing, model and available usage or error details.
+Drag the handle above the inspector to adjust its height. The input, output
+and raw event views reflect the data available for that event. The live
+view keeps short tool summaries in memory. Skeleton traces omit tool
+arguments and output, and quiet mode leaves no saved run.
 
 Choose **Usage → By model** to group usage by model ID. **By turn**
 returns to the turn totals. The ↻ indicator shows the retry count and
@@ -495,12 +511,16 @@ Older sessions without working directory metadata remain available via CLI.
 
 ## Settings
 
-Open **Settings** at the bottom of the sidebar. To change the language,
-choose **General → Language**. On the settings home and General pages,
+Open **Settings** at the bottom of the sidebar or press **⌘,** (**Ctrl+,**
+on Windows and Linux). Settings and projects share the sidebar’s visibility.
+Use the sidebar button or **⌘B** (**Ctrl+B** on Windows and Linux) to
+show or hide it. The back arrow stays available when the sidebar is hidden.
+
+To change the language, choose **General → Language**. On the settings home and General pages,
 use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
-Use the back arrow in the upper left to return from a subpage or leave
-Settings from the home page. Esc goes back one level.
+With the sidebar hidden, navigation on the settings home page goes directly
+to the General controls. The back arrow returns to the app. Esc goes back one level.
 
 You can change the language before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.

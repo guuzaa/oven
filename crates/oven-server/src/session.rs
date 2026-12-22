@@ -2,7 +2,7 @@
 //! disconnected clients participate in the FIFO controller order.
 use oven_app::browser::{BrowserCall, BrowserHost};
 use oven_app::{App, AppEventKind, AppState, CommandResult, Input, SessionEvent};
-use oven_proto::local::{Action, Update};
+use oven_proto::local::{Action, TurnEnd, Update};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -149,6 +149,7 @@ pub async fn run(
     let mut changes = app.watch_state();
     let mut events = app.subscribe_session();
     let mut last = snapshot(&app, false);
+    let mut end = None;
     let mut members = Members::default();
     let mut stream = crate::stream::Stream::default();
     let mut expires: Option<Instant> = None;
@@ -179,13 +180,19 @@ pub async fn run(
                         continue;
                     }
                 };
+                if let AppEventKind::Agent(a) = &event.kind
+                    && a.agent_id == last.levels.agent_id
+                    && let Some(result) = TurnEnd::from_event(a)
+                {
+                    end = Some(result);
+                }
                 // Frontends rebuild on HistoryChanged. Publish the replacement
                 // history first, even when the watch notification is still queued.
                 if matches!(event.kind, AppEventKind::HistoryChanged { .. }) {
                     let state = snapshot(&app, false);
                     members.state(&state, false);
                     stream.clear();
-                    directory.publish(&app, &state);
+                    directory.publish(&app, &state, end);
                     last = state;
                 }
                 let update = stream.push(&event.kind, changes.borrow().levels.phase.is_active());
@@ -238,7 +245,7 @@ pub async fn run(
             let state = snapshot(&app, false);
             let same = Arc::ptr_eq(&last.history, &state.history);
             members.state(&state, same);
-            directory.publish(&app, &state);
+            directory.publish(&app, &state, end);
             last = state;
         }
         desktops.retain(|id| members.peers.iter().any(|(peer, _)| peer == id));
@@ -256,7 +263,9 @@ pub async fn run(
         if !started {
             continue;
         }
-        expires = members.close_at(busy(&changes.borrow()));
+        // Drain the terminal event and publish the idle snapshot before
+        // removing a session whose last viewer has already detached.
+        expires = members.close_at(busy(&last) || busy(&changes.borrow()));
         if expires.is_some_and(|d| d <= Instant::now()) {
             break;
         }
@@ -330,7 +339,9 @@ mod tests {
         updates.recv().await.unwrap();
         tx.send(Request::Leave(1)).await.unwrap();
         while updates.recv().await.is_some() {}
-        assert!(directory.0.borrow().values().any(|s| s.active));
+        assert!(
+            matches!(directory.subscribe().0.as_ref(), Update::Directory(list) if list.iter().any(|s| s.active))
+        );
         tokio::time::advance(Duration::from_secs(30)).await;
         bridge.state.send_modify(|s| {
             Arc::make_mut(&mut s.levels.subagents)[0].status =
