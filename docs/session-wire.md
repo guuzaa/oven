@@ -8,7 +8,7 @@
 | Archive every protocol type | Requires adapters for dynamic plugin values, tool arguments and recursive message content | Direct reads require retaining frame buffers in both frontends | Adds generated codecs for all commands and events | Requires both peers to upgrade |
 | Archive deltas and history | Targets frequent events and large restores, leaves empty startup unchanged | Borrow strings during encoding, construct the existing owned state on receipt | Adds rkyv and codecs for two payloads | Use the same build for both endpoints |
 
-The local protocol stays at v1. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
+The server greets clients with protocol version 2. Finish active turns and quit all v1 clients before starting the upgraded CLI or Desktop. The update type determines the frame format. Opening and resuming a session require no codec negotiation. The directory, commands and environment handshake retain their JSON representation. Saved JSONL files require no migration.
 
 The optional `supports_browser` field in `Ready` advertises browser support.
 Desktop checks it on every connection, including a resume. A missing field
@@ -17,12 +17,16 @@ requests only after the controlling client opts in with `DesktopBrowser(true)`.
 
 ## Frame layout
 
-Every frame starts with a four-byte big-endian payload length. The 64 MiB limit still applies to the whole payload. A payload begins with JSON or one of two bytes that cannot begin JSON.
+Every frame starts with a four-byte big-endian payload length. A single frame carries up to 64 MiB. An update starts with JSON or one of the following tags.
 
 | First byte | Payload after the tag |
 | --- | --- |
 | `0x01` | An archived delta with sequence, agent, turn, timestamp, elapsed time, event kind and text. Tool stdout and stderr also carry the call ID. |
 | `0x02` | A four-byte big-endian JSON length, the JSON update with an empty history, then an archived vector of history entries. |
+| `0x03` | A four-byte big-endian count of history entries to reuse, then a snapshot containing the new entries. |
+| `0x04` | A four-byte big-endian total payload size, followed outside the manifest frame by length-prefixed chunks. |
+
+Each connection keeps its last full history. An append must match the session ID and the complete cached prefix length. Edits, rewinds and session replacements send a fresh snapshot. Updates larger than 64 MiB and up to 512 MiB use a manifest and 64 MiB chunks, with a shorter final chunk if needed. The receiver reassembles the update before decoding it. Draft bytes follow all chunks and have a separate 64 MiB limit.
 
 Only `Ready` and `State` with a nonempty replacement history use the snapshot frame. Unchanged history, empty sessions, live replay metadata and control events keep their JSON representation. Text, thinking and single-text tool results are stored directly in the history archive. Complex blocks use JSON within the archive to preserve raw arguments, image references and nested content. Draft image bytes still follow the frame in metadata order.
 
@@ -47,4 +51,4 @@ Each sample sends an update to an in-memory byte buffer and reads it back throug
 
 On macOS arm64 with Rust 1.100.1 the release CLI grew from 41,207,904 bytes at `200f4f36` to 41,403,168 bytes (+0.47%). Empty sessions still use JSON. Measure [startup](startup.md) separately from these codec timings.
 
-To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks the v1 greeting, stream replay and transfer of control to another terminal.
+To exercise a running server, build the CLI and Desktop and run `python3 scripts/profile-stream.py target/release -n 5 --takeover`. This checks the v2 greeting, stream replay and transfer of control to another terminal.

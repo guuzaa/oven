@@ -86,7 +86,7 @@ async fn dial() -> Result<Stream> {
     let version: u32 = timeout(Duration::from_secs(3), read(&mut socket)).await??;
     ensure!(
         version == VERSION,
-        "incompatible Oven server version {version}"
+        "Detected incompatible Oven server protocol v{version} (expected v{VERSION}). Finish active turns, quit all Oven clients, then reopen with matching CLI and Desktop versions."
     );
     Ok(socket)
 }
