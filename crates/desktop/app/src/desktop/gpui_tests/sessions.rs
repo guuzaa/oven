@@ -223,6 +223,8 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
             turn_id: TurnId::next(),
         };
         oven_client::Summary {
+            end: None,
+            message_count: 0,
             root: c.root.clone(),
             id: "saved".into(),
             title: None,
@@ -370,6 +372,8 @@ fn hidden_chat_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext)
         frame.commands_processed += 1;
         d.apply_frame(id, frame, cx);
         d.sidebar.directory(vec![oven_client::Summary {
+            end: None,
+            message_count: 0,
             root,
             id: "shared".into(),
             title: None,
@@ -399,6 +403,8 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
         d.set_active(None, cx);
         fixture::add_chat(d, cx);
         let mut summary = oven_client::Summary {
+            end: None,
+            message_count: 0,
             root,
             id: "first".into(),
             title: None,

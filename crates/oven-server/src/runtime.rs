@@ -82,7 +82,5 @@ async fn run(
         .lock()
         .await
         .retain(|session| session.app.id() != key);
-    server.directory.0.send_modify(|m| {
-        m.remove(&key.0);
-    });
+    server.directory.remove(key.0);
 }

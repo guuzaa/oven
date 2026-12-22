@@ -47,22 +47,35 @@ impl Desktop {
     }
 
     fn follow_directory(&self, cx: &mut Context<Self>) {
-        let (tx, directory) = tokio::sync::watch::channel(Vec::new());
+        let (tx, mut directory) = tokio::sync::mpsc::channel(16);
         self.workers.rt.spawn(async move {
             while !tx.is_closed() {
                 if oven_client::directory(tx.clone()).await.is_ok() {
                     break;
                 }
+                if tx.send(Vec::new()).await.is_err() {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
-        Self::watch(directory, cx, |s, list, cx| {
-            let roots = s.sidebar.directory(list);
-            s.mark_active_read();
-            s.sync_saved_chats(cx);
-            s.load_history(roots, cx);
-            cx.notify();
-        });
+        cx.spawn(async move |view, cx| {
+            while let Some(list) = directory.recv().await {
+                if view
+                    .update(cx, |s, cx| {
+                        let roots = s.sidebar.directory(list);
+                        s.mark_active_read();
+                        s.sync_saved_chats(cx);
+                        s.load_history(roots, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn refresh_timestamps(&mut self, cx: &mut Context<Self>) {

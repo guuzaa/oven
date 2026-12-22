@@ -5,7 +5,7 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::mpsc;
 
 const RUNS: usize = 21;
 const CHILD: &str = "--sample";
@@ -85,10 +85,10 @@ async fn wait_for_exit() -> Result<()> {
 
 async fn sample() -> Result<()> {
     let root = env::current_dir()?;
-    let (tx, mut rx) = watch::channel(Vec::new());
+    let (tx, mut rx) = mpsc::channel(8);
     let start = Instant::now();
     let directory = tokio::spawn(oven_client::directory(tx));
-    if rx.changed().await.is_err() {
+    if rx.recv().await.is_none() {
         directory.await??;
         anyhow::bail!("no directory snapshot");
     }

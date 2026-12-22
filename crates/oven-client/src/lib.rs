@@ -353,10 +353,10 @@ async fn pump(
     }
 }
 
-pub use oven_proto::local::Summary;
+pub use oven_proto::local::{Summary, TurnEnd};
 
 /// Directory subscribers never join a session or hold its controller role.
-pub async fn directory(tx: tokio::sync::watch::Sender<Vec<Summary>>) -> Result<()> {
+pub async fn directory(tx: mpsc::Sender<Vec<Summary>>) -> Result<()> {
     let mut socket = dial().await?;
     send(&mut socket, &Open::Directory).await?;
     loop {
@@ -364,7 +364,7 @@ pub async fn directory(tx: tokio::sync::watch::Sender<Vec<Summary>>) -> Result<(
             _=tx.closed()=>return Ok(()),
             msg=read::<_,Update>(&mut socket)=>{
                 let Update::Directory(entries)=msg? else{bail!("invalid session directory")};
-                tx.send(entries)?;
+                tx.send(entries).await?;
             }
         }
     }

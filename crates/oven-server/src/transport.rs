@@ -98,7 +98,7 @@ pub async fn serve() -> Result<()> {
         sessions: Default::default(),
         directory: Default::default(),
     });
-    let mut changes = server.directory.0.subscribe();
+    let mut changes = server.directory.changes.subscribe();
     let mut clients = JoinSet::new();
     let mut next = 0;
     loop {
@@ -110,7 +110,7 @@ pub async fn serve() -> Result<()> {
                 clients.spawn(server.clone().connection(socket,next));
             }
             _=clients.join_next(),if !clients.is_empty()=>{}
-            _=changes.changed()=>{}
+            _=changes.recv()=>{}
             _=sleep(if next==0{Duration::from_secs(5)}else{Duration::from_millis(30)}),if idle=>break,
         }
     }

@@ -475,6 +475,8 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
         d.sidebar.activate(&root);
         let target = Target::Live(id);
         let mut s = oven_client::Summary {
+            end: None,
+            message_count: 0,
             root: root.clone(),
             id: "shared".into(),
             title: None,
@@ -512,6 +514,8 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
     let (desktop, mut cx) = desktop(cx);
     desktop.update(&mut cx, |d, cx| {
         let mut s = oven_client::Summary {
+            end: None,
+            message_count: 0,
             root: "fixture".into(),
             id: "terminal".into(),
             title: None,

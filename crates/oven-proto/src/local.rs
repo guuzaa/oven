@@ -1,6 +1,9 @@
 //! Local, ordered session protocol. A connection is bound to one session
 //! or the lightweight directory stream. Requests are answered in order.
-use crate::{AppEventKind, AppState, Command, CommandResult};
+use crate::{
+    AgentEvent, AgentEventEnvelope, AppEventKind, AppState, Command, CommandResult, TurnEvent,
+    TurnId,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -34,6 +37,33 @@ pub struct Summary {
     pub persisted: bool,
     pub active: bool,
     pub waiting: bool,
+    /// Hidden composers use the settled history length to distinguish a
+    /// rejected request from a failure after committed tool steps.
+    #[serde(default)]
+    pub message_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<TurnEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TurnEnd {
+    Completed(TurnId),
+    Failed(TurnId),
+    Cancelled(TurnId),
+}
+
+impl TurnEnd {
+    pub fn from_event(event: &AgentEventEnvelope) -> Option<Self> {
+        let AgentEvent::Turn(turn) = &event.event else {
+            return None;
+        };
+        match turn {
+            TurnEvent::Completed { .. } => Some(Self::Completed(event.turn_id)),
+            TurnEvent::Failed { .. } => Some(Self::Failed(event.turn_id)),
+            TurnEvent::Cancelled { .. } => Some(Self::Cancelled(event.turn_id)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
