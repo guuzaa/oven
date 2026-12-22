@@ -108,6 +108,9 @@ impl Desktop {
         self.error = None;
         if let Some(i) = live {
             let chat = self.chats.remove(&i).unwrap();
+            if let Some(id) = chat.frame.levels.session.id.as_deref() {
+                self.sidebar.mark_read(id, cx);
+            }
             self.navigation.usage.retain(|key| *key != i);
             self.sidebar.remove_chat(i);
             drop(chat.tx);
@@ -128,6 +131,7 @@ impl Desktop {
         let job = self.workers.delete(id.clone(), prior);
         Self::on_result(job, cx, move |s, result, cx| match result {
             Ok(()) => {
+                s.sidebar.mark_read(&id, cx);
                 if s.sidebar.forget(&root, &id) {
                     s.save_pins(cx);
                 }
@@ -241,7 +245,7 @@ impl Desktop {
                     for (id, _) in suspended {
                         s.sidebar.remove_chat(id);
                     }
-                    s.sidebar.forget_project(&root, ids);
+                    s.sidebar.forget_project(&root, ids, cx);
                     s.save_pins(cx);
                     s.persist(runtime::Preference::Forget(root), Key::RecentFailed, cx);
                 }

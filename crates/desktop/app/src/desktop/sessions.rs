@@ -3,6 +3,7 @@ mod branch;
 mod connection;
 mod editor;
 mod navigation;
+mod notifications;
 pub(super) mod sidebar;
 
 use super::{Desktop, Key, runtime};

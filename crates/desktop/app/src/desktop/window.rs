@@ -63,8 +63,7 @@ impl Desktop {
             while let Some(list) = directory.recv().await {
                 if view
                     .update(cx, |s, cx| {
-                        let roots = s.sidebar.directory(list);
-                        s.mark_active_read();
+                        let roots = s.apply_directory(list, cx);
                         s.sync_saved_chats(cx);
                         s.load_history(roots, cx);
                         cx.notify();
@@ -101,7 +100,6 @@ impl Desktop {
         focus.focus(w, cx);
         cx.on_release(|d, cx| d.pictures.clear(cx)).detach();
         let mut desktop = Desktop {
-            #[cfg(any(target_os = "macos", windows))]
             window: w.window_handle(),
             theme: crate::ui::current_theme(w, cx),
             lang: *cx.global::<Locale>(),
@@ -138,13 +136,18 @@ impl Desktop {
         #[cfg(target_os = "macos")]
         if !cx.is_test() {
             desktop.sync_display_options(w, cx);
-            cx.observe_window_activation(w, |s, w, cx| {
-                if w.is_window_active() {
-                    s.sync_display_options(w, cx);
-                }
-            })
-            .detach();
         }
+        cx.observe_window_activation(w, |_s, w, cx| {
+            if w.is_window_active() {
+                #[cfg(target_os = "macos")]
+                if !cx.is_test() {
+                    _s.sync_display_options(w, cx);
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        desktop.listen_notifications(cx);
         if !cx.is_test() {
             desktop.follow_directory(cx);
             Self::on_task(

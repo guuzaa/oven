@@ -31,7 +31,10 @@ fn ready<T>(value: T) -> oneshot::Receiver<T> {
 }
 
 fn desktop(cx: &mut TestAppContext) -> (Entity<Desktop>, VisualTestContext) {
-    cx.update(super::commands::install);
+    cx.update(|cx| {
+        cx.set_app_identity(crate::launch::APP_ID, "Oven");
+        super::commands::install(cx)
+    });
     cx.set_global(Locale::En);
     cx.set_global(runtime::preferences::General::default());
     cx.set_global(runtime::preferences::Layout::default());
@@ -484,27 +487,27 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
             persisted: true,
             waiting: false,
         };
-        assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
+        assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
         assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
         s.waiting = true;
-        assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
+        assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
         let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].target == target);
         assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Waiting));
-        assert!(!d.sidebar.unread(&target, &d.chats));
+        assert!(d.sidebar.unread(&target, &d.chats).is_none());
         s.active = false;
         s.waiting = false;
-        assert_eq!(d.sidebar.directory(vec![s.clone()]), vec![root]);
+        assert_eq!(d.apply_directory(vec![s.clone()], cx), vec![root]);
         assert_eq!(d.sidebar.status(&target, &d.chats), None);
-        assert!(d.sidebar.directory(vec![s]).is_empty());
-        d.sidebar.directory(vec![]);
+        assert!(d.apply_directory(vec![s], cx).is_empty());
+        d.apply_directory(vec![], cx);
         assert_eq!(d.sidebar.status(&target, &d.chats), None);
-        assert!(d.sidebar.unread(&target, &d.chats));
+        assert!(d.sidebar.unread(&target, &d.chats).is_some());
         let saved = Target::Saved(d.chats[&id].root.clone(), "shared".into());
-        assert!(d.sidebar.unread(&saved, &d.chats));
+        assert!(d.sidebar.unread(&saved, &d.chats).is_some());
         d.select_session(target, cx);
-        assert!(!d.sidebar.unread(&saved, &d.chats));
+        assert!(d.sidebar.unread(&saved, &d.chats).is_none());
     });
 }
 
@@ -526,14 +529,14 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
         let root = s.root.clone();
         d.sidebar.activate(&root);
         let target = Target::Saved(root.clone(), s.id.clone());
-        assert!(d.sidebar.directory(vec![s.clone()]).is_empty());
+        assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
         assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
         s.active = false;
         s.persisted = true;
         let mut short = s.clone();
         short.id = "short".into();
         assert_eq!(
-            d.sidebar.directory(vec![s.clone(), short.clone()]),
+            d.apply_directory(vec![s.clone(), short.clone()], cx),
             vec![root.clone()]
         );
         let scan = d.sidebar.begin_scan();
@@ -552,12 +555,11 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
         assert!(rows[0].target == target);
         assert_eq!(d.sidebar.status(&target, &d.chats), None);
         assert!(
-            d.sidebar
-                .directory(vec![s.clone(), short.clone()])
+            d.apply_directory(vec![s.clone(), short.clone()], cx)
                 .is_empty()
         );
         let mut another = short.clone();
         another.id = "another-fast-turn".into();
-        assert_eq!(d.sidebar.directory(vec![s, short, another]), vec![root]);
+        assert_eq!(d.apply_directory(vec![s, short, another], cx), vec![root]);
     });
 }

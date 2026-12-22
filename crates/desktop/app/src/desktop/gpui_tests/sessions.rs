@@ -236,7 +236,7 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
     for active in [true, false] {
         summary.active = active;
         ui.step(|d, w, cx| {
-            d.sidebar.directory(vec![summary.clone()]);
+            d.apply_directory(vec![summary.clone()], cx);
             assert_eq!(d.sidebar.can_evict(&d.chats[&id], cx), !active);
             d.confirm_delete(
                 Rc::new(SessionItem {
@@ -371,18 +371,21 @@ fn hidden_chat_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext)
         let mut frame = d.chats[&id].frame.clone();
         frame.commands_processed += 1;
         d.apply_frame(id, frame, cx);
-        d.sidebar.directory(vec![oven_client::Summary {
-            end: None,
-            message_count: 0,
-            root,
-            id: "shared".into(),
-            title: None,
-            persisted: true,
-            active: true,
-            waiting: true,
-        }]);
+        d.apply_directory(
+            vec![oven_client::Summary {
+                end: None,
+                message_count: 0,
+                root,
+                id: "shared".into(),
+                title: None,
+                persisted: true,
+                active: true,
+                waiting: true,
+            }],
+            cx,
+        );
         assert!(!d.sidebar.can_evict(&d.chats[&id], cx));
-        d.sidebar.directory(vec![]);
+        d.apply_directory(vec![], cx);
         assert!(d.sidebar.can_evict(&d.chats[&id], cx));
     });
 }
@@ -412,12 +415,12 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
             active: true,
             waiting: false,
         };
-        d.sidebar.directory(vec![summary.clone()]);
+        d.apply_directory(vec![summary.clone()], cx);
         d.sync_saved_chats(cx);
         assert!(d.sidebar.draft_pinned(id));
         summary.persisted = true;
         summary.active = false;
-        d.sidebar.directory(vec![summary]);
+        d.apply_directory(vec![summary], cx);
         d.sync_saved_chats(cx);
         assert!(!d.sidebar.draft_pinned(id));
         assert_eq!(d.chats[&id].saved_id(), Some("first"));
@@ -425,7 +428,7 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
             unreachable!()
         };
         assert_eq!(ids, ["first".to_owned()].into());
-        d.sidebar.directory(vec![]);
+        d.apply_directory(vec![], cx);
         d.sync_saved_chats(cx);
         assert!(d.sidebar.pinned(id, &d.chats[&id]));
         d.toggle_pin(&Target::Live(id), cx);
@@ -454,7 +457,7 @@ fn draft_pins_follow_saved_frames_and_history_after_a_short_turn(cx: &mut TestAp
         d.toggle_pin(&Target::Live(second), cx);
         d.set_active(Some(first), cx);
         // The directory may coalesce the first save and runtime removal.
-        d.sidebar.directory(vec![]);
+        d.apply_directory(vec![], cx);
         d.sync_saved_chats(cx);
         assert!(d.sidebar.draft_pinned(second));
         d.sidebar.remember(
@@ -510,4 +513,87 @@ fn new_chat_title_uses_the_first_free_project_suffix(cx: &mut TestAppContext) {
         d.save_title("current".into(), "Review".into(), cx);
         assert_eq!(rx.try_recv().unwrap().title.as_deref(), Some("Review(2)"));
     });
+}
+
+#[gpui::test]
+fn reply_notifications_follow_window_focus_and_open_the_finished_chat(cx: &mut TestAppContext) {
+    use oven_client::TurnEnd;
+    let mut ui = Ui::new(cx);
+    let (send, _commands) = mpsc::unbounded_channel();
+    let id = ui.step(|d, w, cx| {
+        w.activate_window();
+        let id = d.active.unwrap();
+        let chat = d.chats.get_mut(&id).unwrap();
+        chat.tx = send;
+        chat.frame.levels.session.id = Some("test-session".into());
+        chat.frame.levels.session.persisted = true;
+        let mut frame = chat.frame.clone();
+        frame.end = Some(TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame, cx);
+        id
+    });
+    assert!(cx.shown_system_notifications().is_empty());
+    ui.cx.deactivate_window();
+    ui.step(|d, _, cx| {
+        let mut frame = d.chats[&id].frame.clone();
+        frame.end = Some(TurnEnd::Cancelled(TurnId::next()));
+        d.apply_frame(id, frame.clone(), cx);
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.chats), None);
+        frame.end = Some(TurnEnd::Completed(TurnId::next()));
+        d.apply_frame(id, frame.clone(), cx);
+        d.apply_frame(id, frame, cx);
+        assert_eq!(
+            d.sidebar.unread(&Target::Live(id), &d.chats),
+            Some(Key::Unread)
+        );
+        fixture::add_chat(d, cx);
+    });
+    let notifications = cx.shown_system_notifications();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].title, Locale::En.get(Key::ReplyFinished));
+    cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
+        tag: notifications[0].tag.clone(),
+        action_id: None,
+    });
+    ui.step(|d, _, _| {
+        assert_eq!(d.active, Some(id));
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.chats), None);
+    });
+    assert!(cx.delivered_system_notifications().is_empty());
+}
+
+#[gpui::test]
+fn hidden_session_failure_and_unexpected_removal_stay_unread(cx: &mut TestAppContext) {
+    use oven_client::{Summary, TurnEnd};
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        let mut entry = Summary {
+            id: "background".into(),
+            root: "fixture".into(),
+            title: None,
+            active: false,
+            waiting: false,
+            persisted: true,
+            end: None,
+            message_count: 0,
+        };
+        let target = Target::Saved(entry.root.clone(), entry.id.clone());
+        d.apply_directory(vec![entry.clone()], cx);
+        entry.end = Some(TurnEnd::Failed(TurnId::next()));
+        d.apply_directory(vec![entry.clone()], cx);
+        d.apply_directory(vec![entry.clone()], cx);
+        assert_eq!(d.sidebar.unread(&target, &d.chats), Some(Key::Failed));
+        entry.active = true;
+        d.apply_directory(vec![entry], cx);
+        assert_eq!(d.sidebar.unread(&target, &d.chats), None);
+        d.apply_directory(vec![], cx);
+        assert_eq!(d.sidebar.unread(&target, &d.chats), Some(Key::Failed));
+    });
+    let notifications = cx.shown_system_notifications();
+    assert_eq!(notifications.len(), 2);
+    assert!(
+        notifications
+            .iter()
+            .all(|n| n.title == Locale::En.get(Key::ReplyInterrupted))
+    );
 }

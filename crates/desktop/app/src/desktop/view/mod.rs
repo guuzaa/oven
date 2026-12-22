@@ -287,6 +287,12 @@ impl Render for Desktop {
             .render_check
             .as_mut()
             .and_then(|check| check.paint_probe(self.active.map(|id| &self.chats[&id])));
+        if w.is_window_active()
+            && !self.in_settings()
+            && self.active_chat().is_some_and(|c| c.panel() == Panel::Chat)
+        {
+            self.mark_active_read(cx);
+        }
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
