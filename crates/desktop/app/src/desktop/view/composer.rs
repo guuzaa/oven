@@ -7,6 +7,42 @@ use super::*;
 use crate::desktop::chat::attachments::FileAttachment;
 
 const USAGE_HEIGHT: f32 = 21.;
+const MAX_EDITOR_HEIGHT: f32 = 640.;
+
+fn expanded_height(w: &Window) -> Pixels {
+    let height = w.viewport_size().height;
+    #[cfg(windows)]
+    let height = height - px(app_menu::TITLE_HEIGHT);
+    (height * 0.75).min(px(MAX_EDITOR_HEIGHT))
+}
+
+fn expanded_editor(footer: Div, w: &Window) -> Div {
+    column()
+        .relative()
+        .flex_1()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .px_6()
+        .when(cfg!(target_os = "macos") && !w.is_fullscreen(), |page| {
+            page.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(ui::HEADER))
+                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
+            )
+        })
+        .child(
+            footer
+                .w_full()
+                .max_w(px(ui::CONTENT))
+                .h(expanded_height(w))
+                .py_0(),
+        )
+}
 
 fn file_tile(
     t: Theme,
@@ -836,7 +872,7 @@ impl Desktop {
                     }),
             );
         if expanded {
-            return footer.flex_1().h_full().px_3();
+            return expanded_editor(footer, w);
         }
         let footer = footer.child(self.regions.usage.element(
             self,
