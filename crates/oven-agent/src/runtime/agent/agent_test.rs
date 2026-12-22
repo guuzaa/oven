@@ -1514,7 +1514,7 @@ async fn stream_auth_failure_is_not_requested_again() {
     let err = run_plain(&mut agent, "hi", &mut VecEventSink::default())
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("bad key"), "{err}");
+    assert_eq!(err.message, AgentError::API_KEY_REJECTED);
     assert_eq!(completes.load(Ordering::SeqCst), 0);
     assert_eq!(agent.history().len(), 0);
 }

@@ -66,6 +66,7 @@ impl From<&str> for AgentError {
 impl From<ProviderError> for AgentError {
     fn from(err: ProviderError) -> Self {
         let message = match &err {
+            ProviderError::Auth(_) => Self::API_KEY_REJECTED.to_owned(),
             ProviderError::UnknownModel(model) => {
                 format!("model '{model}' is not available; run /setup to configure that provider")
             }
