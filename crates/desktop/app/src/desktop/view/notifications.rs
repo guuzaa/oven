@@ -143,20 +143,12 @@ impl Desktop {
             .w_full()
             .px_3()
             .py_1();
-        if c.composer.edit.is_none()
-            && !c.composer.last.is_empty()
-            && c.panel() == Panel::Chat
-            && c.idle()
-            && c.composer.draft.read(cx).text.is_empty()
-            && c.composer.attachments.is_empty()
-        {
+        if c.composer.edit.is_none() && c.can_restore(cx) && c.panel() == Panel::Chat && c.idle() {
             alert =
                 alert.child(
                     self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
-                        if c.composer.draft.read(cx).text.is_empty() && c.idle() {
-                            c.composer
-                                .draft
-                                .update(cx, |f, cx| f.set(c.composer.last.clone(), cx))
+                        if c.idle() {
+                            c.restore_submission(cx);
                         }
                     }),
                 );

@@ -769,33 +769,33 @@ impl Desktop {
                         let field = div().px_1().when(expanded, |f| f.flex_1().min_h_0());
                         #[cfg(test)]
                         let field = scenarios::observation::track_draft(field, cx);
-                        card.child(
-                            field
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|s, _, _, cx| {
-                                        let Some(i) = s.active else {
-                                            return;
-                                        };
-                                        if matches!(
-                                            s.chats[&i].panel(),
-                                            Panel::Files | Panel::Trace
-                                        ) {
-                                            s.open_panel(Panel::Chat, cx);
-                                        }
-                                    }),
-                                )
-                                .child(Field::composer_input(
-                                    input,
-                                    (!expanded
-                                        && pending.is_none()
-                                        && c.background_panel() == Panel::Chat)
-                                        .then(|| self.chat_width(w)),
-                                    expanded,
-                                    w,
-                                    cx,
-                                )),
-                        )
+                        let field = field
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|s, _, _, cx| {
+                                    let Some(i) = s.active else {
+                                        return;
+                                    };
+                                    if matches!(s.chats[&i].panel(), Panel::Files | Panel::Trace) {
+                                        s.open_panel(Panel::Chat, cx);
+                                    }
+                                }),
+                            )
+                            .child(Field::composer_input(
+                                input,
+                                (!expanded
+                                    && pending.is_none()
+                                    && c.background_panel() == Panel::Chat)
+                                    .then(|| self.chat_width(w)),
+                                expanded,
+                                w,
+                                cx,
+                            ));
+                        if !cx.reduce_motion() && c.showing_restored_draft(cx) {
+                            card.child(ui::reveal(field, "restore-draft"))
+                        } else {
+                            card.child(field)
+                        }
                     })
                     .child(controls)
                     .when(

@@ -3,7 +3,7 @@ use super::*;
 use crate::model::Projection;
 use oven_app::{AgentId, AgentMode, AppLevels, AppPhase, AppState};
 
-fn state() -> AppState {
+pub(super) fn state() -> AppState {
     AppState {
         modes: Arc::new(vec![AgentMode::Agent, AgentMode::Ask, AgentMode::Plan]),
         plugins: Default::default(),

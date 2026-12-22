@@ -874,3 +874,72 @@ fn inline_edit_keyboard_preserves_draft_and_only_sends_on_confirmation(cx: &mut 
         assert_eq!(chat.composer.input().read(cx).text, "draft");
     });
 }
+
+#[gpui::test]
+fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContext) {
+    use crate::model::Projection;
+    use oven_app::{
+        AgentError, AgentEvent, AgentEventEnvelope, AppEventKind, CommandResult, Input,
+        QueuedInput, TurnEvent,
+    };
+    for fast in [true, false] {
+        let mut ui = Ui::new(cx);
+        let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        ui.chat(|chat, _, cx| {
+            let mut state = fixture::state();
+            state.levels.provider.has_api_key = true;
+            let mut projection = Projection::new(state.clone(), None);
+            chat.tx = send;
+            chat.update(projection.snapshot(), cx);
+            chat.composer
+                .draft
+                .update(cx, |f, cx| f.set("retry me".into(), cx));
+            chat.send(cx);
+            let Command::Submit {
+                input: Input::Chat(text),
+            } = commands.try_recv().unwrap()
+            else {
+                panic!()
+            };
+            projection.applied(Ok(CommandResult::Submitted(QueuedInput::new(Input::Chat(
+                text,
+            )))));
+            let turn_id = TurnId::next();
+            state.levels.phase = AppPhase::Running { turn_id };
+            projection.reconcile(&state);
+            if !fast {
+                chat.update(projection.snapshot(), cx);
+                assert_eq!(chat.list.item_count(), 1);
+                chat.composer
+                    .draft
+                    .update(cx, |f, cx| f.set("newer".into(), cx));
+            }
+            projection.event(&AppEventKind::Agent(AgentEventEnvelope {
+                agent_id: state.levels.agent_id,
+                turn_id,
+                elapsed_ms: 0,
+                at: 0,
+                event: AgentEvent::Turn(TurnEvent::Failed {
+                    error: AgentError::from(AgentError::API_KEY_REJECTED),
+                    duration_ms: 0,
+                }),
+            }));
+            state.levels.phase = AppPhase::Idle;
+            projection.reconcile(&state);
+            chat.update(projection.snapshot(), cx);
+            assert_eq!(chat.list.item_count(), 0);
+            assert!(chat.error().is_some());
+            assert_eq!(
+                chat.composer.draft.read(cx).text,
+                if fast { "retry me" } else { "newer" }
+            );
+            if !fast {
+                chat.composer
+                    .draft
+                    .update(cx, |f, cx| f.set(String::new(), cx));
+                chat.restore_submission(cx);
+                assert_eq!(chat.composer.draft.read(cx).text, "retry me");
+            }
+        });
+    }
+}

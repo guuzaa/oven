@@ -31,6 +31,7 @@ pub struct Frame {
     pub error: Option<Arc<Caption>>,
     pub commands_processed: u64,
     pub awaiting_turn: bool,
+    pub end: Option<oven_client::TurnEnd>,
     pub notice: Option<(String, Instant)>,
 }
 impl Frame {

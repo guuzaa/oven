@@ -154,12 +154,7 @@ async fn connect_with(
                 if *visibility.borrow_and_update() { continue }
                 // UI commands and visibility use different channels. A hide
                 // must not overtake submissions accepted by the composer.
-                while let Ok(command) = commands.try_recv() {
-                    apply_command(&app, &mut projection, command).await;
-                }
-                while let Ok(request) = renames.try_recv() {
-                    request.apply(&app).await;
-                }
+                flush_requests(&app, &mut projection, &mut commands, &mut renames).await;
                 drain_events(&mut events, &mut projection);
                 projection.reconcile(&state.borrow_and_update());
                 tx.send_replace(projection.snapshot());
@@ -214,7 +209,12 @@ async fn connect_with(
             }
             _ = tokio::time::sleep_until(next_frame), if pending => {}
             result = state.changed(), if !pending => {
-                if result.is_err() { break }
+                if result.is_err() {
+                    drain_events(&mut events, &mut projection);
+                    projection.disconnected(&state.borrow());
+                    tx.send_replace(projection.snapshot());
+                    break
+                }
                 pending = true;
             }
             event = events.recv(), if !pending => {
@@ -244,6 +244,20 @@ async fn connect_with(
         request.apply(&app).await;
     }
     app.shutdown().await;
+}
+
+async fn flush_requests(
+    app: &App,
+    projection: &mut Projection,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    renames: &mut mpsc::UnboundedReceiver<Rename>,
+) {
+    while let Ok(command) = commands.try_recv() {
+        apply_command(app, projection, command).await;
+    }
+    while let Ok(request) = renames.try_recv() {
+        request.apply(app).await;
+    }
 }
 
 async fn apply_command(app: &App, projection: &mut Projection, command: Command) {

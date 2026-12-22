@@ -4,6 +4,7 @@ use oven_app::{
     AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
     TurnEvent,
 };
+use oven_client::TurnEnd;
 use std::{sync::Arc, time::Instant};
 
 fn error_caption(message: &str) -> Arc<Caption> {
@@ -60,6 +61,7 @@ impl Projection {
             live: Default::default(),
             commands_processed: 0,
             awaiting_turn: false,
+            end: None,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
             notice: initial
                 .plugin_notice
@@ -153,9 +155,12 @@ impl Projection {
                         ..metrics
                     });
                 }
-                AgentEvent::Turn(TurnEvent::Cancelled { .. }) => self.turn.cancelled = true,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
+                    self.turn.end = Some(TurnEnd::Failed(a.turn_id));
                     self.frame.error = Some(error_caption(&error.to_string()))
+                }
+                AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Cancelled { .. }) => {
+                    self.turn.end = TurnEnd::from_event(a);
                 }
                 AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, a.at, event),
                 _ => {}
@@ -163,6 +168,22 @@ impl Projection {
             _ => {}
         }
     }
+    pub fn disconnected(&mut self, current: &AppState) {
+        let mut state = current.clone();
+        if let Some(id) = state.levels.phase.turn_id() {
+            self.turn.end.get_or_insert(TurnEnd::Failed(id));
+        }
+        state.levels.phase = oven_app::AppPhase::Idle;
+        state.levels.session.read_only = true;
+        state.pending_request = None;
+        state.queued_inputs = Default::default();
+        self.submitted = None;
+        self.frame
+            .error
+            .get_or_insert_with(|| Arc::new(Key::Closed.into()));
+        self.reconcile(&state);
+    }
+
     pub fn lagged(&mut self) {
         self.frame.recovering = true;
         self.frame.live = Default::default();
@@ -229,6 +250,9 @@ impl Projection {
         let idle = current.levels.phase.is_idle();
         let starting = current.levels.phase.is_active() && !queued && self.submitted.is_some();
         if idle {
+            if let Some(end) = self.turn.end {
+                frame.end = Some(end);
+            }
             frame.recovering = false;
             self.step_usage = None;
             if frame.response.is_some_and(|r| {
@@ -256,7 +280,7 @@ impl Projection {
             if idle && !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
                 self.submitted = None;
             }
-            let cancelled = idle && self.turn.cancelled;
+            let cancelled = idle && matches!(self.turn.end, Some(TurnEnd::Cancelled(_)));
             if cancelled
                 && let Some(last) = frame.live.last()
                 && last.kind == RowKind::Assistant
