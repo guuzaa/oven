@@ -177,6 +177,7 @@ catalog! {
     NoteFact:"项目信息与资料","Project details and references","プロジェクト情報と資料","프로젝트 정보 및 자료";
     NoteReview:"保存前请核对来源和正文。正文最多 4,000 字。","Check the source and text before saving. The text can be up to 4,000 characters.","保存前に出典と本文を確認してください。本文は4,000文字以内です。","저장하기 전에 출처와 본문을 확인하세요. 본문은 4,000자까지 입력할 수 있습니다.";
     CompactNotes:"压缩对话并提取记忆","Summarize and extract notes","チャットを要約してメモを抽出","채팅 요약 및 메모 추출";
+    Compacting:"正在压缩上下文…","Compacting context…","コンテキストを圧縮中…","컨텍스트 압축 중…";
     ConfirmCompact:"用当前模型生成摘要可能会产生费用。原对话会保留，接下来的对话会用这份摘要。已核实的项目信息可能会存入项目记忆。","Summarizing this chat with the current model may incur charges. You’ll continue from the summary and keep the original chat. Oven may save verified details to project memory.","現在のモデルを呼び出すため、料金が発生する場合があります。元のチャットを残し、要約からチャットを続けます。確認済みの事実がプロジェクトメモに保存される場合があります。","현재 모델을 호출하므로 비용이 발생할 수 있습니다. 기존 채팅은 그대로 두고 요약을 바탕으로 대화를 이어갑니다. 확인된 프로젝트 정보는 프로젝트 메모에 저장될 수 있습니다.";
     CodeChanged:"相关代码已改动。请核对这条记忆，更新内容或标记为过期。","The code has changed. Update this note or mark it as outdated.","関連するコードが変わりました。メモを更新するか、古い情報としてマークしてください。","관련 코드가 변경되었습니다. 메모를 수정하거나 오래된 정보로 표시하세요.";
     CodeMatches:"关联文件与记录的版本一致。","Referenced files match the recorded revision.","関連ファイルは記録済みのバージョンと一致します。","관련 파일이 기록된 버전과 일치합니다.";
@@ -459,6 +460,8 @@ catalog! {
     Copy:"复制","Copy","コピー","복사";
     ExpandComposer:"全屏编辑","Expand editor","全画面で編集","전체 화면 편집";
     CollapseComposer:"退出全屏编辑 (Esc)","Exit expanded editor (Esc)","全画面編集を終了 (Esc)","전체 화면 편집 종료 (Esc)";
+    PreviousPage:"上一页","Previous","前へ","이전";
+    NextPage:"下一页","Next","次へ","다음";
     Expand:"展开","Expand","展開","펼치기";
     Collapse:"收起","Collapse","折りたたむ","접기";
     Failed:"失败","Failed","失敗","실패";

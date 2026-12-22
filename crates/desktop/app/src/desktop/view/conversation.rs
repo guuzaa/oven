@@ -148,7 +148,8 @@ impl Render for Transcript {
         let style = snapshot.style;
         let can_branch = snapshot.can_branch;
         self.last = Some(snapshot);
-        list(c.list.clone(), move |index, _, cx| {
+        let width = desktop.chat_width(w);
+        list(c.list.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -162,7 +163,9 @@ impl Render for Transcript {
                 .on_scroll(move |event, w, cx| {
                     let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
                 })
-                .child(transcript_item(c, index, &view, style, can_branch))
+                .child(transcript_item(
+                    c, index, &view, style, can_branch, w, width,
+                ))
                 .into_any_element()
         })
         .flex_1()
@@ -378,10 +381,24 @@ fn transcript_item(
     view: &WeakEntity<Desktop>,
     style: TranscriptContext,
     can_branch: bool,
+    w: &Window,
+    width: Pixels,
 ) -> AnyElement {
     let t = style.theme;
     let item = c.activity.item(index);
     match item {
+        Item::Compacting => {
+            let label = style.lang.get(Key::Compacting);
+            transcript::activity_preview(t)
+                .id("compacting")
+                .debug_selector(|| "compacting".into())
+                .role(Role::Status)
+                .aria_label(label)
+                .text_size(px(ui::LABEL))
+                .text_color(rgb(t.muted))
+                .child(process_title(label.to_owned(), index, t, true))
+                .into_any_element()
+        }
         Item::Row(raw) | Item::Page(raw, _) => {
             let Some(row) = Activity::row(&c.frame, raw) else {
                 return div().into_any_element();
@@ -391,6 +408,9 @@ fn transcript_item(
             }
             let page = match item {
                 Item::Page(_, page) => page,
+                _ if matches!(row.kind, RowKind::User | RowKind::Reply) => {
+                    c.reading.user_page(raw, row, t, w, width)
+                }
                 _ => activity::Page::whole(row),
             };
             let target = view.clone();
@@ -441,6 +461,7 @@ fn transcript_item(
             };
             let timed = duration_ms.is_some() && failed == 0;
             let active = live
+                && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
                 && c.frame.levels.phase.is_active()
                 && c.frame.pending.is_none()
                 && first + thoughts + tools == c.frame.history.rows.len() + c.frame.live.len();

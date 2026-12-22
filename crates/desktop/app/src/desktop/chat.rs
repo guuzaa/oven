@@ -398,6 +398,7 @@ impl Chat {
             self.reading.end_turn(self.frame.history.rows.len());
         }
         if let Some(first) = self.activity.update_list(&frame, &self.list, &self.frame) {
+            self.reading.retain_user_pages(&self.frame, &frame);
             self.transcript
                 .update(cx, |view, cx| view.refresh_from(first, &self.list, cx));
         }

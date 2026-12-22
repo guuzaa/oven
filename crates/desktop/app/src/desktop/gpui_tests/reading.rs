@@ -683,3 +683,127 @@ fn jump_to_latest_floats_above_the_composer(cx: &mut TestAppContext) {
     ui.chat(|chat, _, _| assert!(chat.reading.glass.latest.get().is_none()));
     assert_eq!(ui.cx.debug_bounds("composer"), Some(composer));
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn compacting_is_a_transient_activity_even_without_new_messages(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows = vec![
+            Arc::new(Row::new(RowKind::User, "hello")),
+            Arc::new(Row::new(RowKind::Assistant, "ok")),
+        ];
+        chat.update(frame, cx);
+    });
+    for next in [
+        AppPhase::Idle,
+        AppPhase::Running {
+            turn_id: TurnId::next(),
+        },
+    ] {
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            frame.levels.phase = AppPhase::Compacting { id: TurnId::next() };
+            chat.update(frame, cx);
+            assert_eq!(chat.list.item_count(), 3);
+            assert_eq!(chat.activity.item(2), Item::Compacting);
+        });
+        let status = ui.cx.debug_bounds("compacting").unwrap();
+        assert!(status.top() >= ui.cx.debug_bounds("user-bubble-0").unwrap().bottom());
+        assert!(status.bottom() <= ui.cx.debug_bounds("composer").unwrap().top());
+        assert!(ui.cx.debug_bounds("process-shimmer").is_some());
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            frame.levels.phase = next;
+            chat.update(frame, cx);
+            assert_eq!(chat.list.item_count(), 2);
+        });
+        assert!(ui.cx.debug_bounds("compacting").is_none());
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn long_user_messages_fold_by_visible_lines_and_copy_in_full(cx: &mut TestAppContext) {
+    use crate::runtime::preferences::{Appearance, General};
+    let mut ui = Ui::new(cx);
+    let six = "一\n二\n三\n四\n五\n六";
+    let long = format!("{six}\n七\n八\n九");
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            let mut show = |text: &str| {
+                ui.chat(|chat, _, cx| {
+                    let mut frame = chat.frame.clone();
+                    Arc::make_mut(&mut frame.history).rows =
+                        vec![Arc::new(Row::new(RowKind::User, text))];
+                    chat.update(frame, cx);
+                });
+                (
+                    ui.cx.debug_bounds("user-bubble-0").unwrap(),
+                    ui.cx.debug_bounds("user-toggle-0"),
+                )
+            };
+            let (full, toggle) = show(six);
+            assert!(toggle.is_none());
+            let (wrapped, toggle) = show(&"这是一段没有换行的消息。".repeat(45));
+            assert!(toggle.is_some());
+            assert!(wrapped.size.height <= full.size.height + px(1.));
+            let (folded, _) = show(&long);
+            assert_eq!(full.size.height, folded.size.height);
+            let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+            ui.cx.simulate_click(toggle.center(), Default::default());
+            let expanded = ui.cx.debug_bounds("user-bubble-0").unwrap();
+            assert!(expanded.size.height > folded.size.height);
+            let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+            ui.cx.simulate_click(toggle.center(), Default::default());
+            assert_eq!(
+                ui.cx.debug_bounds("user-bubble-0").unwrap().size,
+                folded.size
+            );
+            ui.cx
+                .simulate_mouse_move(folded.center(), None, Default::default());
+            let copy = ui.cx.debug_bounds("message-copy-0").unwrap();
+            ui.cx.simulate_click(copy.center(), Default::default());
+            assert_eq!(cx.read_from_clipboard().unwrap().text(), Some(long.clone()));
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn wrapped_paste_pages_are_bounded_and_can_be_collapsed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows =
+            vec![Arc::new(Row::new(RowKind::User, "中".repeat(3_333_334)))];
+        chat.update(frame, cx);
+    });
+    let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
+    let line_height = ui.step(|d, _, _| d.theme.chat_size + 9.);
+    assert!(bubble.size.height <= px(6. * line_height + 19.));
+    let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    let next = ui.cx.debug_bounds("user-next-0").unwrap();
+    ui.cx.simulate_click(next.center(), Default::default());
+    // The first character crossing the byte limit starts on the next page.
+    assert!(ui.cx.debug_bounds("text-0-8190-0").is_some());
+    let prev = ui.cx.debug_bounds("user-prev-0").unwrap();
+    ui.cx.simulate_click(prev.center(), Default::default());
+    assert!(ui.cx.debug_bounds("text-0-0-0").is_some());
+    let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
+    ui.cx.simulate_click(toggle.center(), Default::default());
+    assert!(ui.cx.debug_bounds("user-next-0").is_none());
+    assert_eq!(
+        ui.cx.debug_bounds("user-bubble-0").unwrap().size,
+        bubble.size
+    );
+}

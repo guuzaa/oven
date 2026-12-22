@@ -12,6 +12,7 @@ use std::{collections::HashSet, sync::Arc};
 pub(in crate::desktop) enum Item {
     Row(usize),
     Page(usize, Page),
+    Compacting,
     Summary {
         first: usize,
         duration_ms: Option<u64>,
@@ -246,7 +247,7 @@ impl Activity {
             .chain(pages.iter().filter_map(move |item| match item {
                 Item::Page(_, page) => Some(*page),
                 Item::Row(_) => Some(whole),
-                Item::Summary { .. } => None,
+                Item::Summary { .. } | Item::Compacting => None,
             }))
     }
 
@@ -311,6 +312,9 @@ impl Activity {
                 }
             }
         }
+        if matches!(f.levels.phase, oven_app::AppPhase::Compacting { .. }) {
+            self.live.push(Item::Compacting);
+        }
         preserved
     }
 
@@ -355,14 +359,18 @@ impl Activity {
     pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) -> Option<usize> {
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             let shared = shared_prefix(&previous.live, &f.live);
-            if shared == f.live.len() && shared == previous.live.len() {
+            // Compaction can start and finish without changing any message.
+            let phase_changed = matches!(f.levels.phase, oven_app::AppPhase::Compacting { .. })
+                != matches!(previous.levels.phase, oven_app::AppPhase::Compacting { .. });
+            if !phase_changed && shared == f.live.len() && shared == previous.live.len() {
                 return None;
             }
             let base = f.history.rows.len();
             self.live_toggled
                 .retain(|&i| f.live.get(i - base).is_some_and(|r| is_step(r)));
             // A hidden step's streaming body cannot affect layout or counts.
-            if shared + 1 == f.live.len()
+            if !phase_changed
+                && shared + 1 == f.live.len()
                 && f.live.len() == previous.live.len()
                 && is_step(&f.live[shared])
                 && is_step(&previous.live[shared])
@@ -385,10 +393,7 @@ impl Activity {
             self.update_live(f, 0, None);
             self.items
                 .iter()
-                .take_while(|item| match item {
-                    Item::Row(i) | Item::Page(i, _) => *i < shared,
-                    Item::Summary { first, .. } => *first < shared,
-                })
+                .take_while(|item| item.raw() < shared)
                 .count()
         };
         let len = self.len();
@@ -408,6 +413,8 @@ impl Item {
     fn raw(&self) -> usize {
         match *self {
             Self::Row(i) | Self::Page(i, _) | Self::Summary { first: i, .. } => i,
+            // Transient status follows every real row and belongs to no message.
+            Self::Compacting => usize::MAX,
         }
     }
 }
