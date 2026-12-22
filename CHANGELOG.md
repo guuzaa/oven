@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.1] - 2026-12-22
+
+### Desktop
+- Edit and resend a prompt in the same conversation. Confirm replaces that turn and the messages after it. The prompt keeps its images, and your unsent draft stays separate. If the first model request fails, Oven restores the original conversation.
+- Expand the composer for long drafts and answers. Fold long messages, distinguish chats with duplicate titles and open a finished background reply from its system notification.
+- Save alternate provider URLs in model settings. Switch the active address manually. Oven sends requests only to the selected address.
+
+### Usage and traces
+- Follow model requests, tools and subagents in **Workspace → Trace** while a turn runs. Inspect an event, compare slow calls, filter failures or revisit an earlier run.
+- Hover over **Context** for an estimated breakdown of system instructions, tools and messages when usage data is available.
+
+### Shared sessions
+- **Upgrade Desktop and the CLI together.** The local session protocol now uses v2. Finish active turns and quit all older clients before reopening Oven. Saved conversations need no migration.
+- If a model request fails after tools have run, reopening the chat now shows the completed tool calls and their results.
+- Shared sessions send only new history entries when possible and split large updates into chunks.
+- Oven checks the context window before sending a prompt. When automatic compaction is enabled, it can summarize earlier messages first. An oversized draft stays out of the summary.
+
 ## [0.4.0] - 2026-12-21
 
 ### Shared sessions
