@@ -27,29 +27,6 @@ use oven_proto::{AgentEvent, StreamEvent, TurnEvent};
 const TOOL_CALL_OPEN: &str = "<tool_call>";
 const TOOL_CALL_CLOSE: &str = "</tool_call>";
 
-pub(super) struct RequestError {
-    pub error: AgentError,
-    pub rejected: bool,
-}
-
-impl From<ProviderError> for RequestError {
-    fn from(error: ProviderError) -> Self {
-        Self {
-            rejected: matches!(error, ProviderError::InvalidRequest(_)),
-            error: error.into(),
-        }
-    }
-}
-
-impl From<AgentError> for RequestError {
-    fn from(error: AgentError) -> Self {
-        Self {
-            error,
-            rejected: true,
-        }
-    }
-}
-
 pub(super) struct ProviderReply {
     pub response: Response,
     pub thinking: Option<(u64, u64)>,
@@ -189,7 +166,7 @@ impl Agent {
         context: &crate::StepOptions,
         image: Option<String>,
         sink: &mut impl EventSink,
-    ) -> Result<(ProviderReply, u64), RequestError> {
+    ) -> Result<(ProviderReply, u64), AgentError> {
         let started = Instant::now();
         let options = self.build_options();
         let result = self
@@ -330,7 +307,7 @@ impl Agent {
         instructions: &str,
         context: &crate::StepOptions,
         image: Option<String>,
-    ) -> Result<ProviderReply, RequestError> {
+    ) -> Result<ProviderReply, AgentError> {
         let mut req = self.step_request(instructions, context);
         let has_screenshot = image.is_some();
         if let Some(data) = image {
@@ -353,8 +330,7 @@ impl Agent {
         if has_screenshot && !model.is_some_and(|info| info.capabilities.supports_vision) {
             return Err(AgentError::from(
                 "Screenshot not sent. The selected model no longer supports images.",
-            )
-            .into());
+            ));
         }
         let estimate = InputEstimate::new(&req);
         if model.is_some_and(|info| !info.capabilities.supports_streaming) {
@@ -374,11 +350,8 @@ impl Agent {
         // Retries are over. Release inline attachments before collecting the stream.
         drop(req);
         report_retries(report, call_started_ms, sink);
-        let stream = match outcome {
-            Ok(stream) => stream,
-            Err(error) => return Err(error.into()),
-        };
-        let mut response = match collect_stream(stream, |event| {
+        let stream = outcome?;
+        let mut response = collect_stream(stream, |event| {
             if let Some(text) = event.thinking_delta() {
                 if !text.is_empty() {
                     thinking.note();
@@ -399,16 +372,7 @@ impl Agent {
                 thinking.close(sink);
             }
         })
-        .await
-        {
-            Ok(response) => response,
-            Err(error) => {
-                return Err(RequestError {
-                    error: error.into(),
-                    rejected: false,
-                });
-            }
-        };
+        .await?;
         let span = thinking.finish(sink);
         if let Some(text) = calls.finish() {
             sink.emit(AgentEvent::Stream(StreamEvent::TextDelta { text }));

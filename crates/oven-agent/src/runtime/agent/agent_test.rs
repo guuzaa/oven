@@ -1516,6 +1516,7 @@ async fn stream_auth_failure_is_not_requested_again() {
         .unwrap_err();
     assert!(err.to_string().contains("bad key"), "{err}");
     assert_eq!(completes.load(Ordering::SeqCst), 0);
+    assert_eq!(agent.history().len(), 0);
 }
 
 #[tokio::test]
@@ -1772,6 +1773,20 @@ fn looping_read_agent(responses: Vec<Response>) -> Agent {
 
 fn read_note(id: &str) -> Response {
     tool_response(id, "file_read", json!({"path": "note.txt"}))
+}
+
+#[tokio::test]
+async fn failed_provider_request_preserves_completed_tool_steps() {
+    let mut agent = looping_read_agent(vec![read_note("c1")]);
+    run_plain(&mut agent, "read it", &mut NullSink)
+        .await
+        .unwrap_err();
+    assert_eq!(agent.history().len(), 3);
+    assert!(
+        agent
+            .history()
+            .any(|message| content_has(message, "read it"))
+    );
 }
 
 #[tokio::test]

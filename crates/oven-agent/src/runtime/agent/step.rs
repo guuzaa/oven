@@ -138,17 +138,16 @@ impl Agent {
                 sink,
             )
             .await
-            .map_err(|failure| {
-                // Hooks or a model switch can still invalidate the actual first request.
-                // Never roll back a cancelled step or one following tool side effects.
-                if failure.rejected
+            .inspect_err(|error| {
+                // Only the first request is safe to retry from the composer.
+                // Later steps may already have produced tool side effects.
+                if !error.is_cancelled()
                     && let Some(start) = prompt_start
                 {
                     self.history.truncate(start);
                     self.history.note_committed();
                     self.reset_discovery();
                 }
-                failure.error
             })?;
         if let Some(error) = reply_problem(&response) {
             sink.emit(AgentEvent::Turn(TurnEvent::StepRejected {
