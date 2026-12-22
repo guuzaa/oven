@@ -62,6 +62,14 @@ impl Ui {
         Self { view, cx }
     }
 
+    #[cfg(debug_assertions)]
+    pub fn advance_frame(&mut self, ms: u64) {
+        self.cx
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        self.cx.update(|w, cx| w.simulate_next_frame(cx));
+    }
+
     pub fn chat<R>(
         &mut self,
         f: impl FnOnce(&mut Chat, &mut Window, &mut Context<Desktop>) -> R,

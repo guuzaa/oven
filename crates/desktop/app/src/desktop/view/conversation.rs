@@ -466,65 +466,55 @@ fn transcript_item(
                 && c.frame.pending.is_none()
                 && first + thoughts + tools == c.frame.history.rows.len() + c.frame.live.len();
             let toggle = view.clone();
+            let button = bar()
+                .id(("process", first))
+                .debug_selector(|| "process-toggle".into())
+                .h(px(32.))
+                .w_full()
+                .text_color(rgb(t.muted))
+                .aria_label(label.clone())
+                .tooltip(ui::hint(t, label))
+                .on_click(move |_, _, cx| {
+                    let _ = toggle.update(cx, |app, cx| {
+                        let Some(chat) = style.current(app) else {
+                            return;
+                        };
+                        if live {
+                            chat.activity
+                                .refresh_live(&chat.frame, &chat.list, Some(first));
+                        } else {
+                            chat.activity
+                                .toggle(first, &chat.frame.history.rows, &chat.list);
+                        }
+                        cx.notify();
+                    });
+                });
             div()
                 .px_6()
                 .h(px(40.))
                 .flex()
                 .items_center()
-                .child(
-                    t.control(("process", first))
-                        .debug_selector(|| "process-toggle".into())
-                        .h(px(32.))
-                        .justify_start()
-                        .w_full()
-                        .gap_2()
-                        .text_size(px(ui::LABEL))
-                        .text_color(rgb(t.muted))
-                        .aria_label(label.clone())
-                        .tooltip(ui::hint(t, label))
-                        .when(!timed, |b| {
-                            b.child(if failed > 0 {
-                                Icon::Close.draw(14.).text_color(rgb(t.bad))
-                            } else if tools > 0 {
-                                Icon::Terminal.draw(15.).text_color(rgb(t.muted))
-                            } else {
-                                Icon::New.draw(15.).text_color(rgb(t.muted))
-                            })
-                        })
-                        .aria_expanded(open)
-                        .child(process_title(
-                            if timed {
-                                Activity::title(duration_ms, style.lang)
-                            } else {
-                                title
-                            },
-                            first,
-                            t,
-                            active,
-                        ))
-                        .child(if open { Icon::Down } else { Icon::Forward }.draw(13.))
-                        .on_click(move |_, _, cx| {
-                            let _ = toggle.update(cx, |app, cx| {
-                                let Some(chat) = style.current(app) else {
-                                    return;
-                                };
-                                if live {
-                                    chat.activity.refresh_live(
-                                        &chat.frame,
-                                        &chat.list,
-                                        Some(first),
-                                    );
-                                } else {
-                                    chat.activity.toggle(
-                                        first,
-                                        &chat.frame.history.rows,
-                                        &chat.list,
-                                    );
-                                }
-                                cx.notify();
-                            });
-                        }),
-                )
+                .child(ActivityToggle {
+                    button,
+                    title: process_title(
+                        if timed {
+                            Activity::title(duration_ms, style.lang)
+                        } else {
+                            title
+                        },
+                        first,
+                        t,
+                        active,
+                    ),
+                    icon: if failed > 0 {
+                        Icon::Close
+                    } else {
+                        Icon::Layers
+                    },
+                    cycling: active && failed == 0,
+                    expanded: open,
+                    theme: t,
+                })
                 .into_any_element()
         }
     }

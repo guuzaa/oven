@@ -1,3 +1,5 @@
+mod activity_toggle;
+use activity_toggle::ActivityToggle;
 mod composer;
 pub(super) mod conversation;
 mod glass;

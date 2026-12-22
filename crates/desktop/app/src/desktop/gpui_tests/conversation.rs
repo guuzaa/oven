@@ -205,7 +205,7 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn only_current_process_shimmers(cx: &mut TestAppContext) {
+fn only_current_process_animates(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
         start_streaming(chat, cx);
@@ -218,10 +218,50 @@ fn only_current_process_shimmers(cx: &mut TestAppContext) {
     });
     let summary = ui.cx.debug_bounds("process-toggle").unwrap();
     assert!(ui.cx.debug_bounds("process-shimmer").is_some());
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(400));
-    ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    let icon = ui.cx.debug_bounds("process-cycle").unwrap();
+    assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
+    let cycle = [
+        "process-layers",
+        "process-search",
+        "process-cpu",
+        "process-briefcase",
+        "process-layers",
+    ];
+    // Sample halfway through each transition and each hold.
+    ui.advance_frame(480);
+    for &[current, next] in cycle.array_windows() {
+        ui.advance_frame(600);
+        assert_eq!(ui.cx.debug_bounds(current), Some(icon));
+        assert_eq!(ui.cx.debug_bounds(next), Some(icon));
+        ui.advance_frame(600);
+        assert!(ui.cx.debug_bounds(current).is_none());
+        assert_eq!(ui.cx.debug_bounds(next), Some(icon));
+        assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    }
+    ui.cx
+        .simulate_mouse_move(summary.center(), None, Default::default());
+    ui.advance_frame(40);
+    assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+    ui.advance_frame(120);
+    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+    let outside = summary.bottom_right() + gpui::point(px(1.), px(1.));
+    ui.cx.simulate_mouse_move(outside, None, Default::default());
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.advance_frame(1200);
+    assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
+    assert!(ui.cx.debug_bounds("process-search").is_none());
+    ui.cx
+        .simulate_mouse_move(summary.center(), None, Default::default());
+    assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    ui.cx.simulate_mouse_move(outside, None, Default::default());
+    assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
+    assert!(ui.cx.debug_bounds("activity-down").is_none());
+    ui.step(|_, _, cx| cx.set_reduce_motion(false));
     ui.chat(|chat, _, cx| {
         let mut frame = chat.frame.clone();
         Arc::make_mut(&mut frame.live[1]).running = false;
@@ -231,7 +271,8 @@ fn only_current_process_shimmers(cx: &mut TestAppContext) {
         chat.update(frame, cx);
     });
     assert!(ui.cx.debug_bounds("process-shimmer").is_none());
-    assert!(ui.cx.debug_bounds("process-toggle").is_some());
+    assert!(ui.cx.debug_bounds("process-cycle").is_none());
+    assert_eq!(ui.cx.debug_bounds("activity-icon"), Some(icon));
 }
 
 #[gpui::test]

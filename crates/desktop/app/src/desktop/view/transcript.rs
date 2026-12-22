@@ -422,6 +422,15 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let thinking = matches!(row.kind, RowKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
+        let icon = if row.failed {
+            Icon::Close
+        } else if thinking {
+            Icon::NotebookPen
+        } else if row.running {
+            Icon::Terminal
+        } else {
+            Icon::Check
+        };
         let toggle = view.clone();
         let label = activity_label(row, lang);
         let inspect = view.clone();
@@ -432,46 +441,46 @@ impl Reading {
                 }
             });
         };
+        let button = bar()
+            .id(("expand", index))
+            .debug_selector(|| "activity-toggle".into())
+            .h(px(ui::CONTROL))
+            .flex_1()
+            .min_w_0()
+            .px_2()
+            .on_click(move |_, _, cx| {
+                let _ = toggle.update(cx, |app, cx| {
+                    let Some(chat) = style.current(app) else {
+                        return;
+                    };
+                    chat.reading.revision += 1;
+                    let open = &mut chat.reading.expanded;
+                    if !open.remove(&index) {
+                        open.insert(index);
+                    }
+                    chat.list.remeasure_items(position..position + 1);
+                    cx.notify()
+                });
+            });
+        let title = bar()
+            .min_w_0()
+            .flex_1()
+            .when(row.running && !thinking, |b| {
+                b.child(lang.get(Key::Running))
+            })
+            .when(row.failed, |b| b.child(lang.get(Key::Failed)))
+            .child(div().min_w_0().truncate().child(label));
         let header = bar()
             .gap_1()
-            .text_size(px(ui::LABEL))
             .text_color(rgb(if row.failed { t.bad } else { t.muted }))
-            .child(
-                t.control(("expand", index))
-                    .debug_selector(|| "activity-toggle".into())
-                    .aria_expanded(expanded)
-                    .flex_1()
-                    .min_w_0()
-                    .justify_start()
-                    .px_2()
-                    .when(row.running && !thinking, |b| {
-                        b.child(lang.get(Key::Running))
-                    })
-                    .when(row.failed, |b| b.child(lang.get(Key::Failed)))
-                    .when(!thinking && !row.failed && !row.running, |b| {
-                        b.child(Icon::Check.draw(14.).text_color(rgb(t.good)))
-                    })
-                    .child(div().min_w_0().truncate().child(label))
-                    .child(
-                        if expanded { Icon::Up } else { Icon::Down }
-                            .draw(13.)
-                            .text_color(rgb(t.muted)),
-                    )
-                    .on_click(move |_, _, cx| {
-                        let _ = toggle.update(cx, |app, cx| {
-                            let Some(chat) = style.current(app) else {
-                                return;
-                            };
-                            chat.reading.revision += 1;
-                            let open = &mut chat.reading.expanded;
-                            if !open.remove(&index) {
-                                open.insert(index);
-                            }
-                            chat.list.remeasure_items(position..position + 1);
-                            cx.notify()
-                        });
-                    }),
-            )
+            .child(super::ActivityToggle {
+                button,
+                title: title.into_any_element(),
+                icon,
+                cycling: false,
+                expanded,
+                theme: t,
+            })
             .when(!thinking && !row.running, |b| {
                 b.child(
                     t.icon_button(

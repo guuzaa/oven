@@ -24,6 +24,37 @@ fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
         assert_eq!(bubble.right(), code.right());
         assert!(bubble.size.width <= code.size.width * 0.7 + px(1.));
         assert!(bubble.bottom() <= summary.top() && summary.bottom() <= code.top());
+        ui.cx
+            .simulate_mouse_move(bubble.center(), None, Default::default());
+        let icon = ui.cx.debug_bounds("activity-icon").unwrap();
+        assert_eq!(icon.left(), summary.left());
+        assert!(ui.cx.debug_bounds("activity-down").is_none());
+        ui.cx
+            .simulate_mouse_move(summary.center(), None, Default::default());
+        ui.advance_frame(160);
+        assert!(ui.cx.debug_bounds("activity-icon").is_none());
+        assert_eq!(ui.cx.debug_bounds("activity-down"), Some(icon));
+        ui.cx.simulate_click(icon.center(), Default::default());
+        ui.advance_frame(40);
+        assert_eq!(ui.cx.debug_bounds("activity-turning"), Some(icon));
+        ui.advance_frame(120);
+        assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        ui.cx
+            .simulate_mouse_move(bubble.center(), None, Default::default());
+        ui.advance_frame(40);
+        assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        ui.cx
+            .simulate_mouse_move(icon.center(), None, Default::default());
+        ui.advance_frame(160);
+        assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        ui.cx.simulate_click(icon.center(), Default::default());
+        ui.cx
+            .simulate_mouse_move(code.center(), None, Default::default());
+        ui.advance_frame(160);
+        assert!(ui.cx.debug_bounds("activity-right").is_none());
+        assert!(ui.cx.debug_bounds("activity-down").is_none());
+        assert_eq!(ui.cx.debug_bounds("activity-icon"), Some(icon));
+        assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
     }
 }
 
