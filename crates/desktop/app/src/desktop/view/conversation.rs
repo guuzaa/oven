@@ -479,6 +479,10 @@ fn transcript_item(
                         let Some(chat) = style.current(app) else {
                             return;
                         };
+                        // Grow the group below the pointer instead of lifting it to follow the tail.
+                        if !open {
+                            chat.list.pause_following_tail();
+                        }
                         if live {
                             chat.activity
                                 .refresh_live(&chat.frame, &chat.list, Some(first));

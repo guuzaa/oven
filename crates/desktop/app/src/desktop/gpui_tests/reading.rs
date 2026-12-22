@@ -2,6 +2,77 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn expanding_activity_at_the_tail_keeps_the_clicked_row_in_place(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        Arc::make_mut(&mut frame.history).rows = vec![
+            Arc::new(Row::new(RowKind::User, "Earlier question")),
+            Arc::new(Row::new(RowKind::Assistant, "Earlier reply\n".repeat(60))),
+            Arc::new(Row::new(RowKind::User, "Check the project")),
+            Arc::new(Row::new(
+                RowKind::Tool("read".into()),
+                "output\n".repeat(40),
+            )),
+            Arc::new(Row::new(RowKind::Assistant, "Done.")),
+        ];
+        chat.update(frame, cx);
+    });
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    ui.cx.simulate_click(summary.center(), Default::default());
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    let tool = ui.cx.debug_bounds("activity-toggle").unwrap();
+    let latest = ui.cx.debug_bounds("jump-latest").unwrap();
+    ui.cx.simulate_click(latest.center(), Default::default());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    let at_tail = ui.cx.debug_bounds("activity-toggle").unwrap();
+    assert!(at_tail.top() < tool.top());
+    ui.cx.simulate_click(at_tail.center(), Default::default());
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("activity-toggle"), Some(at_tail));
+    ui.chat(|chat, _, _| assert!(!chat.list.is_following_tail()));
+    ui.cx.simulate_click(at_tail.center(), Default::default());
+    ui.advance_frame(160);
+    assert!(ui.cx.debug_bounds("jump-latest").is_none());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn live_activity_stays_put_as_more_steps_arrive(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Running {
+            turn_id: TurnId::next(),
+        };
+        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Go"))];
+        frame.live = (0..30)
+            .map(|_| Arc::new(Row::new(RowKind::Tool("read".into()), "ok")))
+            .collect();
+        chat.update(frame, cx);
+    });
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    ui.cx.simulate_click(summary.center(), Default::default());
+    ui.chat(|chat, _, cx| {
+        assert!(!chat.list.is_following_tail());
+        let mut frame = chat.frame.clone();
+        frame
+            .live
+            .push(Arc::new(Row::new(RowKind::Tool("edit".into()), "ok")));
+        chat.update(frame, cx);
+    });
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
+    ui.cx.simulate_click(summary.center(), Default::default());
+    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
@@ -39,6 +110,7 @@ fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
         assert_eq!(ui.cx.debug_bounds("activity-turning"), Some(icon));
         ui.advance_frame(120);
         assert_eq!(ui.cx.debug_bounds("activity-right"), Some(icon));
+        assert!(ui.cx.debug_bounds("jump-latest").is_none());
         ui.cx
             .simulate_mouse_move(bubble.center(), None, Default::default());
         ui.advance_frame(40);

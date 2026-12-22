@@ -454,9 +454,9 @@ impl Reading {
                         return;
                     };
                     chat.reading.revision += 1;
-                    let open = &mut chat.reading.expanded;
-                    if !open.remove(&index) {
-                        open.insert(index);
+                    if !chat.reading.expanded.remove(&index) {
+                        chat.list.pause_following_tail();
+                        chat.reading.expanded.insert(index);
                     }
                     chat.list.remeasure_items(position..position + 1);
                     cx.notify()
