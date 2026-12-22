@@ -563,6 +563,39 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_chat(cx: &mut T
 }
 
 #[gpui::test]
+fn background_commands_do_not_repeat_the_previous_turn_notification(cx: &mut TestAppContext) {
+    use oven_client::{Summary, TurnEnd};
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        let mut entry = Summary {
+            id: "background".into(),
+            root: "fixture".into(),
+            title: None,
+            active: false,
+            waiting: false,
+            persisted: true,
+            end: Some(TurnEnd::Failed(TurnId::next())),
+            message_count: 2,
+        };
+        let target = Target::Saved(entry.root.clone(), entry.id.clone());
+        for active in [false, true, false] {
+            entry.active = active;
+            d.apply_directory(vec![entry.clone()], cx);
+        }
+        assert_eq!(d.sidebar.unread(&target, &d.chats), None);
+        entry.active = true;
+        entry.end = Some(TurnEnd::Completed(TurnId::next()));
+        d.apply_directory(vec![entry.clone()], cx);
+        entry.active = false;
+        d.apply_directory(vec![entry], cx);
+        assert_eq!(d.sidebar.unread(&target, &d.chats), Some(Key::Unread));
+    });
+    let notifications = cx.shown_system_notifications();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].title, Locale::En.get(Key::ReplyFinished));
+}
+
+#[gpui::test]
 fn hidden_session_failure_and_unexpected_removal_stay_unread(cx: &mut TestAppContext) {
     use oven_client::{Summary, TurnEnd};
     let mut ui = Ui::new(cx);

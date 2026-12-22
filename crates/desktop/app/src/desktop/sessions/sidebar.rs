@@ -185,7 +185,7 @@ impl Sidebar {
     }
     pub(super) fn directory(
         &mut self,
-        list: Vec<Summary>,
+        mut list: Vec<Summary>,
         cx: &App,
     ) -> (Vec<PathBuf>, Vec<(Summary, bool)>) {
         let mut roots = HashSet::new();
@@ -201,20 +201,25 @@ impl Sidebar {
                 }
             }
         }
-        for new in &list {
+        for new in &mut list {
             let old = self.remote_session(&new.root, &new.id);
             if new.active {
+                // The server can report the outcome while it is still saving the turn.
+                // Compare it with the last settled outcome when the session goes idle.
+                new.end = old.and_then(|s| s.end);
                 if !old.is_some_and(|s| s.active) {
                     self.mark_read(&new.id, cx);
                 }
                 continue;
             }
             // A short turn may finish before we see its active notification.
-            let ended = old.is_some_and(|s| s.active || new.end.is_some() && new.end != s.end);
+            let ended = old.is_some_and(|s| new.end.is_some() && new.end != s.end);
             let saved = new.persisted && !old.is_some_and(|s| s.persisted);
-            if ended || saved {
+            if ended || saved || old.is_some_and(|s| s.active) {
                 roots.insert(new.root.clone());
-                if old.is_some() && !matches!(new.end, Some(TurnEnd::Cancelled(_))) {
+                if (ended || new.end.is_none() && old.is_some())
+                    && !matches!(new.end, Some(TurnEnd::Cancelled(_)))
+                {
                     finished.push((new.clone(), matches!(new.end, Some(TurnEnd::Failed(_)))));
                 }
             }
