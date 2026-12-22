@@ -2696,6 +2696,91 @@ async fn overflowing_edit_preserves_the_saved_suffix() {
 }
 
 #[tokio::test]
+async fn rejected_edit_keeps_the_entire_conversation_and_saved_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = Session::open(tmp.path(), "original").await.unwrap();
+    let mock = MockProvider::new(vec![text_response("first"), text_response("second")]);
+    let app = spawn_app_session(
+        &AppBuilder::new(tmp.path()),
+        Box::new(mock),
+        session.clone(),
+    )
+    .await;
+    app.prompt("original prompt").await.unwrap();
+    app.prompt("follow-up").await.unwrap();
+    let original = app.state();
+    let bytes = std::fs::read(session.path()).unwrap();
+    let mut events = app.subscribe();
+    app.submit(Input::Edit {
+        index: 0,
+        timestamp: original.history[0].timestamp,
+        history_len: original.history.len(),
+        text: "replacement".into(),
+        question: None,
+    })
+    .await
+    .unwrap();
+    wait_rewound(&mut events).await;
+    wait_rewound(&mut events).await;
+    app.wait_until_idle().await;
+    assert_eq!(
+        user_texts(&history(&app)),
+        vec!["original prompt", "follow-up"]
+    );
+    assert_eq!(std::fs::read(session.path()).unwrap(), bytes);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn committed_tool_steps_survive_a_later_provider_failure() {
+    for editing in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("note.txt"), "kept").unwrap();
+        let dir = tmp.path().join("sessions");
+        let session = Session::open(&dir, "original").await.unwrap();
+        let mock = MockProvider::new(vec![
+            text_response("first"),
+            tool_response("read", "file_read", serde_json::json!({"path":"note.txt"})),
+        ]);
+        let builder = AppBuilder::new(tmp.path());
+        let app = spawn_app_session(&builder, Box::new(mock), session.clone()).await;
+        app.prompt("original prompt").await.unwrap();
+        if editing {
+            let original = app.state();
+            let mut events = app.subscribe();
+            app.submit(Input::Edit {
+                index: 0,
+                timestamp: original.history[0].timestamp,
+                history_len: original.history.len(),
+                text: "read the note".into(),
+                question: None,
+            })
+            .await
+            .unwrap();
+            wait_rewound(&mut events).await;
+        } else {
+            app.prompt("read the note").await.unwrap_err();
+        }
+        app.wait_until_idle().await;
+        let live = history(&app);
+        assert_eq!(live.len(), if editing { 3 } else { 5 });
+        assert_eq!(live.last().unwrap().role, Role::Tool);
+        app.shutdown().await;
+        let saved = session.load_records().await.unwrap();
+        assert_eq!(
+            saved
+                .iter()
+                .filter(|r| matches!(r, Record::SessionMeta(_)))
+                .count(),
+            1
+        );
+        assert_replayable(&saved_messages(&saved));
+        let (reopened, _) = resume_view(&builder, &dir, "original").await;
+        assert_eq!(reopened, replay_shape(&live));
+    }
+}
+
+#[tokio::test]
 async fn edit_replaces_a_saved_suffix_in_place() {
     let tmp = tempdir::TempDir::new("edit").unwrap();
     let dir = tmp.path().join("sessions");

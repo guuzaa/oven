@@ -370,19 +370,18 @@ impl Session {
     /// truncates the persisted conversation together with its usage.
     pub(crate) async fn overwrite(&self, records: &[Record]) -> Result<(), SessionError> {
         validate_images(records)?;
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(&self.path)
-            .await
-            .map_err(|e| SessionError::Io(self.path.clone(), e))?;
-        file.write_all(encode_records(records).as_bytes())
-            .await
-            .map_err(|e| SessionError::Io(self.path.clone(), e))?;
-        file.flush()
-            .await
-            .map_err(|e| SessionError::Io(self.path.clone(), e))
+        let path = self.path.clone();
+        let data = encode_records(records);
+        tokio::task::spawn_blocking(move || {
+            use std::io::Write;
+            let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+            temp.write_all(data.as_bytes())?;
+            temp.persist(path).map_err(|e| e.error)?;
+            Ok::<_, std::io::Error>(())
+        })
+        .await
+        .map_err(|e| SessionError::Io(self.path.clone(), e.into()))?
+        .map_err(|e| SessionError::Io(self.path.clone(), e))
     }
 }
 

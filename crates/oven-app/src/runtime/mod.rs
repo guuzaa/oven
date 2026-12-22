@@ -802,66 +802,6 @@ impl Runtime {
         });
     }
 
-    async fn edit_prompt(
-        &mut self,
-        index: usize,
-        timestamp: u64,
-        history_len: usize,
-        question: Option<String>,
-        text: String,
-    ) -> Result<(), String> {
-        let Some((message, _, _)) = self
-            .agent
-            .history_timed()
-            .nth(index)
-            .filter(|(_, time, _)| *time == timestamp)
-            .filter(|_| self.agent.history().len() == history_len && !text.trim().is_empty())
-        else {
-            return Err("Conversation changed. Reopen the message to edit it.".into());
-        };
-        let images = message.image_refs().cloned().collect::<Vec<_>>();
-        if !images.is_empty() {
-            self.shared.check_vision()?;
-        }
-        self.sync_selection();
-        let mut records = self.agent.history_records();
-        Session::retain_prefix(&mut records, index, question).map_err(|e| e.to_string())?;
-        let prefix = records.iter().filter_map(|r| match r {
-            Record::Message { message, .. } => Some(message),
-            _ => None,
-        });
-        if self
-            .agent
-            .needs_compaction(&text, images.len(), prefix.clone())
-            .map_err(|e| e.message)?
-        {
-            return Err("Edited conversation exceeds the model context window. Shorten the message or edit an earlier turn.".into());
-        }
-        let todos = TodoList::from_history(prefix).unwrap_or_default();
-        if let Some(store) = &self.session {
-            let mut saved = records.clone();
-            if !todos.items.is_empty() {
-                saved.push(Record::TodoList {
-                    timestamp: oven_host::now_ms(),
-                    items: todos.items.clone(),
-                });
-            }
-            self.control
-                .drive(store.overwrite(saved))
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        self.agent.clear_history();
-        self.agent.restore_history(records);
-        self.agent.set_todos(todos);
-        self.persisted_rev = self.agent.history_revision();
-        self.persisted_messages = self.agent.history().len();
-        self.sync_state();
-        self.emit_history_changed(HistoryChangeReason::Rewound);
-        self.start_turn(Some((text, images))).await;
-        Ok(())
-    }
-
     async fn rewind(&mut self) {
         let _ = self.agent.rewind_last_turn();
         let found = TodoList::from_history(self.agent.history());
@@ -1127,6 +1067,7 @@ fn slug_without_variant(raw: &str) -> String {
 }
 
 pub(crate) mod control;
+mod edit;
 mod lifecycle;
 pub(crate) mod mailbox;
 mod model;

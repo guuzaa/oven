@@ -517,7 +517,7 @@ impl Agent {
             }
         };
 
-        if result.as_ref().is_err_and(|error| error.is_cancelled()) {
+        if let Err(error) = &result {
             self.history.drop_uncommitted();
             if let Some((index, provider_ms)) = pending_candidate {
                 sink.emit(AgentEvent::Turn(TurnEvent::StepFinished {
@@ -527,9 +527,6 @@ impl Agent {
                     sources: Vec::new(),
                 }));
             }
-        }
-
-        if let Err(error) = &result {
             let duration_ms = self.history.elapsed_ms();
             if error.is_cancelled() {
                 sink.emit(AgentEvent::Turn(TurnEvent::Cancelled { duration_ms }));

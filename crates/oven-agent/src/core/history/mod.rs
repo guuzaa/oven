@@ -143,6 +143,11 @@ impl History {
         self.metadata.insert(0, MessageMetadata::default());
     }
 
+    pub(crate) fn replace(&mut self, mut next: Self) -> Self {
+        next.revision = self.revision + 1;
+        std::mem::replace(self, next)
+    }
+
     pub fn clear(&mut self) {
         self.revision += 1;
         self.messages.clear();

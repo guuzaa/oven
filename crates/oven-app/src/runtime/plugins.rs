@@ -885,6 +885,7 @@ impl Runtime {
                 .unwrap_or_default(),
             (generation.is_none() || plugin.registrations().iter().any(|r| r.command_only))
                 .then_some(plugin),
+            None,
         )
         .await;
     }

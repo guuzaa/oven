@@ -465,7 +465,9 @@ beside the message, and edit it in the chat input. Choose **Confirm** or press
 Enter to replace the message in the same chat and remove all later messages.
 Choose **Back** or press Esc to cancel. Both actions restore any draft and
 attachments you had in the input. The revised prompt keeps its original
-images. Editing and branching both leave project files unchanged.
+images. If the first model request fails, Oven restores the original conversation.
+If a later request fails after tools have run, the conversation keeps those
+completed steps. Editing or branching does not undo changes to project files.
 
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Click a tool summary for details. The copy button

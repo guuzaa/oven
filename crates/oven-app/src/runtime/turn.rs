@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use oven_agent::{CancellationToken, PendingInbox, TurnContext};
 use oven_host::run_shell_command;
-use oven_llm::Message;
+use oven_llm::{Message, Role};
 use oven_proto::AGENT_TARGET;
 use oven_proto::TurnId;
 
@@ -10,9 +10,9 @@ use crate::commands::CommandContext;
 use crate::core::event::BusSink;
 use crate::platform::shell;
 
-use oven_proto::{AppEventKind, ShellEvent};
+use oven_proto::{AppEventKind, HistoryChangeReason, ShellEvent};
 
-use super::Runtime;
+use super::{Runtime, edit::Edit};
 
 const EMPTY_SHELL: &str = "empty shell command";
 
@@ -90,7 +90,7 @@ impl Runtime {
     /// Runs one turn: for `prompt`, or, when there is none, for the notices
     /// waiting in the inbox.
     pub(crate) async fn start_turn(&mut self, prompt: Option<(String, Vec<oven_llm::ImageRef>)>) {
-        self.start_with_instructions(TurnId::next(), prompt, String::new(), vec![], None)
+        self.start_with_instructions(TurnId::next(), prompt, String::new(), vec![], None, None)
             .await;
     }
 
@@ -101,6 +101,7 @@ impl Runtime {
         instructions: String,
         prefer_tools: Vec<String>,
         command_owner: Option<Arc<super::plugins::Active>>,
+        edit: Option<Edit>,
     ) {
         self.sync_selection();
         tracing::info!(
@@ -138,6 +139,7 @@ impl Runtime {
                 parent: None,
             }),
         );
+        let start = self.agent.history().len();
         let result = {
             let agent = &mut self.agent;
             let turn = async {
@@ -203,16 +205,31 @@ impl Runtime {
         // cancelled turn keeps the steps that already completed.
         let keep_prefix = result.as_ref().is_err_and(|error| {
             error.is_cancelled()
+                || self
+                    .agent
+                    .history()
+                    .skip(start)
+                    .any(|message| message.role == Role::Tool)
                 || hooks
                     .is_some_and(|h| h.aborted() || error.message == oven_proto::MAX_ITERS_EXCEEDED)
         });
         self.sync_selection();
-        let auto_compact = result.is_ok().then(|| self.arm_auto_compact()).flatten();
-        if result.is_ok() || (keep_prefix && self.agent.history().len() != 0) {
+        let mut auto_compact = result.is_ok().then(|| self.arm_auto_compact()).flatten();
+        let editing = edit.is_some();
+        let commit = result.is_ok() || keep_prefix && self.agent.history().len() > start;
+        if let Some(edit) = edit {
+            if !self.finish_edit(edit, commit).await {
+                auto_compact = None;
+            }
+        } else if commit {
             self.persist_turn().await;
         }
 
         self.sync_state();
+        if editing {
+            // Readers rebuild from the final edit or the restored original history.
+            self.emit_history_changed(HistoryChangeReason::Rewound);
+        }
         if let Some(cancel) = auto_compact {
             self.compact_standalone(cancel).await;
         } else if !self.shared.shutdown.is_cancelled() {

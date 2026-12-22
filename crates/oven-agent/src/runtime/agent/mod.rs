@@ -339,6 +339,14 @@ impl Agent {
         self.history.revision()
     }
 
+    /// Install a tentative conversation while retaining the old messages for rollback.
+    pub fn replace_history(&mut self, history: History) -> History {
+        self.reset_discovery();
+        self.todo_misses = 0;
+        self.todo_notice = false;
+        self.history.replace(history)
+    }
+
     pub fn clear_history(&mut self) {
         self.reset_discovery();
         self.history.clear();
