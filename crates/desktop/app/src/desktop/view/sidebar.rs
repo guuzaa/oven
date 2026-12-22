@@ -117,6 +117,9 @@ impl Desktop {
                         .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
                 )
             });
+        if self.in_settings() {
+            return side.child(self.settings_navigation(cx));
+        }
         side = side
             .child(
                 bar()

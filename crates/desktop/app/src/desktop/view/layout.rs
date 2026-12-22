@@ -129,7 +129,8 @@ impl Desktop {
         let now = cx.background_executor().now();
         let chat = self.active_chat();
         let snap = cx.reduce_motion() || chat.is_none_or(|c| c.pending().is_some());
-        let show_sidebar = self.sidebar.open || (chat.is_none() && !self.navigation.loading());
+        let welcome = chat.is_none() && !self.navigation.loading() && !self.in_settings();
+        let show_sidebar = self.sidebar.open || welcome;
         let dock = chat
             .filter(|c| c.background_panel() == Panel::Chat)
             .map(|c| &c.dock);

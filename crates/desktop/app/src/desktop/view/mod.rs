@@ -196,9 +196,9 @@ impl Desktop {
             .child(content)
     }
 
-    fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
+    fn panel_surface(&self) -> Div {
         let t = self.theme;
-        let mut main = column()
+        column()
             .flex_1()
             .relative()
             .rounded_tl(px(ui::PANEL_RADIUS))
@@ -215,7 +215,42 @@ impl Desktop {
                     .border_l_1()
                     .border_b_1()
                     .border_color(rgb(t.line).opacity(0.7)),
-            );
+            )
+    }
+
+    fn project_panels(&self, root: Div, expanded: bool, w: &Window, cx: &Context<Self>) -> Div {
+        let active = self.active_chat();
+        let mut main = if let Some(chat) = active.filter(|_| expanded) {
+            self.composer(w, chat, cx)
+        } else {
+            self.main_panel(w, active, cx)
+        };
+        let dock = self.dock_view(w, cx);
+        if self.dock_overlay(w) {
+            main = main
+                .relative()
+                .child(div().absolute().inset_0().occlude().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|s, _, w, cx| {
+                        s.toggle_dock(w, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+        }
+        root.capture_key_down(cx.listener(Self::menu_key))
+            .capture_key_down(cx.listener(Self::image_key))
+            .capture_key_down(cx.listener(Self::mention_key))
+            .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, _| {
+                if e.button == MouseButton::Left && app.active.is_some() {
+                    app.reading_mut().end_drag();
+                }
+            }))
+            .child(main)
+            .children(dock)
+    }
+
+    fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
+        let mut main = self.panel_surface();
         if let Some(chat) = active {
             let overlay = chat.background_panel() == Panel::Chat && !chat.show_empty_chat();
             let header = self.header_layer(
@@ -302,8 +337,11 @@ impl Render for Desktop {
         self.sync_workspace_focus(w, cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
-        let active = self.active_chat();
-        let expanded = active.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
+        let settings = self.in_settings();
+        let expanded = !settings
+            && self
+                .active_chat()
+                .is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
         let root = div()
             .size_full()
             .flex()
@@ -319,52 +357,33 @@ impl Render for Desktop {
             )
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key));
-        let root = if self.navigation.starting && self.guide.is_none() && !self.in_settings() {
+        let root = if self.navigation.starting && self.guide.is_none() && !settings {
             root.child(self.startup_surface(cx))
         } else if let Some(guide) = &self.guide {
             root.child(self.onboarding(w, guide, cx))
-        } else if self.in_settings() {
-            for chat in self.chats.values() {
-                chat.dock.browser.hide();
-            }
-            root.capture_key_down(cx.listener(Self::app_menu_key))
-                .child(self.settings_page(w, cx))
         } else {
-            let mut main = if let Some(chat) = active.filter(|_| expanded) {
-                self.composer(w, chat, cx)
-            } else {
-                self.main_panel(w, active, cx)
-            };
-            let dock = self.dock_view(w, cx);
-            if self.dock_overlay(w) {
-                main = main
-                    .relative()
-                    .child(div().absolute().inset_0().occlude().on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|s, _, w, cx| {
-                            s.toggle_dock(w, cx);
-                            cx.stop_propagation();
-                        }),
-                    ));
-            }
-            root.capture_key_down(cx.listener(Self::app_menu_key))
-                .capture_key_down(cx.listener(Self::menu_key))
-                .capture_key_down(cx.listener(Self::image_key))
-                .capture_key_down(cx.listener(Self::mention_key))
-                .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, _| {
-                    if e.button == MouseButton::Left && app.active.is_some() {
-                        app.reading_mut().end_drag();
-                    }
-                }))
+            let root = root
+                .capture_key_down(cx.listener(Self::app_menu_key))
                 .when(!expanded && visible > px(0.), |root| {
                     root.child(self.sidebar_frame(w, visible, cx))
-                })
-                .child(main)
-                .children(dock)
-                .when(!cfg!(windows) && active.is_some() && !expanded, |root| {
-                    root.child(self.sidebar_toggle(w, visible, cx))
-                })
-                .when(!expanded, |root| {
+                });
+            let root = if settings {
+                for chat in self.chats.values() {
+                    chat.dock.browser.hide();
+                }
+                root.debug_selector(|| "settings-page".into())
+                    .child(self.settings_panel(w, cx))
+            } else {
+                self.project_panels(root, expanded, w, cx)
+            };
+            let root = root.when(
+                !cfg!(windows) && (settings || self.active.is_some()) && !expanded,
+                |root| root.child(self.sidebar_toggle(w, visible, cx)),
+            );
+            if settings {
+                root.children(self.settings_dialog(w, cx))
+            } else {
+                root.when(!expanded, |root| {
                     root.children(self.resize_layer(cx))
                         .children(self.dock_drag_layer(w, cx))
                 })
@@ -376,6 +395,7 @@ impl Render for Desktop {
                 .when_some(self.usage.as_ref(), |root, panel| {
                     root.child(self.usage_overlay(panel, w, cx))
                 })
+            }
         };
         #[cfg(test)]
         let root = root
@@ -395,12 +415,8 @@ impl Render for Desktop {
                 .text_color(rgb(t.muted))
                 .text_size(px(ui::LABEL))
                 .line_height(px(18.));
-            if self.guide.is_none()
-                && self.editor.is_none()
-                && self.usage.is_none()
-                && self.preview.is_none()
-            {
-                let menu_left = if self.in_settings() || expanded {
+            if self.menus_available() {
+                let menu_left = if expanded {
                     title = title.pl(px(8.));
                     px(8.)
                 } else {

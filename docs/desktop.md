@@ -48,7 +48,7 @@ Oven remembers whether you opened or closed the sidebar and workspace, along
 with the widths you chose for the chat and workspace. These defaults apply
 on restart and to newly opened chats. A narrow window can temporarily limit
 the widths. Opening search or the model picker leaves the saved layout alone.
-Outside the setup guide, the sidebar stays visible until you open a project.
+The welcome screen keeps the project sidebar visible until you open a project.
 
 Each open chat keeps its own workspace and tabs while it stays in memory.
 On restart, an open workspace shows the tool launcher at normal size.
@@ -495,12 +495,16 @@ Older sessions without working directory metadata remain available via CLI.
 
 ## Settings
 
-Open **Settings** at the bottom of the sidebar. To change the language,
-choose **General → Language**. On the settings home and General pages,
+Open **Settings** at the bottom of the sidebar or press **⌘,** (**Ctrl+,**
+on Windows and Linux). Settings and projects share the sidebar’s visibility.
+Use the sidebar button or **⌘B** (**Ctrl+B** on Windows and Linux) to
+show or hide it. The back arrow stays available when the sidebar is hidden.
+
+To change the language, choose **General → Language**. On the settings home and General pages,
 use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
-Use the back arrow in the upper left to return from a subpage or leave
-Settings from the home page. Esc goes back one level.
+With the sidebar hidden, navigation on the settings home page goes directly
+to the General controls. The back arrow returns to the app. Esc goes back one level.
 
 You can change the language before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.

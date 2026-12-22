@@ -63,8 +63,8 @@ fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
     })?;
     run.click_setting(
         "settings-back",
-        if cfg!(target_os = "macos") { 104. } else { 32. },
-        22.,
+        f32::from(crate::ui::sidebar_width(crate::minimum_size().width)) + 32.,
+        crate::ui::HEADER / 2.,
     );
     Ok(())
 }

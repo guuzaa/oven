@@ -8,12 +8,9 @@ use super::*;
 use crate::desktop::preferences::{ABOUT_LINKS, BROWSER_OPTIONS, GeneralControl};
 use runtime::preferences::{Appearance, General};
 
-const SETTINGS_HEADER_HEIGHT: f32 = 44.;
-
 impl Desktop {
-    pub(super) fn settings_page(&self, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn settings_panel(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let dialog = self.settings_dialog(w, cx);
         let content = match self.preferences.section {
             None | Some(Section::General) if self.preferences.dropdown.is_none() => self
                 .regions
@@ -30,15 +27,9 @@ impl Desktop {
             }
             _ => self.preferences_view(w, cx).into_any_element(),
         };
-        let header = bar()
-            .h(px(SETTINGS_HEADER_HEIGHT))
-            .flex_shrink_0()
-            .px_4()
-            .when(cfg!(target_os = "macos") && !w.is_fullscreen(), |bar| {
-                bar.pl(px(88.))
-            })
-            .border_b_1()
-            .border_color(rgb(t.line))
+        let header = self
+            .panel_header(w)
+            .debug_selector(|| "settings-header".into())
             .child(
                 t.icon_button(
                     "settings-back",
@@ -50,24 +41,15 @@ impl Desktop {
                 .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
             )
             .child(
-                div()
-                    .flex_1()
-                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
+                self.header_space()
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(16.))
                     .child(self.t(Key::Preferences)),
             );
-        column()
-            .relative()
-            .debug_selector(|| "settings-page".into())
-            .size_full()
-            .bg(rgb(t.page))
-            .child(header)
-            .child(content)
-            .children(dialog)
+        self.panel_surface().child(header).child(content)
     }
 
-    fn settings_dialog(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn settings_dialog(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
         let (title, content, back) = if let Some(c) = self.active_chat().filter(|c| c.in_settings())
         {
@@ -158,19 +140,15 @@ impl Desktop {
         )
     }
 
-    pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
-        let t = self.theme;
+    pub(super) fn settings_navigation(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let t = self.sidebar_theme();
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
         let mut menu = column()
-            .w(px(200.))
-            .flex_shrink_0()
-            .gap_1()
-            .p_2()
-            .bg(rgb(t.surface))
-            .rounded_bl(px(ui::PANEL_RADIUS))
-            .border_r_1()
-            .border_color(rgb(t.line));
+            .id("settings-navigation")
+            .flex_1()
+            .overflow_y_scroll()
+            .gap(px(2.));
         for (i, section) in Section::available(self.active.is_some()).enumerate() {
             if section == Section::Plugins {
                 menu = menu.child(t.muted(self.t(Key::Integrations)).px_2().mt_2().mb_1());
@@ -189,12 +167,9 @@ impl Desktop {
             menu = menu.child(
                 t.nav(("settings-section", i), icon, self.t(section.title()))
                     .debug_selector(move || format!("settings-section-{section:?}"))
-                    .h(px(42.))
-                    .px_2()
                     .gap_2()
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .text_size(px(14.))
                     .aria_selected(selected == section)
                     .when(selected == section, |b| b.bg(rgb(t.selected)))
                     .when(p.section.is_none() && p.cursor == Some(i), |b| {
@@ -203,7 +178,14 @@ impl Desktop {
                     .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
             );
         }
-        let page = div().flex().size_full().flex_1().min_h_0().child(menu);
+        menu
+    }
+
+    pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let p = &self.preferences;
+        let selected = p.section.unwrap_or(Section::General);
+        let page = div().flex().size_full().flex_1().min_h_0();
         let content = match p.section {
             None | Some(Section::General) => self.general_preferences(w, cx),
             // The virtualized list owns its scroll view.

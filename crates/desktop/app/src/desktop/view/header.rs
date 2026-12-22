@@ -51,7 +51,7 @@ impl Desktop {
 }
 
 impl Desktop {
-    fn header_space(&self) -> Div {
+    pub(super) fn header_space(&self) -> Div {
         div()
             .flex_1()
             .min_w_0()
@@ -109,7 +109,7 @@ impl Desktop {
         )
     }
 
-    pub(super) fn chat_header_bar(&self, w: &Window) -> Div {
+    pub(super) fn panel_header(&self, w: &Window) -> Div {
         let inset = if cfg!(windows) {
             px(8.)
         } else {
@@ -121,9 +121,7 @@ impl Desktop {
     pub(super) fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let panel = c.background_panel();
-        let head = self
-            .chat_header_bar(w)
-            .debug_selector(|| "chat-header".into());
+        let head = self.panel_header(w).debug_selector(|| "chat-header".into());
         if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
             let head = head
                 .when(!c.is_new_conversation(), |b| self.with_chat_title(b, c, cx))
