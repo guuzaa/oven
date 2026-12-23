@@ -867,8 +867,12 @@ in one Cargo invocation. The macOS ARM64 and Windows x64 and ARM64 jobs
 also archive that CLI for standalone downloads. Standalone Linux builds
 use Zig to target glibc 2.28 or musl. Intel macOS has a separate CLI build.
 
-Publication requires all three desktop packages and all nine CLI archives
-to build and upload successfully.
+Each [release target](../.github/workflows/release-target.yml) uploads its
+CLI archive and any desktop package as soon as its own build succeeds.
+The first upload opens a public prerelease on the tag page. If macOS times
+out, Linux and Windows files remain available there. Rerun failed jobs to
+fill in missing targets. The workflow promotes the release for automatic
+updates once all nine CLI archives and three desktop packages are uploaded.
 
 The [headless fixtures](../crates/desktop/app/tests/common/mod.rs)
 check recent projects and trace records after exit and require the original

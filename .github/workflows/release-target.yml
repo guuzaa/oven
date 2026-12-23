@@ -1,0 +1,187 @@
+name: Release target
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      zig-target:
+        type: string
+        required: true
+      package:
+        type: string
+        default: ""
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    permissions:
+      contents: read
+    outputs:
+      desktop-artifact: oven-desktop-${{ runner.os }}-${{ runner.arch }}
+    env:
+      CARGO_TERM_COLOR: always
+      BUILD_TARGET: ${{ inputs.target }}
+      RUSTFLAGS: ${{ startsWith(inputs.os, 'windows') && '-C target-feature=+crt-static' || '' }}
+      CFLAGS_x86_64_pc_windows_msvc: /MT
+      CFLAGS_aarch64_pc_windows_msvc: -fms-runtime-lib=static
+      CARGO_TARGET_DIR: ${{ github.workspace }}/${{ inputs.package && 'target/desktop' || 'target' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          targets: ${{ inputs.target }}
+
+      - name: Cargo cache
+        if: inputs.package == ''
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/registry
+          key: release-${{ inputs.target }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            release-${{ inputs.target }}-
+
+      - name: Cache Cargo dependencies and desktop release builds
+        if: inputs.package != ''
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+            target/desktop/release/build
+            target/desktop/release/deps
+            target/desktop/release/.fingerprint
+          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
+          restore-keys: |
+            desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Install Zig
+        if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: "0.17.1"
+          cache-key: ${{ inputs.target }}
+
+      - name: Install cargo-zigbuild
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      - name: Build for Linux
+        if: runner.os == 'Linux'
+        env:
+          ZIG_TARGET: ${{ inputs.zig-target }}
+        run: cargo zigbuild -p oven-cli --locked --release --target "$ZIG_TARGET"
+
+      - name: Check the standalone GNU CLI glibc baseline
+        if: endsWith(inputs.target, '-linux-gnu')
+        shell: bash
+        run: |
+          versions=$(readelf --version-info "target/$BUILD_TARGET/release/oven" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu)
+          echo "oven requires ${versions##*$'\n'}"
+          printf '%s\n' "$versions" GLIBC_2.28 | sort -Vc
+
+      - name: Build for macOS
+        if: runner.os == 'macOS' && inputs.package == ''
+        run: cargo build -p oven-cli --locked --release --target "$BUILD_TARGET"
+
+      - name: Locate Windows SDK shader compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $architectures = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64', 'x64' } else { 'x64' }
+          foreach ($arch in $architectures) {
+            $fxc = Get-ChildItem -ErrorAction SilentlyContinue "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$arch\fxc.exe" |
+              Sort-Object FullName | Select-Object -Last 1
+            if ($fxc) { break }
+          }
+          if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+          $fxc.DirectoryName >> $env:GITHUB_PATH
+
+      - name: Build Windows desktop and CLI
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked -p oven-desktop -p oven-cli
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        run: ./crates/desktop/app/package/windows.ps1
+
+      - name: Build macOS CLI and app bundle
+        if: runner.os == 'macOS' && inputs.package != ''
+        run: crates/desktop/app/package/macos.sh
+
+      - name: Archive Windows CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "dist/oven-$env:BUILD_TARGET"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "$env:CARGO_TARGET_DIR/release/oven.exe" "$dir/oven.exe"
+          Compress-Archive -Path $dir -DestinationPath "oven-$env:GITHUB_REF_NAME-$env:BUILD_TARGET.zip"
+
+      - name: Archive Unix CLI
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          DESKTOP_PACKAGE: ${{ inputs.package }}
+        run: |
+          dir="$CARGO_TARGET_DIR/$BUILD_TARGET/release"
+          if [[ -n "$DESKTOP_PACKAGE" ]]; then dir="$CARGO_TARGET_DIR/release"; fi
+          mkdir -p "dist/oven-$BUILD_TARGET"
+          cp "$dir/oven" "dist/oven-$BUILD_TARGET/"
+          tar -C dist -czf "oven-$GITHUB_REF_NAME-$BUILD_TARGET.tar.gz" "oven-$BUILD_TARGET"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oven-${{ inputs.target }}
+          path: oven-*-${{ inputs.target }}.*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.package != ''
+        with:
+          name: oven-desktop-${{ runner.os }}-${{ runner.arch }}
+          path: target/desktop/release/${{ inputs.package }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: oven-${{ inputs.target }}
+          path: assets
+      - uses: actions/download-artifact@v4
+        if: inputs.package != ''
+        with:
+          name: ${{ needs.build.outputs.desktop-artifact }}
+          path: assets
+
+      - name: Publish this target independently
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_TARGET: ${{ inputs.target }}
+          DESKTOP_PACKAGE: ${{ inputs.package }}
+        shell: bash
+        run: |
+          files=(assets/oven-"$GITHUB_REF_NAME"-"$BUILD_TARGET".*)
+          if [[ -n "$DESKTOP_PACKAGE" ]]; then files+=("assets/$DESKTOP_PACKAGE"); fi
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)
+          if [[ "$draft" == true ]]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease
+          fi

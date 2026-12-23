@@ -5,14 +5,18 @@ on:
     tags:
       - "v*"
 
-env:
-  CARGO_TERM_COLOR: always
+permissions:
+  contents: read
 
 jobs:
-  verify-version:
+  prepare:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Match the tag to the workspace version
         run: |
           python3 - <<'PYTHON'
@@ -23,12 +27,17 @@ jobs:
           if tag != f"v{version}":
               raise SystemExit(f"Tag {tag} does not match workspace version {version}")
           PYTHON
+      - name: Prepare one release for all targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --json id ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease --title "$GITHUB_REF_NAME" --notes ""
 
-  build:
-    needs: verify-version
-    runs-on: ${{ matrix.os }}
-    env:
-      BUILD_TARGET: ${{ matrix.target }}
+  target:
+    needs: prepare
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -47,77 +56,6 @@ jobs:
             zig_target: aarch64-unknown-linux-gnu.2.28
           - os: macos-latest
             target: x86_64-apple-darwin
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.1"
-          targets: ${{ matrix.target }}
-
-      - name: Cargo cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cargo/registry
-          key: release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            release-${{ matrix.target }}-
-
-      - name: Install Zig
-        if: runner.os == 'Linux'
-        uses: mlugg/setup-zig@v2
-        with:
-          version: "0.17.1"
-          cache-key: ${{ matrix.target }}
-
-      - name: Install cargo-zigbuild
-        if: runner.os == 'Linux'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
-
-      - name: Build for Linux
-        if: runner.os == 'Linux'
-        env:
-          ZIG_TARGET: ${{ matrix.zig_target || matrix.target }}
-        run: cargo zigbuild -p oven-cli --locked --release --target "$ZIG_TARGET"
-
-      - name: Check the standalone GNU CLI glibc baseline
-        if: endsWith(matrix.target, '-linux-gnu')
-        shell: bash
-        run: |
-          versions=$(readelf --version-info "target/$BUILD_TARGET/release/oven" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu)
-          echo "oven requires ${versions##*$'\n'}"
-          printf '%s\n' "$versions" GLIBC_2.28 | sort -Vc
-
-      - name: Build for macOS
-        if: runner.os == 'macOS'
-        run: cargo build -p oven-cli --locked --release --target ${{ matrix.target }}
-
-      - name: Archive CLI
-        shell: bash
-        run: |
-          mkdir -p "dist/oven-$BUILD_TARGET"
-          cp "target/$BUILD_TARGET/release/oven" "dist/oven-$BUILD_TARGET/"
-          tar -C dist -czf "oven-$GITHUB_REF_NAME-$BUILD_TARGET.tar.gz" "oven-$BUILD_TARGET"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: oven-${{ matrix.target }}
-          path: oven-*-${{ matrix.target }}.tar.gz
-          if-no-files-found: error
-
-  build-desktop:
-    needs: verify-version
-    name: Package desktop (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
           - os: macos-latest
             target: aarch64-apple-darwin
             package: Oven-macOS-arm64.zip
@@ -127,105 +65,24 @@ jobs:
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
             package: Oven-Windows-arm64.exe
-    env:
-      BUILD_TARGET: ${{ matrix.target }}
-      RUSTFLAGS: ${{ startsWith(matrix.os, 'windows') && '-C target-feature=+crt-static' || '' }}
-      CFLAGS_x86_64_pc_windows_msvc: /MT
-      CFLAGS_aarch64_pc_windows_msvc: -fms-runtime-lib=static
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
-    steps:
-      - uses: actions/checkout@v7
+    uses: ./.github/workflows/release-target.yml
+    with:
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+      zig-target: ${{ matrix.zig_target || matrix.target }}
+      package: ${{ matrix.package || '' }}
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.100.1"
-
-      - name: Cache Cargo dependencies and desktop release builds
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git/db
-            target/desktop/release/build
-            target/desktop/release/deps
-            target/desktop/release/.fingerprint
-          key: desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/**/Cargo.toml') }}
-          restore-keys: |
-            desktop-release-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
-
-      - name: Locate Windows SDK shader compiler
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $architectures = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64', 'x64' } else { 'x64' }
-          foreach ($arch in $architectures) {
-            $fxc = Get-ChildItem -ErrorAction SilentlyContinue "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\$arch\fxc.exe" |
-              Sort-Object FullName | Select-Object -Last 1
-            if ($fxc) { break }
-          }
-          if (!$fxc) { throw "Install the Windows SDK with fxc.exe" }
-          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
-          $fxc.DirectoryName >> $env:GITHUB_PATH
-
-      - name: Build Windows desktop and CLI
-        if: runner.os == 'Windows'
-        run: cargo build --release --locked -p oven-desktop -p oven-cli
-
-      - name: Build Windows installer
-        if: runner.os == 'Windows'
-        run: ./crates/desktop/app/package/windows.ps1
-
-      - name: Build macOS CLI and app bundle
-        if: runner.os == 'macOS'
-        run: crates/desktop/app/package/macos.sh
-
-      - name: Archive Windows CLI
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $dir = "dist/oven-$env:BUILD_TARGET"
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Copy-Item "$env:CARGO_TARGET_DIR/release/oven.exe" "$dir/oven.exe"
-          Compress-Archive -Path $dir -DestinationPath "oven-$env:GITHUB_REF_NAME-$env:BUILD_TARGET.zip"
-
-      - name: Archive macOS CLI
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          mkdir -p "dist/oven-$BUILD_TARGET"
-          cp "$CARGO_TARGET_DIR/release/oven" "dist/oven-$BUILD_TARGET/"
-          tar -C dist -czf "oven-$GITHUB_REF_NAME-$BUILD_TARGET.tar.gz" "oven-$BUILD_TARGET"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: oven-${{ matrix.target }}
-          path: oven-*-${{ matrix.target }}.*
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: oven-desktop-${{ runner.os }}-${{ runner.arch }}
-          path: target/desktop/release/${{ matrix.package }}
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    name: Publish release
-    needs: [build, build-desktop]
+  promote:
+    name: Promote the complete release
+    needs: target
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: oven-*
-          path: artifacts
-          merge-multiple: true
-
-      - name: Upload release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*
-          generate_release_notes: false
-          fail_on_unmatched_files: true
+      - name: Make the complete release eligible for automatic updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          id=$(gh release view "$GITHUB_REF_NAME" --json databaseId --jq .databaseId)
+          gh api --method PATCH "repos/$GH_REPO/releases/$id" -F prerelease=false -f make_latest=legacy --silent
