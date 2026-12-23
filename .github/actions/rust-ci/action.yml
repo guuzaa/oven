@@ -1,0 +1,28 @@
+name: Set up Rust CI
+description: Use rust-toolchain.toml and restore dependencies built on master
+inputs:
+  cache:
+    description: Build family and task, or empty for a quick check
+    default: ""
+  target:
+    description: Cargo target directory relative to the repository
+    default: target
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # Keep debug assertions enabled for GPUI element selectors.
+        echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"
+        echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
+        echo "CARGO_INCREMENTAL=0" >> "$GITHUB_ENV"
+        echo "CARGO_TERM_COLOR=always" >> "$GITHUB_ENV"
+        rustc --version --verbose
+    - if: inputs.cache != ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}
+        workspaces: . -> ${{ inputs.target }}
+        cache-bin: false
+        cache-workspace-crates: false
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}

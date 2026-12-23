@@ -10,21 +10,59 @@ on:
       - "*.md"
   pull_request:
     branches: [master]
-    paths-ignore:
-      - "docs/**"
-      - "scripts/**"
-      - "web/**"
-      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      cli: ${{ steps.matrix.outputs.cli }}
+      desktop: ${{ steps.matrix.outputs.desktop }}
+      bench: ${{ steps.matrix.outputs.bench }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The merge commit and both parents allow a diff against the PR base.
+          fetch-depth: 2
+      - run: python3 -B -m unittest discover -s .github/ci
+      - id: matrix
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/ci/plan.py | tee -a "$GITHUB_OUTPUT"
+
+  quick:
+    needs: plan
+    if: needs.plan.outputs.cli != '[]' || needs.plan.outputs.desktop != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-ci
+      - run: cargo fmt --all --check
+      - if: needs.plan.outputs.desktop != '[]'
+        run: cargo test --locked -p oven-editor
+
+  clippy:
+    needs: plan
+    if: needs.plan.outputs.cli != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-ci
+        with:
+          cache: cli-clippy
+      - run: cargo clippy --locked --all-targets
+
   build:
+    needs: plan
+    if: needs.plan.outputs.cli != '[]'
     runs-on: ${{ matrix.os }}
     env:
       RUSTFLAGS: ${{ startsWith(matrix.os, 'windows') && '-C target-feature=+crt-static' || '' }}
@@ -33,27 +71,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+        os: ${{ fromJSON(needs.plan.outputs.cli) }}
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-ci
         with:
-          toolchain: "1.100.1"
-          components: rustfmt, clippy
-
-      - name: Cargo cache
-        uses: actions/cache@v5
-        with:
-          path: ~/.cargo/registry
-          key: ${{ matrix.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-              ${{ matrix.os }}-cargo-
-
-      - name: Check formatting
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo fmt --all --check
+          cache: cli-test
 
       - name: Build on ${{ matrix.os }}
         run: cargo build --locked
@@ -71,6 +94,10 @@ jobs:
       - name: Run tests on ${{ matrix.os }}
         run: cargo test --locked
 
-      - name: Run clippy
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo clippy --locked --all-targets 2>&1
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop != '[]'
+    uses: ./.github/workflows/desktop-smoke.yml
+    with:
+      platforms: ${{ needs.plan.outputs.desktop }}
+      bench: ${{ fromJSON(needs.plan.outputs.bench) }}

@@ -843,12 +843,16 @@ user's certificate store and pass `-Distribution`. It signs both executables, th
 uninstaller and checks the executables and installer for valid signatures,
 timestamps and expected signer. Keep the private key in the signing environment.
 
-[Desktop smoke](../.github/workflows/desktop-smoke.yml) tests `oven-desktop`,
-`oven-editor`, `oven-ui`, `oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
-debug settings. This enables GPUI's element selectors for layout and click
-tests. The workflow also runs Clippy on Windows and compiles the render
-benchmark on all three platforms without launching it. Packaging is off by
-default. On manual runs, select `check-package` to run the
+[Rust CI](../.github/workflows/ci.yml) selects [desktop smoke](../.github/workflows/desktop-smoke.yml)
+jobs for pull requests. The full matrix tests `oven-desktop`, `oven-editor`,
+`oven-ui` and `oven-icons` on Windows x64, Ubuntu x64 and macOS. Debug
+assertions keep GPUI's element selectors available for layout and click tests.
+Windows Clippy runs in parallel. The full matrix also compiles the render
+benchmark on all three platforms without launching it. The default workspace
+tests cover `oven-llm`.
+
+Packaging is off by default. When running Desktop smoke manually, select
+`check-package` to run the
 [package test](../crates/desktop/app/tests/package/mod.rs) on macOS and
 Windows x64. It launches the packaged application with `--window-check`
 to verify startup and shutdown.

@@ -7,62 +7,40 @@ on:
         description: Build and launch the packaged app on macOS and Windows
         type: boolean
         default: false
-  push:
-    branches: [master]
-    paths:
-      [
-        "crates/**",
-        "runtime/**",
-        "examples/plugins/**",
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        ".github/workflows/desktop-smoke.yml",
-      ]
-  pull_request:
-    paths:
-      [
-        "crates/**",
-        "runtime/**",
-        "examples/plugins/**",
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        ".github/workflows/desktop-smoke.yml",
-      ]
+  workflow_call:
+    inputs:
+      platforms:
+        description: JSON array of runner labels
+        required: true
+        type: string
+      bench:
+        required: true
+        type: boolean
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   smoke:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-24.04]
+        os: ${{ fromJSON(inputs.platforms || '["ubuntu-24.04","windows-latest","macos-latest"]') }}
+        task: [test, clippy]
+        exclude:
+          - os: ubuntu-24.04
+            task: clippy
+          - os: macos-latest
+            task: clippy
     runs-on: ${{ matrix.os }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/desktop
     steps:
       - uses: actions/checkout@v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust-ci
         with:
-          toolchain: "1.100.1"
-          components: clippy
-
-      - name: Cache Cargo registry for desktop smoke
-        uses: actions/cache@v5
-        with:
-          path: ~/.cargo/registry
-          key: desktop-debug-${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            desktop-debug-${{ runner.os }}-${{ runner.arch }}-cargo-
+          cache: desktop-${{ matrix.task }}
+          target: target/desktop
 
       - name: Install Ubuntu desktop build dependencies
         if: runner.os == 'Linux'
@@ -85,17 +63,19 @@ jobs:
           $fxc.DirectoryName >> $env:GITHUB_PATH
 
       - name: Lint Windows desktop code and tests
-        if: runner.os == 'Windows'
+        if: matrix.task == 'clippy'
         run: cargo clippy --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons --all-targets -- -D warnings
 
-      - name: Test desktop scenarios and model encoders
-        run: cargo test --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons -p oven-llm
+      - name: Test desktop scenarios
+        if: matrix.task == 'test'
+        run: cargo test --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons
 
       - name: Compile the native render benchmark without opening a window
+        if: matrix.task == 'test' && (inputs.bench || github.event_name == 'workflow_dispatch')
         run: cargo test --locked -p oven-desktop --bench render --no-run
 
       - name: Verify the packaged application in a temporary workspace
-        if: inputs.check-package && runner.os != 'Linux'
+        if: matrix.task == 'test' && inputs.check-package && runner.os != 'Linux'
         shell: bash
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
