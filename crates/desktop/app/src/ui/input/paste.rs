@@ -1,7 +1,7 @@
 use gpui::{App, ClipboardEntry, ClipboardItem};
 use oven_app::images::ClipboardImages;
 
-pub(super) fn take(item: &mut ClipboardItem, _cx: &App) -> Option<ClipboardImages> {
+pub(super) fn take(item: &mut ClipboardItem, mixed: bool, _cx: &App) -> Option<ClipboardImages> {
     let mut images = Vec::new();
     let mut paths = Vec::new();
     for entry in &mut item.entries {
@@ -18,6 +18,9 @@ pub(super) fn take(item: &mut ClipboardItem, _cx: &App) -> Option<ClipboardImage
     #[cfg(target_os = "macos")]
     if paths.is_empty() && !_cx.is_test() {
         return ClipboardImages::macos_bitmaps();
+    }
+    if mixed && !paths.is_empty() {
+        return Some(ClipboardImages::Files(paths));
     }
     ClipboardImages::from_paths(paths)
 }

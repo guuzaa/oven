@@ -22,10 +22,12 @@ impl Token {
         }
         let path = &text[start + 1..];
         let (query, end) = if let Some(quoted) = path.strip_prefix('"') {
-            let len = quoted.find(['"', '\n']).unwrap_or(quoted.len());
+            let len = quoted.find(['"', '\n', '\u{fffc}']).unwrap_or(quoted.len());
             (&quoted[..len], start + 2 + len)
         } else {
-            let len = path.find(char::is_whitespace).unwrap_or(path.len());
+            let len = path
+                .find(|c: char| c.is_whitespace() || c == '\u{fffc}')
+                .unwrap_or(path.len());
             (&path[..len], start + 1 + len)
         };
         if cursor > end {
@@ -97,7 +99,7 @@ impl Chat {
             return vec![];
         };
         if self.composer.commands_hidden
-            || !self.composer.attachments.is_empty()
+            || !field.items.is_empty()
             || self
                 .frame
                 .plugin_review
@@ -277,7 +279,21 @@ impl Desktop {
         let (range, insert) = token.replacement(&field.text, path);
         m.close();
         draft.update(cx, |f, cx| {
-            f.replace_bytes(range, &insert, w, cx);
+            if path.ends_with('/') {
+                f.replace_bytes(range, &insert, w, cx);
+            } else {
+                use crate::ui::input::inline::{Fragment, Item};
+                let mut data = Fragment::default();
+                data.push(Item::File {
+                    path: c.root.join(path),
+                    bytes: None,
+                });
+                if insert.ends_with(' ') {
+                    data.text.push(' ');
+                }
+                f.insert_fragment(range, data, cx);
+                w.notify_text_input_changed(&f.focus);
+            }
             f.focus.focus(w, cx);
         });
         cx.notify();

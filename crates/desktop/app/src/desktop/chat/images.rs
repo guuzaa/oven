@@ -110,12 +110,18 @@ impl Desktop {
         let entries = self.pictures.entries.get_mut();
         let expired = entries.extract_if(.., |entry| match entry.key.thumbnail {
             None => self.preview.as_ref() != Some(&entry.key.image),
-            Some(Thumbnail::History) => chat.is_none_or(|c| c.frame.history.rows.is_empty()),
-            Some(Thumbnail::Draft) => {
-                chat.is_none_or(|c| !c.composer.attachments.images.contains(&entry.key.image))
+            Some(Thumbnail::History) => {
+                chat.is_none_or(|c| c.frame.history.rows.is_empty() && c.frame.live.is_empty())
             }
+            Some(Thumbnail::Draft) => chat.is_none_or(|c| {
+                !c.composer
+                    .draft
+                    .read(cx)
+                    .images()
+                    .any(|i| i == &entry.key.image)
+            }),
         });
-        for entry in expired {
+        for entry in expired.collect::<Vec<_>>() {
             entry.remove(cx);
         }
     }
@@ -194,6 +200,7 @@ pub(in crate::desktop) fn image_thumbnail(
         .child(
             picture(image.clone(), Some(thumbnail), lang, view.clone())
                 .w(dimensions.width)
+                .max_w_full()
                 .h(dimensions.height),
         )
         .on_click(move |_, _, cx| {
@@ -263,9 +270,10 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let k = &e.keystroke;
-        if self.preview.is_some() {
+        if self.preview.is_some() || self.text_preview.is_some() {
             if k.key == "escape" {
                 self.preview = None;
+                self.text_preview = None;
                 cx.notify();
             }
             cx.stop_propagation();

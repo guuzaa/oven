@@ -548,12 +548,16 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
         c.frame.levels.model = "provider/long-name".repeat(12);
         c.frame.levels.provider.has_api_key = true;
         c.composer
-            .attachments
-            .images
-            .push(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap());
-        c.composer
             .draft
             .update(cx, |f, cx| f.set("line\n".repeat(8), cx));
+        c.composer.draft.update(cx, |f, cx| {
+            f.insert_item(
+                crate::ui::input::inline::Item::Image(
+                    oven_app::images::from_bytes(include_bytes!("button.png")).unwrap(),
+                ),
+                cx,
+            )
+        });
     });
     ui.step(|_, _, _| {});
     assert!(ui.cx.debug_bounds("chat-title").is_none());
@@ -569,7 +573,7 @@ fn model_menu_clears_multiline_draft_and_attachments(cx: &mut TestAppContext) {
     ui.cx.simulate_click(remove.center(), Default::default());
     ui.step(|s, _, cx| {
         let composer = &s.chats[&s.active.unwrap()].composer;
-        assert!(composer.attachments.images.is_empty() && s.preview.is_none());
+        assert!(composer.draft.read(cx).images().next().is_none() && s.preview.is_none());
         assert_eq!(composer.draft.read(cx).text, "line\n".repeat(8));
     });
 }
@@ -628,8 +632,15 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
             let file = bounds(&mut ui.cx, "attachment-file-0");
             assert!(file.is_contained_within(&composer));
             assert!(file.size.width <= px(204.));
-            assert!(bounds(&mut ui.cx, "remove-file-0").is_contained_within(&composer));
-            assert!(bounds(&mut ui.cx, "remove-image-0").right() <= file.left());
+            let close = bounds(&mut ui.cx, "remove-file-0");
+            assert!(close.is_contained_within(&composer));
+            assert!(
+                file.right() + px(3.) <= close.left(),
+                "file label {file:?} and × {close:?}"
+            );
+            let image = bounds(&mut ui.cx, "preview-image-0");
+            assert!(image.right() + px(3.) <= bounds(&mut ui.cx, "remove-image-0").left());
+            assert!(image.left() >= close.right());
         }
     }
     let file = bounds(&mut ui.cx, "attachment-file-0");
@@ -641,20 +652,20 @@ fn attachment_cards_fit_and_file_only_messages_restore_after_failure(cx: &mut Te
         assert!(!chat.can_drop_local_state(cx));
         assert!(chat.can_submit_message(cx));
         chat.send(cx);
-        assert!(chat.composer.attachments.is_empty());
+        assert!(chat.composer.draft.read(cx).items.is_empty());
         assert!(matches!(rx.try_recv(), Ok(Command::Submit {input: Input::Chat(text)}) if text == format!("@\"{name}\"")));
         let mut frame = chat.frame.clone();
         frame.commands_processed += 1;
         frame.error = Some(Arc::new("refused".to_owned().into()));
         chat.update(frame, cx);
-        assert_eq!(chat.composer.attachments.files.len(), 1);
-        assert!(chat.composer.draft.read(cx).text.is_empty());
+        assert_eq!(chat.composer.draft.read(cx).items.len(), 1);
+        assert_eq!(chat.composer.draft.read(cx).text,crate::ui::input::inline::OBJECT);
     });
     ui.step(|_, _, _| {});
     let remove = bounds(&mut ui.cx, "remove-file-0");
     ui.cx.simulate_click(remove.center(), Default::default());
     ui.chat(|chat, _, cx| {
-        assert!(chat.composer.attachments.is_empty());
+        assert!(chat.composer.draft.read(cx).items.is_empty());
         assert!(!chat.can_submit_message(cx));
     });
 }
@@ -702,4 +713,68 @@ fn loading_surfaces_follow_navigation_and_do_not_delay_ready_chats(cx: &mut Test
     ui.step(|_, _, _| {});
     assert!(ui.cx.debug_bounds("chat-skeleton").is_none());
     bounds(&mut ui.cx, "composer");
+}
+
+#[gpui::test]
+fn expanded_composer_reverses_in_place_with_resized_chat_and_workspace(cx: &mut TestAppContext) {
+    let mut ui = active(cx);
+    ui.cx.simulate_resize(size(px(1680.), px(900.)));
+    ui.cx.simulate_keystrokes("secondary-shift-b k");
+    ui.advance_frame(320);
+    let dock = bounds(&mut ui.cx, "workspace");
+    let sidebar = bounds(&mut ui.cx, "sidebar");
+    let initial = bounds(&mut ui.cx, "composer");
+    let handle = bounds(&mut ui.cx, "chat-right").center();
+    let end = handle - gpui::point(px(120.), px(0.));
+    let left = gpui::MouseButton::Left;
+    ui.cx.simulate_mouse_down(handle, left, Default::default());
+    ui.cx.simulate_mouse_move(end, left, Default::default());
+    ui.cx.simulate_mouse_up(end, left, Default::default());
+    ui.chat(|c, w, cx| c.composer.draft.read(cx).focus.clone().focus(w, cx));
+    ui.cx.simulate_input("需求\n第一行\n第二行");
+    let compact = bounds(&mut ui.cx, "composer");
+    assert!(compact.size.width < initial.size.width);
+    assert!(compact.size.height > initial.size.height);
+    let button = bounds(&mut ui.cx, "expand-composer");
+    let toggle = bounds(&mut ui.cx, "expand-composer").center();
+    ui.cx.simulate_click(toggle, Default::default());
+    ui.advance_frame(48);
+    let moving = bounds(&mut ui.cx, "composer");
+    assert!(moving.top() < compact.top());
+    ui.cx.simulate_keystrokes("escape");
+    assert_eq!(bounds(&mut ui.cx, "composer"), moving);
+    ui.advance_frame(80);
+    let returning = bounds(&mut ui.cx, "composer");
+    assert!(returning.top() > moving.top() && returning.top() < compact.top());
+    let toggle = bounds(&mut ui.cx, "expand-composer").center();
+    ui.cx.simulate_click(toggle, Default::default());
+    assert_eq!(bounds(&mut ui.cx, "composer"), returning);
+    ui.advance_frame(80);
+    assert!(bounds(&mut ui.cx, "composer").top() < returning.top());
+    let toggle = bounds(&mut ui.cx, "expand-composer").center();
+    ui.cx.simulate_click(toggle, Default::default());
+    ui.advance_frame(320);
+    assert_eq!(bounds(&mut ui.cx, "composer"), compact);
+
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    let toggle = bounds(&mut ui.cx, "expand-composer").center();
+    ui.cx.simulate_click(toggle, Default::default());
+    let open = bounds(&mut ui.cx, "composer");
+    let header = bounds(&mut ui.cx, "chat-header");
+    assert!(open.top() >= header.bottom() && open.top() < moving.top());
+    for card in [moving, returning, open] {
+        assert_eq!(card.left(), compact.left());
+        assert_eq!(card.right(), compact.right());
+        assert_eq!(card.bottom(), compact.bottom());
+    }
+    let restore = bounds(&mut ui.cx, "expand-composer");
+    assert_eq!(restore.right(), button.right());
+    assert_eq!(restore.top() - open.top(), button.top() - compact.top());
+    assert!(restore.top() < open.top() + px(16.));
+    assert_eq!(bounds(&mut ui.cx, "workspace"), dock);
+    assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
+    ui.advance_frame(32);
+    assert_eq!(bounds(&mut ui.cx, "composer"), open);
+    ui.cx.simulate_keystrokes("escape");
+    assert_eq!(bounds(&mut ui.cx, "composer"), compact);
 }

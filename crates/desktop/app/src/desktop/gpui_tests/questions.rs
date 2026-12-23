@@ -136,6 +136,8 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
     let (mut ui, request, mut rx) = question(cx);
     let compact = ui.chat(|c, _, _| c.prompt.question.bounds().size);
     toggle_composer(&mut ui);
+    ui.advance_frame(320);
+    ui.chat(|c, _, _| assert_eq!(c.prompt.question.bounds().size.width, compact.width));
     for appearance in [Appearance::Light, Appearance::Dark] {
         ui.cx.update(|_, cx| {
             cx.set_global(General {
@@ -154,7 +156,8 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
                 let choices = c.prompt.options.bounds();
                 let answer = c.prompt.answer.read(cx);
                 assert!(
-                    question.size.width > compact.width && question.size.height > compact.height
+                    question.size.height > compact.height,
+                    "{question:?} {compact:?}"
                 );
                 assert!(question.bottom() <= choices.top());
                 assert!(choices.bottom() <= answer.bounds().top());
@@ -183,13 +186,26 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
 fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_keystrokes("a b left");
-    toggle_composer(&mut ui);
     for size in [
         crate::minimum_size(),
         gpui::size(px(1080.), px(760.)),
         gpui::size(px(1920.), px(1200.)),
     ] {
         ui.cx.simulate_resize(size);
+        let compact = ui.cx.debug_bounds("composer").unwrap();
+        let anchor = ui.cx.debug_bounds("expand-composer").unwrap();
+        let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
+        toggle_composer(&mut ui);
+        ui.advance_frame(48);
+        let moving = ui.cx.debug_bounds("composer").unwrap();
+        assert!(moving.top() < compact.top(), "{moving:?} {compact:?}");
+        let button = ui.cx.debug_bounds("expand-composer").unwrap();
+        assert_eq!(button.right(), anchor.right());
+        assert_eq!(
+            button.top() - ui.cx.debug_bounds("composer").unwrap().top(),
+            anchor.top() - compact.top()
+        );
+        ui.advance_frame(300);
         ui.chat(|c, _, cx| {
             let input = c.composer.draft.read(cx).bounds();
             assert!(input.top() >= px(crate::ui::HEADER));
@@ -197,15 +213,42 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
         });
         let card = ui.cx.debug_bounds("composer").unwrap();
         assert!(card.top() >= px(crate::ui::HEADER));
-        assert!(card.bottom() <= size.height - px(48.));
-        assert!(card.size.width <= px(crate::ui::CONTENT));
-        assert!(card.size.height <= px(640.));
-        assert!((card.center().x - size.width * 0.5).abs() <= px(1.));
-        let toggle = ui.cx.debug_bounds("expand-composer").unwrap();
-        assert!(toggle.is_contained_within(&card));
+        assert!(card.top() < moving.top());
+        for b in [moving, card] {
+            assert_eq!(b.left(), compact.left());
+            assert_eq!(b.size.width, compact.size.width);
+            assert_eq!(b.bottom(), compact.bottom());
+        }
+        assert_eq!(ui.cx.debug_bounds("sidebar"), Some(sidebar));
+        assert!(card.size.height >= size.height - px(140.));
+        let toolbar = ui.cx.debug_bounds("format-bar").unwrap();
+        assert!(toolbar.is_contained_within(&card));
+        let button = ui.cx.debug_bounds("expand-composer").unwrap();
+        assert_eq!(button.right(), anchor.right());
+        assert_eq!(
+            button.top() - ui.cx.debug_bounds("composer").unwrap().top(),
+            anchor.top() - compact.top()
+        );
+        toggle_composer(&mut ui);
+        ui.advance_frame(48);
+        let closing = ui.cx.debug_bounds("composer").unwrap();
+        assert!(card.top() < closing.top() && closing.top() < compact.top());
+        assert_eq!(closing.bottom(), compact.bottom());
+        ui.advance_frame(300);
+        assert_eq!(ui.cx.debug_bounds("composer"), Some(compact));
     }
+    toggle_composer(&mut ui);
+    ui.advance_frame(300);
     ui.cx.simulate_keystrokes("shift-enter");
     toggle_composer(&mut ui);
+    ui.advance_frame(190);
+    let settling = ui.cx.debug_bounds("composer").unwrap();
+    ui.advance_frame(150);
+    let compact = ui.cx.debug_bounds("composer").unwrap();
+    assert!(
+        (settling.top() - compact.top()).abs() <= px(6.),
+        "{settling:?} {compact:?}"
+    );
     ui.cx.simulate_keystrokes("x");
     ui.chat(|c, _, cx| {
         assert!(!c.composer.expanded);
@@ -366,4 +409,21 @@ fn escape_closes_search_and_panel_before_cancelling_once(cx: &mut TestAppContext
         assert!(matches!(rx.try_recv(), Ok(Command::Cancel { turn_id }) if Some(turn_id) == turn));
         assert!(rx.try_recv().is_err());
     });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn copying_an_error_keeps_the_banner_and_actions_visible(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let details = "模拟错误详情\n".repeat(60);
+    ui.step(|s, _, _| s.error = Some(details.clone().into()));
+    let copy = ui.cx.debug_bounds("copy-open-error").unwrap();
+    ui.cx.simulate_click(copy.center(), Default::default());
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), details);
+    let feedback = ui.cx.debug_bounds("copied-toast").unwrap();
+    let banner = ui.cx.debug_bounds("global-toast").unwrap();
+    assert!(feedback.bottom() <= banner.top());
+    ui.advance_frame(1600);
+    assert!(ui.cx.debug_bounds("copied-toast").is_none());
+    assert_eq!(ui.cx.debug_bounds("copy-open-error").unwrap(), copy);
 }

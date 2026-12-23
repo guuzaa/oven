@@ -406,7 +406,6 @@ impl Desktop {
         if !(chat.panel() == Panel::Trace
             || chat.panel() == Panel::Chat
                 && chat.dock.open
-                && !chat.composer.expanded
                 && chat.dock.active == Some(Tool::Trace))
         {
             return;

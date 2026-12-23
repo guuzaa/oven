@@ -370,9 +370,11 @@ and requests confirmation for command execution.
 | Open settings | ⌘, | Ctrl+, |
 | Save in Settings → User configuration | ⌘S | Ctrl+S |
 | New chat in the current project | ⌘N | Ctrl+N |
-| Show or hide the sidebar | ⌘B | Ctrl+B |
+| Show or hide the sidebar when no draft text is selected | ⌘B | Ctrl+B |
+| Bold, italicize or mark selected draft text as inline code | ⌘B, ⌘I, ⌘E | Ctrl+B, Ctrl+I, Ctrl+E |
 | Find a project or chat | ⌘F | Ctrl+F |
-| Send or open the selected search result | Enter | Enter |
+| Send a compact draft or open the selected search result | Enter | Enter |
+| Send an expanded draft | ⌘Enter | Ctrl+Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
 | Select all, copy, cut, paste | ⌘A, ⌘C, ⌘X, ⌘V | Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V |
 | Undo a text edit | ⌘Z | Ctrl+Z |
@@ -420,19 +422,69 @@ search field clears the filter and restores the project list's previous
 scroll position. If search opened a hidden sidebar, it hides again when
 you leave search.
 
-Use the paperclip or drop files onto the composer. You can also paste a
-screenshot or copied PNG or JPEG files with **⌘V** on macOS or **Ctrl+V**
-on Windows and Linux. Attach up to four images per message. Click a thumbnail
-to enlarge it. To close the preview, click the upper-right × or the backdrop,
-or press Esc. Use the × on a thumbnail to remove it before sending. Unsent
-images stay in memory, and removing a thumbnail leaves the source file intact.
+### Compose a message
+
+Select draft text to open the formatting toolbar near the selection.
+Open **H** to choose **Heading 1**, **Heading 2**, **Heading 3** or
+**Body text**. The button shows the current heading level. The toolbar
+also offers bold, italics, strikethrough, inline code, fenced code blocks,
+block quotes and lists. Switching between
+bulleted, numbered and task lists replaces the existing markers. Use the
+same list format again to remove it. Click a task checkbox to toggle the
+corresponding Markdown marker. Undo, redo and copy preserve the source.
+
+Start a line with `# `, `## ` or `### ` for three distinct heading sizes.
+Rich text hides heading prefixes and paired emphasis, strikethrough and
+inline code markers. Code uses a fixed-width font. Add a language name
+after the opening fence for syntax highlighting. Choose **MD** in the
+expanded editor to edit the source with all markers visible. Choose it
+again to return to rich text. Both views send the same Markdown source.
+
+Use **Expand editor** in the upper right to float the draft over the
+conversation up to its header. The editor and the Git and token usage bar
+use solid white backgrounds in light mode and the current page color in dark mode.
+The editor keeps its width and bottom edge, with the formatting toolbar
+visible above the text. The sidebar and workspace stay in place. Expanding
+and collapsing respect the system setting for reduced motion.
+
+In the expanded editor, Enter continues a list or quote, increments
+numbered items and starts new tasks unchecked. Press Enter on an empty
+item to exit, or Shift+Enter for a plain line break. Send with **⌘Enter** on macOS or **Ctrl+Enter** on
+Windows and Linux. **Esc** returns to the compact draft. Both views share
+the selection, attachments and undo history.
+
+Select text in an answer and choose **Quote** to insert it at the draft
+caret and focus the composer. The conversation stays in place so you can
+quote more passages and type between them before sending. Each quote
+includes the full selection, even when its preview is short.
+
+Quotes, files, images and long pastes appear in the text. Move across one
+with the arrow keys, select and cut it, or remove it with ×, Backspace or
+Delete. Undo restores the item. A blue highlight marks each quoted range
+while it is in the draft. Quoting the same range again reuses its item.
+Identical words at different positions are separate quotes. Click a quote
+to reveal its source, including inside a folded answer. If the original
+is unavailable, the saved excerpt opens instead. Click a paste to read it.
+Pastes exceeding six lines or 4,096 characters occupy one item in the draft.
+To edit a long paste, click it and choose **Expand to edit**. This puts
+the text back into the draft and opens the expanded editor. Undo restores
+the item. Sending a collapsed paste includes its full text.
+
+Use the paperclip, drop files onto the composer or paste copied files or
+screenshots with **⌘V** on macOS or **Ctrl+V** on Windows and Linux. Click
+a thumbnail to enlarge it and press Esc to close the preview. Up to four
+PNG or JPEG images can travel with a message. When images appear between
+words or you attach multiple images, the prompt uses numbered markers in
+the same order as the attachments. A single image at the end keeps the
+original caption. Removing an image leaves its source file intact.
 Follow-up prompts send the images still in context to the selected model.
 For backup, keep the [attachment directory](image-input.md) with the JSONL file.
 
-Other files add a path reference to the message. The agent can use tools to
-read the file if it has access. Files inside the project use relative paths.
-For files outside the project, the full path goes into the message and chat
-history. Hover over the file card to check the path before sending.
+Other files add a path reference to the message. Choosing a file from
+`@` completions also inserts a path, including for an image. The agent can
+use tools to read the file if it has access. Files inside the project use
+relative paths. For files outside the project, the full path goes into
+the message and chat history. Hover over a file to check its path.
 
 The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent projects in `~/.oven/desktop-projects.json`. If there is room,
@@ -455,8 +507,10 @@ code blocks and table cells. After clicking text, press **⌘A** on macOS or
 **Ctrl+A** on Windows and Linux to select the whole reply. Press **Esc** to
 clear the selection. Copied table cells are separated by tabs.
 
-Right-click a message to copy it or a selected passage. In an input field,
-right-click to paste, or select text to also see Cut and Copy. Choose
+Right-click a message to copy it or a selected passage. Copying a selection
+in the conversation or a diff clears the highlight and briefly shows **Copied**.
+In an editable field, copying keeps the selection. Right-click to paste,
+or select text to also see Cut and Copy. Choose
 **Branch from here** below a saved answer to start a new chat ending with
 that answer, even while a later response is streaming.
 
@@ -475,6 +529,24 @@ copies the original message. Code blocks show the language when supplied
 and have their own copy button. Use Page Up and Page Down in the conversation
 or file list. During a pending request these keys scroll the question.
 Hold Shift to scroll the options independently.
+
+### Read and export answers
+
+Hover over a completed answer for its actions. Answers with at least 12
+lines or more than 600 characters can collapse to a three-line preview
+that keeps the Markdown formatting. Expand
+the answer to read it again. **Export Markdown** saves the full original
+answer to a new file, including code fences and image references. It skips
+tool output and thinking. Collapsing only changes the view.
+
+Click a project file link such as `[Notes](docs/notes.md)` or an inline
+code path such as `src/main.rs` to open it in the workspace editor. The
+usual project boundary, size and text file checks apply.
+
+Markdown images can refer to a PNG or JPEG inside the project or to
+`asset:<digest>` for an image attached to the current session. For HTTP and
+HTTPS images, review the host and choose **Load image** to contact it.
+Oven skips redirects. Click a rendered image to enlarge it.
 
 While a turn is running, the line above the composer shows its activity.
 When the agent writes a checklist, expand **Checklist** to see item status.
@@ -556,10 +628,13 @@ contain API keys.
 
 ## Source layout
 
-The root Cargo workspace groups three crates under [`crates/desktop/`](../crates/desktop/).
+The root Cargo workspace groups four crates under [`crates/desktop/`](../crates/desktop/).
 
 - [`app/`](../crates/desktop/app/) (`oven-desktop`) owns the native application,
   its tests and platform packaging scripts.
+- [`editor/`](../crates/desktop/editor/) (`oven-editor`) handles Markdown
+  formatting, list continuation and source-to-display offsets independently
+  of GPUI. The input field owns text, inline items, IME and undo.
 - [`ui/`](../crates/desktop/ui/) (`oven-ui`) provides shared GPUI components,
   the theme and translations. Add Chinese, English, Japanese and Korean labels
   in [`ui/src/i18n.rs`](../crates/desktop/ui/src/i18n.rs).
@@ -582,7 +657,7 @@ Within `app/`, the source is organized by responsibility.
 ## Build and test
 
 ```sh
-cargo test --locked -p oven-desktop -p oven-ui -p oven-icons
+cargo test --locked -p oven-desktop -p oven-editor -p oven-ui -p oven-icons
 cargo test --locked -p oven-desktop scenarios::
 ```
 
@@ -769,7 +844,7 @@ uninstaller and checks the executables and installer for valid signatures,
 timestamps and expected signer. Keep the private key in the signing environment.
 
 [Desktop smoke](../.github/workflows/desktop-smoke.yml) tests `oven-desktop`,
-`oven-ui`, `oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
+`oven-editor`, `oven-ui`, `oven-icons` and `oven-llm` on Windows x64, Ubuntu x64 and macOS using Cargo's default
 debug settings. This enables GPUI's element selectors for layout and click
 tests. The workflow also runs Clippy on Windows and compiles the render
 benchmark on all three platforms without launching it. Packaging is off by

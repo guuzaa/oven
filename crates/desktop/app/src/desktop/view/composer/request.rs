@@ -11,12 +11,10 @@ impl Desktop {
         // Reserve room for multiline answers and diagnostics at minimum height.
         let height = w.viewport_size().height;
         let limit = (height * 0.5 - px(238.)).clamp(px(52.), px(112.));
-        let (question_height, options_height) = if c.composer.expanded {
-            let height = expanded_height(w);
-            (height * 0.35, height * 0.2)
-        } else {
-            (limit, limit)
-        };
+        let progress = self.chat_layout.editor.fraction();
+        let height = expanded_height(w);
+        let question_height = limit + (height * 0.35 - limit) * progress;
+        let options_height = limit + (height * 0.2 - limit) * progress;
         let mut choices = column()
             .flex_shrink_0()
             .id("options")
@@ -70,6 +68,7 @@ impl Desktop {
             .child(
                 bar()
                     .px_2()
+                    .when(p.free, |b| b.pr(px(32.)))
                     .child(
                         div()
                             .text_color(rgb(t.accent))

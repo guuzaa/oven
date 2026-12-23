@@ -76,6 +76,8 @@ pub struct Desktop {
     workspace_return: Option<WeakFocusHandle>,
     pictures: images::Pictures,
     preview: Option<oven_llm::ImageRef>,
+    text_preview: Option<view::TextPreview>,
+    copy_feedback: Option<Task<()>>,
 }
 
 impl Desktop {

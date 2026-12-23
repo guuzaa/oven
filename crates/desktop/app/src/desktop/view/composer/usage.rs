@@ -203,6 +203,11 @@ impl Desktop {
         bar()
             .w_full()
             .h(px(USAGE_HEIGHT))
+            .debug_selector(|| "composer-usage".into())
+            .block_mouse_except_scroll()
+            .bg(rgb(t.composer_background()))
+            .text_color(rgb(t.ink))
+            .rounded_full()
             .px_1()
             .gap_1()
             .when_some(self.git_branch.clone(), |b, branch| {

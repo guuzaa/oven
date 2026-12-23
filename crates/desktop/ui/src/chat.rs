@@ -46,7 +46,8 @@ impl Theme {
         let radius = px(22.);
         column()
             .rounded(radius)
-            .bg(rgb(self.page))
+            .bg(rgb(self.composer_background()))
+            .text_color(rgb(self.ink))
             .shadow(vec![BoxShadow {
                 inset: false,
                 color: black().opacity(0.05),
@@ -122,5 +123,29 @@ impl Theme {
             )
             .child(settings)
             .child(usage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Theme;
+    use gpui::{Styled, WindowAppearance};
+
+    #[test]
+    fn floating_composer_keeps_its_surface_and_shadow() {
+        for preset in crate::theme::Preset::ALL {
+            for appearance in [WindowAppearance::Light, WindowAppearance::Dark] {
+                let theme = Theme::preset(appearance, preset);
+                let expected = match appearance {
+                    WindowAppearance::Dark => theme.page,
+                    _ => 0xffffff,
+                };
+                for focused in [true, false] {
+                    let mut card = theme.composer_card(focused);
+                    assert_eq!(card.style().background, Some(gpui::rgb(expected).into()));
+                    assert!(card.style().box_shadow.is_some());
+                }
+            }
+        }
     }
 }

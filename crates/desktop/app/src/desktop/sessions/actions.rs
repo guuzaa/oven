@@ -199,7 +199,7 @@ impl Desktop {
             || !self.navigation.opening.is_empty()
             || chats.iter().any(|id| {
                 let c = &self.chats[id];
-                !self.sidebar.idle(c) || c.notes.busy || c.composer.importing
+                !self.sidebar.idle(c) || c.notes.busy || c.composer.draft.read(cx).importing()
             })
         {
             self.error = Some(Key::ChatBusy.into());

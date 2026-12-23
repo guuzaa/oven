@@ -1,8 +1,15 @@
 //! Keep byte ranges local to each selectable block, even during streaming.
 use super::Theme;
-use gpui::{Div, FontStyle, FontWeight, HighlightStyle, StyledText, div, prelude::*, px, rgb};
+use gpui::{
+    Div, FontStyle, FontWeight, HighlightStyle, StrikethroughStyle, StyledText, div, prelude::*,
+    px, rgb,
+};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
-use std::{fmt::Write, ops::Range};
+use std::{
+    fmt::Write,
+    ops::Range,
+    path::{Component, Path, PathBuf},
+};
 
 pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
 
@@ -10,12 +17,14 @@ pub(super) type Styles = Vec<(Range<usize>, HighlightStyle)>;
 pub(super) struct RichText {
     pub text: String,
     pub styles: Styles,
+    pub files: Vec<(Range<usize>, PathBuf)>,
 }
 
 pub(super) enum Block {
     Text(RichText),
     Heading(HeadingLevel, RichText),
     Code(String, RichText),
+    Image(String, RichText),
     Table(Table),
 }
 
@@ -26,7 +35,155 @@ pub(super) struct Table {
     pub rows: Vec<Vec<RichText>>,
 }
 
+pub(super) fn local_path(dest: &str) -> Option<PathBuf> {
+    let dest = dest.split(['#', '?']).next()?;
+    let path = if dest.starts_with("file:") {
+        let url = url::Url::parse(dest).ok()?;
+        if url.host().is_some() {
+            return None;
+        }
+        url.to_file_path().ok()?
+    } else {
+        let plain = percent_encoding::percent_decode_str(dest)
+            .decode_utf8()
+            .ok()?;
+        let name = plain
+            .rsplit_once(':')
+            .filter(|(_, line)| !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()))
+            .map_or(plain.as_ref(), |(file, _)| file);
+        if name.starts_with("//")
+            || name.starts_with("\\\\")
+            || name.contains('\0')
+            || (name.contains(':') && !Path::new(name).is_absolute())
+        {
+            return None;
+        }
+        PathBuf::from(name)
+    };
+    if path.file_name().is_none() || path.components().any(|p| p == Component::ParentDir) {
+        return None;
+    }
+    Some(path.strip_prefix(".").unwrap_or(&path).to_owned())
+}
+
+#[derive(Default)]
+struct Attributes {
+    bold: usize,
+    italic: usize,
+    strike: usize,
+    quote: usize,
+}
+
 impl RichText {
+    fn list_item(&mut self, quote: usize, lists: &mut [Option<u64>]) {
+        if !self.text.is_empty() && !self.text.ends_with('\n') {
+            self.text.push('\n')
+        }
+        for _ in 0..quote {
+            self.text.push_str("│ ");
+        }
+        for _ in 1..lists.len() {
+            self.text.push_str("    ")
+        }
+        if let Some(Some(n)) = lists.last_mut() {
+            write!(self.text, "{n}.  ").unwrap();
+            *n += 1;
+        } else {
+            self.text.push_str("•  ")
+        }
+    }
+
+    fn task(&mut self, checked: bool, t: Theme) {
+        if let Some(before) = self.text.strip_suffix("•  ") {
+            self.text.truncate(before.len());
+        }
+        let start = self.text.len();
+        self.text.push(if checked { '☑' } else { '☐' });
+        self.styles.push((
+            start..self.text.len(),
+            HighlightStyle {
+                color: Some(rgb(if checked { t.good } else { t.muted }).into()),
+                ..Default::default()
+            },
+        ));
+        self.text.push_str("  ");
+    }
+
+    fn finish_link(&mut self, start: usize, url: &str) {
+        if let Some(path) = local_path(url) {
+            if start == self.text.len() {
+                self.text.push_str(url);
+            }
+            self.files.push((start..self.text.len(), path));
+            return;
+        }
+        let label = &self.text[start..];
+        if label.is_empty() {
+            self.text.push_str(url);
+        } else if !url.is_empty() && label != url {
+            write!(self.text, " ({url})").unwrap();
+        }
+    }
+
+    fn append(
+        &mut self,
+        value: &str,
+        t: Theme,
+        attrs: &Attributes,
+        inline: bool,
+        link: bool,
+        code: bool,
+    ) {
+        let Attributes {
+            bold,
+            italic,
+            strike,
+            quote,
+        } = *attrs;
+        let quoted = quote > 0 && !code;
+        if quoted && (self.text.is_empty() || self.text.ends_with('\n')) {
+            for _ in 0..quote {
+                self.text.push_str("│ ");
+            }
+        }
+        let start = self.text.len();
+        self.text.push_str(value);
+        if inline
+            && !link
+            && !value.contains(char::is_whitespace)
+            && let Some(path) = local_path(value)
+            && path.extension().is_some_and(|ext| {
+                ext.to_str()
+                    .is_some_and(|s| !s.is_empty() && s.chars().all(char::is_alphanumeric))
+            })
+            && (value.contains('/')
+                || value.contains('\\')
+                || value.chars().next().is_some_and(char::is_alphabetic))
+        {
+            self.files.push((start..self.text.len(), path));
+        }
+        if !code && (bold > 0 || italic > 0 || strike > 0 || quoted || inline) {
+            self.styles.push((
+                start..self.text.len(),
+                HighlightStyle {
+                    font_weight: (bold > 0).then_some(FontWeight::BOLD),
+                    font_style: (italic > 0 || quoted).then_some(FontStyle::Italic),
+                    strikethrough: (strike > 0).then(|| StrikethroughStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    }),
+                    background_color: inline.then(|| rgb(t.faint).into()),
+                    color: if inline {
+                        Some(rgb(t.brand).into())
+                    } else {
+                        quoted.then(|| rgb(t.muted).into())
+                    },
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+
     pub fn styled(self) -> StyledText {
         StyledText::new(self.text).with_highlights(self.styles)
     }
@@ -71,20 +228,48 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
     let mut language = None;
     let mut table = Table::default();
     let mut row = Vec::new();
-    let mut bold = 0;
-    let mut italic = 0;
+    let mut attributes = Attributes::default();
     let mut link = None;
     let mut lists = Vec::new();
-    for event in Parser::new_ext(source, Options::ENABLE_TABLES) {
+    let mut image: Option<(String, RichText)> = None;
+    let options = Options::ENABLE_MATH
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH;
+    for event in Parser::new_ext(source, options) {
+        if let Some((url, mut alt)) = image.take() {
+            match event {
+                Event::End(TagEnd::Image) => {
+                    blocks.push(Block::Image(url, alt));
+                    continue;
+                }
+                Event::Text(value) | Event::Code(value) => {
+                    alt.text.push_str(&value);
+                }
+                Event::HardBreak | Event::SoftBreak => alt.text.push(' '),
+                _ => {}
+            }
+            image = Some((url, alt));
+            continue;
+        }
         match event {
-            Event::Start(Tag::Strong) => bold += 1,
-            Event::End(TagEnd::Strong) => bold -= 1,
+            Event::Start(Tag::Image { dest_url, .. }) if table.columns.is_empty() => {
+                flush_text(&mut block, &mut blocks);
+                link = None;
+                image = Some((dest_url.into_string(), RichText::default()));
+            }
+            Event::Start(Tag::Strong) => attributes.bold += 1,
+            Event::End(TagEnd::Strong) => attributes.bold -= 1,
             Event::Start(Tag::Heading { .. }) => flush_text(&mut block, &mut blocks),
             Event::End(TagEnd::Heading(level)) => {
                 blocks.push(Block::Heading(level, std::mem::take(&mut block)));
             }
-            Event::Start(Tag::Emphasis) => italic += 1,
-            Event::End(TagEnd::Emphasis) => italic -= 1,
+            Event::Start(Tag::Emphasis) => attributes.italic += 1,
+            Event::End(TagEnd::Emphasis) => attributes.italic -= 1,
+            Event::Start(Tag::Strikethrough) => attributes.strike += 1,
+            Event::End(TagEnd::Strikethrough) => attributes.strike -= 1,
+            Event::Start(Tag::BlockQuote(_)) => attributes.quote += 1,
+            Event::End(TagEnd::BlockQuote(_)) => attributes.quote -= 1,
             Event::Start(tag @ (Tag::CodeBlock(_) | Tag::Table(_))) => {
                 flush_text(&mut block, &mut blocks);
                 match tag {
@@ -117,20 +302,8 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
                     flush_text(&mut block, &mut blocks);
                 }
             }
-            Event::Start(Tag::Item) => {
-                if !block.text.is_empty() && !block.text.ends_with('\n') {
-                    block.text.push('\n')
-                }
-                for _ in 1..lists.len() {
-                    block.text.push_str("    ")
-                }
-                if let Some(Some(n)) = lists.last_mut() {
-                    write!(block.text, "{n}.  ").unwrap();
-                    *n += 1;
-                } else {
-                    block.text.push_str("•  ")
-                }
-            }
+            Event::Start(Tag::Item) => block.list_item(attributes.quote, &mut lists),
+            Event::TaskListMarker(checked) => block.task(checked, t),
             Event::End(TagEnd::Paragraph) if lists.is_empty() => {
                 flush_text(&mut block, &mut blocks)
             }
@@ -145,13 +318,20 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
             }
             Event::End(TagEnd::Link) => {
                 if let Some((start, url)) = link.take() {
-                    let label = &block.text[start..];
-                    if label.is_empty() {
-                        block.text.push_str(&url);
-                    } else if !url.is_empty() && label != url.as_ref() {
-                        write!(block.text, " ({url})").unwrap();
-                    }
+                    block.finish_link(start, &url);
                 }
+            }
+            Event::InlineMath(value) | Event::DisplayMath(value) => {
+                let start = block.text.len();
+                block.text.push_str(&oven_editor::formula(&value));
+                block.styles.push((
+                    start..block.text.len(),
+                    HighlightStyle {
+                        font_style: Some(FontStyle::Italic),
+                        background_color: Some(rgb(t.faint).into()),
+                        ..Default::default()
+                    },
+                ));
             }
             Event::Rule => block.text.push_str("────────\n"),
             e @ (Event::Text(_) | Event::Code(_) | Event::Html(_) | Event::InlineHtml(_)) => {
@@ -163,20 +343,14 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
                 else {
                     unreachable!()
                 };
-                let start = block.text.len();
-                block.text.push_str(&value);
-                if language.is_none() && (bold > 0 || italic > 0 || inline) {
-                    block.styles.push((
-                        start..block.text.len(),
-                        HighlightStyle {
-                            font_weight: (bold > 0).then_some(FontWeight::BOLD),
-                            font_style: (italic > 0).then_some(FontStyle::Italic),
-                            background_color: inline.then(|| rgb(t.faint).into()),
-                            color: inline.then(|| rgb(t.ink).into()),
-                            ..Default::default()
-                        },
-                    ));
-                }
+                block.append(
+                    &value,
+                    t,
+                    &attributes,
+                    inline,
+                    link.is_some(),
+                    language.is_some(),
+                );
             }
             _ => {}
         }
@@ -188,6 +362,45 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_targets_decode_once_and_ignore_non_project_schemes() {
+        for url in [
+            "../outside",
+            "%2e%2e/out",
+            "https://example.org",
+            "//host/path",
+            "mailto:a@b",
+            "file://other/dir",
+            "#section",
+        ] {
+            assert!(local_path(url).is_none(), "{url}");
+        }
+        assert_eq!(
+            local_path("./%E4%B8%AD%20a.md#L4").unwrap(),
+            Path::new("中 a.md")
+        );
+        assert_eq!(local_path("lib.rs:17").unwrap(), Path::new("lib.rs"));
+        let blocks = markdown(
+            "见 [说明](docs/notes.md) 和 `src/main.rs`。$x^2$",
+            Theme::new(gpui::WindowAppearance::Light),
+        );
+        let [Block::Text(body)] = blocks.as_slice() else {
+            panic!()
+        };
+        assert_eq!(body.text, "见 说明 和 src/main.rs。x²");
+        assert_eq!(body.files.len(), 2);
+        assert_eq!(&body.text[body.files[0].0.clone()], "说明");
+        assert_eq!(&body.text[body.files[1].0.clone()], "src/main.rs");
+    }
+
+    #[test]
+    fn inline_image_keeps_its_alt_text() {
+        let t = Theme::new(gpui::WindowAppearance::Light);
+        let blocks = markdown("left![**alt** label](pic.png)right", t);
+        assert!(
+            matches!(blocks.as_slice(),[Block::Text(_),Block::Image(src,alt),Block::Text(_)] if src=="pic.png" && alt.text=="alt label")
+        );
+    }
     #[test]
     fn prose_blocks_keep_local_ranges_and_compact_lists() {
         let blocks = markdown(
@@ -210,6 +423,31 @@ mod tests {
         assert_eq!(list.text, "•  一\n•  二");
         assert_eq!(link.text, "文档 (https://example.com)");
         assert_eq!(url.text, "https://example.com");
+    }
+
+    #[test]
+    fn checklist_and_strikethrough_render_in_replies_with_local_ranges() {
+        let text = "- [ ] 未完成\n- [x] ~~已完成~~\n- 普通\n\n1. [X] 编号\n\n> 引用\n> 下一行\n\n```\n- [x] raw\n```";
+        let blocks = markdown(text, Theme::new(gpui::WindowAppearance::Light));
+        let [
+            Block::Text(tasks),
+            Block::Text(ordered),
+            Block::Text(quote),
+            Block::Code(_, code),
+        ] = blocks.as_slice()
+        else {
+            panic!("expected checklist, ordered task, quote and literal code")
+        };
+        assert_eq!(tasks.text, "☐  未完成\n☑  已完成\n•  普通");
+        assert!(
+            tasks
+                .styles
+                .iter()
+                .any(|(r, s)| &tasks.text[r.clone()] == "已完成" && s.strikethrough.is_some())
+        );
+        assert_eq!(ordered.text, "1.  ☑  编号");
+        assert_eq!(quote.text, "│ 引用\n│ 下一行");
+        assert_eq!(code.text, "- [x] raw\n");
     }
 
     #[test]

@@ -20,11 +20,13 @@ harness = false
 
 [dependencies]
 icu_segmenter.workspace = true
+base64.workspace = true
 oven-client.workspace = true
 oven-host.workspace = true
 oven-server.workspace = true
 oven-models.workspace = true
 oven-ui.workspace = true
+oven-editor.workspace = true
 oven-app = { workspace = true, features = ["clipboard-bitmaps"] }
 oven-mem = { workspace = true }
 oven-llm = { workspace = true }
@@ -34,6 +36,7 @@ gpui = { workspace = true }
 gpui_platform = { workspace = true }
 indexmap = "2.15"
 limn.workspace = true
+percent-encoding.workspace = true
 pulldown-cmark = { workspace = true }
 toml = { workspace = true }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
@@ -51,7 +54,6 @@ portable-pty = "0.9"
 vt100 = "0.16.2"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
-base64.workspace = true
 wry = { version = "0.53.5", default-features = false }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]

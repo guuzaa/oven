@@ -1,7 +1,9 @@
 use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
 use crate::{desktop::chat::activity::Page, ui};
+mod answers;
 mod files;
+mod media;
 use super::glass;
 mod passage;
 mod selection;
@@ -127,20 +129,24 @@ pub(super) fn diff(source: &str, t: Theme) -> Styles {
 }
 
 // Logical message, source page offset and block (or table cell) within the page.
-type BlockId = (usize, usize, usize);
+use crate::ui::input::inline::{BlockId, Quote};
 
 #[derive(Default)]
 pub struct Reading {
     pub(in crate::desktop) glass: std::rc::Rc<glass::Glass>,
     pub(super) revision: u64,
+    media: media::Cache,
     expanded: HashSet<usize>,
     user_pages: HashMap<usize, usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
+    quotes: Vec<Quote>,
+    reveal: Option<(BlockId, usize)>,
 }
 impl Reading {
     pub fn end_turn(&mut self, start: usize) {
         self.revision += 1;
+        self.media.clear_from(start);
         self.user_pages.retain(|&i, _| i < start);
         self.expanded.retain(|&i| i < start);
         self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
@@ -242,11 +248,17 @@ impl Chat {
                     .into_any_element()
             }
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
+                if self.activity.is_final_reply(index) {
+                    actions = self.answer_controls(actions, index, view.clone(), style);
+                }
                 let actions = actions
                     .child(copy)
                     .when_some(message_details(index, row, t), |b, details| {
                         b.child(details.ml_2())
                     });
+                if self.activity.collapsed(index) {
+                    return self.folded_answer(index, actions, style, view);
+                }
                 self.reading
                     .assistant_message(index, row, page, view, style, Some(actions))
             }
@@ -269,6 +281,7 @@ impl Reading {
         let TranscriptContext { theme: t, lang, .. } = style;
         let (index, _, part) = id;
         let source = code.text.clone();
+        let copy_view = view.clone();
         // Keep the final newline for copying without laying out an extra line.
         if code.text.ends_with('\n') {
             code.text.pop();
@@ -284,7 +297,7 @@ impl Reading {
             .text_color(rgb(t.muted))
             .child(Icon::Copy.draw(13.))
             .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(source.clone()))
+                let _ = copy_view.update(cx, |s, cx| s.copy_text(source.clone(), cx));
             });
         let header = bar()
             .h(px(28.))
@@ -295,13 +308,15 @@ impl Reading {
             .border_color(rgb(t.line))
             .child(
                 t.muted(language)
+                    .debug_selector(move || format!("code-language-{index}-{part}"))
+                    .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
                     .flex_1()
                     .truncate(),
             )
             .child(copy);
         let body = self
-            .selectable(id, code.text, code.styles, (style, true), div(), view)
+            .selectable(id, code, (style, true), div(), view)
             .pt_1()
             .pb_2();
         markdown::code_block(column().w_full(), t)
@@ -310,6 +325,81 @@ impl Reading {
             .border_color(rgb(t.line))
             .child(header)
             .child(body)
+    }
+
+    fn answer_blocks(
+        &self,
+        index: usize,
+        page: Page,
+        blocks: impl IntoIterator<Item = Block>,
+        style: TranscriptContext,
+        view: WeakEntity<crate::Desktop>,
+        folded: bool,
+    ) -> Vec<AnyElement> {
+        let t = style.theme;
+        let mut elements = Vec::new();
+        // Allocate one selection ID per text block or table cell.
+        let mut part = 0;
+        for block in blocks {
+            let mut container = div()
+                .w_full()
+                .text_size(px(t.chat_size))
+                .line_height(px(t.chat_size + 10.));
+            let id = (index, page.start, part);
+            let block = match block {
+                Block::Text(text) => text,
+                Block::Heading(level, text) => {
+                    use pulldown_cmark::HeadingLevel::*;
+                    let size = match level {
+                        H1 => 19.,
+                        H2 => 17.,
+                        _ => 16.,
+                    } + t.chat_size
+                        - ui::BODY;
+                    container = markdown::heading(container, size)
+                        .line_height(px(size + 8.))
+                        .when(!folded && (page.start != 0 || part > 0), |b| b.mt_2());
+                    text
+                }
+                Block::Image(url, alt) => {
+                    elements.push(
+                        self.media_view(id, url, alt, style, view.clone())
+                            .into_any_element(),
+                    );
+                    part += 1;
+                    continue;
+                }
+                Block::Code(language, text) => {
+                    elements.push(
+                        self.code_block(id, language, text, style, view.clone())
+                            .into_any_element(),
+                    );
+                    part += 1;
+                    continue;
+                }
+                Block::Table(table) => {
+                    let count = table.rows.len() * table.columns.len();
+                    elements.push(
+                        self.table(id, page, table, style, view.clone())
+                            .into_any_element(),
+                    );
+                    part += count;
+                    continue;
+                }
+            };
+            if folded {
+                container = container
+                    .flex_shrink_0()
+                    .line_height(px(t.chat_size + 10.))
+                    .line_clamp(3);
+            }
+            elements.push(
+                self.selectable(id, block, (style, false), container, view.clone())
+                    .into_any_element(),
+            );
+            part += 1;
+        }
+        elements
     }
 
     fn assistant_message(
@@ -336,52 +426,14 @@ impl Reading {
                 });
             message = message.child(header);
         }
-        // Allocate one selection ID per text block or table cell.
-        let mut part = 0;
-        for block in markdown(&page.source(&row.body), t) {
-            let mut container = div()
-                .w_full()
-                .text_size(px(t.chat_size))
-                .line_height(px(t.chat_size + 10.));
-            let id = (index, page.start, part);
-            let block = match block {
-                Block::Text(text) => text,
-                Block::Heading(level, text) => {
-                    use pulldown_cmark::HeadingLevel::*;
-                    let size = match level {
-                        H1 => 19.,
-                        H2 => 17.,
-                        _ => 16.,
-                    } + t.chat_size
-                        - ui::BODY;
-                    container = markdown::heading(container, size)
-                        .line_height(px(size + 8.))
-                        .when(!first || part > 0, |b| b.mt_2());
-                    text
-                }
-                Block::Code(language, text) => {
-                    message =
-                        message.child(self.code_block(id, language, text, style, view.clone()));
-                    part += 1;
-                    continue;
-                }
-                Block::Table(table) => {
-                    let count = table.rows.len() * table.columns.len();
-                    message = message.child(self.table(id, page, table, style, view.clone()));
-                    part += count;
-                    continue;
-                }
-            };
-            message = message.child(self.selectable(
-                id,
-                block.text,
-                block.styles,
-                (style, false),
-                container,
-                view.clone(),
-            ));
-            part += 1;
-        }
+        message = message.children(self.answer_blocks(
+            index,
+            page,
+            markdown(&page.source(&row.body), t),
+            style,
+            view,
+            false,
+        ));
         if let RowKind::Question(options) = &row.kind {
             for option in options {
                 message = message.child(
@@ -614,8 +666,7 @@ impl Reading {
                     });
                 let cell = self.selectable(
                     (index, offset, first + r * columns + c),
-                    cell.text,
-                    cell.styles,
+                    cell,
                     (style, false),
                     slot,
                     view.clone(),

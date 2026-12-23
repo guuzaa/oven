@@ -1,10 +1,7 @@
 use super::keyboard;
 use crate::desktop::{Activity, Chat, Desktop, Key, sessions};
 use crate::ui::{Icon, column};
-use gpui::{
-    AnyElement, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window, div, prelude::*, px,
-    rgb,
-};
+use gpui::{AnyElement, Context, KeyDownEvent, Pixels, Point, Window, div, prelude::*, px, rgb};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -69,6 +66,9 @@ impl Desktop {
                 if row.is_some() || chat.pending().is_some() {
                     items.push((Key::Copy, Icon::Copy));
                 }
+                if chat.quotable(*index) {
+                    items.push((Key::Quote, Icon::Quote));
+                }
                 if self.can_branch(chat)
                     && let Some(action) = row.and_then(|r| r.branch_action())
                     && (action != Key::Edit || chat.idle())
@@ -128,9 +128,7 @@ impl Desktop {
             }
             Subject::Project(root) => self.open(root, None, cx),
             Subject::Session(item) => match action {
-                Key::CopyTitle => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(item.title.to_string()))
-                }
+                Key::CopyTitle => self.copy_text(item.title.to_string(), cx),
                 Key::RenameChat => {
                     if let Some(id) = self.session_id(&item.target) {
                         self.open_editor(id.to_owned(), item.title.to_string(), w, cx);

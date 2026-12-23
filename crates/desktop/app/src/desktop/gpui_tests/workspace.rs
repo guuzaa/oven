@@ -619,6 +619,7 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
         assert!(doc.dirty(cx));
     });
     click(&mut ui, "copy-edits");
+    assert!(ui.cx.debug_bounds("copied-toast").is_some());
     assert_eq!(
         ui.cx.read_from_clipboard().unwrap().text().as_deref(),
         Some("new")
@@ -643,6 +644,9 @@ fn files_and_long_document_tabs_fit_together_in_a_narrow_workspace(cx: &mut Test
     ui.cx.run_until_parked();
     ui.cx.simulate_keystrokes("a");
     let tabs = ui.cx.debug_bounds("workspace-tabs").unwrap();
+    let title = ui.cx.debug_bounds("workspace-title-1").unwrap();
+    let close = ui.cx.debug_bounds("workspace-close-1").unwrap();
+    assert!(title.size.width > px(0.) && title.right() + px(3.) <= close.left());
     for name in [
         "workspace-tab-0",
         "workspace-close-0",

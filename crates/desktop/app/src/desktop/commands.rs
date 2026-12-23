@@ -44,6 +44,9 @@ actions!(
         CopyText,
         Paste,
         SelectAll,
+        DraftBold,
+        DraftItalic,
+        DraftCode,
     ]
 );
 
@@ -94,6 +97,24 @@ pub(crate) fn install(cx: &mut App) {
     ]
     .map(|(keys, action)| KeyBinding::load(keys, action, None, false, None, cx).unwrap());
     cx.bind_keys(bindings);
+    let selection = KeyBindingContextPredicate::Identifier("DraftSelection".into());
+    let formatting = [
+        ("secondary-b", DraftBold.boxed_clone()),
+        ("secondary-i", DraftItalic.boxed_clone()),
+        ("secondary-e", DraftCode.boxed_clone()),
+    ]
+    .map(|(keys, action)| {
+        KeyBinding::load(
+            keys,
+            action,
+            Some(selection.clone().into()),
+            false,
+            None,
+            cx,
+        )
+        .unwrap()
+    });
+    cx.bind_keys(formatting);
     if mac {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
@@ -284,6 +305,7 @@ impl Desktop {
             && self.editor.is_none()
             && self.usage.is_none()
             && self.preview.is_none()
+            && self.text_preview.is_none()
     }
 
     pub(super) fn menu_bar(&mut self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
@@ -403,7 +425,7 @@ impl Desktop {
                 }))
             })
             .when(
-                composer && chat.is_some_and(|c| c.panel() == Panel::Chat && !c.composer.importing),
+                composer && chat.is_some_and(|c| c.panel() == Panel::Chat),
                 |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_attachments(cx))),
             )
             .when(
@@ -430,9 +452,9 @@ impl Desktop {
             |r| {
                 r.on_action(cx.listener(|s, _: &CopyText, _, cx| {
                     if let Some(id) = s.memory_chat() {
-                        s.chats[&id].notes.copy(cx);
+                        s.copy_note(id, cx);
                     } else if s.active.is_some() {
-                        s.reading_mut().copy(cx);
+                        s.copy_reading(None, cx);
                     }
                 }))
             },

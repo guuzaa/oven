@@ -5210,12 +5210,14 @@ dependencies = [
  "objc2-web-kit",
  "oven-app",
  "oven-client",
+ "oven-editor",
  "oven-host",
  "oven-llm",
  "oven-mem",
  "oven-models",
  "oven-server",
  "oven-ui",
+ "percent-encoding",
  "portable-pty",
  "pulldown-cmark",
  "reqwest 0.12.28",
@@ -5236,6 +5238,13 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "wry",
+]
+
+[[package]]
+name = "oven-editor"
+version = "0.4.1"
+dependencies = [
+ "pulldown-cmark",
 ]
 
 [[package]]

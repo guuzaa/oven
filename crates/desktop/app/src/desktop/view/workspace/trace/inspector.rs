@@ -80,9 +80,7 @@ impl Desktop {
             .child(
                 t.icon_button("copy-event", self.t(Key::Copy), Icon::Copy.draw(14.))
                     .size(px(26.))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
-                    }),
+                    .on_click(cx.listener(move |s, _, _, cx| s.copy_text(copy.to_string(), cx))),
             )
             .child(
                 self.bind_action(

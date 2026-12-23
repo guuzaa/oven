@@ -49,13 +49,15 @@ impl Desktop {
         if let Some(Ok(chunks)) = &c.patch.result
             && !chunks.is_empty()
         {
-            head = head.child(
-                self.action("copy-patch", self.t(Key::Copy), false, cx, |c, cx| {
-                    if let Some(Ok(chunks)) = &c.patch.result {
-                        cx.write_to_clipboard(ClipboardItem::new_string(chunks.concat()));
+            head = head.child(t.button("copy-patch", self.t(Key::Copy), false).on_click(
+                cx.listener(move |s, _, _, cx| {
+                    if let Some(Ok(chunks)) = style.current(s).and_then(|c| c.patch.result.as_ref())
+                    {
+                        let text = chunks.concat();
+                        s.copy_text(text, cx);
                     }
                 }),
-            );
+            ));
         }
         let panel = column()
             .flex_1()

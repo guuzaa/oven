@@ -60,6 +60,10 @@ pub struct Theme {
     pub removed: u32,
 }
 impl Theme {
+    pub fn composer_background(self) -> u32 {
+        if self.dark { self.page } else { 0xffffff }
+    }
+
     pub fn syntax_color(self, kind: TokenKind) -> Option<u32> {
         use TokenKind as K;
         let (light, dark) = match kind {
@@ -87,6 +91,10 @@ impl Theme {
         let muted = gpui::rgb(self.muted).blend(gpui::rgb(self.ink).opacity(0.5));
         self.muted = u32::from(muted) >> 8;
         self
+    }
+
+    pub fn quote_marker(self) -> u32 {
+        if self.dark { 0x244b76 } else { 0xbadfff }
     }
 
     pub fn trace_tools(self) -> u32 {
@@ -366,7 +374,7 @@ mod tests {
             check(t.page, t.pressed);
             check(t.bad, t.removed);
             check(t.good, t.added);
-            for bg in [t.highlight, t.added, t.removed] {
+            for bg in [t.highlight, t.quote_marker(), t.added, t.removed] {
                 check(t.ink, bg);
             }
             check(t.accent, t.highlight);

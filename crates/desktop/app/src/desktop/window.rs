@@ -130,6 +130,8 @@ impl Desktop {
             error: None,
             pictures: Default::default(),
             preview: None,
+            text_preview: None,
+            copy_feedback: None,
             refocus: false,
             workspace_return: None,
         };

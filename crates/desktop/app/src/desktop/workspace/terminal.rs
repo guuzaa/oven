@@ -106,6 +106,7 @@ fn parser(_input: Option<&mpsc::Sender<Vec<u8>>>) -> vt100::Parser<CursorReport>
 
 pub(in crate::desktop) struct Terminal {
     pub focus: FocusHandle,
+    owner: WeakEntity<Desktop>,
     root: PathBuf,
     parser: vt100::Parser<CursorReport>,
     shell: Option<Shell>,
@@ -151,9 +152,11 @@ fn encode(k: &Keystroke, application: bool) -> Option<Vec<u8>> {
 }
 
 impl Terminal {
-    pub(in crate::desktop) fn start(root: PathBuf, cx: &mut App) -> Entity<Self> {
+    pub(in crate::desktop) fn start(root: PathBuf, cx: &mut Context<Desktop>) -> Entity<Self> {
+        let owner = cx.weak_entity();
         cx.new(|cx| {
             let mut terminal = Self {
+                owner,
                 focus: cx.focus_handle(),
                 root,
                 parser: parser(None),
@@ -391,9 +394,8 @@ impl Render for Terminal {
                     .child(
                         t.button("copy-screen", lang.get(Key::Copy), false)
                             .on_click(cx.listener(|s, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    s.parser.screen().contents(),
-                                ));
+                                let text = s.parser.screen().contents();
+                                let _ = s.owner.update(cx, |app, cx| app.copy_text(text, cx));
                             })),
                     ),
             )
