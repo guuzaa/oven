@@ -15,7 +15,9 @@ use super::{
     ModelInfo, OPENAI_BASE_URL, Provider, ProviderError, ProviderKind, ProviderName, Result,
     endpoint::Endpoint, vendor::Channels,
 };
-use crate::domain::{CallOptions, ModelId, Request, Response, StreamCollectorError, StreamEvent};
+use crate::domain::{
+    CallOptions, Message, ModelId, Request, Response, StreamCollectorError, StreamEvent,
+};
 
 pub struct HttpProvider<P> {
     pub(super) endpoint: Endpoint,
@@ -148,8 +150,10 @@ impl<P> HttpProvider<P> {
     where
         P: Protocol,
     {
+        let mut body = Vec::with_capacity(Message::encoding_capacity(
+            req.messages.iter().map(AsRef::as_ref),
+        ));
         if self.endpoint.sends_wire_as_is(options) {
-            let mut body = Vec::new();
             P::encode(
                 req,
                 options,
@@ -157,9 +161,11 @@ impl<P> HttpProvider<P> {
                 stream,
                 &mut serde_json::Serializer::new(&mut body),
             )?;
-            return Ok(body);
+        } else {
+            serde_json::to_writer(&mut body, &self.build_body(req, options, model, stream)?)
+                .map_err(P::encode_error)?;
         }
-        serde_json::to_vec(&self.build_body(req, options, model, stream)?).map_err(P::encode_error)
+        Ok(body)
     }
 
     async fn send(

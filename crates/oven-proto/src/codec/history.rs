@@ -125,6 +125,8 @@ impl ArchivedRow<'_> {
 }
 
 pub(super) fn encode(history: &[HistoryEntry], buf: &mut Vec<u8>) -> Result<()> {
+    let capacity = Message::encoding_capacity(history.iter().map(|row| row.message.as_ref()));
+    buf.reserve_exact(capacity);
     let rows = history.iter().map(Row::new).collect::<Result<Vec<_>>>()?;
     to_bytes_in::<_, Error>(&rows, buf).map_err(io::Error::other)?;
     Ok(())

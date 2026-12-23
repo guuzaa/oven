@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+const MIN_RESERVATION: usize = 1024 * 1024;
+const MAX_RESERVATION: usize = 256 * 1024 * 1024;
+
 /// 消息角色。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -280,6 +283,37 @@ pub struct Message {
 }
 
 impl Message {
+    /// Initial capacity for serializing large histories. Repeatedly growing a
+    /// multi-megabyte buffer can leave its old pages resident on macOS.
+    /// This is a hint, not a wire size or a limit on the encoded output.
+    pub fn encoding_capacity<'a>(messages: impl Iterator<Item = &'a Self>) -> usize {
+        let bytes = messages
+            .flat_map(|m| &m.content)
+            .map(|block| match block {
+                ContentBlock::Text { text } => text.len(),
+                ContentBlock::Thinking { thinking } => thinking.len(),
+                ContentBlock::ToolResult { content, .. }
+                    if let [ContentBlock::Text { text }] = content.as_slice() =>
+                {
+                    text.len()
+                }
+                ContentBlock::Image {
+                    source: ImageSource::Base64 { data, .. },
+                } => data.len(),
+                _ => 0,
+            })
+            .fold(0usize, usize::saturating_add);
+        if bytes < MIN_RESERVATION {
+            return 0;
+        }
+        // Leave room for row metadata and escaping. Stable size classes let
+        // consecutive turns reuse memory even as the conversation grows.
+        bytes
+            .saturating_add(bytes / 8)
+            .min(MAX_RESERVATION)
+            .next_power_of_two()
+    }
+
     /// Ordered local image references without reading their content.
     pub fn image_refs(&self) -> impl Iterator<Item = &ImageRef> {
         self.content.iter().filter_map(|block| match block {
@@ -358,6 +392,24 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_history_reservation_is_bounded_and_stable_across_turns() {
+        let prompt = Message::user_text("hello");
+        let row = Message::assistant_text("x".repeat(10_000));
+        let history = std::iter::repeat_n(&row, 10_000);
+        assert_eq!(Message::encoding_capacity([&prompt].into_iter()), 0);
+        let capacity = Message::encoding_capacity(history.clone());
+        assert!(capacity >= 100_000_000);
+        assert_eq!(
+            Message::encoding_capacity(history.chain([&prompt])),
+            capacity
+        );
+        assert_eq!(
+            Message::encoding_capacity(std::iter::repeat_n(&row, 30_000)),
+            MAX_RESERVATION
+        );
+    }
 
     #[test]
     fn role_default_is_user() {
