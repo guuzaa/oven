@@ -154,7 +154,7 @@ impl Desktop {
     ) {
         self.confirm_warning(
             Key::ConfirmProject,
-            &root.display().to_string(),
+            &oven_host::display_path(&root),
             Key::DeleteProject,
             w,
             cx,

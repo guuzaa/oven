@@ -35,7 +35,10 @@ async fn main() -> ExampleResult<()> {
         .api_key(api_key)
         .build()?;
 
-    println!("coding workspace: {}", workspace_root.display());
+    println!(
+        "coding workspace: {}",
+        oven_host::display_path(&workspace_root)
+    );
     println!("task: {task}");
 
     let mut request = Request::builder()
@@ -43,7 +46,7 @@ async fn main() -> ExampleResult<()> {
             "You are a careful coding agent. Your workspace root is {}. \
              Use read_file before changing a file. Use write_file only for files inside that root. \
              Make the requested change, then give a concise final summary.",
-            workspace_root.display()
+            oven_host::display_path(&workspace_root)
         ))
         .prompt(task)
         .set_tools(coding_tools())
@@ -138,7 +141,7 @@ fn execute_tool(workspace_root: &Path, name: &str, input: &Value) -> (String, bo
                 if metadata.len() > MAX_FILE_BYTES {
                     return Err(format!(
                         "{} is {} bytes; only files up to {MAX_FILE_BYTES} bytes may be read",
-                        path.display(),
+                        oven_host::display_path(&path),
                         metadata.len()
                     ));
                 }
@@ -160,7 +163,7 @@ fn execute_tool(workspace_root: &Path, name: &str, input: &Value) -> (String, bo
                 Ok(format!(
                     "Wrote {} bytes to {}",
                     content.len(),
-                    path.display()
+                    oven_host::display_path(&path)
                 ))
             })();
             result_to_tool_output(result)

@@ -86,8 +86,15 @@ pub fn inspect<T: DeserializeOwned>(
     VM.with(|vm| {
         vm.with(|ctx| {
             let f: Function = ctx.globals().get("inspect").map_err(crate::err)?;
+            let mut input = json!([args, preview, context]);
+            if cfg!(windows)
+                && method == "view"
+                && let Some(Value::String(path)) = input[0].get_mut("path")
+            {
+                *path = oven_host::display_path(&*path);
+            }
             let out: String = f
-                .call((name, method, json!([args, preview, context]).to_string()))
+                .call((name, method, input.to_string()))
                 .catch(&ctx)
                 .map_err(crate::tool_error)?;
             serde_json::from_str(&out).map_err(crate::err)

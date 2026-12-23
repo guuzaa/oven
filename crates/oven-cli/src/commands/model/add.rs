@@ -89,7 +89,7 @@ pub(crate) async fn run(ctx: &Context, args: &Args) -> Result<String, AppError> 
     let plan = plan(&mut prompter, ctx, args).await?;
     if !args.yes {
         prompter.say(&AppConfig::provider_toml(&plan.provider)?);
-        let question = format!("write it to {}?", ctx.user_path()?.display());
+        let question = format!("write it to {}?", oven_host::display_path(ctx.user_path()?));
         if !prompter.confirm(&question, true) {
             return Ok("aborted; nothing written".into());
         }
@@ -193,7 +193,11 @@ async fn apply(ctx: &Context, plan: &Plan) -> Result<String, AppError> {
     }
     AppConfig::save_at(path, &config).await?;
 
-    let mut text = format!("saved {slug}/{} to {}", plan.id, path.display());
+    let mut text = format!(
+        "saved {slug}/{} to {}",
+        plan.id,
+        oven_host::display_path(path)
+    );
     if plan.activate {
         let _ = write!(text, "\nactive model is now {}", active_model(&config));
     } else {
@@ -203,7 +207,7 @@ async fn apply(ctx: &Context, plan: &Plan) -> Result<String, AppError> {
         let _ = write!(
             text,
             "\nnote: {} also declares {} and takes precedence",
-            ctx.project_path.display(),
+            oven_host::display_path(&ctx.project_path),
             slug
         );
     }

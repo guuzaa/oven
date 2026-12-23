@@ -243,7 +243,7 @@ impl MemoryStore {
             oven_host::write_atomic(&path, rendered).await
         };
         if let Err(err) = result {
-            warn!(path = %path.display(), error = %err, "memory write failed");
+            warn!(path = %oven_host::display_path(&path), error = %err, "memory write failed");
             return Err(MemoryError::Io {
                 message: err.to_string(),
             });
@@ -445,7 +445,7 @@ fn scan_root<T>(
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => {
-                warn!(path=%dir.join(&prefix).display(),error=%err,"memory directory unreadable")
+                warn!(path=%oven_host::display_path(dir.join(&prefix)),error=%err,"memory directory unreadable")
             }
         }
     }
@@ -520,7 +520,7 @@ fn scan_folder<T>(
         let ty = match entry.file_type() {
             Ok(ty) => ty,
             Err(error) => {
-                warn!(path=%path.display(),%error,"unreadable memory entry");
+                warn!(path=%oven_host::display_path(&path),%error,"unreadable memory entry");
                 continue;
             }
         };
@@ -541,7 +541,7 @@ fn scan_folder<T>(
             Ok(id) => id,
             Err(MemoryError::ReservedId) => continue,
             Err(err) => {
-                warn!(path=%path.display(),error=%err,"skipping invalid memory id");
+                warn!(path=%oven_host::display_path(&path),error=%err,"skipping invalid memory id");
                 continue;
             }
         };
@@ -549,21 +549,21 @@ fn scan_folder<T>(
             Ok(meta) if meta.is_file() => meta,
             Ok(_) => continue,
             Err(err) => {
-                warn!(path = %path.display(), error = %err, "skipping unreadable memory file");
+                warn!(path = %oven_host::display_path(&path), error = %err, "skipping unreadable memory file");
                 continue;
             }
         };
         let raw = match fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(err) => {
-                warn!(path = %path.display(), error = %err, "skipping unreadable memory file");
+                warn!(path = %oven_host::display_path(&path), error = %err, "skipping unreadable memory file");
                 continue;
             }
         };
         let memory = match parse(id, scope, &raw) {
             Ok(memory) => memory,
             Err(err) => {
-                warn!(path = %path.display(), error = %err, "skipping unparsable memory");
+                warn!(path = %oven_host::display_path(&path), error = %err, "skipping unparsable memory");
                 continue;
             }
         };

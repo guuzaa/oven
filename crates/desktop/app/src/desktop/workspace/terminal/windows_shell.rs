@@ -2,17 +2,18 @@ use portable_pty::CommandBuilder;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 pub(super) fn command(root: &Path) -> anyhow::Result<CommandBuilder> {
+    let root = oven_host::shell_path(root);
     let mut components = root.components();
     let prefix = match components.next() {
         Some(Component::Prefix(prefix)) => Some(prefix.kind()),
         _ => None,
     };
     let (server, share) = match prefix {
-        Some(Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share)) => (server, share),
+        Some(Prefix::UNC(server, share)) => (server, share),
         _ => {
             // cmd.exe mistakes verbatim drive paths for network shares.
             let mut cmd = CommandBuilder::new_default_prog();
-            cmd.cwd(dunce::simplified(root));
+            cmd.cwd(root.as_ref());
             return Ok(cmd);
         }
     };
@@ -41,14 +42,9 @@ pub(super) fn command(root: &Path) -> anyhow::Result<CommandBuilder> {
     }
 
     // Windows PowerShell accepts ordinary UNC working directories, unlike cmd.exe.
-    let mut unc = std::ffi::OsString::from(r"\\");
-    unc.push(server);
-    unc.push(r"\");
-    unc.push(share);
-    unc.push(tail);
     let mut cmd = CommandBuilder::new(system32.join(r"WindowsPowerShell\v1.0\powershell.exe"));
     cmd.args(["-NoLogo", "-NoProfile"]);
-    cmd.cwd(unc);
+    cmd.cwd(root.as_ref());
     Ok(cmd)
 }
 

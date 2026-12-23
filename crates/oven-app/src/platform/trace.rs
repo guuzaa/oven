@@ -38,13 +38,13 @@ pub const DEFAULT_KEEP: usize = 20;
 pub const DEFAULT_MAX_MB: u64 = 128;
 #[derive(Debug, Error)]
 pub enum TraceError {
-    #[error("trace: {path}: {source}")]
+    #[error("trace: {display}: {source}", display = oven_host::display_path(.path))]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("trace: {path}:{line}: {source}")]
+    #[error("trace: {display}:{line}: {source}", display = oven_host::display_path(.path))]
     Parse {
         path: PathBuf,
         line: usize,
@@ -52,8 +52,8 @@ pub enum TraceError {
         source: serde_json::Error,
     },
     #[error(
-        "trace: {path}: the file was written by a newer oven: format {version}, this build reads {}",
-        TRACE_FORMAT_VERSION
+        "trace: {display}: the file was written by a newer oven: format {version}, this build reads {}",
+        TRACE_FORMAT_VERSION, display = oven_host::display_path(.path)
     )]
     NewerFormat { path: PathBuf, version: u32 },
     #[error("trace: '{id}' is not a plain name")]

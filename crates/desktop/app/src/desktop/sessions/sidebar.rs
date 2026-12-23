@@ -129,10 +129,10 @@ pub(in crate::desktop) struct Sidebar {
     pub open: bool,
 }
 pub(in crate::desktop) fn name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+    path.file_name().map_or_else(
+        || oven_host::display_path(path),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 impl Sidebar {
@@ -599,7 +599,7 @@ impl Sidebar {
             .filter_map(|root| {
                 let mut label = name(root);
                 if counts[&root.file_name()] > 1 {
-                    label = root.display().to_string();
+                    label = oven_host::display_path(root);
                 }
                 let expanded = self.expanded.contains(root) || search.is_some();
                 let folder_match = query.is_empty() || label.to_lowercase().contains(query);

@@ -299,7 +299,7 @@ fn short_root(path: &Path) -> String {
         })
         .collect();
     match names.as_slice() {
-        [] => path.display().to_string(),
+        [] => oven_host::display_path(path),
         [only] => only.clone(),
         [.., parent, last] => format!("{parent}/{last}"),
     }

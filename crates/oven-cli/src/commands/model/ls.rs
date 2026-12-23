@@ -124,7 +124,7 @@ fn sources(ctx: &Context) -> String {
         .into_iter()
         .flatten()
         .filter(|path| path.exists())
-        .map(|path| path.display().to_string())
+        .map(oven_host::display_path)
         .collect();
     if paths.is_empty() {
         "(none yet)".to_string()

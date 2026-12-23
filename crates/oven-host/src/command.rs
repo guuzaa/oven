@@ -234,7 +234,7 @@ fn spawn_with(current_dir: &Path, program: &str, args: &[&str]) -> std::io::Resu
     crate::environment::configure(&mut process);
     process
         .args(args)
-        .current_dir(current_dir)
+        .current_dir(crate::shell_path(current_dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

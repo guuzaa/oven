@@ -84,7 +84,7 @@ impl Desktop {
             .child(heading(self.t(Key::Memory)))
             .child(
                 bar().child(
-                    t.muted(chat.root.display().to_string())
+                    t.muted(oven_host::display_path(&chat.root))
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()

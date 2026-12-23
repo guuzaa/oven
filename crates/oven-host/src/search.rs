@@ -28,7 +28,10 @@ impl Workspace {
             .await
             .is_ok_and(|meta| meta.is_dir());
         if !is_dir {
-            return Err(format!("glob: not a directory: {}", base.display()));
+            return Err(format!(
+                "glob: not a directory: {}",
+                crate::display_path(&base)
+            ));
         }
 
         let mut hits = Vec::new();
@@ -46,7 +49,7 @@ impl Workspace {
                 && matcher.is_match(rel)
             {
                 let full = entry.path().strip_prefix(&self.root).unwrap_or(rel);
-                hits.push(full.to_string_lossy().into_owned());
+                hits.push(crate::display_path(full));
             }
         }
         Ok(json!({"matches":hits,"limit":limit}))
@@ -87,7 +90,7 @@ impl Workspace {
         let meta = match tokio::fs::metadata(&base).await {
             Ok(meta) => meta,
             Err(_) => {
-                return Err(format!("grep: not found: {}", base.display()));
+                return Err(format!("grep: not found: {}", crate::display_path(&base)));
             }
         };
 
@@ -145,7 +148,7 @@ async fn scan_file(
     }
     let bytes = tokio::fs::read(full)
         .await
-        .map_err(|e| format!("grep: read {}: {}", full.display(), e))?;
+        .map_err(|e| format!("grep: read {}: {}", crate::display_path(full), e))?;
     if bytes.contains(&0) {
         return Ok(());
     }
@@ -162,7 +165,7 @@ async fn scan_file(
                 line.to_string()
             };
             out.push(Hit {
-                path: rel.to_string_lossy().into_owned(),
+                path: crate::display_path(rel),
                 line: idx + 1,
                 text: trimmed,
             });

@@ -175,7 +175,7 @@ impl Desktop {
                         .id("toggle")
                         .role(Role::Button)
                         .aria_label(group.name.clone())
-                        .tooltip(ui::hint(t, group.root.display().to_string()))
+                        .tooltip(ui::hint(t, oven_host::display_path(&group.root)))
                         .aria_expanded(group.expanded)
                         .flex_1()
                         .flex_shrink(1.)

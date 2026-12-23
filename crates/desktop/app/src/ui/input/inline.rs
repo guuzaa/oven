@@ -206,7 +206,7 @@ impl Field {
         let token = uuid::Uuid::new_v4().to_string();
         let text = data.expand(|item| match item {
             Item::Quote(Quote { text: q, .. }) | Item::Paste { text: q, .. } => q.to_string(),
-            Item::File { path, .. } => path.display().to_string(),
+            Item::File { path, .. } => oven_host::display_path(path),
             Item::Image(_) => "[image]".to_owned(),
         });
         let mut clip = ClipboardItem::new_string_with_metadata(text, token.clone());

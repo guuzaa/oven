@@ -108,6 +108,7 @@ impl FileList {
         let copy_view = view.clone();
         let open_view = view.clone();
         let open_path = path.clone();
+        let label = oven_host::display_path(&path);
         div()
             .w_full()
             .px_3()
@@ -143,18 +144,20 @@ impl FileList {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .tooltip(ui::hint(t, file.path.clone()))
+                    .tooltip(ui::hint(t, label.clone()))
                     .cursor_pointer()
                     .hover(move |b| b.text_color(rgb(t.accent)))
                     .on_click(move |_, w, cx| {
                         let _ = open_view.update(cx, |app, cx| {
                             let Some(c) = style.current(app) else { return };
                             let path = std::path::Path::new(&open_path);
-                            let path = path.strip_prefix(&c.root).unwrap_or(path).to_owned();
+                            let path = oven_host::project_relative(path, &c.root)
+                                .unwrap_or(path)
+                                .to_owned();
                             app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
                         });
                     })
-                    .child(file.path.clone()),
+                    .child(label),
             )
             .when(file.failures > 0, |d| {
                 d.child(div().text_color(rgb(t.bad)).child(format!(

@@ -170,7 +170,7 @@ impl TraceWriter {
             Ok(active) => active,
             Err(error) => {
                 tracing::warn!(
-                    path = %self.path().display(),
+                    path = %oven_host::display_path(self.path()),
                     error = %error,
                     "the trace could not be opened"
                 );
@@ -184,7 +184,7 @@ impl TraceWriter {
             if let Err(error) = self.append(envelope).await {
                 self.lost += 1;
                 tracing::warn!(
-                    path = %self.path().display(),
+                    path = %oven_host::display_path(self.path()),
                     error = %error,
                     lost = self.lost,
                     "the trace could not be written"
@@ -198,7 +198,7 @@ impl TraceWriter {
         self.flush().await;
         if self.lost > 0 {
             tracing::error!(
-                path = %self.path().display(),
+                path = %oven_host::display_path(self.path()),
                 lost = self.lost,
                 "the trace is incomplete: some events were lost"
             );
@@ -313,7 +313,7 @@ impl TraceWriter {
                 self.lost += self.pending;
                 self.pending = 0;
                 tracing::warn!(
-                    path = %self.path().display(),
+                    path = %oven_host::display_path(self.path()),
                     error = %error,
                     lost = self.lost,
                     "the trace could not be flushed"

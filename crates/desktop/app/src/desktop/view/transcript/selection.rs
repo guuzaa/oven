@@ -385,7 +385,7 @@ fn file_links(
                 {
                     return;
                 }
-                let path = path.strip_prefix(&chat.root).unwrap_or(path);
+                let path = oven_host::project_relative(path, &chat.root).unwrap_or(path);
                 if path.is_absolute() || path.as_os_str().is_empty() {
                     return;
                 }

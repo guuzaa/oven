@@ -30,7 +30,7 @@ pub(super) async fn check_path(root: &Path, path: &Path) -> io::Result<()> {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err(invalid(format!(
                     "memory path is a symlink: {}",
-                    current.display()
+                    oven_host::display_path(&current)
                 )));
             }
             Ok(_) => {}

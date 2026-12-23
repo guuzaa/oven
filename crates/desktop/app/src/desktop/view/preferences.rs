@@ -934,7 +934,7 @@ impl Desktop {
                                     .child(name.clone()),
                             )
                             .child(
-                                t.muted(path.display().to_string())
+                                t.muted(oven_host::display_path(path))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis_start(),

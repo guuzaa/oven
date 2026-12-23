@@ -28,7 +28,7 @@ pub fn resolve_within(root: &Path, rel: &str) -> Result<PathBuf, PathError> {
             Component::ParentDir | Component::RootDir | Component::Prefix(_)
         ) {
             return Err(PathError::EscapesRoot {
-                path: rel.to_owned(),
+                path: crate::display_path(rel),
             });
         }
     }

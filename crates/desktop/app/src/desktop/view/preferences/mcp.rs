@@ -147,7 +147,7 @@ impl Desktop {
             if let Some(file) = server.project.clone() {
                 row = row.child(
                     t.button(("project-mcp", i), self.t(Key::Edit), false)
-                        .tooltip(ui::hint(t, file.display().to_string()))
+                        .tooltip(ui::hint(t, oven_host::display_path(&file)))
                         .on_click(move |_, _, cx| cx.open_with_system(&file)),
                 );
             } else if ext.removing == Some(i) {

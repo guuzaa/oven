@@ -6,6 +6,7 @@ mod trace;
 use super::*;
 use crate::desktop::workspace::Entry;
 
+use oven_host::display_path;
 use ui::workspace::geometry;
 const RESIZE_INSET: f32 = 5.;
 const MIN_TAB_WIDTH: f32 = 80.;
@@ -363,9 +364,9 @@ impl Desktop {
             let dirty = matches!(tool, Tool::Document(path) if dock.docs[path].dirty(cx));
             let label = match tool {
                 Tool::Document(path) if dirty => {
-                    format!("{} · {}", path.display(), self.t(Key::UnsavedEdits))
+                    format!("{} · {}", display_path(path), self.t(Key::UnsavedEdits))
                 }
-                Tool::Document(path) => path.display().to_string(),
+                Tool::Document(path) => display_path(path),
                 _ => title.clone(),
             };
             let active = dock.active.as_ref() == Some(tool);
@@ -499,13 +500,11 @@ impl Desktop {
         let t = self.theme;
         let e = &c.dock.explorer;
         let dir = e.dir.clone();
-        let location = if dir.as_os_str().is_empty() {
+        let location = display_path(if dir.as_os_str().is_empty() {
             &c.root
         } else {
             &dir
-        }
-        .display()
-        .to_string();
+        });
         let mut b = column().flex_1().px_3().py_2().gap_1().child(
             bar()
                 .when_some(e.dir.parent().map(PathBuf::from), |b, parent| {
@@ -599,7 +598,7 @@ impl Desktop {
         let t = self.theme;
         let save = path.clone();
         let close = Tool::Document(path.clone());
-        let location = path.display().to_string();
+        let location = display_path(path);
         column()
             .flex_1()
             .p_3()

@@ -90,7 +90,7 @@ impl Plugins {
                 let mut candidate = match Candidate::read(backend, &path) {
                     Ok(candidate) => candidate,
                     Err(e) => {
-                        errors.push(format!("{}: {e}", path.display()));
+                        errors.push(format!("{}: {e}", oven_host::display_path(&path)));
                         continue;
                     }
                 };
@@ -216,7 +216,7 @@ impl Candidate {
             self.info.id,
             status,
             self.info.capabilities.join(", "),
-            self.info.origin,
+            oven_host::display_path(&self.info.origin),
             self.info.tools.join(", "),
             self.info.hooks.join(", ")
         )

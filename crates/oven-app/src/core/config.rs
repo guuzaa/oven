@@ -56,15 +56,15 @@ fn pick<T: Clone>(slot: &mut Option<T>, incoming: &Option<T>, prefer: Prefer) {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("runtime.js is only allowed in the user config, found in {0}")]
+    #[error("runtime.js is only allowed in the user config, found in {path}", path = oven_host::display_path(.0))]
     ProjectScript(PathBuf),
-    #[error("read config {0}: {1}")]
+    #[error("read config {path}: {1}", path = oven_host::display_path(.0))]
     Read(PathBuf, #[source] io::Error),
-    #[error("parse config {0}: {1}")]
+    #[error("parse config {path}: {1}", path = oven_host::display_path(.0))]
     Parse(PathBuf, #[source] toml::de::Error),
-    #[error("write config {0}: {1}")]
+    #[error("write config {path}: {1}", path = oven_host::display_path(.0))]
     Write(PathBuf, #[source] io::Error),
-    #[error("serialize config {0}: {1}")]
+    #[error("serialize config {path}: {1}", path = oven_host::display_path(.0))]
     Serialize(PathBuf, #[source] toml::ser::Error),
     #[error("unknown provider {0}")]
     InvalidProvider(String),

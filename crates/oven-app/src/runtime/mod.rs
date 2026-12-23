@@ -638,7 +638,7 @@ impl Runtime {
             } => {
                 let (mut text, overlay) = self.control.switch_model(model, reasoning_effort);
                 if let Some(path) = self.control.save_overlay(overlay).await {
-                    let _ = write!(text, "\nsaved to {}", path.display());
+                    let _ = write!(text, "\nsaved to {}", oven_host::display_path(path));
                 }
                 self.shared.notify(text);
             }
@@ -1004,7 +1004,7 @@ fn summarize_setup(overlay: &ProviderConfig, saved: Option<&Path>) -> String {
         format!("provider updated ({})", parts.join(" "))
     };
     if let Some(path) = saved {
-        let _ = write!(text, "\nsaved to {}", path.display());
+        let _ = write!(text, "\nsaved to {}", oven_host::display_path(path));
     }
     text
 }

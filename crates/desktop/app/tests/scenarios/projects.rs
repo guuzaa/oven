@@ -170,7 +170,7 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
             run.app.pending_prompt(),
             Some((
                 lang.get(Key::ConfirmProject).into(),
-                archive.display().to_string()
+                oven_host::display_path(&archive)
             ))
         );
         run.app.simulate_prompt_answer(lang.get(if confirm {

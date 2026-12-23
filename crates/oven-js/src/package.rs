@@ -22,11 +22,11 @@ struct Header {
 fn read(path: &Path) -> Result<String, String> {
     let meta = path
         .symlink_metadata()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .map_err(|e| format!("{}: {e}", oven_host::display_path(path)))?;
     if !meta.is_file() || meta.len() > LIMIT as u64 {
         return Err(format!(
             "expected regular file up to 256 KiB: {}",
-            path.display()
+            oven_host::display_path(path)
         ));
     }
     std::fs::read_to_string(path).map_err(|e| e.to_string())
@@ -40,7 +40,7 @@ fn name(path: &Path) -> Result<&str, String> {
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         })
-        .ok_or_else(|| format!("invalid resource name {}", path.display()))
+        .ok_or_else(|| format!("invalid resource name {}", oven_host::display_path(path)))
 }
 
 fn files(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
@@ -135,7 +135,12 @@ function require(id) {
                     )
                     .unwrap();
                 }
-                _ => return Err(format!("unsupported resource {}", file.display())),
+                _ => {
+                    return Err(format!(
+                        "unsupported resource {}",
+                        oven_host::display_path(&file)
+                    ));
+                }
             }
             if src.len() > LIMIT {
                 return Err("package exceeds 256 KiB".into());

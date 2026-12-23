@@ -231,7 +231,7 @@ impl Desktop {
                 .px_2()
                 .max_w(relative(0.9))
                 .text_size(px(14.))
-                .tooltip(ui::hint(t, root.display().to_string()))
+                .tooltip(ui::hint(t, oven_host::display_path(root)))
                 .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted)))
                 .child(div().min_w_0().truncate().child(project))
                 .child(Icon::Down.draw(14.).text_color(rgb(t.muted)))

@@ -60,17 +60,21 @@ async fn remove(ctx: &Context, target: &Target) -> Result<String, AppError> {
             let saved = &config.providers[&target.provider];
             let described = describe(saved);
             config.remove_provider(&target.provider);
-            format!("removed {described} from {}", path.display())
+            format!("removed {described} from {}", oven_host::display_path(path))
         }
         Some(id) => {
             let Some(cleared) = config.remove_model(&target.provider, id) else {
                 return Err(AppError::Runtime(format!(
                     "'{}/{id}' is not declared in {}; models oven ships or the endpoint serves cannot be removed",
                     target.provider,
-                    path.display()
+                    oven_host::display_path(path)
                 )));
             };
-            let mut line = format!("removed {}/{id} from {}", target.provider, path.display());
+            let mut line = format!(
+                "removed {}/{id} from {}",
+                target.provider,
+                oven_host::display_path(path)
+            );
             if cleared {
                 let fallback = config.providers[&target.provider].effective_model();
                 let _ = write!(
@@ -123,7 +127,7 @@ async fn not_saved(ctx: &Context, slug: &str) -> AppError {
     if ctx.project_declares(slug).await {
         return AppError::Runtime(format!(
             "'{slug}' is declared in {}, which this command does not write",
-            ctx.project_path.display()
+            oven_host::display_path(&ctx.project_path)
         ));
     }
     AppError::Runtime(format!("provider '{slug}' is not configured"))

@@ -238,13 +238,11 @@ impl Desktop {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .into_owned();
-                let mut hint = path.display().to_string();
+                let mut hint = oven_host::display_path(&path);
                 if let Some(n) = bytes {
                     hint.push_str(&format!(" · {n} B"));
                 }
-                let relative = path
-                    .strip_prefix(&self.active_chat()?.root)
-                    .ok()
+                let relative = oven_host::project_relative(&path, &self.active_chat()?.root)
                     .map(|p| p.to_path_buf());
                 let tile = bar()
                     .id(("attachment-file", i))

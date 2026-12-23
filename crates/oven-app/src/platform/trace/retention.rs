@@ -142,7 +142,7 @@ fn reclaim_orphans(root: &Path) -> std::io::Result<()> {
         if let Err(error) = reclaim_run(&path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(%error, path = %path.display(), "could not clean up temporary trace files");
+            tracing::warn!(%error, path = %oven_host::display_path(&path), "could not clean up temporary trace files");
         }
     }
     Ok(())

@@ -39,11 +39,7 @@ pub fn preview(root: &Path, path: &Path, kind: MemoryKind) -> anyhow::Result<Mem
         .chars()
         .take(oven_mem::MAX_DESCRIPTION)
         .collect();
-    let source = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string();
+    let source = oven_host::display_path(oven_host::project_relative(path, root).unwrap_or(path));
     let category = match kind {
         MemoryKind::Preference => "instruction",
         MemoryKind::Fact => "reference",

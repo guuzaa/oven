@@ -38,9 +38,13 @@ pub(crate) async fn run(store: &MemoryStore, reference: &RefArg) -> Result<Strin
 fn report(path: &Path, before: &str, after: &str) -> String {
     let diff = changed_lines(before, after);
     if diff.is_empty() {
-        return path.display().to_string();
+        return oven_host::display_path(path);
     }
-    format!("{}\n{}", path.display(), diff.trim_end_matches('\n'))
+    format!(
+        "{}\n{}",
+        oven_host::display_path(path),
+        diff.trim_end_matches('\n')
+    )
 }
 
 /// The file as it stands, or empty when it cannot be read.

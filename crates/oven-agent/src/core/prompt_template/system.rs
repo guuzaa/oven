@@ -59,7 +59,7 @@ pub fn static_prompt(
             format_args!(
                 "## {} Instructions (from {})\n\n{}\n\n",
                 doc.scope,
-                doc.path.display(),
+                oven_host::display_path(&doc.path),
                 doc.content
             ),
         );
@@ -85,10 +85,7 @@ pub(crate) fn env_block(root: &Path) -> String {
 }
 
 fn canonical_root(root: &Path) -> String {
-    root.canonicalize()
-        .unwrap_or_else(|_| root.to_path_buf())
-        .to_string_lossy()
-        .into_owned()
+    oven_host::display_path(root.canonicalize().as_deref().unwrap_or(root))
 }
 
 #[inline]
@@ -178,6 +175,7 @@ mod tests {
         let block = env_block(&root);
         let workspace = canonical_root(&root);
         assert!(block.starts_with("<env>\n"));
+        assert!(!block.contains(r"\\?\"));
         assert!(block.contains(&format!("  Workspace root folder: {workspace}")));
         assert!(block.contains("  Is directory a git repo: yes"));
         assert!(block.contains(&format!("  Platform: {}", platform())));

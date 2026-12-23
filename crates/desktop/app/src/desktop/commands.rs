@@ -162,7 +162,7 @@ impl Bar {
                 .iter()
                 .any(|p| p != path && p.file_name() == path.file_name())
             {
-                path.display().to_string()
+                oven_host::display_path(path)
             } else {
                 name
             };
@@ -480,7 +480,7 @@ impl Desktop {
                     .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
                 std::process::Command::new(shell)
                     .args(["-NoLogo", "-NoProfile"])
-                    .current_dir(path)
+                    .current_dir(oven_host::shell_path(&path))
                     .creation_flags(0x10)
                     .spawn()
                     .map(|_| ())

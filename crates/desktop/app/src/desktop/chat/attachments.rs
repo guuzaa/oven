@@ -12,22 +12,29 @@ impl Fragment {
     fn load(paths: Vec<PathBuf>) -> Result<Self, String> {
         let mut batch = Self::default();
         for path in paths {
-            let meta = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let meta = fs::metadata(&path)
+                .map_err(|e| format!("{}: {e}", oven_host::display_path(&path)))?;
             if !meta.is_file() {
-                return Err(format!("Expected a regular file: {}", path.display()));
+                return Err(format!(
+                    "Expected a regular file: {}",
+                    oven_host::display_path(&path)
+                ));
             }
             // Keep extensionless screenshots working without loading entire documents.
             let mut header = Vec::with_capacity(8);
             fs::File::open(&path)
                 .and_then(|f| f.take(8).read_to_end(&mut header))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+                .map_err(|e| format!("{}: {e}", oven_host::display_path(&path)))?;
             if header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff") {
                 if batch.images().count() == images::MAX_IMAGES {
                     return Err("Choose up to four images".into());
                 }
                 batch.push(Item::Image(images::from_file(&path)?));
             } else if path.to_str().is_none() {
-                return Err(format!("Invalid UTF-8 path: {}", path.display()));
+                return Err(format!(
+                    "Invalid UTF-8 path: {}",
+                    oven_host::display_path(&path)
+                ));
             } else {
                 batch.push(Item::File {
                     path,
@@ -66,9 +73,8 @@ impl Fragment {
                 }
                 Item::File { path, .. } => {
                     text.push('@');
-                    text.push_str(
-                        &serde_json::json!(path.strip_prefix(root).unwrap_or(path)).to_string(),
-                    );
+                    let path = oven_host::project_relative(path, root).unwrap_or(path);
+                    text.push_str(&serde_json::json!(oven_host::display_path(path)).to_string());
                 }
                 Item::Paste { text: body, .. } => text.push_str(body),
                 Item::Quote(q) => {
@@ -245,6 +251,23 @@ mod tests {
             text,
             format!("[Image 1] @\"input notes.md\" @{}", serde_json::json!(pdf))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn attachments_use_relative_or_plain_windows_paths() {
+        let mut attachments = Fragment::default();
+        for path in [r"C:\项目\notes.md", r"\\?\D:\外部 文档.pdf"] {
+            attachments.push(Item::File {
+                path: path.into(),
+                bytes: None,
+            });
+        }
+        let root = PathBuf::from(r"\\?\C:\项目");
+        let Input::Chat(text) = attachments.input(&root) else {
+            panic!()
+        };
+        assert_eq!(text, r#"@"notes.md" @"D:\\外部 文档.pdf""#);
     }
 
     #[test]

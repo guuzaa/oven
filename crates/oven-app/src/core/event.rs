@@ -168,7 +168,7 @@ impl EventBus {
         let Some(writer) = TraceWriter::new(path.clone(), run, events, self.settings) else {
             return;
         };
-        tracing::info!(path = %path.display(), "the run writes its trace");
+        tracing::info!(path = %oven_host::display_path(&path), "the run writes its trace");
         let join = tokio::spawn(writer.run(root.to_owned()));
         self.subscribers.lock().trace = Some(TraceTask {
             id,

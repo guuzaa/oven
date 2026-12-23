@@ -109,7 +109,7 @@ impl Services for Invocation<'_> {
                 tokio::fs::read_to_string(path)
                     .await
                     .map(Value::String)
-                    .map_err(|e| format!("read {}: {e}", path.display()))
+                    .map_err(|e| format!("read {}: {e}", oven_host::display_path(path)))
             }
             Models => {
                 let models = r.catalog.as_ref().ok_or("missing catalog")?.models();

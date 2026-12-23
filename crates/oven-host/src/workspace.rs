@@ -78,17 +78,19 @@ impl Workspace {
         {
             base = base.parent().ok_or("missing parent")?;
         }
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|e| format!("cannot resolve workspace root {}: {e}", self.root.display()))?;
+        let root = self.root.canonicalize().map_err(|e| {
+            format!(
+                "cannot resolve workspace root {}: {e}",
+                crate::display_path(&self.root)
+            )
+        })?;
         if base != self.root
             && !base
                 .canonicalize()
-                .map_err(|e| format!("cannot resolve path {}: {e}", base.display()))?
+                .map_err(|e| format!("cannot resolve path {}: {e}", crate::display_path(base)))?
                 .starts_with(root)
         {
-            return Err(format!("path escapes root: {}", path.display()));
+            return Err(format!("path escapes root: {}", crate::display_path(&path)));
         }
         Ok(path)
     }
@@ -193,17 +195,17 @@ impl Workspace {
                     .map(|v| v.as_str().ok_or("invalid expected_version"))
                     .transpose()?;
                 write_checked(&path, content, expected, cancel)?;
-                Ok(json!({"path":path.to_string_lossy(),"bytes":content.len()}))
+                Ok(json!({"path":crate::display_path(&path),"bytes":content.len()}))
             }
             Operation::Read | Operation::Snapshot => {
                 if !path.is_file() {
-                    return Err(format!("not a file: {}", path.display()));
+                    return Err(format!("not a file: {}", crate::display_path(&path)));
                 }
-                let error = |e| format!("read {}: {e}", path.display());
+                let error = |e| format!("read {}: {e}", crate::display_path(&path));
                 if op == Operation::Snapshot {
                     let text = fs::read_to_string(&path).map_err(error)?;
                     return Ok(
-                        json!({"path":path.to_string_lossy(),"version":version(text.as_bytes()),"content":text}),
+                        json!({"path":crate::display_path(&path),"version":version(text.as_bytes()),"content":text}),
                     );
                 }
                 let reader = std::io::BufReader::new(fs::File::open(&path).map_err(error)?);
@@ -226,7 +228,7 @@ fn write_checked(
     let _guard = WRITES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let error = |e: std::io::Error| format!("write {}: {e}", path.display());
+    let error = |e: std::io::Error| format!("write {}: {e}", crate::display_path(path));
     if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
@@ -239,7 +241,7 @@ fn write_checked(
     fs::create_dir_all(parent).map_err(error)?;
     let permissions = match fs::metadata(&path) {
         Ok(metadata) if metadata.permissions().readonly() => {
-            return Err(format!("read-only file: {}", path.display()));
+            return Err(format!("read-only file: {}", crate::display_path(&path)));
         }
         Ok(metadata) => Some(metadata.permissions()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -261,7 +263,10 @@ fn write_checked(
     if let Some(expected) = expected
         && version(&fs::read(&path).map_err(error)?) != expected
     {
-        return Err(format!("file changed since read: {}", path.display()));
+        return Err(format!(
+            "file changed since read: {}",
+            crate::display_path(&path)
+        ));
     }
     if cancel.is_cancelled() {
         return Err("cancelled".into());

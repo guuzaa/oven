@@ -57,7 +57,8 @@ impl Cache {
 
 fn local(root: &Path, target: &str) -> Result<ImageRef, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let path = root.join(markdown::local_path(target).ok_or("Invalid project path")?);
+    let target = markdown::local_path(target).ok_or("Invalid project path")?;
+    let path = root.join(oven_host::project_relative(&target, &root).unwrap_or(&target));
     if !path.starts_with(&root) {
         return Err("Outside project".into());
     }

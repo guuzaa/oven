@@ -287,7 +287,7 @@ impl Desktop {
             .gap_1();
         for (i, path) in recent.iter().enumerate() {
             let path = path.clone();
-            let title = path.display().to_string();
+            let title = oven_host::display_path(&path);
             let focused = guide.cursor == Some(i);
             list = list.child(
                 t.nav(("guide-recent", i), Icon::Folder, title.clone())

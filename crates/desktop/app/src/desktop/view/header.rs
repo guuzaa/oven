@@ -85,7 +85,10 @@ impl Desktop {
                 .px_2()
                 .when(open, |b| b.bg(rgb(t.hover)))
                 .when(!open, |b| {
-                    b.tooltip(ui::hint(t, format!("{title}\n{}", c.root.display())))
+                    b.tooltip(ui::hint(
+                        t,
+                        format!("{title}\n{}", oven_host::display_path(&c.root)),
+                    ))
                 })
                 .child(
                     div()

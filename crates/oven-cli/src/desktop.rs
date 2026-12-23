@@ -110,7 +110,7 @@ fn open(exe: &Path, project: &Path) -> ExitCode {
         Err(error) => {
             eprintln!(
                 "error: could not launch {}: {error}. Try oven tui",
-                exe.display()
+                oven_host::display_path(exe)
             );
             ExitCode::FAILURE
         }

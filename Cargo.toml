@@ -65,6 +65,7 @@ oven-proto = { path = "./crates/oven-proto" }
 oven-llm = { path = "./crates/oven-llm" }
 
 # External dependencies
+dunce = "1"
 rkyv = { version = "0.8", features = ["little_endian", "pointer_width_32", "unaligned"] }
 rquickjs = "0.15.0"
 aho-corasick = "1"

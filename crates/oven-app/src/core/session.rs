@@ -48,7 +48,7 @@ pub enum SessionError {
     MissingMeta,
     #[error("The selected message is no longer available for branching.")]
     InvalidBranch,
-    #[error("Cannot determine the project for session {0}. No sessions were deleted.")]
+    #[error("Cannot determine the project for session {path}. No sessions were deleted.", path = oven_host::display_path(.0))]
     UnknownProject(PathBuf),
     #[error("session images must use external attachment references")]
     InlineImage,
@@ -58,17 +58,17 @@ pub enum SessionError {
     Busy(String),
     #[error("session is read-only. Reopen it after the other writer closes.")]
     ReadOnly,
-    #[error("session io {0}: {1}")]
+    #[error("session io {path}: {1}", path = oven_host::display_path(.0))]
     Io(PathBuf, #[source] std::io::Error),
-    #[error("session parse {0} line {1}: {2}")]
+    #[error("session parse {path} line {1}: {2}", path = oven_host::display_path(.0))]
     Parse(PathBuf, usize, serde_json::Error),
     #[error("session id '{0}' contains path separators")]
     BadId(String),
     /// The version as the file writes it (possibly not a valid `u32`, e.g.
     /// `-1`), and the newest format this build reads.
     #[error(
-        "session {0} is in format v{1}; this build reads v{first} to v{2}",
-        first = SESSION_FORMAT_WITHOUT_VERSION
+        "session {path} is in format v{1}; this build reads v{first} to v{2}",
+        path = oven_host::display_path(.0), first = SESSION_FORMAT_WITHOUT_VERSION
     )]
     UnsupportedFormat(PathBuf, String, u32),
 }
@@ -943,8 +943,13 @@ pub(crate) fn session_working_dir(records: &[Record]) -> Option<&str> {
 pub(crate) fn working_dir_notice(records: &[Record], current: &Path) -> Option<String> {
     let recorded = session_working_dir(records)?;
     let current = canonical_root(current);
-    (recorded != current)
-        .then(|| format!("session was started in {recorded}, resumed in {current}"))
+    (recorded != current).then(|| {
+        format!(
+            "session was started in {}, resumed in {}",
+            oven_host::display_path(recorded),
+            oven_host::display_path(current)
+        )
+    })
 }
 
 fn validate_images(records: &[Record]) -> Result<(), SessionError> {

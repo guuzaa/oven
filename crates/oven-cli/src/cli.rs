@@ -138,7 +138,10 @@ impl Cli {
         }
 
         if !matches!(self.command, Some(Command::Manage(_))) && !self.dir.is_dir() {
-            eprintln!("error: not a project directory: {}", self.dir.display());
+            eprintln!(
+                "error: not a project directory: {}",
+                oven_host::display_path(&self.dir)
+            );
             return ExitCode::from(2);
         }
 
@@ -175,12 +178,12 @@ impl Cli {
         } else {
             match self.query.as_deref() {
                 Some(prompt) => {
-                    tracing::info!(root = %self.dir.display(), headless = true, amnesia = self.chat.amnesia, "oven starting");
+                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = true, amnesia = self.chat.amnesia, "oven starting");
                     self.headless(prompt.trim()).await
                 }
                 None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
                     let session = self.resolve_session_id().await;
-                    tracing::info!(root = %self.dir.display(), headless = false, amnesia = self.chat.amnesia, "oven starting");
+                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = false, amnesia = self.chat.amnesia, "oven starting");
                     self.interactive(session.as_deref()).await
                 }
                 None => {

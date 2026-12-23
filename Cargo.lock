@@ -5195,7 +5195,6 @@ dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
  "chrono",
- "dunce",
  "embed-resource",
  "futures",
  "gpui",
@@ -5253,6 +5252,7 @@ version = "0.4.1"
 dependencies = [
  "aho-corasick",
  "async-trait",
+ "dunce",
  "futures",
  "globset",
  "ignore",
@@ -5303,6 +5303,7 @@ dependencies = [
  "eventsource-stream",
  "futures",
  "h2",
+ "oven-host",
  "reqwest 0.12.28",
  "secrecy",
  "serde",

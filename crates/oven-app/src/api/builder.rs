@@ -710,7 +710,7 @@ impl AppBuilder {
 
     fn log_open(&self, agent: &Agent) {
         tracing::info!(
-            root = %self.root.display(),
+            root = %oven_host::display_path(&self.root),
             model = %agent.model(),
             tool_count = self.tools.len(),
             mcp_count = self.mcps.len(),

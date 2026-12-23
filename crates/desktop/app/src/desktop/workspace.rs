@@ -162,7 +162,7 @@ impl Desktop {
                     .docs
                     .iter()
                     .filter(|(_, doc)| doc.dirty(cx) || doc.saving)
-                    .map(|(path, _)| c.root.join(path).display().to_string())
+                    .map(|(path, _)| oven_host::display_path(c.root.join(path)))
             })
             .collect()
     }
@@ -199,7 +199,11 @@ impl Desktop {
             }
             Some((path, false)) if !row.failed => {
                 let path = std::path::Path::new(path);
-                Tool::Document(path.strip_prefix(&c.root).unwrap_or(path).to_owned())
+                Tool::Document(
+                    oven_host::project_relative(path, &c.root)
+                        .unwrap_or(path)
+                        .to_owned(),
+                )
             }
             _ => {
                 c.dock.output = Some((label.clone(), row.body.clone().into()));
