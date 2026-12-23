@@ -35,6 +35,7 @@ pub struct Field {
     imports: std::collections::VecDeque<inline::Pending>,
     owner: Option<WeakEntity<crate::Desktop>>,
     expanded: std::cell::Cell<bool>,
+    fill_height: std::cell::Cell<bool>,
     draft_layout: std::cell::Cell<Option<DraftLayout>>,
     menu: Option<Point<Pixels>>,
     pub focus: FocusHandle,
@@ -128,11 +129,16 @@ impl Field {
         field: &Entity<Self>,
         chat_width: Option<Pixels>,
         expanded: bool,
+        progress: f32,
         w: &Window,
         cx: &App,
     ) -> AnyElement {
         let state = field.read(cx);
-        if state.expanded.replace(expanded) != expanded {
+        // Editing switches immediately, but the field keeps filling the card
+        // until the closing animation has finished.
+        state.expanded.set(expanded);
+        let fill = progress > 0.;
+        if state.fill_height.replace(fill) != fill {
             state.reveal.set(true);
         }
         let Some(width) = chat_width else {
@@ -183,6 +189,7 @@ impl Field {
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             expanded: Default::default(),
+            fill_height: Default::default(),
             items: vec![],
             owner: None,
             imports: Default::default(),
@@ -255,6 +262,7 @@ impl Field {
     pub(crate) fn paste(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if self.owner.is_some()
+            && !self.expanded.get()
             && !self.composing()
             && let Some(item) = inline::Item::long_paste(&text)
         {
@@ -284,7 +292,7 @@ impl Field {
         if self.secret {
             self.text[..i].chars().count() * '•'.len_utf8()
         } else {
-            self.markdown.visible(self.inline_visual(i))
+            self.markdown.visible(i)
         }
     }
     pub(crate) fn index(&self, p: Point<Pixels>) -> usize {
@@ -298,10 +306,8 @@ impl Field {
         } else {
             caret_boundary(
                 &self.text,
-                self.text.floor_char_boundary(
-                    self.inline_offset(self.markdown.source(i))
-                        .min(self.text.len()),
-                ),
+                self.text
+                    .floor_char_boundary(self.markdown.source(i).min(self.text.len())),
             )
         }
     }
@@ -337,10 +343,7 @@ impl Field {
         let composing = self.marked.take().is_some();
         let range = if text.is_empty() && !composing && !range.is_empty() && self.hint == Key::Draft
         {
-            let cut = self
-                .markdown
-                .deletion(self.inline_visual(range.start)..self.inline_visual(range.end));
-            self.inline_offset(cut.start)..self.inline_offset(cut.end)
+            self.markdown.deletion(range)
         } else {
             range
         };
@@ -401,11 +404,7 @@ impl Field {
             && event.modifiers == Modifiers::default()
             && self.caret().is_some()
             && let Some(at) = task
-            && self
-                .markdown
-                .task_at(self.visual(self.cursor))
-                .map(|i| self.inline_offset(i))
-                == Some(at)
+            && self.markdown.task_at(self.visual(self.cursor)) == Some(at)
         {
             self.toggle_task(at, w, cx);
         }
@@ -427,18 +426,15 @@ impl Field {
     // Cross invisible punctuation before looking for the next visible
     // grapheme. Deleting that grapheme leaves its surrounding style intact.
     fn adjacent(&self, forward: bool, word: bool) -> (usize, usize) {
-        let boundary = self.markdown.boundary(self.inline_visual(self.cursor));
-        let at = self.inline_offset(if forward {
+        let boundary = self.markdown.boundary(self.cursor);
+        let at = if forward {
             boundary.end
         } else {
             boundary.start
-        });
+        };
         let at = self.text.floor_char_boundary(at.min(self.text.len()));
-        if let Some(marker) = self.markdown.marker(self.inline_visual(at), forward) {
-            return (
-                self.inline_offset(marker.start),
-                self.inline_offset(marker.end),
-            );
+        if let Some(marker) = self.markdown.marker(at, forward) {
+            return (marker.start, marker.end);
         }
         let to = if word {
             word_boundary(&self.text, at, forward)
@@ -462,16 +458,23 @@ impl Field {
     ) {
         let mut r = self.selection();
         if r.is_empty() {
+            if !forward && !word && self.rich_draft() {
+                let at = self.markdown.boundary(self.cursor).start;
+                if let Some(edit) = oven_editor::backspace(&self.text, at) {
+                    self.replace(edit.range, &edit.insert, false, w, cx);
+                    return;
+                }
+            }
             let (start, end) = self.adjacent(forward, word);
             r = start..end;
             // Removing the separator at the start of the body exits the list.
             if !forward
                 && matches!(&self.text[r.clone()], " " | "\t")
-                && let Some(marker) = self.prefix(start, false)
+                && let Some(marker) = self.markdown.prefix(start, false)
             {
                 r.start = marker.start;
             } else if forward
-                && self.prefix(start, true).is_some()
+                && self.markdown.prefix(start, true).is_some()
                 && self.text[end..].starts_with([' ', '\t'])
             {
                 r.end += 1;
@@ -636,6 +639,10 @@ impl Field {
             k.modifiers.control && !k.modifiers.alt
         };
         let sel = self.selection();
+        if self.draft_key(k, cmd, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         match (cmd, k.key.as_str()) {
             (true, "z" | "y") if k.key == "z" || !cfg!(target_os = "macos") => {
                 self.restore(shift || k.key == "y", w, cx)
@@ -784,6 +791,14 @@ impl EntityInputHandler for Field {
         cx: &mut Context<Self>,
     ) {
         let range = self.replacement_range(r);
+        if s == " "
+            && range.is_empty()
+            && self.rich_draft()
+            && let Some(edit) = oven_editor::space_shortcut(&self.text, range.start)
+        {
+            self.replace(edit.range, &edit.insert, false, w, cx);
+            return;
+        }
         let typing = s.chars().take(2).count() == 1 && !s.contains(char::is_whitespace);
         self.replace(range, s, typing, w, cx);
     }
@@ -894,9 +909,9 @@ impl Render for Field {
                     .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
             })
             .when(self.hint == Key::Draft, |b| b.px_4())
-            .when(self.expanded.get(), |b| b.h_full())
+            .when(self.fill_height.get(), |b| b.h_full())
             .when(
-                !self.expanded.get() && self.hint != Key::FileContents,
+                !self.fill_height.get() && self.hint != Key::FileContents,
                 |b| b.max_h(px(112.)),
             )
             .when(self.hint == Key::Search, |b| {

@@ -189,6 +189,7 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
 #[gpui::test]
 fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
+    ui.chat(|c, _, _| c.frame.levels.provider.has_api_key = true);
     ui.cx.simulate_keystrokes("a b left");
     for size in [
         crate::minimum_size(),
@@ -198,6 +199,10 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
         ui.cx.simulate_resize(size);
         let compact = ui.cx.debug_bounds("composer").unwrap();
         let anchor = ui.cx.debug_bounds("expand-composer").unwrap();
+        let send = ui.cx.debug_bounds("send").unwrap();
+        assert_eq!(anchor.size, send.size);
+        assert_eq!(anchor.center().x, send.center().x);
+        assert!(anchor.bottom() < send.top());
         let sidebar = ui.cx.debug_bounds("sidebar").unwrap();
         toggle_composer(&mut ui);
         ui.advance_frame(48);
@@ -205,6 +210,10 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
         assert!(moving.top() < compact.top(), "{moving:?} {compact:?}");
         let button = ui.cx.debug_bounds("expand-composer").unwrap();
         assert_eq!(button.right(), anchor.right());
+        assert_eq!(
+            button.center().x,
+            ui.cx.debug_bounds("send").unwrap().center().x
+        );
         assert_eq!(
             button.top() - ui.cx.debug_bounds("composer").unwrap().top(),
             anchor.top() - compact.top()

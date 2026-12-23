@@ -820,3 +820,120 @@ fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppConte
     click(&mut ui, "fold-answer-1");
     ui.chat(|c, _, _| assert!(!c.activity.collapsed(1)));
 }
+
+#[gpui::test]
+fn expanded_typing_keeps_markdown_shortcuts_atomic(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    click(&mut ui, "expand-composer");
+    ui.advance_frame(320);
+    let check = |ui: &mut Ui, expected: &str| {
+        ui.chat(|c, _, cx| {
+            let f = c.composer.draft.read(cx);
+            assert_eq!(f.text, expected);
+            assert!(f.items.is_empty());
+        });
+    };
+    ui.cx.simulate_input("[] ");
+    check(&mut ui, "- [ ] ");
+    ui.cx.simulate_keystrokes("secondary-z");
+    check(&mut ui, "[]");
+    ui.cx.simulate_keystrokes("secondary-shift-z");
+    ui.cx.simulate_input("中文");
+    ui.cx.simulate_keystrokes("enter tab");
+    check(&mut ui, "- [ ] 中文\n  - [ ] ");
+    ui.cx.simulate_keystrokes("shift-tab shift-tab");
+    check(&mut ui, "- [ ] 中文\n- [ ] ");
+    ui.cx.simulate_keystrokes("backspace");
+    check(&mut ui, "- [ ] 中文\n");
+    ui.cx.simulate_input("## ");
+    ui.cx.simulate_keystrokes("backspace");
+    check(&mut ui, "- [ ] 中文\n");
+    ui.cx.simulate_input("```rs");
+    ui.cx.simulate_keystrokes("enter");
+    check(&mut ui, "- [ ] 中文\n```rs\n\n```");
+    ui.cx.simulate_input("[] ");
+    check(&mut ui, "- [ ] 中文\n```rs\n[] \n```");
+    ui.cx.simulate_keystrokes("secondary-a");
+    ui.cx.simulate_input("正文");
+    ui.cx.simulate_keystrokes("secondary-shift-8");
+    check(&mut ui, "- 正文");
+    ui.cx.simulate_keystrokes("secondary-shift-7");
+    check(&mut ui, "1. 正文");
+    ui.cx.simulate_keystrokes("secondary-shift-9");
+    check(&mut ui, "- [ ] 正文");
+    ui.cx.simulate_keystrokes("shift-home secondary-shift-x");
+    check(&mut ui, "- [ ] ~~正文~~");
+}
+
+#[gpui::test]
+fn expanded_paste_and_source_mode_are_literal(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    click(&mut ui, "expand-composer");
+    ui.advance_frame(320);
+    let raw = "# 标题\n\n[] 示例\n> 文本\n```rust\nlet x = 1;\n```\n- 末尾";
+    ui.cx
+        .write_to_clipboard(gpui::ClipboardItem::new_string(raw.into()));
+    ui.cx.simulate_keystrokes("secondary-v");
+    ui.chat(|c, _, cx| {
+        let f = c.composer.draft.read(cx);
+        assert_eq!(f.text, raw);
+        assert!(f.items.is_empty());
+    });
+    click(&mut ui, "markdown-source");
+    ui.cx.simulate_keystrokes("enter");
+    ui.cx.simulate_input("[] ");
+    ui.cx.simulate_keystrokes("enter");
+    ui.cx.simulate_input("```rs");
+    ui.cx.simulate_keystrokes("enter");
+    ui.chat(|c, _, cx| {
+        assert_eq!(
+            c.composer.draft.read(cx).text,
+            format!("{raw}\n[] \n```rs\n")
+        )
+    });
+}
+
+#[gpui::test]
+fn indent_and_undo_keep_attachments_and_ime_offsets(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    click(&mut ui, "expand-composer");
+    ui.advance_frame(320);
+    let raw = "# 标题\n- 一\n- **二** ";
+    ui.chat(|c, w, cx| {
+        c.composer.draft.update(cx, |f, cx| {
+            f.set(raw.into(), cx);
+            f.insert_item(
+                InlineItem::File {
+                    path: "测试.txt".into(),
+                    bytes: None,
+                },
+                cx,
+            );
+            f.focus.focus(w, cx);
+        });
+    });
+    ui.cx.simulate_keystrokes("tab");
+    ui.chat(|c, w, cx| {
+        c.composer.draft.update(cx, |f, cx| {
+            assert_eq!(f.items[0].at, raw.len() + 2);
+            assert_eq!(f.caret(), Some(f.text.len()));
+            f.replace_and_mark_text_in_range(None, "zhong", None, w, cx);
+        });
+    });
+    // Send just the key event. simulate_keystrokes would also simulate
+    // the system committing a literal tab in place of the preedit.
+    ui.cx.simulate_event(key("tab"));
+    ui.chat(|c, w, cx| {
+        c.composer.draft.update(cx, |f, cx| {
+            assert!(f.composing());
+            f.replace_text_in_range(None, "中", w, cx);
+            assert_eq!(f.text, format!("# 标题\n- 一\n  - **二** {OBJECT}中"));
+        });
+    });
+    ui.cx.simulate_keystrokes("secondary-z secondary-z");
+    ui.chat(|c, _, cx| {
+        let f = c.composer.draft.read(cx);
+        assert_eq!(f.text, format!("{raw}{OBJECT}"));
+        assert_eq!(f.items[0].at, raw.len());
+    });
+}

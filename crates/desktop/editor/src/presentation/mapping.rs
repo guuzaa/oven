@@ -9,6 +9,7 @@ pub(super) enum Mark {
     Task(bool),
     Quote,
     Rule,
+    Object(&'static str),
     Symbol(&'static str),
 }
 
@@ -16,7 +17,7 @@ impl Mark {
     pub(super) fn symbol(&self) -> &'static str {
         match self {
             Self::Open(_) | Self::Close(_) => "",
-            Self::Symbol(s) => s,
+            Self::Symbol(s) | Self::Object(s) => s,
             Self::Bullet => "•",
             Self::Task(false) => "☐",
             Self::Task(true) => "☑",
@@ -27,7 +28,7 @@ impl Mark {
 
     pub(super) fn style(&self) -> Option<Style> {
         match self {
-            Self::Open(_) | Self::Close(_) | Self::Symbol(_) => None,
+            Self::Open(_) | Self::Close(_) | Self::Symbol(_) | Self::Object(_) => None,
             Self::Task(checked) => Some(Style::Task(*checked)),
             _ => Some(Style::Marker),
         }
@@ -66,6 +67,9 @@ impl Mapping {
         };
         let end = f.visible + f.kind.symbol().len();
         if offset < end {
+            if matches!(f.kind, Mark::Object(_)) && offset - f.visible >= end - offset {
+                return f.range.end;
+            }
             return f.range.start;
         }
         if f.visible == offset && matches!(f.kind, Mark::Close(_)) {
@@ -128,6 +132,7 @@ impl Mapping {
         let mut at = source;
         for f in self.at(self.visible(source)) {
             match f.kind {
+                Mark::Open(end) if end == f.range.end => return end,
                 Mark::Open(_) => return f.range.start,
                 Mark::Close(_) => at = f.range.end,
                 _ => break,

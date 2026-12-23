@@ -92,6 +92,8 @@ fn continue_or_end_a_list_except_in_code() {
         ("- [x] 一", "- [x] 一\n- [ ] "),
         ("  - 二", "  - 二\n  - "),
         ("- [ ] ", ""),
+        ("## ", ""),
+        ("> ## ", "> "),
         ("> ", ""),
         ("```\n- 一", "```\n- 一\n"),
     ] {
@@ -345,4 +347,133 @@ fn draft_preserves_pipes_and_dollar_delimiters() {
         assert_eq!(rich.mapping.source(at), at);
         assert_eq!(rich.mapping.visible(at), at);
     }
+}
+
+#[test]
+fn draft_page_preserves_source_ranges_and_empty_lines() {
+    for source in [
+        "",
+        "# ",
+        "## 标题\n\n> - [x] **one**\n>   - two\n\n```rs\nlet x = 1;\n```\n\n",
+        "- # title\n  - item\n\n    text\n\n> ```\n> 代码\n> ```",
+        "正文\n\n    代码🦀",
+        "\n\n## heading\n\n```\n未闭合",
+    ] {
+        let view = Presentation::new(source.into());
+        let mut cursor = 0;
+        for (r, _) in view.page.sections(source) {
+            assert_eq!(r.start, cursor);
+            assert!(source.get(r.clone()).is_some());
+            if r.end < source.len() {
+                assert_eq!(source.as_bytes()[r.end], b'\n');
+            }
+            cursor = r.end + 1;
+        }
+        assert_eq!(cursor, source.len() + 1);
+    }
+    assert_eq!(Presentation::new("# ".into()).text, "");
+    let raw = "# A\n- B\n  - C\n\n```rs\n代码\n```";
+    let view = Presentation::new(raw.into());
+    let sections = view.page.sections(raw);
+    assert_eq!(
+        sections
+            .iter()
+            .map(|(r, k)| (&raw[r.clone()], *k))
+            .collect::<Vec<_>>(),
+        [
+            ("# A", BlockKind::Heading(HeadingLevel::H1)),
+            ("- B", BlockKind::Item),
+            ("  - C", BlockKind::Item),
+            ("", BlockKind::Paragraph),
+            ("```rs\n代码\n```", BlockKind::Code)
+        ]
+    );
+}
+
+#[test]
+fn object_and_delimiter_folds_share_raw_coordinates() {
+    let text = "# **中\u{fffc}**\n- [ ] 文\u{fffc}";
+    let at = text.find('\u{fffc}').unwrap();
+    for rich in [true, false] {
+        let view =
+            Presentation::with_objects(text.into(), rich, std::iter::once(at..at + 3), "MMMMMMMM");
+        assert_eq!(view.mapping.visible(at), view.text.find('M').unwrap());
+        assert_eq!(view.mapping.source(view.mapping.visible(at) + 1), at);
+        assert_eq!(view.mapping.source(view.mapping.visible(at) + 7), at + 3);
+        assert_eq!(view.mapping.visible(text.len()), view.text.len());
+        assert_eq!(
+            view.page.blocks.last().unwrap().source.start,
+            text.find('-').unwrap()
+        );
+        assert!(view.text.ends_with('\u{fffc}'));
+    }
+}
+
+#[test]
+fn typed_prefixes_only_convert_at_block_boundaries() {
+    for (source, expected) in [
+        ("[]", "- [ ] "),
+        ("【】", "- [ ] "),
+        ("[ ]", "- [ ] "),
+        (">   []", ">   - [ ] "),
+        ("1。", "1. "),
+        ("》", "> "),
+    ] {
+        let mut text = source.to_owned();
+        let edit = space_shortcut(&text, text.len()).unwrap();
+        text.replace_range(edit.range, &edit.insert);
+        assert_eq!(text, expected);
+    }
+    for text in ["x []", "```\n[]", "    []", "~~~\n> []", "foo。", "\\[]"] {
+        assert!(space_shortcut(text, text.len()).is_none(), "{text}");
+    }
+    for text in [
+        "```\n```",
+        "```js\n```rs",
+        "~~~\n```",
+        "text ```",
+        "    ```",
+        "``` has spaces",
+    ] {
+        assert!(fence_enter(text, text.len()).is_none(), "{text}");
+    }
+    assert!(fence_enter("```rs\nbody\n```", 5).is_none());
+    assert!(backspace("```\n1. text", 7).is_none());
+    assert_eq!(backspace("> 12. **one**", 6).unwrap().range, 2..6);
+    assert_eq!(backspace("## 标题", 3).unwrap().range, 0..3);
+}
+
+#[test]
+fn indent_moves_descendants_and_keeps_selection_and_object_positions() {
+    for (source, expected) in [
+        (
+            "1. 一\n2. 二\n   - 子\n3. 三",
+            "1. 一\n   1. 二\n      - 子\n3. 三",
+        ),
+        (
+            "> - 一\n> - 二\n>   下一行",
+            "> - 一\n>   - 二\n>     下一行",
+        ),
+        ("- [x] 一\n- [ ] 二\u{fffc}", "- [x] 一\n  - [ ] 二\u{fffc}"),
+    ] {
+        let mut text = source.to_owned();
+        let start = text.find('二').unwrap();
+        let mut selection = start..start + '二'.len_utf8();
+        for (outdent, want) in [(false, expected), (true, source)] {
+            let change = indent_list(&text, selection, outdent).unwrap_or_else(|| {
+                panic!(
+                    "{text:?} {outdent} {:?}",
+                    Presentation::new(text.clone()).page
+                )
+            });
+            for edit in change.edits {
+                text.replace_range(edit.range, &edit.insert);
+            }
+            selection = change.selection;
+            assert_eq!(text, want);
+            assert_eq!(&text[selection.clone()], "二");
+        }
+    }
+    assert!(indent_list("```\n- code\n```", 6..6, false).is_none());
+    assert!(indent_list("plain", 0..0, false).is_none());
 }

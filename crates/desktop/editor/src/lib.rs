@@ -1,8 +1,11 @@
 //! The host owns text, inline objects, IME and undo. All offsets are UTF-8 bytes.
 //! Formatting only inserts or removes Markdown punctuation, never the payload.
 mod block;
+mod page;
 mod presentation;
+pub use block::typing::{backspace, fence_enter, indent_list, space_shortcut};
 pub use block::{heading_at, newline};
+pub use page::{Block, BlockKind, Page};
 pub use presentation::{Mapping, Presentation, Style, formula};
 pub use pulldown_cmark::HeadingLevel;
 

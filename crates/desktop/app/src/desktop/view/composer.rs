@@ -11,6 +11,7 @@ pub(in crate::desktop) use inline::TextPreview;
 pub(super) const OVERLAP: f32 = 112.;
 const USAGE_HEIGHT: f32 = 21.;
 const TOOLBAR_HEIGHT: f32 = 45.;
+const ACTION_SIZE: f32 = 32.;
 
 fn expanded_height(w: &Window) -> Pixels {
     let height = w.viewport_size().height;
@@ -416,7 +417,7 @@ impl Desktop {
         let button = t
             .base_control(id, hover)
             .debug_selector(move || id.into())
-            .size(px(32.))
+            .size(px(ACTION_SIZE))
             .flex_shrink_0()
             .rounded_full()
             .aria_label(self.t(label))
@@ -468,7 +469,7 @@ impl Desktop {
             .read(cx)
             .format_bar(field, t, self.lang)
             .child(Field::source_toggle(field, t, self.lang, cx))
-            .pr(px(32.))
+            .pr(px(ACTION_SIZE))
             .w_full()
             .pb_2()
             .border_b_1()
@@ -488,7 +489,15 @@ impl Desktop {
             (Key::ExpandComposer, Icon::Maximize)
         };
         self.theme
-            .panel_toggle("expand-composer", self.t(label), icon, expanded)
+            .icon_button(
+                "expand-composer",
+                self.t(label),
+                icon.draw(16.).text_color(rgb(self.theme.muted)),
+            )
+            .debug_selector(|| "expand-composer".into())
+            .aria_expanded(expanded)
+            .size(px(ACTION_SIZE))
+            .rounded_full()
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.active == session
                     && let Some(chat) = s.active_chat_mut()
@@ -758,7 +767,7 @@ impl Desktop {
                         let field = div()
                             .when(pending.is_none(), |f| f.mx(rems(-0.75)))
                             .when(pending.is_some(), |f| f.px_1())
-                            .when(!expanded && pending.is_none(), |f| f.pr(px(32.)))
+                            .when(!expanded && pending.is_none(), |f| f.pr(px(ACTION_SIZE)))
                             .when(expanded, |f| f.flex_1().min_h_0())
                             // On short windows let the question scroll before
                             // the expanded answer drops below two lines.
@@ -785,7 +794,8 @@ impl Desktop {
                                     && pending.is_none()
                                     && c.background_panel() == Panel::Chat)
                                     .then(|| self.chat_width(w)),
-                                expanded,
+                                c.composer.expanded,
+                                progress,
                                 w,
                                 cx,
                             ));
@@ -809,9 +819,8 @@ impl Desktop {
                         card.child(
                             self.expand_button(c, cx)
                                 .absolute()
-                                .right_2()
+                                .right_3()
                                 .top_2()
-                                .size(px(28.))
                                 .occlude(),
                         )
                     })

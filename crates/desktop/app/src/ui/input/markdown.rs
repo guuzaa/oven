@@ -2,13 +2,12 @@ mod heading;
 
 use super::{
     Field, Key, Locale, Theme,
-    layout::{InputLayout, input_blocks},
+    layout::{InputLayout, SLOT, input_blocks},
 };
 use crate::desktop::commands::{DraftBold, DraftCode, DraftItalic};
 use crate::ui::{self, Icon};
 use gpui::{prelude::*, *};
-use oven_editor::{Format, Presentation, Style};
-use std::ops::Range;
+use oven_editor::{Change, Format, Presentation, Style};
 
 const MONO: &str = if cfg!(windows) {
     "Consolas"
@@ -62,6 +61,43 @@ fn markdown_style(kind: Style, theme: Theme) -> HighlightStyle {
 }
 
 impl Field {
+    pub(super) fn rich_draft(&self) -> bool {
+        self.hint == Key::Draft && !(self.expanded.get() && self.source_mode) && !self.composing()
+    }
+
+    pub(super) fn draft_key(
+        &mut self,
+        k: &Keystroke,
+        cmd: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.rich_draft() || k.modifiers.alt {
+            return false;
+        }
+        if k.key == "tab" && !k.modifiers.control && !k.modifiers.platform {
+            let Some(change) =
+                oven_editor::indent_list(&self.text, self.selection(), k.modifiers.shift)
+            else {
+                return false;
+            };
+            self.apply_change(change, w, cx);
+            return true;
+        }
+        if cmd && k.modifiers.shift {
+            let format = match k.key.as_str() {
+                "7" => Format::Ordered,
+                "8" => Format::Bullet,
+                "9" => Format::Task,
+                "x" if !self.selection().is_empty() => Format::Strike,
+                _ => return false,
+            };
+            self.apply_format(format, w, cx);
+            return true;
+        }
+        false
+    }
+
     pub(super) fn styled_input(&mut self, theme: Theme, lang: Locale) -> (AnyElement, InputLayout) {
         let empty = self.text.is_empty();
         let mut value = if empty {
@@ -69,7 +105,7 @@ impl Field {
         } else if self.secret {
             "•".repeat(self.text.chars().count())
         } else {
-            self.inline_text()
+            self.text.clone()
         };
         let r = self.marked.clone().unwrap_or_else(|| self.selection());
 
@@ -78,11 +114,18 @@ impl Field {
         let mut blocks = Vec::new();
         if self.hint == Key::Draft && !empty && !self.secret {
             let source = self.expanded.get() && self.source_mode;
-            let rich = if source {
-                Presentation::source(value)
-            } else {
-                Presentation::new(value)
-            };
+            let rich = Presentation::with_objects(
+                value,
+                !source,
+                self.items.iter().map(|a| a.at..a.end()),
+                SLOT,
+            );
+            if !source {
+                blocks = rich.page.sections(&self.text);
+                for (range, _) in &mut blocks {
+                    *range = rich.mapping.visible(range.start)..rich.mapping.visible(range.end);
+                }
+            }
             self.markdown = rich.mapping;
             value = rich.text;
             if source {
@@ -100,7 +143,6 @@ impl Field {
                         );
                         continue;
                     }
-                    Style::Heading(level @ 1..=3) if !source => blocks.push((range.start, level)),
                     Style::Code | Style::InlineCode if !source => {
                         fonts.push((range.clone(), MONO.into()))
                     }
@@ -110,10 +152,6 @@ impl Field {
             }
         } else {
             self.markdown = Default::default();
-        }
-        // Keep a trailing empty line measurable.
-        if value.ends_with('\n') {
-            value.push('\u{200b}');
         }
         let selected = self.visual(r.start)..self.visual(r.end);
         let highlight = (!selected.is_empty()).then(|| {
@@ -127,7 +165,7 @@ impl Field {
         });
         let overlays = self.inline_highlights(highlight);
         if styles.is_empty() {
-            return input_blocks(value, overlays, fonts, blocks);
+            return input_blocks(value, overlays, fonts, blocks, theme);
         }
         let runs = combine_highlights(styles, overlays).map(|(r, mut style)| {
             if selected.contains(&r.start) {
@@ -135,12 +173,7 @@ impl Field {
             }
             (r, style)
         });
-        input_blocks(value, runs, fonts, blocks)
-    }
-
-    pub(super) fn prefix(&self, at: usize, forward: bool) -> Option<Range<usize>> {
-        let marker = self.markdown.prefix(self.inline_visual(at), forward)?;
-        Some(self.inline_offset(marker.start)..self.inline_offset(marker.end))
+        input_blocks(value, runs, fonts, blocks, theme)
     }
 
     // Revealing the caret can scroll the field between mouse down and mouse up.
@@ -150,7 +183,7 @@ impl Field {
         let offset = self.markdown.task_at(visible)?;
         let origin = layout.position_for_index(visible)?;
         (p.x >= origin.x && p.y >= origin.y && p.y < origin.y + layout.line_height(visible))
-            .then(|| self.inline_offset(offset))
+            .then_some(offset)
     }
 
     pub(super) fn toggle_task(&mut self, at: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -171,11 +204,15 @@ impl Field {
     pub(crate) fn draft_newline(&mut self, literal: bool, w: &mut Window, cx: &mut Context<Self>) {
         let mut r = self.selection();
         if r.is_empty() {
-            let at = self.inline_offset(self.markdown.line_break(self.inline_visual(r.start)));
+            let at = self.markdown.line_break(r.start);
             r = at..at;
         }
-        if literal {
+        if literal || !self.rich_draft() {
             self.replace(r, "\n", false, w, cx);
+        } else if r.is_empty()
+            && let Some(change) = oven_editor::fence_enter(&self.text, r.start)
+        {
+            self.apply_change(change, w, cx);
         } else {
             let edit = oven_editor::newline(&self.text, r);
             self.replace(edit.range, &edit.insert, false, w, cx);
@@ -199,7 +236,10 @@ impl Field {
         if self.composing() || self.hint != Key::Draft {
             return;
         }
-        let change = format.toggle(&self.text, self.selection());
+        self.apply_change(format.toggle(&self.text, self.selection()), w, cx);
+    }
+
+    fn apply_change(&mut self, change: Change, w: &mut Window, cx: &mut Context<Self>) {
         if change.edits.is_empty() {
             return;
         }
@@ -255,6 +295,10 @@ impl Field {
                 Format::Bold => Some("B"),
                 Format::Italic => Some("I"),
                 Format::Code => Some("E"),
+                Format::Ordered => Some("Shift+7"),
+                Format::Bullet => Some("Shift+8"),
+                Format::Task => Some("Shift+9"),
+                Format::Strike => Some("Shift+X"),
                 _ => None,
             };
             let hint: SharedString = match shortcut {

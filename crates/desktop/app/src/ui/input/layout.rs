@@ -1,15 +1,12 @@
-use super::{
-    Field,
-    inline::{Item, OBJECT},
-};
+use super::{Field, Theme, inline::Item};
 use gpui::{prelude::*, *};
+use oven_editor::{BlockKind, HeadingLevel};
 use std::ops::Range;
 
 // A single word reserves space in GPUI's wrapped text. Breaks on both
 // sides isolate it from adjacent text. Only this projection sees the word.
 const GAP: &str = "\u{200b}";
-const SLOT: &str = "\u{200b}MMMMMMMMMM\u{200b}";
-const EXTRA: usize = SLOT.len() - OBJECT.len();
+pub(super) const SLOT: &str = "\u{200b}MMMMMMMMMM\u{200b}";
 
 // GPUI shapes each StyledText at one size. Keep a single visual UTF-8
 // coordinate space across the separately shaped headings and body blocks.
@@ -81,6 +78,11 @@ fn styled(
     runs: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
     fonts: impl IntoIterator<Item = (Range<usize>, SharedString)>,
 ) -> StyledText {
+    let mut value = value;
+    // Keep a trailing empty line measurable in both single and multi-block layouts.
+    if value.is_empty() || value.ends_with('\n') {
+        value.push('\u{200b}');
+    }
     let mut fonts = fonts.into_iter().peekable();
     let text = StyledText::new(value).with_highlights(runs);
     if fonts.peek().is_none() {
@@ -94,9 +96,10 @@ pub(super) fn input_blocks(
     value: String,
     runs: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
     fonts: Vec<(Range<usize>, SharedString)>,
-    headings: Vec<(usize, u8)>,
+    blocks: Vec<(Range<usize>, BlockKind)>,
+    theme: Theme,
 ) -> (AnyElement, InputLayout) {
-    if headings.is_empty() {
+    if blocks.is_empty() || matches!(blocks.as_slice(), [(_, BlockKind::Paragraph)]) {
         let text = styled(value, runs, fonts);
         let layout = InputLayout {
             first: text.layout().clone(),
@@ -108,42 +111,33 @@ pub(super) fn input_blocks(
     let runs: Vec<_> = runs.into_iter().collect();
     let mut column = div().flex().flex_col().w_full();
     let mut layouts = Vec::new();
-    let mut push = |range: Range<usize>, level: Option<u8>| {
-        let mut body = value[range.clone()].to_owned();
-        if body.is_empty() || body.ends_with('\n') {
-            body.push('\u{200b}');
-        }
+    for (range, kind) in blocks {
+        let body = value[range.clone()].to_owned();
         let text = styled(
             body,
             local_runs(&runs, range.clone()),
             local_runs(&fonts, range.clone()),
         );
         layouts.push((range.start, text.layout().clone()));
-        div()
-            .w_full()
-            .flex_shrink_0()
-            .when_some(level, |d, level| {
+        let row = div().w_full().flex_shrink_0();
+        let row = match kind {
+            BlockKind::Heading(level) => {
                 let (size, height) = match level {
-                    1 => (24., 34.),
-                    2 => (20., 29.),
-                    _ => (17., 25.),
+                    HeadingLevel::H1 => (24., 34.),
+                    HeadingLevel::H2 => (20., 29.),
+                    HeadingLevel::H3 => (17., 25.),
+                    _ => (14., 23.),
                 };
-                d.text_size(px(size)).line_height(px(height))
-            })
-            .child(text)
-    };
-    let mut start = 0;
-    for (at, level) in headings {
-        let left = value[..at].rfind('\n').map_or(0, |i| i + 1);
-        if start < left {
-            column = column.child(push(start..left - 1, None));
-        }
-        let right = value[at..].find('\n').map_or(value.len(), |i| at + i);
-        column = column.child(push(left..right, Some(level)));
-        start = right + 1;
-    }
-    if start < value.len() {
-        column = column.child(push(start..value.len(), None));
+                row.text_size(px(size)).line_height(px(height))
+            }
+            BlockKind::Code => row
+                .bg(rgb(theme.faint))
+                .rounded(px(crate::ui::RADIUS))
+                .px_2(),
+            BlockKind::Item | BlockKind::Quote => row.line_height(px(24.)),
+            _ => row,
+        };
+        column = column.child(row.child(text));
     }
     let (_, first) = layouts.remove(0);
     (
@@ -156,46 +150,14 @@ pub(super) fn input_blocks(
 }
 
 impl Field {
-    pub(super) fn inline_visual(&self, i: usize) -> usize {
-        i + self.items.partition_point(|a| a.at < i) * EXTRA
-    }
-    pub(super) fn inline_offset(&self, i: usize) -> usize {
-        let n = self.items.partition_point(|a| self.inline_visual(a.at) < i);
-        if n > 0 {
-            let a = &self.items[n - 1];
-            let start = a.at + (n - 1) * EXTRA;
-            if i < start + SLOT.len() {
-                return if i - start < SLOT.len() / 2 {
-                    a.at
-                } else {
-                    a.end()
-                };
-            }
-        }
-        i - n * EXTRA
-    }
-    pub(super) fn inline_text(&self) -> String {
-        if self.items.is_empty() {
-            return self.text.clone();
-        }
-        let mut value = String::with_capacity(self.text.len() + EXTRA * self.items.len());
-        let mut last = 0;
-        for a in &self.items {
-            value.push_str(&self.text[last..a.at]);
-            value.push_str(SLOT);
-            last = a.end();
-        }
-        value.push_str(&self.text[last..]);
-        value
-    }
     pub(super) fn inline_highlights(
         &self,
         selection: Option<(Range<usize>, HighlightStyle)>,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         let mut result = Vec::new();
         let (mut r, style) = selection.unwrap_or_default();
-        for (n, a) in self.items.iter().enumerate() {
-            let start = self.markdown.visible(a.at + n * EXTRA);
+        for a in &self.items {
+            let start = self.markdown.visible(a.at);
             let end = start + SLOT.len();
             if r.start < r.end.min(start) {
                 result.push((r.start..r.end.min(start), style));
@@ -229,13 +191,7 @@ impl Field {
         let items: Vec<_> = self
             .items
             .iter()
-            .enumerate()
-            .map(|(n, a)| {
-                (
-                    self.markdown.visible(a.at + n * EXTRA) + GAP.len(),
-                    a.clone(),
-                )
-            })
+            .map(|a| (self.markdown.visible(a.at) + GAP.len(), a.clone()))
             .collect();
         Some(
             canvas(

@@ -415,3 +415,60 @@ async fn draft_keeps_pipe_and_math_syntax_editable_as_text(cx: &mut TestAppConte
         Some(raw)
     );
 }
+
+#[gpui::test]
+async fn block_layout_keeps_hit_testing_and_selection_in_source_coordinates(
+    cx: &mut TestAppContext,
+) {
+    let (field, mut cx) = field(cx, false).await;
+    let raw = "## 中文\n- [ ] 任务\n> 引用\n```rs\n代码🦀\n```\n正文";
+    field.update(&mut cx, |f, cx| {
+        f.expanded.set(true);
+        f.fill_height.set(true);
+        f.set(raw.to_owned(), cx);
+    });
+    cx.simulate_keystrokes("secondary-home");
+    let points = field.read_with(&cx, |f, _| {
+        let layout = f.layout.as_ref().unwrap();
+        ["中文", "任务", "引用", "代码", "正文"].map(|word| {
+            let at = raw.find(word).unwrap();
+            let p = layout.position_for_index(f.visual(at)).unwrap() + point(px(1.), px(9.));
+            assert_eq!(f.index(p), at, "{word}");
+            p
+        })
+    });
+    assert!(points.windows(2).all(|pair| pair[0].y < pair[1].y));
+    cx.simulate_mouse_down(points[0], MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(points[4], MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(points[4], MouseButton::Left, Modifiers::default());
+    field.read_with(&cx, |f, _| {
+        assert_eq!(&f.text[f.selection()], &raw[3..raw.find("正文").unwrap()])
+    });
+    cx.simulate_click(points[3], Modifiers::default());
+    cx.simulate_input("改");
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.text, raw.replace("代码", "改代码"))
+    });
+}
+
+#[gpui::test]
+async fn heading_and_ordered_prefixes_exit_in_one_step(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    for (raw, keys, expected) in [
+        ("## **标题**", "home backspace", "**标题**"),
+        ("12. 正文", "home right right right right backspace", "正文"),
+        ("> ## 标题", "home right right backspace", "> 标题"),
+        (
+            "1. **标题**",
+            "home right right right backspace",
+            "**标题**",
+        ),
+    ] {
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_input(raw);
+        cx.simulate_keystrokes(keys);
+        field.read_with(&cx, |f, _| assert_eq!(f.text, expected));
+        cx.simulate_keystrokes("secondary-z");
+        field.read_with(&cx, |f, _| assert_eq!(f.text, raw));
+    }
+}

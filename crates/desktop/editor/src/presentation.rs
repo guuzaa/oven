@@ -1,8 +1,9 @@
 mod mapping;
 mod math;
+use crate::page::{Page, draft_parser};
 pub use mapping::Mapping;
 use mapping::{Fold, Mark};
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub enum Style {
 
 #[derive(Default, Debug)]
 pub struct Presentation {
+    pub page: Page,
     pub text: String,
     pub styles: Vec<(Range<usize>, Style)>,
     pub mapping: Mapping,
@@ -45,11 +47,11 @@ impl Presentation {
     /// Rendering depends only on the source. Reflow during pointer selection
     /// would change the text underneath the next hit test.
     pub fn new(source: String) -> Self {
-        Self::parse(source, true)
+        Self::with_objects(source, true, [], "")
     }
 
     pub fn source(source: String) -> Self {
-        Self::parse(source, false)
+        Self::with_objects(source, false, [], "")
     }
 
     fn fenced_code(
@@ -73,13 +75,18 @@ impl Presentation {
         }
     }
 
-    fn parse(source: String, fold: bool) -> Self {
+    pub fn with_objects(
+        source: String,
+        fold: bool,
+        objects: impl IntoIterator<Item = Range<usize>>,
+        slot: &'static str,
+    ) -> Self {
         let mut result = Self::default();
         let mut marks = Vec::new();
         let mut bullet = None;
         let mut quote_depth = 0;
-        let options = Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
-        let mut events = Parser::new_ext(&source, options).into_offset_iter();
+        let mut page = Page::default();
+        let mut events = page.track(draft_parser(&source));
         while let Some((event, r)) = events.next() {
             let value = &source[r.clone()];
             let (style, width) = match event {
@@ -157,13 +164,14 @@ impl Presentation {
             }
             result.styles.push((r, style));
         }
+        drop(events);
+        result.page = page;
         if !fold {
-            result.text = source;
             result
                 .styles
-                .extend(marks.into_iter().map(|(r, ..)| (r, Style::Marker)));
-            return result;
+                .extend(marks.drain(..).map(|(r, ..)| (r, Style::Marker)));
         }
+        marks.extend(objects.into_iter().map(|range| (range, Mark::Object(slot))));
         result.project(source, marks)
     }
 
@@ -200,12 +208,17 @@ impl Presentation {
 }
 
 fn heading_marks(marks: &mut Vec<(Range<usize>, Mark)>, value: &str, start: usize) {
-    let line = value.trim_end();
+    let line = value.trim_end_matches(['\n', '\r']);
     let n = line.bytes().take_while(|&b| b == b'#').count();
     if n == 0 || !line[n..].starts_with([' ', '\t']) {
         return;
     }
     let content = n + 1;
+    if line[content..].trim().is_empty() {
+        marks.push((start..start + content, Mark::Open(start + content)));
+        return;
+    }
+    let line = line.trim_end();
     let without_hashes = line.trim_end_matches('#');
     let end = if without_hashes.ends_with([' ', '\t']) {
         without_hashes.trim_end().len()

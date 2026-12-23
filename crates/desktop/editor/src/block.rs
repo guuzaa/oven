@@ -1,5 +1,5 @@
+pub(crate) mod typing;
 use super::{Change, Edit, Format, HeadingLevel, insert, lines, remove};
-use pulldown_cmark::{Event, Parser, Tag};
 use std::ops::Range;
 
 struct Marker<'a> {
@@ -125,17 +125,23 @@ pub(super) fn toggle(format: Format, text: &str, selection: Range<usize>) -> Cha
             edits.push(Edit { range, insert });
         }
     }
-    let shift = |mut pos: usize| {
-        for edit in &edits {
-            if pos >= edit.range.start {
-                pos = pos.max(edit.range.end) - edit.range.len() + edit.insert.len();
+    Change::rebase(edits, selection)
+}
+
+impl Change {
+    fn rebase(edits: Vec<Edit>, selection: Range<usize>) -> Self {
+        let shift = |mut pos: usize| {
+            for edit in &edits {
+                if pos >= edit.range.start {
+                    pos = pos.max(edit.range.end) - edit.range.len() + edit.insert.len();
+                }
             }
+            pos
+        };
+        Change {
+            selection: shift(selection.start)..shift(selection.end),
+            edits,
         }
-        pos
-    };
-    Change {
-        selection: shift(selection.start)..shift(selection.end),
-        edits,
     }
 }
 
@@ -153,17 +159,17 @@ pub fn newline(text: &str, r: Range<usize>) -> Edit {
     let head = &text[line.start..r.start];
     let body = content(head, true);
     let outer = &head[..head.len() - body.len()];
-    let marker = Marker::parse(body).filter(|m| matches!(m.kind, Format::Bullet | Format::Ordered));
-    if marker.is_none() && !outer.contains('>') {
-        return literal();
-    }
-    if Parser::new(text)
-        .into_offset_iter()
-        .take_while(|(_, range)| range.start <= r.start)
-        .any(|(event, range)| {
-            matches!(event, Event::Start(Tag::CodeBlock(_))) && r.start <= range.end
-        })
+    let marker = Marker::parse(body);
+    if r.end == line.end
+        && marker
+            .as_ref()
+            .is_some_and(|m| matches!(m.kind, Format::Heading(_)) && body == m.prefix)
+        && !typing::in_code(text, r.start)
     {
+        return remove(line.start + outer.len()..line.end);
+    }
+    let marker = marker.filter(|m| matches!(m.kind, Format::Bullet | Format::Ordered));
+    if (marker.is_none() && !outer.contains('>')) || typing::in_code(text, r.start) {
         return literal();
     }
     if r.end == line.end

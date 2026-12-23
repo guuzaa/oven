@@ -1,7 +1,8 @@
 //! Let GPUI's variable-height list lay out only the visible parts of long
 //! replies. A page is a byte range in the original row, never another message.
 use super::{Item, Row, RowKind};
-use pulldown_cmark::{Event, Options, Parser, TagEnd};
+use oven_editor::BlockKind;
+use pulldown_cmark::{Options, Parser};
 use std::borrow::Cow;
 
 const BLOCKS: usize = 8;
@@ -97,41 +98,36 @@ fn markdown_boundaries(source: &str, offset: usize) -> Vec<Page> {
     }
     let mut ends = Vec::new();
     let mut start = offset;
-    let mut rows: usize = 0;
-    let mut body = 0;
-    let mut cuts = Vec::new();
-    let mut depth = 0;
+    let page = oven_editor::Page::from_parser(parser);
     let mut blocks = 0;
-    for (event, range) in parser.into_offset_iter() {
-        let tag = match event {
-            Event::Start(_) => {
-                depth += 1;
-                continue;
-            }
-            Event::End(tag) => {
-                depth -= 1;
-                tag
-            }
-            _ => continue,
-        };
-        if depth == 1 && tag == TagEnd::TableRow {
-            if rows == 0 {
-                body = offset + range.start;
-            }
-            rows += 1;
-            if rows.is_multiple_of(TABLE_ROWS) {
-                cuts.push(offset + range.end);
-            }
+    for (i, block) in page.blocks.iter().enumerate() {
+        if block.depth != 0 {
+            continue;
         }
-        if depth == 0 && tag == TagEnd::Table {
-            if rows > TABLE_ROWS {
+        let range = &block.source;
+        if block.kind == BlockKind::Table {
+            let mut rows = page.blocks[i + 1..]
+                .iter()
+                .take_while(|b| b.depth > 0)
+                .filter(|b| b.kind == BlockKind::TableRow)
+                .peekable();
+            let body = rows.peek().map_or(0, |b| offset + b.source.start);
+            let mut cuts = Vec::new();
+            let mut count: usize = 0;
+            for row in rows {
+                count += 1;
+                if count.is_multiple_of(TABLE_ROWS) {
+                    cuts.push(offset + row.source.end);
+                }
+            }
+            if count > TABLE_ROWS {
                 let header = offset + range.start;
                 if !source[start - offset..range.start].trim().is_empty() {
                     ends.push(Page::plain(start, header));
                     start = header;
                 }
                 let end = offset + range.end;
-                for cut in cuts.drain(..).filter(|&cut| cut < end).chain([end]) {
+                for cut in cuts.into_iter().filter(|&cut| cut < end).chain([end]) {
                     ends.push(Page {
                         start,
                         end: cut,
@@ -143,23 +139,18 @@ fn markdown_boundaries(source: &str, offset: usize) -> Vec<Page> {
                     });
                     start = cut;
                 }
-                rows = 0;
                 blocks = 0;
                 continue;
             }
-            cuts.clear();
-            rows = 0;
         }
-        if depth != 0
-            || !matches!(
-                tag,
-                TagEnd::Paragraph
-                    | TagEnd::Heading(_)
-                    | TagEnd::CodeBlock
-                    | TagEnd::List(_)
-                    | TagEnd::Table
-            )
-        {
+        if !matches!(
+            block.kind,
+            BlockKind::Paragraph
+                | BlockKind::Heading(_)
+                | BlockKind::Code
+                | BlockKind::List
+                | BlockKind::Table
+        ) {
             continue;
         }
         blocks += 1;
@@ -278,6 +269,7 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pulldown_cmark::{Event, TagEnd};
 
     #[test]
     fn streamed_pages_match_full_parse_at_each_character() {

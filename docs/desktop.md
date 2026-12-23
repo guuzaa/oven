@@ -372,6 +372,9 @@ and requests confirmation for command execution.
 | New chat in the current project | ⌘N | Ctrl+N |
 | Show or hide the sidebar when no draft text is selected | ⌘B | Ctrl+B |
 | Bold, italicize or mark selected draft text as inline code | ⌘B, ⌘I, ⌘E | Ctrl+B, Ctrl+I, Ctrl+E |
+| Strike through selected rich text | ⇧⌘X | Ctrl+Shift+X |
+| Toggle numbered, bulleted or task lists in rich text | ⇧⌘7, ⇧⌘8, ⇧⌘9 | Ctrl+Shift+7, Ctrl+Shift+8, Ctrl+Shift+9 |
+| Indent or outdent a list item and its children | Tab, Shift+Tab | Tab, Shift+Tab |
 | Find a project or chat | ⌘F | Ctrl+F |
 | Send a compact draft or open the selected search result | Enter | Enter |
 | Send an expanded draft | ⌘Enter | Ctrl+Enter |
@@ -447,7 +450,19 @@ The editor keeps its width and bottom edge, with the formatting toolbar
 visible above the text. The sidebar and workspace stay in place. Expanding
 and collapsing respect the system setting for reduced motion.
 
-In the expanded editor, Enter continues a list or quote, increments
+In rich text, type `[]`, `[ ]` or `【】` at the start of a line followed by
+a space to start a task. A space after `1。` starts a numbered list and
+a space after `》` starts a quote. Undo restores the typed prefix.
+Backspace at the start of the content removes one level of formatting.
+Use Tab and Shift+Tab to move a list item with its children. File and
+command completion take priority when their menus are open.
+
+In the expanded rich text editor, type three backticks, optionally followed
+by a language name, and press Enter to insert a matching closing fence.
+The caret moves inside the block. In **MD** source mode these shortcuts
+stay off and Enter inserts a plain line break.
+
+In expanded rich text, Enter continues a list or quote, increments
 numbered items and starts new tasks unchecked. Press Enter on an empty
 item to exit, or Shift+Enter for a plain line break. Send with **⌘Enter** on macOS or **Ctrl+Enter** on
 Windows and Linux. **Esc** returns to the compact draft. Both views share
@@ -465,7 +480,8 @@ while it is in the draft. Quoting the same range again reuses its item.
 Identical words at different positions are separate quotes. Click a quote
 to reveal its source, including inside a folded answer. If the original
 is unavailable, the saved excerpt opens instead. Click a paste to read it.
-Pastes exceeding six lines or 4,096 characters occupy one item in the draft.
+In the compact draft, pastes exceeding six lines or 4,096 characters occupy
+one item. Expand the editor before pasting to edit long text directly.
 To edit a long paste, click it and choose **Expand to edit**. This puts
 the text back into the draft and opens the expanded editor. Undo restores
 the item. Sending a collapsed paste includes its full text.
@@ -634,7 +650,8 @@ The root Cargo workspace groups four crates under [`crates/desktop/`](../crates/
   its tests and platform packaging scripts.
 - [`editor/`](../crates/desktop/editor/) (`oven-editor`) handles Markdown
   formatting, list continuation and source-to-display offsets independently
-  of GPUI. The input field owns text, inline items, IME and undo.
+  of GPUI. Draft layout and reply pagination share a [source block index](desktop-markdown.md).
+  The input field owns text, inline items, IME and undo.
 - [`ui/`](../crates/desktop/ui/) (`oven-ui`) provides shared GPUI components,
   the theme and translations. Add Chinese, English, Japanese and Korean labels
   in [`ui/src/i18n.rs`](../crates/desktop/ui/src/i18n.rs).
