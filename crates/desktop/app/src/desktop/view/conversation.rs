@@ -343,7 +343,10 @@ impl Desktop {
 fn process_title(title: String, first: usize, theme: Theme, active: bool) -> AnyElement {
     let text = div().min_w_0().truncate();
     if !active {
-        return text.child(title).into_any_element();
+        return text
+            .debug_selector(|| format!("process-title-{title}"))
+            .child(title)
+            .into_any_element();
     }
     text.debug_selector(|| "process-shimmer".into())
         .with_animation(
@@ -393,7 +396,8 @@ fn transcript_item(
     match item {
         Item::Compacting => {
             let label = style.lang.get(Key::Compacting);
-            transcript::activity_preview(t)
+            transcript::activity_preview()
+                .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
                 .id("compacting")
                 .debug_selector(|| "compacting".into())
                 .role(Role::Status)
@@ -455,6 +459,7 @@ fn transcript_item(
             let live = first >= c.frame.history.rows.len();
             let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
             let title = match Activity::row(&c.frame, first) {
+                _ if duration_ms.is_some() => Activity::title(duration_ms, style.lang),
                 Some(Row {
                     kind: RowKind::Tool(name),
                     ..
@@ -463,7 +468,6 @@ fn transcript_item(
                 }
                 _ => label.clone(),
             };
-            let timed = duration_ms.is_some() && failed == 0;
             let active = live
                 && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
                 && c.frame.levels.phase.is_active()
@@ -476,7 +480,11 @@ fn transcript_item(
                 .h(px(32.))
                 .w_full()
                 .text_color(rgb(t.muted))
-                .aria_label(label.clone())
+                .aria_label(if duration_ms.is_some() {
+                    format!("{title} · {label}")
+                } else {
+                    label.clone()
+                })
                 .tooltip(ui::hint(t, label))
                 .on_click(move |_, _, cx| {
                     let _ = toggle.update(cx, |app, cx| {
@@ -504,22 +512,9 @@ fn transcript_item(
                 .items_center()
                 .child(ActivityToggle {
                     button,
-                    title: process_title(
-                        if timed {
-                            Activity::title(duration_ms, style.lang)
-                        } else {
-                            title
-                        },
-                        first,
-                        t,
-                        active,
-                    ),
-                    icon: if failed > 0 {
-                        Icon::Close
-                    } else {
-                        Icon::Layers
-                    },
-                    cycling: active && failed == 0,
+                    title: process_title(title, first, t, active),
+                    icon: Icon::Layers,
+                    cycling: active,
                     expanded: open,
                     theme: t,
                 })

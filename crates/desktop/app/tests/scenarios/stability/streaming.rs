@@ -113,9 +113,9 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
         toolbar(&mut ui.cx, "cancel");
         assert!(ui.cx.debug_bounds("send").is_none());
         if thinking {
-            bounds(&mut ui.cx, "thought-dot");
+            bounds(&mut ui.cx, "thought-icon");
         } else {
-            assert!(ui.cx.debug_bounds("thought-dot").is_none());
+            assert!(ui.cx.debug_bounds("thought-icon").is_none());
             bounds(&mut ui.cx, "process-toggle");
             assert!(ui.cx.debug_bounds("activity-toggle").is_none());
         }

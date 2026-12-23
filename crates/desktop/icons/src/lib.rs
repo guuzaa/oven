@@ -62,6 +62,7 @@ icons! {
     Ask => "icons/ui/ask.svg",
     Back => "icons/ui/back.svg",
     Book => "icons/ui/book.svg",
+    Brain => "icons/ui/brain.svg",
     BriefcaseBusiness => "icons/ui/briefcase-business.svg",
     Chat => "icons/ui/chat.svg",
     Check => "icons/ui/check.svg",

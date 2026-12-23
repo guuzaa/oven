@@ -70,26 +70,24 @@ fn current_line(text: &str) -> &str {
     text.rsplit(['\n', '\r']).next().unwrap_or_default()
 }
 
-pub(super) fn activity_preview(t: Theme) -> Div {
+pub(super) fn activity_preview() -> Div {
     bar()
         .w_full()
         .h(px(40.))
         .pl(px(ACTIVITY_INSET + 8.))
         .pr_6()
-        .gap_2()
         .overflow_hidden()
-        .child(
-            div()
-                .debug_selector(|| "thought-dot".into())
-                .size(px(6.))
-                .rounded_full()
-                .bg(rgb(t.accent)),
-        )
 }
 
 pub(super) fn thinking_preview(text: &str, style: TranscriptContext) -> AnyElement {
     let t = style.theme;
-    activity_preview(t)
+    activity_preview()
+        .child(
+            Icon::Brain
+                .draw(15.)
+                .text_color(rgb(t.accent))
+                .debug_selector(|| "thought-icon".into()),
+        )
         .child(t.muted(style.lang.get(Key::Thinking)).flex_shrink_0())
         .child(
             div()
@@ -477,7 +475,7 @@ impl Reading {
         let icon = if row.failed {
             Icon::Close
         } else if thinking {
-            Icon::NotebookPen
+            Icon::Brain
         } else if row.running {
             Icon::Terminal
         } else {

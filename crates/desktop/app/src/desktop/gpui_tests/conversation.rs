@@ -182,6 +182,28 @@ pub(super) fn expand_activity(ui: &mut Ui) {
     });
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn activity_shows_elapsed_time_even_if_a_tool_failed(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for (failed, end, selector) in [
+        (false, 2500, "process-title-Worked for 1.5s"),
+        (true, 3000, "process-title-Worked for 2s"),
+    ] {
+        ui.chat(|chat, _, cx| {
+            let mut frame = chat.frame.clone();
+            let mut user = Row::new(RowKind::User, "Check the project");
+            user.timestamp_ms = Some(1000);
+            let mut tool = Row::new(RowKind::Tool("read".into()), "output");
+            tool.failed = failed;
+            tool.timestamp_ms = Some(end);
+            Arc::make_mut(&mut frame.history).rows = vec![Arc::new(user), Arc::new(tool)];
+            chat.update(frame, cx);
+        });
+        assert!(ui.cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+}
+
 // This alignment check needs GPUI's debug-only element bounds.
 #[cfg(debug_assertions)]
 #[gpui::test]
@@ -198,9 +220,10 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
     let group = ui.cx.debug_bounds("process-toggle").unwrap();
     assert!(ui.cx.debug_bounds("activity-toggle").is_none());
     ui.cx.simulate_click(group.center(), Default::default());
-    let dot = ui.cx.debug_bounds("thought-dot").unwrap();
+    let icon = ui.cx.debug_bounds("thought-icon").unwrap();
     let toggle = ui.cx.debug_bounds("activity-toggle").unwrap();
-    assert_eq!(dot.left(), toggle.left() + px(8.));
+    assert_eq!(icon.left(), toggle.left() + px(8.));
+    assert_eq!(icon.size, gpui::size(px(15.), px(15.)));
 }
 
 #[cfg(debug_assertions)]
@@ -262,9 +285,17 @@ fn only_current_process_animates(cx: &mut TestAppContext) {
     assert_eq!(ui.cx.debug_bounds("process-layers"), Some(icon));
     assert!(ui.cx.debug_bounds("activity-down").is_none());
     ui.step(|_, _, cx| cx.set_reduce_motion(false));
+    // A failed step does not stop the animation while the turn is still active.
     ui.chat(|chat, _, cx| {
         let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.live[1]).running = false;
+        let tool = Arc::make_mut(&mut frame.live[1]);
+        tool.running = false;
+        tool.failed = true;
+        chat.update(frame, cx);
+    });
+    assert_eq!(ui.cx.debug_bounds("process-cycle"), Some(icon));
+    ui.chat(|chat, _, cx| {
+        let mut frame = chat.frame.clone();
         frame
             .live
             .push(Arc::new(Row::new(RowKind::Assistant, "done")));
