@@ -759,7 +759,12 @@ impl Desktop {
                             .when(pending.is_none(), |f| f.mx(rems(-0.75)))
                             .when(pending.is_some(), |f| f.px_1())
                             .when(!expanded && pending.is_none(), |f| f.pr(px(32.)))
-                            .when(expanded, |f| f.flex_1().min_h_0());
+                            .when(expanded, |f| f.flex_1().min_h_0())
+                            // On short windows let the question scroll before
+                            // the expanded answer drops below two lines.
+                            .when(expanded && pending.is_some(), |f| {
+                                f.min_h(px(44.) * progress)
+                            });
                         #[cfg(test)]
                         let field = scenarios::observation::track_draft(field, cx);
                         let field = field

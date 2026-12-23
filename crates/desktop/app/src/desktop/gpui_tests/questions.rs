@@ -161,7 +161,11 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
                 );
                 assert!(question.bottom() <= choices.top());
                 assert!(choices.bottom() <= answer.bounds().top());
-                assert!(answer.bounds().size.height > px(24.));
+                assert!(
+                    answer.bounds().size.height >= px(44.),
+                    "expected two answer lines at {size:?}, got {:?}",
+                    answer.bounds()
+                );
                 assert!(answer.bounds().bottom() < w.viewport_size().height);
                 assert!(answer.focus.is_focused(w));
             });
