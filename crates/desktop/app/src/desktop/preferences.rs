@@ -103,10 +103,11 @@ pub(super) enum GeneralControl {
     Menu(Dropdown),
     Theme(Appearance),
     Size(i8),
+    RestoreWindow,
 }
 
 impl GeneralControl {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Menu(Dropdown::Mode),
         Self::Menu(Dropdown::Language),
         Self::Theme(Appearance::Light),
@@ -118,6 +119,7 @@ impl GeneralControl {
         Self::Menu(Dropdown::Font),
         Self::Menu(Dropdown::Steps),
         Self::Menu(Dropdown::Replies),
+        Self::RestoreWindow,
     ];
 
     pub fn enabled(self, g: &General) -> bool {
@@ -266,6 +268,7 @@ impl Desktop {
         }
         match control {
             GeneralControl::Menu(menu) => return self.open_dropdown(menu, cx),
+            GeneralControl::RestoreWindow => g.restore_window = !g.restore_window,
             GeneralControl::Theme(appearance) => g.appearance = appearance,
             GeneralControl::Size(delta) => g.font_size = g.font_size.saturating_add_signed(delta),
         }

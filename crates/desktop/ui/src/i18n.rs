@@ -272,6 +272,7 @@ catalog! {
     KeepOpen:"保持展开","Keep expanded","展開したまま","펼친 상태 유지";
     FoldedReplies:"收起后显示的回复","Replies when collapsed","折りたたみ時の表示","접었을 때 표시";
     FinalOnly:"最终回复","Final reply","最後の回答","최종 답변";
+    RestoreWindow:"启动时恢复窗口大小和上次打开的会话","Restore window size and last open chat on startup","起動時にウィンドウサイズと前回開いていたチャットを復元","시작할 때 창 크기와 마지막으로 열었던 대화 복원";
     AllReplies:"全部回复","All replies","すべての回答","모든 답변";
     Language:"界面语言","Language","表示言語","표시 언어";
     Mcp:"MCP 服务器","MCP servers","MCP サーバー","MCP 서버";

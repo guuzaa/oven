@@ -289,6 +289,9 @@ fn general_dropdowns_align_and_open_clear_of_the_trigger(cx: &mut TestAppContext
             d.lang = lang;
             cx.set_global(lang);
         });
+        let restore = bounds(&mut ui.cx, "restore-window");
+        ui.cx.simulate_click(restore.center(), Default::default());
+        ui.step(|_, _, cx| assert_ne!(cx.global::<General>().restore_window, enabled));
         let language = bounds(&mut ui.cx, "settings-dropdown-Language");
         for selector in ["settings-dropdown-Steps", "settings-dropdown-Replies"] {
             let trigger = bounds(&mut ui.cx, selector);

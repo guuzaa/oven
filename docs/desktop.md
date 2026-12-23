@@ -220,9 +220,16 @@ Model settings → Open setup guide**. Oven remembers the setup step in
 
 ### Opening a project
 
-Oven starts a new chat in the folder supplied on the command line or the
-most recent available desktop project. To switch projects in a new chat,
-use the folder button above the draft. Oven loads `~/.oven/config.toml`,
+By default, Desktop reopens at its previous window size and shows the
+saved chat that was selected when you quit. The terminal command
+`oven --continue` can open a different chat. If the selected chat was empty
+or has been deleted, Desktop starts a new chat. A different folder supplied
+on the command line opens a new chat in that folder.
+
+Turn off **Settings → General → Restore window size and last open chat on startup**
+to use the default window size and start a new chat in the specified folder
+or the most recent available desktop project. To switch projects in a new
+chat, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
 the project's `.oven.toml`, memory and configured integrations.
 
 If prompted, choose a provider and enter an API key. Review the model ID
@@ -341,12 +348,17 @@ appearance = "light" # light, dark, system
 font_size = 15       # 12–22 px
 expand_steps = false
 all_replies = false
+restore_window = true
 # mode = "ask"       # ask, plan, agent. Omit for the default mode.
 sidebar_open = true
 workspace_open = false
 workspace_width = 400.0
 chat_width = 880.0
 ```
+
+On exit, Desktop saves `window_width` and `window_height` in the same file.
+For a saved chat, it also records `last_project` and `last_session`. Turning
+off restoration clears those four values on exit.
 
 Missing settings use the defaults. A project's `.oven.toml` cannot override
 desktop preferences.

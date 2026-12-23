@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
 pub(in crate::desktop) struct OpenRequest {
     root: PathBuf,
     id: Option<String>,
+    modified: Option<SystemTime>,
 }
 
 impl Desktop {
@@ -17,11 +18,18 @@ impl Desktop {
         id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.start_open(OpenRequest { root, id }, cx)
+        self.start_open(
+            OpenRequest {
+                root,
+                id,
+                modified: None,
+            },
+            cx,
+        )
     }
 
     pub(in crate::desktop) fn start_open(&mut self, request: OpenRequest, cx: &mut Context<Self>) {
-        let OpenRequest { root, id } = &request;
+        let OpenRequest { root, id, .. } = &request;
         if self.deleting.as_ref() == Some(root) {
             return;
         }
@@ -61,8 +69,18 @@ impl Desktop {
         project: runtime::Opening,
         cx: &mut Context<Self>,
     ) {
-        let runtime::Opening { root, ready, done } = project;
-        self.wait_for_open(i, OpenRequest { root, id: None }, ready, done, cx);
+        let runtime::Opening {
+            root,
+            session,
+            ready,
+            done,
+        } = project;
+        // The session may be ready before the sidebar's history scan.
+        let (id, modified) = session.unzip();
+        if let Some(key) = &id {
+            self.navigation.opening.entry(key.clone()).or_insert(i);
+        }
+        self.wait_for_open(i, OpenRequest { root, id, modified }, ready, done, cx);
     }
 
     fn wait_for_open(
@@ -112,12 +130,13 @@ impl Desktop {
         done: oneshot::Receiver<()>,
         cx: &mut Context<Self>,
     ) {
-        let OpenRequest { root, id } = request;
+        let OpenRequest { root, id, modified } = request;
         // A new branch may open before its first background history scan.
         let modified = id
             .as_ref()
             .and_then(|id| self.sidebar.history(&root)?.get(id))
             .map(|item| item.modified)
+            .or(modified)
             .unwrap_or_else(SystemTime::now);
         let frame = conn.frames.borrow_and_update().clone();
         let mut chat = Chat::new(

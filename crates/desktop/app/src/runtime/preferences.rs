@@ -1,8 +1,13 @@
 //! Desktop preferences and layout share a TOML file separate from agent settings.
 use crate::i18n::Locale;
+use gpui::{Pixels, Size, px, size};
 use std::path::PathBuf;
 
 const LAYOUT: &str = "desktop-layout.toml";
+const WIDTH: &str = "window_width";
+const HEIGHT: &str = "window_height";
+const PROJECT: &str = "last_project";
+const SESSION: &str = "last_session";
 
 fn system() -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -34,6 +39,61 @@ fn state_path(name: &str) -> std::io::Result<PathBuf> {
     oven_app::dirs::config_home()
         .map(|dir| dir.join(name))
         .ok_or(std::io::ErrorKind::NotFound.into())
+}
+
+#[derive(Default)]
+pub struct WindowState {
+    pub size: Option<Size<Pixels>>,
+    pub session: Option<LastSession>,
+}
+
+pub struct LastSession {
+    pub root: PathBuf,
+    pub id: String,
+}
+
+impl WindowState {
+    fn from_layout(table: &toml::Table) -> Self {
+        let dimension = |key: &str| {
+            let value = table.get(key)?;
+            let n = value
+                .as_float()
+                .or_else(|| value.as_integer().map(|i| i as f64))? as f32;
+            (n.is_finite() && n > 0.).then(|| px(n))
+        };
+        let size = dimension(WIDTH)
+            .zip(dimension(HEIGHT))
+            .map(|(width, height)| size(width, height));
+        let text = |key: &str| table.get(key)?.as_str();
+        let session = text(PROJECT)
+            .zip(text(SESSION))
+            .map(|(root, id)| LastSession {
+                root: root.into(),
+                id: id.into(),
+            });
+        Self { size, session }
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        edit_sync(|table| {
+            if let Some(size) = self.size {
+                set(table, WIDTH, f64::from(size.width));
+                set(table, HEIGHT, f64::from(size.height));
+            } else {
+                table.remove(WIDTH);
+                table.remove(HEIGHT);
+            }
+            if let Some(session) = &self.session
+                && let Some(root) = session.root.to_str()
+            {
+                set(table, PROJECT, root);
+                set(table, SESSION, session.id.as_str());
+            } else {
+                table.remove(PROJECT);
+                table.remove(SESSION);
+            }
+        })
+    }
 }
 
 pub fn pins() -> std::collections::BTreeSet<String> {
@@ -82,6 +142,7 @@ pub struct General {
     pub font_size: u8,
     pub expand_steps: bool,
     pub all_replies: bool,
+    pub restore_window: bool,
     pub browser_use: bool,
     pub browser_screenshots: bool,
     pub browser_files: bool,
@@ -98,6 +159,7 @@ impl Default for General {
             font_size: crate::ui::BODY as u8,
             expand_steps: false,
             all_replies: false,
+            restore_window: true,
             browser_use: true,
             browser_screenshots: true,
             browser_files: true,
@@ -148,7 +210,13 @@ impl Onboarding {
             Some("welcome") => Self::Welcome,
             Some("model") => Self::Model,
             Some("project") => Self::Project,
-            None if !returning && table.is_empty() => Self::Welcome,
+            None if !returning
+                && table
+                    .keys()
+                    .all(|key| matches!(key.as_str(), WIDTH | HEIGHT)) =>
+            {
+                Self::Welcome
+            }
             _ => Self::Done,
         }
     }
@@ -182,7 +250,7 @@ pub fn load() -> (Locale, General, Layout) {
     load_desktop().0
 }
 
-pub fn load_desktop() -> ((Locale, General, Layout), Onboarding) {
+pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
     let table = state_path(LAYOUT)
         .ok()
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -201,6 +269,11 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding) {
             .find(|preset| preset.id() == id)
             .unwrap_or_default();
     }
+    let window = if general.restore_window {
+        WindowState::from_layout(&table)
+    } else {
+        WindowState::default()
+    };
     let mut layout: Layout = table.try_into().unwrap_or_default();
     general.font_size = general
         .font_size
@@ -214,17 +287,18 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding) {
     if !layout.chat_width.is_finite() || layout.chat_width <= 0. {
         layout.chat_width = Layout::default().chat_width;
     }
-    ((language, general, layout), onboarding)
+    ((language, general, layout), onboarding, window)
 }
 
 async fn edit(
     change: impl FnOnce(&mut toml_edit::DocumentMut) + Send + 'static,
 ) -> std::io::Result<()> {
-    tokio::task::spawn_blocking(move || {
-        super::settings::edit_layout(&state_path(LAYOUT)?, change)
-            .map_err(|key| std::io::Error::other(format!("{key:?}")))
-    })
-    .await?
+    tokio::task::spawn_blocking(move || edit_sync(change)).await?
+}
+
+fn edit_sync(change: impl FnOnce(&mut toml_edit::DocumentMut)) -> std::io::Result<()> {
+    super::settings::edit_layout(&state_path(LAYOUT)?, change)
+        .map_err(|key| std::io::Error::other(format!("{key:?}")))
 }
 
 fn set(table: &mut toml_edit::DocumentMut, key: &str, value: impl Into<toml_edit::Value>) {
@@ -256,6 +330,7 @@ pub async fn save_general(g: General) -> std::io::Result<()> {
         set(table, "font_size", i64::from(g.font_size));
         set(table, "expand_steps", g.expand_steps);
         set(table, "all_replies", g.all_replies);
+        set(table, "restore_window", g.restore_window);
         set(table, "browser_use", g.browser_use);
         set(table, "browser_screenshots", g.browser_screenshots);
         set(table, "browser_files", g.browser_files);

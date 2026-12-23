@@ -58,6 +58,33 @@ fn desktop(cx: &mut TestAppContext) -> (Entity<Desktop>, VisualTestContext) {
 }
 
 #[gpui::test]
+fn window_options_use_the_saved_size_before_opening(cx: &mut TestAppContext) {
+    use crate::launch::{minimum_size, window_options};
+    use gpui::size;
+
+    cx.update(|cx| {
+        let initial = |check, restored| {
+            window_options(check, restored, cx)
+                .window_bounds
+                .unwrap()
+                .get_bounds()
+                .size
+        };
+        assert_eq!(initial(false, None), size(px(1080.), px(760.)));
+        for saved in [size(px(900.), px(620.)), size(px(1400.), px(920.))] {
+            assert_eq!(initial(false, Some(saved)), saved);
+            assert_eq!(initial(true, Some(saved)), minimum_size());
+        }
+        assert_eq!(
+            initial(false, Some(size(px(300.), px(200.)))),
+            minimum_size()
+        );
+        let screen = cx.primary_display().unwrap().visible_bounds().size;
+        assert_eq!(initial(false, Some(screen + screen)), screen);
+    });
+}
+
+#[gpui::test]
 fn project_menu_wraps_and_escape_dismisses(cx: &mut TestAppContext) {
     let (desktop, mut cx) = desktop(cx);
     // Given a project context menu with no selection.
@@ -449,7 +476,14 @@ fn general_settings_keyboard_reaches_all_rows_and_skips_disabled_sizes(cx: &mut 
         assert_eq!(d.preferences.cursor, Some(1));
     });
     window.simulate_keystrokes("up escape");
-    view.read_with(&window, |_, cx| assert!(cx.global::<General>().all_replies));
+    view.read_with(&window, |_, cx| {
+        let general = cx.global::<General>();
+        assert!(general.all_replies && general.restore_window);
+    });
+    window.simulate_keystrokes("tab enter");
+    view.read_with(&window, |_, cx| {
+        assert!(!cx.global::<General>().restore_window)
+    });
     window.update(|_, cx| {
         cx.set_global(General {
             font_size: *General::SIZES.start(),

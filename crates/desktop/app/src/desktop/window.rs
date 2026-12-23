@@ -4,7 +4,8 @@ mod macos;
 
 use super::{Desktop, Key, Locale, Workers, runtime, sidebar, view};
 use gpui::{Context, PromptButton, PromptLevel, Window};
-use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use runtime::preferences::{General, LastSession, WindowState};
+use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc, time::Duration};
 
 impl Desktop {
     pub(crate) fn project_ready(&self) -> Option<bool> {
@@ -82,6 +83,35 @@ impl Desktop {
             self.sidebar.revision += 1;
             cx.notify();
         }
+    }
+
+    pub(crate) fn remember_window(w: &mut Window, cx: &mut Context<Self>) {
+        // The native window may already be gone when the root view is released.
+        let size = Rc::new(Cell::new(w.window_bounds().get_bounds().size));
+        let latest = size.clone();
+        cx.observe_window_bounds(w, move |_, w, _| {
+            latest.set(w.window_bounds().get_bounds().size);
+        })
+        .detach();
+        cx.on_release(move |desktop, cx| {
+            let mut state = WindowState::default();
+            if cx.global::<General>().restore_window {
+                state.size = Some(size.get());
+                if let Some(chat) = desktop.active_chat()
+                    && let Some(id) = chat.saved_id()
+                {
+                    state.session = Some(LastSession {
+                        root: chat.root.clone(),
+                        id: id.to_owned(),
+                    });
+                }
+            }
+            // App quit may have already drained the ordinary preference writer.
+            if let Err(error) = state.save() {
+                eprintln!("Failed to save desktop window: {error}");
+            }
+        })
+        .detach();
     }
 
     pub fn new(

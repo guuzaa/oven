@@ -93,6 +93,13 @@ async fn session_roots() -> Vec<std::path::PathBuf> {
     .unwrap_or_default()
 }
 
+pub(super) async fn existing_session(id: String) -> Option<(String, SystemTime)> {
+    let path = session::Session::file_path(&dirs::sessions_dir()?, &id).ok()?;
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    meta.is_file()
+        .then(|| (id, meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
+}
+
 fn index_path() -> std::io::Result<PathBuf> {
     dirs::config_home()
         .map(|p| p.join("desktop-projects.json"))

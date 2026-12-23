@@ -2,6 +2,61 @@ use super::*;
 use crate::desktop::menu::Subject;
 
 #[gpui::test]
+fn restart_restores_window_and_selected_chat_independently_of_tui(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::restart, |run| {
+        let size = gpui::size(px(920.), px(650.));
+        let root = std::env::current_dir()?.canonicalize()?;
+        let sessions = fixture_home(".settings-test")?.join(".oven/sessions");
+        if !restarted() {
+            std::fs::copy(
+                sessions.join("upgrade-fixture.jsonl"),
+                sessions.join("newer.jsonl"),
+            )?;
+            std::fs::write(
+                sessions.join("cwd_latest.json"),
+                serde_json::to_vec(&serde_json::json!({(root.to_string_lossy()): "newer"}))?,
+            )?;
+            run.step("select older chat", |d, _, cx| {
+                d.open(root.clone(), Some("upgrade-fixture".into()), cx);
+                Some(())
+            })?;
+            run.app.simulate_resize(size);
+        }
+        let modified = sessions
+            .join("upgrade-fixture.jsonl")
+            .metadata()?
+            .modified()?;
+        run.step("selected chat and window size", |d, w, _| {
+            let chat = d.active_chat()?;
+            assert_eq!(chat.root, root);
+            assert_eq!(chat.saved_id(), Some("upgrade-fixture"));
+            assert_eq!(w.window_bounds().get_bounds().size, size);
+            if restarted() {
+                assert_eq!(chat.modified, Some(modified));
+            }
+            Some(())
+        })?;
+        let index: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(sessions.join("cwd_latest.json"))?)?;
+        assert_eq!(index[root.to_string_lossy().as_ref()], "newer");
+        if restarted() {
+            run.window.update(&mut run.app, |d, _, cx| {
+                d.activate_general(
+                    crate::desktop::preferences::GeneralControl::RestoreWindow,
+                    cx,
+                );
+            })?;
+            run.app.update(|w, _| w.remove_window());
+            let layout = std::fs::read_to_string(
+                fixture_home(".settings-test")?.join(".oven/desktop-layout.toml"),
+            )?;
+            assert!(!layout.contains("last_session") && !layout.contains("window_width"));
+        }
+        Ok(())
+    });
+}
+
+#[gpui::test]
 fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
         let home = fixture_home(".settings-test")?;

@@ -91,7 +91,9 @@ impl Navigation {
         self.starting = false;
     }
     pub fn finish(&mut self, id: ChatId, saved: Option<&str>) -> bool {
-        if let Some(key) = saved {
+        if let Some(key) = saved
+            && self.opening.get(key) == Some(&id)
+        {
             self.opening.remove(key);
         }
         if self.pending != Some(id) {

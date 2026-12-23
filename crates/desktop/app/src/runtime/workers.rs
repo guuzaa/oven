@@ -1,6 +1,6 @@
 use super::{Connection, connect, preferences};
 use crate::i18n::Locale;
-use std::{path::PathBuf, sync::Mutex};
+use std::{path::PathBuf, sync::Mutex, time::SystemTime};
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot, watch},
@@ -29,6 +29,7 @@ pub struct Startup {
 
 pub struct Opening {
     pub root: PathBuf,
+    pub session: Option<(String, SystemTime)>,
     pub ready: oneshot::Receiver<anyhow::Result<Connection>>,
     pub done: oneshot::Receiver<()>,
 }
@@ -73,7 +74,11 @@ impl Workers {
     }
     // Start the initial session while the platform prepares the native
     // window. The server loads its own catalog before creating the router.
-    pub fn startup(&self, project: Option<PathBuf>) -> Startup {
+    pub fn startup(
+        &self,
+        project: Option<PathBuf>,
+        session: Option<preferences::LastSession>,
+    ) -> Startup {
         // Publish the folder list independently. A directory with thousands
         // of session files should delay neither the folders nor the chat.
         let (folders, recent) = oneshot::channel();
@@ -92,6 +97,12 @@ impl Workers {
         let mut quit = self.quit.subscribe();
         let job = self.rt.spawn(async move {
             let resolve = async {
+                let project = project.or_else(|| {
+                    session
+                        .as_ref()
+                        .filter(|s| s.root.is_absolute())
+                        .map(|s| s.root.clone())
+                });
                 match project {
                     Some(path) if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) => {
                         Some(tokio::fs::canonicalize(&path).await.unwrap_or(path))
@@ -109,17 +120,25 @@ impl Workers {
                 let _ = send.send(None);
                 return;
             };
+            let session = match session {
+                Some(session) if session.root == root => {
+                    super::projects::existing_session(session.id).await
+                }
+                _ => None,
+            };
+            let id = session.as_ref().map(|(id, _)| id.clone());
             let (tx, ready) = oneshot::channel();
             let (finished, done) = oneshot::channel();
             if send
                 .send(Some(Opening {
                     root: root.clone(),
+                    session,
                     ready,
                     done,
                 }))
                 .is_ok()
             {
-                connect(root, None, quit, tx).await;
+                connect(root, id, quit, tx).await;
                 let _ = finished.send(());
             }
         });
@@ -237,7 +256,7 @@ mod tests {
     fn shutdown_before_startup_does_not_open_a_session() {
         let workers = Workers::new(Runtime::new().unwrap());
         workers.shutdown();
-        let startup = workers.startup(Some(std::env::current_dir().unwrap()));
+        let startup = workers.startup(Some(std::env::current_dir().unwrap()), None);
         assert!(startup.opening.blocking_recv().is_err());
     }
 

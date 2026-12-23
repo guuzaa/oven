@@ -584,6 +584,23 @@ impl Desktop {
                 Dropdown::Replies,
                 [Key::FinalOnly, Key::AllReplies],
             ))
+            .child(
+                self.general_button(
+                    bar()
+                        .id("restore-window")
+                        .debug_selector(|| "restore-window".into())
+                        .role(Role::Switch)
+                        .aria_label(self.t(Key::RestoreWindow))
+                        .aria_toggled(g.restore_window.into())
+                        .cursor_pointer()
+                        .py(padding)
+                        .gap_3()
+                        .child(div().flex_1().child(self.t(Key::RestoreWindow)))
+                        .child(self.preference_switch(g.restore_window)),
+                    GeneralControl::RestoreWindow,
+                    cx,
+                ),
+            )
     }
 
     fn model_preferences(&self, cx: &Context<Self>) -> Div {

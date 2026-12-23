@@ -76,6 +76,7 @@ fn desktop_defaults() {
             font_family: Some("Microsoft YaHei UI".into()),
             font_size: 18,
             all_replies: true,
+            restore_window: false,
             expand_steps: true,
             browser_use: false,
             browser_files: false,
@@ -192,6 +193,32 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
 }
 
 #[test]
+fn window_restore_respects_disabled_and_invalid_settings() {
+    isolated(
+        "runtime::tests::window_restore_respects_disabled_and_invalid_settings",
+        async {
+            use preferences::{Onboarding, WindowState};
+            let size = gpui::size(gpui::px(1340.), gpui::px(820.));
+            WindowState {
+                size: Some(size),
+                session: None,
+            }
+            .save()
+            .unwrap();
+            let (_, onboarding, state) = preferences::load_desktop();
+            assert_eq!(onboarding, Onboarding::Welcome);
+            assert_eq!(state.size, Some(size));
+            let path = dirs::config_home().unwrap().join("desktop-layout.toml");
+            std::fs::write(&path, "restore_window = false\nwindow_width = 900\nwindow_height = 650\nlast_project = 'project'\nlast_session = 'chat'\n").unwrap();
+            let (_, _, state) = preferences::load_desktop();
+            assert!(state.size.is_none() && state.session.is_none());
+            std::fs::write(&path, "window_width = nan\nwindow_height = 650\n").unwrap();
+            assert!(preferences::load_desktop().2.size.is_none());
+        },
+    );
+}
+
+#[test]
 fn restore_project_during_window_creation() {
     isolated(
         "runtime::tests::restore_project_during_window_creation",
@@ -202,7 +229,11 @@ fn restore_project_during_window_creation() {
                 .unwrap();
             tokio::task::spawn_blocking(move || {
                 let workers = Workers::new(tokio::runtime::Runtime::new().unwrap());
-                let startup = workers.startup(None);
+                let deleted = preferences::LastSession {
+                    root: project.canonicalize().unwrap(),
+                    id: "deleted".into(),
+                };
+                let startup = workers.startup(None, Some(deleted));
                 assert_eq!(
                     startup.recent.blocking_recv().unwrap(),
                     std::slice::from_ref(&project)
@@ -211,6 +242,7 @@ fn restore_project_during_window_creation() {
                 assert!(history.contains_key(&project));
                 let opening = startup.opening.blocking_recv().unwrap().unwrap();
                 assert_eq!(opening.root, project.canonicalize().unwrap());
+                assert!(opening.session.is_none());
                 let connection = opening.ready.blocking_recv().unwrap().unwrap();
                 drop(connection);
                 opening.done.blocking_recv().unwrap();

@@ -62,22 +62,24 @@ pub(crate) fn run(
     let rt = Runtime::new()?;
     let is_check = check.is_some();
     // Overlap disk reads with platform and window initialization.
-    let handle = rt.handle().clone();
+    let workers = Arc::new(Workers::new(rt));
+    let launch = workers.clone();
     let (updated, catalog_ready) = tokio::sync::oneshot::channel();
-    let preferences = rt.spawn_blocking(move || {
+    let preferences = workers.rt.spawn_blocking(move || {
+        let (settings, onboarding, state) = runtime::preferences::load_desktop();
+        let startup = launch.startup(project, if is_check { None } else { state.session });
         if !is_check && let Some(path) = oven_app::dirs::model_cache_path() {
             oven_models::load_cache(&path);
-            handle.spawn(async move {
+            launch.rt.spawn(async move {
                 if matches!(oven_models::refresh(path).await, Ok(true)) {
                     let _ = updated.send(());
                 }
             });
         }
-        let (settings, onboarding) = runtime::preferences::load_desktop();
         let onboarding = if is_check {
             runtime::preferences::Onboarding::Done
         } else {
-            handle.block_on(onboarding.initial())
+            launch.rt.block_on(onboarding.initial())
         };
         let shortcuts = oven_app::keybindings::Keymap::load(oven_app::keybindings::Client::Desktop);
         (
@@ -85,15 +87,17 @@ pub(crate) fn run(
             runtime::preferences::pins(),
             onboarding,
             shortcuts,
+            state.size,
+            startup,
         )
     });
     // GPUI enumerates Metal devices when it opens the first native window.
     // Start driver discovery alongside AppKit initialization, without picking
     // a device or changing GPUI's preference for low-power GPUs.
     #[cfg(target_os = "macos")]
-    rt.spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
-    let workers = Arc::new(Workers::new(rt));
-    let startup = workers.startup(project);
+    workers
+        .rt
+        .spawn_blocking(|| drop(objc2_metal::MTLCopyAllDevices()));
     let checked = Rc::new(Cell::new(false));
     let passed = checked.clone();
     let quit_status = checked.clone();
@@ -107,7 +111,7 @@ pub(crate) fn run(
         .run(move |cx| {
             cx.set_app_identity(APP_ID, "Oven");
             let app_ready = started.elapsed();
-            let ((lang, general, layout), pins, onboarding, shortcuts) = owner
+            let ((lang, general, layout), pins, onboarding, shortcuts, size, startup) = owner
                 .rt
                 .block_on(preferences)
                 .expect("load desktop preferences");
@@ -139,12 +143,15 @@ pub(crate) fn run(
                 async {}
             })
             .detach();
-            let options = window_options(is_check, cx);
+            let options = window_options(is_check, size, cx);
             let window_start = started.elapsed();
             let window = cx.open_window(options, move |w, cx| {
                 let window_ready = started.elapsed();
                 w.set_window_title("Oven");
                 cx.new(move |cx| {
+                    if !is_check {
+                        Desktop::remember_window(w, cx);
+                    }
                     let mut desktop = Desktop::new(owner, startup, pins, w, cx);
                     desktop.start_onboarding(onboarding, cx);
                     notify_on_catalog_update(catalog_ready, cx);
@@ -188,10 +195,16 @@ pub(crate) fn minimum_size() -> Size<Pixels> {
     size(px(780.), px(580.))
 }
 
-fn window_options(is_check: bool, cx: &App) -> WindowOptions {
+pub(crate) fn window_options(
+    is_check: bool,
+    restored: Option<Size<Pixels>>,
+    cx: &App,
+) -> WindowOptions {
     let minimum = minimum_size();
     let initial = if is_check {
         minimum
+    } else if let Some(size) = restored {
+        size.max(&minimum)
     } else {
         size(px(1080.), px(760.))
     };

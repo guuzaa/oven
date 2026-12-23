@@ -56,13 +56,21 @@ fn isolated(
         tokio::runtime::Runtime::new().unwrap(),
     ));
     let guided = home.join(".guide-test").exists();
-    let ((lang, general, layout), onboarding) = crate::runtime::preferences::load_desktop();
+    let ((lang, general, layout), onboarding, state) = crate::runtime::preferences::load_desktop();
     let pins = crate::runtime::preferences::pins();
-    let startup = workers.startup((!guided).then_some(project));
+    let size = state.size.map_or_else(crate::minimum_size, |size| {
+        cx.update(|cx| crate::launch::window_options(false, Some(size), cx))
+            .window_bounds
+            .unwrap()
+            .get_bounds()
+            .size
+    });
+    let startup = workers.startup((!guided && !restarted()).then_some(project), state.session);
     cx.set_global(lang);
     cx.set_global(general);
     cx.set_global(layout);
-    let window = cx.open_window(crate::minimum_size(), |w, cx| {
+    let window = cx.open_window(size, |w, cx| {
+        Desktop::remember_window(w, cx);
         let mut desktop = Desktop::new(workers.clone(), startup, pins, w, cx);
         if guided {
             desktop.start_onboarding(workers.rt.block_on(onboarding.initial()), cx);
@@ -78,6 +86,7 @@ fn isolated(
     // Shutdown drains preference writes. Restart scenarios verify persistence in
     // the next process so a polling reader cannot block replacement on Windows.
     workers.shutdown();
+    cx.quit();
     result.unwrap();
     std::fs::write(home.join(common::receipt(restarted())), "").unwrap();
 }
