@@ -12,10 +12,19 @@ const MIN_TAB_WIDTH: f32 = 80.;
 // Three action buttons, four gaps, drag handle, right inset and divider.
 const TAB_HEADER_ACTIONS: f32 = 3. * 32. + 4. * 4. + 4. + sidebar::INSET + 1.;
 
+fn tab_title(i: usize, title: String) -> Div {
+    div()
+        .debug_selector(move || format!("workspace-title-{i}"))
+        .min_w_0()
+        .max_w(px(98.))
+        .truncate()
+        .child(title)
+}
+
 impl Desktop {
     fn visible_dock(&self) -> Option<&Chat> {
         self.active_chat()
-            .filter(|c| c.dock.open && !c.composer.expanded && c.background_panel() == Panel::Chat)
+            .filter(|c| c.dock.open && c.background_panel() == Panel::Chat)
     }
 
     pub(in crate::desktop) fn dock_overlay(&self, w: &Window) -> bool {
@@ -187,10 +196,7 @@ impl Desktop {
         let dock = &c.dock;
         let t = self.theme;
         let (width, visible, overlay) = self.dock_geometry(w, c);
-        if c.composer.expanded
-            || !dock.open && visible == px(0.)
-            || c.background_panel() != Panel::Chat
-        {
+        if (!dock.open && visible == px(0.)) || c.background_panel() != Panel::Chat {
             return None;
         }
         let entries = c.tools(self.lang);
@@ -242,13 +248,9 @@ impl Desktop {
                     .child(
                         bar()
                             .py_2()
-                            .child(t.muted(label.clone()).flex_1().truncate())
+                            .child(t.muted(label.clone()).flex_1().min_w_0().truncate())
                             .child(t.button("copy-output", self.t(Key::Copy), false).on_click(
-                                move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        text.to_string(),
-                                    ))
-                                },
+                                cx.listener(move |s, _, _, cx| s.copy_text(text.to_string(), cx)),
                             )),
                     )
                     .child(
@@ -405,7 +407,7 @@ impl Desktop {
                                     icon.draw(14.).text_color(rgb(t.muted)).into_any_element()
                                 })
                                 .when(!icon_only, |b| {
-                                    b.child(div().min_w_0().max_w(px(98.)).truncate().child(title))
+                                    b.pr(px(4.)).overflow_hidden().child(tab_title(i, title))
                                 })
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.select_tool(Some(select.clone()), w, cx)
@@ -520,6 +522,7 @@ impl Desktop {
                         .id("workspace-directory")
                         .tooltip(ui::hint(t, location))
                         .flex_1()
+                        .min_w_0()
                         .truncate(),
                 )
                 .child(
@@ -648,11 +651,9 @@ impl Desktop {
                     b.child(
                         t.button("copy-edits", self.t(Key::CopyEdits), false)
                             .debug_selector(|| "copy-edits".into())
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    field.read(cx).text.clone(),
-                                ))
-                            }),
+                            .on_click(cx.listener(move |s, _, _, cx| {
+                                s.copy_text(field.read(cx).text.clone(), cx)
+                            })),
                     )
                 } else {
                     let retry = path.clone();

@@ -42,7 +42,9 @@ impl Passage {
         for block in markdown(&page.source(body), theme) {
             let id = (index, page.start, part);
             match block {
-                Block::Text(text) | Block::Heading(_, text) => self.push(id, &text.text, '\n'),
+                Block::Text(text) | Block::Image(_, text) | Block::Heading(_, text) => {
+                    self.push(id, &text.text, '\n')
+                }
                 Block::Code(_, code) => {
                     self.push(id, code.text.strip_suffix('\n').unwrap_or(&code.text), '\n');
                 }

@@ -58,10 +58,14 @@ fn hidden_writer_blocks_deletion_without_losing_active_chat(cx: &mut TestAppCont
             chat.composer
                 .draft
                 .update(cx, |f, cx| f.set("unsent".into(), cx));
-            chat.composer
-                .attachments
-                .images
-                .push(oven_app::images::from_bytes(include_bytes!("button.png")).unwrap());
+            chat.composer.draft.update(cx, |f, cx| {
+                f.insert_item(
+                    crate::ui::input::inline::Item::Image(
+                        oven_app::images::from_bytes(include_bytes!("button.png")).unwrap(),
+                    ),
+                    cx,
+                )
+            });
             d.confirm_project(root.clone(), w, cx);
             Some((id, d.lang))
         })?;
@@ -73,8 +77,8 @@ fn hidden_writer_blocks_deletion_without_losing_active_chat(cx: &mut TestAppCont
                 return None;
             }
             assert_eq!(d.active, Some(id));
-            assert_eq!(chat.composer.draft.read(cx).text, "unsent");
-            assert_eq!(chat.composer.attachments.images.len(), 1);
+            assert_eq!(chat.composer.draft.read(cx).text, "unsent\u{fffc}");
+            assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
             assert!(chat.idle() && !chat.read_only());
             Some(())
         })

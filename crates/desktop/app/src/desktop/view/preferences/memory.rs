@@ -45,7 +45,7 @@ fn preview_body(text: &str, t: Theme) -> Div {
     for block in blocks {
         let (style, rich) = match block {
             Block::Heading(_, rich) => (markdown::heading(div(), 17.), rich),
-            Block::Text(rich) => (div(), rich),
+            Block::Text(rich) | Block::Image(_, rich) => (div(), rich),
             Block::Code(_, rich) => (markdown::code_block(div(), t).p_3(), rich),
             Block::Table(table) => {
                 for (i, cells) in table.rows.into_iter().enumerate() {
@@ -299,7 +299,7 @@ impl Desktop {
                         .child(Icon::Copy.draw(14.))
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.active == Some(id) {
-                                s.chats[&id].notes.copy(cx);
+                                s.copy_note(id, cx);
                             }
                         })),
                 )

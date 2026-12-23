@@ -41,6 +41,7 @@ pub(in crate::desktop) struct Activity {
     pages: std::collections::HashMap<usize, Vec<Item>>,
     pub turns: Vec<Turn>,
     toggled: HashSet<usize>,
+    collapsed: HashSet<usize>,
     expand_steps: bool,
     all_replies: bool,
 }
@@ -84,7 +85,79 @@ fn turn_duration_ms(turn: &[Arc<Row>]) -> Option<u64> {
         .checked_sub(begin)
 }
 
+fn same_answer(row: &Row, last: &Row, is_last: bool) -> bool {
+    is_last
+        || (row.kind == RowKind::Assistant
+            && row.message_index.is_some()
+            && row.message_index == last.message_index)
+}
+
+/// Work from the original rows: virtual pages can duplicate table headers.
+pub(in crate::desktop) fn answer_parts(
+    rows: &[Arc<Row>],
+    last: usize,
+) -> impl Iterator<Item = &str> {
+    answer_rows(rows, last).map(|(_, row)| row.body.as_str())
+}
+
+pub(in crate::desktop) fn answer_rows(
+    rows: &[Arc<Row>],
+    last: usize,
+) -> impl Iterator<Item = (usize, &Row)> {
+    let start = rows[..last]
+        .iter()
+        .rposition(|r| r.kind == RowKind::User)
+        .map_or(0, |i| i + 1);
+    rows[start..=last]
+        .iter()
+        .enumerate()
+        .filter(move |(i, row)| same_answer(row, &rows[last], start + i == last))
+        .map(move |(i, row)| (start + i, row.as_ref()))
+}
+
 impl Activity {
+    pub fn collapsed(&self, index: usize) -> bool {
+        self.collapsed.contains(&index)
+    }
+
+    pub fn toggle_answer(&mut self, index: usize, rows: &[Arc<Row>], list: &ListState) {
+        if !self.is_final_reply(index) {
+            return;
+        }
+        if !self.collapsed.remove(&index) {
+            self.collapsed.insert(index);
+        }
+        let top = list.logical_scroll_top();
+        self.refresh(rows, list);
+        let start = rows[..index]
+            .iter()
+            .rposition(|row| row.kind == RowKind::User)
+            .unwrap_or_default();
+        let first = self
+            .items
+            .iter()
+            .position(|item| {
+                let i = item.raw();
+                (start..=index).contains(&i)
+                    && same_answer(&rows[i], &rows[index], i == index)
+                    && matches!(item, Item::Row(_) | Item::Page(..))
+            })
+            .unwrap();
+        let end = self
+            .items
+            .iter()
+            .rposition(|item| item.raw() == index)
+            .unwrap()
+            + 1;
+        list.remeasure_items(first..end);
+        if top.item_ix >= first || list.is_following_tail() {
+            list.scroll_to(gpui::ListOffset {
+                item_ix: first,
+                offset_in_item: -gpui::px(crate::ui::HEADER),
+            });
+        }
+    }
+
     pub fn new(frame: &Frame, general: &crate::runtime::preferences::General) -> Self {
         let mut activity = Self {
             expand_steps: general.expand_steps,
@@ -156,6 +229,13 @@ impl Activity {
             }
             for i in (begin..end).filter(|&i| open || visible(i)) {
                 let index = start + i;
+                if let Some(last) = answer
+                    && self.collapsed.contains(&(start + last))
+                    && same_answer(&turn[i], &turn[last], i == last)
+                {
+                    self.items.extend((i == last).then_some(Item::Row(index)));
+                    continue;
+                }
                 if pages::candidate(&turn[i]) {
                     let parts = self
                         .pages
@@ -221,6 +301,43 @@ impl Activity {
             .get(position)
             .copied()
             .unwrap_or_else(|| self.live[position - self.items.len()])
+    }
+
+    pub fn reveal_page(
+        &mut self,
+        raw: usize,
+        offset: usize,
+        rows: &[Arc<Row>],
+        list: &ListState,
+    ) -> Option<usize> {
+        let turn = self.turns.iter().rev().find(|t| t.user < raw);
+        if let Some(last) = turn.and_then(|t| t.reply)
+            && raw <= last
+            && self.collapsed(last)
+            && same_answer(&rows[raw], &rows[last], raw == last)
+        {
+            self.toggle_answer(last, rows, list);
+        }
+        let find = |s: &Self| {
+            (0..s.len()).find(|&i| match s.item(i) {
+                Item::Row(r) => r == raw && offset == 0,
+                Item::Page(r, p) => r == raw && p.start == offset,
+                _ => false,
+            })
+        };
+        if let Some(i) = find(self) {
+            return Some(i);
+        }
+        if raw < rows.len() {
+            let first = self.items.iter().rev().find_map(|item| match *item {
+                Item::Summary {
+                    first, open: false, ..
+                } if first <= raw => Some(first),
+                _ => None,
+            })?;
+            self.toggle(first, rows, list);
+        }
+        find(self)
     }
 
     pub fn is_final_reply(&self, index: usize) -> bool {
@@ -386,6 +503,7 @@ impl Activity {
         } else {
             let shared = shared_prefix(&previous.history.rows, &f.history.rows);
             self.toggled.retain(|&i| i < shared);
+            self.collapsed.retain(|&i| i < shared);
             self.pages.retain(|&i, _| i < shared);
             self.rebuild(&f.history.rows);
             self.live.clear();

@@ -1,5 +1,6 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use oven_app::{AnswerTool, HistoryEntry, Question, QuestionOption, ToolView, present_tool};
-use oven_llm::{ContentBlock, Role, ToolUse};
+use oven_llm::{ContentBlock, ImageSource, Role, ToolUse};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +32,35 @@ impl Row {
         Self {
             images,
             ..Self::new(RowKind::User, text)
+        }
+    }
+
+    fn assistant_image(source: &ImageSource) -> Self {
+        // Route structured blocks through the same preview and remote opt-in as Markdown.
+        const MAX_BASE64: usize = (10_usize * 1024 * 1024).div_ceil(3) * 4;
+        let image = match source {
+            ImageSource::Asset(image) => Some(image.clone()),
+            ImageSource::Base64 { data, .. } if data.len() <= MAX_BASE64 => STANDARD
+                .decode(data)
+                .ok()
+                .and_then(|bytes| oven_app::images::from_bytes(&bytes).ok()),
+            ImageSource::Url { url } => {
+                if let Ok(url) = url::Url::parse(url)
+                    && matches!(url.scheme(), "http" | "https")
+                {
+                    return Self::new(RowKind::Assistant, format!("![](<{url}>)"));
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(image) = image {
+            Self {
+                images: vec![image.clone()],
+                ..Self::new(RowKind::Assistant, format!("![](asset:{})", image.id))
+            }
+        } else {
+            Self::new(RowKind::Assistant, "![](asset:unavailable)")
         }
     }
 
@@ -313,6 +343,9 @@ impl History {
                     ContentBlock::Text { text } if !text.trim().is_empty() => {
                         self.rows.push(Arc::new(Row::text(msg.role, text)));
                     }
+                    ContentBlock::Image { source } if msg.role == Role::Assistant => {
+                        self.rows.push(Arc::new(Row::assistant_image(source)));
+                    }
                     ContentBlock::ToolUse(call) => {
                         let row = Row::tool_use(call);
                         calls.insert(call.id(), (call, self.rows.len()));
@@ -392,6 +425,39 @@ mod tests {
             assert_eq!(row.message_index, Some(1));
             assert_eq!(row.timestamp_ms, Some(181_500));
         }
+    }
+
+    #[test]
+    fn assistant_image_blocks_preserve_order_and_share_the_media_renderer() {
+        let image = oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap();
+        let message = Message::assistant(vec![
+            ContentBlock::Image {
+                source: ImageSource::Asset(image.clone()),
+            },
+            ContentBlock::text("说明"),
+            ContentBlock::Image {
+                source: ImageSource::Url {
+                    url: "https://example.invalid/a.png".into(),
+                },
+            },
+            ContentBlock::Image {
+                source: ImageSource::Base64 {
+                    media_type: "image/png".into(),
+                    data: STANDARD.encode(image.read().unwrap()),
+                },
+            },
+        ]);
+        let history = HistoryCache::default().project_test(&[Arc::new(message)], &[]);
+        let rows = &history.rows;
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].body, format!("![](asset:{})", image.id));
+        assert_eq!(rows[1].body, "说明");
+        assert_eq!(rows[2].body, "![](<https://example.invalid/a.png>)");
+        assert_eq!(rows[3].images[0].width, 1);
+        assert!(
+            rows.iter()
+                .all(|r| r.kind == RowKind::Assistant && r.message_index == Some(0))
+        );
     }
 
     #[test]

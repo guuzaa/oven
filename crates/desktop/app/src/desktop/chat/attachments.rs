@@ -1,35 +1,14 @@
 use crate::desktop::{ChatId, Desktop, Key, Panel};
+use crate::ui::input::inline::{Fragment, Item};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
-use oven_llm::ImageRef;
 use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
 };
 
-#[derive(Default)]
-pub(in crate::desktop) struct Attachments {
-    pub images: Vec<ImageRef>,
-    pub files: Vec<FileAttachment>,
-}
-
-pub(in crate::desktop) struct FileAttachment {
-    pub path: PathBuf,
-    pub bytes: u64,
-}
-
-impl FileAttachment {
-    pub fn reference(&self, root: &Path) -> &Path {
-        self.path.strip_prefix(root).unwrap_or(&self.path)
-    }
-}
-
-impl Attachments {
-    pub fn is_empty(&self) -> bool {
-        self.images.is_empty() && self.files.is_empty()
-    }
-
+impl Fragment {
     fn load(paths: Vec<PathBuf>) -> Result<Self, String> {
         let mut batch = Self::default();
         for path in paths {
@@ -43,63 +22,94 @@ impl Attachments {
                 .and_then(|f| f.take(8).read_to_end(&mut header))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             if header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff") {
-                if batch.images.len() == images::MAX_IMAGES {
+                if batch.images().count() == images::MAX_IMAGES {
                     return Err("Choose up to four images".into());
                 }
-                batch.images.push(images::from_file(&path)?);
+                batch.push(Item::Image(images::from_file(&path)?));
             } else if path.to_str().is_none() {
                 return Err(format!("Invalid UTF-8 path: {}", path.display()));
             } else {
-                batch.files.push(FileAttachment {
+                batch.push(Item::File {
                     path,
-                    bytes: meta.len(),
+                    bytes: Some(meta.len()),
                 });
             }
         }
         Ok(batch)
     }
 
-    fn append(&mut self, batch: Self) -> Result<(), String> {
-        if !batch.images.is_empty() {
-            let mut images = self.images.clone();
-            images.extend(batch.images);
-            images::validate(&images)?;
-            self.images = images;
-        }
-        self.files.extend(batch.files);
-        Ok(())
-    }
-
-    pub fn input(&self, root: &Path, text: &str) -> Input {
-        let mut message = text.to_owned();
-        if !self.files.is_empty() {
-            let references = self
-                .files
-                .iter()
-                .map(|file| format!("@{}", serde_json::json!(file.reference(root))))
-                .collect::<Vec<_>>()
-                .join("\n");
-            // A file-bearing message must not be classified as a slash command.
-            message = if text.is_empty() {
-                references
-            } else if text.trim_start().starts_with('/') {
-                format!("{references}\n\n{text}")
-            } else {
-                format!("{text}\n\n{references}")
-            };
-        }
-        if self.images.is_empty() {
-            Input::Chat(message)
-        } else {
-            Input::Images {
-                text: message,
-                images: self.images.clone(),
+    pub fn input(&self, root: &Path) -> Input {
+        let images: Vec<_> = self.images().cloned().collect();
+        let mut image = 0;
+        let mut text = String::new();
+        let mut last = 0;
+        for entry in &self.items {
+            text.push_str(&self.text[last..entry.at]);
+            let adjacent = last != 0 && entry.at == last;
+            last = entry.end();
+            // Keep the existing caption for one trailing image.
+            if matches!(entry.item, Item::Image(_)) && images.len() == 1 && last == self.text.len()
+            {
+                continue;
             }
+            if adjacent
+                && !matches!(entry.item, Item::Paste { .. })
+                && !text.ends_with('\n')
+                && !matches!(entry.item, Item::Quote(_))
+            {
+                text.push(' ');
+            }
+            match &entry.item {
+                Item::Image(_) => {
+                    image += 1;
+                    text.push_str(&format!("[Image {image}]"));
+                }
+                Item::File { path, .. } => {
+                    text.push('@');
+                    text.push_str(
+                        &serde_json::json!(path.strip_prefix(root).unwrap_or(path)).to_string(),
+                    );
+                }
+                Item::Paste { text: body, .. } => text.push_str(body),
+                Item::Quote(q) => {
+                    if !text.is_empty() && !text.ends_with('\n') {
+                        text.push('\n');
+                    }
+                    for line in q.text.split('\n') {
+                        text.push_str("> ");
+                        text.push_str(line);
+                        text.push('\n');
+                    }
+                }
+            }
+        }
+        text.push_str(&self.text[last..]);
+        if images.is_empty() {
+            if !self.items.is_empty() && text.trim_start().starts_with('/') {
+                text.insert_str(0, "> ");
+            }
+            Input::Chat(text)
+        } else {
+            Input::Images { text, images }
         }
     }
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn drop_attachments(
+        &mut self,
+        paths: &gpui::ExternalPaths,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.active else { return };
+        let field = self.chats[&id].composer.draft.read(cx);
+        let pos = w.mouse_position();
+        let at = field.bounds().contains(&pos).then(|| field.index(pos));
+        let paths = paths.paths().to_vec();
+        self.import_attachments(id, at, move || Fragment::load(paths), cx);
+    }
+
     pub(in crate::desktop) fn choose_attachments(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -129,7 +139,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        self.import_attachments(id, move || Attachments::load(paths), cx);
+        self.import_attachments(id, None, move || Fragment::load(paths), cx);
     }
 
     pub(in crate::desktop) fn paste_images(
@@ -147,11 +157,16 @@ impl Desktop {
         }
         self.import_attachments(
             id,
+            None,
             move || {
-                Ok(Attachments {
-                    images: paste.load()?,
-                    files: Vec::new(),
-                })
+                if let images::ClipboardImages::Files(paths) = paste {
+                    return Fragment::load(paths);
+                }
+                let mut batch = Fragment::default();
+                for image in paste.load()? {
+                    batch.push(Item::Image(image));
+                }
+                Ok(batch)
             },
             cx,
         );
@@ -160,40 +175,52 @@ impl Desktop {
     fn import_attachments(
         &mut self,
         id: ChatId,
-        load: impl FnOnce() -> Result<Attachments, String> + Send + 'static,
+        at: Option<usize>,
+        load: impl FnOnce() -> Result<Fragment, String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let composer = &mut self.chats.get_mut(&id).unwrap().composer;
-        if composer.importing {
-            return;
-        }
-        composer.importing = true;
+        let field = &self.chats[&id].composer.draft;
+        let token = field.update(cx, |f, _| f.begin_import(at));
         cx.notify();
         let task = cx.background_executor().spawn(async move { load() });
-        cx.spawn(async move |view, cx| {
-            let result = task.await;
-            let _ = view.update(cx, |s, cx| {
-                let Some(chat) = s.chats.get_mut(&id) else {
-                    return;
-                };
-                chat.composer.importing = false;
-                if let Err(e) = result.and_then(|batch| chat.composer.attachments.append(batch)) {
-                    chat.local_error(e);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        Self::on_task(task, cx, move |s, result, cx| {
+            if let Some(chat) = s.chats.get(&id) {
+                chat.composer
+                    .draft
+                    .update(cx, |f, cx| f.finish_import(token, result, cx));
+            }
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Attachments, FileAttachment};
+    use super::{Fragment, Item};
     use oven_app::{Input, images};
     use std::{fs, path::PathBuf};
 
     const SCREENSHOT: &[u8] = include_bytes!("../../../tests/scenarios/button.png");
+
+    #[test]
+    fn send_expands_only_real_items_in_order() {
+        let first = images::from_bytes(SCREENSHOT).unwrap();
+        let second = images::from_rgba(1, 1, vec![255; 4]).unwrap();
+        let mut data = Fragment::default();
+        data.text.push_str("原图 ");
+        data.push(Item::Image(first.clone()));
+        data.text.push_str("，对照 ");
+        data.push(Item::Image(second.clone()));
+        data.push(Item::Quote("第一行\n第二行".into()));
+        data.text.push_str("字面量 \u{fffc} [Image 3]");
+        let Input::Images { text, images } = data.input(std::path::Path::new("/")) else {
+            panic!()
+        };
+        assert_eq!(images, vec![first, second]);
+        assert_eq!(
+            text,
+            "原图 [Image 1]，对照 [Image 2]\n> 第一行\n> 第二行\n字面量 \u{fffc} [Image 3]"
+        );
+    }
 
     #[test]
     fn mixed_batch_keeps_images_and_references_local_and_external_files() {
@@ -206,30 +233,31 @@ mod tests {
         fs::write(&screenshot, SCREENSHOT).unwrap();
         fs::write(&pdf, b"%PDF-1.7").unwrap();
         fs::write(&text, "original").unwrap();
-        let attachments = Attachments::load(vec![screenshot, text.clone(), pdf.clone()]).unwrap();
+        let attachments = Fragment::load(vec![screenshot, text.clone(), pdf.clone()]).unwrap();
         fs::write(&text, "changed").unwrap();
         fs::rename(&pdf, root.join("moved.pdf")).unwrap();
-        let Input::Images { text, images } = attachments.input(&root, "Review") else {
+        let Input::Images { text, images } = attachments.input(&root) else {
             panic!("missing image");
         };
         assert_eq!(images.len(), 1);
         assert_eq!(images[0], images::from_bytes(SCREENSHOT).unwrap());
         assert_eq!(
             text,
-            format!("Review\n\n@\"input notes.md\"\n@{}", serde_json::json!(pdf))
+            format!("[Image 1] @\"input notes.md\" @{}", serde_json::json!(pdf))
         );
     }
 
     #[test]
     fn quoted_paths_stay_on_one_line_and_attached_commands_stay_in_chat() {
-        let mut attachments = Attachments::default();
+        let mut attachments = Fragment::default();
         let root = PathBuf::from("project");
         let name = "a\"b\n/plugins";
-        attachments.files.push(FileAttachment {
+        attachments.push(Item::File {
             path: root.join(name),
-            bytes: 0,
+            bytes: Some(0),
         });
-        let Input::Chat(text) = attachments.input(&root, "/plugins") else {
+        attachments.text.push_str("\n\n/plugins");
+        let Input::Chat(text) = attachments.input(&root) else {
             panic!()
         };
         assert_eq!(text, "@\"a\\\"b\\n/plugins\"\n\n/plugins");
@@ -240,14 +268,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("data.csv");
         fs::write(&file, "name").unwrap();
-        let mut draft = Attachments::load(vec![file.clone(); images::MAX_IMAGES + 1]).unwrap();
+        let mut draft = Fragment::load(vec![file.clone(); images::MAX_IMAGES + 1]).unwrap();
         let image = images::from_bytes(SCREENSHOT).unwrap();
-        draft.images = vec![image.clone(); images::MAX_IMAGES];
-        let mut batch = Attachments::load(vec![file]).unwrap();
-        batch.images.push(image);
-        assert!(draft.append(batch).is_err());
-        assert_eq!(draft.files.len(), images::MAX_IMAGES + 1);
-        assert_eq!(draft.images.len(), images::MAX_IMAGES);
-        assert!(Attachments::load(vec![dir.path().to_path_buf()]).is_err());
+        for _ in 0..images::MAX_IMAGES {
+            draft.push(Item::Image(image.clone()));
+        }
+        let mut batch = Fragment::load(vec![file]).unwrap();
+        batch.push(Item::Image(image));
+        assert!(
+            images::validate(
+                &draft
+                    .images()
+                    .chain(batch.images())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            )
+            .is_err()
+        );
+        assert_eq!(draft.items.len(), images::MAX_IMAGES * 2 + 1);
+        assert_eq!(draft.images().count(), images::MAX_IMAGES);
+        assert!(Fragment::load(vec![dir.path().to_path_buf()]).is_err());
     }
 }

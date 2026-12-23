@@ -73,6 +73,13 @@ impl Transcript {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.owner.update(cx, |s, cx| {
+            if let Some(chat) = s.active_chat_mut()
+                && chat.reading.hide_popup()
+            {
+                cx.notify();
+            }
+        });
         let ScrollDelta::Lines(delta) = event.delta else {
             self.wheel = None;
             return;
@@ -168,6 +175,7 @@ impl Render for Transcript {
                 ))
                 .into_any_element()
         })
+        .pb(px(super::composer::OVERLAP))
         .flex_1()
         .size_full()
     }
@@ -252,7 +260,7 @@ impl Desktop {
                     .child(self.t(Key::Start).replace("{project}", &project)),
             );
         column().flex_1().justify_center().overflow_hidden().when(
-            chat.composer.attachments.is_empty()
+            chat.composer.draft.read(cx).items.is_empty()
                 && chat.frame.plugin_review.is_none()
                 && chat.command_suggestions(self.lang, cx).is_empty(),
             |b| b.child(ui::reveal(intro, "intro")),

@@ -1,6 +1,7 @@
 mod activity_toggle;
 use activity_toggle::ActivityToggle;
 mod composer;
+pub(super) use composer::TextPreview;
 pub(super) mod conversation;
 mod glass;
 mod header;
@@ -218,13 +219,8 @@ impl Desktop {
             )
     }
 
-    fn project_panels(&self, root: Div, expanded: bool, w: &Window, cx: &Context<Self>) -> Div {
-        let active = self.active_chat();
-        let mut main = if let Some(chat) = active.filter(|_| expanded) {
-            self.composer(w, chat, cx)
-        } else {
-            self.main_panel(w, active, cx)
-        };
+    fn project_panels(&self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
+        let mut main = self.main_panel(w, self.active_chat(), cx);
         let dock = self.dock_view(w, cx);
         if self.dock_overlay(w) {
             main = main
@@ -240,9 +236,12 @@ impl Desktop {
         root.capture_key_down(cx.listener(Self::menu_key))
             .capture_key_down(cx.listener(Self::image_key))
             .capture_key_down(cx.listener(Self::mention_key))
-            .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, _| {
-                if e.button == MouseButton::Left && app.active.is_some() {
-                    app.reading_mut().end_drag();
+            .capture_any_mouse_up(cx.listener(|app, e: &MouseUpEvent, _, cx| {
+                if e.button == MouseButton::Left
+                    && app.active.is_some()
+                    && app.reading_mut().end_drag(e.position)
+                {
+                    cx.notify();
                 }
             }))
             .child(main)
@@ -338,16 +337,15 @@ impl Render for Desktop {
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
+        if let Some(chat) = self.active_chat_mut() {
+            chat.sync_quotes(cx);
+        }
         self.advance_panels(w, cx);
         self.sync_workspace_focus(w, cx);
         self.sync_trace(cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
         let settings = self.in_settings();
-        let expanded = !settings
-            && self
-                .active_chat()
-                .is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
         let root = div()
             .size_full()
             .flex()
@@ -370,7 +368,7 @@ impl Render for Desktop {
         } else {
             let root = root
                 .capture_key_down(cx.listener(Self::app_menu_key))
-                .when(!expanded && visible > px(0.), |root| {
+                .when(visible > px(0.), |root| {
                     root.child(self.sidebar_frame(w, visible, cx))
                 });
             let root = if settings {
@@ -380,27 +378,26 @@ impl Render for Desktop {
                 root.debug_selector(|| "settings-page".into())
                     .child(self.settings_panel(w, cx))
             } else {
-                self.project_panels(root, expanded, w, cx)
+                self.project_panels(root, w, cx)
             };
             let root = root.when(
-                !cfg!(windows) && (settings || self.active.is_some()) && !expanded,
+                !cfg!(windows) && (settings || self.active.is_some()),
                 |root| root.child(self.sidebar_toggle(w, visible, cx)),
             );
             if settings {
                 root.children(self.settings_dialog(w, cx))
             } else {
-                root.when(!expanded, |root| {
-                    root.children(self.resize_layer(cx))
-                        .children(self.dock_drag_layer(w, cx))
-                })
-                .when(self.sidebar.filtering, |root| {
-                    root.child(self.search_overlay(cx))
-                })
-                .children(self.popup(cx))
-                .children(self.rename_editor(w, cx))
-                .when_some(self.usage.as_ref(), |root, panel| {
-                    root.child(self.usage_overlay(panel, w, cx))
-                })
+                root.children(self.resize_layer(cx))
+                    .children(self.dock_drag_layer(w, cx))
+                    .when(self.sidebar.filtering, |root| {
+                        root.child(self.search_overlay(cx))
+                    })
+                    .children(self.selection_popup(w, cx))
+                    .children(self.popup(cx))
+                    .children(self.rename_editor(w, cx))
+                    .when_some(self.usage.as_ref(), |root, panel| {
+                        root.child(self.usage_overlay(panel, w, cx))
+                    })
             }
         };
         #[cfg(test)]
@@ -409,8 +406,14 @@ impl Render for Desktop {
             .children(scenarios::observation::probe(cx));
         let root = root.children(self.toast(cx));
         let root = self.menu_bar(root, w, cx).children(self.app_popup(w, cx));
+        let root = root.when_some(self.text_preview.clone(), |root, q| {
+            root.child(self.text_overlay(q, cx))
+        });
         let root = root.when_some(self.preview.clone(), |root, image| {
             root.child(self.image_preview(image, cx))
+        });
+        let root = root.when(self.copy_feedback.is_some(), |root| {
+            root.child(self.copied_toast())
         });
         #[cfg(windows)]
         let root = {
@@ -422,14 +425,9 @@ impl Render for Desktop {
                 .text_size(px(ui::LABEL))
                 .line_height(px(18.));
             if self.menus_available() {
-                let menu_left = if expanded {
-                    title = title.pl(px(8.));
-                    px(8.)
-                } else {
-                    title = title.child(self.sidebar_toggle(w, visible, cx));
-                    px(40.) // Sidebar toggle including its margins.
-                };
-                title = title.children(self.menu_buttons(menu_left, cx));
+                title = title
+                    .child(self.sidebar_toggle(w, visible, cx))
+                    .children(self.menu_buttons(px(40.), cx));
             }
             title = title
                 .child(

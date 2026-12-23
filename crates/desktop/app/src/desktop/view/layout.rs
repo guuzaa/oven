@@ -13,6 +13,9 @@ pub(in crate::desktop) struct ChatLayout {
     pub(super) dock: PanelMotion,
     pub(super) maximize: PanelMotion,
     width: Pixels,
+    editor_field: Option<EntityId>,
+    pub(super) editor: PanelMotion,
+    pub(super) footer_base: Rc<Cell<Pixels>>,
     pub(super) composer_top: Rc<Cell<Option<Pixels>>>,
     drag: Option<Drag>,
     handles_until: Option<Instant>,
@@ -138,6 +141,8 @@ impl Desktop {
         let maximized = dock.is_some_and(|d| d.maximized);
         let id = dock.and(self.active);
         let new_chat = self.new_chat_page();
+        let editor = chat.map(|c| c.composer_field().entity_id());
+        let expanded = chat.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
         let layout = &mut self.chat_layout;
         if new_chat {
             if layout.drag.take().is_some() {
@@ -152,6 +157,14 @@ impl Desktop {
             }
         }
         layout.sidebar.advance(show_sidebar, snap, now, w);
+        // A new chat or incoming question has its own field and layout.
+        layout.editor.advance(
+            expanded,
+            cx.reduce_motion() || layout.editor_field != editor,
+            now,
+            w,
+        );
+        layout.editor_field = editor;
         let snap = snap || layout.dock_chat != id;
         layout.dock_chat = id;
         layout.dock.advance(open, snap, now, w);
@@ -249,11 +262,10 @@ impl Desktop {
                 );
             body = body.child(handle);
         }
-        workspace
-            .child(body)
-            .when(chat.background_panel() == Panel::Chat, |b| {
-                b.children(self.outline(w, chat, cx))
-            })
+        workspace.child(body).when(
+            chat.background_panel() == Panel::Chat && !chat.composer.expanded,
+            |b| b.children(self.outline(w, chat, cx)),
+        )
     }
 
     fn finish_chat_resize(&mut self, cx: &mut Context<Self>) {

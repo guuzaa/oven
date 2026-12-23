@@ -4,86 +4,19 @@ mod request;
 mod usage;
 
 use super::*;
-use crate::desktop::chat::attachments::FileAttachment;
+mod inline;
+pub(in crate::desktop) use inline::TextPreview;
 
+// Give the last message the same clearance as the negative footer margin.
+pub(super) const OVERLAP: f32 = 112.;
 const USAGE_HEIGHT: f32 = 21.;
-const MAX_EDITOR_HEIGHT: f32 = 640.;
+const TOOLBAR_HEIGHT: f32 = 45.;
 
 fn expanded_height(w: &Window) -> Pixels {
     let height = w.viewport_size().height;
     #[cfg(windows)]
     let height = height - px(app_menu::TITLE_HEIGHT);
-    (height * 0.75).min(px(MAX_EDITOR_HEIGHT))
-}
-
-fn expanded_editor(footer: Div, w: &Window) -> Div {
-    column()
-        .relative()
-        .flex_1()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .px_6()
-        .when(cfg!(target_os = "macos") && !w.is_fullscreen(), |page| {
-            page.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(ui::HEADER))
-                    .on_mouse_down(MouseButton::Left, ui::drag_titlebar),
-            )
-        })
-        .child(
-            footer
-                .w_full()
-                .max_w(px(ui::CONTENT))
-                .h(expanded_height(w))
-                .py_0(),
-        )
-}
-
-fn file_tile(
-    t: Theme,
-    i: usize,
-    file: &FileAttachment,
-    root: &std::path::Path,
-    lang: Locale,
-) -> Stateful<Div> {
-    let path = file.path.clone();
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    let size = match file.bytes {
-        0..1024 => format!("{} B", file.bytes),
-        1024..1_048_576 => format!("{:.1} KiB", file.bytes as f64 / 1024.),
-        _ => format!("{:.1} MiB", file.bytes as f64 / 1_048_576.),
-    };
-    let reference = file.reference(root);
-    let label = lang.get(if reference.is_absolute() {
-        Key::ExternalReference
-    } else {
-        Key::FileReference
-    });
-    let detail = format!("{label} · {size}");
-    t.control(("attachment-file", i))
-        .debug_selector(move || format!("attachment-file-{i}"))
-        .aria_label(format!("{name} · {detail}"))
-        .tooltip(ui::hint(t, format!("{label}\n{}", reference.display())))
-        .h(px(64.))
-        .max_w(px(204.))
-        .px_3()
-        .child(Icon::Files.draw(22.).text_color(rgb(t.muted)))
-        .child(
-            column()
-                .gap_1()
-                .child(div().truncate().text_color(rgb(t.ink)).child(name))
-                .child(t.muted(detail).truncate()),
-        )
-        .on_click(move |_, _, cx| cx.open_with_system(&path))
+    height - px(ui::HEADER)
 }
 
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
@@ -196,6 +129,7 @@ impl Desktop {
         let id = self.active.unwrap();
         let m = &c.composer.mentions;
         let mut menu = column()
+            .text_color(rgb(t.ink))
             .p_1()
             .bg(rgb(t.page))
             .border_1()
@@ -227,84 +161,6 @@ impl Desktop {
             );
         }
         menu.child(t.muted(self.t(Key::MentionKeys)).px_2().py_1())
-    }
-
-    fn attachment_strip(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
-        let id = self.active.unwrap();
-        let t = self.theme;
-        let attachments = &c.composer.attachments;
-        let images = attachments
-            .images
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(i, image)| {
-                let tile = images::image_thumbnail(
-                    ("preview", i),
-                    images::Thumbnail::Draft,
-                    image,
-                    size(px(64.), px(64.)),
-                    self.lang,
-                    id,
-                    cx.weak_entity(),
-                )
-                .debug_selector(move || format!("preview-image-{i}"));
-                (i, true, tile)
-            });
-        let files = attachments
-            .files
-            .iter()
-            .enumerate()
-            .map(|(i, file)| (i, false, file_tile(t, i, file, &c.root, self.lang)));
-        bar()
-            .id(("attachments", c.composer.draft.entity_id()))
-            .w_full()
-            .overflow_x_scroll()
-            .gap_3()
-            .py_2()
-            .pr_2()
-            .children(images.chain(files).map(|(i, image, tile)| {
-                let key = if image { "remove-image" } else { "remove-file" };
-                let remove = t
-                    .icon_button(
-                        (key, i),
-                        self.t(Key::RemoveAttachment),
-                        Icon::Close.draw(14.).text_color(rgb(t.ink)),
-                    )
-                    .debug_selector(move || format!("{key}-{i}"))
-                    .absolute()
-                    .top(px(-6.))
-                    .right(px(-6.))
-                    .size(px(24.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(t.line))
-                    .bg(rgb(t.page))
-                    .occlude()
-                    .on_click(cx.listener(move |s, _, _, cx| {
-                        let Some(chat) = s.chats.get_mut(&id) else {
-                            return;
-                        };
-                        let attachments = &mut chat.composer.attachments;
-                        if image && i < attachments.images.len() {
-                            attachments.images.remove(i);
-                        } else if !image && i < attachments.files.len() {
-                            attachments.files.remove(i);
-                        }
-                        cx.notify();
-                    }));
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .child(
-                        tile.bg(rgb(t.page))
-                            .border_1()
-                            .border_color(rgb(t.line))
-                            .rounded(px(ui::RADIUS))
-                            .overflow_hidden(),
-                    )
-                    .child(remove)
-            }))
     }
 
     fn plugin_review(
@@ -397,7 +253,7 @@ impl Desktop {
         }
         if !self.in_settings()
             && pending.is_none()
-            && c.composer.attachments.is_empty()
+            && c.composer.draft.read(cx).items.is_empty()
             && let Some(review) = &c.frame.plugin_review
         {
             footer = self.plugin_review(footer, c, review, cx);
@@ -424,6 +280,7 @@ impl Desktop {
             footer = footer.child(t.muted(self.t(Key::CommandKeys)));
         }
         if !c.composer.expanded
+            && self.chat_layout.editor.fraction() == 0.
             && !c.list.is_following_tail()
             && c.list.item_count() > 0
             && pending.is_none()
@@ -499,6 +356,7 @@ impl Desktop {
             queue = queue.child(
                 row.child(
                     div()
+                        .debug_selector(move || format!("queued-label-{i}"))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -562,7 +420,14 @@ impl Desktop {
             .flex_shrink_0()
             .rounded_full()
             .aria_label(self.t(label))
-            .tooltip(ui::hint(t, self.t(hint)))
+            .tooltip(ui::hint(
+                t,
+                if c.composer.expanded && hint == Key::Keys && c.showing_draft() {
+                    self.editor_keys()
+                } else {
+                    self.t(hint).to_owned()
+                },
+            ))
             .bg(rgb(background))
             .child(
                 icon.draw(18.)
@@ -585,6 +450,35 @@ impl Desktop {
             cx.notify();
         }))
     }
+    fn editor_keys(&self) -> String {
+        self.t(Key::EditorKeys).replace(
+            "{send}",
+            if cfg!(target_os = "macos") {
+                "⌘ Enter"
+            } else {
+                "Ctrl+Enter"
+            },
+        )
+    }
+
+    fn editor_toolbar(&self, c: &Chat, cx: &App) -> Div {
+        let t = self.theme;
+        let field = c.composer.input();
+        field
+            .read(cx)
+            .format_bar(field, t, self.lang)
+            .child(Field::source_toggle(field, t, self.lang, cx))
+            .pr(px(32.))
+            .w_full()
+            .pb_2()
+            .border_b_1()
+            .border_color(rgb(t.line))
+            .when(c.showing_draft(), |bar| {
+                bar.child(div().flex_1())
+                    .child(t.muted(self.editor_keys()).min_w_0().truncate().pr_1())
+            })
+    }
+
     fn expand_button(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
         let expanded = c.composer.expanded;
         let session = self.active;
@@ -665,9 +559,7 @@ impl Desktop {
                 .child(self.model_trigger(c, cx));
         }
         controls = controls.child(div().flex_1());
-        if pending.is_none_or(|p| p.free) {
-            controls = controls.child(self.expand_button(c, cx));
-        }
+
         if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
             controls = controls.child(
                 self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
@@ -734,7 +626,6 @@ impl Desktop {
             .w_full()
             .gap_2()
             .child(t.muted(self.t(Key::EditHint)).flex_1().min_w_0())
-            .child(self.expand_button(c, cx))
             .child(
                 t.button("back-message-edit", self.t(Key::GoBack), false)
                     .debug_selector(|| "back-message-edit".into())
@@ -748,27 +639,91 @@ impl Desktop {
             .child(confirm)
     }
 
+    fn composer_column(
+        &self,
+        footer: Div,
+        c: &Chat,
+        input: &Entity<Field>,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let progress = self.chat_layout.editor.fraction();
+        let base = self.chat_layout.footer_base.clone();
+        let field = input.clone();
+        let toolbar = c.pending().is_none();
+        let footer = footer.child(self.regions.usage.element(
+            self,
+            w,
+            cx,
+            div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
+        ));
+        let compact = base.get() + input.read(cx).compact_height();
+        let growth = (expanded_height(w) - compact) * progress;
+        let footer = if progress > 0. {
+            // Keep the usage row and controls anchored. The text may have
+            // wrapped differently since opening, especially after a resize.
+            footer.h(compact + growth)
+        } else {
+            footer
+        };
+        let project = c.background_panel() == Panel::Chat && c.show_empty_chat();
+        let content = column()
+            .w_full()
+            .max_w(px(ui::CONTENT))
+            .when(project && progress < 1., |b| {
+                let picker = self.regions.project.element(
+                    self,
+                    w,
+                    cx,
+                    div().h(px(ui::CONTROL)).flex_shrink_0(),
+                );
+                b.child(
+                    column()
+                        .h(px(ui::CONTROL) * (1. - progress))
+                        .opacity(1. - progress)
+                        .overflow_hidden()
+                        .child(picker),
+                )
+            })
+            .child(footer)
+            .on_children_prepainted(move |children, _, cx| {
+                // Sample only settled layouts so pixel rounding cannot feed
+                // back into the spring during an interrupted transition.
+                if (progress == 0. || (progress == 1. && toolbar))
+                    && let Some(footer) = children.last()
+                {
+                    let field_height = field.read(cx).bounds().size.height;
+                    base.set(footer.size.height - field_height - px(TOOLBAR_HEIGHT) * progress);
+                }
+            });
+        column()
+            .flex_shrink_0()
+            .px_6()
+            .when(!project && c.background_panel() == Panel::Chat, |b| {
+                b.mt(-px(OVERLAP) - growth)
+            })
+            .items_center()
+            .child(content)
+    }
+
     pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
-        let expanded = c.composer.expanded;
+        let progress = self.chat_layout.editor.fraction();
+        let expanded = progress > 0.;
         let session = self.active.unwrap();
         let editing = c.composer.edit.is_some() && pending.is_none();
         let controls = if editing {
             self.edit_controls(c, cx).into_any_element()
-        } else if expanded || c.model_menu || pending.is_some() {
+        } else if expanded || c.composer.expanded || c.model_menu || pending.is_some() {
             self.composer_controls(c, cx).into_any_element()
         } else {
             self.regions
                 .controls
                 .element(self, w, cx, div().h(px(ui::CONTROL)).flex_shrink_0())
         };
-        let input = if pending.is_some() {
-            &c.prompt.answer
-        } else {
-            c.composer.input()
-        };
+        let input = c.composer_field();
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
         let top = self.chat_layout.composer_top.clone();
         let has_popup = c.model_menu || c.mode_cursor.is_some() || c.composer.mentions.open();
@@ -786,23 +741,30 @@ impl Desktop {
             })
             .child(
                 t.composer_card(focused)
+                    .relative()
+                    .occlude()
                     .when(expanded, |card| card.flex_1())
                     .when_some(pending, |card, p| card.child(self.request(c, p, w, cx)))
                     .id("attachment-drop")
                     .debug_selector(|| "composer".into())
                     .when(c.showing_draft(), |card| {
-                        card.on_drop(cx.listener(|s, paths: &ExternalPaths, _, cx| {
-                            s.attach_paths(paths.paths().to_vec(), cx)
-                        }))
-                        .when(c.composer.importing, |card| {
-                            card.child(self.t(Key::Importing))
-                        })
-                        .when(!c.composer.attachments.is_empty(), |card| {
-                            card.child(self.attachment_strip(c, cx))
-                        })
+                        card.on_drop(cx.listener(Self::drop_attachments))
+                            .when(c.composer.draft.read(cx).importing(), |card| {
+                                card.child(self.t(Key::Importing))
+                            })
                     })
                     .when(pending.is_none_or(|p| p.free), |card| {
-                        let field = div().px_1().when(expanded, |f| f.flex_1().min_h_0());
+                        // Keep the card's horizontal padding inside the draft hitbox.
+                        let field = div()
+                            .when(pending.is_none(), |f| f.mx(rems(-0.75)))
+                            .when(pending.is_some(), |f| f.px_1())
+                            .when(!expanded && pending.is_none(), |f| f.pr(px(32.)))
+                            .when(expanded, |f| f.flex_1().min_h_0())
+                            // On short windows let the question scroll before
+                            // the expanded answer drops below two lines.
+                            .when(expanded && pending.is_some(), |f| {
+                                f.min_h(px(44.) * progress)
+                            });
                         #[cfg(test)]
                         let field = scenarios::observation::track_draft(field, cx);
                         let field = field
@@ -827,6 +789,15 @@ impl Desktop {
                                 w,
                                 cx,
                             ));
+                        if expanded && pending.is_none() {
+                            let toolbar = column()
+                                .flex_shrink_0()
+                                .overflow_hidden()
+                                .h(px(TOOLBAR_HEIGHT) * progress)
+                                .opacity(progress)
+                                .child(self.editor_toolbar(c, cx));
+                            return card.child(column().flex_1().child(toolbar).child(field));
+                        }
                         if !cx.reduce_motion() && c.showing_restored_draft(cx) {
                             card.child(ui::reveal(field, "restore-draft"))
                         } else {
@@ -834,6 +805,16 @@ impl Desktop {
                         }
                     })
                     .child(controls)
+                    .when(pending.is_none_or(|p| p.free), |card| {
+                        card.child(
+                            self.expand_button(c, cx)
+                                .absolute()
+                                .right_2()
+                                .top_2()
+                                .size(px(28.))
+                                .occlude(),
+                        )
+                    })
                     .when(
                         c.showing_draft()
                             && c.mode_cursor.is_none()
@@ -843,6 +824,7 @@ impl Desktop {
                     )
                     .when(c.model_menu || c.mode_cursor.is_some(), |card| {
                         let popup = div()
+                            .text_color(rgb(t.ink))
                             .absolute()
                             .bottom(Self::popup_bottom(c))
                             .left_0()
@@ -871,31 +853,6 @@ impl Desktop {
                         }
                     }),
             );
-        if expanded {
-            return expanded_editor(footer, w);
-        }
-        let footer = footer.child(self.regions.usage.element(
-            self,
-            w,
-            cx,
-            div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
-        ));
-        column().flex_shrink_0().px_6().items_center().child(
-            column()
-                .w_full()
-                .max_w(px(ui::CONTENT))
-                .when(
-                    c.background_panel() == Panel::Chat && c.show_empty_chat(),
-                    |b| {
-                        b.child(self.regions.project.element(
-                            self,
-                            w,
-                            cx,
-                            div().h(px(ui::CONTROL)).flex_shrink_0(),
-                        ))
-                    },
-                )
-                .child(footer),
-        )
+        self.composer_column(footer, c, input, w, cx)
     }
 }

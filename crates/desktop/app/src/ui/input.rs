@@ -1,6 +1,9 @@
 #[cfg(test)]
 mod gpui_tests;
 mod history;
+pub(crate) mod inline;
+mod layout;
+mod markdown;
 mod paste;
 use super::Theme;
 use crate::i18n::{Key, Locale};
@@ -28,6 +31,9 @@ struct DraftLayout {
 }
 
 pub struct Field {
+    pub(crate) items: Vec<inline::Inline>,
+    imports: std::collections::VecDeque<inline::Pending>,
+    owner: Option<WeakEntity<crate::Desktop>>,
     expanded: std::cell::Cell<bool>,
     draft_layout: std::cell::Cell<Option<DraftLayout>>,
     menu: Option<Point<Pixels>>,
@@ -40,8 +46,11 @@ pub struct Field {
     cursor: usize,
     preferred_x: Option<Pixels>,
     marked: Option<Range<usize>>,
-    layout: Option<TextLayout>,
-    dragging: bool,
+    layout: Option<layout::InputLayout>,
+    markdown: oven_editor::Mapping,
+    source_mode: bool,
+    heading_menu: Option<usize>,
+    drag_start: Option<(Point<Pixels>, Option<usize>)>,
     scroll: ScrollHandle,
     reveal: std::cell::Cell<bool>,
     history: history::History,
@@ -155,13 +164,28 @@ impl Field {
         field.clone().into_any_element()
     }
 
+    pub(crate) fn compact_height(&self) -> Pixels {
+        self.layout
+            .as_ref()
+            .map_or(px(24.), |layout| layout.height().clamp(px(24.), px(112.)))
+    }
+
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
     }
 
+    pub fn draft(cx: &mut Context<crate::Desktop>) -> Entity<Self> {
+        let field = Self::new(Key::Draft, false, cx);
+        let owner = cx.weak_entity();
+        field.update(cx, |f, _| f.owner = Some(owner));
+        field
+    }
     pub fn new(hint: Key, secret: bool, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             expanded: Default::default(),
+            items: vec![],
+            owner: None,
+            imports: Default::default(),
             draft_layout: Default::default(),
             menu: None,
             focus: cx.focus_handle(),
@@ -174,7 +198,10 @@ impl Field {
             preferred_x: None,
             marked: None,
             layout: None,
-            dragging: false,
+            markdown: Default::default(),
+            source_mode: false,
+            heading_menu: None,
+            drag_start: None,
             scroll: ScrollHandle::new(),
             reveal: Default::default(),
             history: Default::default(),
@@ -185,8 +212,14 @@ impl Field {
     }
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         self.menu = None;
+        self.drag_start = None;
         self.history = Default::default();
+        self.imports.clear();
+        self.items.clear();
         self.layout = None;
+        self.markdown = Default::default();
+        self.source_mode = false;
+        self.heading_menu = None;
         self.preferred_x = None;
         self.text = text;
         self.cursor = self.text.len();
@@ -221,10 +254,18 @@ impl Field {
     }
     pub(crate) fn paste(&mut self, text: &str, w: &mut Window, cx: &mut Context<Self>) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        if self.owner.is_some()
+            && !self.composing()
+            && let Some(item) = inline::Item::long_paste(&text)
+        {
+            self.insert_item(item, cx);
+            w.notify_text_input_changed(&self.focus);
+            return;
+        }
         self.replace(self.selection(), &text, false, w, cx)
     }
 
-    fn selection(&self) -> Range<usize> {
+    pub(crate) fn selection(&self) -> Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
     }
     fn replacement_range(&self, range: Option<Range<usize>>) -> Range<usize> {
@@ -243,19 +284,25 @@ impl Field {
         if self.secret {
             self.text[..i].chars().count() * '•'.len_utf8()
         } else {
-            i
+            self.markdown.visible(self.inline_visual(i))
         }
     }
-    fn index(&self, p: Point<Pixels>) -> usize {
+    pub(crate) fn index(&self, p: Point<Pixels>) -> usize {
         let Some(layout) = &self.layout else { return 0 };
-        let i = layout.index_for_position(p).unwrap_or_else(|i| i);
+        let i = layout.index_for_position(p);
         if self.secret {
             self.text
                 .char_indices()
                 .nth(i / '•'.len_utf8())
                 .map_or(self.text.len(), |(n, _)| n)
         } else {
-            caret_boundary(&self.text, self.text.floor_char_boundary(i))
+            caret_boundary(
+                &self.text,
+                self.text.floor_char_boundary(
+                    self.inline_offset(self.markdown.source(i))
+                        .min(self.text.len()),
+                ),
+            )
         }
     }
     fn select(&mut self, i: usize, extend: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -288,28 +335,151 @@ impl Field {
             text
         };
         let composing = self.marked.take().is_some();
-        if !self.secret && !composing && self.text[range.clone()] != *text {
+        let range = if text.is_empty() && !composing && !range.is_empty() && self.hint == Key::Draft
+        {
+            let cut = self
+                .markdown
+                .deletion(self.inline_visual(range.start)..self.inline_visual(range.end));
+            self.inline_offset(cut.start)..self.inline_offset(cut.end)
+        } else {
+            range
+        };
+        if !self.secret
+            && !composing
+            && (self.text[range.clone()] != *text
+                || self.items.iter().any(|x| range.contains(&x.at)))
+        {
             self.history.record(
                 &self.text,
                 self.anchor,
                 self.cursor,
                 typing && range.is_empty() && self.cursor == range.start,
+                &self.items,
             );
         }
         self.cursor = range.start + text.len();
         self.anchor = self.cursor;
+        self.rebase(range.clone(), text.len());
         self.text.replace_range(range, text);
         if composing {
-            self.history.finish_composition(&self.text);
+            self.history.finish_composition(&self.text, &self.items);
         }
         self.changed(w, cx);
     }
 
+    // A Div stops receiving moves outside its hitbox. Track an active
+    // selection at window level until the button is released.
+    fn track_drag(field: &Entity<Self>, w: &mut Window, cx: &App) {
+        if field.read(cx).drag_start.is_none() {
+            return;
+        }
+        let field = field.clone();
+        w.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
+            if phase == DispatchPhase::Capture
+                && e.dragging()
+                && field.read(cx).drag_start.is_some()
+            {
+                field.update(cx, |s, cx| s.drag_to(e.position, w, cx));
+            }
+        });
+    }
+
+    fn drag_to(&mut self, position: Point<Pixels>, w: &mut Window, cx: &mut Context<Self>) {
+        let index = self.index(position);
+        if index != self.cursor {
+            self.select(index, true, w, cx);
+        }
+    }
+
+    fn end_drag(&mut self, event: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((start, task)) = self.drag_start.take() else {
+            return;
+        };
+        if start != event.position {
+            self.drag_to(event.position, w, cx);
+        } else if event.click_count == 1
+            && event.modifiers == Modifiers::default()
+            && self.caret().is_some()
+            && let Some(at) = task
+            && self
+                .markdown
+                .task_at(self.visual(self.cursor))
+                .map(|i| self.inline_offset(i))
+                == Some(at)
+        {
+            self.toggle_task(at, w, cx);
+        }
+        cx.notify();
+    }
+
     fn changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        // A second input event can arrive before the next layout. Never use
+        // the previous document's delimiter offsets for a new edit.
+        self.markdown = Default::default();
+        self.heading_menu = None;
+        self.apply_imports(cx);
         self.preferred_x = None;
         self.reveal.set(true);
         w.notify_text_input_changed(&self.focus);
         cx.notify()
+    }
+
+    // Cross invisible punctuation before looking for the next visible
+    // grapheme. Deleting that grapheme leaves its surrounding style intact.
+    fn adjacent(&self, forward: bool, word: bool) -> (usize, usize) {
+        let boundary = self.markdown.boundary(self.inline_visual(self.cursor));
+        let at = self.inline_offset(if forward {
+            boundary.end
+        } else {
+            boundary.start
+        });
+        let at = self.text.floor_char_boundary(at.min(self.text.len()));
+        if let Some(marker) = self.markdown.marker(self.inline_visual(at), forward) {
+            return (
+                self.inline_offset(marker.start),
+                self.inline_offset(marker.end),
+            );
+        }
+        let to = if word {
+            word_boundary(&self.text, at, forward)
+        } else if forward {
+            at + self.text[at..].graphemes(true).next().map_or(0, str::len)
+        } else {
+            self.text[..at]
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(i, _)| i)
+        };
+        (at.min(to), at.max(to))
+    }
+
+    fn delete_adjacent(
+        &mut self,
+        forward: bool,
+        word: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut r = self.selection();
+        if r.is_empty() {
+            let (start, end) = self.adjacent(forward, word);
+            r = start..end;
+            // Removing the separator at the start of the body exits the list.
+            if !forward
+                && matches!(&self.text[r.clone()], " " | "\t")
+                && let Some(marker) = self.prefix(start, false)
+            {
+                r.start = marker.start;
+            } else if forward
+                && self.prefix(start, true).is_some()
+                && self.text[end..].starts_with([' ', '\t'])
+            {
+                r.end += 1;
+            }
+        }
+        if !r.is_empty() {
+            self.replace(r, "", false, w, cx);
+        }
     }
 
     fn delete_to(&mut self, end: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -331,7 +501,7 @@ impl Field {
         if self.secret || sel.is_empty() {
             return None;
         }
-        let item = ClipboardItem::new_string(self.text[sel].to_owned());
+        let item = self.copy_fragment(sel, cx);
         if cut {
             self.replace_text_in_range(None, "", w, cx);
         }
@@ -351,8 +521,11 @@ impl Field {
                 let Some(mut item) = cx.read_from_clipboard() else {
                     return;
                 };
+                if self.owner.is_some() && self.paste_fragment(&item, w, cx) {
+                    return;
+                }
                 if self.hint == Key::Draft
-                    && let Some(images) = paste::take(&mut item, cx)
+                    && let Some(images) = paste::take(&mut item, self.owner.is_some(), cx)
                 {
                     cx.emit(images);
                 } else if let Some(text) = item.text() {
@@ -395,10 +568,14 @@ impl Field {
         self.select(self.text.len(), true, w, cx)
     }
     fn restore(&mut self, redo: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .history
-            .restore(redo, &mut self.text, &mut self.anchor, &mut self.cursor)
-        {
+        if self.history.restore(
+            redo,
+            &mut self.text,
+            &mut self.anchor,
+            &mut self.cursor,
+            &mut self.items,
+        ) {
+            self.imports.clear();
             self.changed(w, cx);
         }
     }
@@ -435,6 +612,10 @@ impl Field {
         if self.composing() {
             return;
         }
+        if self.heading_key(&e.keystroke, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.menu.take().is_some() {
             cx.notify();
             if e.keystroke.key == "escape" {
@@ -455,19 +636,6 @@ impl Field {
             k.modifiers.control && !k.modifiers.alt
         };
         let sel = self.selection();
-        let prev = || {
-            self.text[..self.cursor]
-                .grapheme_indices(true)
-                .next_back()
-                .map_or(0, |(i, _)| i)
-        };
-        let next = || {
-            self.cursor
-                + self.text[self.cursor..]
-                    .graphemes(true)
-                    .next()
-                    .map_or(0, str::len)
-        };
         match (cmd, k.key.as_str()) {
             (true, "z" | "y") if k.key == "z" || !cfg!(target_os = "macos") => {
                 self.restore(shift || k.key == "y", w, cx)
@@ -477,15 +645,12 @@ impl Field {
             (true, "c" | "x") if !sel.is_empty() && !self.secret => {
                 self.clipboard(if k.key == "x" { Key::Cut } else { Key::Copy }, w, cx)
             }
-            (_, "left" | "right") if word => self.select(
-                word_boundary(&self.text, self.cursor, k.key == "right"),
-                shift,
-                w,
-                cx,
-            ),
+            (_, "left" | "right") if word => {
+                let (start, end) = self.adjacent(k.key == "right", true);
+                self.select(if k.key == "right" { end } else { start }, shift, w, cx)
+            }
             (_, "backspace" | "delete") if word => {
-                let end = word_boundary(&self.text, self.cursor, k.key == "delete");
-                self.delete_to(end, w, cx)
+                self.delete_adjacent(k.key == "delete", true, w, cx)
             }
             (true, "backspace" | "delete") if cfg!(target_os = "macos") => {
                 let line = line_range(&self.text, self.cursor);
@@ -524,7 +689,11 @@ impl Field {
                     let left = self.bounds().left();
                     let column = self.preferred_x.unwrap_or(point.x - left);
                     point.x = left + column;
-                    point.y += layout.line_height() * if k.key == "up" { -0.5 } else { 1.5 };
+                    point.y += if k.key == "up" {
+                        -px(1.)
+                    } else {
+                        layout.line_height(self.visual(self.cursor)) + px(1.)
+                    };
                     self.select(self.index(point), shift, w, cx);
                     self.preferred_x = Some(column);
                 }
@@ -533,7 +702,7 @@ impl Field {
                 if !shift && !sel.is_empty() {
                     sel.start
                 } else {
-                    prev()
+                    self.adjacent(false, false).0
                 },
                 shift,
                 w,
@@ -543,21 +712,21 @@ impl Field {
                 if !shift && !sel.is_empty() {
                     sel.end
                 } else {
-                    next()
+                    self.adjacent(true, false).1
                 },
                 shift,
                 w,
                 cx,
             ),
             (false, "backspace" | "delete") => {
-                self.delete_to(if k.key == "backspace" { prev() } else { next() }, w, cx)
+                self.delete_adjacent(k.key == "delete", false, w, cx)
             }
+            (false, "enter") if shift && self.hint == Key::Draft => self.draft_newline(true, w, cx),
             (false, "enter")
                 if matches!(
                     self.hint,
                     Key::FileContents | Key::NoteBody | Key::McpArgsExample | Key::McpToml
-                ) || shift
-                    && matches!(self.hint, Key::Draft | Key::AnswerHint | Key::NoteBody) =>
+                ) || shift && self.hint == Key::AnswerHint =>
             {
                 self.replace_text_in_range(None, "\n", w, cx)
             }
@@ -602,7 +771,8 @@ impl EntityInputHandler for Field {
     }
     fn unmark_text(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
-        self.history.finish_composition(&self.text);
+        self.history.finish_composition(&self.text, &self.items);
+        self.apply_imports(cx);
         w.notify_text_input_changed(&self.focus);
         cx.notify()
     }
@@ -628,9 +798,10 @@ impl EntityInputHandler for Field {
         let range = self.replacement_range(r);
         if !self.secret {
             self.history
-                .begin_composition(&self.text, self.anchor, self.cursor);
+                .begin_composition(&self.text, self.anchor, self.cursor, &self.items);
         }
         let start = range.start;
+        self.rebase(range.clone(), s.len());
         self.text.replace_range(range, s);
         self.cursor = start + s.len();
         self.anchor = self.cursor;
@@ -640,7 +811,7 @@ impl EntityInputHandler for Field {
             self.cursor = start + byte(s, sel.end)
         }
         if self.marked.is_none() {
-            self.history.finish_composition(&self.text);
+            self.history.finish_composition(&self.text, &self.items);
         }
         self.changed(w, cx);
     }
@@ -657,7 +828,10 @@ impl EntityInputHandler for Field {
         let end = l.position_for_index(self.visual(r.end))?;
         Some(Bounds::new(
             p,
-            size((end.x - p.x).max(px(1.)), l.line_height()),
+            size(
+                (end.x - p.x).max(px(1.)),
+                l.line_height(self.visual(r.start)),
+            ),
         ))
     }
     fn character_index_for_point(
@@ -671,7 +845,7 @@ impl EntityInputHandler for Field {
 }
 
 impl Field {
-    fn reveal_cursor(&self, p: Point<Pixels>, cursor: usize, w: &mut Window) {
+    fn reveal_cursor(&self, p: Point<Pixels>, cursor: usize, height: Pixels, w: &mut Window) {
         let scroll = &self.scroll;
         let viewport = scroll.bounds();
         let delta = if self.hint == Key::Search {
@@ -682,8 +856,8 @@ impl Field {
             };
             point(dx, px(0.))
         } else {
-            let dy = (viewport.top() - p.y).max(px(0.))
-                + (viewport.bottom() - p.y - px(22.)).min(px(0.));
+            let dy =
+                (viewport.top() - p.y).max(px(0.)) + (viewport.bottom() - p.y - height).min(px(0.));
             point(px(0.), dy)
         };
         if delta != Point::default() {
@@ -699,32 +873,12 @@ impl Render for Field {
         let focus = self.focus.clone();
         let entity = cx.entity();
         let empty = self.text.is_empty();
-        let mut value = if empty {
-            cx.global::<Locale>().get(self.hint).to_owned()
-        } else if self.secret {
-            "•".repeat(self.text.chars().count())
-        } else {
-            self.text.clone()
-        };
-        // Keep an empty last line measurable after Shift+Enter.
-        if value.ends_with('\n') {
-            value.push('\u{200b}')
-        }
-        let r = self.marked.clone().unwrap_or_else(|| self.selection());
-        let text = StyledText::new(value).with_highlights((!r.is_empty()).then(|| {
-            (
-                self.visual(r.start)..self.visual(r.end),
-                HighlightStyle {
-                    background_color: Some(rgb(theme.highlight).into()),
-                    ..Default::default()
-                },
-            )
-        }));
-        let layout = text.layout().clone();
+        let (text, layout) = self.styled_input(theme, *cx.global::<Locale>());
         let cursor = self.visual(self.cursor);
         let reveal = self.reveal.take();
         let field = div().id("field");
         let field = self.edit_actions(field, cx);
+        let field = self.format_actions(field, cx);
         field
             .role(if self.secret {
                 Role::PasswordInput
@@ -739,6 +893,7 @@ impl Render for Field {
                 b.flex_1()
                     .font_family(if cfg!(windows) { "Consolas" } else { "Menlo" })
             })
+            .when(self.hint == Key::Draft, |b| b.px_4())
             .when(self.expanded.get(), |b| b.h_full())
             .when(
                 !self.expanded.get() && self.hint != Key::FileContents,
@@ -760,6 +915,7 @@ impl Render for Field {
             .when(empty, |d| d.text_color(rgb(theme.muted)))
             .on_key_down(cx.listener(Self::key))
             .children(self.menu(theme, cx))
+            .children(self.format_popup(theme, _w, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
@@ -781,7 +937,7 @@ impl Render for Field {
                 MouseButton::Left,
                 cx.listener(|s, e: &MouseDownEvent, w, cx| {
                     s.focus.focus(w, cx);
-                    s.dragging = true;
+                    s.drag_start = Some((e.position, s.task_at(e.position)));
                     let index = s.index(e.position);
                     if e.click_count >= 2 && !s.composing() {
                         let range = if s.secret {
@@ -796,19 +952,8 @@ impl Render for Field {
                     }
                 }),
             )
-            .on_mouse_move(cx.listener(|s, e: &MouseMoveEvent, w, cx| {
-                if s.dragging && e.dragging() {
-                    s.select(s.index(e.position), true, w, cx)
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|s, _, _, _| s.dragging = false),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|s, _, _, _| s.dragging = false),
-            )
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
             .child(if self.hint == Key::Search {
                 div()
                     .flex_shrink_0()
@@ -816,12 +961,14 @@ impl Render for Field {
                     .child(text)
                     .into_any_element()
             } else {
-                text.into_any_element()
+                text
             })
+            .children(self.inline_overlay(&layout, cx))
             .child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, w, cx| {
+                        Self::track_drag(&entity, w, cx);
                         w.handle_input(
                             &focus,
                             ElementInputHandler::new(bounds, entity.clone()),
@@ -830,12 +977,13 @@ impl Render for Field {
                         if focus.is_focused(w)
                             && let Some(p) = layout.position_for_index(cursor)
                         {
+                            let height = layout.line_height(cursor);
                             w.paint_quad(fill(
-                                Bounds::new(p, size(px(1.5), px(21.))),
+                                Bounds::new(p, size(px(1.5), height - px(1.))),
                                 rgb(theme.accent),
                             ));
                             if reveal {
-                                entity.read(cx).reveal_cursor(p, cursor, w);
+                                entity.read(cx).reveal_cursor(p, cursor, height, w);
                             }
                         }
                         entity.update(cx, |s, _| s.layout = Some(layout));

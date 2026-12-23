@@ -270,8 +270,14 @@ fn reply_copy_and_time_wait_for_turn_completion(cx: &mut TestAppContext) {
         chat.update(frame, cx);
     });
     hover(&mut ui);
-    assert!(ui.cx.debug_bounds("message-copy-1").is_some());
+    let copy = ui.cx.debug_bounds("message-copy-1").unwrap();
     assert!(ui.cx.debug_bounds("message-time-1").is_some());
+    ui.cx.simulate_click(copy.center(), Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("Hello!")
+    );
+    assert!(ui.cx.debug_bounds("copied-toast").is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -291,14 +297,17 @@ fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
             let mut frame = chat.frame.clone();
             frame.live = vec![Arc::new(Row::new(
                 RowKind::Assistant,
-                format!("```rust\n{source}{fence}"),
+                format!("```{}\n{source}{fence}", "rust".repeat(100)),
             ))];
             chat.update(frame, cx);
         });
         let block = ui.cx.debug_bounds("code-block-0-0").unwrap();
         heights.push(block.size.height);
         let copy = ui.cx.debug_bounds("copy-code-0-0").unwrap();
+        let label = ui.cx.debug_bounds("code-language-0-0").unwrap();
+        assert!(label.size.width > px(0.) && label.right() + px(3.) <= copy.left());
         ui.cx.simulate_click(copy.center(), Default::default());
+        assert!(ui.cx.debug_bounds("copied-toast").is_some());
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().as_deref(),
             Some(source.as_str())
@@ -472,6 +481,35 @@ fn streaming_keeps_an_earlier_page_visible(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn copying_selected_patch_text_clears_the_workspace_selection(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    let diff = "- old\n+ 新版本";
+    ui.chat(|chat, _, cx| {
+        cx.set_reduce_motion(true);
+        chat.dock.select(Some(crate::desktop::Tool::Patch));
+        chat.patch.loaded(Ok(vec![format!("{diff}\n")]));
+    });
+    let text = ui.cx.debug_bounds("text-0-0-0").unwrap();
+    ui.cx
+        .simulate_click(text.origin + point(px(16.), px(16.)), Default::default());
+    ui.chat(|c, w, _| {
+        assert!(c.patch.reading.has_anchor(), "{text:?}");
+        assert!(c.dock.focus.is_focused(w));
+        assert_eq!(c.dock.selection, Panel::Patch);
+    });
+    ui.cx.simulate_keystrokes("secondary-a");
+    ui.chat(|c, _, _| assert_eq!(c.patch.reading.selected(0), Some(diff)));
+    ui.cx.simulate_keystrokes("secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(diff)
+    );
+    ui.chat(|c, _, _| assert!(!c.patch.reading.has_anchor()));
+    assert!(ui.cx.debug_bounds("copied-toast").is_some());
+}
+
 #[gpui::test]
 fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
     use crate::desktop::Tool;
@@ -614,12 +652,14 @@ fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAp
         point(left, second.top())
     );
     ui.chat(|chat, _, _| chat.list.set_follow_mode(gpui::FollowMode::Tail));
+    let card = ui.cx.debug_bounds("composer").unwrap();
     ui.chat(|chat, _, _| {
         let last = chat
             .list
             .bounds_for_item(chat.list.item_count() - 1)
             .unwrap();
-        assert!((last.bottom() - chat.list.viewport_bounds().bottom()).abs() <= px(1.));
+        assert!(card.top() < chat.list.viewport_bounds().bottom());
+        assert!((card.top() - last.bottom() - px(8.)).abs() <= px(1.));
     });
 }
 
@@ -705,8 +745,12 @@ fn answer_selection_tracks_words_lines_and_rendered_blocks(cx: &mut TestAppConte
         selected(&mut ui).as_deref(),
         Some("alpha beta\nsecond\n中文")
     );
+    let original = selected(&mut ui);
     ui.cx.simulate_keystrokes("secondary-c");
-    assert_eq!(cx.read_from_clipboard().unwrap().text(), selected(&mut ui));
+    assert_eq!(cx.read_from_clipboard().unwrap().text(), original);
+    assert_eq!(selected(&mut ui), None);
+    assert!(ui.cx.debug_bounds("selection-copy").is_none());
+    assert!(ui.cx.debug_bounds("copied-toast").is_some());
 
     ui.cx.simulate_event(down(start, 3));
     ui.cx.simulate_mouse_up(start, Left, Default::default());
@@ -755,6 +799,10 @@ fn answer_selection_copies_virtual_pages_once_and_follows_new_text(cx: &mut Test
         cx.read_from_clipboard().unwrap().text(),
         Some(expected.clone())
     );
+    ui.chat(|chat, _, _| assert!(!chat.reading.has_anchor()));
+    // Start a new selection and keep it through a streaming update.
+    ui.cx.simulate_click(header.center(), Default::default());
+    ui.cx.simulate_keystrokes("secondary-a");
     ui.chat(|chat, _, cx| {
         let mut frame = chat.frame.clone();
         Arc::make_mut(&mut frame.live[0]).body.push_str(" now");

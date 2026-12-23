@@ -1,7 +1,5 @@
 use crate::desktop::{Caption, ChatId, Desktop, Field, Key, Panel, runtime};
-use gpui::{
-    App, ClipboardItem, Context, Entity, PathPromptOptions, UniformListScrollHandle, Window,
-};
+use gpui::{App, Context, Entity, PathPromptOptions, UniformListScrollHandle, Window};
 use oven_app::{AgentMode, memory::Evidence};
 use oven_mem::{Memory, MemoryKind, MemoryStore};
 use runtime::memory::{load, preview, save};
@@ -174,12 +172,6 @@ impl Notes {
         }
     }
 
-    pub(in crate::desktop) fn copy(&self, cx: &mut App) {
-        if let Some(i) = self.selected {
-            cx.write_to_clipboard(ClipboardItem::new_string(self.rows[i].body.clone()));
-        }
-    }
-
     pub(in crate::desktop) fn edit(&mut self, cx: &mut App) {
         let Some(i) = self.selected else { return };
         self.editing = true;
@@ -191,6 +183,15 @@ impl Notes {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn copy_note(&mut self, id: ChatId, cx: &mut Context<Self>) {
+        let notes = &self.chats[&id].notes;
+        if let Some(i) = notes.selected
+            && !notes.editing
+        {
+            self.copy_text(notes.rows[i].body.clone(), cx);
+        }
+    }
+
     pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
         let chat = self.chats.get_mut(&id).unwrap();

@@ -1,25 +1,33 @@
+use super::markdown::RichText;
 use super::{
     Activity, BlockId, Reading, RowKind, Styles, Theme, TranscriptContext, passage::Passage,
 };
+use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
     desktop::{Desktop, Panel, menu::Subject},
-    ui::input::clicked_range,
+    ui::{Icon, input::clicked_range},
 };
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Div, HighlightStyle, MouseButton, Pixels, Point,
-    SharedString, StyledText, TextLayout, WeakEntity, Window, combine_highlights, div, prelude::*,
-    px, rgb,
+    AnyElement, Context, Div, HighlightStyle, MouseButton, Pixels, Point, SharedString, StyledText,
+    TextLayout, WeakEntity, Window, combine_highlights, div, prelude::*, px, rgb,
 };
 use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
 
 pub(super) fn selection_styles(styles: Styles, selected: Range<usize>, t: Theme) -> Styles {
+    background(styles, selected, t.highlight, t)
+}
+
+fn background(styles: Styles, selected: Range<usize>, color: u32, t: Theme) -> Styles {
     // Split at selection boundaries before assigning the background. GPUI
     // doesn't guarantee precedence when two highlights set the same color.
     combine_highlights(styles, [(selected.clone(), HighlightStyle::default())])
         .map(|(range, mut style)| {
             if selected.contains(&range.start) {
-                style.background_color = Some(rgb(t.highlight).into());
+                if style.color == Some(rgb(t.brand).into()) {
+                    style.color = Some(rgb(t.ink).into());
+                }
+                style.background_color = Some(rgb(color).into());
             }
             (range, style)
         })
@@ -33,6 +41,7 @@ pub(super) struct Selection {
     anchor: Range<usize>,
     head: Range<usize>,
     clicks: usize,
+    popup: Option<Point<Pixels>>,
 }
 
 impl Selection {
@@ -81,6 +90,33 @@ impl Desktop {
             && self
                 .active_chat()
                 .is_some_and(|c| self.focus.is_focused(w) || c.dock.focus.is_focused(w))
+    }
+
+    // A context menu belongs to one message. Keyboard copy follows the focused panel.
+    pub(in crate::desktop) fn copy_reading(
+        &mut self,
+        index: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(chat) = self.active_chat_mut() else {
+            return false;
+        };
+        let reading = if index.is_some() {
+            &mut chat.reading
+        } else {
+            self.reading_mut()
+        };
+        let Some(sel) = &reading.selection else {
+            return false;
+        };
+        let range = sel.range();
+        if range.is_empty() || index.is_some_and(|i| i != sel.origin.0) {
+            return false;
+        }
+        let text = sel.text[range].to_owned();
+        reading.clear_selection();
+        self.copy_text(text, cx);
+        true
     }
 
     pub(in crate::desktop) fn dismiss_selection(&mut self, w: &Window) -> bool {
@@ -163,6 +199,204 @@ impl Desktop {
     }
 }
 
+impl Reading {
+    pub(in crate::desktop) fn quote(&self, owner: gpui::EntityId) -> Quote {
+        let sel = self.selection.as_ref().unwrap();
+        let range = sel.range();
+        let mut parts = Vec::new();
+        let mut append = |block, span: Range<usize>| {
+            let start = range.start.max(span.start);
+            let end = range.end.min(span.end);
+            if start < end {
+                parts.push(QuotePart {
+                    block,
+                    start: start - span.start,
+                    excerpt: start - range.start..end - range.start,
+                });
+            }
+        };
+        if sel.parts.is_empty() {
+            append(sel.origin, 0..sel.text.len());
+        } else {
+            for (block, span) in &sel.parts {
+                append(*block, span.clone());
+            }
+        }
+        Quote {
+            owner: Some(owner),
+            text: sel.text[range].into(),
+            parts: parts.into(),
+        }
+    }
+
+    pub(in crate::desktop) fn markers(&self, id: BlockId, body: &str) -> Vec<Range<usize>> {
+        self.quotes
+            .iter()
+            .filter_map(|q| {
+                let i = q.parts.binary_search_by_key(&id, |p| p.block).ok()?;
+                let part = &q.parts[i];
+                let range = part.start..part.start + part.excerpt.len();
+                (body.get(range.clone())? == &q.text[part.excerpt.clone()]).then_some(range)
+            })
+            .collect()
+    }
+}
+
+impl super::Chat {
+    pub(in crate::desktop) fn sync_quotes(&mut self, cx: &gpui::App) {
+        let draft = &self.composer.draft;
+        let quotes = draft.read(cx).items.iter().filter_map(|i| match &i.item {
+            Item::Quote(q) if q.owner == Some(draft.entity_id()) => Some(q),
+            _ => None,
+        });
+        if !quotes.clone().eq(&self.reading.quotes) {
+            self.reading.quotes = quotes.cloned().collect();
+            self.reading.revision += 1;
+        }
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop::view) fn reveal_quote(&mut self, quote: &Quote) -> bool {
+        let theme = self.theme;
+        let Some(chat) = self.active_chat_mut() else {
+            return false;
+        };
+        let Some(first) = quote.parts.first() else {
+            return false;
+        };
+        if quote.owner != Some(chat.composer.draft.entity_id()) {
+            return false;
+        }
+        let (raw, offset, _) = first.block;
+        let Some(row) = Activity::row(&chat.frame, raw) else {
+            return false;
+        };
+        if !matches!(row.kind, RowKind::Assistant | RowKind::Stopped) {
+            return false;
+        }
+        let Some(page) = chat
+            .activity
+            .message_pages(raw, row)
+            .find(|p| p.start == offset)
+        else {
+            return false;
+        };
+        let mut passage = Passage::default();
+        passage.append(raw, page, &row.body, theme);
+        let Some((_, span)) = passage.parts.iter().find(|(id, _)| *id == first.block) else {
+            return false;
+        };
+        let end = first.start + first.excerpt.len();
+        if passage.text[span.clone()].get(first.start..end)
+            != Some(&quote.text[first.excerpt.clone()])
+        {
+            return false;
+        }
+        let Some(item_ix) =
+            chat.activity
+                .reveal_page(raw, offset, &chat.frame.history.rows, &chat.list)
+        else {
+            return false;
+        };
+        chat.switch_panel(Panel::Chat);
+        chat.composer.expanded = false;
+        chat.reading.clear_selection();
+        chat.reading.reveal = Some((first.block, first.start));
+        chat.reading.revision += 1;
+        chat.list.scroll_to(gpui::ListOffset {
+            item_ix,
+            offset_in_item: if item_ix == 0 {
+                px(0.)
+            } else {
+                -px(crate::ui::HEADER)
+            },
+        });
+        true
+    }
+}
+
+// First reveal the virtual page, then position the selected line after wrapping.
+fn reveal_after_layout(
+    block: Div,
+    index: BlockId,
+    start: usize,
+    style: TranscriptContext,
+    layout: TextLayout,
+    view: WeakEntity<Desktop>,
+) -> Div {
+    block.on_children_prepainted(move |_, _, cx| {
+        let Some(point) = layout.position_for_index(start) else {
+            return;
+        };
+        let view = view.clone();
+        cx.defer(move |cx| {
+            let _ = view.update(cx, |s, cx| {
+                let Some(chat) = style.current(s) else { return };
+                if chat.reading.reveal == Some((index, start)) {
+                    chat.reading.reveal = None;
+                    let top = chat.list.viewport_bounds().top() + px(crate::ui::HEADER + 24.);
+                    chat.list.scroll_by(point.y - top);
+                    cx.notify();
+                }
+            });
+        });
+    })
+}
+
+fn file_links(
+    block: Div,
+    files: Vec<(Range<usize>, std::path::PathBuf)>,
+    index: BlockId,
+    len: usize,
+    style: TranscriptContext,
+    layout: &TextLayout,
+    view: &WeakEntity<Desktop>,
+) -> Div {
+    if files.is_empty() || style.panel != Panel::Chat {
+        return block.cursor_text();
+    }
+    let whole = files[0].0 == (0..len);
+    let layout = layout.clone();
+    let view = view.clone();
+    block
+        .cursor_text()
+        .when(whole, |b| b.cursor_pointer())
+        .on_mouse_up(MouseButton::Left, move |e, w, cx| {
+            if e.click_count != 1 || e.modifiers.shift {
+                return;
+            }
+            let Ok(pos) = layout.index_for_position(e.position) else {
+                return;
+            };
+            let Some((range, path)) = files.iter().find(|(r, _)| r.contains(&pos)) else {
+                return;
+            };
+            let _ = view.update(cx, |app, cx| {
+                let Some(chat) = style.current(app) else {
+                    return;
+                };
+                let Some(sel) = &chat.reading.selection else {
+                    return;
+                };
+                if sel.origin != index
+                    || !sel.range().is_empty()
+                    || !(range.start..=range.end).contains(&sel.anchor.start)
+                {
+                    return;
+                }
+                let path = path.strip_prefix(&chat.root).unwrap_or(path);
+                if path.is_absolute() || path.as_os_str().is_empty() {
+                    return;
+                }
+                let path = path.to_owned();
+                chat.reading.clear_selection();
+                app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
+                cx.stop_propagation();
+            });
+        })
+}
+
 fn hit(layout: &TextLayout, body: &str, point: Point<Pixels>, clicks: usize) -> Range<usize> {
     let hit = layout.index_for_position(point);
     let index = body.floor_char_boundary(hit.unwrap_or_else(|i| i));
@@ -214,6 +448,7 @@ impl Reading {
             head: anchor.clone(),
             anchor,
             clicks,
+            popup: None,
         });
         self.revision += 1;
     }
@@ -251,10 +486,22 @@ impl Reading {
         true
     }
 
-    pub fn end_drag(&mut self) {
-        if let Some(sel) = &mut self.selection {
+    pub fn end_drag(&mut self, p: Point<Pixels>) -> bool {
+        if let Some(sel) = &mut self.selection
+            && sel.clicks > 0
+        {
             sel.clicks = 0;
+            sel.popup = Some(p);
+            return !sel.range().is_empty();
         }
+        false
+    }
+
+    pub(in crate::desktop) fn hide_popup(&mut self) -> bool {
+        self.selection
+            .as_mut()
+            .and_then(|sel| sel.popup.take())
+            .is_some()
     }
 
     pub fn has_anchor(&self) -> bool {
@@ -282,13 +529,6 @@ impl Reading {
             .as_ref()
             .is_some_and(|s| !s.range().is_empty())
     }
-    pub fn copy(&self, cx: &mut App) {
-        if let Some(sel) = &self.selection
-            && !sel.range().is_empty()
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(sel.text[sel.range()].to_owned()));
-        }
-    }
     pub(in crate::desktop::view) fn text(
         &self,
         index: BlockId,
@@ -299,22 +539,59 @@ impl Reading {
         view: WeakEntity<Desktop>,
     ) -> AnyElement {
         block
-            .child(self.selectable(index, body, styles, presentation, div(), view))
+            .child(self.selectable(
+                index,
+                RichText {
+                    text: body,
+                    styles,
+                    ..Default::default()
+                },
+                presentation,
+                div(),
+                view,
+            ))
             .into_any_element()
     }
 
     pub(super) fn selectable(
         &self,
         index: BlockId,
-        body: String,
-        mut styles: Styles,
+        text: RichText,
         presentation: (TranscriptContext, bool),
         block: Div,
         view: WeakEntity<Desktop>,
     ) -> Div {
-        let body = SharedString::from(body);
+        let RichText {
+            text,
+            mut styles,
+            files,
+        } = text;
+        let body = SharedString::from(text);
+        if !files.is_empty() {
+            styles = combine_highlights(
+                styles,
+                files.iter().map(|(r, _)| {
+                    (
+                        r.clone(),
+                        HighlightStyle {
+                            underline: Some(gpui::UnderlineStyle {
+                                thickness: px(1.),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )
+                }),
+            )
+            .collect();
+        }
         let (style, tool) = presentation;
         let t = style.theme;
+        if style.panel == Panel::Chat {
+            for range in self.markers(index, &body) {
+                styles = background(styles, range, t.quote_marker(), t);
+            }
+        }
         if let Some(range) = self
             .selection
             .as_ref()
@@ -324,6 +601,12 @@ impl Reading {
         }
         let styled = StyledText::new(body.clone()).with_highlights(styles);
         let layout = styled.layout().clone();
+        let block = file_links(block, files, index, body.len(), style, &layout, &view);
+        let block = if let Some((_, start)) = self.reveal.filter(|(id, _)| *id == index) {
+            reveal_after_layout(block, index, start, style, layout.clone(), view.clone())
+        } else {
+            block
+        };
         let context_layout = layout.clone();
         let context_view = view.clone();
         let drag = layout.clone();
@@ -331,7 +614,6 @@ impl Reading {
         let weak = view.clone();
         block
             .debug_selector(move || format!("text-{}-{}-{}", index.0, index.1, index.2))
-            .cursor_text()
             .text_color(rgb(t.ink))
             .when(tool, |d| {
                 d.bg(rgb(t.faint))
@@ -412,5 +694,81 @@ impl Reading {
             } else {
                 styled.into_any_element()
             })
+    }
+}
+
+impl super::Chat {
+    pub(in crate::desktop) fn quotable(&self, index: usize) -> bool {
+        self.panel() == Panel::Chat
+            && self.showing_draft()
+            && !self.read_only()
+            && self
+                .reading
+                .selected(index)
+                .is_some_and(|v| !v.trim().is_empty())
+            && Activity::row(&self.frame, index)
+                .is_some_and(|r| matches!(r.kind, RowKind::Assistant | RowKind::Stopped))
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn selection_popup(
+        &self,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        use super::Key;
+        let chat = self.active_chat()?;
+        let sel = chat.reading.selection.as_ref()?;
+        let index = sel.origin.0;
+        let mut pos = sel.popup?;
+        if self.menu.is_some()
+            || self.text_preview.is_some()
+            || self.preview.is_some()
+            || !self.focus.is_focused(w)
+            || !chat.quotable(index)
+            || chat.composer.draft.read(cx).composing()
+        {
+            return None;
+        }
+        pos.y -= px(44.);
+        let t = self.theme;
+        let mut row = crate::ui::bar()
+            .gap_1()
+            .p_1()
+            .bg(rgb(t.page))
+            .border_1()
+            .border_color(rgb(t.line))
+            .rounded_lg()
+            .shadow_md()
+            .occlude()
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        for (name, key, icon) in [
+            ("quote", Key::Quote, Icon::Quote),
+            ("copy", Key::Copy, Icon::Copy),
+        ] {
+            row = row.child(
+                t.control(name)
+                    .debug_selector(move || format!("selection-{name}"))
+                    .aria_label(self.t(key))
+                    .px_2()
+                    .h(px(26.))
+                    .gap_1()
+                    .child(icon.draw(14.).text_color(rgb(t.ink)))
+                    .child(self.t(key))
+                    .on_click(
+                        cx.listener(move |app, _, w, cx| app.message_action(index, key, w, cx)),
+                    ),
+            );
+        }
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(pos)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(row),
+            )
+            .into_any_element(),
+        )
     }
 }

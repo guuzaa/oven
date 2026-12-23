@@ -6,6 +6,7 @@ members = [
     "crates/oven-client",
     "crates/oven-server",
     "crates/desktop/app",
+    "crates/desktop/editor",
     "crates/desktop/ui",
     "crates/desktop/icons",
     "crates/oven-host",
@@ -51,6 +52,7 @@ oven-server = { path = "./crates/oven-server" }
 oven-client = { path = "./crates/oven-client" }
 oven-models = { path = "./crates/oven-models" }
 oven-ui = { path = "./crates/desktop/ui" }
+oven-editor = { path = "./crates/desktop/editor" }
 oven-icons = { path = "./crates/desktop/icons" }
 oven-plugin = { path = "./crates/oven-plugin" }
 oven-js = { path = "./crates/oven-js" }
@@ -70,6 +72,7 @@ anyhow = "1"
 ansi-to-tui = "8"
 async-trait = "0.1"
 eventsource-stream = "=0.2.3"
+percent-encoding = "2"
 pulldown-cmark = "0.13"
 secrecy = "0.10"
 clap = { version = "4", features = ["derive", "env"] }

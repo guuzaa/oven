@@ -526,7 +526,7 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
         frame.commands_processed += 2;
         frame.queued_inputs = Arc::new(vec![QueuedInputView {
             id,
-            label: "second".into(),
+            label: "待发送的消息".repeat(100),
             deferred: true,
         }]);
         chat.update(frame, cx);
@@ -534,6 +534,8 @@ fn streaming_followups_share_one_button_and_use_runtime_delivery(cx: &mut TestAp
     #[cfg(debug_assertions)]
     {
         let remove = ui.cx.debug_bounds("unqueue-0").unwrap();
+        let label = ui.cx.debug_bounds("queued-label-0").unwrap();
+        assert!(label.size.width > px(0.) && label.right() + px(4.) <= remove.left());
         ui.cx.simulate_click(remove.center(), Default::default());
         assert!(matches!(rx.try_recv(), Ok(Command::Withdraw { id: removed }) if removed == id));
     }
@@ -584,7 +586,7 @@ fn file_suggestions_keep_composer_fixed(cx: &mut TestAppContext) {
             d.fill_mention(id, "file2", w, cx);
         });
         ui.chat(|chat, _, cx| {
-            assert_eq!(chat.composer.draft.read(cx).text, "@file2 ");
+            assert_eq!(chat.composer.draft.read(cx).text, "\u{fffc} ");
             assert_eq!(chat.composer.draft.read(cx).bounds(), bounds);
         });
     }
@@ -659,9 +661,15 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("secondary-v");
     ui.cx.run_until_parked();
     ui.chat(|chat, _, cx| {
-        assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG");
+        assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG\u{fffc}");
         assert_eq!(
-            chat.composer.attachments.images.as_slice(),
+            chat.composer
+                .draft
+                .read(cx)
+                .images()
+                .cloned()
+                .collect::<Vec<_>>()
+                .as_slice(),
             std::slice::from_ref(&expected)
         );
     });
@@ -673,8 +681,19 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("secondary-v");
     ui.cx.run_until_parked();
     ui.chat(|chat, _, cx| {
-        assert_eq!(chat.composer.attachments.images, vec![expected.clone(); 3]);
-        assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG");
+        assert_eq!(
+            chat.composer
+                .draft
+                .read(cx)
+                .images()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![expected.clone(); 3]
+        );
+        assert_eq!(
+            chat.composer.draft.read(cx).text,
+            "Button.PNG\u{fffc}\u{fffc}\u{fffc}"
+        );
     });
     let thumbnail = ui.cx.debug_bounds("preview-image-1").unwrap();
     ui.cx.simulate_click(thumbnail.center(), Default::default());
@@ -688,14 +707,14 @@ fn pasted_images_share_file_preview_and_removal(cx: &mut TestAppContext) {
     ui.step(|d, _, _| assert!(d.preview.is_none()));
     let remove = ui.cx.debug_bounds("remove-image-1").unwrap();
     ui.cx.simulate_click(remove.center(), Default::default());
-    ui.chat(|chat, _, _| assert_eq!(chat.composer.attachments.images.len(), 2));
+    ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).images().count(), 2));
     for _ in 0..2 {
         let remove = ui.cx.debug_bounds("remove-image-0").unwrap();
         ui.cx.simulate_click(remove.center(), Default::default());
         ui.cx.run_until_parked();
     }
     ui.chat(|chat, _, cx| {
-        assert!(chat.composer.attachments.is_empty());
+        assert!(chat.composer.draft.read(cx).items.is_empty());
         assert_eq!(chat.composer.draft.read(cx).text, "Button.PNG");
     });
     assert_eq!(std::fs::read(path).unwrap(), bytes);

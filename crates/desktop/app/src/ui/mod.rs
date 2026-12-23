@@ -1,5 +1,6 @@
 //! Native window bindings for the shared desktop components.
 pub mod input;
+pub(crate) mod syntax;
 use gpui::*;
 pub use oven_ui::*;
 pub fn current_theme(w: &gpui::Window, cx: &gpui::App) -> Theme {

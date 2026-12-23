@@ -1,6 +1,50 @@
 use super::*;
 
 impl Desktop {
+    pub(in crate::desktop) fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
+        self.copy_item(ClipboardItem::new_string(text), cx);
+    }
+
+    pub(in crate::desktop) fn copy_item(&mut self, item: ClipboardItem, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(item);
+        // Replacing the task restarts the timeout for consecutive copies.
+        let timer = cx.background_executor().timer(Duration::from_millis(1500));
+        self.copy_feedback = Some(cx.spawn(async move |view, cx| {
+            timer.await;
+            let _ = view.update(cx, |s, cx| {
+                s.copy_feedback = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    // Non-interactive so another selection can start immediately, including
+    // when an error banner or a text preview is open underneath.
+    pub(super) fn copied_toast(&self) -> Div {
+        let t = self.theme;
+        column()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(8.))
+            .items_center()
+            .child(
+                bar()
+                    .debug_selector(|| "copied-toast".into())
+                    .px_3()
+                    .py_2()
+                    .bg(rgb(t.page))
+                    .text_size(px(ui::LABEL))
+                    .rounded(px(ui::PANEL_RADIUS))
+                    .border_1()
+                    .border_color(rgb(t.line))
+                    .shadow_md()
+                    .child(Icon::Check.draw(15.).text_color(rgb(t.accent)))
+                    .child(self.t(Key::Copied)),
+            )
+    }
+
     pub(super) fn toast(&self, cx: &Context<Self>) -> Option<Div> {
         if self.editor.is_some()
             || self.sidebar.filtering
@@ -87,6 +131,7 @@ impl Desktop {
         copy_id: &'static str,
         message: String,
         max_height: f32,
+        cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
         bar()
@@ -104,9 +149,8 @@ impl Desktop {
             .child(
                 t.icon_button(copy_id, self.t(Key::CopyError), Icon::Copy.draw(15.))
                     .w(px(30.))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(message.clone()))
-                    }),
+                    .debug_selector(move || copy_id.into())
+                    .on_click(cx.listener(move |s, _, _, cx| s.copy_text(message.clone(), cx))),
             )
     }
 
@@ -114,7 +158,7 @@ impl Desktop {
         let t = self.theme;
         let message = self.error.as_ref()?.render(self.lang);
         Some(
-            self.error_bar("open-error", "copy-open-error", message, 60.)
+            self.error_bar("open-error", "copy-open-error", message, 60., cx)
                 .w_full()
                 .p_2()
                 .when(self.failed_open.is_some(), |b| {
@@ -139,7 +183,7 @@ impl Desktop {
         let message = c.error()?.render(self.lang);
         let max_height = if c.pending().is_some() { 34. } else { 64. };
         let mut alert = self
-            .error_bar("issue", "copy-issue", message, max_height)
+            .error_bar("issue", "copy-issue", message, max_height, cx)
             .w_full()
             .px_3()
             .py_1();

@@ -11,12 +11,12 @@ use super::{
     Desktop, Dock, Field, FileList, NOTICE_DURATION, Reading, Tool, runtime,
     view::conversation::Transcript,
 };
+use crate::ui::input::inline::Fragment;
 use crate::{
     i18n::{Caption, Key, Locale},
     model::{Frame, History, Prompt, RowKind},
 };
 use activity::Activity;
-use attachments::Attachments;
 use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
 use oven_client::TurnEnd;
@@ -78,9 +78,7 @@ pub(super) struct Composer {
     pub(super) mentions: mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
-    pub(super) attachments: Attachments,
-    pub(super) importing: bool,
-    sent: Option<(usize, Attachments)>,
+    sent: Option<(usize, Fragment)>,
     submission: Option<u64>,
 }
 pub(super) struct Chat {
@@ -207,13 +205,11 @@ impl Chat {
                 command_cursor: None,
                 commands_hidden: false,
                 mentions: Default::default(),
-                draft: Field::new(Key::Draft, false, cx),
+                draft: Field::draft(cx),
                 edit: None,
                 last: String::new(),
-                attachments: Attachments::default(),
                 submission: None,
                 sent: None,
-                importing: false,
             },
         }
     }
@@ -290,8 +286,8 @@ impl Chat {
             && self.composer.edit.is_none()
             && !self.notes.busy
             && self.notes.selected.is_none()
-            && self.composer.attachments.is_empty()
-            && !self.composer.importing
+            && self.composer.draft.read(cx).items.is_empty()
+            && !self.composer.draft.read(cx).importing()
             && self.composer.draft.read(cx).text.is_empty()
             && self.setup.key.read(cx).text.is_empty()
             && (self.frame.history.rows.is_empty() || self.saved_id().is_some())
@@ -611,15 +607,15 @@ impl Chat {
         self.showing_draft()
             && self.error().is_some()
             && self.composer.sent.is_none()
-            && (!self.composer.attachments.is_empty()
+            && (!self.composer.draft.read(cx).items.is_empty()
                 || !self.composer.last.is_empty()
                     && self.composer.draft.read(cx).text == self.composer.last)
     }
 
     pub(super) fn can_restore(&self, cx: &App) -> bool {
         self.composer.sent.is_some()
-            && !self.composer.importing
-            && self.composer.attachments.is_empty()
+            && !self.composer.draft.read(cx).importing()
+            && self.composer.draft.read(cx).items.is_empty()
             && self.composer.draft.read(cx).text.is_empty()
     }
 
@@ -641,10 +637,10 @@ impl Chat {
         if self.can_restore(cx)
             && let Some((_, attachments)) = self.composer.sent.take()
         {
-            self.composer.attachments = attachments;
-            self.composer
-                .draft
-                .update(cx, |f, cx| f.set(self.composer.last.clone(), cx));
+            self.composer.draft.update(cx, |f, cx| {
+                f.set(attachments.text, cx);
+                f.items = attachments.items;
+            });
         }
     }
 
@@ -707,13 +703,21 @@ impl Chat {
         }
     }
 
+    pub(super) fn composer_field(&self) -> &Entity<Field> {
+        if self.pending().is_some() {
+            &self.prompt.answer
+        } else {
+            self.composer.input()
+        }
+    }
+
     pub(super) fn showing_draft(&self) -> bool {
         self.pending().is_none() && self.composer.edit.is_none()
     }
 
     pub(super) fn draft_needs_setup(&self, cx: &App) -> bool {
         self.frame.levels.provider.needs_setup()
-            && (!self.composer.attachments.is_empty()
+            && (!self.composer.draft.read(cx).items.is_empty()
                 || self.composer.draft.read(cx).text.split_whitespace().next() != Some("/plugins"))
     }
 
@@ -727,8 +731,8 @@ impl Chat {
             return false;
         }
         self.draft_needs_setup(cx)
-            || (!self.composer.importing
-                && (!self.composer.attachments.is_empty()
+            || (!self.composer.draft.read(cx).importing()
+                && (!self.composer.draft.read(cx).items.is_empty()
                     || !self.composer.draft.read(cx).text.trim().is_empty()))
     }
 
@@ -740,9 +744,14 @@ impl Chat {
             self.switch_panel(Panel::Providers);
             return;
         }
-        let text = self.composer.draft.read(cx).text.clone();
+        let field = self.composer.draft.read(cx);
+        let attachments = field.fragment(0..field.text.len());
         self.mode_cursor = None;
-        let input = self.composer.attachments.input(&self.root, &text);
+        let input = attachments.input(&self.root);
+        let text = match &input {
+            Input::Chat(text) | Input::Images { text, .. } => text.clone(),
+            _ => unreachable!(),
+        };
         // Match the TUI: the runtime can deliver a follow-up after a tool
         // step, or start the next turn if the current reply finishes first.
         let command = if self.frame.levels.phase.is_active()
@@ -760,14 +769,13 @@ impl Chat {
         if !self.command(command) {
             return;
         }
-        let attachments = std::mem::take(&mut self.composer.attachments);
         self.track_submission(text, attachments);
         self.composer
             .draft
             .update(cx, |s, cx| s.set(String::new(), cx));
     }
 
-    pub(super) fn track_submission(&mut self, text: String, attachments: Attachments) {
+    pub(super) fn track_submission(&mut self, text: String, attachments: Fragment) {
         self.composer.expanded = false;
         self.composer.last = text;
         self.composer.sent = Some((self.frame.history.message_count, attachments));

@@ -56,6 +56,8 @@ impl Desktop {
         self.mark_active_read(cx);
         if previous != next {
             self.preview = None;
+            self.text_preview = None;
+            self.copy_feedback = None;
             self.pictures.clear(cx);
             for (id, visible) in [(previous, false), (next, true)] {
                 if let Some(sender) = id

@@ -158,6 +158,16 @@ impl Desktop {
             },
         )
         .detach();
+        cx.subscribe(
+            &self.chats[&i].composer.draft,
+            move |s, _, event: &crate::ui::input::inline::InvalidInsert, cx| {
+                if let Some(chat) = s.chats.get_mut(&i) {
+                    chat.local_error(event.0.clone());
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         cx.observe(&self.chats[&i].composer.draft, move |s, _, cx| {
             s.refresh_mentions(i, cx);
             cx.notify();

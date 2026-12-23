@@ -153,7 +153,7 @@ impl Desktop {
                     cx.notify();
                 }
                 "c" if cmd && notes.selected.is_some() && !notes.editing => {
-                    notes.copy(cx);
+                    self.copy_note(id, cx);
                 }
                 "s" if cmd && notes.editing => self.save_note(false, cx),
                 "tab" if notes.editing => {
@@ -413,6 +413,26 @@ impl Desktop {
     fn chat_key(&mut self, k: &Keystroke, cmd: bool, w: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
+        if k.key == "enter"
+            && c.composer.expanded
+            && c.pending().is_none()
+            && c.panel() == Panel::Chat
+            && c.mode_cursor.is_none()
+            && !c.model_menu
+        {
+            if cmd && c.composer.edit.is_some() {
+                self.confirm_message_edit(cx);
+            } else if cmd {
+                self.chat_action(i, cx, Chat::send);
+            } else {
+                c.composer.input().update(cx, |field, cx| {
+                    field.draft_newline(k.modifiers.shift, w, cx);
+                });
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if cmd {
             match k.key.as_str() {
                 "n" => {
@@ -420,7 +440,9 @@ impl Desktop {
                     self.open(root, None, cx)
                 }
                 "b" => self.toggle_sidebar(w, cx),
-                "c" if self.reading_focused(w) => self.reading_mut().copy(cx),
+                "c" if self.reading_focused(w) => {
+                    self.copy_reading(None, cx);
+                }
                 _ => return,
             }
             cx.stop_propagation();

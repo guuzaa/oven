@@ -294,13 +294,18 @@ fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
         let id = d.active.unwrap();
         let chat = d.chats.get_mut(&id).unwrap();
         let root = chat.root.clone();
-        chat.composer.attachments.images.push(oven_llm::ImageRef {
-            id: "screenshot".into(),
-            media_type: "image/png".into(),
-            width: 1,
-            height: 1,
-            bytes: 1,
-            reader: None,
+        chat.composer.draft.update(cx, |f, cx| {
+            f.insert_item(
+                crate::ui::input::inline::Item::Image(oven_llm::ImageRef {
+                    id: "screenshot".into(),
+                    media_type: "image/png".into(),
+                    width: 1,
+                    height: 1,
+                    bytes: 1,
+                    reader: None,
+                }),
+                cx,
+            )
         });
         d.sidebar.activate(&root);
         assert!(d.groups(cx)[0].chats.is_empty());
@@ -312,18 +317,27 @@ fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
         d.chats.get_mut(&other).unwrap().root = "another".into();
         d.open(root.clone(), None, cx);
         assert_eq!(d.active, Some(id));
-        d.chats[&id]
-            .composer
-            .draft
-            .update(cx, |f, cx| f.set("unsent".into(), cx));
+        d.chats[&id].composer.draft.update(cx, |f, cx| {
+            f.insert_fragment(
+                0..0,
+                crate::ui::input::inline::Fragment {
+                    text: "unsent".into(),
+                    ..Default::default()
+                },
+                cx,
+            )
+        });
         d.activate(other, cx);
         d.open(root.clone(), None, cx);
         d.open(root, None, cx);
         assert_eq!(d.active, Some(id));
         assert!(!d.navigation.loading());
         let chat = &d.chats[&id];
-        assert_eq!(chat.composer.draft.read(cx).text, "unsent");
-        assert_eq!(chat.composer.attachments.images[0].id, "screenshot");
+        assert_eq!(chat.composer.draft.read(cx).text, "unsent\u{fffc}");
+        assert_eq!(
+            chat.composer.draft.read(cx).images().next().unwrap().id,
+            "screenshot"
+        );
         assert!(d.groups(cx).iter().all(|group| group.chats.is_empty()));
     });
 }

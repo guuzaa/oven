@@ -1,4 +1,5 @@
 //! Local text history. Never serialize drafts or intermediate IME candidates.
+use super::inline::{Inline, Item, Quote};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ pub(super) struct History {
 }
 
 struct Snapshot {
+    items: Vec<Inline>,
     text: String,
     anchor: usize,
     cursor: usize,
@@ -27,10 +29,17 @@ impl History {
         self.typing = None;
     }
 
-    pub fn begin_composition(&mut self, text: &str, anchor: usize, cursor: usize) {
+    pub fn begin_composition(
+        &mut self,
+        text: &str,
+        anchor: usize,
+        cursor: usize,
+        items: &[Inline],
+    ) {
         self.boundary();
         if self.composition.is_none() {
             self.composition = Some(Snapshot {
+                items: items.to_vec(),
                 text: text.to_owned(),
                 anchor,
                 cursor,
@@ -38,15 +47,22 @@ impl History {
         }
     }
 
-    pub fn finish_composition(&mut self, text: &str) {
+    pub fn finish_composition(&mut self, text: &str, items: &[Inline]) {
         if let Some(before) = self.composition.take()
-            && before.text != text
+            && (before.text != text || before.items != items)
         {
             self.push(before);
         }
     }
 
-    pub fn record(&mut self, text: &str, anchor: usize, cursor: usize, typing: bool) {
+    pub fn record(
+        &mut self,
+        text: &str,
+        anchor: usize,
+        cursor: usize,
+        typing: bool,
+        items: &[Inline],
+    ) {
         let now = Instant::now();
         let previous = self.typing.take();
         if typing {
@@ -56,6 +72,7 @@ impl History {
             }
         }
         self.push(Snapshot {
+            items: items.to_vec(),
             text: text.to_owned(),
             anchor,
             cursor,
@@ -74,6 +91,7 @@ impl History {
         text: &mut String,
         anchor: &mut usize,
         cursor: &mut usize,
+        items: &mut Vec<Inline>,
     ) -> bool {
         self.boundary();
         let (from, to) = if redo {
@@ -85,6 +103,7 @@ impl History {
             return false;
         };
         std::mem::swap(&mut state.text, text);
+        std::mem::swap(&mut state.items, items);
         std::mem::swap(&mut state.anchor, anchor);
         std::mem::swap(&mut state.cursor, cursor);
         to.push_back(state);
@@ -94,10 +113,32 @@ impl History {
 }
 
 fn trim(stack: &mut VecDeque<Snapshot>) {
-    let mut bytes: usize = stack.iter().map(|s| s.text.capacity()).sum();
-    while stack.len() > MAX_STEPS || bytes > MAX_BYTES {
-        bytes -= stack.pop_front().unwrap().text.capacity();
-    }
+    let mut bytes = 0;
+    let mut media = 0;
+    let mut text_items = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::new();
+    let keep = stack
+        .iter()
+        .rev()
+        .take(MAX_STEPS)
+        .take_while(|s| {
+            bytes += s.text.capacity() + std::mem::size_of_val(&s.items[..]);
+            for entry in &s.items {
+                match &entry.item {
+                    Item::Image(image) if seen.insert(&image.id) => media += image.bytes,
+                    Item::Quote(Quote { text: q, .. }) | Item::Paste { text: q, .. }
+                        if text_items.insert(q.as_ptr()) =>
+                    {
+                        media += q.len()
+                    }
+                    Item::File { path, .. } => bytes += path.as_os_str().len(),
+                    _ => {}
+                }
+            }
+            bytes <= MAX_BYTES && media <= 64 * 1024 * 1024
+        })
+        .count();
+    stack.drain(..stack.len() - keep);
 }
 
 #[cfg(test)]
@@ -107,31 +148,31 @@ mod tests {
     #[test]
     fn typing_group_and_selection_survive_undo_and_redo() {
         let mut h = History::default();
-        h.record("", 0, 0, true);
-        h.record("a", 1, 1, true);
+        h.record("", 0, 0, true, &[]);
+        h.record("a", 1, 1, true, &[]);
         h.boundary();
-        h.record("ab", 2, 0, false);
+        h.record("ab", 2, 0, false, &[]);
         let (mut text, mut a, mut c) = ("中文".to_owned(), 6, 6);
-        assert!(h.restore(false, &mut text, &mut a, &mut c));
+        assert!(h.restore(false, &mut text, &mut a, &mut c, &mut vec![]));
         assert_eq!((text.as_str(), a, c), ("ab", 2, 0));
-        assert!(h.restore(false, &mut text, &mut a, &mut c));
+        assert!(h.restore(false, &mut text, &mut a, &mut c, &mut vec![]));
         assert_eq!(text, "");
-        assert!(h.restore(true, &mut text, &mut a, &mut c));
+        assert!(h.restore(true, &mut text, &mut a, &mut c, &mut vec![]));
         assert_eq!((text.as_str(), a, c), ("ab", 2, 0));
-        h.record(&text, a, c, false);
-        assert!(!h.restore(true, &mut text, &mut a, &mut c));
+        h.record(&text, a, c, false, &[]);
+        assert!(!h.restore(true, &mut text, &mut a, &mut c, &mut vec![]));
     }
 
     #[test]
     fn cancelled_composition_preserves_redo() {
         let mut h = History::default();
         let (mut text, mut a, mut c) = ("文".to_owned(), 3, 3);
-        h.record("", 0, 0, false);
-        assert!(h.restore(false, &mut text, &mut a, &mut c));
-        h.begin_composition("", 0, 0);
-        h.begin_composition("zh", 2, 2);
-        h.finish_composition("");
-        assert!(h.restore(true, &mut text, &mut a, &mut c));
+        h.record("", 0, 0, false, &[]);
+        assert!(h.restore(false, &mut text, &mut a, &mut c, &mut vec![]));
+        h.begin_composition("", 0, 0, &[]);
+        h.begin_composition("zh", 2, 2, &[]);
+        h.finish_composition("", &[]);
+        assert!(h.restore(true, &mut text, &mut a, &mut c, &mut vec![]));
         assert_eq!(text, "文");
     }
 
@@ -139,10 +180,10 @@ mod tests {
     fn history_has_size_and_count_limits() {
         let mut h = History::default();
         for _ in 0..=MAX_STEPS {
-            h.record("a", 1, 1, false);
+            h.record("a", 1, 1, false, &[]);
         }
         assert_eq!(h.undo.len(), MAX_STEPS);
-        h.record(&"x".repeat(MAX_BYTES + 1), 0, 0, false);
+        h.record(&"x".repeat(MAX_BYTES + 1), 0, 0, false, &[]);
         assert!(h.undo.is_empty());
     }
 }

@@ -105,6 +105,7 @@ impl FileList {
         let path = file.path.clone();
         let open = self.expanded.contains(&path);
         let copy = files.clone();
+        let copy_view = view.clone();
         let open_view = view.clone();
         let open_path = path.clone();
         div()
@@ -178,7 +179,8 @@ impl FileList {
                         t.icon_button(("copy-file", i), lang.get(Key::Copy), Icon::Copy.draw(14.))
                             .size(px(24.))
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy[i].diff()));
+                                let _ =
+                                    copy_view.update(cx, |s, cx| s.copy_text(copy[i].diff(), cx));
                             }),
                     )
             })

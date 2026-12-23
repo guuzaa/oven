@@ -1,6 +1,7 @@
-use crate::desktop::chat::{MessageEdit, attachments::Attachments};
+use crate::desktop::chat::MessageEdit;
 use crate::desktop::{Activity, Chat, Desktop, Field, Key, Panel, images, runtime};
 use crate::model::{Row, RowKind};
+use crate::ui::input::inline::{Fragment, Item};
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use oven_app::{Command, Input};
 use std::sync::Arc;
@@ -89,23 +90,25 @@ impl Desktop {
         use_selection: bool,
         cx: &mut Context<Self>,
     ) {
+        if use_selection && self.copy_reading(Some(index), cx) {
+            return;
+        }
         let Some(c) = self.active_chat() else {
             return;
         };
-        if use_selection && let Some(text) = c.reading.selected(index) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-            return;
-        }
         let Some(row) = Activity::row(&c.frame, index) else {
             if let Some(prompt) = c.pending() {
-                cx.write_to_clipboard(ClipboardItem::new_string(
-                    prompt.text.render(self.lang).to_string(),
-                ));
+                self.copy_text(prompt.text.render(self.lang).to_string(), cx);
             }
             return;
         };
-        if !row.body.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(row.body.clone()));
+        if c.activity.is_final_reply(index) {
+            let answer = crate::desktop::chat::activity::answer_parts(&c.frame.history.rows, index)
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            self.copy_text(answer, cx);
+        } else if !row.body.is_empty() {
+            self.copy_text(row.body.clone(), cx);
         } else if !row.images.is_empty() {
             let images = row.images.clone();
             let job = cx.background_executor().spawn(async move {
@@ -115,13 +118,11 @@ impl Desktop {
                     .collect::<Result<Vec<_>, String>>()
             });
             Self::on_task(job, cx, |s, result, cx| match result {
-                Ok(entries) => cx.write_to_clipboard(ClipboardItem { entries }),
+                Ok(entries) => s.copy_item(ClipboardItem { entries }, cx),
                 Err(e) => s.error = Some(e.into()),
             });
         } else if let RowKind::Tool(title) = &row.kind {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                row.detail.as_ref().unwrap_or(title).clone(),
-            ));
+            self.copy_text(row.detail.as_ref().unwrap_or(title).clone(), cx);
         }
     }
 
@@ -137,6 +138,22 @@ impl Desktop {
         let Some(id) = self.active else { return };
         let c = &self.chats[&id];
         if c.panel() != Panel::Chat {
+            return;
+        }
+        if action == Key::Quote && c.quotable(index) {
+            let draft = c.composer.draft.clone();
+            if draft.read(cx).composing() {
+                return;
+            }
+            let quote = Item::Quote(c.reading.quote(draft.entity_id()));
+            draft.update(cx, |f, cx| {
+                if !f.items.iter().any(|item| item.item == quote) {
+                    f.insert_item(quote, cx);
+                }
+                f.focus.focus(w, cx);
+                w.notify_text_input_changed(&f.focus);
+            });
+            self.chats.get_mut(&id).unwrap().reading.clear_selection();
             return;
         }
         if action == Key::Copy {
@@ -214,10 +231,13 @@ impl Desktop {
             question: target.answer,
             text: text.clone(),
         };
-        let attachments = Attachments {
-            images: c.frame.history.rows[index].images.clone(),
+        let mut attachments = Fragment {
+            text: text.clone(),
             ..Default::default()
         };
+        for image in &c.frame.history.rows[index].images {
+            attachments.push(Item::Image(image.clone()));
+        }
         let c = self.active_chat_mut().unwrap();
         if c.command(Command::Submit { input }) {
             c.track_submission(text, attachments);

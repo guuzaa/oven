@@ -131,10 +131,14 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
             chat.composer
                 .draft
                 .update(cx, |f, cx| f.set("未发送的草稿".into(), cx));
-            chat.composer
-                .attachments
-                .images
-                .push(oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap());
+            chat.composer.draft.update(cx, |f, cx| {
+                f.insert_item(
+                    crate::ui::input::inline::Item::Image(
+                        oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap(),
+                    ),
+                    cx,
+                )
+            });
             desktop.message_action(0, Key::Edit, w, cx);
             Some(())
         },
@@ -164,8 +168,8 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     let original = run.step("When the original prompt is edited", |desktop, w, cx| {
         let chat = &desktop.chats[&desktop.active?];
         assert!(chat.composer.edit.is_none());
-        assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿");
-        assert_eq!(chat.composer.attachments.images.len(), 1);
+        assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿\u{fffc}");
+        assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
         assert_eq!(chat.frame.history.rows.first()?.kind, RowKind::User);
         let original = (
             desktop.active?,
@@ -237,8 +241,8 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
             let chat = &desktop.chats[&active];
             assert!(chat.composer.edit.is_none());
             assert_eq!(chat.composer.last, "修改后的输入");
-            assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿");
-            assert_eq!(chat.composer.attachments.images.len(), 1);
+            assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿\u{fffc}");
+            assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
             if !chat.idle() || chat.frame.history.rows.first()?.body != "修改后的输入" {
                 return None;
             }

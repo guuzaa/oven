@@ -343,6 +343,13 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
     ui.step(|d, _, cx| assert_eq!(d.editor.as_ref().unwrap().field.read(cx).text, "my title"));
     ui.cx.dispatch_action(commands::SelectAll);
     ui.step(|_, _, _| {});
+    ui.cx.dispatch_action(commands::CopyText);
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("my title")
+    );
+    ui.step(|d, _, _| assert!(d.copy_feedback.is_none()));
+    // Cut must still act on the selection after copying from an editable field.
     ui.cx.dispatch_action(commands::Cut);
     ui.step(|d, _, cx| assert!(d.editor.as_ref().unwrap().field.read(cx).text.is_empty()));
     ui.cx.dispatch_action(commands::Undo);

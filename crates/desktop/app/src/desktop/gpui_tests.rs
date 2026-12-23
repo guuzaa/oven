@@ -1,6 +1,8 @@
 mod conversation;
 mod events;
 pub(super) mod fixture;
+#[cfg(debug_assertions)]
+mod inline;
 mod menus;
 mod providers;
 mod questions;

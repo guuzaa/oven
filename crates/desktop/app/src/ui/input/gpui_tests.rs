@@ -187,3 +187,231 @@ async fn vertical_navigation_recovers_the_column_after_a_short_line(cx: &mut Tes
     cx.simulate_keystrokes("left down left down");
     field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(7)));
 }
+
+#[gpui::test]
+async fn clicking_rendered_markdown_edits_the_matching_source_byte(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("## **A中文**\nend");
+    let pos = field.read_with(&cx, |f, _| {
+        let layout = f.layout.as_ref().unwrap();
+        let i = f.visual("## **A".len());
+        assert_eq!(i, 1);
+        layout.position_for_index(i).unwrap() + point(px(1.), px(6.))
+    });
+    cx.simulate_click(pos, Default::default());
+    cx.simulate_input("🦀");
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.text, "## **A🦀中文**\nend");
+        assert_eq!(f.visual(f.cursor), "A🦀".len());
+    });
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("## **A🦀中文**\nend")
+    );
+}
+
+#[gpui::test]
+async fn selecting_rendered_markdown_does_not_reflow_it(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    let raw = "## **alpha**\n_中文_ and `code`";
+    let visible = "alpha\n中文 and code";
+    cx.simulate_input(raw);
+    let points = |cx: &VisualTestContext| {
+        field.read_with(cx, |f, _| {
+            assert_eq!(f.visual(f.text.len()), visible.len());
+            let layout = f.layout.as_ref().unwrap();
+            [0, 3, visible.find("code").unwrap()]
+                .map(|i| layout.position_for_index(i).unwrap() + point(px(1.), px(6.)))
+        })
+    };
+    let [start, mid, end] = points(&cx);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    assert_eq!(points(&cx), [start, mid, end]);
+    cx.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
+    field.read_with(&cx, |f, _| assert_eq!(&f.text[f.selection()], "alp"));
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    assert_eq!(points(&cx), [start, mid, end]);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    assert_eq!(points(&cx), [start, mid, end]);
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: mid,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_mouse_up(mid, MouseButton::Left, Modifiers::default());
+    field.read_with(&cx, |f, _| assert_eq!(&f.text[f.selection()], "alpha"));
+    assert_eq!(points(&cx), [start, mid, end]);
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(points(&cx), [start, mid, end]);
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(raw)
+    );
+}
+
+#[gpui::test]
+async fn arrows_and_deletion_skip_hidden_delimiters(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("A**中🦀**");
+    cx.simulate_keystrokes("left");
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some("A**中".len())));
+    cx.simulate_keystrokes("end backspace");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "A**中**"));
+    cx.simulate_keystrokes("backspace");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "A"));
+    cx.simulate_keystrokes("secondary-z home right delete");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "A"));
+}
+
+#[gpui::test]
+async fn heading_sizes_change_without_moving_selection_or_hit_targets(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    let source = "# Sample\n## Sample\n### Sample\nSample";
+    cx.simulate_input(source);
+    cx.simulate_keystrokes("secondary-home");
+    let measure = |cx: &VisualTestContext| {
+        field.read_with(cx, |f, _| {
+            let layout = f.layout.as_ref().unwrap();
+            let mut widths = Vec::new();
+            let mut heights = Vec::new();
+            for (start, _) in source.match_indices("Sample") {
+                let at = f.visual(start);
+                let left = layout.position_for_index(at).unwrap();
+                let right = layout.position_for_index(at + 6).unwrap();
+                widths.push(right.x - left.x);
+                heights.push(layout.line_height(at));
+                assert_eq!(f.index(left + point(px(1.), px(8.))), start);
+                assert_eq!(f.index(right + point(px(1.), px(8.))), start + 6);
+            }
+            assert!(
+                widths.windows(2).all(|pair| pair[0] > pair[1]),
+                "{widths:?}"
+            );
+            assert!(
+                heights.windows(2).all(|pair| pair[0] > pair[1]),
+                "{heights:?}"
+            );
+            (widths, heights)
+        })
+    };
+    let metrics = measure(&cx);
+    cx.simulate_keystrokes("secondary-a");
+    assert_eq!(metrics, measure(&cx));
+    cx.simulate_keystrokes("secondary-home down down down");
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), source.rfind("Sample")));
+    cx.simulate_keystrokes("up up");
+    cx.simulate_input("中");
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.text, "# Sample\n## 中Sample\n### Sample\nSample")
+    });
+}
+
+#[gpui::test]
+async fn blank_lines_between_headings_remain_editable(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("# 一\n\n## 二\n\n");
+    cx.simulate_keystrokes("secondary-home down");
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.caret(), Some("# 一\n".len()));
+        let layout = f.layout.as_ref().unwrap();
+        let blank = layout.position_for_index(f.visual(f.cursor)).unwrap();
+        assert_eq!(f.index(blank + point(px(100.), px(10.))), f.cursor);
+    });
+    cx.simulate_input("正文");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "# 一\n正文\n## 二\n\n"));
+}
+
+#[gpui::test]
+async fn releasing_outside_finishes_the_drag_even_without_a_last_move(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("🦀中文");
+    let bounds = field.read_with(&cx, |f, _| f.bounds());
+    let right = bounds.origin + point(px(140.), px(8.));
+    let left = bounds.origin + point(-px(20.), px(8.));
+    cx.simulate_mouse_down(right, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(left, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(right, MouseButton::Left, Modifiers::default());
+    field.read_with(&cx, |f, _| assert_eq!(f.selection(), 0..f.text.len()));
+}
+
+#[gpui::test]
+async fn rich_checkbox_click_toggles_source_without_touching_the_margin(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    let source = "- **一**\n- [ ] 二🦀";
+    cx.simulate_input(source);
+    let pos = field.read_with(&cx, |f, _| {
+        let layout = f.layout.as_ref().unwrap();
+        let i = f.visual(source.find("- [").unwrap());
+        assert_eq!(i, "• 一\n".len());
+        layout.position_for_index(i).unwrap() + point(px(2.), px(8.))
+    });
+    cx.simulate_click(pos - point(px(6.), px(0.)), Default::default());
+    field.read_with(&cx, |f, _| assert_eq!(f.text, source));
+    cx.simulate_click(pos, Default::default());
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "- **一**\n- [x] 二🦀"));
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("- **一**\n- [x] 二🦀")
+    );
+    cx.simulate_keystrokes("secondary-z");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, source));
+}
+
+#[gpui::test]
+async fn rich_markers_are_atomic_for_caret_and_deletion(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    cx.simulate_input("- [x] **二**");
+    cx.simulate_keystrokes("home right");
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(5)));
+    cx.simulate_keystrokes("left");
+    field.read_with(&cx, |f, _| assert_eq!(f.caret(), Some(0)));
+    cx.simulate_keystrokes("right right backspace");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "**二**"));
+    cx.simulate_keystrokes("secondary-z home delete");
+    field.read_with(&cx, |f, _| assert_eq!(f.text, "**二**"));
+}
+
+#[gpui::test]
+async fn nested_task_click_undo_redo_and_copy_keep_markdown(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    let raw = "> - [ ] 父🦀\n>   - [X] ~~子~~\n\n---\n\n`- [ ]`";
+    cx.simulate_input(raw);
+    cx.simulate_keystrokes("secondary-home");
+    let pos = field.read_with(&cx, |f, _| {
+        let at = f.visual(raw.find("- [X]").unwrap());
+        f.layout.as_ref().unwrap().position_for_index(at).unwrap() + point(px(2.), px(8.))
+    });
+    cx.simulate_click(pos, Default::default());
+    let unchecked = raw.replace("[X]", "[ ]");
+    for (keys, expected) in [
+        ("secondary-a secondary-c", unchecked.as_str()),
+        ("secondary-z secondary-a secondary-c", raw),
+        ("secondary-shift-z secondary-a secondary-c", &unchecked),
+    ] {
+        cx.simulate_keystrokes(keys);
+        field.read_with(&cx, |f, _| assert_eq!(f.text, expected, "{keys}"));
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[gpui::test]
+async fn draft_keeps_pipe_and_math_syntax_editable_as_text(cx: &mut TestAppContext) {
+    let (field, mut cx) = field(cx, false).await;
+    let raw = "| A | B |\n| --- | --- |\n| 中 | $x^2$ |\n\n$$\\frac{1}{2}$$";
+    cx.simulate_input(raw);
+    field.read_with(&cx, |f, _| {
+        assert_eq!(f.visual(raw.len()), raw.len());
+        assert_eq!(f.text, raw);
+    });
+    cx.simulate_keystrokes("backspace secondary-z secondary-a secondary-c");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(raw)
+    );
+}
