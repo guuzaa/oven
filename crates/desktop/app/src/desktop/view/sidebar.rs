@@ -186,7 +186,13 @@ impl Desktop {
                         .cursor_pointer()
                         .text_size(px(ui::LABEL))
                         .child(icon.draw(17.).text_color(rgb(t.muted)))
-                        .child(div().flex_1().truncate().child(group.name.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(group.name.clone()),
+                        )
                         .on_click(cx.listener(move |s, _, _, cx| {
                             if s.sidebar.toggle_folder(&toggle) {
                                 s.load_history(vec![toggle.clone()], cx);
@@ -339,7 +345,13 @@ impl Desktop {
                 .text_size(px(ui::LABEL))
                 .text_color(rgb(t.muted))
                 .child(Icon::Folder.draw(15.))
-                .child(div().flex_1().truncate().child(group.name.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(group.name.clone()),
+                )
                 .when(highlighted, |b| b.bg(rgb(t.selected)))
                 .child(
                     t.button("search-new-chat", self.t(Key::New), false)
