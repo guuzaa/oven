@@ -32,6 +32,39 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
     assert!(!highlighted("project-row-0"));
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn session_tree_ends_at_the_last_visible_chat_after_loading_more(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, _| {
+        let root = d.active_chat().unwrap().root.clone();
+        d.sidebar.activate(&root);
+        for i in 0..7 {
+            d.sidebar.remember(
+                root.clone(),
+                i.to_string(),
+                runtime::SavedChat {
+                    title: format!("Chat {i}"),
+                    custom_title: None,
+                    modified: SystemTime::UNIX_EPOCH,
+                },
+            );
+        }
+    });
+    let check_end = |ui: &mut Ui, selector| {
+        ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+        let row = ui.cx.debug_bounds(selector).unwrap();
+        let end = ui.cx.debug_bounds("session-tree-end").unwrap();
+        assert_eq!(end.top(), row.top());
+        assert_eq!(end.bottom(), row.center().y);
+    };
+    check_end(&mut ui, "session-row-5");
+    let more = ui.cx.debug_bounds("more-sessions").unwrap();
+    ui.cx.simulate_click(more.center(), Default::default());
+    check_end(&mut ui, "session-row-6");
+    assert!(ui.cx.debug_bounds("more-sessions").is_none());
+}
+
 #[gpui::test]
 fn resuming_an_older_session_preserves_order_until_a_message_arrives(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {

@@ -5,6 +5,41 @@ use super::super::{
     sidebar::SearchTarget,
 };
 
+enum SessionRow {
+    Search,
+    Tree { last: bool },
+}
+
+fn session_branch(t: Theme, selected: bool, last: bool) -> Div {
+    let line = rgb(t.ink).opacity(0.12);
+    let branch = if selected {
+        rgb(t.ink).opacity(0.42)
+    } else {
+        line
+    };
+    // Align the 1px trunk with the folder icon centered at 16.5px.
+    column()
+        .absolute()
+        .left(px(16.))
+        .top_0()
+        .bottom_0()
+        .w(px(10.))
+        .child(
+            div()
+                .h(relative(0.5))
+                .border_l_1()
+                .border_b_1()
+                .border_color(branch)
+                .when(last, |b| {
+                    b.rounded_bl(px(4.))
+                        .debug_selector(|| "session-tree-end".into())
+                }),
+        )
+        .when(!last, |b| {
+            b.child(div().flex_1().border_l_1().border_color(line))
+        })
+}
+
 fn visible_sessions<T>(
     items: &[T],
     limit: usize,
@@ -358,7 +393,12 @@ impl Desktop {
                         .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
                 )
         } else {
-            self.session_row(row, group.chats[row - start - 1].clone(), true, cx)
+            self.session_row(
+                row,
+                group.chats[row - start - 1].clone(),
+                SessionRow::Search,
+                cx,
+            )
         }
     }
 
@@ -414,18 +454,24 @@ impl Desktop {
             }
             let limit = self.sidebar.session_limit(&group.root);
             let mut shown = 0;
-            for (j, item) in visible_sessions(&group.chats, limit, |item| {
+            let mut sessions = visible_sessions(&group.chats, limit, |item| {
                 matches!(item.target, Target::Live(id) if self.active == Some(id))
                     || self.sidebar.status(&item.target, &self.chats).is_some()
                     || self.sidebar.unread(&item.target, &self.chats).is_some()
-            }) {
-                folder = folder.child(self.session_row(j, item.clone(), false, cx));
+            })
+            .peekable();
+            while let Some((j, item)) = sessions.next() {
+                let row = SessionRow::Tree {
+                    last: sessions.peek().is_none(),
+                };
+                folder = folder.child(self.session_row(j, item.clone(), row, cx));
                 shown += 1;
             }
             if shown < group.chats.len() {
                 let root = group.root.clone();
                 folder = folder.child(
                     t.control("more-sessions")
+                        .debug_selector(|| "more-sessions".into())
                         .justify_start()
                         .px_2()
                         .gap_2()
@@ -447,9 +493,10 @@ impl Desktop {
         &self,
         index: usize,
         item: std::rc::Rc<Item>,
-        search_result: bool,
+        row: SessionRow,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let search_result = matches!(row, SessionRow::Search);
         let t = if search_result {
             self.theme
         } else {
@@ -506,6 +553,10 @@ impl Desktop {
             .gap_1()
             .text_color(rgb(if selected { t.ink } else { t.muted }))
             .when(selected, |b| b.bg(rgb(t.selected)))
+            .children(match row {
+                SessionRow::Tree { last } => Some(session_branch(t, selected, last)),
+                SessionRow::Search => None,
+            })
             .child(
                 div()
                     .flex_1()
