@@ -173,11 +173,7 @@ impl RichText {
                         ..Default::default()
                     }),
                     background_color: inline.then(|| rgb(t.faint).into()),
-                    color: if inline {
-                        Some(rgb(t.brand).into())
-                    } else {
-                        quoted.then(|| rgb(t.muted).into())
-                    },
+                    color: quoted.then(|| rgb(t.muted).into()),
                     ..Default::default()
                 },
             ));
@@ -494,6 +490,7 @@ mod tests {
         let cells = &table.rows[1];
         assert_eq!(&cells[0].text[cells[0].styles[0].0.clone()], "中文");
         assert_eq!(cells[1].text, "a|b");
+        assert_eq!(cells[2].styles[0].1.color, None);
         assert!(cells[2].styles[0].1.background_color.is_some());
         assert!(table.rows[2][1].text.is_empty());
         assert_eq!(&after.text[after.styles[0].0.clone()], "后文");

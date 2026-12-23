@@ -15,18 +15,15 @@ use std::ops::Range;
 use unicode_segmentation::GraphemeCursor;
 
 pub(super) fn selection_styles(styles: Styles, selected: Range<usize>, t: Theme) -> Styles {
-    background(styles, selected, t.highlight, t)
+    background(styles, selected, t.highlight)
 }
 
-fn background(styles: Styles, selected: Range<usize>, color: u32, t: Theme) -> Styles {
+fn background(styles: Styles, selected: Range<usize>, color: u32) -> Styles {
     // Split at selection boundaries before assigning the background. GPUI
     // doesn't guarantee precedence when two highlights set the same color.
     combine_highlights(styles, [(selected.clone(), HighlightStyle::default())])
         .map(|(range, mut style)| {
             if selected.contains(&range.start) {
-                if style.color == Some(rgb(t.brand).into()) {
-                    style.color = Some(rgb(t.ink).into());
-                }
                 style.background_color = Some(rgb(color).into());
             }
             (range, style)
@@ -589,7 +586,7 @@ impl Reading {
         let t = style.theme;
         if style.panel == Panel::Chat {
             for range in self.markers(index, &body) {
-                styles = background(styles, range, t.quote_marker(), t);
+                styles = background(styles, range, t.quote_marker());
             }
         }
         if let Some(range) = self

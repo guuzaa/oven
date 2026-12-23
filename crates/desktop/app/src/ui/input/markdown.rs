@@ -52,11 +52,9 @@ fn markdown_style(kind: Style, theme: Theme) -> HighlightStyle {
             style.font_weight = Some(FontWeight::SEMIBOLD);
             style.color = Some(rgb(if checked { theme.good } else { theme.muted }).into());
         }
-        Style::InlineCode => {
-            style.color = Some(rgb(theme.brand).into());
+        Style::InlineCode | Style::Code => {
             style.background_color = Some(rgb(theme.faint).into());
         }
-        Style::Code => style.background_color = Some(rgb(theme.faint).into()),
         Style::Syntax(_) => unreachable!(),
     }
     style

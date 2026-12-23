@@ -766,7 +766,8 @@ mod tests {
             }
         }
         assert_eq!(styles[1].1.font_weight, Some(gpui::FontWeight::BOLD));
-        assert_eq!(styles[3].1.color, Some(gpui::rgb(t.ink).into()));
+        assert_eq!(styles[3].1.color, None);
+        assert_eq!(styles[4].1.color, None);
         assert_eq!(
             styles[4].1.background_color,
             Some(gpui::rgb(t.faint).into())
