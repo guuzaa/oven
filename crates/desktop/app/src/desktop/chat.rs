@@ -21,7 +21,7 @@ use gpui::{App, Entity, FollowMode, ListAlignment, ListState, ScrollHandle, px};
 use oven_app::{AgentMode, AnswerResponse, AppPhase, Command, Delivery, Input, UserResponse};
 use oven_client::TurnEnd;
 use panels::{Panel, PanelNavigation};
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::VecDeque, path::PathBuf, sync::Arc};
 use tokio::sync::mpsc;
 
 #[derive(Default)]
@@ -70,6 +70,13 @@ impl Composer {
     }
 }
 
+struct Submission {
+    // None once confirmed failed. Keep the draft until it can be restored.
+    command: Option<u64>,
+    before: usize,
+    draft: Fragment,
+}
+
 pub(super) struct Composer {
     pub(super) expanded: bool,
     pub(super) edit: Option<MessageEdit>,
@@ -78,7 +85,7 @@ pub(super) struct Composer {
     pub(super) mentions: mentions::Mentions,
     pub(super) draft: Entity<Field>,
     pub(super) last: String,
-    sent: Option<(usize, Fragment)>,
+    sent: VecDeque<Submission>,
     submission: Option<u64>,
 }
 pub(super) struct Chat {
@@ -209,7 +216,7 @@ impl Chat {
                 edit: None,
                 last: String::new(),
                 submission: None,
-                sent: None,
+                sent: Default::default(),
             },
         }
     }
@@ -284,6 +291,7 @@ impl Chat {
         self.dock.terminal.is_none()
             && !self.dock.unsaved(cx)
             && self.composer.edit.is_none()
+            && self.composer.sent.is_empty()
             && !self.notes.busy
             && self.notes.selected.is_none()
             && self.composer.draft.read(cx).items.is_empty()
@@ -347,6 +355,7 @@ impl Chat {
             frame.levels.phase.is_idle() && !frame.awaiting_turn && frame.queued_inputs.is_empty();
         let ended = frame.end != self.frame.end && frame.end.is_some();
         if settled
+            && self.composer.submission.is_none()
             && (ended
                 || self.frame.levels.phase.is_active()
                 || self.frame.awaiting_turn
@@ -357,7 +366,12 @@ impl Chat {
             } else {
                 frame.error.is_some()
             };
-            self.settle_submission(failed, frame.history.message_count, cx);
+            self.settle_submission(
+                failed,
+                frame.history.message_count,
+                &frame.failed_submissions,
+                cx,
+            );
         }
         if frame.pending.as_ref().map(|p| p.id) != previous {
             self.composer.expanded = false;
@@ -606,40 +620,54 @@ impl Chat {
     pub(super) fn showing_restored_draft(&self, cx: &App) -> bool {
         self.showing_draft()
             && self.error().is_some()
-            && self.composer.sent.is_none()
+            && self.composer.sent.is_empty()
             && (!self.composer.draft.read(cx).items.is_empty()
                 || !self.composer.last.is_empty()
                     && self.composer.draft.read(cx).text == self.composer.last)
     }
 
     pub(super) fn can_restore(&self, cx: &App) -> bool {
-        self.composer.sent.is_some()
+        self.composer
+            .sent
+            .front()
+            .is_some_and(|s| s.command.is_none())
             && !self.composer.draft.read(cx).importing()
             && self.composer.draft.read(cx).items.is_empty()
             && self.composer.draft.read(cx).text.is_empty()
     }
 
-    pub(super) fn settle_submission(&mut self, failed: bool, messages: usize, cx: &mut App) {
-        if failed
-            && self
-                .composer
-                .sent
-                .as_ref()
-                .is_some_and(|(before, _)| messages <= *before)
-        {
-            self.restore_submission(cx);
-        } else {
-            self.composer.sent = None;
+    pub(super) fn discard_submission(&mut self, cx: &mut App) {
+        if self.idle() && self.can_restore(cx) {
+            self.composer.sent.pop_front();
         }
+    }
+
+    pub(super) fn settle_submission(
+        &mut self,
+        failed: bool,
+        messages: usize,
+        failures: &[u64],
+        cx: &mut App,
+    ) {
+        // Rejections before a turn starts and detached chats only have a history count.
+        let last = self.composer.sent.back().and_then(|s| s.command);
+        self.composer.sent.retain_mut(|s| {
+            let Some(command) = s.command.take() else {
+                return true;
+            };
+            failures.contains(&command)
+                || failed && failures.is_empty() && Some(command) == last && messages <= s.before
+        });
+        self.restore_submission(cx);
     }
 
     pub(super) fn restore_submission(&mut self, cx: &mut App) {
         if self.can_restore(cx)
-            && let Some((_, attachments)) = self.composer.sent.take()
+            && let Some(Submission { draft, .. }) = self.composer.sent.pop_front()
         {
             self.composer.draft.update(cx, |f, cx| {
-                f.set(attachments.text, cx);
-                f.items = attachments.items;
+                f.set(draft.text, cx);
+                f.items = draft.items;
             });
         }
     }
@@ -778,7 +806,11 @@ impl Chat {
     pub(super) fn track_submission(&mut self, text: String, attachments: Fragment) {
         self.composer.expanded = false;
         self.composer.last = text;
-        self.composer.sent = Some((self.frame.history.message_count, attachments));
+        self.composer.sent.push_back(Submission {
+            command: Some(self.commands_sent),
+            before: self.frame.history.message_count,
+            draft: attachments,
+        });
         self.composer.submission = Some(self.commands_sent);
         self.list.set_follow_mode(FollowMode::Tail);
     }

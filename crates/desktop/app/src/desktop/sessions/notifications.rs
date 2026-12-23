@@ -32,7 +32,7 @@ impl Desktop {
             if let Some(i) = self.live_chat_id(&session.id) {
                 let chat = self.chats.get_mut(&i).unwrap();
                 if chat.detached() {
-                    chat.settle_submission(failed, session.message_count, cx);
+                    chat.settle_submission(failed, session.message_count, &[], cx);
                 }
             }
             self.notify_finished(&session.root, &session.id, failed, session.end, cx);

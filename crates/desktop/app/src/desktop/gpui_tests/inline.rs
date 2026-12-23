@@ -237,7 +237,7 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
             panic!()
         };
         assert_eq!(text, long);
-        chat.restore_submission(cx);
+        chat.settle_submission(true, 0, &[], cx);
         let field = chat.composer.draft.read(cx);
         assert!(matches!(
             &field.items[0].item,

@@ -5,7 +5,7 @@ use oven_app::{
     TurnEvent,
 };
 use oven_client::TurnEnd;
-use std::{sync::Arc, time::Instant};
+use std::{collections::HashMap, sync::Arc, time::Instant};
 
 fn error_caption(message: &str) -> Arc<Caption> {
     let detail = message.strip_prefix("agent error: ").unwrap_or(message);
@@ -39,6 +39,10 @@ pub struct Projection {
     // Interrupted deltas belong to this window only, never to persisted history.
     interrupted: Vec<(usize, Arc<Row>)>,
     submitted: Option<(InputId, Arc<Row>)>,
+    // A scheduled prompt can start a turn or join an existing tool step.
+    // Only a failed first request rolls back the prompt in the agent.
+    scheduled: HashMap<InputId, u64>,
+    first_request: Option<u64>,
     plugin_notice: Option<Arc<String>>,
 }
 impl Projection {
@@ -61,6 +65,7 @@ impl Projection {
             live: Default::default(),
             trace: Default::default(),
             commands_processed: 0,
+            failed_submissions: Default::default(),
             awaiting_turn: false,
             end: None,
             error: startup.map(|s| Arc::new(s.to_owned().into())),
@@ -77,6 +82,8 @@ impl Projection {
             history,
             interrupted: vec![],
             submitted: None,
+            scheduled: Default::default(),
+            first_request: None,
             plugin_notice: initial.plugin_notice,
         }
     }
@@ -104,6 +111,7 @@ impl Projection {
             } => {
                 self.frame.live.clear();
                 self.submitted = None;
+                self.first_request = None;
                 self.frame.awaiting_turn = false;
                 self.turn = Default::default();
             }
@@ -112,6 +120,7 @@ impl Projection {
                 // The watch channel can skip the idle frame between two turns.
                 self.frame.live.clear();
                 self.turn = Default::default();
+                self.first_request = self.scheduled.remove(&queued.id);
                 self.start_input(queued.clone());
             }
             AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
@@ -127,7 +136,10 @@ impl Projection {
                     if self.frame.recovering => {}
                 AgentEvent::TodosChanged { todos } => self.frame.levels.todos.clone_from(todos),
                 AgentEvent::Stream(event) => self.turn.stream(&mut self.frame.live, a.at, event),
-                AgentEvent::Turn(TurnEvent::UserAppended { text, .. }) => {
+                AgentEvent::Turn(TurnEvent::UserAppended { id, text }) => {
+                    if let Some(id) = id {
+                        self.scheduled.remove(id);
+                    }
                     live::finish_stream(&mut self.frame.live, None);
                     self.frame.live.push(Row::new(RowKind::User, text).at(a.at));
                 }
@@ -149,24 +161,34 @@ impl Projection {
                     stop: oven_app::StepStop::CandidateDiscarded,
                     ..
                 }) => {
+                    self.first_request = None;
                     self.frame.live = Default::default();
                     self.frame.response = None;
                     self.step_usage = None;
                 }
                 AgentEvent::Turn(TurnEvent::StepFinished { provider_ms, .. }) => {
+                    self.first_request = None;
                     self.frame.response = self.step_usage.take().map(|metrics| ResponseMetrics {
                         provider_ms: *provider_ms,
                         ..metrics
                     });
                 }
+                AgentEvent::Turn(TurnEvent::StepRejected { .. }) => self.first_request = None,
                 AgentEvent::Turn(TurnEvent::Failed { error, .. }) => {
+                    if let Some(command) = self.first_request.take() {
+                        Arc::make_mut(&mut self.frame.failed_submissions).push(command);
+                    }
                     self.turn.end = Some(TurnEnd::Failed(a.turn_id));
                     self.frame.error = Some(error_caption(&error.to_string()))
                 }
                 AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Cancelled { .. }) => {
+                    self.first_request = None;
                     self.turn.end = TurnEnd::from_event(a);
                 }
-                AgentEvent::Tool(event) => self.turn.tool(&mut self.frame.live, a.at, event),
+                AgentEvent::Tool(event) => {
+                    self.first_request = None;
+                    self.turn.tool(&mut self.frame.live, a.at, event);
+                }
                 _ => {}
             },
             _ => {}
@@ -189,6 +211,7 @@ impl Projection {
     }
 
     pub fn lagged(&mut self) {
+        self.first_request = None;
         self.frame.trace = Default::default();
         self.frame.recovering = true;
         self.frame.live = Default::default();
@@ -216,15 +239,28 @@ impl Projection {
 
     pub fn applied(&mut self, result: Result<CommandResult, String>) {
         self.frame.commands_processed += 1;
+        if !self.frame.failed_submissions.is_empty()
+            && self.frame.levels.phase.is_idle()
+            && !self.frame.awaiting_turn
+            && self.frame.queued_inputs.is_empty()
+        {
+            self.frame.failed_submissions = Default::default();
+        }
         self.frame.error = match result {
             Err(error) => Some(Arc::new(error.into())),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
+            Ok(CommandResult::Accepted(id)) => {
+                self.scheduled.insert(id, self.frame.commands_processed);
+                None
+            }
             Ok(CommandResult::Submitted(queued))
                 if matches!(
                     &queued.input,
                     Input::Edit { .. } | Input::Chat(_) | Input::Images { .. }
                 ) =>
             {
+                self.scheduled.clear();
+                self.first_request = Some(self.frame.commands_processed);
                 self.start_input(queued);
                 None
             }

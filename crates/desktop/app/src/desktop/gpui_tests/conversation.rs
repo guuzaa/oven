@@ -1003,3 +1003,183 @@ fn failed_first_request_restores_only_the_submitted_draft(cx: &mut TestAppContex
         });
     }
 }
+
+#[gpui::test]
+fn queued_disconnect_restores_only_unanswered_drafts(cx: &mut TestAppContext) {
+    use crate::model::Projection;
+    use crate::ui::input::inline::Item;
+    use oven_app::{
+        AgentError, AgentEvent, AgentEventEnvelope, AppEventKind, CommandResult, QueuedInput,
+        StepStop, TurnEvent,
+    };
+
+    for (first_fails, second_fails, after_tool) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
+        let mut ui = Ui::new(cx);
+        let (send, mut commands) = tokio::sync::mpsc::unbounded_channel();
+        ui.chat(|chat, _, cx| {
+            let mut state = fixture::state();
+            state.levels.provider.has_api_key = true;
+            let mut projection = Projection::new(state.clone(), None);
+            chat.tx = send;
+            chat.update(projection.snapshot(), cx);
+            let draft = chat.composer.draft.clone();
+            draft.update(cx, |f, cx| f.set("first".into(), cx));
+            chat.send(cx);
+            let Command::Submit { input } = commands.try_recv().unwrap() else {
+                panic!()
+            };
+            projection.applied(Ok(CommandResult::Submitted(QueuedInput::new(input))));
+            let first = TurnId::next();
+            state.levels.phase = AppPhase::Running { turn_id: first };
+            projection.reconcile(&state);
+            chat.update(projection.snapshot(), cx);
+
+            let quote = Item::Quote("example".into());
+            draft.update(cx, |f, cx| f.insert_item(quote.clone(), cx));
+            let second = draft.read(cx).text.clone();
+            chat.send(cx);
+            let Command::Schedule { input, .. } = commands.try_recv().unwrap() else {
+                panic!()
+            };
+            let queued = QueuedInput::new(input);
+            projection.applied(Ok(CommandResult::Accepted(queued.id)));
+            draft.update(cx, |f, cx| f.set("typing".into(), cx));
+
+            // Both requests can finish before the next GPUI frame.
+            let event = |turn_id, turn| {
+                AppEventKind::Agent(AgentEventEnvelope {
+                    agent_id: state.levels.agent_id,
+                    turn_id,
+                    elapsed_ms: 0,
+                    at: 0,
+                    event: AgentEvent::Turn(turn),
+                })
+            };
+            let finish = |id, failed| {
+                event(
+                    id,
+                    if failed {
+                        TurnEvent::Failed {
+                            error: AgentError::from("connection lost"),
+                            duration_ms: 0,
+                        }
+                    } else {
+                        TurnEvent::Completed {
+                            usage: Default::default(),
+                            duration_ms: 0,
+                        }
+                    },
+                )
+            };
+            if after_tool {
+                projection.event(&event(
+                    first,
+                    TurnEvent::StepFinished {
+                        index: 1,
+                        stop: StepStop::ToolUse,
+                        sources: vec![],
+                        provider_ms: 0,
+                    },
+                ));
+                projection.event(&event(
+                    first,
+                    TurnEvent::UserAppended {
+                        id: Some(queued.id),
+                        text: second.clone(),
+                    },
+                ));
+                projection.event(&finish(first, true));
+            } else {
+                projection.event(&finish(first, first_fails));
+                projection.event(&AppEventKind::InputStarted(queued));
+                projection.event(&finish(TurnId::next(), second_fails));
+            }
+            state.levels.phase = AppPhase::Idle;
+            let committed = usize::from(!first_fails) + usize::from(!second_fails);
+            state.levels.session.id = Some("saved".into());
+            state.levels.session.persisted = true;
+            state.history = vec![
+                oven_app::HistoryEntry {
+                    message: Arc::new(oven_llm::Message::assistant_text("done")),
+                    timestamp: 0,
+                    model: None,
+                    thinking_ms: None,
+                };
+                2 * committed
+            ]
+            .into();
+            projection.reconcile(&state);
+            chat.update(projection.snapshot(), cx);
+            assert!(chat.idle());
+            assert_eq!(draft.read(cx).text, "typing");
+            #[cfg(debug_assertions)]
+            if first_fails != second_fails {
+                return;
+            }
+            // A new refusal must not replace the earlier recoverable drafts.
+            if first_fails && second_fails {
+                chat.send(cx);
+                assert!(matches!(commands.try_recv(), Ok(Command::Submit { .. })));
+                projection.applied(Err("offline".into()));
+                projection.reconcile(&state);
+                chat.update(projection.snapshot(), cx);
+            } else {
+                draft.update(cx, |f, cx| f.set(String::new(), cx));
+                chat.restore_submission(cx);
+            }
+            if first_fails {
+                assert_eq!(draft.read(cx).text, "first");
+                draft.update(cx, |f, cx| f.set(String::new(), cx));
+                chat.restore_submission(cx);
+            }
+            if second_fails {
+                assert_eq!(draft.read(cx).items[0].item, quote);
+                draft.update(cx, |f, cx| f.set(String::new(), cx));
+            }
+            if first_fails && second_fails {
+                chat.restore_submission(cx);
+                assert_eq!(draft.read(cx).text, "typing");
+                draft.update(cx, |f, cx| f.set(String::new(), cx));
+            }
+            assert!(draft.read(cx).text.is_empty());
+            assert!(!chat.can_restore(cx));
+            assert!(commands.try_recv().is_err());
+        });
+        #[cfg(debug_assertions)]
+        if first_fails != second_fails {
+            check_draft_recovery(&mut ui, first_fails);
+            assert!(commands.try_recv().is_err());
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn check_draft_recovery(ui: &mut Ui, restore: bool) {
+    let click = |ui: &mut Ui, selector: &'static str| {
+        let bounds = ui.cx.debug_bounds(selector).expect(selector);
+        ui.cx.simulate_click(bounds.center(), Default::default());
+    };
+    assert!(ui.cx.debug_bounds("restore-draft").is_none());
+    ui.chat(|chat, _, cx| {
+        chat.composer
+            .draft
+            .update(cx, |f, cx| f.set(String::new(), cx))
+    });
+    assert!(ui.cx.debug_bounds("restore-draft").is_some());
+    click(ui, "dismiss-error");
+    assert!(ui.cx.debug_bounds("restore-draft").is_some());
+    if restore {
+        click(ui, "restore-draft");
+        ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).text, "first"));
+    } else {
+        click(ui, "discard-draft");
+        ui.chat(|chat, _, cx| assert!(chat.can_drop_local_state(cx)));
+    }
+    assert!(ui.cx.debug_bounds("restore-draft").is_none());
+}

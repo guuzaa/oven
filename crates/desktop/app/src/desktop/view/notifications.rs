@@ -180,27 +180,44 @@ impl Desktop {
     }
 
     fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
-        let message = c.error()?.render(self.lang);
-        let max_height = if c.pending().is_some() { 34. } else { 64. };
-        let mut alert = self
-            .error_bar("issue", "copy-issue", message, max_height, cx)
-            .w_full()
-            .px_3()
-            .py_1();
-        if c.composer.edit.is_none() && c.can_restore(cx) && c.panel() == Panel::Chat && c.idle() {
-            alert =
-                alert.child(
-                    self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
-                        if c.idle() {
-                            c.restore_submission(cx);
-                        }
-                    }),
-                );
+        let restore =
+            c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Chat && c.idle();
+        let mut alert = if let Some(error) = c.error() {
+            let height = if c.pending().is_some() { 34. } else { 64. };
+            self.error_bar("issue", "copy-issue", error.render(self.lang), height, cx)
+                .w_full()
+        } else if restore {
+            bar()
+                .bg(rgb(self.theme.page))
+                .child(self.theme.muted(self.t(Key::ReplyInterrupted)))
+        } else {
+            return None;
+        };
+        if restore {
+            alert = alert.child(
+                self.action("restore", self.t(Key::Restore), false, cx, |c, cx| {
+                    if c.idle() {
+                        c.restore_submission(cx);
+                    }
+                })
+                .debug_selector(|| "restore-draft".into()),
+            );
         }
-        Some(alert.child(
+        let close = if c.error().is_some() {
             self.action("clear", self.t(Key::Dismiss), false, cx, |c, _| {
                 c.dismiss_error()
-            }),
-        ))
+            })
+            .debug_selector(|| "dismiss-error".into())
+        } else {
+            self.action(
+                "discard-draft",
+                self.t(Key::DiscardEdits),
+                false,
+                cx,
+                Chat::discard_submission,
+            )
+            .debug_selector(|| "discard-draft".into())
+        };
+        Some(alert.px_3().py_1().child(close))
     }
 }

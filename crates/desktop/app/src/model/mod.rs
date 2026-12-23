@@ -31,6 +31,8 @@ pub struct Frame {
     // A new allocation identifies a new occurrence, even for identical messages.
     pub error: Option<Arc<Caption>>,
     pub commands_processed: u64,
+    // Command numbers survive coalesced frames and repeated, identical prompts.
+    pub failed_submissions: Arc<Vec<u64>>,
     pub awaiting_turn: bool,
     pub end: Option<oven_client::TurnEnd>,
     pub notice: Option<(String, Instant)>,
