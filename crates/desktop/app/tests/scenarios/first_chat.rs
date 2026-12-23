@@ -1,4 +1,6 @@
 use super::*;
+use crate::desktop::gpui_tests::fixture::Ui;
+use oven_app::{AppPhase, ModelChoice};
 
 #[gpui::test]
 fn headless_first_chat(cx: &mut TestAppContext) {
@@ -57,26 +59,7 @@ fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
     )?;
     run.step(
         "When setup succeeds and model search opens",
-        |desktop, _, cx| {
-            let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            if chat.setup.configuring {
-                return None;
-            }
-            assert_eq!(chat.panel(), Panel::Chat);
-            assert!(chat.setup.key.read(cx).text.is_empty());
-            assert!(
-                chat.frame
-                    .levels
-                    .models
-                    .iter()
-                    .any(|m| m.id == "fixture/second")
-            );
-            chat.open_model_menu(cx);
-            chat.model.update(cx, |f, cx| f.set("secon".into(), cx));
-            desktop.refocus = true;
-            Some(())
-        },
+        open_model_search_after_setup,
     )?;
     run.step("When the second model is selected", |desktop, w, cx| {
         let active = desktop.active?;
@@ -120,6 +103,68 @@ fn first_chat(run: &mut Scenario) -> anyhow::Result<()> {
         Some(())
     })?;
     Ok(())
+}
+
+fn open_model_search_after_setup(
+    desktop: &mut Desktop,
+    _: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> Option<()> {
+    let active = desktop.active?;
+    let chat = desktop.chats.get_mut(&active)?;
+    // The setup notice can arrive one frame before the worker returns to Idle.
+    if !chat.idle() {
+        return None;
+    }
+    assert_eq!(chat.panel(), Panel::Chat);
+    assert!(chat.setup.key.read(cx).text.is_empty());
+    assert!(
+        chat.frame
+            .levels
+            .models
+            .iter()
+            .any(|m| m.id == "fixture/second")
+    );
+    chat.open_model_menu(cx);
+    chat.model.update(cx, |f, cx| f.set("secon".into(), cx));
+    desktop.refocus = true;
+    Some(())
+}
+
+#[gpui::test]
+fn first_chat_waits_for_idle_after_setup_notice(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    // Keep the worker channel open so idle() checks the runtime phase.
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, cx| {
+        chat.tx = tx;
+        chat.switch_panel(Panel::Setup);
+        chat.setup.configuring = true;
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Preparing;
+        frame.levels.provider.has_api_key = true;
+        frame.levels.models.push(ModelChoice {
+            id: "fixture/second".into(),
+            provider: "fixture".into(),
+            effort_support: Default::default(),
+        });
+        frame.notice = Some(("provider updated".into(), Instant::now()));
+        chat.update(frame, cx);
+        assert!(!chat.setup.configuring);
+        assert_eq!(chat.panel(), Panel::Chat);
+    });
+
+    assert!(ui.step(open_model_search_after_setup).is_none());
+    ui.chat(|chat, _, cx| {
+        assert!(!chat.model_menu);
+        let mut frame = chat.frame.clone();
+        frame.levels.phase = AppPhase::Idle;
+        chat.update(frame, cx);
+    });
+    assert!(ui.step(open_model_search_after_setup).is_some());
+    ui.step(|desktop, w, cx| {
+        assert!(select_second_model(desktop, desktop.active.unwrap(), w, cx));
+    });
 }
 
 fn send_and_observe(run: &mut Scenario) -> anyhow::Result<()> {
