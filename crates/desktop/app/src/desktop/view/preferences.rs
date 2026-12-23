@@ -1,6 +1,7 @@
 mod mcp;
 mod memory;
 mod providers;
+mod shortcuts;
 
 pub(super) use providers::provider_choices;
 
@@ -67,6 +68,19 @@ impl Desktop {
                 self.note_detail(c, n.selected?, w, cx),
                 n.editing && !n.importing,
             )
+        } else if self.preferences.section == Some(Section::Keybindings) {
+            let editor = self
+                .preferences
+                .shortcuts
+                .as_ref()
+                .filter(|e| e.dialog_open())?;
+            let title = match editor.target {
+                Some((id, slot)) if slot == editor.map.keys(id).len() => Key::ShortcutAdd,
+                Some(_) => Key::ShortcutEdit,
+                None if editor.capture.is_some() => Key::ShortcutFind,
+                None => Key::Shortcuts,
+            };
+            (title, self.shortcut_change(editor, cx), false)
         } else if self.preferences.section == Some(Section::Mcp) {
             let ext = self
                 .preferences
@@ -156,6 +170,7 @@ impl Desktop {
             let icon = match section {
                 Section::About => Icon::About,
                 Section::General => Icon::Gear,
+                Section::Keybindings => Icon::Input,
                 Section::Models => Icon::Agent,
                 Section::Config => Icon::Settings,
                 Section::Mcp => Icon::Server,
@@ -195,6 +210,7 @@ impl Desktop {
                 }
                 column().child(t.muted(self.t(Key::ChooseHint)))
             }
+            Some(Section::Keybindings) => return page.child(self.shortcut_settings(w, cx)),
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
             Some(section @ (Section::Mcp | Section::Skills)) => {

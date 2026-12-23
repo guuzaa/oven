@@ -8,6 +8,16 @@ and owns persistence.
 [oven-cli](oven-cli.md) opens the session and calls the library’s only public
 function, `oven_tui::run(app)`, to start the terminal event loop.
 
+## Keyboard shortcuts
+
+In Oven Desktop, go to **Settings → Keyboard shortcuts → TUI** to change
+send, newline, mode switching, image paste and preview, or the plugin review
+shortcut. The TUI loads the `[tui]` overrides from `~/.oven/keybindings.toml`
+at startup. Enter `/reload-keys` to apply edits without restarting.
+If validation fails, the previous bindings stay active. Approval, question
+and exit controls keep their original behavior. See the
+[shortcut reference](keybindings.md) for defaults and examples.
+
 ## JavaScript commands and plugins
 
 Use `/plugins` to list installed plugins and `/plugins inspect <id>` to review the source or diff and requested capabilities. With an empty composer, Ctrl+Y fills in the action for the displayed snapshot. Check the command and press Enter to submit it. Use `/plugins close` to dismiss the review.

@@ -89,14 +89,14 @@ impl Desktop {
         } else {
             (Icon::RightPanel, Key::ShowWorkspace)
         };
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘ ⇧ B"
-        } else {
-            "Ctrl Shift B"
-        };
+        let shortcut = bindings::current(cx).primary(Shortcut::Workspace);
         t.panel_toggle(
             selector,
-            format!("{} · {shortcut}", self.t(label)),
+            if shortcut.is_empty() {
+                self.t(label).to_string()
+            } else {
+                format!("{} · {shortcut}", self.t(label))
+            },
             icon,
             open,
         )

@@ -6,6 +6,7 @@ use oven_app::AgentMode;
 use oven_app::AppLevels;
 use oven_app::FileMentions;
 use oven_app::ProviderView;
+use oven_app::keybindings::Shortcut;
 use ratatui::Frame;
 use ratatui::buffer::CellDiffOption;
 use ratatui::layout::Rect;
@@ -162,7 +163,7 @@ impl InputView {
         f: &mut Frame<'_>,
         area: Rect,
         state: &State,
-        hint: Option<&'static str>,
+        hint: Option<&str>,
         activity: Option<Line<'static>>,
         armed: bool,
     ) {
@@ -315,7 +316,18 @@ impl InputView {
         submit_command(text)
     }
 
+    #[cfg(test)]
     pub(crate) fn handle_key(&mut self, key: KeyEvent, state: &State) -> KeyResult {
+        let map = oven_app::keybindings::Keymap::defaults(oven_app::keybindings::Client::Tui);
+        self.handle_bound_key(key, state, crate::core::keys::action(&map, key))
+    }
+
+    pub(crate) fn handle_bound_key(
+        &mut self,
+        key: KeyEvent,
+        state: &State,
+        binding: Option<Shortcut>,
+    ) -> KeyResult {
         if self.setup.is_open() {
             return match self.setup.handle_key(key) {
                 SetupWizardAction::Handled => KeyResult::Handled,
@@ -378,8 +390,8 @@ impl InputView {
                 }
             };
         }
-        match key.code {
-            KeyCode::Enter if key.modifiers.contains(KeyModifiers::ALT) => {
+        match binding {
+            Some(Shortcut::TuiBreak) => {
                 self.edit(|area| {
                     area.insert_newline();
                 });
@@ -388,7 +400,7 @@ impl InputView {
             }
             // The UI needs both the caption and the attachment handles. It
             // clears this draft only after accepting the submission.
-            KeyCode::Enter if self.has_attachments() => {
+            Some(Shortcut::TuiSend) if self.has_attachments() => {
                 let text = self.caption();
                 KeyResult::Action(if state.busy {
                     Action::Queue(text)
@@ -396,7 +408,7 @@ impl InputView {
                     Action::Submit(text)
                 })
             }
-            KeyCode::Enter => {
+            Some(Shortcut::TuiSend) => {
                 let text = self.text().trim().to_string();
                 if text.is_empty() || (shell::is_active(&text) && shell::command(&text).is_none()) {
                     return KeyResult::Handled;
@@ -409,6 +421,7 @@ impl InputView {
                 self.clear();
                 result
             }
+            _ if key.code == KeyCode::Enter => KeyResult::Handled,
             _ => {
                 self.edit(|area| {
                     area.input(key);
@@ -671,7 +684,7 @@ fn draw_composer_border(
     f: &mut Frame<'_>,
     area: Rect,
     style: Style,
-    hint: Option<&'static str>,
+    hint: Option<&str>,
     activity: Option<Line<'static>>,
 ) -> Rect {
     if !fits_border(area) {

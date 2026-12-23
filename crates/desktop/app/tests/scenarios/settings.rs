@@ -163,6 +163,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         desktop.key(&key("escape"), w, cx);
         desktop.key(&key("down"), w, cx);
         desktop.key(&key("down"), w, cx);
+        desktop.key(&key("down"), w, cx);
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
@@ -351,4 +352,183 @@ fn after_restart(run: &mut Scenario) -> anyhow::Result<()> {
             Some(())
         },
     )
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn shortcut_editor_saves_and_reloads_without_triggering_recorded_actions(cx: &mut TestAppContext) {
+    use crate::desktop::commands::{self, bindings};
+    use oven_app::keybindings::{self, Client, Keymap, Shortcut};
+    isolated(cx, module_path!(), common::restart, |run| {
+        let path = keybindings::path().unwrap();
+        run.step("Open the shortcuts page", |d, _, cx| {
+            commands::install(cx);
+            d.show_settings(cx);
+            d.show_section(Section::Keybindings, cx);
+            Some(())
+        })?;
+        if !restarted() {
+            assert!(!path.exists());
+            run.click_setting("bind-app.settings-0", 0., 0.);
+            run.app.simulate_keystrokes("secondary-w");
+            run.step("Recording close must keep the window open", |d, _, _| {
+                let e = d.preferences.shortcuts.as_ref().unwrap();
+                assert_eq!(e.change.as_ref().unwrap().conflict, Some(Shortcut::Close));
+                Some(())
+            })?;
+            run.app.simulate_keystrokes("escape");
+            assert!(!path.exists());
+            run.click_setting("bind-app.settings-0", 0., 0.);
+            run.app.simulate_keystrokes("f6");
+            run.click_setting("save-key", 0., 0.);
+            run.step("The new binding is applied after saving", |d, _, cx| {
+                let e = d.preferences.shortcuts.as_ref().unwrap();
+                if e.busy {
+                    return None;
+                }
+                assert_eq!(e.status, Some(Key::ShortcutSaved));
+                assert_eq!(bindings::current(cx).primary(Shortcut::Settings), "F6");
+                Some(())
+            })?;
+        }
+        assert_eq!(
+            Keymap::load(Client::Desktop)
+                .unwrap()
+                .primary(Shortcut::Settings),
+            "F6"
+        );
+        run.step("Close settings", |d, _, cx| {
+            d.close_settings(cx);
+            Some(())
+        })?;
+        run.app.simulate_keystrokes("secondary-,");
+        run.step("Original shortcut is no longer bound", |d, _, _| {
+            assert!(!d.preferences.open);
+            Some(())
+        })?;
+        run.app.simulate_keystrokes("f6");
+        run.step("New shortcut works", |d, _, _| {
+            assert!(d.preferences.open);
+            Some(())
+        })?;
+        Ok(())
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn add_shortcut_dialog_can_cancel_retry_and_save_an_alternate_key(cx: &mut TestAppContext) {
+    use oven_app::keybindings::{self, Client, Keymap, Shortcut};
+    isolated(cx, module_path!(), common::project, |run| {
+        let path = keybindings::path().unwrap();
+        run.step("Open shortcut settings", |d, _, cx| {
+            d.show_settings(cx);
+            d.show_section(Section::Keybindings, cx);
+            Some(())
+        })?;
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        let add = run.app.debug_bounds("add-app.settings").unwrap();
+        run.click_setting("add-app.settings", 0., 0.);
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        let dialog = run.app.debug_bounds("settings-dialog").unwrap();
+        assert!(dialog.contains(&run.app.debug_bounds("cancel-key").unwrap().center()));
+        let body = run.app.debug_bounds("shortcut-dialog-body").unwrap();
+        assert!(dialog.contains(&body.center()) && body.size.height > px(60.));
+        assert_eq!(run.app.debug_bounds("add-app.settings"), Some(add));
+        run.app.simulate_keystrokes("a");
+        run.step("Invalid keys keep recording in the dialog", |d, _, _| {
+            let editor = d.preferences.shortcuts.as_ref()?;
+            assert!(editor.capture.is_some());
+            assert_eq!(editor.status, Some(Key::ShortcutInvalid));
+            Some(())
+        })?;
+        run.click_setting("settings-close", 0., 0.);
+        run.step("Close only the shortcut dialog", |d, _, _| {
+            assert_eq!(d.preferences.section, Some(Section::Keybindings));
+            assert!(!d.preferences.shortcuts.as_ref()?.dialog_open());
+            Some(())
+        })?;
+        run.click_setting("add-app.settings", 0., 0.);
+        run.app.simulate_keystrokes("f6");
+        run.click_setting("record-again", 0., 0.);
+        run.app.simulate_keystrokes("f7");
+        run.app.update(|w, cx| w.simulate_next_frame(cx));
+        let dialog = run.app.debug_bounds("settings-dialog").unwrap();
+        assert!(dialog.contains(&run.app.debug_bounds("save-key").unwrap().center()));
+        let body = run.app.debug_bounds("shortcut-dialog-body").unwrap();
+        assert!(dialog.contains(&body.center()) && body.size.height > px(60.));
+        assert!(!path.exists());
+        run.click_setting("save-key", 0., 0.);
+        run.step("Saving closes the dialog", |d, _, _| {
+            let editor = d.preferences.shortcuts.as_ref()?;
+            (!editor.dialog_open()).then_some(())
+        })?;
+        let saved = Keymap::load(Client::Desktop).unwrap();
+        let original = Keymap::defaults(Client::Desktop);
+        assert_eq!(
+            saved.primary(Shortcut::Settings),
+            original.primary(Shortcut::Settings)
+        );
+        let keys = saved.keys(Shortcut::Settings);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[1].label(), "F7");
+        Ok(())
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn editing_tui_shortcuts_preserves_desktop_overrides(cx: &mut TestAppContext) {
+    use oven_app::keybindings::{self, Client, Keymap, Shortcut};
+    isolated(cx, module_path!(), common::project, |run| {
+        let path = keybindings::path().unwrap();
+        std::fs::write(&path, "# keep this\n[desktop]\n\"view.usage\"=[]\n")?;
+        run.step("Open shortcut settings", |d, _, cx| {
+            d.show_settings(cx);
+            d.show_section(Section::Keybindings, cx);
+            Some(())
+        })?;
+        run.click_setting("shortcuts-tui", 0., 0.);
+        run.click_setting("bind-mode.next-0", 0., 0.);
+        run.app.simulate_keystrokes("f7");
+        run.click_setting("save-key", 0., 0.);
+        for (button, expected) in [
+            (None, "F7"),
+            (Some("undo-keys"), "Shift+Tab"),
+            (Some("undo-keys"), "F7"),
+            (Some("reset-keys"), "Shift+Tab"),
+        ] {
+            if let Some(button) = button {
+                run.click_setting(button, 0., 0.);
+                if button == "reset-keys" {
+                    run.click_setting("save-key", 0., 0.);
+                }
+            }
+            run.step("Only TUI mode changes", |d, _, cx| {
+                let editor = d.preferences.shortcuts.as_ref()?;
+                if editor.busy {
+                    return None;
+                }
+                assert_eq!(editor.status, Some(Key::ShortcutSaved));
+                assert_eq!(editor.map.primary(Shortcut::Mode), expected);
+                assert!(
+                    crate::desktop::commands::bindings::current(cx)
+                        .keys(Shortcut::Usage)
+                        .is_empty()
+                );
+                Some(())
+            })?;
+            assert_eq!(
+                Keymap::load(Client::Tui).unwrap().primary(Shortcut::Mode),
+                expected
+            );
+        }
+        let text = std::fs::read_to_string(path)?;
+        assert!(
+            text.contains("# keep this")
+                && text.contains("view.usage")
+                && !text.contains("mode.next")
+        );
+        Ok(())
+    });
 }

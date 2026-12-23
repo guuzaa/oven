@@ -937,3 +937,43 @@ fn indent_and_undo_keep_attachments_and_ime_offsets(cx: &mut TestAppContext) {
         assert_eq!(f.items[0].at, raw.len());
     });
 }
+
+#[gpui::test]
+fn custom_draft_keys_replace_old_dispatch_and_preserve_editing(cx: &mut TestAppContext) {
+    use crate::desktop::commands::bindings;
+    use oven_app::keybindings::{Client, Keymap};
+    let mut ui = Ui::new(cx);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    ui.chat(|chat, _, cx| {
+        chat.tx = tx;
+        chat.frame.levels.provider.has_api_key = true;
+        let map = Keymap::parse(
+            Client::Desktop,
+            r#"[desktop]
+"composer.compact.send"=["mod+enter"]
+"composer.compact.newline"=["enter","shift+enter"]
+"draft.strike"=["f8"]
+"view.sidebar"=[]
+"draft.bold"=["mod+k"]
+"#,
+        )
+        .unwrap();
+        bindings::apply(map, cx).unwrap();
+    });
+    ui.cx.simulate_input("One");
+    ui.cx
+        .simulate_keystrokes("secondary-a secondary-b secondary-shift-x");
+    ui.step(|d, _, cx| {
+        assert!(d.sidebar.open);
+        assert_eq!(d.active_chat().unwrap().composer.draft.read(cx).text, "One");
+    });
+    ui.cx.simulate_keystrokes("secondary-k");
+    ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).text, "**One**"));
+    ui.cx.simulate_keystrokes("secondary-z end enter");
+    ui.cx.simulate_input("Two");
+    assert!(rx.try_recv().is_err());
+    ui.cx.simulate_keystrokes("secondary-enter");
+    assert!(
+        matches!(rx.try_recv(), Ok(Command::Submit{input:oven_app::Input::Chat(text)}) if text=="One\nTwo")
+    );
+}

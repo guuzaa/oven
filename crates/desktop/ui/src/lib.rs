@@ -90,7 +90,7 @@ impl Theme {
             .text_color(rgb(self.muted))
             .child(label.into())
     }
-    pub fn shortcut(self, label: &'static str) -> Div {
+    pub fn shortcut(self, label: impl Into<SharedString>) -> Div {
         self.muted(label)
             .flex_shrink_0()
             .px_1()

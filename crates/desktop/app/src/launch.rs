@@ -79,7 +79,13 @@ pub(crate) fn run(
         } else {
             handle.block_on(onboarding.initial())
         };
-        (settings, runtime::preferences::pins(), onboarding)
+        let shortcuts = oven_app::keybindings::Keymap::load(oven_app::keybindings::Client::Desktop);
+        (
+            settings,
+            runtime::preferences::pins(),
+            onboarding,
+            shortcuts,
+        )
     });
     // GPUI enumerates Metal devices when it opens the first native window.
     // Start driver discovery alongside AppKit initialization, without picking
@@ -101,7 +107,7 @@ pub(crate) fn run(
         .run(move |cx| {
             cx.set_app_identity(APP_ID, "Oven");
             let app_ready = started.elapsed();
-            let ((lang, general, layout), pins, onboarding) = owner
+            let ((lang, general, layout), pins, onboarding, shortcuts) = owner
                 .rt
                 .block_on(preferences)
                 .expect("load desktop preferences");
@@ -111,6 +117,10 @@ pub(crate) fn run(
                 // Build the shared grammar registry off the first code block's render path.
                 let _ = limn::lang::all();
             });
+            match shortcuts {
+                Ok(map) => cx.set_global(crate::desktop::commands::bindings::Bindings(map)),
+                Err(e) => eprintln!("keybindings.toml · {e}"),
+            }
             crate::desktop::commands::install(cx);
             cx.set_global(lang);
             cx.set_global(general);

@@ -1,3 +1,5 @@
+use crate::desktop::commands::bindings::{current, pressed};
+use oven_app::keybindings::Shortcut as S;
 mod heading;
 
 use super::{
@@ -68,14 +70,13 @@ impl Field {
     pub(super) fn draft_key(
         &mut self,
         k: &Keystroke,
-        cmd: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.rich_draft() || k.modifiers.alt {
+        if !self.rich_draft() {
             return false;
         }
-        if k.key == "tab" && !k.modifiers.control && !k.modifiers.platform {
+        if k.key == "tab" && !k.modifiers.alt && !k.modifiers.control && !k.modifiers.platform {
             let Some(change) =
                 oven_editor::indent_list(&self.text, self.selection(), k.modifiers.shift)
             else {
@@ -84,14 +85,16 @@ impl Field {
             self.apply_change(change, w, cx);
             return true;
         }
-        if cmd && k.modifiers.shift {
-            let format = match k.key.as_str() {
-                "7" => Format::Ordered,
-                "8" => Format::Bullet,
-                "9" => Format::Task,
-                "x" if !self.selection().is_empty() => Format::Strike,
-                _ => return false,
-            };
+        if let Some(format) = [
+            (S::Ordered, Format::Ordered),
+            (S::Bullet, Format::Bullet),
+            (S::Task, Format::Task),
+            (S::Strike, Format::Strike),
+        ]
+        .into_iter()
+        .find_map(|(s, f)| {
+            (pressed(cx, k, s) && (s != S::Strike || !self.selection().is_empty())).then_some(f)
+        }) {
             self.apply_format(format, w, cx);
             return true;
         }
@@ -259,7 +262,7 @@ impl Field {
         self.changed(w, cx);
     }
 
-    pub(crate) fn format_bar(&self, field: &Entity<Self>, t: Theme, lang: Locale) -> Div {
+    pub(crate) fn format_bar(&self, field: &Entity<Self>, t: Theme, lang: Locale, cx: &App) -> Div {
         let mut row = ui::bar()
             .gap(px(2.))
             .debug_selector(|| "format-bar".into())
@@ -292,20 +295,21 @@ impl Field {
             let field = field.clone();
             let label = lang.get(label);
             let shortcut = match format {
-                Format::Bold => Some("B"),
-                Format::Italic => Some("I"),
-                Format::Code => Some("E"),
-                Format::Ordered => Some("Shift+7"),
-                Format::Bullet => Some("Shift+8"),
-                Format::Task => Some("Shift+9"),
-                Format::Strike => Some("Shift+X"),
+                Format::Bold => Some(S::Bold),
+                Format::Italic => Some(S::Italic),
+                Format::Code => Some(S::Code),
+                Format::Ordered => Some(S::Ordered),
+                Format::Bullet => Some(S::Bullet),
+                Format::Task => Some(S::Task),
+                Format::Strike => Some(S::Strike),
                 _ => None,
             };
-            let hint: SharedString = match shortcut {
-                Some(key) if cfg!(target_os = "macos") => format!("{label}  ⌘{key}").into(),
-                Some(key) => format!("{label}  Ctrl+{key}").into(),
-                None => label.into(),
-            };
+            let hint: SharedString = shortcut
+                .and_then(|s| current(cx).keys(s).first())
+                .map_or_else(
+                    || label.into(),
+                    |k| format!("{label}  {}", k.label()).into(),
+                );
             let icon = match icon {
                 Some(icon) => icon.draw(16.).text_color(rgb(t.ink)).into_any_element(),
                 None => div()
@@ -393,7 +397,7 @@ impl Field {
             point(start.x.max(bounds.left()), bounds.bottom().max(start.y)),
         );
         let bar = self
-            .format_bar(&cx.entity(), t, *cx.global::<Locale>())
+            .format_bar(&cx.entity(), t, *cx.global::<Locale>(), cx)
             .bg(rgb(t.page))
             .border_1()
             .border_color(rgb(t.line))

@@ -1,9 +1,11 @@
+use super::bindings::pressed;
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
     Chat, Desktop, Dropdown, Field, Locale, MODES, Panel, Section, preferences, runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
+use oven_app::keybindings::Shortcut as S;
 
 pub(in crate::desktop) fn backwards(k: &Keystroke) -> bool {
     k.key == "up" || (k.key == "tab" && k.modifiers.shift)
@@ -155,7 +157,7 @@ impl Desktop {
                 "c" if cmd && notes.selected.is_some() && !notes.editing => {
                     self.copy_note(id, cx);
                 }
-                "s" if cmd && notes.editing => self.save_note(false, cx),
+                _ if pressed(cx, k, S::Save) && notes.editing => self.save_note(false, cx),
                 "tab" if notes.editing => {
                     cycle_focus(&[&notes.description, &notes.body], k.modifiers.shift, w, cx);
                 }
@@ -165,15 +167,15 @@ impl Desktop {
             return;
         }
         if self.preferences.open {
-            self.preferences_key(k, cmd, w, cx);
+            self.preferences_key(k, w, cx);
             return;
         }
-        if cmd && k.modifiers.shift && k.key == "u" && !self.in_settings() {
+        if pressed(cx, k, S::Usage) && !self.in_settings() {
             self.show_usage(cx);
             cx.stop_propagation();
             return;
         }
-        if cmd && k.key == "," {
+        if pressed(cx, k, S::Settings) {
             self.show_settings(cx);
             cx.stop_propagation();
             return;
@@ -186,17 +188,17 @@ impl Desktop {
         if self.in_settings() && (cmd || !matches!(k.key.as_str(), "escape" | "tab" | "enter")) {
             return;
         }
-        if cmd && k.key == "f" {
+        if pressed(cx, k, S::Find) {
             self.show_search(w, cx);
             cx.stop_propagation();
             return;
         }
-        if cmd && k.key == "o" {
+        if pressed(cx, k, S::Open) {
             self.choose(cx);
             cx.stop_propagation();
             return;
         }
-        self.chat_key(k, cmd, w, cx);
+        self.chat_key(k, cmd, e.is_held, w, cx);
     }
     fn editor_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
@@ -280,13 +282,10 @@ impl Desktop {
         }
         cx.notify();
     }
-    fn preferences_key(
-        &mut self,
-        k: &Keystroke,
-        cmd: bool,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn preferences_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
+        if self.preferences.section == Some(Section::Keybindings) {
+            return self.shortcut_key(k, w, cx);
+        }
         if let Some(ext) = &self.preferences.extension
             && ext.editing
         {
@@ -302,7 +301,7 @@ impl Desktop {
                 return;
             }
             match k.key.as_str() {
-                "s" if cmd => self.save_extension(cx),
+                _ if pressed(cx, k, S::Save) => self.save_extension(cx),
                 "tab" => {
                     cycle_focus(&fields, k.modifiers.shift, w, cx);
                 }
@@ -386,7 +385,7 @@ impl Desktop {
                 }
             }
             _ if p.section != Some(Section::Config) => return,
-            "s" if cmd => self.config_task(true, cx),
+            _ if pressed(cx, k, S::Save) => self.config_task(true, cx),
             "enter"
                 if fields.is_some_and(|fields| {
                     fields.iter().any(|f| f.read(cx).focus.is_focused(w))
@@ -410,36 +409,59 @@ impl Desktop {
         cx.notify();
     }
 
-    fn chat_key(&mut self, k: &Keystroke, cmd: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn chat_key(
+        &mut self,
+        k: &Keystroke,
+        cmd: bool,
+        held: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(i) = self.active else { return };
         let c = self.chats.get_mut(&i).unwrap();
-        if k.key == "enter"
-            && c.composer.expanded
-            && c.pending().is_none()
+        if c.pending().is_none()
             && c.panel() == Panel::Chat
             && c.mode_cursor.is_none()
             && !c.model_menu
         {
-            if cmd && c.composer.edit.is_some() {
-                self.confirm_message_edit(cx);
-            } else if cmd {
-                self.chat_action(i, cx, Chat::send);
+            let (submit, newline) = if c.composer.expanded {
+                (S::ExpandedSend, S::ExpandedBreak)
             } else {
-                c.composer.input().update(cx, |field, cx| {
-                    field.draft_newline(k.modifiers.shift, w, cx);
-                });
+                (S::CompactSend, S::CompactBreak)
+            };
+            if pressed(cx, k, submit) {
+                cx.stop_propagation();
+                if held {
+                    return;
+                }
+                if c.composer.edit.is_some() {
+                    self.confirm_message_edit(cx);
+                } else {
+                    self.chat_action(i, cx, Chat::send);
+                }
+                cx.notify();
+                return;
             }
-            cx.stop_propagation();
-            cx.notify();
-            return;
+            if pressed(cx, k, newline) {
+                let literal = !c.composer.expanded || k.modifiers.shift;
+                c.composer
+                    .input()
+                    .update(cx, |field, cx| field.draft_newline(literal, w, cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if k.key == "enter" {
+                return;
+            }
         }
         if cmd {
             match k.key.as_str() {
-                "n" => {
+                _ if pressed(cx, k, S::New) => {
                     let root = c.root.clone();
                     self.open(root, None, cx)
                 }
-                "b" => self.toggle_sidebar(w, cx),
+                _ if pressed(cx, k, S::Sidebar) => self.toggle_sidebar(w, cx),
                 "c" if self.reading_focused(w) => {
                     self.copy_reading(None, cx);
                 }
@@ -487,14 +509,6 @@ impl Desktop {
                 if let Some(next) = cycle_focus(&fields, k.modifiers.shift, w, cx) {
                     c.setup.reveal(fields[next], w);
                 }
-            }
-            "enter"
-                if !k.modifiers.shift
-                    && c.panel() == Panel::Chat
-                    && c.composer.edit.is_some()
-                    && c.pending().is_none() =>
-            {
-                self.confirm_message_edit(cx);
             }
             "enter" if !k.modifiers.shift => {
                 self.chat_action(i, cx, Chat::send);

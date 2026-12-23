@@ -1,4 +1,6 @@
 //! Per-conversation workspace. A tab identifies a resource, never a layout position.
+use super::commands::bindings::pressed;
+use oven_app::keybindings::Shortcut as S;
 mod browser;
 mod files;
 mod terminal;
@@ -345,12 +347,13 @@ impl Desktop {
         } {
             return true;
         }
-        if k.key == "tab" && k.modifiers.control && !dock.tabs.is_empty() {
+        let prev = pressed(cx, k, S::PrevTab);
+        if (prev || pressed(cx, k, S::NextTab)) && !dock.tabs.is_empty() {
             let index = dock
                 .active
                 .as_ref()
                 .and_then(|active| dock.tabs.iter().position(|t| t == active));
-            if let Some(next) = keyboard::next_index(dock.tabs.len(), index, k.modifiers.shift) {
+            if let Some(next) = keyboard::next_index(dock.tabs.len(), index, prev) {
                 self.select_tool(Some(dock.tabs[next].clone()), w, cx);
             }
             return true;
@@ -401,7 +404,7 @@ impl Desktop {
             Some(Tool::Files) if !cmd && !k.modifiers.alt && !k.modifiers.control => {
                 self.explorer_key(&k.key, w, cx)
             }
-            Some(Tool::Document(path)) if cmd && k.key == "s" => {
+            Some(Tool::Document(path)) if pressed(cx, k, S::Save) => {
                 self.save_document(path.clone(), cx)
             }
             Some(Tool::Browser) if k.key == "enter" => self.navigate_browser(false, w, cx),

@@ -86,7 +86,9 @@ impl Theme {
     ) -> Div {
         let button = |id: &'static str, icon: Icon, key, shortcut: Option<&str>| {
             let label = lang.get(key);
-            let hint_text = shortcut.map_or_else(|| label.to_owned(), |s| format!("{label} · {s}"));
+            let hint_text = shortcut
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| label.to_owned(), |s| format!("{label} · {s}"));
             self.control(id)
                 .aria_label(label)
                 .tooltip(hint(self, hint_text))

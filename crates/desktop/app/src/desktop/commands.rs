@@ -1,6 +1,7 @@
 //! Shared desktop menu actions. GPUI validates each action against the focused element's
 //! dispatch path, so unavailable commands have no listener on that path.
 pub(super) mod app_menu;
+pub(crate) mod bindings;
 pub(super) mod keyboard;
 pub(super) mod menu;
 
@@ -69,52 +70,15 @@ const RELEASES: &str = "https://github.com/guuzaa/oven/releases";
 pub(crate) fn install(cx: &mut App) {
     let mac = cfg!(target_os = "macos");
     let bindings = [
-        ("secondary-,", Settings.boxed_clone()),
-        ("secondary-o", OpenFolder.boxed_clone()),
-        ("secondary-n", NewChat.boxed_clone()),
-        ("secondary-w", Close.boxed_clone()),
-        ("secondary-shift-r", Reveal.boxed_clone()),
-        ("secondary-f", Find.boxed_clone()),
-        ("secondary-b", Sidebar.boxed_clone()),
-        ("secondary-shift-b", ToggleWorkspace.boxed_clone()),
-        ("secondary-shift-u", Usage.boxed_clone()),
-        ("secondary-l", Model.boxed_clone()),
-        ("secondary-shift-i", Attach.boxed_clone()),
         ("secondary-z", Undo.boxed_clone()),
         ("secondary-shift-z", Redo.boxed_clone()),
         ("secondary-x", Cut.boxed_clone()),
         ("secondary-c", CopyText.boxed_clone()),
         ("secondary-v", Paste.boxed_clone()),
         ("secondary-a", SelectAll.boxed_clone()),
-        (
-            if mac { "ctrl-cmd-f" } else { "f11" },
-            FullScreen.boxed_clone(),
-        ),
-        (
-            if mac { "cmd-shift-/" } else { "f1" },
-            Link(DOCS).boxed_clone(),
-        ),
     ]
     .map(|(keys, action)| KeyBinding::load(keys, action, None, false, None, cx).unwrap());
     cx.bind_keys(bindings);
-    let selection = KeyBindingContextPredicate::Identifier("DraftSelection".into());
-    let formatting = [
-        ("secondary-b", DraftBold.boxed_clone()),
-        ("secondary-i", DraftItalic.boxed_clone()),
-        ("secondary-e", DraftCode.boxed_clone()),
-    ]
-    .map(|(keys, action)| {
-        KeyBinding::load(
-            keys,
-            action,
-            Some(selection.clone().into()),
-            false,
-            None,
-            cx,
-        )
-        .unwrap()
-    });
-    cx.bind_keys(formatting);
     if mac {
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
@@ -124,6 +88,14 @@ pub(crate) fn install(cx: &mut App) {
         ]);
     } else {
         cx.bind_keys([KeyBinding::new("ctrl-y", Redo, None)]);
+    }
+    let map = bindings::current(cx).clone();
+    if let Err(err) = bindings::apply(map, cx) {
+        eprintln!("keybindings.toml · {err}");
+        let _ = bindings::apply(
+            oven_app::keybindings::Keymap::defaults(oven_app::keybindings::Client::Desktop),
+            cx,
+        );
     }
     cx.on_action(|_: &Quit, cx| cx.quit())
         .on_action(|_: &Hide, cx| cx.hide())

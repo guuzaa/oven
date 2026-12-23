@@ -639,17 +639,18 @@ impl Field {
             k.modifiers.control && !k.modifiers.alt
         };
         let sel = self.selection();
-        if self.draft_key(k, cmd, w, cx) {
+        if self.draft_key(k, w, cx) {
             cx.stop_propagation();
             return;
         }
+        let edit = cmd && !k.modifiers.alt && !(k.modifiers.platform && k.modifiers.control);
         match (cmd, k.key.as_str()) {
-            (true, "z" | "y") if k.key == "z" || !cfg!(target_os = "macos") => {
+            (true, "z" | "y") if edit && (k.key == "z" || !shift && !cfg!(target_os = "macos")) => {
                 self.restore(shift || k.key == "y", w, cx)
             }
-            (true, "a") => self.select_all(w, cx),
-            (true, "v") => self.clipboard(Key::Paste, w, cx),
-            (true, "c" | "x") if !sel.is_empty() && !self.secret => {
+            (true, "a") if edit && !shift => self.select_all(w, cx),
+            (true, "v") if edit && !shift => self.clipboard(Key::Paste, w, cx),
+            (true, "c" | "x") if edit && !shift && !sel.is_empty() && !self.secret => {
                 self.clipboard(if k.key == "x" { Key::Cut } else { Key::Copy }, w, cx)
             }
             (_, "left" | "right") if word => {
@@ -728,7 +729,6 @@ impl Field {
             (false, "backspace" | "delete") => {
                 self.delete_adjacent(k.key == "delete", false, w, cx)
             }
-            (false, "enter") if shift && self.hint == Key::Draft => self.draft_newline(true, w, cx),
             (false, "enter")
                 if matches!(
                     self.hint,

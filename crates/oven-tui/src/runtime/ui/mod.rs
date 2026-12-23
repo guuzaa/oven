@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::EventStream;
 use futures::StreamExt;
+use oven_app::keybindings::{Client, Keymap, Shortcut};
 use oven_app::{
     AnswerResponse, App, AppEvent, AppPhase, AppState, Command, CommandResult, Delivery, Input,
     UserRequestId, UserResponse,
@@ -32,7 +33,11 @@ const EVENT_BATCH: usize = 64;
 
 mod images;
 
+const RELOAD_KEYS: &str = "/reload-keys";
+
 pub struct Ui {
+    bindings: Keymap,
+    hints: std::collections::BTreeMap<&'static str, String>,
     plugins: Arc<Vec<oven_app::PluginInfo>>,
     review: Option<Arc<oven_app::PluginReview>>,
     plugin_notice: Option<Arc<String>>,
@@ -79,6 +84,10 @@ impl Ui {
         );
         commands.extend([
             (
+                RELOAD_KEYS.trim_start_matches('/').into(),
+                "Reload keyboard shortcuts.".into(),
+            ),
+            (
                 "preview".into(),
                 "Preview image N from the draft or latest image message.".into(),
             ),
@@ -86,7 +95,7 @@ impl Ui {
             ("detach".into(), "Remove an image by number.".into()),
             (
                 "paste-image".into(),
-                "Attach clipboard images or copied image files (Ctrl+V).".into(),
+                "Attach clipboard images or copied image files.".into(),
             ),
         ]);
         commands
@@ -133,6 +142,8 @@ impl Ui {
             status.set_reply(notice.to_string());
         }
         let mut ui = Self {
+            bindings: Keymap::defaults(Client::Tui),
+            hints: Default::default(),
             plugins: snapshot.plugins,
             review: None,
             plugin_notice: snapshot.plugin_notice.clone(),
@@ -172,7 +183,25 @@ impl Ui {
         self.rewinding = false;
     }
 
+    fn apply_keymap(&mut self, map: Keymap) {
+        self.hints = draw::custom_hints(&map);
+        self.bindings = map;
+    }
+
+    fn reload_keys(&mut self, notify: bool) {
+        match Keymap::load(Client::Tui) {
+            Ok(map) => {
+                self.apply_keymap(map);
+                if notify {
+                    self.status.set_reply("Keyboard shortcuts reloaded.".into());
+                }
+            }
+            Err(e) => self.status.set_reply(format!("keybindings.toml · {e}")),
+        }
+    }
+
     pub async fn run(mut self) -> io::Result<()> {
+        self.reload_keys(false);
         self.reload_history();
         let mut terminal = terminal::setup()?;
         let result = self.event_loop(&mut terminal).await;
@@ -332,9 +361,11 @@ impl Ui {
                     .is_some_and(|last| Arc::ptr_eq(last, review))
             {
                 self.transcript.show_plugins(&review.text);
-                if review.action.is_some() {
-                    self.transcript
-                        .show_plugins("Ctrl+Y fills the plugin action · Enter confirms");
+                if review.action.is_some() && !self.bindings.keys(Shortcut::Plugin).is_empty() {
+                    self.transcript.show_plugins(&format!(
+                        "{} fills the plugin action",
+                        self.bindings.primary(Shortcut::Plugin)
+                    ));
                 }
             }
             self.review = state.plugin_review.clone();

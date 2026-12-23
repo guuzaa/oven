@@ -19,10 +19,12 @@ pub(in crate::desktop) mod transcript;
 mod usage;
 mod workspace;
 
+use super::commands::bindings;
 use super::*;
 use crate::model::{Row, RowKind};
 use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
+use oven_app::keybindings::Shortcut;
 
 fn local_timestamp(ms: u64, format: &str) -> Option<String> {
     // Legacy history entries use zero when the timestamp is unknown.
@@ -143,14 +145,11 @@ impl Desktop {
 
     fn utility_buttons(&self, cx: &Context<Self>) -> Div {
         let t = self.sidebar_theme();
-        let (settings, usage) = if cfg!(target_os = "macos") {
-            ("⌘ ,", "⌘ ⇧ U")
-        } else {
-            ("Ctrl ,", "Ctrl Shift U")
-        };
+        let settings = bindings::current(cx).primary(Shortcut::Settings);
+        let usage = bindings::current(cx).primary(Shortcut::Usage);
         t.utilities(
             self.lang,
-            Some((settings, usage)),
+            Some((&settings, &usage)),
             self.in_settings(),
             |settings, usage| {
                 (

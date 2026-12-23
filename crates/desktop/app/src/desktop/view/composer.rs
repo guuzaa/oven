@@ -423,8 +423,8 @@ impl Desktop {
             .aria_label(self.t(label))
             .tooltip(ui::hint(
                 t,
-                if c.composer.expanded && hint == Key::Keys && c.showing_draft() {
-                    self.editor_keys()
+                if hint == Key::Keys && c.pending().is_none() {
+                    self.editor_keys(c.composer.expanded, cx)
                 } else {
                     self.t(hint).to_owned()
                 },
@@ -451,15 +451,22 @@ impl Desktop {
             cx.notify();
         }))
     }
-    fn editor_keys(&self) -> String {
-        self.t(Key::EditorKeys).replace(
-            "{send}",
-            if cfg!(target_os = "macos") {
-                "⌘ Enter"
-            } else {
-                "Ctrl+Enter"
-            },
-        )
+    fn editor_keys(&self, expanded: bool, cx: &App) -> String {
+        let map = bindings::current(cx);
+        let (send, newline) = if expanded {
+            (Shortcut::ExpandedSend, Shortcut::ExpandedBreak)
+        } else {
+            (Shortcut::CompactSend, Shortcut::CompactBreak)
+        };
+        [(send, Key::Send), (newline, Key::ShortcutNewline)]
+            .into_iter()
+            .filter_map(|(id, label)| {
+                map.keys(id)
+                    .first()
+                    .map(|k| format!("{} {}", k.label(), self.t(label)))
+            })
+            .collect::<Vec<_>>()
+            .join("   ·   ")
     }
 
     fn editor_toolbar(&self, c: &Chat, cx: &App) -> Div {
@@ -467,7 +474,7 @@ impl Desktop {
         let field = c.composer.input();
         field
             .read(cx)
-            .format_bar(field, t, self.lang)
+            .format_bar(field, t, self.lang, cx)
             .child(Field::source_toggle(field, t, self.lang, cx))
             .pr(px(ACTION_SIZE))
             .w_full()
@@ -475,8 +482,12 @@ impl Desktop {
             .border_b_1()
             .border_color(rgb(t.line))
             .when(c.showing_draft(), |bar| {
-                bar.child(div().flex_1())
-                    .child(t.muted(self.editor_keys()).min_w_0().truncate().pr_1())
+                bar.child(div().flex_1()).child(
+                    t.muted(self.editor_keys(true, cx))
+                        .min_w_0()
+                        .truncate()
+                        .pr_1(),
+                )
             })
     }
 

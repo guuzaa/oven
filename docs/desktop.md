@@ -358,6 +358,22 @@ menu beside the model. Use ↑/↓ and Enter to choose, or Esc to dismiss.
 Agent and Plan can edit files and run commands. Ask can read the project
 and requests confirmation for command execution.
 
+### Keyboard shortcuts
+
+Go to **Settings → Keyboard shortcuts** to search for an action or press a
+key combination to find its current assignments. Select a key to replace it,
+use **+** to add an alternative, or remove a key with **×**. Check the
+preview and save. When two actions conflict, you can replace the other
+assignment or swap compatible keys. Esc cancels recording.
+
+Desktop shortcuts update immediately. Choose **TUI** to edit terminal
+shortcuts and run `/reload-keys` in an existing TUI session. Oven creates
+`~/.oven/keybindings.toml` on the first change. Resetting one client keeps
+the other client's overrides. See the [shortcut reference](keybindings.md)
+for the complete inventory and file format.
+
+The following table lists defaults.
+
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Open a folder | ⌘O | Ctrl+O |

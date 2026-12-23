@@ -184,11 +184,7 @@ impl Render for Transcript {
 impl Desktop {
     pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘ O"
-        } else {
-            "Ctrl O"
-        };
+        let shortcut = bindings::current(cx).primary(Shortcut::Open);
         column()
             .flex_1()
             .items_center()

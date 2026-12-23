@@ -1549,3 +1549,47 @@ async fn live_workflow_label_tracks_the_app_snapshot() {
     assert!(row_containing(terminal.backend().buffer(), "Review 4").is_none());
     ui.app.shutdown().await;
 }
+
+#[tokio::test]
+async fn customized_shortcuts_follow_input_scope_and_keep_prompt_enter() {
+    let root = tempdir::TempDir::new("oven-keys").unwrap();
+    let mut ui = test_ui(&root).await;
+    ui.apply_keymap(
+        Keymap::parse(
+            Client::Tui,
+            r#"[tui]
+"mode.next"=["f6"]
+"composer.send"=["f7"]
+"composer.newline"=["enter"]
+"image.preview"=[]
+"#,
+        )
+        .unwrap(),
+    );
+    let mode = ui.state.mode;
+    ui.handle_key(key(KeyCode::BackTab, KeyModifiers::NONE));
+    assert_eq!(ui.state.mode, mode);
+    let mut terminal = Terminal::new(TestBackend::new(88, 8)).unwrap();
+    terminal.draw(|f| ui.draw(f)).unwrap();
+    let screen = buffer_text(terminal.backend().buffer());
+    assert!(
+        screen.contains("F7 send") && screen.contains("F6 mode"),
+        "{screen}"
+    );
+    ui.handle_key(key(KeyCode::F(6), KeyModifiers::NONE));
+    assert_ne!(ui.state.mode, mode);
+    ui.input.set_text("hello");
+    ui.handle_key(key(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(!ui.input.is_blank());
+    assert_eq!(ui.input.height(80), 4);
+    ui.handle_key(key(KeyCode::F(7), KeyModifiers::NONE));
+    assert!(ui.input.is_blank());
+    assert!(matches!(
+        ui.outbox.last(),
+        Some(Outbox::Command(Command::Submit { .. }))
+    ));
+    ui.prompt = Some(answering_prompt());
+    ui.handle_key(key(KeyCode::F(7), KeyModifiers::NONE));
+    assert!(ui.prompt.is_some());
+    ui.app.shutdown().await;
+}

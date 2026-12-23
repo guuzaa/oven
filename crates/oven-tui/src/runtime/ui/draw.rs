@@ -1,3 +1,4 @@
+use oven_app::keybindings::{Keymap, Shortcut};
 use ratatui::Frame;
 use ratatui::text::Line;
 
@@ -10,6 +11,19 @@ use super::Ui;
 use super::prompt::OverlayPrompt;
 
 impl Ui {
+    fn composer_keys(&self, armed: bool) -> Option<&'static str> {
+        let hint = composer_hint(
+            &self.input,
+            self.prompt.as_ref(),
+            hint::Keys::resting(
+                self.esc_action(),
+                armed,
+                self.views.strip_band(self.strip_nav()),
+            ),
+        )?;
+        Some(hint)
+    }
+
     pub(super) fn draw(&mut self, f: &mut Frame<'_>) {
         let area = f.area();
         if let Some(preview) = &self.preview {
@@ -104,15 +118,9 @@ impl Ui {
             input.y += 1;
             input.height -= 1;
         }
-        let keys = composer_hint(
-            &self.input,
-            self.prompt.as_ref(),
-            hint::Keys::resting(
-                self.esc_action(),
-                armed,
-                self.views.strip_band(self.strip_nav()),
-            ),
-        );
+        let keys = self
+            .composer_keys(armed)
+            .map(|h| self.hints.get(h).map_or(h, String::as_str));
         if let Some(prompt) = &mut self.prompt {
             if let Some(answer) = prompt.answer_mut() {
                 answer.draw(
@@ -180,9 +188,48 @@ pub(super) fn composer_hint(
         }
     });
     match hint::composer(keys) {
-        Some(hint::IDLE) if input.has_attachments() => {
-            Some("alt-p preview · enter send · alt-enter newline")
-        }
+        Some(hint::IDLE) if input.has_attachments() => Some(PREVIEW_HINT),
         other => other,
     }
+}
+
+const PREVIEW_HINT: &str = "alt-p preview · enter send · alt-enter newline";
+
+pub(super) fn custom_hints(map: &Keymap) -> std::collections::BTreeMap<&'static str, String> {
+    [hint::IDLE, hint::REWIND, hint::BUSY, PREVIEW_HINT]
+        .into_iter()
+        .filter_map(|hint| bound_hint(map, hint).map(|text| (hint, text)))
+        .collect()
+}
+
+fn bound_hint(map: &Keymap, hint: &str) -> Option<String> {
+    let mut result = None;
+    for (action, phrase, verb) in [
+        (Shortcut::TuiSend, "enter send", "send"),
+        (Shortcut::TuiSend, "enter queue", "queue"),
+        (Shortcut::TuiBreak, "alt-enter newline", "newline"),
+        (Shortcut::Mode, "shift-tab mode", "mode"),
+        (Shortcut::Preview, "alt-p preview", "preview"),
+    ] {
+        if !hint.contains(phrase) {
+            continue;
+        }
+        let keys = map.keys(action);
+        if keys.len() == 1 && keys[0].to_string() == action.defaults()[0] {
+            continue;
+        }
+        let line = result.get_or_insert_with(|| hint.to_owned());
+        *line = line
+            .split(" · ")
+            .filter_map(|part| {
+                if part != phrase {
+                    Some(part.to_owned())
+                } else {
+                    keys.first().map(|k| format!("{} {verb}", k.label()))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+    }
+    result
 }

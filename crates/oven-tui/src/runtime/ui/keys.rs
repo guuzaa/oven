@@ -10,9 +10,10 @@ use ratatui::layout::Rect;
 
 use crate::core::component::{Action, KeyResult};
 use crate::core::esc::{ESC_CONFIRM_WINDOW, EscAction};
-use crate::core::keys::is_mode_toggle;
+use crate::core::keys::action;
 use crate::core::paste::{self, Burst};
 use crate::widgets::input::Overlay;
+use oven_app::keybindings::Shortcut;
 
 use super::prompt::{OverlayPrompt, PromptFlow};
 use super::{Outbox, Ui};
@@ -146,37 +147,35 @@ impl Ui {
             .take()
             .filter(|(until, _)| Instant::now() < *until)
             .map(|(_, action)| action);
+        let binding = action(&self.bindings, key);
         let result = match self.handle_prompt_key(key) {
             PromptFlow::Kept | PromptFlow::Closed => return false,
             PromptFlow::Free if self.views.focused_id().is_some() => {
                 self.handle_viewer_key(key, pending)
             }
             PromptFlow::Free => match key.code {
-                KeyCode::Char('y')
-                    if key.modifiers == KeyModifiers::CONTROL
-                        && self.input.is_blank()
-                        && !self.input.has_attachments()
-                        && self.input.overlay() == Overlay::None
-                        && self.review.as_ref().is_some_and(|r| r.action.is_some()) =>
+                _ if binding == Some(Shortcut::Plugin)
+                    && self.input.is_blank()
+                    && !self.input.has_attachments()
+                    && self.input.overlay() == Overlay::None
+                    && self.review.as_ref().is_some_and(|r| r.action.is_some()) =>
                 {
                     if let Some(command) = self.review.as_ref().and_then(|r| r.action.as_deref()) {
                         self.input.set_text(&format!("/plugins {command}"));
                     }
                     KeyResult::Handled
                 }
-                KeyCode::Char('p')
-                    if key.modifiers == KeyModifiers::ALT
-                        && self.input.overlay() == Overlay::None
-                        && self.input.has_attachments() =>
+                _ if binding == Some(Shortcut::Preview)
+                    && self.input.overlay() == Overlay::None
+                    && self.input.has_attachments() =>
                 {
                     if let Some(image) = self.input.image_near_cursor() {
                         self.show_image(image.clone());
                     }
                     KeyResult::Handled
                 }
-                KeyCode::Char('v')
-                    if key.modifiers == KeyModifiers::CONTROL
-                        && self.input.overlay() == Overlay::None =>
+                _ if binding == Some(Shortcut::PasteImage)
+                    && self.input.overlay() == Overlay::None =>
                 {
                     self.load_image(None);
                     KeyResult::Handled
@@ -184,7 +183,7 @@ impl Ui {
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     KeyResult::Action(Action::Quit)
                 }
-                _ if is_mode_toggle(key) => {
+                _ if binding == Some(Shortcut::Mode) => {
                     let state = self.state_rx.borrow();
                     let modes = &state.modes;
                     self.state.mode = modes
@@ -201,13 +200,20 @@ impl Ui {
                 }
                 KeyCode::Esc if self.input.overlay() == Overlay::None => self.handle_esc(pending),
                 // Plain Enter during rewind would submit before history is truncated.
-                KeyCode::Enter if self.rewinding && key.modifiers.is_empty() => KeyResult::Handled,
+                _ if self.rewinding
+                    && (binding == Some(Shortcut::TuiSend)
+                        || key.code == KeyCode::Enter && key.modifiers.is_empty()) =>
+                {
+                    KeyResult::Handled
+                }
                 _ => {
                     if key.modifiers.is_empty() && self.try_pick_agent(key.code) {
                         KeyResult::Handled
                     } else {
                         match self.transcript.handle_key(key, &self.state) {
-                            KeyResult::Ignored => self.input.handle_key(key, &self.state),
+                            KeyResult::Ignored => {
+                                self.input.handle_bound_key(key, &self.state, binding)
+                            }
                             other => other,
                         }
                     }
@@ -216,6 +222,13 @@ impl Ui {
         };
 
         match result {
+            KeyResult::Action(Action::Queue(ref text) | Action::Submit(ref text))
+                if text.trim() == super::RELOAD_KEYS && !self.input.has_attachments() =>
+            {
+                self.input.clear();
+                self.reload_keys(true);
+                false
+            }
             KeyResult::Ignored | KeyResult::Handled => false,
             KeyResult::Action(Action::Quit) => {
                 if !self.app.is_connected() {

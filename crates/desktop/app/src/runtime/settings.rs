@@ -1,4 +1,5 @@
 //! Edit only the desktop form's keys, leaving provider secrets and comments intact.
+pub mod shortcuts;
 use crate::i18n::Key;
 use oven_app::config::AppConfig;
 use std::{

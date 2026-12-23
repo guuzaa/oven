@@ -254,12 +254,12 @@ impl Desktop {
         if !actions.is_empty() {
             body = body.child(t.muted(self.t(Key::QuickActions)).px_2().py_1());
             for (i, key) in actions.into_iter().enumerate() {
-                let (icon, shortcut) = match (key, cfg!(target_os = "macos")) {
-                    (Key::New, true) => (Icon::New, "⌘ N"),
-                    (Key::New, false) => (Icon::New, "Ctrl+N"),
-                    (_, true) => (Icon::FolderOpen, "⌘ O"),
-                    (_, false) => (Icon::FolderOpen, "Ctrl+O"),
+                let (icon, action) = if key == Key::New {
+                    (Icon::New, Shortcut::New)
+                } else {
+                    (Icon::FolderOpen, Shortcut::Open)
                 };
+                let shortcut = bindings::current(cx).primary(action);
                 let selected = self.sidebar.search_target == Some(SearchTarget::Action(key));
                 body = body.child(
                     t.control(("quick-action", i))
@@ -270,7 +270,7 @@ impl Desktop {
                         .when(selected, |b| b.bg(rgb(t.selected)))
                         .child(icon.draw(16.))
                         .child(div().flex_1().child(self.t(key)))
-                        .child(t.shortcut(shortcut))
+                        .when(!shortcut.is_empty(), |row| row.child(t.shortcut(shortcut)))
                         .on_click(cx.listener(move |s, _, w, cx| s.run_search_action(key, w, cx))),
                 );
             }

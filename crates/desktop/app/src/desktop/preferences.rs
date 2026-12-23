@@ -2,6 +2,7 @@ pub(super) mod extensions;
 pub(super) mod mcp;
 pub(super) mod memory;
 pub(super) mod provider;
+pub(super) mod shortcuts;
 
 use super::{ChatId, Desktop, Field, Key, Locale, Panel, runtime};
 use gpui::{Context, Entity, Window};
@@ -12,6 +13,7 @@ use runtime::update::Update;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     General,
+    Keybindings,
     Models,
     Config,
     Plugins,
@@ -32,8 +34,9 @@ pub(super) const BROWSER_OPTIONS: [(Key, Key); 4] = [
 pub(super) const ABOUT_LINKS: [&str; 2] = [runtime::update::SITE, "https://github.com/guuzaa/oven"];
 
 impl Section {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::General,
+        Self::Keybindings,
         Self::Models,
         Self::Config,
         Self::Plugins,
@@ -55,6 +58,7 @@ impl Section {
         match self {
             Self::About => Key::About,
             Self::General => Key::General,
+            Self::Keybindings => Key::Shortcuts,
             Self::Models => Key::Settings,
             Self::Config => Key::UserConfig,
             Self::Mcp => Key::Mcp,
@@ -138,6 +142,7 @@ pub(super) struct ConfigForm {
 
 #[derive(Default)]
 pub(super) struct Preferences {
+    pub shortcuts: Option<shortcuts::Editor>,
     pub update: Update,
     pub extension: Option<extensions::Extensions>,
     pub section: Option<Section>,
@@ -371,6 +376,9 @@ impl Desktop {
         chat.open_panel(panel, preferences_open);
         self.close_dropdown(cx);
         self.preferences.extension = None;
+        if let Some(editor) = &mut self.preferences.shortcuts {
+            editor.cancel();
+        }
         self.preferences.open = false;
         self.refocus = true;
         cx.notify();
@@ -396,8 +404,12 @@ impl Desktop {
         self.leave_memory();
         self.close_dropdown(cx);
         self.preferences.extension = None;
+        if let Some(editor) = &mut self.preferences.shortcuts {
+            editor.cancel();
+        }
         self.preferences.section = Some(section);
         match section {
+            Section::Keybindings => self.open_shortcuts(oven_app::keybindings::Client::Desktop, cx),
             Section::Mcp | Section::Skills => self.load_extensions(section, cx),
             Section::Memory => self.reload_notes(cx),
             Section::Config if self.preferences.config.is_none() => self.config_task(false, cx),
@@ -419,6 +431,9 @@ impl Desktop {
             }
             self.leave_memory();
             if let Some(section) = self.preferences.section.take() {
+                if let Some(editor) = &mut self.preferences.shortcuts {
+                    editor.cancel();
+                }
                 self.close_dropdown(cx);
                 self.preferences.extension = None;
                 self.preferences.cursor =
@@ -477,6 +492,8 @@ impl Desktop {
                 self.refocus = true;
                 cx.notify();
             }
+        } else if self.preferences.section == Some(Section::Keybindings) && self.preferences.open {
+            self.edit_shortcuts(cx, shortcuts::Editor::cancel);
         } else if self.preferences.section == Some(Section::Mcp) {
             self.edit_extension(false, cx);
         } else {
@@ -491,6 +508,9 @@ impl Desktop {
         }
         self.close_dropdown(cx);
         self.preferences.extension = None;
+        if let Some(editor) = &mut self.preferences.shortcuts {
+            editor.cancel();
+        }
         self.preferences.open = false;
         self.refocus = true;
         cx.notify()
