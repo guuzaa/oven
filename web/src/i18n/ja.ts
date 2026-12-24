@@ -167,7 +167,7 @@ export default {
     label: "デスクトップの操作例",
     sidebar: "ワークスペースのサイドバーを切り替え",
     workbench: "ワークベンチを切り替え",
-    openTool: "ツールを開く",
+    workbenchTitle: "ワークベンチ",
     explorer: "ファイル",
     terminal: "ターミナル",
     checklist: "タスク一覧",

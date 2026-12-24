@@ -168,7 +168,7 @@ export default {
     label: "Interactive desktop example",
     sidebar: "Toggle workspace sidebar",
     workbench: "Toggle workbench",
-    openTool: "Open a tool",
+    workbenchTitle: "Workbench",
     explorer: "Files",
     terminal: "Terminal",
     checklist: "Checklist",

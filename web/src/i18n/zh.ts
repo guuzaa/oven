@@ -158,7 +158,7 @@ export default {
     label: "桌面交互示例",
     sidebar: "切换工作区侧栏",
     workbench: "切换工作台",
-    openTool: "打开工具",
+    workbenchTitle: "工作台",
     explorer: "文件",
     terminal: "终端",
     checklist: "任务清单",

@@ -116,7 +116,7 @@ pub fn launcher(
                     div()
                         .text_center()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(lang.get(Key::OpenTool)),
+                        .child(lang.get(Key::Workbench)),
                 )
                 .child(
                     column()

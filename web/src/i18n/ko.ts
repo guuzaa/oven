@@ -168,7 +168,7 @@ export default {
     label: "데스크톱 체험 예시",
     sidebar: "작업 공간 사이드바 전환",
     workbench: "작업대 전환",
-    openTool: "도구 열기",
+    workbenchTitle: "작업대",
     explorer: "파일",
     terminal: "터미널",
     checklist: "작업 목록",
