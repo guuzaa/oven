@@ -16,6 +16,7 @@ mod preferences;
 mod regions;
 pub(super) mod session_view;
 pub(super) use regions::Regions;
+mod schedules;
 mod sidebar;
 pub(in crate::desktop) mod transcript;
 mod usage;
@@ -444,6 +445,9 @@ impl Render for Desktop {
                     .children(self.selection_popup(w, cx))
                     .children(self.popup(cx))
                     .children(self.rename_editor(w, cx))
+                    .when_some(self.schedules.as_ref(), |root, panel| {
+                        root.child(self.schedule_overlay(panel, w, cx))
+                    })
                     .when_some(self.usage.as_ref(), |root, panel| {
                         root.child(self.usage_overlay(panel, w, cx))
                     })

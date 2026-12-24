@@ -51,12 +51,20 @@ separate installation or startup command is required. One-shot queries
 The local server receives new image attachments alongside commands.
 Both clients read saved images from the shared session store.
 
-When the last client leaves an idle session, Oven releases it. A running
+Desktop uses one window per user profile. You can run as many TUIs as you
+need. [Scheduled tasks](desktop.md#background-operation-and-scheduled-tasks)
+and work submitted in Desktop continue after the last viewer leaves.
+When the last client leaves an idle session, Oven releases it. For work
+started only in the TUI, a running
 turn, pending question, queued input or unfinished subagent gets **60 seconds** to reconnect. Open the same
 session from either interface to continue. If the turn finishes sooner,
 Oven saves the result and releases the runtime. At expiry Oven cancels
-outstanding work. Approvals are never granted by timeout. Once all clients
-and runtimes are gone the server exits. A server crash loses in-flight work.
+outstanding work. Approvals are never granted by timeout. A TUI-only server exits when
+all clients and runtimes are gone and there are no enabled schedules.
+After a Desktop launch the server stays in the background. Run
+`oven stop-server` after quitting all clients and finishing active work to
+stop it. The next interactive launch reloads saved schedules.
+A server crash loses in-flight work.
 Reopen saved history and check tool effects before retrying a command.
 
 The client that starts or restores the runtime supplies its execution

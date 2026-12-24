@@ -4,7 +4,7 @@ mod macos;
 
 use super::{Desktop, Key, Locale, Workers, runtime, sidebar, view};
 use crate::i18n::error::describe;
-use gpui::{Context, PromptButton, PromptLevel, Window};
+use gpui::{App, Context, PromptButton, PromptLevel, Window};
 use runtime::preferences::{General, LastSession, WindowState};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc, time::Duration};
 
@@ -46,6 +46,43 @@ impl Desktop {
             }
         })
         .detach();
+    }
+
+    pub(crate) fn listen_launches(
+        mut requests: tokio::sync::mpsc::Receiver<Option<std::path::PathBuf>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(w, async move |view, cx| {
+            while let Some(root) = requests.recv().await {
+                if view
+                    .update_in(cx, |s, w, cx| s.reopen(root, w, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn reopen(&mut self, root: Option<std::path::PathBuf>, w: &Window, cx: &mut Context<Self>) {
+        cx.activate(true);
+        w.activate_window();
+        if let Some(root) = root {
+            self.switch_workspace(root, cx);
+        }
+    }
+
+    pub(super) fn hide_window(_w: &Window, cx: &mut App) {
+        // GPUI's test platform has no native hide or minimize operation.
+        if cx.is_test() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        cx.hide();
+        #[cfg(not(target_os = "macos"))]
+        _w.minimize_window();
     }
 
     fn follow_directory(&self, cx: &mut Context<Self>) {
@@ -123,10 +160,9 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let view = cx.weak_entity();
-        w.on_window_should_close(cx, move |w, cx| {
-            view.update(cx, |s, cx| s.confirm_window_close(w, cx))
-                .unwrap_or(true)
+        w.on_window_should_close(cx, |w, cx| {
+            Self::hide_window(w, cx);
+            false
         });
         let focus = cx.focus_handle();
         focus.focus(w, cx);
@@ -135,6 +171,7 @@ impl Desktop {
             window: w.window_handle(),
             theme: crate::ui::current_theme(w, cx),
             lang: *cx.global::<Locale>(),
+            schedules: None,
             usage: None,
             guide: None,
             preferences: Default::default(),

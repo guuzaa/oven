@@ -75,6 +75,10 @@ impl Desktop {
             self.guide_key(k, w, cx);
             return;
         }
+        if self.schedules.is_some() {
+            self.schedule_key(k, w, cx);
+            return;
+        }
         if self.usage.is_some() {
             self.usage_key(k, cx);
             cx.stop_propagation();

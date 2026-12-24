@@ -2,7 +2,10 @@
 //! disconnected clients participate in the FIFO controller order.
 use oven_app::browser::{BrowserCall, BrowserHost};
 use oven_app::{App, AppEventKind, AppState, CommandResult, Input, SessionEvent};
-use oven_proto::local::{Action, TurnEnd, Update};
+use oven_proto::{
+    local::{Action, TurnEnd, Update},
+    schedule::Outcome,
+};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -10,7 +13,8 @@ use tokio::time::Instant;
 type Output = mpsc::Sender<Arc<Update>>;
 pub enum Request {
     Join(u64, Output),
-    Call(u64, Action),
+    Scheduled(String, tokio::sync::oneshot::Sender<Outcome>),
+    Call(u64, Action, bool),
     Leave(u64),
 }
 const GRACE: Duration = Duration::from_secs(60);
@@ -18,6 +22,7 @@ const GRACE: Duration = Duration::from_secs(60);
 struct Members {
     peers: VecDeque<(u64, Output)>,
     deadline: Option<Instant>,
+    background: bool,
 }
 impl Members {
     fn controller(&self) -> Option<u64> {
@@ -27,7 +32,10 @@ impl Members {
         self.peers.retain(|p| p.0 != id);
     }
     fn close_at(&mut self, busy: bool) -> Option<Instant> {
-        if !self.peers.is_empty() {
+        if !busy {
+            self.background = false;
+        }
+        if self.background || !self.peers.is_empty() {
             self.deadline = None;
             return None;
         }
@@ -105,7 +113,7 @@ impl Members {
         }
     }
 
-    async fn call(&mut self, id: u64, app: &App, action: Action) {
+    async fn call(&mut self, id: u64, app: &App, action: Action, desktop: bool) {
         let Some(out) = self.peers.iter().find(|p| p.0 == id).map(|p| p.1.clone()) else {
             return;
         };
@@ -114,6 +122,14 @@ impl Members {
         } else {
             execute(app, action).await
         };
+        if desktop
+            && matches!(
+                result,
+                Ok(CommandResult::Submitted(_) | CommandResult::Accepted(_))
+            )
+        {
+            self.background = true;
+        }
         if let Ok(CommandResult::Submitted(input)) = &result
             && matches!(
                 input.input,
@@ -140,6 +156,31 @@ pub(super) fn busy(state: &AppState) -> bool {
             .any(|node| node.status.is_active())
 }
 
+#[derive(Default)]
+struct Scheduled {
+    done: Option<tokio::sync::oneshot::Sender<Outcome>>,
+    error: Option<String>,
+    outcome: Option<Outcome>,
+}
+
+impl Scheduled {
+    fn finish_input(&mut self, end: Option<TurnEnd>) {
+        self.outcome = Some(match end {
+            Some(TurnEnd::Completed(_)) => Outcome::Completed,
+            Some(TurnEnd::Cancelled(_)) => Outcome::Cancelled,
+            _ => Outcome::Failed(self.error.take().unwrap_or_else(|| "Turn failed".into())),
+        });
+    }
+
+    fn settled(&mut self) {
+        if let Some(outcome) = self.outcome.take()
+            && let Some(done) = self.done.take()
+        {
+            let _ = done.send(outcome);
+        }
+    }
+}
+
 pub async fn run(
     app: App,
     mut rx: mpsc::Receiver<Request>,
@@ -154,6 +195,7 @@ pub async fn run(
     let mut stream = crate::stream::Stream::default();
     let mut expires: Option<Instant> = None;
     let mut started = false;
+    let mut scheduled = Scheduled::default();
     let mut desktops = std::collections::HashSet::new();
     let mut pending: Option<BrowserCall> = None;
     let mut serial = 0;
@@ -169,34 +211,43 @@ pub async fn run(
                 if let Some(deadline) = expires { tokio::time::sleep_until(deadline).await }
             }, if expires.is_some() => break,
             Some(item) = events.recv() => {
-                let event = match item {
-                    SessionEvent::Published(event) => event,
-                    SessionEvent::HistoryCommitted | SessionEvent::InputFinished => {
-                        stream.clear();
-                        continue;
-                    }
+                match item {
                     SessionEvent::Submitted(input) => {
                         stream.remember(&AppEventKind::InputStarted(input));
                         continue;
                     }
-                };
-                if let AppEventKind::Agent(a) = &event.kind
-                    && a.agent_id == last.levels.agent_id
-                    && let Some(result) = TurnEnd::from_event(a)
-                {
-                    end = Some(result);
+                    SessionEvent::InputFinished if scheduled.done.is_some() && scheduled.outcome.is_none() => {
+                        stream.clear();
+                        scheduled.finish_input(end);
+                        changed = true;
+                    }
+                    SessionEvent::HistoryCommitted | SessionEvent::InputFinished => {
+                        stream.clear();
+                        continue;
+                    }
+                    SessionEvent::Published(event) => {
+                        if scheduled.done.is_some() && let AppEventKind::Error { message } = &event.kind {
+                            scheduled.error = Some(message.clone());
+                        }
+                        if let AppEventKind::Agent(a) = &event.kind
+                            && a.agent_id == last.levels.agent_id
+                            && let Some(result) = TurnEnd::from_event(a)
+                        {
+                            end = Some(result);
+                        }
+                        // Frontends rebuild on HistoryChanged. Publish the replacement
+                        // history first, even when the watch notification is still queued.
+                        if matches!(event.kind, AppEventKind::HistoryChanged { .. }) {
+                            let state = snapshot(&app, false);
+                            members.state(&state, false);
+                            stream.clear();
+                            directory.publish(&app, &state, end);
+                            last = state;
+                        }
+                        let update = stream.push(&event.kind, changes.borrow().levels.phase.is_active());
+                        members.broadcast(update);
+                    }
                 }
-                // Frontends rebuild on HistoryChanged. Publish the replacement
-                // history first, even when the watch notification is still queued.
-                if matches!(event.kind, AppEventKind::HistoryChanged { .. }) {
-                    let state = snapshot(&app, false);
-                    members.state(&state, false);
-                    stream.clear();
-                    directory.publish(&app, &state, end);
-                    last = state;
-                }
-                let update = stream.push(&event.kind, changes.borrow().levels.phase.is_active());
-                members.broadcast(update);
             }
             result = changes.changed() => {
                 if result.is_err() { break }
@@ -220,25 +271,39 @@ pub async fn run(
             }
             request = rx.recv() => match request {
                 None => break,
+                Some(Request::Scheduled(prompt, done)) => {
+                    started = true;
+                    match app.submit(Input::Chat(prompt)).await {
+                        Ok(_) => {
+                            scheduled.done = Some(done);
+                            members.background = true;
+                            changed = true;
+                        }
+                        Err(e) => {
+                            let _ = done.send(Outcome::Failed(e.to_string()));
+                            break;
+                        }
+                    }
+                }
                 Some(Request::Join(id, out)) => {
                     started = true;
                     members.join(id, out, &app, &stream);
                 }
                 Some(Request::Leave(id)) => members.remove(id),
-                Some(Request::Call(id, Action::DesktopBrowser(enabled))) => {
+                Some(Request::Call(id, Action::DesktopBrowser(enabled), _)) => {
                     if enabled && members.peers.iter().any(|(peer,_)| *peer == id) {
                         desktops.insert(id);
                     } else {
                         desktops.remove(&id);
                     }
                 }
-                Some(Request::Call(id, Action::BrowserReply(seq, result))) => {
+                Some(Request::Call(id, Action::BrowserReply(seq, result), _)) => {
                     if seq == serial && pending.as_ref().is_some_and(|c| c.owner == id)
                         && let Some(call) = pending.take() {
                         let _ = call.reply.send(result);
                     }
                 }
-                Some(Request::Call(id, action)) => members.call(id, &app, action).await,
+                Some(Request::Call(id, action, desktop)) => members.call(id, &app, action, desktop).await,
             },
         }
         if changed || previous != members.controller() {
@@ -265,7 +330,11 @@ pub async fn run(
         }
         // Drain the terminal event and publish the idle snapshot before
         // removing a session whose last viewer has already detached.
-        expires = members.close_at(busy(&last) || busy(&changes.borrow()));
+        let active = busy(&last) || busy(&changes.borrow());
+        if !active {
+            scheduled.settled();
+        }
+        expires = members.close_at(active || scheduled.done.is_some());
         if expires.is_some_and(|d| d <= Instant::now()) {
             break;
         }
@@ -277,6 +346,19 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn background_ownership_ends_with_the_work() {
+        let mut members = Members {
+            background: true,
+            ..Default::default()
+        };
+        assert_eq!(members.close_at(true), None);
+        tokio::time::advance(GRACE * 2).await;
+        assert_eq!(members.close_at(true), None);
+        assert_eq!(members.close_at(false), Some(Instant::now()));
+        assert_eq!(members.close_at(true), Some(Instant::now() + GRACE));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn fifo_and_reconnect_cancel_the_previous_deadline() {
         let mut m = Members::default();

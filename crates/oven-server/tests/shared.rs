@@ -123,6 +123,9 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
             browser_step += 1;
             continue;
         }
+        let scheduled = body
+            .windows(b"scheduled-fixture".len())
+            .any(|s| s == b"scheduled-fixture");
         if step == 5 {
             // One complete SSE event followed by an incomplete HTTP body.
             let data = json!({"id":"reply","model":"local","choices":[{
@@ -165,6 +168,9 @@ fn provider(listener: TcpListener, gates: mpsc::UnboundedSender<Gate>) {
         }
         step += 1;
         write!(socket, "data: [DONE]\n\n").unwrap();
+        if scheduled && step == 2 {
+            return;
+        }
     }
 }
 
@@ -323,6 +329,7 @@ async fn run() {
     #[cfg(unix)]
     lost_receipt(&root, &id, x.state()).await;
     check_restored_session(&root, &dir, &id).await;
+    background_schedule(&root).await;
 }
 
 async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, id: &str) {
@@ -740,4 +747,150 @@ async fn desktop_browser(root: &std::path::Path) {
     assert!(observer.try_recv().is_err());
     second.shutdown().await;
     terminal.shutdown().await;
+}
+
+async fn desktop_lifetime(root: &std::path::Path) {
+    let pid = root.join(".oven/run/pid");
+    let settle = Duration::from_millis(150);
+
+    // Hold the election open past the on-demand idle timeout. A failed
+    // launch must protect the old owner temporarily, without promoting it.
+    let terminal = oven_client::open(root, None, false).await.unwrap();
+    let original = std::fs::read(&pid).unwrap();
+    let pending = oven_client::DesktopConnection::connect().await.unwrap();
+    terminal.shutdown().await;
+    tokio::time::sleep(settle).await;
+    assert_eq!(std::fs::read(&pid).unwrap(), original);
+    assert!(oven_client::stop_server().await.is_err());
+    drop(pending);
+    while pid.exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    // Desktop has no workspace, session, directory subscription or timers.
+    let terminal = oven_client::open(root, None, false).await.unwrap();
+    let original = std::fs::read(&pid).unwrap();
+    let (send, mut launches) = mpsc::channel(2);
+    assert!(
+        oven_server::desktop_instance(None, send.clone())
+            .await
+            .unwrap()
+    );
+    assert!(
+        !oven_server::desktop_instance(Some(root.to_owned()), send)
+            .await
+            .unwrap()
+    );
+    assert_eq!(launches.recv().await.unwrap().as_deref(), Some(root));
+
+    terminal.shutdown().await;
+    tokio::time::sleep(settle).await;
+    assert_eq!(std::fs::read(&pid).unwrap(), original);
+    assert!(oven_client::stop_server().await.is_err());
+
+    // A new TUI joins the same owner. Neither client exiting revokes
+    // the background mode already acknowledged to Desktop.
+    let terminal = oven_client::open(root, None, false).await.unwrap();
+    drop(launches);
+    while oven_client::wire::lock("desktop.lock").is_err() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    terminal.shutdown().await;
+    tokio::time::sleep(settle).await;
+    assert_eq!(std::fs::read(&pid).unwrap(), original);
+}
+
+async fn background_schedule(root: &std::path::Path) {
+    use oven_client::{
+        schedule::{Operation, Outcome, Task, Timing},
+        schedules,
+    };
+    let (provider, _) = start_provider();
+    desktop_lifetime(root).await;
+    let pid = root.join(".oven/run/pid");
+    let original = std::fs::read(&pid).unwrap();
+    let task = Task {
+        name: "Report".into(),
+        root: root.to_owned(),
+        prompt: "scheduled-fixture".into(),
+        timing: Timing::Once(chrono::Local::now().timestamp() + 2),
+    };
+    let rows = schedules(Operation::Save { id: None, task }).await.unwrap();
+    let id = rows[0].id.clone();
+    // No client connected when the timer fires.
+    let session = loop {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let bytes = std::fs::read(root.join(".oven/schedules.json")).unwrap();
+        let rows: Vec<oven_proto::schedule::Schedule> = serde_json::from_slice(&bytes).unwrap();
+        if let Some(run) = &rows[0].last {
+            assert_eq!(run.outcome, Outcome::Running);
+            assert_eq!(rows[0].next, None);
+            if let Some(id) = &run.session {
+                break id.clone();
+            }
+        }
+    };
+    assert_eq!(std::fs::read(&pid).unwrap(), original);
+    let app = oven_client::open(root, Some(&session), false)
+        .await
+        .unwrap();
+    assert!(!app.is_read_only());
+    app.watch_state()
+        .wait_for(|s| s.pending_request.is_some())
+        .await
+        .unwrap();
+    let Some((_, AgentEvent::Tool(ToolEvent::QuestionAsked { request_id, .. }))) =
+        app.state().pending_request
+    else {
+        panic!("scheduled chat should be waiting for the user")
+    };
+    assert!(schedules(Operation::Run(id.clone())).await.is_err());
+    assert!(schedules(Operation::Delete(id.clone())).await.is_err());
+    assert!(
+        app.respond(
+            request_id,
+            UserResponse::Answer(AnswerResponse::Answered {
+                answer: "proceed".into()
+            })
+        )
+        .await
+    );
+    app.watch_state()
+        .wait_for(|s| s.levels.phase.is_idle())
+        .await
+        .unwrap();
+    provider.join().unwrap();
+    assert_eq!(
+        app.state().history.last().unwrap().message.text(),
+        "transfer complete"
+    );
+    assert!(oven_client::stop_server().await.is_err());
+    app.shutdown().await;
+    while oven_client::stop_server().await.is_err() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    while pid.exists() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let rows = schedules(Operation::List).await.unwrap();
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].last.as_ref().unwrap().outcome, Outcome::Completed);
+    let mut task = rows[0].task.clone();
+    task.timing = Timing::Minutes(15);
+    let rows = schedules(Operation::Save {
+        id: Some(id.clone()),
+        task,
+    })
+    .await
+    .unwrap();
+    assert!(rows[0].next.is_some());
+    let rows = schedules(Operation::Enable(id.clone(), false))
+        .await
+        .unwrap();
+    assert_eq!(rows[0].next, None);
+    let rows = schedules(Operation::Enable(id.clone(), true))
+        .await
+        .unwrap();
+    assert!(rows[0].next.is_some());
+    assert!(schedules(Operation::Delete(id)).await.unwrap().is_empty());
 }

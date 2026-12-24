@@ -388,6 +388,27 @@ catalog! {
     RemoveAttachment:"移除附件","Remove attachment","添付ファイルを削除","첨부 파일 제거";
     NoModels:"暂无可用模型。请添加服务商或输入模型 ID","No models available. Add a provider or enter a model ID.","利用できるモデルがありません。プロバイダーを追加するか、モデル ID を入力してください。","사용할 수 있는 모델이 없습니다. 제공업체를 추가하거나 모델 ID를 입력하세요.";
     NoModelMatch:"未找到匹配的模型。可输入完整的模型 ID 切换模型","No matches. Enter the full model ID to switch.","該当するモデルがありません。モデル ID をすべて入力して切り替えられます。","일치하는 모델이 없습니다. 모델 ID 전체를 입력하면 전환할 수 있습니다.";
+    Schedules:"定时任务","Scheduled tasks","スケジュール","예약 작업";
+    ScheduleNew:"新建任务","New task","新規タスク","새 작업";
+    ScheduleEmpty:"还没有定时任务","No scheduled tasks yet","スケジュールはありません","예약된 작업이 없습니다";
+    ScheduleHint:"按本地时间在所选工作区新建会话，退出桌面后仍会运行。","Each run starts a new chat in this workspace, even after you quit Desktop. Times are local.","現地時間にこのワークスペースで新規チャットを開始します。アプリ終了後も実行されます。","현지 시간에 이 작업 공간에서 새 대화를 시작합니다. 앱 종료 후에도 실행됩니다.";
+    ScheduleName:"任务名称","Task name","タスク名","작업 이름";
+    SchedulePrompt:"任务指令","Instructions","指示","작업 지침";
+    ScheduleOnce:"仅一次","Once","1 回のみ","한 번";
+    ScheduleDaily:"每天","Daily","毎日","매일";
+    ScheduleInterval:"固定间隔","Interval","間隔","반복 간격";
+    ScheduleMinutes:"间隔（分钟）","Interval in minutes","間隔（分）","간격(분)";
+    ScheduleWhen:"本地时间","Local time","現地時間","현지 시간";
+    ScheduleInvalid:"请填写名称、指令和有效的执行时间","Enter a name, instructions and a valid future time or interval.","名前、指示、有効な実行時刻を入力してください","이름, 지침, 유효한 실행 시간을 입력하세요";
+    ScheduleSave:"保存并启用","Save and enable","保存して有効化","저장 및 활성화";
+    ScheduleDelete:"删除任务","Delete task","タスクを削除","작업 삭제";
+    ScheduleEnable:"启用任务","Enable task","有効にする","작업 활성화";
+    SchedulePause:"暂停任务","Pause task","一時停止","작업 일시 중지";
+    SchedulePaused:"已暂停","Paused","一時停止中","일시 중지됨";
+    ScheduleNext:"下次执行","Next run","次回","다음 실행";
+    ScheduleNow:"立即运行","Run now","今すぐ実行","지금 실행";
+    ScheduleSession:"查看会话","Open chat","チャットを開く","대화 열기";
+    ScheduleInterrupted:"运行中断","Interrupted","中断","중단됨";
     Workspaces:"工作区","Workspaces","ワークスペース","작업 공간";
 
     QuickActions:"快捷操作","Quick actions","クイック操作","빠른 작업";

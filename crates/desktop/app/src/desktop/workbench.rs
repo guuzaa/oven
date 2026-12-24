@@ -169,7 +169,7 @@ impl Desktop {
             .collect()
     }
 
-    pub(super) fn confirm_window_close(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn confirm_quit(&self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         let paths = self.unsaved_paths(cx);
         if paths.is_empty() {
             return true;
@@ -180,7 +180,7 @@ impl Desktop {
             Key::DiscardEdits,
             w,
             cx,
-            |_, w, _| w.remove_window(),
+            |_, _, cx| cx.quit(),
         );
         false
     }
@@ -216,7 +216,11 @@ impl Desktop {
     }
 
     pub(super) fn toggle_dock(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.in_settings() || self.usage.is_some() || self.editor.is_some() {
+        if self.in_settings()
+            || self.schedules.is_some()
+            || self.usage.is_some()
+            || self.editor.is_some()
+        {
             return;
         }
         let Some(c) = self

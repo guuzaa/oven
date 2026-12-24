@@ -30,6 +30,39 @@ Each input and response is a [logical page](desktop-markdown.md) made of ordered
 blocks. Long content can span several screenfuls. Scrolling and folding keep
 the same pages and source messages.
 
+## Background operation and scheduled tasks
+
+Desktop runs once per user profile. Closing its window or using **⌘ W**
+(**Ctrl W** on Windows and Linux) hides Oven on macOS or minimizes it on
+Windows and Linux. The window keeps its drafts, unsaved files and terminals.
+Restore it from the Dock or taskbar, or run `oven desktop -C DIR` to
+bring the same window forward and switch workspaces. You can open multiple
+TUIs alongside Desktop. If a TUI started the server, Desktop registers with
+that same server before opening its window. Quitting the last TUI leaves it
+running even when Desktop has no workspace open. **⌘ Q** or **Ctrl Q** quits
+Desktop. The session server continues running independently.
+
+1. Open the workspace where the agent should work.
+2. Select **Scheduled tasks** above **Workspaces** in the sidebar, then **New task**.
+3. Enter a name and instructions. Choose **Daily** with a local time such as
+   `09:00`, **Interval** with a positive number of minutes, or **Once** with
+   a future local date and time in `YYYY-MM-DD HH:MM` format.
+4. Choose **Save and enable**. Each run starts a new chat using the workspace's
+   configured model and permissions. Model calls can incur charges.
+5. Use **Open chat** to review the latest run, answer a question, approve a
+   tool or stop a turn. You can also run a task immediately, pause or resume
+   its schedule, edit it or delete it. Pausing only affects future runs.
+
+The server stores schedules and their latest run in `~/.oven/schedules.json`.
+Previous chats remain in the workspace history. One task can have only one
+active run. If several occurrences pass during sleep or downtime, the server
+runs the overdue task once and calculates its next time from there.
+A run interrupted by a server crash is never replayed automatically.
+
+The server starts when you launch Desktop or an interactive TUI. After a
+reboot, open either client to resume scheduling. To stop the server, wait
+for active tasks to finish, quit all clients and run `oven stop-server`.
+
 ## Desktop menus
 
 On macOS, use the system menu bar. On Windows, select **Oven** in the
@@ -185,7 +218,7 @@ Back up the user folder `~/.oven` and workspace-local `.oven` directories first.
 After upgrading, open the same workspace and check an existing session
 and its attachments.
 
-**Uninstall.** Quit Oven. On macOS remove Oven.app and its PATH line.
+**Uninstall.** Quit Oven and run `oven stop-server`. On macOS remove Oven.app and its PATH line.
 On Windows use Installed apps.
 Removing the desktop package also removes the bundled CLI. Keep the user
 and workspace data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
@@ -198,9 +231,9 @@ the previous session. Unsent drafts and attachments stay local. The sidebar
 continues to show running tasks and pending approvals. Completed terminal
 sessions appear in workspace history even while the terminal remains open.
 If a connection fails, select the cached session again to retry with your
-draft intact. Browsing the sidebar does not hold a session open. If everyone
-leaves during a turn, reopen it within **60 seconds** to continue. After that Oven cancels unfinished work. An idle
-session closes immediately. See [sharing a session](oven-cli.md#sharing-an-interactive-session)
+draft intact. Browsing the sidebar does not hold a session open. Desktop submissions and scheduled runs continue
+when you leave the chat. TUI-only work has a **60 second** reconnection
+window after the last client leaves. An idle session closes immediately. See [sharing a session](oven-cli.md#sharing-an-interactive-session)
 for environment inheritance and crash recovery.
 
 **Known limits.**
@@ -322,7 +355,7 @@ Select a note to inspect its location
 and source, edit the summary and text, then choose **Save** or press ⌘S
 on macOS or Ctrl+S on Windows. **Mark as outdated** requires a second
 click and keeps the file. **Cancel** discards the edit. Leaving the panel
-retains the editor in that session until you return or close the window.
+retains the editor in that session until you return or quit Desktop.
 
 Use **Import instructions** for workspace rules you endorse or **Import
 reference** for historical material. Pick one UTF-8 file up to 256 KiB.
@@ -655,7 +688,7 @@ unstaged work, shell commands and edits made outside Oven. Untracked files
 are excluded. Git and an initial commit are required. Use **Reload** to
 refresh and **Copy** for the entire patch. Git represents binary changes
 with a notice. Non-UTF-8 text is displayed with replacement characters.
-Interrupted streaming text stays visible until the window closes. Only
+Interrupted streaming text stays visible until you quit Desktop. Only
 completed steps and the prompt are restored from the session file.
 Older sessions without working directory metadata remain available via CLI.
 
@@ -1020,8 +1053,9 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
   scrolling while streaming in the desktop composer and transcript.
 - Test long questions and options, approvals, Esc during generation, closing
   a window mid-turn, reopening a pending prompt and resuming saved history.
-  Check that a second window opens read-only, retains drafts if workspace
-  deletion fails and can resume writing after the first window closes.
+  Check that a second Desktop launch restores the same window with its draft
+  and editor intact. Open the same chat from two TUIs and verify handoff.
+  Run a scheduled task after quitting Desktop and reopen the resulting chat.
 - Edit a CRLF file while a question or approval arrives. Verify that typing
   stays in the file and that saving preserves the line endings. Shrink the
   window with the workbench open and verify that the hidden session cannot send.

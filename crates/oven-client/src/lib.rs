@@ -1,4 +1,6 @@
 //! Connect an interactive frontend to the local session owner.
+mod desktop;
+pub use desktop::{DesktopConnection, DesktopRegistration};
 pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
@@ -23,6 +25,9 @@ async fn start() -> Result<()> {
         .current_dir(wire::directory()?)
         .env_clear();
     for key in [
+        "PATH",
+        "SHELL",
+        "LANG",
         "HOME",
         "USERPROFILE",
         "USER",
@@ -128,15 +133,21 @@ async fn connect_session(
     browser: Option<DesktopBrowser>,
     viewport: Option<Viewport>,
 ) -> Result<App> {
+    retry_handshake(|| open_once(root, id, amnesia, browser.clone(), viewport.clone())).await
+}
+
+async fn retry_handshake<T, F: Future<Output = Result<T>>>(
+    mut attempt: impl FnMut() -> F,
+) -> Result<T> {
     // Retrying the initial handshake is safe. Never retry an action
     // whose receipt might have been lost.
     for delay in [10, 30, 90, 270] {
-        match open_once(root, id, amnesia, browser.clone(), viewport.clone()).await {
+        match attempt().await {
             Err(e) if transient(&e) => sleep(Duration::from_millis(delay)).await,
             result => return result,
         }
     }
-    open_once(root, id, amnesia, browser, viewport).await
+    attempt().await
 }
 
 fn transient(error: &anyhow::Error) -> bool {
@@ -164,6 +175,7 @@ async fn open_once(
             root: root.clone(),
             id: id.map(str::to_owned),
             paged: viewport.is_some(),
+            desktop: browser.is_some() || viewport.is_some(),
             amnesia,
         },
     )
@@ -219,7 +231,13 @@ async fn open_once(
                     },
                 ))) = timeout(
                     Duration::from_secs(3),
-                    resume(&root, &bridge, amnesia, viewport.is_some()),
+                    resume(
+                        &root,
+                        &bridge,
+                        amnesia,
+                        viewport.is_some(),
+                        browser.is_some() || viewport.is_some(),
+                    ),
                 )
                 .await
             {
@@ -246,6 +264,7 @@ async fn resume(
     bridge: &Bridge,
     amnesia: bool,
     paged: bool,
+    desktop: bool,
 ) -> Result<(Stream, Update)> {
     let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
         bail!("no active session")
@@ -261,6 +280,7 @@ async fn resume(
             root: root.to_owned(),
             id: Some(id),
             paged,
+            desktop,
             amnesia,
         },
     )
@@ -401,6 +421,34 @@ async fn pump(
 }
 
 pub use oven_proto::local::{Summary, TurnEnd};
+
+pub use oven_proto::schedule;
+
+pub async fn schedules(operation: schedule::Operation) -> Result<Vec<schedule::Schedule>> {
+    let mut socket = dial().await?;
+    send(&mut socket, &Open::Schedules(operation)).await?;
+    timeout(
+        Duration::from_secs(10),
+        read::<_, schedule::Response>(&mut socket),
+    )
+    .await??
+    .map_err(anyhow::Error::msg)
+}
+
+pub async fn stop_server() -> Result<()> {
+    let mut socket = wire::connect().await?;
+    ensure!(
+        timeout(Duration::from_secs(3), read::<_, u32>(&mut socket)).await?? == VERSION,
+        "incompatible Oven server"
+    );
+    send(&mut socket, &Open::Stop).await?;
+    timeout(
+        Duration::from_secs(5),
+        read::<_, Result<(), String>>(&mut socket),
+    )
+    .await??
+    .map_err(anyhow::Error::msg)
+}
 
 /// Directory subscribers never join a session or hold its controller role.
 pub async fn directory(tx: mpsc::Sender<Vec<Summary>>) -> Result<()> {

@@ -29,38 +29,48 @@ fn notify_on_catalog_update(ready: tokio::sync::oneshot::Receiver<()>, cx: &mut 
     .detach();
 }
 
+// Finder doesn't inherit the terminal's PATH. Set it before starting threads.
+#[cfg(target_os = "macos")]
+fn prepare_path() -> anyhow::Result<()> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<_> = std::env::split_paths(&path)
+        .filter(|p| p.is_absolute())
+        .collect();
+    for bin in ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin"] {
+        let dir = PathBuf::from(bin);
+        if !dirs.contains(&dir) {
+            dirs.push(dir)
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let cargo = PathBuf::from(home).join(".cargo/bin");
+        if cargo.is_absolute() && !dirs.contains(&cargo) && std::env::join_paths([&cargo]).is_ok() {
+            dirs.push(cargo);
+        }
+    }
+    // SAFETY: main has not started Tokio or the platform event loop yet.
+    unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
+    Ok(())
+}
+
 pub(crate) fn run(
     workspace: Option<PathBuf>,
     check: Option<Check>,
     started: Instant,
 ) -> anyhow::Result<()> {
-    // Finder doesn't inherit the terminal's PATH. Set it before starting threads.
     #[cfg(target_os = "macos")]
-    {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut dirs: Vec<_> = std::env::split_paths(&path)
-            .filter(|p| p.is_absolute())
-            .collect();
-        for bin in ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin"] {
-            let dir = PathBuf::from(bin);
-            if !dirs.contains(&dir) {
-                dirs.push(dir)
-            }
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            let cargo = PathBuf::from(home).join(".cargo/bin");
-            if cargo.is_absolute()
-                && !dirs.contains(&cargo)
-                && std::env::join_paths([&cargo]).is_ok()
-            {
-                dirs.push(cargo);
-            }
-        }
-        // SAFETY: main has not started Tokio or the platform event loop yet.
-        unsafe { std::env::set_var("PATH", std::env::join_paths(dirs)?) }
-    }
+    prepare_path()?;
     let rt = Runtime::new()?;
     let is_check = check.is_some();
+    let (launches, requests) = tokio::sync::mpsc::channel(32);
+    if !is_check
+        && !rt.block_on(oven_server::desktop_instance(
+            workspace.clone(),
+            launches.clone(),
+        ))?
+    {
+        return Ok(());
+    }
     // Overlap disk reads with platform and window initialization.
     let workers = Arc::new(Workers::new(rt));
     let launch = workers.clone();
@@ -105,82 +115,86 @@ pub(crate) fn run(
     let window_error = Rc::new(Cell::new(None));
     let failure = window_error.clone();
     let platform_start = started.elapsed();
-    gpui_platform::application()
+    let application = gpui_platform::application()
         .with_assets(ui::Icons)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(move |cx| {
-            cx.set_app_identity(APP_ID, "Oven");
-            let app_ready = started.elapsed();
-            let ((lang, general, layout), pins, onboarding, shortcuts, size, startup) = owner
-                .rt
-                .block_on(preferences)
-                .expect("load desktop preferences");
-            let text = cx.text_system().clone();
-            owner.rt.spawn_blocking(move || {
-                ui::prewarm_text(&text, lang);
-                // Build the shared grammar registry off the first code block's render path.
-                let _ = limn::lang::all();
-            });
-            match shortcuts {
-                Ok(map) => cx.set_global(crate::desktop::commands::bindings::Bindings(map)),
-                Err(e) => eprintln!("keybindings.toml · {e}"),
-            }
-            crate::desktop::commands::install(cx);
-            cx.set_global(lang);
-            cx.set_global(general);
-            cx.set_global(layout);
-            let shutdown = owner.clone();
-            cx.on_app_quit(move |_| {
-                shutdown.shutdown();
-                // AppKit may terminate directly, without returning from Application::run.
-                if is_check {
-                    if !quit_status.get() {
-                        eprintln!("Desktop window check failed");
-                        std::process::exit(1);
-                    }
-                    println!("Oven workspace opened and workers stopped");
-                }
-                async {}
-            })
-            .detach();
-            let options = window_options(is_check, size, cx);
-            let window_start = started.elapsed();
-            let window = cx.open_window(options, move |w, cx| {
-                let window_ready = started.elapsed();
-                w.set_window_title("Oven");
-                cx.new(move |cx| {
-                    if !is_check {
-                        Desktop::remember_window(w, cx);
-                    }
-                    let mut desktop = Desktop::new(owner, startup, pins, w, cx);
-                    desktop.start_onboarding(onboarding, cx);
-                    notify_on_catalog_update(catalog_ready, cx);
-                    if let Some(check) = check {
-                        (check.start)(
-                            &mut desktop,
-                            started,
-                            [
-                                platform_start,
-                                app_ready - platform_start,
-                                window_start - app_ready,
-                                window_ready - window_start,
-                            ],
-                        );
-                        verify_native_startup(passed, check.advance, cx);
-                    }
-                    desktop
-                })
-            });
-            cx.spawn(async move |cx| {
-                if let Err(error) = window.await {
-                    eprintln!("Failed to open Oven Desktop: {error:#}");
-                    failure.set(Some(error));
-                    cx.update(|cx| cx.quit());
-                }
-            })
-            .detach();
-            cx.activate(true);
+        .with_quit_mode(QuitMode::Explicit);
+    application.on_reopen(move |_| {
+        let _ = launches.try_send(None);
+    });
+    application.run(move |cx| {
+        cx.set_app_identity(APP_ID, "Oven");
+        let app_ready = started.elapsed();
+        let ((lang, general, layout), pins, onboarding, shortcuts, size, startup) = owner
+            .rt
+            .block_on(preferences)
+            .expect("load desktop preferences");
+        let text = cx.text_system().clone();
+        owner.rt.spawn_blocking(move || {
+            ui::prewarm_text(&text, lang);
+            // Build the shared grammar registry off the first code block's render path.
+            let _ = limn::lang::all();
         });
+        match shortcuts {
+            Ok(map) => cx.set_global(crate::desktop::commands::bindings::Bindings(map)),
+            Err(e) => eprintln!("keybindings.toml · {e}"),
+        }
+        crate::desktop::commands::install(cx);
+        cx.set_global(lang);
+        cx.set_global(general);
+        cx.set_global(layout);
+        let shutdown = owner.clone();
+        cx.on_app_quit(move |_| {
+            shutdown.shutdown();
+            // AppKit may terminate directly, without returning from Application::run.
+            if is_check {
+                if !quit_status.get() {
+                    eprintln!("Desktop window check failed");
+                    std::process::exit(1);
+                }
+                println!("Oven workspace opened and workers stopped");
+            }
+            async {}
+        })
+        .detach();
+        let options = window_options(is_check, size, cx);
+        let window_start = started.elapsed();
+        let window = cx.open_window(options, move |w, cx| {
+            let window_ready = started.elapsed();
+            w.set_window_title("Oven");
+            cx.new(move |cx| {
+                if !is_check {
+                    Desktop::remember_window(w, cx);
+                    Desktop::listen_launches(requests, w, cx);
+                }
+                let mut desktop = Desktop::new(owner, startup, pins, w, cx);
+                desktop.start_onboarding(onboarding, cx);
+                notify_on_catalog_update(catalog_ready, cx);
+                if let Some(check) = check {
+                    (check.start)(
+                        &mut desktop,
+                        started,
+                        [
+                            platform_start,
+                            app_ready - platform_start,
+                            window_start - app_ready,
+                            window_ready - window_start,
+                        ],
+                    );
+                    verify_native_startup(passed, check.advance, cx);
+                }
+                desktop
+            })
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = window.await {
+                eprintln!("Failed to open Oven Desktop: {error:#}");
+                failure.set(Some(error));
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
     workers.shutdown();
     if let Some(error) = window_error.take() {
         return Err(error);

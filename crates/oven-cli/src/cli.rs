@@ -29,6 +29,8 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Stop the background server after all clients and tasks have exited
+    StopServer,
     /// Open a workspace in Oven Desktop
     #[command(long_flag = "desktop")]
     Desktop,
@@ -147,6 +149,7 @@ impl Cli {
 
         match self.command.take() {
             Some(Command::Manage(command)) => return self.terminal(Some(command)),
+            Some(Command::StopServer) => return stop_server(),
             Some(Command::Desktop) => {
                 if self.session_args.requested() {
                     eprintln!(
@@ -196,6 +199,17 @@ impl Cli {
         };
         log::shutdown();
         code
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn stop_server() -> ExitCode {
+    match oven_client::stop_server().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Cannot stop Oven server: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 

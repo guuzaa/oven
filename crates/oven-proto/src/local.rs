@@ -1,5 +1,5 @@
 //! Local, ordered session protocol. A connection is bound to one session
-//! or the lightweight directory stream. Requests are answered in order.
+//! or a server operation. Requests are answered in order.
 use crate::{
     AgentEvent, AgentEventEnvelope, AppEventKind, AppState, Command, CommandResult, TurnEvent,
     TurnId,
@@ -11,6 +11,10 @@ pub const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
+    /// Environment followed by a ready acknowledgement. Stays open until Desktop exits.
+    Desktop,
+    Stop,
+    Schedules(crate::schedule::Operation),
     Directory,
     Session {
         root: PathBuf,
@@ -18,6 +22,8 @@ pub enum Open {
         amnesia: bool,
         #[serde(default)]
         paged: bool,
+        #[serde(default)]
+        desktop: bool,
     },
 }
 

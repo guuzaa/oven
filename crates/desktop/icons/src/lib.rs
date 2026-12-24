@@ -66,6 +66,7 @@ icons! {
     BriefcaseBusiness => "icons/ui/briefcase-business.svg",
     Chat => "icons/ui/chat.svg",
     Check => "icons/ui/check.svg",
+    Clock => "icons/ui/clock.svg",
     Close => "icons/ui/close.svg",
     Copy => "icons/ui/copy.svg",
     Cpu => "icons/ui/cpu.svg",

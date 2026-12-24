@@ -1,21 +1,26 @@
 //! The local session owner. Both binaries can re-exec themselves in this
 //! mode, so neither installation needs the other binary on PATH.
 mod directory;
+mod instance;
+mod lifecycle;
 mod runtime;
+mod schedule;
 mod session;
 mod stream;
 mod transport;
 use anyhow::{Result, ensure};
 use directory::Directory;
+pub use instance::desktop_instance;
+use lifecycle::Control;
+pub use lifecycle::serve;
 use oven_app::{App, AppBuilder};
 use oven_client::wire::{self, read, send};
 use oven_proto::local::{Action, Open, Update, VERSION};
 use session::Request;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::time::timeout;
-pub use transport::serve;
 
 #[derive(Clone)]
 struct Session {
@@ -25,12 +30,18 @@ struct Session {
 }
 
 struct Server {
+    control: mpsc::Sender<Control>,
     catalog_ready: watch::Receiver<bool>,
     opening: Mutex<BTreeMap<String, std::sync::Weak<Mutex<()>>>>,
     sessions: Mutex<Vec<Session>>,
     directory: Directory,
 }
 impl Server {
+    async fn schedule(&self, message: schedule::Message) -> Result<()> {
+        self.control.send(Control::Schedule(message)).await?;
+        Ok(())
+    }
+
     async fn attach<S: AsyncRead + AsyncWrite + Unpin>(
         self: &Arc<Self>,
         io: &mut S,
@@ -110,22 +121,44 @@ impl Server {
     ) -> Result<()> {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
-        let Open::Session {
-            root,
-            id,
-            amnesia,
-            paged,
-        } = open
-        else {
-            let (mut entries, mut changes) = self.directory.subscribe();
-            let mut b = [0u8; 1];
-            loop {
-                send(&mut io, entries.as_ref()).await?;
-                tokio::select! {
-                    result=changes.recv()=>entries = result?,
-                    _=tokio::io::AsyncReadExt::read(&mut io,&mut b)=>return Ok(()),
+        let (root, id, amnesia, paged, desktop) = match open {
+            Open::Schedules(op) => {
+                let (reply, response) = oneshot::channel();
+                self.schedule(schedule::Message::Manage(op, reply)).await?;
+                return send(&mut io, &response.await?).await;
+            }
+            Open::Desktop => {
+                let env = timeout(Duration::from_secs(4), read(&mut io)).await??;
+                let (ready, registered) = oneshot::channel();
+                self.control.send(Control::Desktop(env, ready)).await?;
+                registered.await?;
+                send(&mut io, &()).await?;
+                // The connection represents a running Desktop, even with no windows.
+                let _ = io.read_u8().await;
+                return Ok(());
+            }
+            Open::Stop => {
+                let (reply, response) = oneshot::channel();
+                self.control.send(Control::Stop(reply)).await?;
+                return send(&mut io, &response.await?).await;
+            }
+            Open::Directory => {
+                let (mut entries, mut changes) = self.directory.subscribe();
+                loop {
+                    send(&mut io, entries.as_ref()).await?;
+                    tokio::select! {
+                        result = changes.recv() => entries = result?,
+                        _ = io.read_u8() => return Ok(()),
+                    }
                 }
             }
+            Open::Session {
+                root,
+                id,
+                amnesia,
+                paged,
+                desktop,
+            } => (root, id, amnesia, paged, desktop),
         };
         ensure!(root.is_absolute() && root.is_dir(), "invalid workspace");
         let (output, mut updates) = mpsc::channel(512);
@@ -145,7 +178,10 @@ impl Server {
                     continue;
                 }
                 if matches!(action, Action::Detach)
-                    || tx.send(Request::Call(client, action)).await.is_err()
+                    || tx
+                        .send(Request::Call(client, action, desktop))
+                        .await
+                        .is_err()
                 {
                     break;
                 }
@@ -202,7 +238,7 @@ pub fn init() {
             .enable_all()
             .build()
             .map_err(anyhow::Error::from)
-            .and_then(|rt| rt.block_on(transport::serve()));
+            .and_then(|rt| rt.block_on(serve()));
         oven_app::log::shutdown();
         std::process::exit(i32::from(result.is_err()));
     }

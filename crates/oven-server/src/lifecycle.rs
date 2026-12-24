@@ -1,0 +1,112 @@
+//! One owner serializes client admission, background registration and exit.
+//! A session or a scheduled run can outlive the connection that started it.
+use super::{
+    Server,
+    schedule::{self, Scheduler},
+    transport::Listener,
+    wire,
+};
+use anyhow::Result;
+use oven_host::environment::Environment;
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+    time::sleep,
+};
+
+pub(super) enum Control {
+    Desktop(Environment, oneshot::Sender<()>),
+    Stop(oneshot::Sender<Result<(), String>>),
+    Schedule(schedule::Message),
+    SessionClosed,
+}
+
+#[derive(PartialEq)]
+enum Mode {
+    OnDemand,
+    Background,
+}
+
+pub async fn serve() -> Result<()> {
+    let _guard = wire::lock("server.lock")?;
+    let listener = Listener::bind("sessions")?;
+    let dir = wire::directory()?;
+    std::fs::write(dir.join("pid"), std::process::id().to_string())?;
+    let _ = std::io::Write::write_all(&mut std::io::stdout(), b"1\n");
+    let (loaded, catalog_ready) = watch::channel(false);
+    tokio::task::spawn_blocking(move || {
+        if let Some(path) = oven_app::dirs::model_cache_path() {
+            oven_models::load_cache(&path);
+        }
+        loaded.send_replace(true);
+    });
+    let scheduler = Scheduler::load(dir.with_file_name("schedules.json")).await;
+    let (control, messages) = tokio::sync::mpsc::channel(64);
+    let server = Arc::new(Server {
+        control,
+        catalog_ready,
+        opening: Default::default(),
+        sessions: Default::default(),
+        directory: Default::default(),
+    });
+    let result = run(listener, server, messages, scheduler).await;
+    let _ = std::fs::remove_file(dir.join("sessions"));
+    let _ = std::fs::remove_file(dir.join("pid"));
+    result
+}
+
+async fn run(
+    mut listener: Listener,
+    server: Arc<Server>,
+    mut messages: mpsc::Receiver<Control>,
+    mut scheduler: Scheduler,
+) -> Result<()> {
+    let mut mode = Mode::OnDemand;
+    let mut clients = JoinSet::new();
+    let mut next = 0;
+    loop {
+        let idle = mode == Mode::OnDemand
+            && clients.is_empty()
+            && !scheduler.has_work()
+            && server.sessions.lock().await.is_empty();
+        let grace = if next == 0 {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_millis(30)
+        };
+        let wait = scheduler.wait();
+        if wait.is_zero() {
+            scheduler.tick(&server).await;
+            continue;
+        }
+        tokio::select! {
+            Some(message) = messages.recv() => match message {
+                Control::Desktop(env, ready) => {
+                    scheduler.set_environment(env);
+                    mode = Mode::Background;
+                    let _ = ready.send(());
+                }
+                Control::Stop(reply) => {
+                    if clients.len() == 1 && !scheduler.running() && server.sessions.lock().await.is_empty() {
+                        let _ = reply.send(Ok(()));
+                        // Only the stop request remains. Flush its acknowledgement before exit.
+                        let _ = clients.join_next().await;
+                        return Ok(());
+                    }
+                    let _ = reply.send(Err("Quit Desktop and all TUI clients and finish active tasks first".into()));
+                }
+                Control::Schedule(msg) => scheduler.handle(msg, &server).await,
+                Control::SessionClosed => {}
+            },
+            result = listener.accept() => {
+                let socket = result?;
+                next += 1;
+                clients.spawn(server.clone().connection(socket, next));
+            }
+            _ = clients.join_next(), if !clients.is_empty() => {}
+            _ = sleep(wait) => {}
+            _ = sleep(grace), if idle => return Ok(()),
+        }
+    }
+}

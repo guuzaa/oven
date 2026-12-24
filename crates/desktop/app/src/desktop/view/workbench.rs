@@ -79,6 +79,7 @@ impl Desktop {
     pub(super) fn sync_workbench_focus(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.visible_dock() else { return };
         if self.in_settings()
+            || self.schedules.is_some()
             || self.usage.is_some()
             || self.editor.is_some()
             || !self.dock_overlay(w)
@@ -193,6 +194,7 @@ impl Desktop {
     pub(in crate::desktop) fn browser_unobscured(&self) -> bool {
         !self.in_settings()
             && self.preview.is_none()
+            && self.schedules.is_none()
             && self.usage.is_none()
             && self.menu.is_none()
             && self.editor.is_none()

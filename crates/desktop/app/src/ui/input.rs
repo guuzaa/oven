@@ -692,6 +692,7 @@ impl Field {
                     self.hint,
                     Key::Draft
                         | Key::FileContents
+                        | Key::SchedulePrompt
                         | Key::NoteBody
                         | Key::McpArgsExample
                         | Key::McpToml
@@ -739,7 +740,11 @@ impl Field {
             (false, "enter")
                 if matches!(
                     self.hint,
-                    Key::FileContents | Key::NoteBody | Key::McpArgsExample | Key::McpToml
+                    Key::FileContents
+                        | Key::SchedulePrompt
+                        | Key::NoteBody
+                        | Key::McpArgsExample
+                        | Key::McpToml
                 ) || shift && self.hint == Key::AnswerHint =>
             {
                 self.replace_text_in_range(None, "\n", w, cx)

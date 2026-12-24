@@ -429,6 +429,9 @@ fn workbench_document_shortcuts_and_close_guard(cx: &mut TestAppContext) {
         assert!(c.composer.draft.read(cx).text.is_empty());
     });
     ui.cx.dispatch_action(crate::desktop::commands::Close);
+    assert!(!ui.cx.has_pending_prompt());
+    ui.session(|c, _, cx| assert!(c.dock.docs[&path].dirty(cx)));
+    ui.cx.dispatch_action(crate::desktop::commands::Quit);
     assert!(ui.cx.has_pending_prompt());
     ui.cx.simulate_prompt_answer("Cancel");
     ui.cx.simulate_keystrokes("secondary-z");

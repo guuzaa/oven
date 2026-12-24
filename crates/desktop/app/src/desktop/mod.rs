@@ -2,6 +2,7 @@
 pub(crate) mod commands;
 mod onboarding;
 mod preferences;
+mod schedules;
 mod session;
 mod sessions;
 mod tasks;
@@ -66,6 +67,7 @@ pub struct Desktop {
     editor: Option<sessions::Editor>,
     menu: Option<menu::Menu>,
     error: Option<Caption>,
+    schedules: Option<schedules::Panel>,
     usage: Option<usage::UsagePanel>,
     guide: Option<Box<onboarding::Guide>>,
     preferences: preferences::Preferences,

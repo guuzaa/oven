@@ -327,7 +327,7 @@ impl Sidebar {
         self.remote_session(root, id).is_some_and(|s| !s.persisted)
     }
 
-    fn remote_status(&self, root: &Path, id: &str) -> Option<Key> {
+    pub(in crate::desktop) fn remote_status(&self, root: &Path, id: &str) -> Option<Key> {
         self.remote_session(root, id).filter(|s| s.active).map(|s| {
             if s.waiting {
                 Key::Waiting

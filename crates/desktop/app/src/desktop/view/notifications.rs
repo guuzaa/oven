@@ -114,6 +114,7 @@ impl Desktop {
     pub(super) fn toast(&self, cx: &Context<Self>) -> Option<Div> {
         if self.editor.is_some()
             || self.sidebar.filtering
+            || self.schedules.is_some()
             || self.usage.is_some()
             || self.preview.is_some()
         {

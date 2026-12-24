@@ -1,18 +1,16 @@
-use super::{Server, wire};
+use super::wire;
 use anyhow::Result;
-use std::{sync::Arc, time::Duration};
-use tokio::{sync::watch, task::JoinSet, time::sleep};
 
 #[cfg(unix)]
-struct Listener(tokio::net::UnixListener);
+pub(crate) struct Listener(tokio::net::UnixListener);
 #[cfg(unix)]
 impl Listener {
-    fn bind() -> Result<Self> {
-        let path = wire::directory()?.join("sessions");
+    pub fn bind(endpoint: &str) -> Result<Self> {
+        let path = wire::directory()?.join(endpoint);
         let _ = std::fs::remove_file(&path);
         Ok(Self(tokio::net::UnixListener::bind(path)?))
     }
-    async fn accept(&mut self) -> Result<tokio::net::UnixStream> {
+    pub async fn accept(&mut self) -> Result<tokio::net::UnixStream> {
         Ok(self.0.accept().await?.0)
     }
 }
@@ -60,15 +58,15 @@ mod windows {
         }
         Ok(result?)
     }
-    pub(super) struct Listener(String, NamedPipeServer);
+    pub(crate) struct Listener(String, NamedPipeServer);
     impl Listener {
-        pub(super) fn bind() -> Result<Self> {
+        pub fn bind(endpoint: &str) -> Result<Self> {
             let name = format!(r"\\.\pipe\oven-{}", uuid::Uuid::new_v4());
             let first = pipe(&name, true)?;
-            std::fs::write(wire::directory()?.join("sessions"), &name)?;
+            std::fs::write(wire::directory()?.join(endpoint), &name)?;
             Ok(Self(name, first))
         }
-        pub(super) async fn accept(&mut self) -> Result<NamedPipeServer> {
+        pub async fn accept(&mut self) -> Result<NamedPipeServer> {
             self.1.connect().await?;
             let next = pipe(&self.0, false)?;
             Ok(std::mem::replace(&mut self.1, next))
@@ -76,46 +74,4 @@ mod windows {
     }
 }
 #[cfg(windows)]
-use windows::Listener;
-
-/// Serve the local endpoint until the last connection and runtime exit.
-pub async fn serve() -> Result<()> {
-    let _guard = wire::lock("server.lock")?;
-    let mut listener = Listener::bind()?;
-    let dir = wire::directory()?;
-    std::fs::write(dir.join("pid"), std::process::id().to_string())?;
-    let _ = std::io::Write::write_all(&mut std::io::stdout(), b"1\n");
-    let (loaded, catalog_ready) = watch::channel(false);
-    tokio::task::spawn_blocking(move || {
-        if let Some(path) = oven_app::dirs::model_cache_path() {
-            oven_models::load_cache(&path);
-        }
-        loaded.send_replace(true);
-    });
-    let server = Arc::new(Server {
-        catalog_ready,
-        opening: Default::default(),
-        sessions: Default::default(),
-        directory: Default::default(),
-    });
-    let mut changes = server.directory.changes.subscribe();
-    let mut clients = JoinSet::new();
-    let mut next = 0;
-    loop {
-        let idle = clients.is_empty() && server.sessions.try_lock().is_ok_and(|s| s.is_empty());
-        tokio::select! {
-            result=listener.accept()=>{
-                let socket=result?;
-                next+=1;
-                clients.spawn(server.clone().connection(socket,next));
-            }
-            _=clients.join_next(),if !clients.is_empty()=>{}
-            _=changes.recv()=>{}
-            _=sleep(if next==0{Duration::from_secs(5)}else{Duration::from_millis(30)}),if idle=>break,
-        }
-    }
-    drop(listener);
-    let _ = std::fs::remove_file(dir.join("sessions"));
-    let _ = std::fs::remove_file(dir.join("pid"));
-    Ok(())
-}
+pub(super) use windows::Listener;

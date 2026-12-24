@@ -10,6 +10,17 @@ impl Desktop {
             guide.focus(&self.focus, w, cx);
             return;
         }
+        if self.schedules.is_some() {
+            self.remember_workbench_focus(w, cx);
+            let panel = self.schedules.as_ref().unwrap();
+            let focus = panel
+                .form
+                .as_ref()
+                .map(|f| f.name.read(cx).focus.clone())
+                .unwrap_or_else(|| self.focus.clone());
+            focus.focus(w, cx);
+            return;
+        }
         let returning = if self.usage.is_some() || self.in_settings() {
             self.remember_workbench_focus(w, cx);
             None

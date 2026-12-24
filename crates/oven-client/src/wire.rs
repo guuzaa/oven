@@ -77,7 +77,11 @@ pub type Stream = tokio::net::UnixStream;
 pub type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
 pub async fn connect() -> Result<Stream> {
-    let path = directory()?.join("sessions");
+    connect_endpoint("sessions").await
+}
+
+pub async fn connect_endpoint(name: &str) -> Result<Stream> {
+    let path = directory()?.join(name);
     #[cfg(unix)]
     {
         Ok(Stream::connect(path).await?)

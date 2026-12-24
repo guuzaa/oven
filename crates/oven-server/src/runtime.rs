@@ -83,4 +83,5 @@ async fn run(
         .await
         .retain(|session| session.app.id() != key);
     server.directory.remove(key.0);
+    let _ = server.control.send(super::Control::SessionClosed).await;
 }

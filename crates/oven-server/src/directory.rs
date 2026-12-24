@@ -14,7 +14,7 @@ const DIRECTORY_CAPACITY: usize = 32;
 #[derive(Clone)]
 pub(super) struct Directory {
     entries: Arc<Mutex<BTreeMap<u64, Summary>>>,
-    pub(super) changes: broadcast::Sender<Arc<Update>>,
+    changes: broadcast::Sender<Arc<Update>>,
 }
 
 impl Default for Directory {

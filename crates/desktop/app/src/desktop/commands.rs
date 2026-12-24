@@ -88,7 +88,10 @@ pub(crate) fn install(cx: &mut App) {
             KeyBinding::new("cmd-m", Minimize, None),
         ]);
     } else {
-        cx.bind_keys([KeyBinding::new("ctrl-y", Redo, None)]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-y", Redo, None),
+            KeyBinding::new("ctrl-q", Quit, None),
+        ]);
     }
     let map = bindings::current(cx).clone();
     if let Err(err) = bindings::apply(map, cx) {
@@ -286,6 +289,7 @@ impl Desktop {
     pub(super) fn menus_available(&self) -> bool {
         self.guide.is_none()
             && self.editor.is_none()
+            && self.schedules.is_none()
             && self.usage.is_none()
             && self.preview.is_none()
             && self.text_preview.is_none()
@@ -315,13 +319,9 @@ impl Desktop {
         let workspace = main_view && session.is_some() && !self.navigation.loading();
         let composer = workspace && session.is_some_and(|c| c.showing_draft());
         let root = root
-            .on_action(cx.listener(|s, _: &Close, w, cx| {
-                if s.confirm_window_close(w, cx) {
-                    w.remove_window()
-                }
-            }))
+            .on_action(|_: &Close, w, cx| Self::hide_window(w, cx))
             .on_action(cx.listener(|s, _: &Quit, w, cx| {
-                if s.confirm_window_close(w, cx) {
+                if s.confirm_quit(w, cx) {
                     cx.quit()
                 }
             }))

@@ -604,3 +604,63 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
         assert_eq!(d.apply_directory(vec![s, short, another], cx), vec![root]);
     });
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn schedules_open_above_workspaces_and_keep_the_active_draft(cx: &mut TestAppContext) {
+    use crate::desktop::schedules::Frequency;
+    use crate::runtime::preferences::{Appearance, General};
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_input("keep this draft");
+    let nav = ui.cx.debug_bounds("schedules-nav").unwrap();
+    let title = ui.cx.debug_bounds("workspaces-title").unwrap();
+    assert!(nav.bottom() <= title.top());
+    ui.cx.simulate_click(nav.center(), Default::default());
+    ui.step(|d, _, _| assert!(d.schedules.is_some() && !d.menus_available()));
+    let new = ui.cx.debug_bounds("schedule-new").unwrap();
+    ui.cx.simulate_click(new.center(), Default::default());
+    ui.step(|d, w, cx| {
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        assert_eq!(form.root, d.active_session().unwrap().root);
+        assert!(form.name.read(cx).focus.is_focused(w));
+    });
+    ui.cx.simulate_input("Report");
+    ui.cx.simulate_keystrokes("tab");
+    ui.cx.simulate_input("Review my changes");
+    let interval = ui.cx.debug_bounds("schedule-frequency-1").unwrap();
+    ui.cx.simulate_click(interval.center(), Default::default());
+    ui.step(|d, w, cx| {
+        let form = d.schedules.as_ref().unwrap().form.as_ref().unwrap();
+        assert!(form.frequency == Frequency::Minutes);
+        assert!(form.time.read(cx).focus.is_focused(w));
+        assert_eq!(form.name.read(cx).text, "Report");
+        assert_eq!(form.prompt.read(cx).text, "Review my changes");
+        form.time.update(cx, |f, cx| f.set("0".into(), cx));
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        ui.cx.update(|_, cx| {
+            cx.set_global(General {
+                appearance,
+                ..Default::default()
+            })
+        });
+        for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
+            ui.cx.simulate_resize(size);
+            ui.cx.update(|w, cx| w.simulate_next_frame(cx));
+            let dialog = ui.cx.debug_bounds("schedules-dialog").unwrap();
+            let save = ui.cx.debug_bounds("schedule-save").unwrap();
+            assert!(dialog.size.width <= size.width && dialog.size.height <= size.height);
+            assert!(save.bottom() <= dialog.bottom() && save.top() > dialog.top());
+        }
+    }
+    let save = ui.cx.debug_bounds("schedule-save").unwrap();
+    ui.cx.simulate_click(save.center(), Default::default());
+    ui.step(|d, _, _| assert!(d.schedules.as_ref().unwrap().error.is_some()));
+    ui.cx.simulate_keystrokes("escape escape");
+    ui.step(|d, w, cx| {
+        assert!(d.schedules.is_none());
+        let draft = d.active_session().unwrap().composer.draft.read(cx);
+        assert!(draft.focus.is_focused(w));
+        assert_eq!(draft.text, "keep this draft");
+    });
+}

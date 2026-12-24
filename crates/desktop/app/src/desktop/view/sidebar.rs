@@ -155,6 +155,13 @@ impl Desktop {
         }
         side = side
             .child(
+                t.nav("schedules", Icon::Clock, self.t(Key::Schedules))
+                    .debug_selector(|| "schedules-nav".into())
+                    .mb_2()
+                    .flex_shrink_0()
+                    .on_click(cx.listener(|s, _, _, cx| s.show_schedules(cx))),
+            )
+            .child(
                 bar()
                     .pl_2()
                     .gap_1()
@@ -163,6 +170,7 @@ impl Desktop {
                             .text_color(rgb(t.muted))
                             .flex_1()
                             .text_size(px(ui::LABEL))
+                            .debug_selector(|| "workspaces-title".into())
                             .child(self.t(Key::Workspaces)),
                     )
                     .child(
