@@ -11,9 +11,31 @@ use toml_edit::DocumentMut;
 // The numeric form, MCP editor and desktop preferences use separate worker tasks.
 static CONFIG_EDIT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub const LABELS: [Key; 3] = [Key::Timeout, Key::Retries, Key::Iterations];
+pub const LABELS: [Key; 4] = [
+    Key::Timeout,
+    Key::Retries,
+    Key::Iterations,
+    Key::CompactThreshold,
+];
 const NAMES: [&str; 3] = ["request_timeout_secs", "max_retries", "max_iters"];
-pub type Values = [u64; 3];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Values {
+    limits: [u64; NAMES.len()],
+    compact_threshold: f64,
+}
+
+impl Values {
+    pub fn inputs(self) -> [String; LABELS.len()] {
+        let [timeout, retries, iterations] = self.limits.map(|n| n.to_string());
+        [
+            timeout,
+            retries,
+            iterations,
+            self.compact_threshold.to_string(),
+        ]
+    }
+}
 
 pub fn path() -> Result<PathBuf, Key> {
     AppConfig::default_user_config_path().ok_or(Key::BadConfig)
@@ -26,11 +48,14 @@ pub async fn ensure() -> Result<PathBuf, Key> {
 }
 fn parse(text: &str) -> Result<Values, Key> {
     let c: AppConfig = toml::from_str(text).map_err(|_| Key::BadConfig)?;
-    Ok([
-        c.request_timeout_secs,
-        c.max_retries.into(),
-        c.max_iters as u64,
-    ])
+    Ok(Values {
+        limits: [
+            c.request_timeout_secs,
+            c.max_retries.into(),
+            c.max_iters as u64,
+        ],
+        compact_threshold: c.compact_threshold,
+    })
 }
 fn read(path: &Path) -> Result<String, Key> {
     match std::fs::read_to_string(path) {
@@ -42,15 +67,22 @@ fn read(path: &Path) -> Result<String, Key> {
 pub fn load() -> Result<Values, Key> {
     parse(&read(&path()?)?)
 }
-pub fn validate(input: [&str; 3]) -> Result<Values, Key> {
-    let mut values = [0; 3];
-    for (i, s) in input.iter().enumerate() {
-        values[i] = s.trim().parse::<u32>().map_err(|_| Key::BadNumbers)?.into();
-    }
-    if values[0] == 0 || values[2] == 0 {
+pub fn validate(input: [&str; LABELS.len()]) -> Result<Values, Key> {
+    let [timeout, retries, iterations, threshold] = input.map(str::trim);
+    let number = |s: &str| s.parse::<u32>().map(u64::from).map_err(|_| Key::BadNumbers);
+    let limits = [number(timeout)?, number(retries)?, number(iterations)?];
+    if limits[0] == 0 || limits[2] == 0 {
         return Err(Key::BadNumbers);
     }
-    Ok(values)
+    let compact_threshold = threshold
+        .parse::<f64>()
+        .ok()
+        .filter(|v| (0.0..=1.0).contains(v))
+        .ok_or(Key::BadCompactThreshold)?;
+    Ok(Values {
+        limits,
+        compact_threshold,
+    })
 }
 pub fn save(old: Values, new: Values) -> Result<Values, Key> {
     update(&path()?, old, new)
@@ -59,22 +91,30 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
     let _guard = CONFIG_EDIT.lock().map_err(|_| Key::ConfigFailed)?;
     let path = &resolve(path)?;
     let source = read(path)?;
-    if parse(&source)? != old {
+    let current = parse(&source)?;
+    // A TOML nan must be replaceable even though it compares unequal to itself.
+    if current.limits != old.limits
+        || current.compact_threshold.to_bits() != old.compact_threshold.to_bits()
+    {
         return Err(Key::ConfigChanged);
     }
     if new == old && path.exists() {
         return Ok(old);
     }
     let mut doc = source.parse::<DocumentMut>().map_err(|_| Key::BadConfig)?;
-    for (i, key) in NAMES.iter().enumerate() {
-        if old[i] == new[i] && !source.is_empty() {
-            continue;
-        }
-        let mut value = toml_edit::Value::from(new[i] as i64);
+    let mut set = |key: &str, mut value: toml_edit::Value| {
         if let Some(existing) = doc.get(key).and_then(|v| v.as_value()) {
             *value.decor_mut() = existing.decor().clone();
         }
         doc[key] = toml_edit::Item::Value(value);
+    };
+    for (i, key) in NAMES.iter().enumerate() {
+        if old.limits[i] != new.limits[i] || source.is_empty() {
+            set(key, (new.limits[i] as i64).into());
+        }
+    }
+    if old.compact_threshold != new.compact_threshold || source.is_empty() {
+        set("compact_threshold", new.compact_threshold.into());
     }
     let text = doc.to_string();
     let values = parse(&text)?;
@@ -252,20 +292,60 @@ mod tests {
     }
 
     #[test]
+    fn compact_threshold_accepts_only_fractions_including_zero_and_one() {
+        let parse_input = |s| validate(["60", "2", "200", s]);
+        assert_eq!(parse("").unwrap().inputs()[3], "0.8");
+        for input in ["0", "0.875", "1"] {
+            assert_eq!(parse_input(input).unwrap().inputs()[3], input);
+        }
+        for input in ["", "-0.1", "1.01", "80", "NaN", "inf", "abc"] {
+            assert_eq!(parse_input(input), Err(Key::BadCompactThreshold));
+        }
+    }
+
+    #[test]
+    fn disabling_auto_compaction_can_replace_an_invalid_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "compact_threshold = nan\n";
+        std::fs::write(&path, original).unwrap();
+        let old = parse(original).unwrap();
+        let new = validate(["60", "2", "200", "0"]).unwrap();
+        assert_eq!(update(&path, old, new), Ok(new));
+        assert_eq!(parse(&read(&path).unwrap()).unwrap().compact_threshold, 0.0);
+    }
+
+    #[test]
+    fn compact_threshold_edits_preserve_comments_and_detect_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "compact_threshold = 0.75 # keep\n[providers.openai]\nmodel = 'test'\n";
+        std::fs::write(&path, original).unwrap();
+        let old = parse(original).unwrap();
+        let mut inputs = old.inputs();
+        inputs[3] = "0.875".into();
+        let new = validate(inputs.each_ref().map(String::as_str)).unwrap();
+        assert_eq!(update(&path, old, new), Ok(new));
+        assert_eq!(read(&path).unwrap(), original.replace("0.75", "0.875"));
+        assert_eq!(update(&path, old, old), Err(Key::ConfigChanged));
+    }
+
+    #[test]
     fn edits_preserve_comments_and_detect_conflicts() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("config.toml");
         let original = "max_retries = 2 # keep\n[providers.openai]\nmodel = 'test'\n";
         std::fs::write(&p, original).unwrap();
         let old = parse(original).unwrap();
-        let new = validate(["90", "0", "18"]).unwrap();
+        let new = validate(["90", "0", "18", "0.8"]).unwrap();
         assert_eq!(update(&p, old, new), Ok(new));
         let saved = read(&p).unwrap();
         assert!(saved.contains("0 # keep"));
         assert!(saved.contains("model = 'test'"));
+        assert!(!saved.contains("compact_threshold"));
         assert_eq!(update(&p, old, new), Err(Key::ConfigChanged));
         assert_eq!(read(&p).unwrap(), saved);
-        assert_eq!(validate(["0", "2", "1"]), Err(Key::BadNumbers));
+        assert_eq!(validate(["0", "2", "1", "0.8"]), Err(Key::BadNumbers));
         assert!(parse("").is_ok());
     }
 }

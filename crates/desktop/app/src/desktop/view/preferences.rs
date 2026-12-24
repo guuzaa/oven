@@ -811,22 +811,26 @@ impl Desktop {
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
-        let mut config = column()
-            .gap_3()
-            .child(
-                bar().child(
-                    t.button("show-config", self.t(Key::Reveal), false)
-                        .on_click(cx.listener(|s, _, _, cx| s.open_config(true, cx))),
-                ),
-            )
-            .child(t.muted(self.t(Key::ConfigHint)));
+        let mut config = column().gap_3().child(
+            bar().child(
+                t.button("open-config", self.t(Key::EditConfig), false)
+                    .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
+            ),
+        );
         if let Some(form) = &p.config
             && !p.busy
         {
             for (name, field) in runtime::settings::LABELS.iter().zip(&form.fields) {
                 config = config.child(
                     bar()
-                        .child(div().flex_1().child(self.t(*name)))
+                        .child(
+                            column()
+                                .flex_1()
+                                .child(self.t(*name))
+                                .when(*name == Key::CompactThreshold, |label| {
+                                    label.child(t.muted(self.t(Key::CompactThresholdHint)))
+                                }),
+                        )
                         .child(div().w(px(115.)).child(t.field(field, w, cx))),
                 )
             }
@@ -918,7 +922,7 @@ impl Desktop {
         if ext.status == Some(Key::BadConfig) {
             buttons = buttons.child(
                 t.button("open-config", self.t(Key::EditConfig), false)
-                    .on_click(cx.listener(|s, _, _, cx| s.open_config(false, cx))),
+                    .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
             );
         } else {
             buttons = buttons.child(

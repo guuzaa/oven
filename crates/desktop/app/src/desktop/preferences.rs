@@ -138,7 +138,7 @@ pub(super) const MODES: [Option<oven_app::AgentMode>; 4] = [
 ];
 
 pub(super) struct ConfigForm {
-    pub fields: [Entity<Field>; 3],
+    pub fields: [Entity<Field>; settings::LABELS.len()],
     initial: Values,
 }
 
@@ -527,10 +527,13 @@ impl Desktop {
             let Some(form) = &prefs.config else { return };
             let old = form.initial;
             let inputs = form.fields.each_ref().map(|f| f.read(cx).text.as_str());
-            let Ok(new) = settings::validate(inputs) else {
-                prefs.status = Some(Key::BadNumbers);
-                cx.notify();
-                return;
+            let new = match settings::validate(inputs) {
+                Ok(values) => values,
+                Err(key) => {
+                    prefs.status = Some(key);
+                    cx.notify();
+                    return;
+                }
             };
             self.workers.background(async move {
                 tokio::task::spawn_blocking(move || settings::save(old, new))
@@ -558,8 +561,8 @@ impl Desktop {
                         initial: values,
                     });
                     form.initial = values;
-                    for (field, value) in form.fields.iter().zip(values) {
-                        field.update(cx, |f, cx| f.set(value.to_string(), cx))
+                    for (field, value) in form.fields.iter().zip(values.inputs()) {
+                        field.update(cx, |f, cx| f.set(value, cx))
                     }
                     p.status = save.then_some(Key::ConfigSaved);
                 }
@@ -567,10 +570,9 @@ impl Desktop {
             }
         });
     }
-    pub(super) fn open_config(&self, reveal: bool, cx: &mut Context<Self>) {
+    pub(super) fn open_config(&self, cx: &mut Context<Self>) {
         let job = self.workers.background(settings::ensure());
-        Self::on_config(job, cx, move |s, result, cx| match result {
-            Ok(path) if reveal => cx.reveal_path(&path),
+        Self::on_config(job, cx, |s, result, cx| match result {
             Ok(path) => cx.open_with_system(&path),
             Err(key) => {
                 s.preferences.status = Some(key);

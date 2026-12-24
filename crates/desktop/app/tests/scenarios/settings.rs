@@ -169,12 +169,35 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
     })?;
     run.step(
         "Then config edits survive section changes",
-        |desktop, w, cx| {
+        |desktop, _, cx| {
             if desktop.preferences.busy {
                 return None;
             }
             assert_eq!(desktop.preferences.section, Some(Section::Config));
             assert!(check_config_draft(desktop, cx));
+            Some(())
+        },
+    )?;
+    run.step("Edit the auto-compaction threshold", |desktop, w, cx| {
+        desktop.key(&key("shift-tab"), w, cx);
+        let field = desktop.preferences.config.as_ref()?.fields[3].clone();
+        assert!(field.read(cx).focus.is_focused(w));
+        assert_eq!(field.read(cx).text, "0.8");
+        field.update(cx, |f, cx| f.set("90".into(), cx));
+        desktop.key(&key("enter"), w, cx);
+        assert_eq!(desktop.preferences.status, Some(Key::BadCompactThreshold));
+        field.update(cx, |f, cx| f.set("0.9".into(), cx));
+        desktop.key(&key("enter"), w, cx);
+        Some(())
+    })?;
+    run.step(
+        "Then the threshold is saved to the user config",
+        |desktop, w, cx| {
+            if desktop.preferences.busy {
+                return None;
+            }
+            assert_eq!(desktop.preferences.status, Some(Key::ConfigSaved));
+            assert_eq!(crate::runtime::settings::load().unwrap().inputs()[3], "0.9");
             desktop.key(&key("escape"), w, cx);
             desktop.key(&key("tab"), w, cx);
             desktop.key(&key("enter"), w, cx);

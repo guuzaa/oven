@@ -658,17 +658,20 @@ Switching is manual. The provider table stores the current address in
 `base_url` and additional addresses in `alternate_urls`.
 
 Under **User configuration**, edit the request timeout in seconds, retry
-count and step limit per turn. The form loads when you first open this page.
-Switching sections keeps your edits while Settings stays open. Save to
-apply these defaults to new chats.
-Project overrides in `.oven.toml` still apply. The form preserves comments
-and unrelated settings. If the same values changed on disk, use **Reload**
-to discard the form edits and read the current file.
+count, step limit per turn and context auto-compaction threshold. Enter a
+fraction from 0 to 1. The default of 0.8 triggers compaction after a turn
+when context usage reaches 80% of the model's window. Set it to 0 to turn
+off automatic compaction. You can still use `/compact`.
 
-**Open config.toml** opens the shared user file with the system default
-application. **Show in folder** reveals it in the file manager. Either
-action creates the default template if the file is missing. This file can
-contain API keys.
+The form loads when you first open this page. Switching sections keeps
+your edits while Settings stays open. Save to apply these defaults to new
+chats. The form preserves comments and unrelated settings. If the same
+values changed on disk, use **Reload** to discard the form edits and read
+the current file.
+
+**Open config file** opens `~/.oven/config.toml` in the system default
+application. Oven creates the file from the default template if it is
+missing. This file can contain API keys.
 
 ## Source layout
 
