@@ -8,7 +8,7 @@ Supporting both engines would have required maintaining two sets of APIs, script
 
 ### Measurements
 
-In the [dual-engine experiment](quickjs-samples.json), a workflow with 15 host requests took 1.81 ms with QuickJS and 1.56 ms with Lua at the median, a 16% increase. With 32 instances loaded, the QuickJS process used about 6 MiB more resident memory. Track both host call latency and resident memory after repeated load and unload cycles.
+In the [dual-engine experiment](https://github.com/guuzaa/oven/blob/401731b8d7b562fc8fb06d6ae61a2adabc3c7f45/docs/quickjs-samples.json), a workflow with 15 host requests took 1.81 ms with QuickJS and 1.56 ms with Lua at the median, a 16% increase. With 32 instances loaded, the QuickJS process used about 6 MiB more resident memory. Track both host call latency and resident memory after repeated load and unload cycles.
 
 We built the CLI and desktop app on macOS arm64 with Rust 1.100.1 using `cargo build --offline --locked --release -p oven-cli -p oven-desktop`. The size differences include changes to scripts, dependencies and host code.
 

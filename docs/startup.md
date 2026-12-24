@@ -25,6 +25,24 @@ OVEN_BENCH_CACHE="$HOME/.oven/cache/models-v1.json" cargo bench --offline --lock
 
 Each of 21 samples creates a private home and project with a loopback provider. The first measurement starts the server and receives its directory. A new session then opens on that server, and a second client joins it read-only. After shutdown, the cold open measurement starts at entry to `oven_client::open` with no running server and ends with a writable session. It includes server process launch and excludes frontend process launch, drawing and model requests. The OS file cache is left intact.
 
+### End-to-end checks
+
+On macOS or Linux, measure TUI startup and process memory with
+`profile-sessions.py` and streaming latency with `profile-stream.py`.
+Run `profile-window.py` in a graphical session to time a full Desktop
+`--window-check` cycle, including shutdown.
+
+```sh
+cargo build --release --locked -p oven-cli -p oven-desktop
+python3 scripts/profile-sessions.py target/release
+python3 scripts/profile-stream.py target/release
+python3 scripts/profile-window.py target/release
+```
+
+For shared sessions, add `--handoff` to `profile-sessions.py` to check promotion
+after a client crashes. Run `profile-stream.py` with `--takeover` to check replay
+and control transfer or `--grace` to check expiry after the last client leaves.
+
 ## macOS arm64 measurements
 
 The control used commit `23b1eb75` with the same benchmark added. Both builds used Rust 1.100.1 and the workspace release profile. Each pair gives p50 and p95 in milliseconds. The cached runs used the same 2,094,792-byte local snapshot.
