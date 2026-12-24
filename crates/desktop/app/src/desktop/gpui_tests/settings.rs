@@ -101,8 +101,15 @@ fn modified_row_resets_only_that_preference(cx: &mut TestAppContext) {
 fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) {
     let (view, mut window) = desktop(cx);
     window.simulate_keystrokes("secondary-,");
+    let minimum = crate::minimum_size();
+    let header_bottom = window.debug_bounds("settings-header").unwrap().bottom();
     for viewport in [
-        crate::minimum_size(),
+        minimum,
+        // Exercise the Windows minimum body height (580 - 36 - 46) on other hosts too.
+        #[cfg(not(windows))]
+        size(minimum.width, header_bottom + px(498.)),
+        size(minimum.width, px(680.)),
+        size(minimum.width, header_bottom + px(648.)),
         size(px(1080.), px(760.)),
         size(px(1600.), px(960.)),
     ] {
@@ -134,6 +141,13 @@ fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) 
                     "{lang:?} {label} {row:?} {body:?}"
                 );
             }
+            view.read_with(&window, |d, _| {
+                assert_eq!(
+                    d.preferences.general_scroll.max_offset().y,
+                    px(0.),
+                    "{lang:?} {body:?}"
+                );
+            });
         }
     }
 }

@@ -6,7 +6,7 @@
 
 **Lightweight by design. Fast by default.**
 
-Oven is a lightweight, open-source task console for the terminal and desktop.
+Oven is a lightweight, open-source harness for the terminal and desktop.
 Coordinate coding agents, follow running tasks and review changes. Agents can
 edit files, run shell commands, delegate tasks to
 [subagents](docs/subagents.md) and

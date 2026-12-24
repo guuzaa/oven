@@ -279,7 +279,6 @@ impl Desktop {
         let t = self.theme;
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
-        let compact = w.viewport_size().height < px(680.);
         let page = column().size_full().flex_1().items_center().px_4();
         let body = column()
             .debug_selector(|| "settings-body".into())
@@ -288,12 +287,14 @@ impl Desktop {
             .flex_1();
         let content = match p.section {
             None | Some(Section::General) => {
+                // The nine regular rows and group headings need room for a wrapped mode hint.
+                let compact = panel_body_height(w) < px(648.);
                 return page.child(
                     body.id("general-scroll")
                         .overflow_y_scroll()
                         .track_scroll(&p.general_scroll)
                         .py(if compact { px(6.) } else { px(16.) })
-                        .children(self.general_preferences(w, cx)),
+                        .children(self.general_preferences(compact, w, cx)),
                 );
             }
             // The virtualized list owns its scroll view.
@@ -315,6 +316,7 @@ impl Desktop {
             Some(Section::Browser) => self.browser_preferences(cx),
             Some(Section::About) => self.about_preferences(cx),
         };
+        let compact = w.viewport_size().height < px(680.);
         page.child(
             body.id(("settings-scroll", selected as usize))
                 .overflow_y_scroll()
@@ -660,10 +662,9 @@ impl Desktop {
             })
     }
 
-    fn general_preferences(&self, w: &Window, cx: &Context<Self>) -> Vec<Div> {
+    fn general_preferences(&self, compact: bool, w: &Window, cx: &Context<Self>) -> Vec<Div> {
         let t = self.theme;
         let g = cx.global::<General>();
-        let compact = w.viewport_size().height < px(680.);
         Setting::GENERAL
             .into_iter()
             .map(|item| {
@@ -686,7 +687,7 @@ impl Desktop {
                         );
                 }
                 let row = bar()
-                    .py(if compact { px(4.) } else { px(7.) })
+                    .py(if compact { px(3.) } else { px(7.) })
                     .child(self.setting_label(item, cx));
                 let row = match item {
                     Setting::Menu(menu) => row.child(match menu {

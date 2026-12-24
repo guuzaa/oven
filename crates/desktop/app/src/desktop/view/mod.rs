@@ -27,6 +27,13 @@ use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 use oven_app::keybindings::Shortcut;
 
+fn panel_body_height(w: &Window) -> Pixels {
+    let height = w.viewport_size().height;
+    #[cfg(windows)]
+    let height = height - px(app_menu::TITLE_HEIGHT);
+    height - px(ui::HEADER)
+}
+
 fn tree_guide(
     t: Theme,
     selected: bool,

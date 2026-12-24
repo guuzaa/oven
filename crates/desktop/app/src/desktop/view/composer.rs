@@ -11,13 +11,6 @@ const USAGE_HEIGHT: f32 = 21.;
 const TOOLBAR_HEIGHT: f32 = 45.;
 const ACTION_SIZE: f32 = 32.;
 
-fn expanded_height(w: &Window) -> Pixels {
-    let height = w.viewport_size().height;
-    #[cfg(windows)]
-    let height = height - px(app_menu::TITLE_HEIGHT);
-    height - px(ui::HEADER)
-}
-
 pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
     match mode {
         AgentMode::Agent => ("Agent".into(), Icon::Agent, Key::AgentHelp),
@@ -693,7 +686,7 @@ impl Desktop {
             div().h(px(USAGE_HEIGHT)).flex_shrink_0(),
         ));
         let compact = base.get() + input.read(cx).compact_height();
-        let growth = (expanded_height(w) - compact) * progress;
+        let growth = (panel_body_height(w) - compact) * progress;
         let footer = if progress > 0. {
             // Keep the usage row and controls anchored. The text may have
             // wrapped differently since opening, especially after a resize.

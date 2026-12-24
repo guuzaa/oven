@@ -12,7 +12,7 @@ impl Desktop {
         let height = w.viewport_size().height;
         let limit = (height * 0.5 - px(238.)).clamp(px(52.), px(112.));
         let progress = self.session_layout.editor.fraction();
-        let height = expanded_height(w);
+        let height = panel_body_height(w);
         let question_height = limit + (height * 0.35 - limit) * progress;
         let options_height = limit + (height * 0.2 - limit) * progress;
         let mut choices = column()
