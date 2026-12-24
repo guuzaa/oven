@@ -27,6 +27,43 @@ use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 use oven_app::keybindings::Shortcut;
 
+fn tree_guide(
+    t: Theme,
+    selected: bool,
+    last: bool,
+    height: Option<Length>,
+    end_selector: &'static str,
+) -> Div {
+    let line = rgb(t.ink).opacity(0.12);
+    let branch = if selected {
+        rgb(t.ink).opacity(0.42)
+    } else {
+        line
+    };
+    column()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(10.))
+        .when_some(height, |b, height| {
+            b.child(
+                div()
+                    .h(height)
+                    .flex_shrink_0()
+                    .border_l_1()
+                    .border_b_1()
+                    .border_color(branch)
+                    .when(last, |b| {
+                        b.rounded_bl(px(4.))
+                            .debug_selector(move || end_selector.into())
+                    }),
+            )
+        })
+        .when(!last, |b| {
+            b.child(div().flex_1().border_l_1().border_color(line))
+        })
+}
+
 fn local_timestamp(ms: u64, format: &str) -> Option<String> {
     // Legacy history entries use zero when the timestamp is unknown.
     if ms == 0 {

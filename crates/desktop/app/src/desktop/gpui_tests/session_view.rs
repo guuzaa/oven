@@ -258,6 +258,10 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {
         start_streaming(session, cx);
+    });
+    assert!(ui.cx.debug_bounds("activity-guide").is_none());
+    let standalone = ui.cx.debug_bounds("thought-icon").unwrap();
+    ui.session(|session, _, cx| {
         let mut frame = session.frame.clone();
         frame.live.insert(
             0,
@@ -270,6 +274,9 @@ fn live_thought_aligns_with_previous_activity(cx: &mut TestAppContext) {
     ui.cx.simulate_click(group.center(), Default::default());
     let icon = ui.cx.debug_bounds("thought-icon").unwrap();
     let toggle = ui.cx.debug_bounds("activity-toggle").unwrap();
+    let end = ui.cx.debug_bounds("activity-tree-end").unwrap();
+    assert!(standalone.left() < icon.left());
+    assert_eq!(end.bottom(), icon.center().y);
     assert_eq!(icon.left(), toggle.left() + px(8.));
     assert_eq!(icon.size, gpui::size(px(15.), px(15.)));
 }

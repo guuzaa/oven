@@ -2,6 +2,48 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn activity_guides_only_indent_expanded_children(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_resize(gpui::size(px(1100.), px(850.)));
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Go")),
+            Arc::new(Block::new(BlockKind::Assistant, "Checking files")),
+            Arc::new(Block::new(
+                BlockKind::Tool("read".into()),
+                "output\n".repeat(3),
+            )),
+            Arc::new(Block::new(BlockKind::Assistant, "Done")),
+        ];
+        session.update(frame, cx);
+    });
+    let summary = ui.cx.debug_bounds("process-toggle").unwrap();
+    let reply = ui.cx.debug_bounds("text-3-0-0").unwrap();
+    assert!(ui.cx.debug_bounds("activity-guide").is_none());
+    assert!(ui.cx.debug_bounds("text-1-0-0").is_none());
+    ui.cx.simulate_click(summary.center(), Default::default());
+    let progress = ui.cx.debug_bounds("text-1-0-0").unwrap();
+    let tool = ui.cx.debug_bounds("activity-toggle").unwrap();
+    let end = ui.cx.debug_bounds("activity-tree-end").unwrap();
+    assert_eq!(end.left(), summary.left() + px(7.));
+    assert_eq!(end.bottom(), tool.center().y);
+    assert!(end.right() < progress.left());
+    assert_eq!(progress.left(), tool.left() + px(8.));
+    assert_eq!(
+        ui.cx.debug_bounds("text-3-0-0").unwrap().left(),
+        reply.left()
+    );
+    ui.cx.simulate_click(tool.center(), Default::default());
+    assert_eq!(ui.cx.debug_bounds("activity-tree-end"), Some(end));
+    assert_eq!(ui.cx.debug_bounds("text-3-0-0").unwrap().size, reply.size);
+    ui.cx.simulate_click(summary.center(), Default::default());
+    assert!(ui.cx.debug_bounds("activity-guide").is_none());
+    assert_eq!(ui.cx.debug_bounds("text-3-0-0"), Some(reply));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn expanding_activity_at_the_tail_keeps_the_clicked_row_in_place(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.session(|session, _, cx| {

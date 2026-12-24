@@ -406,6 +406,42 @@ fn process_title(title: String, first: usize, theme: Theme, active: bool) -> Any
         .into_any_element()
 }
 
+// Each virtual list item draws its own segment, anchored to its first line
+// even when the tool output below that line is expanded.
+fn activity_child(
+    content: AnyElement,
+    branch: Option<activity::Branch>,
+    row: &Block,
+    first_slice: bool,
+    t: Theme,
+) -> AnyElement {
+    let Some(branch) = branch else { return content };
+    let last = branch == activity::Branch::Last;
+    let (inset, center) = match row.kind {
+        BlockKind::Thinking(_) if row.running => (8., 20.),
+        BlockKind::Thinking(_) | BlockKind::Tool(_) => (8., ui::CONTROL / 2.),
+        _ => (24., 8. + (t.session_size + 10.) / 2.),
+    };
+    div()
+        .w_full()
+        .pl(px(inset))
+        .when(first_slice || !last, |el| {
+            el.child(
+                tree_guide(
+                    t,
+                    false,
+                    last,
+                    first_slice.then(|| px(center).into()),
+                    "activity-tree-end",
+                )
+                .left(px(31.))
+                .debug_selector(|| "activity-guide".into()),
+            )
+        })
+        .child(content)
+        .into_any_element()
+}
+
 // GPUI only requests visible items and a small overdraw region. Keep the
 // outline excerpt out of selection, clipboard and edit actions.
 fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyElement {
@@ -455,8 +491,15 @@ fn transcript_item(
             if let Some(index) = c.frame.history.deferred_message(raw) {
                 return loading_history(c, index, style);
             }
+            let branch = c.activity.branch(raw);
             if row.running && matches!(row.kind, BlockKind::Thinking(_)) {
-                return transcript::thinking_preview(&row.body, style);
+                return activity_child(
+                    transcript::thinking_preview(&row.body, style),
+                    branch,
+                    row,
+                    true,
+                    t,
+                );
             }
             let slice = match item {
                 Item::Slice(_, slice) => slice,
@@ -467,7 +510,7 @@ fn transcript_item(
             };
             let target = view.clone();
             let clear = view.clone();
-            div()
+            let content = div()
                 .id(("reply-slice", index))
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     let _ = clear.update(cx, |app, cx| {
@@ -491,7 +534,8 @@ fn transcript_item(
                     });
                 })
                 .child(c.transcript_row(raw, row, (index, slice), view.clone(), style, can_branch))
-                .into_any_element()
+                .into_any_element();
+            activity_child(content, branch, row, slice.start == 0, t)
         }
         Item::Summary {
             first,

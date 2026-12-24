@@ -11,33 +11,15 @@ enum SessionRow {
 }
 
 fn session_branch(t: Theme, selected: bool, last: bool) -> Div {
-    let line = rgb(t.ink).opacity(0.12);
-    let branch = if selected {
-        rgb(t.ink).opacity(0.42)
-    } else {
-        line
-    };
     // Align the 1px trunk with the folder icon centered at 16.5px.
-    column()
-        .absolute()
-        .left(px(16.))
-        .top_0()
-        .bottom_0()
-        .w(px(10.))
-        .child(
-            div()
-                .h(relative(0.5))
-                .border_l_1()
-                .border_b_1()
-                .border_color(branch)
-                .when(last, |b| {
-                    b.rounded_bl(px(4.))
-                        .debug_selector(|| "session-tree-end".into())
-                }),
-        )
-        .when(!last, |b| {
-            b.child(div().flex_1().border_l_1().border_color(line))
-        })
+    tree_guide(
+        t,
+        selected,
+        last,
+        Some(relative(0.5).into()),
+        "session-tree-end",
+    )
+    .left(px(16.))
 }
 
 fn visible_sessions<T>(

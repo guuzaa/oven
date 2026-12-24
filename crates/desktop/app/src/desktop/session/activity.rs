@@ -24,6 +24,12 @@ pub(in crate::desktop) enum Item {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::desktop) enum Branch {
+    Middle,
+    Last,
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::desktop) struct Turn {
     pub item: usize,
@@ -36,6 +42,9 @@ pub(in crate::desktop) struct Activity {
     pub revision: u64,
     items: Vec<Item>,
     live: Vec<Item>,
+    // Indexed by source block so all slices of a message share the same parent.
+    children: Vec<bool>,
+    live_children: Vec<bool>,
     live_toggled: HashSet<usize>,
     // Retain byte ranges only, never copies of history text.
     slices: std::collections::HashMap<usize, Vec<Item>>,
@@ -142,6 +151,8 @@ impl Activity {
     fn rebuild(&mut self, rows: &[Arc<Block>]) {
         self.revision += 1;
         self.items.clear();
+        self.children.clear();
+        self.children.resize(rows.len(), false);
         self.turns.clear();
         for page in Page::sequence(rows, &[]) {
             let start = page.start;
@@ -203,6 +214,7 @@ impl Activity {
             }
             for i in (begin..end).filter(|&i| open || visible(i)) {
                 let index = start + i;
+                self.children[index] = open && !visible(i);
                 if let Some(last) = answer
                     && self.collapsed.contains(&(start + last))
                     && turn[i].in_answer(&turn[last], i == last)
@@ -314,6 +326,23 @@ impl Activity {
         find(self)
     }
 
+    /// Only rows actually revealed by an open summary get a branch.
+    pub fn branch(&self, raw: usize) -> Option<Branch> {
+        let (rows, i) = if raw < self.children.len() {
+            (&self.children, raw)
+        } else {
+            (&self.live_children, raw - self.children.len())
+        };
+        if !rows.get(i).copied()? {
+            return None;
+        }
+        Some(if rows.get(i + 1) == Some(&true) {
+            Branch::Middle
+        } else {
+            Branch::Last
+        })
+    }
+
     pub fn is_final_reply(&self, index: usize) -> bool {
         let end = self.turns.partition_point(|turn| turn.user < index);
         self.turns[..end]
@@ -365,6 +394,8 @@ impl Activity {
                 start -= 1;
             }
         }
+        self.live_children.truncate(start);
+        self.live_children.resize(f.live.len(), false);
         let prefix = self.live.partition_point(|item| item.raw() < base + start);
         let mut preserved = prefix;
         if let Some(row) = f.live.get(start).filter(|r| slices::candidate(r)) {
@@ -394,6 +425,7 @@ impl Activity {
                 if !open {
                     continue;
                 }
+                self.live_children[first - base..start].fill(true);
             }
             for (i, row) in run.iter().enumerate() {
                 if slices::candidate(row) {
@@ -601,7 +633,11 @@ mod tests {
         settings.expand_steps = true;
         activity.display(&settings, &rows, &list);
         assert!(activity.items.contains(&Item::Block(2)));
+        assert_eq!(activity.branch(1), None);
+        assert_eq!(activity.branch(2), Some(Branch::Last));
+        assert_eq!(activity.branch(3), None);
         activity.toggle(2, &rows, &list);
+        assert_eq!(activity.branch(2), None);
         assert!(!activity.items.contains(&Item::Block(2)));
         assert_eq!(list.item_count(), activity.items.len() + 1);
     }
@@ -644,6 +680,11 @@ mod tests {
         ));
         let list = ListState::new(4, gpui::ListAlignment::Top, gpui::px(100.));
         activity.toggle(1, &rows, &list);
+        assert_eq!(activity.branch(1), Some(Branch::Middle));
+        assert_eq!(activity.branch(2), Some(Branch::Last));
+        assert_eq!(activity.branch(3), None);
+        assert_eq!(activity.branch(4), None);
+        assert_eq!(activity.branch(5), Some(Branch::Last));
         assert_eq!(
             &activity.items[2..],
             &[
