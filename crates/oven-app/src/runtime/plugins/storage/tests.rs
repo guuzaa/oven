@@ -1,9 +1,24 @@
 use oven_agent::CancellationToken;
 use oven_plugin::Request;
 use serde_json::{Value, json};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
-fn store(path: &std::path::Path, request: Request) -> oven_plugin::Result<Value> {
+fn store(path: &Path, request: Request) -> oven_plugin::Result<Value> {
     super::store(path, request, &CancellationToken::new())
+}
+
+// A busy attempt timed out before acquiring the lock, so even an increment is safe to retry.
+fn concurrent_store(path: &Path, request: impl Fn() -> Request) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match store(path, request()) {
+            Err(e) if e == "plugin storage busy" && Instant::now() < deadline => continue,
+            result => return result.unwrap(),
+        }
+    }
 }
 
 #[test]
@@ -33,7 +48,7 @@ fn concurrent_writers_preserve_other_keys() {
             let path = &path;
             scope.spawn(move || {
                 barrier.wait();
-                store(path, Request::Set(i.to_string(), json!(i))).unwrap();
+                concurrent_store(path, || Request::Set(i.to_string(), json!(i)));
             });
         }
     });
@@ -76,8 +91,7 @@ fn concurrent_increments_return_every_value_once() {
                 scope.spawn(|| {
                     (0..25)
                         .map(|_| {
-                            store(&path, Request::Increment("count".into(), 1))
-                                .unwrap()
+                            concurrent_store(&path, || Request::Increment("count".into(), 1))
                                 .as_i64()
                                 .unwrap()
                         })
@@ -96,6 +110,18 @@ fn concurrent_increments_return_every_value_once() {
         store(&path, Request::Increment("count".into(), -101)).unwrap(),
         json!(-1)
     );
+}
+
+#[test]
+fn busy_increment_does_not_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("counter.json");
+    let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
+    lock.lock().unwrap();
+    let increment = || store(&path, Request::Increment("count".into(), 1));
+    assert_eq!(increment().unwrap_err(), "plugin storage busy");
+    lock.unlock().unwrap();
+    assert_eq!(increment().unwrap(), json!(1));
 }
 
 #[test]
@@ -150,7 +176,7 @@ fn dropping_pending_host_request_cancels_locked_writes() {
             let cancel = CancellationToken::new();
             let task = storage.request(op, cancel.clone());
             assert!(
-                tokio::time::timeout(std::time::Duration::from_millis(20), task)
+                tokio::time::timeout(Duration::from_millis(20), task)
                     .await
                     .is_err()
             );
@@ -186,7 +212,7 @@ fn bench_plugin_storage() {
                     "set" => Request::Set("n".into(), json!(i)),
                     _ => Request::Increment("n".into(), 1),
                 };
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 std::hint::black_box(store(&path, request).unwrap());
                 samples.push(start.elapsed());
             }
