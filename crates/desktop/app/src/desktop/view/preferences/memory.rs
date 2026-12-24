@@ -32,7 +32,7 @@ fn excerpt(body: &str, query: &str) -> String {
 }
 
 fn preview_body(text: &str, t: Theme) -> Div {
-    use super::markdown::{self, Block};
+    use super::markdown::{self, RenderBlock};
     let mut content = column()
         .gap_3()
         .flex_shrink_0()
@@ -44,10 +44,10 @@ fn preview_body(text: &str, t: Theme) -> Div {
     }
     for block in blocks {
         let (style, rich) = match block {
-            Block::Heading(_, rich) => (markdown::heading(div(), 17.), rich),
-            Block::Text(rich) | Block::Image(_, rich) => (div(), rich),
-            Block::Code(_, rich) => (markdown::code_block(div(), t).p_3(), rich),
-            Block::Table(table) => {
+            RenderBlock::Heading(_, rich) => (markdown::heading(div(), 17.), rich),
+            RenderBlock::Text(rich) | RenderBlock::Image(_, rich) => (div(), rich),
+            RenderBlock::Code(_, rich) => (markdown::code_block(div(), t).p_3(), rich),
+            RenderBlock::Table(table) => {
                 for (i, cells) in table.rows.into_iter().enumerate() {
                     content = content.child(
                         markdown::table_row(i).items_start().gap_2().children(
@@ -65,18 +65,18 @@ fn preview_body(text: &str, t: Theme) -> Div {
     content
 }
 
-impl Chat {
+impl Session {
     pub(in crate::desktop::view) fn can_compact_notes(&self) -> bool {
         self.idle()
             && self.frame.levels.mode == AgentMode::Agent
-            && !self.frame.history.rows.is_empty()
+            && !self.frame.history.blocks.is_empty()
     }
 }
 
 impl Desktop {
-    pub(super) fn notes_panel(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn notes_panel(&self, w: &Window, session: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let n = &chat.notes;
+        let n = &session.notes;
         let mut panel = column()
             .flex_1()
             .p_4()
@@ -84,7 +84,7 @@ impl Desktop {
             .child(heading(self.t(Key::Memory)))
             .child(
                 bar().child(
-                    t.muted(oven_host::display_path(&chat.root))
+                    t.muted(oven_host::display_path(&session.root))
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
@@ -135,7 +135,7 @@ impl Desktop {
                             .on_click(cx.listener(|s, _, _, cx| s.pick_note(MemoryKind::Fact, cx))),
                     )
                     .child(div().flex_1())
-                    .when(chat.can_compact_notes(), |d| {
+                    .when(session.can_compact_notes(), |d| {
                         d.child(
                             t.button("compact-notes", self.t(Key::CompactNotes), false)
                                 .text_color(rgb(t.accent))
@@ -182,7 +182,7 @@ impl Desktop {
             "notes",
             count,
             cx.processor(move |s, range: std::ops::Range<usize>, _, cx| {
-                let n = &s.chats[&id].notes;
+                let n = &s.sessions[&id].notes;
                 range
                     .map(|position| {
                         let index = n.results.index(position);
@@ -204,7 +204,7 @@ impl Desktop {
     }
     fn note_card(
         &self,
-        id: ChatId,
+        id: LocalSessionId,
         i: usize,
         row: &Memory,
         query: &str,
@@ -279,9 +279,15 @@ impl Desktop {
                 }
             }))
     }
-    pub(super) fn note_detail(&self, chat: &Chat, i: usize, w: &Window, cx: &Context<Self>) -> Div {
+    pub(super) fn note_detail(
+        &self,
+        session: &Session,
+        i: usize,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
-        let n = &chat.notes;
+        let n = &session.notes;
         let mut panel = column().p_4().gap_2();
         if n.busy {
             return panel.child(t.muted(self.t(Key::NoteBusy)));

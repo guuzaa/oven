@@ -130,11 +130,11 @@ impl FileList {
                 .size(px(24.))
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |app, cx| {
-                        let Some(chat) = style.current(app) else {
+                        let Some(session) = style.current(app) else {
                             return;
                         };
-                        chat.changes.selection = None;
-                        chat.files.toggle(&path, &chat.frame.history.files);
+                        session.changes.selection = None;
+                        session.files.toggle(&path, &session.frame.history.files);
                         cx.notify();
                     });
                 }),

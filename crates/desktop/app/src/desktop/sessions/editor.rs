@@ -15,8 +15,8 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.remember_workspace_focus(w, cx);
-        let field = Field::new(Key::RenameChat, false, cx);
+        self.remember_workbench_focus(w, cx);
+        let field = Field::new(Key::RenameSession, false, cx);
         field.update(cx, |f, cx| {
             f.set(text, cx);
             f.focus.clone().focus(w, cx);
@@ -39,14 +39,14 @@ impl Desktop {
         self.save_title(editor.id.clone(), text, cx);
     }
 
-    pub(in crate::desktop) fn rename_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(chat) = self.active_chat() else {
+    pub(in crate::desktop) fn rename_session(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.active_session() else {
             return;
         };
-        let Some(id) = chat.saved_id().map(str::to_owned) else {
+        let Some(id) = session.saved_id().map(str::to_owned) else {
             return;
         };
-        self.open_editor(id, chat.title(self.lang), w, cx)
+        self.open_editor(id, session.title(self.lang), w, cx)
     }
 
     pub(in crate::desktop) fn save_title(
@@ -63,7 +63,7 @@ impl Desktop {
 
     fn rename_title(&self, id: &str, base: &str) -> String {
         let Some(root) = self
-            .chats
+            .sessions
             .values()
             .find(|c| c.saved_id() == Some(id))
             .map(|c| &c.root)
@@ -95,21 +95,21 @@ impl Desktop {
             }
         };
         let mut live = HashSet::new();
-        for chat in self.chats.values().filter(|c| c.root == root) {
-            if let Some(other) = chat.saved_id()
+        for session in self.sessions.values().filter(|c| c.root == root) {
+            if let Some(other) = session.saved_id()
                 && Some(other) != exclude
             {
                 live.insert(other);
-                record(&chat.title(self.lang));
+                record(&session.title(self.lang));
             }
         }
         if let Some(history) = self.sidebar.history(root) {
-            for (other, chat) in history {
+            for (other, session) in history {
                 if Some(other.as_str()) != exclude
                     && !live.contains(other.as_str())
                     && !self.sidebar.removed(other)
                 {
-                    record(chat.custom_title.as_ref().unwrap_or(&chat.title));
+                    record(session.custom_title.as_ref().unwrap_or(&session.title));
                 }
             }
         }
@@ -124,14 +124,14 @@ impl Desktop {
         }
     }
 
-    pub(super) fn name_new_chat(&mut self, i: super::ChatId, cx: &mut Context<Self>) {
-        let chat = &self.chats[&i];
-        let Some(id) = chat.saved_id() else { return };
-        if chat.read_only() || chat.frame.levels.session.title.is_some() {
+    pub(super) fn name_new_session(&mut self, i: super::LocalSessionId, cx: &mut Context<Self>) {
+        let session = &self.sessions[&i];
+        let Some(id) = session.saved_id() else { return };
+        if session.read_only() || session.frame.levels.session.title.is_some() {
             return;
         }
-        let base = chat.default_title(self.lang);
-        let title = self.unique_title(&chat.root, Some(id), &base);
+        let base = session.default_title(self.lang);
+        let title = self.unique_title(&session.root, Some(id), &base);
         if title != base {
             self.persist_title(id.to_owned(), Some(title), cx);
         }
@@ -140,12 +140,11 @@ impl Desktop {
     fn persist_title(&mut self, id: String, title: Option<String>, cx: &mut Context<Self>) {
         // A hidden worker waits for visibility and cannot service the live
         // rename channel. The saved-session path acquires the writer lock.
-        let live = self
-            .chats
-            .values()
-            .find(|chat| !chat.detached() && chat.frame.levels.session.id.as_ref() == Some(&id));
-        let task = if let Some(chat) = live {
-            let Some(sender) = &chat.rename else {
+        let live = self.sessions.values().find(|session| {
+            !session.detached() && session.frame.levels.session.id.as_ref() == Some(&id)
+        });
+        let task = if let Some(session) = live {
+            let Some(sender) = &session.rename else {
                 self.error = Some(Key::Closed.into());
                 return;
             };
@@ -167,9 +166,9 @@ impl Desktop {
         };
         Self::on_result(task, cx, move |s, result, _| match result {
             Ok(()) => {
-                for chat in s.chats.values_mut() {
-                    if chat.detached() && chat.frame.levels.session.id.as_ref() == Some(&id) {
-                        chat.frame.levels.session.title.clone_from(&title);
+                for session in s.sessions.values_mut() {
+                    if session.detached() && session.frame.levels.session.id.as_ref() == Some(&id) {
+                        session.frame.levels.session.title.clone_from(&title);
                     }
                 }
                 s.sidebar.update_title(&id, title);

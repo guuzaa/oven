@@ -1,26 +1,26 @@
 use super::{active, bounds, observe, toolbar};
 use crate::{
     desktop::{Item, gpui_tests::fixture::Ui, sample_history},
-    model::{Row, RowKind},
+    model::{Block, BlockKind},
 };
 use gpui::{FollowMode, TestAppContext, px};
 use oven_app::{AppPhase, TurnId};
 use std::sync::Arc;
 
 fn append(ui: &mut Ui, chunk: &str) {
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0]).body.push_str(chunk);
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
 }
 
 #[gpui::test]
 fn history_stays_at_same_pixel(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| sample_history::populate(chat, cx));
+    ui.session(|session, _, cx| sample_history::populate(session, cx));
     let (recording, baseline) = observe(&mut ui);
-    let row = ui.chat(|chat, _, _| Arc::downgrade(&chat.frame.history.rows[400]));
+    let row = ui.session(|session, _, _| Arc::downgrade(&session.frame.history.blocks[400]));
     let initial = recording.take("initial reading position");
     let (anchor, top) = initial.last().unwrap().anchor.as_ref().unwrap();
     assert!(anchor.ptr_eq(&row));
@@ -45,16 +45,16 @@ fn history_stays_at_same_pixel(cx: &mut TestAppContext) {
 #[gpui::test]
 fn streaming_markdown_follows_tail(cx: &mut TestAppContext) {
     let mut ui = active(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Running {
             turn_id: TurnId::next(),
         };
         frame
             .live
-            .push(Arc::new(Row::new(RowKind::Assistant, "Answer")));
-        chat.update(frame, cx);
-        chat.list.set_follow_mode(FollowMode::Tail);
+            .push(Arc::new(Block::new(BlockKind::Assistant, "Answer")));
+        session.update(frame, cx);
+        session.list.set_follow_mode(FollowMode::Tail);
     });
     let (recording, baseline) = observe(&mut ui);
     for chunk in [
@@ -71,8 +71,8 @@ fn streaming_markdown_follows_tail(cx: &mut TestAppContext) {
                 .all(|s| s.following && !s.empty && s.matches(baseline)),
             "{samples:?}"
         );
-        ui.chat(|chat, _, _| {
-            let list = &chat.list;
+        ui.session(|session, _, _| {
+            let list = &session.list;
             let last = list.bounds_for_item(list.item_count() - 1).unwrap();
             let viewport = list.viewport_bounds();
             assert!(
@@ -89,26 +89,26 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
     let (recording, baseline) = observe(&mut ui);
     let turn_id = TurnId::next();
     for (kind, body) in [
-        (RowKind::Thinking(None), "检查项目"),
-        (RowKind::Tool("Read README.md".into()), "Oven"),
-        (RowKind::Assistant, "## 结果\n\n读取完成"),
+        (BlockKind::Thinking(None), "检查项目"),
+        (BlockKind::Tool("Read README.md".into()), "Oven"),
+        (BlockKind::Assistant, "## 结果\n\n读取完成"),
     ] {
-        let thinking = matches!(kind, RowKind::Thinking(_));
-        ui.chat(|chat, _, cx| {
-            let mut frame = chat.frame.clone();
+        let thinking = matches!(kind, BlockKind::Thinking(_));
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
             frame.levels.phase = AppPhase::Running { turn_id };
             if let Some(previous) = frame.live.last_mut() {
                 Arc::make_mut(previous).running = false;
             }
-            let mut row = Row::new(kind, body);
+            let mut row = Block::new(kind, body);
             row.running = true;
             frame.live.push(Arc::new(row));
-            chat.update(frame, cx);
+            session.update(frame, cx);
         });
-        ui.chat(|chat, _, _| {
-            let count = if chat.frame.live.len() == 3 { 2 } else { 1 };
-            assert_eq!(chat.list.item_count(), count + 1);
-            assert!(chat.list.bounds_for_item(count).unwrap().size.height > px(0.));
+        ui.session(|session, _, _| {
+            let count = if session.frame.live.len() == 3 { 2 } else { 1 };
+            assert_eq!(session.list.item_count(), count + 1);
+            assert!(session.list.bounds_for_item(count).unwrap().size.height > px(0.));
         });
         toolbar(&mut ui.cx, "cancel");
         assert!(ui.cx.debug_bounds("send").is_none());
@@ -121,19 +121,19 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
         }
         recording.stable(body, baseline);
     }
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Idle;
         Arc::make_mut(frame.live.last_mut().unwrap()).running = false;
         Arc::make_mut(&mut frame.history)
-            .rows
+            .blocks
             .append(&mut frame.live);
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
-    ui.chat(|chat, _, _| {
-        assert_eq!(chat.list.item_count(), 3);
+    ui.session(|session, _, _| {
+        assert_eq!(session.list.item_count(), 3);
         assert!(matches!(
-            chat.activity.item(1),
+            session.activity.item(1),
             Item::Summary {
                 thoughts: 1,
                 tools: 1,
@@ -141,7 +141,7 @@ fn thought_tool_and_answer(cx: &mut TestAppContext) {
                 ..
             }
         ));
-        assert!(chat.list.bounds_for_item(2).is_some());
+        assert!(session.list.bounds_for_item(2).is_some());
     });
     toolbar(&mut ui.cx, "send");
     assert!(ui.cx.debug_bounds("cancel").is_none());

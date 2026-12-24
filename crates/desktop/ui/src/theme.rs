@@ -36,7 +36,7 @@ impl Preset {
 #[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     dark: bool,
-    pub chat_size: f32,
+    pub session_size: f32,
     pub page: u32,
     pub surface: u32,
     pub faint: u32,
@@ -252,7 +252,7 @@ impl Theme {
         match appearance {
             Dark | VibrantDark => Self {
                 dark: true,
-                chat_size: super::BODY,
+                session_size: super::BODY,
                 page: 0x202022,
                 surface: 0x19191b,
                 faint: 0x272729,
@@ -277,7 +277,7 @@ impl Theme {
             },
             Light | VibrantLight => Self {
                 dark: false,
-                chat_size: super::BODY,
+                session_size: super::BODY,
                 page: 0xffffff,
                 surface: 0xf7f7f7,
                 faint: 0xf5f5f5,

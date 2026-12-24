@@ -1,4 +1,4 @@
-use crate::desktop::{Chat, ChatId, Desktop, NOTICE_DURATION, Panel, runtime};
+use crate::desktop::{Desktop, LocalSessionId, NOTICE_DURATION, Panel, Session, runtime};
 use crate::model::Frame;
 use gpui::Context;
 use oven_client::TurnEnd;
@@ -35,16 +35,19 @@ impl Desktop {
         }
         if id.is_none()
             && let Some(i) = self.navigation.most_recent(|i| {
-                let chat = &self.chats[&i];
-                &chat.root == root && self.sidebar.project_draft(chat)
+                let session = &self.sessions[&i];
+                &session.root == root && self.sidebar.workspace_draft(session)
             })
         {
-            self.chats.get_mut(&i).unwrap().switch_panel(Panel::Chat);
+            self.sessions
+                .get_mut(&i)
+                .unwrap()
+                .switch_panel(Panel::Session);
             self.activate(i, cx);
             return;
         }
         if let Some(id) = id {
-            if let Some(i) = self.live_chat_id(id) {
+            if let Some(i) = self.live_session_id(id) {
                 self.activate(i, cx);
                 return;
             }
@@ -65,8 +68,8 @@ impl Desktop {
 
     pub(in crate::desktop) fn resume_open(
         &mut self,
-        i: ChatId,
-        project: runtime::Opening,
+        i: LocalSessionId,
+        workspace: runtime::Opening,
         cx: &mut Context<Self>,
     ) {
         let runtime::Opening {
@@ -74,7 +77,7 @@ impl Desktop {
             session,
             ready,
             done,
-        } = project;
+        } = workspace;
         // The session may be ready before the sidebar's history scan.
         let (id, modified) = session.unzip();
         if let Some(key) = &id {
@@ -85,7 +88,7 @@ impl Desktop {
 
     fn wait_for_open(
         &mut self,
-        i: ChatId,
+        i: LocalSessionId,
         request: OpenRequest,
         mut rx: oneshot::Receiver<anyhow::Result<runtime::Connection>>,
         done: oneshot::Receiver<()>,
@@ -114,7 +117,7 @@ impl Desktop {
                 }
             };
 
-            s.attach_chat(i, request, conn, done, cx);
+            s.attach_session(i, request, conn, done, cx);
         };
         if let Ok(result) = rx.try_recv() {
             apply(self, result, cx);
@@ -122,9 +125,9 @@ impl Desktop {
             Self::on_result(rx, cx, apply);
         }
     }
-    fn attach_chat(
+    fn attach_session(
         &mut self,
-        i: ChatId,
+        i: LocalSessionId,
         request: OpenRequest,
         mut conn: runtime::Connection,
         done: oneshot::Receiver<()>,
@@ -139,7 +142,7 @@ impl Desktop {
             .or(modified)
             .unwrap_or_else(SystemTime::now);
         let frame = conn.frames.borrow_and_update().clone();
-        let mut chat = Chat::new(
+        let mut session = Session::new(
             root,
             Some(modified),
             frame,
@@ -148,69 +151,69 @@ impl Desktop {
             done,
             cx,
         );
-        chat.visible = Some(conn.visible);
-        chat.viewport = Some(conn.viewport);
-        chat.retry_writer = Some(conn.retry_writer);
-        chat.rename = Some(conn.rename);
+        session.visible = Some(conn.visible);
+        session.viewport = Some(conn.viewport);
+        session.retry_writer = Some(conn.retry_writer);
+        session.rename = Some(conn.rename);
         if id.is_none()
             && let Some(mode) = cx.global::<runtime::preferences::General>().mode
-            && chat.frame.modes.contains(&mode)
+            && session.frame.modes.contains(&mode)
         {
-            chat.select_mode(mode);
+            session.select_mode(mode);
         }
-        self.chats.insert(i, chat);
+        self.sessions.insert(i, session);
         #[cfg(any(target_os = "macos", windows))]
         if let Some(browser) = conn.browser.take() {
             self.listen_browser(i, browser, cx);
         }
         self.observe_composer(i, cx);
-        self.show_chat(i, cx);
+        self.show_session(i, cx);
         Self::watch(conn.frames, cx, move |s, frame, cx| {
             s.apply_frame(i, frame, cx)
         });
     }
 
-    pub(in crate::desktop) fn observe_composer(&self, i: ChatId, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn observe_composer(&self, i: LocalSessionId, cx: &mut Context<Self>) {
         cx.subscribe(
-            &self.chats[&i].composer.draft,
+            &self.sessions[&i].composer.draft,
             move |s, _, event: &oven_app::images::ClipboardImages, cx| {
                 s.paste_images(i, event.clone(), cx);
             },
         )
         .detach();
         cx.subscribe(
-            &self.chats[&i].composer.draft,
+            &self.sessions[&i].composer.draft,
             move |s, _, event: &crate::ui::input::inline::InvalidInsert, cx| {
-                if let Some(chat) = s.chats.get_mut(&i) {
-                    chat.local_error(event.0.clone());
+                if let Some(session) = s.sessions.get_mut(&i) {
+                    session.local_error(event.0.clone());
                     cx.notify();
                 }
             },
         )
         .detach();
-        cx.observe(&self.chats[&i].composer.draft, move |s, _, cx| {
+        cx.observe(&self.sessions[&i].composer.draft, move |s, _, cx| {
             s.refresh_mentions(i, cx);
             cx.notify();
         })
         .detach();
     }
 
-    pub(super) fn reconnect_chat(&mut self, i: ChatId, cx: &mut Context<Self>) {
-        let chat = self.chats.get_mut(&i).unwrap();
-        let Some(session) = chat.frame.levels.session.id.clone() else {
+    pub(super) fn reconnect_session(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
+        let session = self.sessions.get_mut(&i).unwrap();
+        let Some(saved) = session.frame.levels.session.id.clone() else {
             return;
         };
-        if chat.reconnecting {
+        if session.reconnecting {
             return;
         }
-        chat.reconnecting = true;
-        let (ready, done) = self.workers.open(chat.root.clone(), Some(session), None);
-        chat.done = done;
+        session.reconnecting = true;
+        let (ready, done) = self.workers.open(session.root.clone(), Some(saved), None);
+        session.done = done;
         Self::on_result(ready, cx, move |s, result, cx| {
-            let Some(chat) = s.chats.get_mut(&i) else {
+            let Some(session) = s.sessions.get_mut(&i) else {
                 return;
             };
-            chat.reconnecting = false;
+            session.reconnecting = false;
             match result {
                 Ok(conn) => {
                     // Navigation may have moved on while the session was opening.
@@ -221,7 +224,7 @@ impl Desktop {
                         let browser = conn.browser.take();
                         (conn, browser)
                     };
-                    let mut frames = chat.reconnect(conn);
+                    let mut frames = session.reconnect(conn);
                     #[cfg(any(target_os = "macos", windows))]
                     if let Some(browser) = browser {
                         s.listen_browser(i, browser, cx);
@@ -229,12 +232,12 @@ impl Desktop {
                     s.apply_frame(i, frames.borrow_and_update().clone(), cx);
                     Self::watch(frames, cx, move |s, frame, cx| s.apply_frame(i, frame, cx));
                 }
-                Err(e) => chat.local_error(e.to_string()),
+                Err(e) => session.local_error(e.to_string()),
             }
         });
     }
 
-    fn schedule_notice_expiry(i: ChatId, cx: &mut Context<Self>) {
+    fn schedule_notice_expiry(i: LocalSessionId, cx: &mut Context<Self>) {
         cx.spawn(async move |view, cx| {
             cx.background_executor().timer(NOTICE_DURATION).await;
             let _ = view.update(cx, |s, cx| {
@@ -248,34 +251,34 @@ impl Desktop {
 
     pub(in crate::desktop) fn apply_frame(
         &mut self,
-        i: ChatId,
+        i: LocalSessionId,
         frame: Frame,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.chats.get_mut(&i) else {
+        let Some(session) = self.sessions.get_mut(&i) else {
             return;
         };
         let sidebar_revision = self.sidebar.revision;
         if self.active == Some(i)
-            && (chat.frame.levels.session.id != frame.levels.session.id
-                || frame.history.rows.len() < chat.frame.history.rows.len())
+            && (session.frame.levels.session.id != frame.levels.session.id
+                || frame.history.blocks.len() < session.frame.history.blocks.len())
         {
             self.preview = None;
             self.pictures.clear(cx);
         }
-        let first_save = chat.saved_id().is_none() && frame.levels.session.persisted;
-        let was_running = chat.frame.levels.phase.is_active();
-        let old = chat.panel();
-        let configuring = chat.setup.configuring;
-        let settings_dialog = chat.in_settings();
-        let pending = chat.pending().map(|p| p.id);
-        let notify = frame.notice != chat.frame.notice;
-        if !Arc::ptr_eq(&frame.history, &chat.frame.history)
-            || frame.levels.session != chat.frame.levels.session
+        let first_save = session.saved_id().is_none() && frame.levels.session.persisted;
+        let was_running = session.frame.levels.phase.is_active();
+        let old = session.panel();
+        let configuring = session.setup.configuring;
+        let settings_dialog = session.in_settings();
+        let pending = session.pending().map(|p| p.id);
+        let notify = frame.notice != session.frame.notice;
+        if !Arc::ptr_eq(&frame.history, &session.frame.history)
+            || frame.levels.session != session.frame.levels.session
         {
             self.sidebar.invalidate();
         }
-        let end = frame.end.filter(|end| Some(*end) != chat.frame.end);
+        let end = frame.end.filter(|end| Some(*end) != session.frame.end);
         let finished = frame.levels.phase.is_idle() && (was_running || end.is_some());
         let outcome = match end {
             Some(TurnEnd::Completed(_)) => Some(false),
@@ -285,49 +288,50 @@ impl Desktop {
             _ => None,
         };
         #[cfg(any(target_os = "macos", windows))]
-        if chat.frame.levels.session.id != frame.levels.session.id
-            || (!chat.frame.levels.session.read_only && frame.levels.session.read_only)
+        if session.frame.levels.session.id != frame.levels.session.id
+            || (!session.frame.levels.session.read_only && frame.levels.session.read_only)
         {
-            chat.dock.browser.revoke();
+            session.dock.browser.revoke();
         }
-        chat.update(frame, cx);
-        if self.active == Some(i) && settings_dialog && !chat.in_settings() {
+        session.update(frame, cx);
+        if self.active == Some(i) && settings_dialog && !session.in_settings() {
             self.preferences.open = true;
             self.refocus = true;
         }
-        let pending_changed = pending != chat.pending().map(|p| p.id);
-        let status_changed = was_running != chat.frame.levels.phase.is_active() || pending_changed;
+        let pending_changed = pending != session.pending().map(|p| p.id);
+        let status_changed =
+            was_running != session.frame.levels.phase.is_active() || pending_changed;
         if self.active == Some(i)
             && !self.preferences.open
             && self.editor.is_none()
             && !self.sidebar.filtering
-            && (old != chat.panel()
+            && (old != session.panel()
                 || pending_changed
-                || configuring && chat.setup.invalid.is_some())
+                || configuring && session.setup.invalid.is_some())
         {
             self.refocus = true
         }
-        if self.sidebar.promote(i, chat) {
+        if self.sidebar.promote(i, session) {
             self.save_pins(cx);
         }
         if let Some(failed) = outcome {
-            let chat = &self.chats[&i];
-            if let Some(id) = chat.frame.levels.session.id.clone() {
-                self.notify_finished(&chat.root.clone(), &id, failed, end, cx);
+            let session = &self.sessions[&i];
+            if let Some(id) = session.frame.levels.session.id.clone() {
+                self.notify_finished(&session.root.clone(), &id, failed, end, cx);
             }
         }
         if first_save {
-            self.name_new_chat(i, cx);
+            self.name_new_session(i, cx);
         }
         if finished && self.active == Some(i) {
             self.refresh_branch(i, cx);
         }
-        self.trim_chats(cx);
+        self.trim_sessions(cx);
         if notify {
             Self::schedule_notice_expiry(i, cx);
         }
         // Background token deltas change no visible rows. Keep processing
-        // their snapshots, but repaint only on a sidebar or active chat change.
+        // their snapshots, but repaint only on a sidebar or active session change.
         if self.active == Some(i) || status_changed || self.sidebar.revision != sidebar_revision {
             cx.notify();
         }

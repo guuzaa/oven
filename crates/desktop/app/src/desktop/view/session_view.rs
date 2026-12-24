@@ -1,0 +1,563 @@
+use super::*;
+use std::time::Instant;
+use unicode_segmentation::UnicodeSegmentation;
+
+const WHEEL_LINE: f32 = 20.;
+const EASE_SECONDS: f32 = 0.055;
+
+struct Wheel {
+    remaining: Pixels,
+    last: Instant,
+}
+
+impl Wheel {
+    fn step(&mut self, now: Instant) -> Pixels {
+        let elapsed = now.duration_since(self.last).as_secs_f32();
+        self.last = now;
+        let before = self.remaining;
+        self.remaining *= (-elapsed / EASE_SECONDS).exp();
+        if self.remaining.abs() < px(0.5) {
+            self.remaining = px(0.);
+        }
+        before - self.remaining
+    }
+}
+
+// A composer edit, blinking caret or settings change need not lay out the
+// session again. GPUI also invalidates cached views on bounds and hover
+// changes. Each session retains only the key for its last rendered transcript.
+#[derive(PartialEq)]
+struct Snapshot {
+    style: TranscriptContext,
+    activity: u64,
+    reading: u64,
+    can_branch: bool,
+    latest: bool,
+    // While following, the top offset is an output of layout. Comparing it
+    // with the previous frame forces a second layout after every append.
+    offset: Option<ListOffset>,
+}
+
+impl Snapshot {
+    fn new(desktop: &Desktop, c: &Session) -> Self {
+        Self {
+            style: TranscriptContext {
+                session: desktop.active.unwrap(),
+                panel: c.panel(),
+                theme: desktop.theme,
+                lang: desktop.lang,
+            },
+            activity: c.activity.revision,
+            reading: c.reading.revision,
+            can_branch: desktop.can_branch(c),
+            latest: c.reading.glass.latest.get().is_some(),
+            offset: (!c.list.is_following_tail()).then(|| c.list.logical_scroll_top()),
+        }
+    }
+}
+
+pub(in crate::desktop) struct Transcript {
+    owner: WeakEntity<Desktop>,
+    last: Option<Snapshot>,
+    wheel: Option<Wheel>,
+}
+
+impl Transcript {
+    pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Entity<Self> {
+        let owner = cx.weak_entity();
+        cx.new(|_| Self {
+            owner,
+            last: None,
+            wheel: None,
+        })
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.owner.update(cx, |s, cx| {
+            if let Some(session) = s.active_session_mut()
+                && session.reading.hide_popup()
+            {
+                cx.notify();
+            }
+        });
+        let ScrollDelta::Lines(delta) = event.delta else {
+            self.wheel = None;
+            return;
+        };
+        if cx.reduce_motion() || delta.y == 0. || delta.x.abs() > delta.y.abs() {
+            self.wheel = None;
+            return;
+        }
+        let distance = px(-delta.y * WHEEL_LINE);
+        let wheel = self.wheel.get_or_insert_with(|| Wheel {
+            remaining: px(0.),
+            last: cx.background_executor().now(),
+        });
+        if (wheel.remaining < px(0.)) != (distance < px(0.)) {
+            wheel.remaining = px(0.);
+        }
+        wheel.remaining += distance;
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(in crate::desktop) fn refresh_from(
+        &mut self,
+        first_changed: usize,
+        list: &ListState,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(last) = &self.last else { return };
+        // Earlier slices of a live reply can be replayed just like history.
+        // Only trust contiguous measurements from the last rendered offset.
+        if !list.is_following_tail()
+            && let Some(offset) = last.offset
+            && offset == list.logical_scroll_top()
+        {
+            let bottom = list.viewport_bounds().bottom();
+            for i in offset.item_ix..first_changed {
+                let Some(bounds) = list.bounds_for_item(i) else {
+                    break;
+                };
+                if bounds.bottom() >= bottom {
+                    return;
+                }
+            }
+        }
+
+        // Invalidate before layout so the new frame also populates the
+        // cache. An uncached draw would require a second draw to fill it.
+        self.last = None;
+        cx.notify();
+    }
+}
+
+impl Render for Transcript {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let transcript = cx.weak_entity();
+        let view = self.owner.clone();
+        let owner = view.upgrade().unwrap();
+        let desktop = owner.read(cx);
+        let c = &desktop.sessions[&desktop.active.unwrap()];
+        if let Some(wheel) = &mut self.wheel {
+            if cx.reduce_motion() || (wheel.remaining > px(0.) && c.list.is_following_tail()) {
+                self.wheel = None;
+            } else {
+                c.list.scroll_by(wheel.step(cx.background_executor().now()));
+                if wheel.remaining == px(0.) {
+                    self.wheel = None;
+                } else {
+                    w.request_animation_frame();
+                }
+            }
+        }
+        let snapshot = Snapshot::new(desktop, c);
+        let style = snapshot.style;
+        let can_branch = snapshot.can_branch;
+        self.last = Some(snapshot);
+        let width = desktop.session_width(w);
+        list(c.list.clone(), move |index, w, cx| {
+            let Some(entity) = view.upgrade() else {
+                return div().into_any_element();
+            };
+            let Some(c) = entity.read(cx).sessions.get(&style.session) else {
+                return div().into_any_element();
+            };
+            let listener = transcript.clone();
+            div()
+                .w_full()
+                .when(index == 0, |b| b.pt(px(ui::HEADER)))
+                .on_scroll(move |event, w, cx| {
+                    let _ = listener.update(cx, |view, cx| view.scroll(event, w, cx));
+                })
+                .child(transcript_item(
+                    c, index, &view, style, can_branch, w, width,
+                ))
+                .into_any_element()
+        })
+        .pb(px(super::composer::OVERLAP))
+        .flex_1()
+        .size_full()
+    }
+}
+
+impl Desktop {
+    pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let shortcut = bindings::current(cx).primary(Shortcut::Open);
+        column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .px_6()
+            .gap_3()
+            .child(Icon::Oven.draw(36.).text_color(rgb(t.ink)))
+            .child(heading(self.t(Key::WorkspaceRequired)).text_center())
+            .child(
+                t.muted(self.t(Key::ChooseHint))
+                    .text_size(px(ui::LABEL))
+                    .max_w(px(380.))
+                    .text_center(),
+            )
+            .child(
+                t.base_control("session-workspace", t.pressed)
+                    .debug_selector(|| "open-workspace".into())
+                    .aria_label(self.t(Key::Open))
+                    .aria_description(self.t(Key::ChooseHint))
+                    .mt_2()
+                    .h(px(38.))
+                    .px_4()
+                    .bg(rgb(t.primary))
+                    .text_color(rgb(t.page))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.page)))
+                    .child(self.t(Key::Open))
+                    .child(div().text_size(px(12.)).opacity(0.8).child(shortcut))
+                    .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+            )
+    }
+
+    pub(super) fn workspace_picker(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let root = &self.active_session().unwrap().root;
+        let workspace = crate::desktop::sidebar::name(root);
+        bar().w_full().child(HoverMenu {
+            open: false,
+            theme: t,
+            button: bar()
+                .id("session-workspace")
+                .h(px(ui::CONTROL))
+                .aria_label(format!("{} · {workspace}", self.t(Key::Open)))
+                .px_2()
+                .max_w(relative(0.9))
+                .text_size(px(14.))
+                .tooltip(ui::hint(t, oven_host::display_path(root)))
+                .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted)))
+                .child(div().min_w_0().truncate().child(workspace))
+                .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+        })
+    }
+
+    pub(super) fn empty_session(&self, session: &Session, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let workspace = crate::desktop::sidebar::name(&session.root);
+        let intro = column()
+            .debug_selector(|| "intro".into())
+            .w_full()
+            .px_6()
+            .items_center()
+            .gap_6()
+            .child(Icon::Oven.draw(48.).text_color(rgb(t.muted).opacity(0.46)))
+            .child(
+                div()
+                    .w_full()
+                    .text_center()
+                    .text_size(px(28.))
+                    .line_height(px(38.))
+                    .font_weight(FontWeight::NORMAL)
+                    .line_clamp(2)
+                    .child(self.t(Key::Start).replace("{workspace}", &workspace)),
+            );
+        column().flex_1().justify_center().overflow_hidden().when(
+            session.composer.draft.read(cx).items.is_empty()
+                && session.frame.plugin_review.is_none()
+                && session.command_suggestions(self.lang, cx).is_empty(),
+            |b| b.child(ui::reveal(intro, "intro")),
+        )
+    }
+
+    pub(super) fn empty_panel(&self, icon: Icon, title: Key, hint: Key) -> Div {
+        let t = self.theme;
+        column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .text_center()
+            .gap_2()
+            .child(icon.draw(28.).text_color(rgb(t.muted)))
+            .child(heading(self.t(title)))
+            .child(t.muted(self.t(hint)))
+    }
+
+    pub(super) fn messages(&self, c: &Session, cx: &Context<Self>) -> AnyElement {
+        self.transcript_view(c, c.background_panel() == Panel::Files, cx)
+    }
+
+    pub(super) fn transcript_view(
+        &self,
+        c: &Session,
+        files: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = self.theme;
+        let state = if files {
+            c.files.state.clone()
+        } else {
+            c.list.clone()
+        };
+        if files && state.item_count() == 0 {
+            return self
+                .empty_panel(Icon::Files, Key::NoChanges, Key::ChangesHint)
+                .into_any_element();
+        }
+        if !files {
+            let transcript = c.transcript.clone();
+            if transcript
+                .read(cx)
+                .last
+                .as_ref()
+                .is_none_or(|last| *last == Snapshot::new(self, c))
+            {
+                return transcript
+                    .cached(StyleRefinement {
+                        flex_grow: Some(1.),
+                        flex_shrink: Some(1.),
+                        flex_basis: Some(relative(0.).into()),
+                        ..Default::default()
+                    })
+                    .into_any_element();
+            }
+            return transcript.into_any_element();
+        }
+        let view = cx.weak_entity();
+        let i = self.active.unwrap();
+        let style = TranscriptContext {
+            session: i,
+            panel: Panel::Files,
+            theme: t,
+            lang: self.lang,
+        };
+        list(state.clone(), move |index, _, cx| {
+            let Some(entity) = view.upgrade() else {
+                return div().into_any_element();
+            };
+            let Some(c) = entity.read(cx).sessions.get(&i) else {
+                return div().into_any_element();
+            };
+            c.files.render(
+                index,
+                &c.frame.history.files,
+                &c.changes,
+                view.clone(),
+                style,
+            )
+        })
+        .flex_1()
+        .w_full()
+        .into_any_element()
+    }
+}
+
+fn process_title(title: String, first: usize, theme: Theme, active: bool) -> AnyElement {
+    let text = div().min_w_0().truncate();
+    if !active {
+        return text
+            .debug_selector(|| format!("process-title-{title}"))
+            .child(title)
+            .into_any_element();
+    }
+    text.debug_selector(|| "process-shimmer".into())
+        .with_animation(
+            ("process-sweep", first),
+            Animation::new(Duration::from_millis(1800))
+                .repeat_synced()
+                .with_max_fps(30.),
+            move |el, phase| {
+                let width = title.graphemes(true).count().max(1) as f32;
+                let center = phase * 1.6 - 0.3;
+                let spans =
+                    title
+                        .grapheme_indices(true)
+                        .enumerate()
+                        .filter_map(|(i, (start, glyph))| {
+                            let distance = ((i as f32 + 0.5) / width - center).abs() / 0.3;
+                            if distance >= 1. {
+                                return None;
+                            }
+                            let strength = (1. - distance * distance).powi(2);
+                            let color = rgb(theme.muted).blend(rgb(theme.ink).opacity(strength));
+                            Some((
+                                start..start + glyph.len(),
+                                HighlightStyle {
+                                    color: Some(color.into()),
+                                    ..Default::default()
+                                },
+                            ))
+                        });
+                el.child(StyledText::new(title.clone()).with_highlights(spans))
+            },
+        )
+        .into_any_element()
+}
+
+// GPUI only requests visible items and a small overdraw region. Keep the
+// outline excerpt out of selection, clipboard and edit actions.
+fn loading_history(c: &Session, index: usize, style: TranscriptContext) -> AnyElement {
+    if let Some(viewport) = &c.viewport {
+        viewport.send_replace(index);
+    }
+    div()
+        .h(px(64.))
+        .px_4()
+        .text_color(rgb(style.theme.muted))
+        .child(style.lang.get(Key::LoadingSession))
+        .into_any_element()
+}
+
+fn compacting(index: usize, style: TranscriptContext) -> AnyElement {
+    let t = style.theme;
+    let label = style.lang.get(Key::Compacting);
+    transcript::activity_preview()
+        .child(div().size(px(6.)).rounded_full().bg(rgb(t.accent)))
+        .id("compacting")
+        .debug_selector(|| "compacting".into())
+        .role(Role::Status)
+        .aria_label(label)
+        .text_size(px(ui::LABEL))
+        .text_color(rgb(t.muted))
+        .child(process_title(label.to_owned(), index, t, true))
+        .into_any_element()
+}
+
+fn transcript_item(
+    c: &Session,
+    index: usize,
+    view: &WeakEntity<Desktop>,
+    style: TranscriptContext,
+    can_branch: bool,
+    w: &Window,
+    width: Pixels,
+) -> AnyElement {
+    let t = style.theme;
+    let item = c.activity.item(index);
+    match item {
+        Item::Compacting => compacting(index, style),
+        Item::Block(raw) | Item::Slice(raw, _) => {
+            let Some(row) = Activity::block(&c.frame, raw) else {
+                return div().into_any_element();
+            };
+            if let Some(index) = c.frame.history.deferred_message(raw) {
+                return loading_history(c, index, style);
+            }
+            if row.running && matches!(row.kind, BlockKind::Thinking(_)) {
+                return transcript::thinking_preview(&row.body, style);
+            }
+            let slice = match item {
+                Item::Slice(_, slice) => slice,
+                _ if matches!(row.kind, BlockKind::User | BlockKind::Reply) => {
+                    c.reading.user_slice(raw, row, t, w, width)
+                }
+                _ => activity::RenderSlice::whole(row),
+            };
+            let target = view.clone();
+            let clear = view.clone();
+            div()
+                .id(("reply-slice", index))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    let _ = clear.update(cx, |app, cx| {
+                        if let Some(session) = style.current(app)
+                            && session.reading.has_anchor()
+                        {
+                            session.reading.clear_selection();
+                            cx.notify();
+                        }
+                    });
+                })
+                .w_full()
+                .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+                    let _ = target.update(cx, |s, cx| {
+                        let Some(session) = style.current(s) else {
+                            return;
+                        };
+                        session.reading.clear_selection();
+                        s.show_menu(ev.position, menu::Subject::Message(raw));
+                        cx.notify();
+                    });
+                })
+                .child(c.transcript_row(raw, row, (index, slice), view.clone(), style, can_branch))
+                .into_any_element()
+        }
+        Item::Summary {
+            first,
+            duration_ms,
+            thoughts,
+            messages,
+            tools,
+            failed,
+            open,
+        } => {
+            let live = first >= c.frame.history.blocks.len();
+            let label = Caption::Process(thoughts, tools, messages, failed).render(style.lang);
+            let title = match Activity::block(&c.frame, first) {
+                _ if duration_ms.is_some() => Activity::title(duration_ms, style.lang),
+                Some(Block {
+                    kind: BlockKind::Tool(name),
+                    ..
+                }) if tools == 1 && messages == 0 && failed == 0 => {
+                    Activity::tool_label(name, style.lang)
+                }
+                _ => label.clone(),
+            };
+            let active = live
+                && !matches!(c.frame.levels.phase, oven_app::AppPhase::Compacting { .. })
+                && c.frame.levels.phase.is_active()
+                && c.frame.pending.is_none()
+                && first + thoughts + tools == c.frame.history.blocks.len() + c.frame.live.len();
+            let toggle = view.clone();
+            let button = bar()
+                .id(("process", first))
+                .debug_selector(|| "process-toggle".into())
+                .h(px(32.))
+                .w_full()
+                .text_color(rgb(t.muted))
+                .aria_label(if duration_ms.is_some() {
+                    format!("{title} · {label}")
+                } else {
+                    label.clone()
+                })
+                .tooltip(ui::hint(t, label))
+                .on_click(move |_, _, cx| {
+                    let _ = toggle.update(cx, |app, cx| {
+                        let Some(session) = style.current(app) else {
+                            return;
+                        };
+                        // Grow the group below the pointer instead of lifting it to follow the tail.
+                        if !open {
+                            session.list.pause_following_tail();
+                        }
+                        if live {
+                            session.activity.refresh_live(
+                                &session.frame,
+                                &session.list,
+                                Some(first),
+                            );
+                        } else {
+                            session.activity.toggle(
+                                first,
+                                &session.frame.history.blocks,
+                                &session.list,
+                            );
+                        }
+                        cx.notify();
+                    });
+                });
+            div()
+                .px_6()
+                .h(px(40.))
+                .flex()
+                .items_center()
+                .child(HoverToggle {
+                    button,
+                    title: process_title(title, first, t, active),
+                    icon: if active {
+                        ToggleIcon::Cycle
+                    } else {
+                        ToggleIcon::Activity(Icon::Layers)
+                    },
+                    expanded: open,
+                    theme: t,
+                })
+                .into_any_element()
+        }
+    }
+}

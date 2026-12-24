@@ -17,7 +17,7 @@ pub(in crate::desktop) fn label(id: S, lang: Locale) -> String {
         S::New => Key::New,
         S::Find => Key::Search,
         S::Sidebar => Key::ShortcutSidebar,
-        S::Workspace => Key::Workspace,
+        S::Workbench => Key::Workbench,
         S::Usage => Key::TraceUsage,
         S::Model => Key::Models,
         S::Attach => Key::AddAttachment,
@@ -36,8 +36,8 @@ pub(in crate::desktop) fn label(id: S, lang: Locale) -> String {
         S::Task => Key::TaskList,
         S::NextTab => Key::ShortcutNext,
         S::PrevTab => Key::ShortcutPrevious,
-        S::Rename => Key::RenameChat,
-        S::Pin => Key::PinChat,
+        S::Rename => Key::RenameSession,
+        S::Pin => Key::PinSession,
         S::Terminal => Key::MenuTerminal,
         S::Mode => Key::ShortcutMode,
         S::PasteImage => Key::ShortcutPaste,
@@ -47,7 +47,7 @@ pub(in crate::desktop) fn label(id: S, lang: Locale) -> String {
     let scope = match id {
         S::CompactSend | S::CompactBreak => Some(Key::ShortcutCompact),
         S::ExpandedSend | S::ExpandedBreak => Some(Key::ShortcutExpanded),
-        S::NextTab | S::PrevTab => Some(Key::Workspace),
+        S::NextTab | S::PrevTab => Some(Key::Workbench),
         S::Bold | S::Italic | S::Code | S::Strike => Some(Key::ShortcutSelection),
         _ => None,
     };

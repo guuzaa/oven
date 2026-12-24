@@ -18,31 +18,37 @@ const MAX_LIVE_CHATS: usize = 5;
 const INACTIVE_HISTORY_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct ChatId(u64);
+pub(super) struct LocalSessionId(u64);
 
 #[derive(Default)]
 pub(super) struct Navigation {
     next: u64,
     // Oldest first. This order is independent of sidebar modification times.
-    usage: Vec<ChatId>,
+    usage: Vec<LocalSessionId>,
     closing: HashMap<String, oneshot::Receiver<()>>,
-    pending: Option<ChatId>,
+    pending: Option<LocalSessionId>,
     pub starting: bool,
     // Reuse in-flight opens for the same saved session (one writer per session).
-    opening: HashMap<String, ChatId>,
+    opening: HashMap<String, LocalSessionId>,
 }
 
 impl Navigation {
-    pub fn touch(&mut self, id: ChatId) {
+    pub fn touch(&mut self, id: LocalSessionId) {
         self.usage.retain(|entry| *entry != id);
         self.usage.push(id);
     }
 
-    pub fn most_recent(&self, mut matches: impl FnMut(ChatId) -> bool) -> Option<ChatId> {
+    pub fn most_recent(
+        &self,
+        mut matches: impl FnMut(LocalSessionId) -> bool,
+    ) -> Option<LocalSessionId> {
         self.usage.iter().rev().copied().find(|id| matches(*id))
     }
 
-    fn evict(&mut self, mut eligible: impl FnMut(ChatId) -> Option<usize>) -> Option<ChatId> {
+    fn evict(
+        &mut self,
+        mut eligible: impl FnMut(LocalSessionId) -> Option<usize>,
+    ) -> Option<LocalSessionId> {
         // Protected sessions cannot be reclaimed. Charging them to the budget
         // would evict every small composer while a large draft remains open.
         let (_, inactive) = self.usage.split_last()?;
@@ -76,20 +82,20 @@ impl Navigation {
         self.closing.remove(saved?)
     }
 
-    pub fn begin_startup(&mut self) -> ChatId {
+    pub fn begin_startup(&mut self) -> LocalSessionId {
         let id = self.begin(None).unwrap();
         self.starting = true;
         id
     }
 
-    pub fn begin(&mut self, saved: Option<&str>) -> Option<ChatId> {
+    pub fn begin(&mut self, saved: Option<&str>) -> Option<LocalSessionId> {
         self.starting = false;
         if let Some(&id) = saved.and_then(|key| self.opening.get(key)) {
             self.pending = Some(id);
             return None;
         }
         self.next += 1;
-        let id = ChatId(self.next);
+        let id = LocalSessionId(self.next);
         self.pending = Some(id);
         if let Some(key) = saved {
             self.opening.insert(key.to_owned(), id);
@@ -103,7 +109,7 @@ impl Navigation {
         self.pending = None;
         self.starting = false;
     }
-    pub fn finish(&mut self, id: ChatId, saved: Option<&str>) -> bool {
+    pub fn finish(&mut self, id: LocalSessionId, saved: Option<&str>) -> bool {
         if let Some(key) = saved
             && self.opening.get(key) == Some(&id)
         {
@@ -119,14 +125,14 @@ impl Navigation {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Target {
-    Live(ChatId),
+    Live(LocalSessionId),
     Saved(PathBuf, String),
 }
 
 impl Target {
     pub(super) fn saved_id<'a, 'b: 'a>(
         &'a self,
-        live_id: impl FnOnce(ChatId) -> Option<&'b str>,
+        live_id: impl FnOnce(LocalSessionId) -> Option<&'b str>,
     ) -> Option<&'a str> {
         match self {
             Self::Saved(_, id) => Some(id),
@@ -145,12 +151,12 @@ pub(super) struct Group {
     pub root: PathBuf,
     pub name: SharedString,
     pub expanded: bool,
-    pub chats: Vec<Rc<Item>>,
+    pub sessions: Vec<Rc<Item>>,
 }
 
 // Use the persistent ID to break timestamp ties so opening a saved item
-// cannot move it relative to another chat with the same modification time.
-fn sort_chats<'a>(items: &mut [Rc<Item>], saved_id: impl Fn(ChatId) -> Option<&'a str>) {
+// cannot move it relative to another session with the same modification time.
+fn sort_sessions<'a>(items: &mut [Rc<Item>], saved_id: impl Fn(LocalSessionId) -> Option<&'a str>) {
     items.sort_by(|a, b| {
         Reverse((a.pinned, a.modified))
             .cmp(&Reverse((b.pinned, b.modified)))
@@ -164,57 +170,57 @@ fn sort_chats<'a>(items: &mut [Rc<Item>], saved_id: impl Fn(ChatId) -> Option<&'
 
 impl Desktop {
     // A live session may already have an ID before its first write.
-    fn live_chat_id(&self, session: &str) -> Option<ChatId> {
-        self.chats.iter().find_map(|(&id, chat)| {
-            (chat.frame.levels.session.id.as_deref() == Some(session)).then_some(id)
+    fn live_session_id(&self, saved: &str) -> Option<LocalSessionId> {
+        self.sessions.iter().find_map(|(&id, session)| {
+            (session.frame.levels.session.id.as_deref() == Some(saved)).then_some(id)
         })
     }
 
-    pub(super) fn trim_chats(&mut self, cx: &App) {
-        // Keep other projects available for project navigation and deletion fallback.
+    pub(super) fn trim_sessions(&mut self, cx: &App) {
+        // Keep other workspaces available for workspace navigation and deletion fallback.
         // Retry on frame updates in case a startup command was still pending.
         self.navigation.usage.retain(|&id| {
             if self.active == Some(id) {
                 return true;
             }
-            let chat = &self.chats[&id];
+            let session = &self.sessions[&id];
             if self
                 .active
-                .is_none_or(|current| self.chats[&current].root != chat.root)
+                .is_none_or(|current| self.sessions[&current].root != session.root)
                 || self.sidebar.draft_pinned(id)
-                || !self.sidebar.unused_composer(chat, cx)
+                || !self.sidebar.unused_composer(session, cx)
             {
                 return true;
             }
-            self.sidebar.remove_chat(id);
-            self.chats.remove(&id);
+            self.sidebar.remove_session(id);
+            self.sessions.remove(&id);
             false
         });
 
         while let Some(id) = self.navigation.evict(|id| {
-            let chat = &self.chats[&id];
-            (!self.sidebar.draft_pinned(id) && self.sidebar.can_evict(chat, cx))
-                .then_some(chat.frame.history.cache_bytes)
+            let session = &self.sessions[&id];
+            (!self.sidebar.draft_pinned(id) && self.sidebar.can_evict(session, cx))
+                .then_some(session.frame.history.cache_bytes)
         }) {
-            let chat = self.chats.remove(&id).unwrap();
-            self.sidebar.remove_chat(id);
-            let saved = chat.saved_id().map(str::to_owned);
+            let session = self.sessions.remove(&id).unwrap();
+            self.sidebar.remove_session(id);
+            let saved = session.saved_id().map(str::to_owned);
             // Keep the sidebar entry available even during asynchronous shutdown.
-            if let (Some(key), Some(modified)) = (&saved, chat.modified)
-                && !chat.frame.history.rows.is_empty()
+            if let (Some(key), Some(modified)) = (&saved, session.modified)
+                && !session.frame.history.blocks.is_empty()
             {
                 self.sidebar.remember(
-                    chat.root.clone(),
+                    session.root.clone(),
                     key.clone(),
-                    runtime::SavedChat {
+                    runtime::SavedSession {
                         modified,
-                        title: chat.default_title(self.lang),
-                        custom_title: chat.frame.levels.session.title.clone(),
+                        title: session.default_title(self.lang),
+                        custom_title: session.frame.levels.session.title.clone(),
                     },
                 );
             }
-            drop(chat.tx);
-            self.navigation.track_shutdown(saved, chat.done);
+            drop(session.tx);
+            self.navigation.track_shutdown(saved, session.done);
         }
     }
 
@@ -230,15 +236,15 @@ impl Desktop {
         Self::on_result(task, cx, move |s, result, cx| match result {
             Ok(entries) => {
                 s.sidebar.finish_scan(scan, entries);
-                s.sync_saved_chats(cx);
+                s.sync_saved_sessions(cx);
             }
             Err(e) => s.error = Some(e.to_string().into()),
         });
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.remember_workspace_focus(w, cx);
-        if let Some(chat) = self.active_chat_mut() {
-            chat.close_pickers();
+        self.remember_workbench_focus(w, cx);
+        if let Some(session) = self.active_session_mut() {
+            session.close_pickers();
         }
         self.navigation.cancel();
         self.sidebar.filtering = true;
@@ -268,7 +274,7 @@ impl Desktop {
             self.refocus = true;
         } else {
             // Search can stay visible while the user moves to another field.
-            self.workspace_return = None;
+            self.workbench_return = None;
         }
         self.clear_search(cx);
         cx.notify();
@@ -278,7 +284,7 @@ impl Desktop {
         [Key::New, Key::Open]
             .into_iter()
             .filter(|key| {
-                self.sidebar.scope != Key::MenuChat
+                self.sidebar.scope != Key::MenuSession
                     && (*key != Key::New || self.active.is_some())
                     && self.lang.get(*key).to_lowercase().contains(&query)
             })
@@ -289,14 +295,14 @@ impl Desktop {
         if key == Key::New
             && let Some(id) = self.active
         {
-            self.open(self.chats[&id].root.clone(), None, cx);
+            self.open(self.sessions[&id].root.clone(), None, cx);
         } else {
             self.choose(cx);
         }
     }
 
     pub(super) fn groups(&self, cx: &App) -> &[Group] {
-        self.sidebar.groups(&self.chats, self.lang, cx)
+        self.sidebar.groups(&self.sessions, self.lang, cx)
     }
 
     pub(super) fn select_session(&mut self, target: Target, cx: &mut Context<Self>) {
@@ -309,7 +315,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatId, Item, Navigation, Target, sort_chats};
+    use super::{Item, LocalSessionId, Navigation, Target, sort_sessions};
     use std::{
         rc::Rc,
         time::{Duration, SystemTime},
@@ -319,29 +325,32 @@ mod tests {
     fn least_recently_used_is_evicted_across_projects() {
         let mut nav = Navigation::default();
         for n in 1..=5 {
-            nav.touch(ChatId(n));
+            nav.touch(LocalSessionId(n));
         }
         assert_eq!(nav.evict(|_| Some(0)), None);
-        nav.touch(ChatId(1));
-        nav.touch(ChatId(6));
-        assert_eq!(nav.evict(|_| Some(0)), Some(ChatId(2)));
-        assert_eq!(nav.most_recent(|id| id.0 <= 3), Some(ChatId(1)));
+        nav.touch(LocalSessionId(1));
+        nav.touch(LocalSessionId(6));
+        assert_eq!(nav.evict(|_| Some(0)), Some(LocalSessionId(2)));
+        assert_eq!(nav.most_recent(|id| id.0 <= 3), Some(LocalSessionId(1)));
         assert_eq!(nav.evict(|_| Some(0)), None);
     }
 
     #[test]
-    fn eviction_skips_protected_chats_and_retries_when_idle() {
+    fn eviction_skips_protected_sessions_and_retries_when_idle() {
         let mut nav = Navigation::default();
         for n in 1..=7 {
-            nav.touch(ChatId(n));
+            nav.touch(LocalSessionId(n));
         }
         assert_eq!(
             nav.evict(|id| (id.0 == 7).then_some(0)),
             None,
-            "active chat stays open"
+            "active session stays open"
         );
-        assert_eq!(nav.evict(|id| (id.0 >= 3).then_some(0)), Some(ChatId(3)));
-        assert_eq!(nav.evict(|_| Some(0)), Some(ChatId(1)));
+        assert_eq!(
+            nav.evict(|id| (id.0 >= 3).then_some(0)),
+            Some(LocalSessionId(3))
+        );
+        assert_eq!(nav.evict(|_| Some(0)), Some(LocalSessionId(1)));
         assert_eq!(nav.evict(|_| Some(0)), None);
     }
 
@@ -349,31 +358,39 @@ mod tests {
     fn inactive_history_budget_reclaims_only_eligible_lru_rows() {
         let mut nav = Navigation::default();
         for n in 1..=5 {
-            nav.touch(ChatId(n));
+            nav.touch(LocalSessionId(n));
         }
-        let cost = |id: ChatId| match id.0 {
+        let cost = |id: LocalSessionId| match id.0 {
             1 => None, // pinned or unsaved draft
             2 => Some(0),
             3 => Some(1),
             4 => Some(super::INACTIVE_HISTORY_BYTES),
-            _ => panic!("never evict the active chat"),
+            _ => panic!("never evict the active session"),
         };
-        assert_eq!(nav.evict(cost), Some(ChatId(3)));
+        assert_eq!(nav.evict(cost), Some(LocalSessionId(3)));
         assert_eq!(nav.evict(cost), None);
-        assert_eq!(nav.usage, [ChatId(1), ChatId(2), ChatId(4), ChatId(5)]);
+        assert_eq!(
+            nav.usage,
+            [
+                LocalSessionId(1),
+                LocalSessionId(2),
+                LocalSessionId(4),
+                LocalSessionId(5)
+            ]
+        );
         assert_eq!(
             nav.evict(|id| (id.0 == 1).then_some(usize::MAX)),
-            Some(ChatId(1))
+            Some(LocalSessionId(1))
         );
     }
 
     #[test]
-    fn pins_group_live_and_saved_chats_without_changing_dates() {
+    fn pins_group_live_and_saved_sessions_without_changing_dates() {
         let mut rows =
             [("live", true, 2), ("old", true, 1), ("new", false, 3)].map(|(id, pinned, secs)| {
                 Rc::new(Item {
                     target: if id == "live" {
-                        Target::Live(ChatId(1))
+                        Target::Live(LocalSessionId(1))
                     } else {
                         Target::Saved(Default::default(), id.into())
                     },
@@ -382,13 +399,13 @@ mod tests {
                     modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)),
                 })
             });
-        sort_chats(&mut rows, |_| Some("live"));
+        sort_sessions(&mut rows, |_| Some("live"));
         assert_eq!(
             rows.each_ref().map(|r| r.title.as_str()),
             ["live", "old", "new"]
         );
         Rc::get_mut(&mut rows[0]).unwrap().pinned = false;
-        sort_chats(&mut rows, |_| Some("live"));
+        sort_sessions(&mut rows, |_| Some("live"));
         assert_eq!(
             rows.each_ref().map(|r| r.title.as_str()),
             ["old", "new", "live"]
@@ -396,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_an_old_chat_preserves_order_even_with_equal_times() {
+    fn opening_an_old_session_preserves_order_even_with_equal_times() {
         let item = |target, title: &'static str, secs| {
             Rc::new(Item {
                 target,
@@ -406,14 +423,14 @@ mod tests {
             })
         };
         let saved = |id: &str| Target::Saved(Default::default(), id.into());
-        let live = Target::Live(ChatId(1));
+        let live = Target::Live(LocalSessionId(1));
         for target in [saved("b"), live.clone()] {
             let mut rows = vec![
                 item(target, "b", 10),
                 item(saved("a"), "a", 10),
                 item(saved("c"), "c", 20),
             ];
-            sort_chats(&mut rows, |_| Some("b"));
+            sort_sessions(&mut rows, |_| Some("b"));
             assert_eq!(
                 rows.iter()
                     .map(|row| row.title.as_str())
@@ -422,7 +439,7 @@ mod tests {
             );
         }
         let mut rows = vec![item(saved("c"), "c", 20), item(live, "b", 30)];
-        sort_chats(&mut rows, |_| Some("b"));
+        sort_sessions(&mut rows, |_| Some("b"));
         assert_eq!(rows[0].title.as_str(), "b");
     }
 
@@ -462,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_open_cannot_reactivate_or_reuse_a_chat_id() {
+    fn cancelled_open_cannot_reactivate_or_reuse_a_session_id() {
         let mut nav = Navigation::default();
         let first = nav.begin(None).unwrap();
         nav.cancel();

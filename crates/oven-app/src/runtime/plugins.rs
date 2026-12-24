@@ -125,7 +125,7 @@ fn collect_command_metadata(
             || title.chars().count() > 48
             || title.contains(char::is_control)
         {
-            return Err(format!("invalid workspace panel for /{}", r.name));
+            return Err(format!("invalid workbench panel for /{}", r.name));
         }
         panels.push((r.name.clone(), title.to_owned()));
     }

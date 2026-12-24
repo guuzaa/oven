@@ -17,7 +17,7 @@ pub struct Cli {
     dir: PathBuf,
 
     #[command(flatten)]
-    chat: Chat,
+    session_args: SessionArgs,
 
     /// Run a one-shot query and exit
     #[arg(long, short = 'Q', value_name = "QUERY")]
@@ -29,18 +29,18 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Open a project in Oven Desktop
+    /// Open a workspace in Oven Desktop
     #[command(long_flag = "desktop")]
     Desktop,
-    /// Start an interactive terminal chat (default)
+    /// Start an interactive terminal session (default)
     #[command(long_flag = "tui")]
-    Tui(Chat),
+    Tui(SessionArgs),
     #[command(flatten)]
     Manage(commands::Command),
 }
 
 #[derive(Debug, Args)]
-struct Chat {
+struct SessionArgs {
     /// Resume / persist a JSONL session id
     #[arg(long, short = 's', env = "OVEN_SESSION")]
     session: Option<String>,
@@ -54,7 +54,7 @@ struct Chat {
     amnesia: bool,
 }
 
-impl Chat {
+impl SessionArgs {
     fn requested(&self) -> bool {
         self.session.is_some() || self.r#continue || self.amnesia
     }
@@ -65,10 +65,10 @@ impl Cli {
     /// `--continue` resumes the most recent session recorded for the
     /// workspace root.
     async fn resolve_session_id(&self) -> Option<String> {
-        if let Some(id) = self.chat.session.as_deref() {
+        if let Some(id) = self.session_args.session.as_deref() {
             return Some(id.to_string());
         }
-        if !self.chat.r#continue {
+        if !self.session_args.r#continue {
             return None;
         }
         if let Some(id) = oven_client::latest(&self.dir).await {
@@ -85,7 +85,7 @@ impl Cli {
     }
 
     async fn load_memory(&self, builder: &mut AppBuilder) {
-        if !self.chat.amnesia {
+        if !self.session_args.amnesia {
             builder.load_memory().await;
         }
     }
@@ -112,7 +112,7 @@ impl Cli {
     }
 
     async fn interactive(&self, session: Option<&str>) -> ExitCode {
-        let app = match oven_client::open(&self.dir, session, self.chat.amnesia).await {
+        let app = match oven_client::open(&self.dir, session, self.session_args.amnesia).await {
             Ok(app) => app,
             Err(err) => {
                 tracing::error!(error = %err, "failed to open session");
@@ -139,7 +139,7 @@ impl Cli {
 
         if !matches!(self.command, Some(Command::Manage(_))) && !self.dir.is_dir() {
             eprintln!(
-                "error: not a project directory: {}",
+                "error: not a workspace directory: {}",
                 oven_host::display_path(&self.dir)
             );
             return ExitCode::from(2);
@@ -148,7 +148,7 @@ impl Cli {
         match self.command.take() {
             Some(Command::Manage(command)) => return self.terminal(Some(command)),
             Some(Command::Desktop) => {
-                if self.chat.requested() {
+                if self.session_args.requested() {
                     eprintln!(
                         "error: --session, OVEN_SESSION, --continue and --amnesia require oven tui"
                     );
@@ -156,11 +156,11 @@ impl Cli {
                 }
                 return desktop::launch(&self.dir);
             }
-            Some(Command::Tui(chat)) => {
-                self.chat.session = chat.session.or(self.chat.session);
-                self.chat.r#continue |= chat.r#continue;
-                self.chat.amnesia |= chat.amnesia;
-                if self.chat.session.is_some() && self.chat.r#continue {
+            Some(Command::Tui(args)) => {
+                self.session_args.session = args.session.or(self.session_args.session);
+                self.session_args.r#continue |= args.r#continue;
+                self.session_args.amnesia |= args.amnesia;
+                if self.session_args.session.is_some() && self.session_args.r#continue {
                     eprintln!("error: --session conflicts with --continue");
                     return ExitCode::from(2);
                 }
@@ -178,12 +178,12 @@ impl Cli {
         } else {
             match self.query.as_deref() {
                 Some(prompt) => {
-                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = true, amnesia = self.chat.amnesia, "oven starting");
+                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = true, amnesia = self.session_args.amnesia, "oven starting");
                     self.headless(prompt.trim()).await
                 }
                 None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
                     let session = self.resolve_session_id().await;
-                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = false, amnesia = self.chat.amnesia, "oven starting");
+                    tracing::info!(root = %oven_host::display_path(&self.dir), headless = false, amnesia = self.session_args.amnesia, "oven starting");
                     self.interactive(session.as_deref()).await
                 }
                 None => {

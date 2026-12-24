@@ -5,7 +5,7 @@
 use super::*;
 
 pub(in crate::desktop) struct Regions {
-    pub(super) project: Region<ProjectKey>,
+    pub(super) workspace: Region<WorkspaceKey>,
     pub(super) usage: Region<UsageKey>,
     pub(super) controls: Region<ControlsKey>,
     pub(super) modes: Region<ModesKey>,
@@ -20,17 +20,19 @@ impl Regions {
     pub(in crate::desktop) fn new(cx: &mut Context<Desktop>) -> Self {
         Self {
             modes: Region::new(cx, |s, w, cx| {
-                s.modes(w, s.active_chat().unwrap(), cx).into_any_element()
+                s.modes(w, s.active_session().unwrap(), cx)
+                    .into_any_element()
             }),
-            project: Region::new(cx, |s, _, cx| s.project_picker(cx).into_any_element()),
+            workspace: Region::new(cx, |s, _, cx| s.workspace_picker(cx).into_any_element()),
             usage: Region::new(cx, |s, _, _| s.usage_bar().into_any_element()),
             controls: Region::new(cx, |s, _, cx| {
-                s.composer_controls(s.active_chat().unwrap(), cx)
+                s.composer_controls(s.active_session().unwrap(), cx)
                     .into_any_element()
             }),
             sidebar: Region::new(cx, |s, w, cx| s.sidebar(w, cx).into_any_element()),
             header: Region::new(cx, |s, w, cx| {
-                s.header(w, s.active_chat().unwrap(), cx).into_any_element()
+                s.header(w, s.active_session().unwrap(), cx)
+                    .into_any_element()
             }),
             general: Region::new(cx, |s, w, cx| s.preferences_view(w, cx).into_any_element()),
             outline: Region::new(cx, |s, _, cx| s.turn_rail(cx).into_any_element()),
@@ -44,16 +46,16 @@ pub(super) trait Snapshot: PartialEq + 'static {
 }
 
 #[derive(PartialEq)]
-pub(super) struct ProjectKey {
-    chat: Option<ChatId>,
+pub(super) struct WorkspaceKey {
+    session: Option<LocalSessionId>,
     theme: Theme,
     lang: Locale,
 }
 
-impl Snapshot for ProjectKey {
+impl Snapshot for WorkspaceKey {
     fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
         Self {
-            chat: s.active,
+            session: s.active,
             theme: s.theme,
             lang: s.lang,
         }
@@ -71,7 +73,7 @@ pub(super) struct UsageKey {
 
 impl Snapshot for UsageKey {
     fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
-        let frame = &s.active_chat().unwrap().frame;
+        let frame = &s.active_session().unwrap().frame;
         Self {
             theme: s.theme,
             lang: s.lang,
@@ -84,7 +86,7 @@ impl Snapshot for UsageKey {
 
 #[derive(PartialEq)]
 pub(super) struct ModesKey {
-    chat: ChatId,
+    session: LocalSessionId,
     theme: Theme,
     lang: Locale,
     modes: Arc<Vec<AgentMode>>,
@@ -97,16 +99,16 @@ pub(super) struct ModesKey {
 
 impl Snapshot for ModesKey {
     fn capture(s: &Desktop, w: &Window, _: &App) -> Self {
-        let chat = s.active.unwrap();
-        let c = &s.chats[&chat];
+        let session = s.active.unwrap();
+        let c = &s.sessions[&session];
         Self {
-            chat,
+            session,
             theme: s.theme,
             lang: s.lang,
             modes: c.frame.modes.clone(),
             current: c.frame.levels.mode,
             cursor: c.mode_cursor,
-            width: s.chat_width(w),
+            width: s.session_width(w),
             height: s.picker_height(w),
             offset: c.mode_scroll.offset(),
         }
@@ -135,7 +137,7 @@ impl Region<ModesKey> {
 // Keep the editable field independent so IME and caret updates stay live.
 #[derive(PartialEq)]
 pub(super) struct ControlsKey {
-    chat: ChatId,
+    session: LocalSessionId,
     theme: Theme,
     lang: Locale,
     phase: oven_app::AppPhase,
@@ -149,11 +151,11 @@ pub(super) struct ControlsKey {
 
 impl Snapshot for ControlsKey {
     fn capture(s: &Desktop, _: &Window, cx: &App) -> Self {
-        let chat = s.active.unwrap();
-        let c = &s.chats[&chat];
+        let session = s.active.unwrap();
+        let c = &s.sessions[&session];
         let levels = &c.frame.levels;
         Self {
-            chat,
+            session,
             theme: s.theme,
             lang: s.lang,
             phase: levels.phase.clone(),
@@ -169,7 +171,7 @@ impl Snapshot for ControlsKey {
 
 #[derive(PartialEq)]
 pub(super) struct SidebarKey {
-    active: Option<ChatId>,
+    active: Option<LocalSessionId>,
     theme: Theme,
     lang: Locale,
     content: SidebarContent,
@@ -177,9 +179,9 @@ pub(super) struct SidebarKey {
 
 #[derive(PartialEq)]
 enum SidebarContent {
-    Projects {
+    Workspaces {
         revision: u64,
-        status: Vec<(ChatId, bool, bool)>,
+        status: Vec<(LocalSessionId, bool, bool)>,
         offset: Point<Pixels>,
     },
     Settings {
@@ -203,10 +205,10 @@ impl Snapshot for SidebarKey {
                         .filter(|_| s.preferences.section.is_none()),
                 }
             } else {
-                SidebarContent::Projects {
+                SidebarContent::Workspaces {
                     revision: s.sidebar.revision,
                     status: s
-                        .chats
+                        .sessions
                         .iter()
                         .map(|(&id, c)| {
                             (id, c.pending().is_some(), c.frame.levels.phase.is_active())
@@ -234,11 +236,11 @@ pub(super) struct HeaderKey {
 
 impl Snapshot for HeaderKey {
     fn capture(s: &Desktop, w: &Window, _: &App) -> Self {
-        let chat = s.active.unwrap();
-        let c = &s.chats[&chat];
+        let session = s.active.unwrap();
+        let c = &s.sessions[&session];
         Self {
             style: TranscriptContext {
-                chat,
+                session,
                 panel: c.background_panel(),
                 theme: s.theme,
                 lang: s.lang,
@@ -248,7 +250,7 @@ impl Snapshot for HeaderKey {
             fullscreen: w.is_fullscreen(),
             settings: s.in_settings(),
             width: w.viewport_size().width,
-            title: (!c.is_new_conversation()).then(|| c.title(s.lang)),
+            title: (!c.is_new_session()).then(|| c.title(s.lang)),
             files: c.frame.history.files.len(),
             dock: c.dock.open,
         }
@@ -257,7 +259,7 @@ impl Snapshot for HeaderKey {
 
 #[derive(PartialEq)]
 pub(super) struct NotesKey {
-    chat: ChatId,
+    session: LocalSessionId,
     search_focused: bool,
     can_compact: bool,
     rows: usize,
@@ -270,11 +272,11 @@ pub(super) struct NotesKey {
 
 impl Snapshot for NotesKey {
     fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
-        let chat = s.active.unwrap();
-        let c = &s.chats[&chat];
+        let session = s.active.unwrap();
+        let c = &s.sessions[&session];
         let n = &c.notes;
         Self {
-            chat,
+            session,
             search_focused: n.search.read(cx).focus.is_focused(w),
             can_compact: c.can_compact_notes(),
             rows: n.rows.len(),
@@ -310,9 +312,9 @@ impl Snapshot for GeneralKey {
 pub(super) struct OutlineKey {
     theme: Theme,
     lang: Locale,
-    current: Option<(ChatId, usize)>,
+    current: Option<(LocalSessionId, usize)>,
     visible: (usize, usize),
-    hovered: Option<(ChatId, usize)>,
+    hovered: Option<(LocalSessionId, usize)>,
     count: usize,
     offset: Point<Pixels>,
 }
@@ -322,11 +324,11 @@ impl Snapshot for OutlineKey {
         Self {
             theme: s.theme,
             lang: s.lang,
-            current: s.chat_layout.current.get(),
-            visible: s.chat_layout.visible_turns.get(),
-            hovered: s.chat_layout.hovered_turn,
-            count: s.active_chat().unwrap().activity.turns.len(),
-            offset: s.chat_layout.scroll.0.borrow().base_handle.offset(),
+            current: s.session_layout.current.get(),
+            visible: s.session_layout.visible_turns.get(),
+            hovered: s.session_layout.hovered_turn,
+            count: s.active_session().unwrap().activity.turns.len(),
+            offset: s.session_layout.scroll.0.borrow().base_handle.offset(),
         }
     }
 }

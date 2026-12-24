@@ -43,7 +43,7 @@ const tools = [
 ] as const;
 const sessions = [
   {
-    project: "tiny-cli",
+    workspace: "tiny-cli",
     title: m.json(),
     prompt: m.jsonPrompt(),
     plan: m.jsonPlan(),
@@ -64,7 +64,7 @@ const sessions = [
     output: '$ tiny ls --json\n["Cargo.toml", "src", "tests"]',
   },
   {
-    project: "tiny-cli",
+    workspace: "tiny-cli",
     title: m.paths(),
     prompt: m.pathPrompt(),
     plan: m.pathPlan(),
@@ -84,7 +84,7 @@ const sessions = [
     summary: m.pathSummary(),
   },
   {
-    project: "tiny-cli",
+    workspace: "tiny-cli",
     title: m.readme(),
     prompt: m.readmePrompt(),
     plan: m.readmePlan(),
@@ -100,7 +100,7 @@ const sessions = [
     summary: m.readmeSummary(),
   },
   {
-    project: "oven",
+    workspace: "oven",
     title: m.review(),
     prompt: m.reviewPrompt(),
     plan: m.reviewPlan(),
@@ -116,7 +116,7 @@ const sessions = [
     summary: m.reviewSummary(),
   },
   {
-    project: "oven",
+    workspace: "oven",
     title: m.memory(),
     prompt: m.memoryPrompt(),
     plan: m.memoryPlan(),
@@ -132,7 +132,7 @@ const sessions = [
     summary: m.memorySummary(),
   },
 ];
-const projects = [...new Set(sessions.map((s) => s.project))];
+const workspaces = [...new Set(sessions.map((s) => s.workspace))];
 const first = sessions[0];
 const codeParts = (text: string) =>
   text.split(/(tiny ls --json|tiny ls|--json|oven --amnesia|cargo install --path \.|\/review)/);
@@ -173,27 +173,27 @@ const codeParts = (text: string) =>
     <div class="relative flex min-h-[724px]">
       <div hidden id="preview-sidebar" class="flex w-[21%] shrink-0 flex-col gap-1 px-2 pb-2">
         <p class="nav-row mb-2 h-12 text-(--muted)">
-          {m.projects()} <Search aria-label={m.search()} class="ml-auto" width={16} height={16} />
+          {m.workspaces()} <Search aria-label={m.search()} class="ml-auto" width={16} height={16} />
           <FolderAdd width={16} height={16} />
         </p>
-        {projects.map((project) => (
+        {workspaces.map((workspace) => (
           <div class="mb-1">
             <button
-              data-project={project}
-              aria-controls={"chats-" + project}
-              aria-expanded={project === first.project}
+              data-workspace={workspace}
+              aria-controls={"sessions-" + workspace}
+              aria-expanded={workspace === first.workspace}
               class="nav-row group w-full rounded-lg"
             >
               <FolderOpen class="group-aria-[expanded=false]:hidden" width={16} height={16} />
               <Folder class="group-aria-expanded:hidden" width={16} height={16} />
-              {project}
+              {workspace}
             </button>
-            <div id={"chats-" + project} hidden={project !== first.project}>
+            <div id={"sessions-" + workspace} hidden={workspace !== first.workspace}>
               {sessions.map(
                 (s, i) =>
-                  s.project === project && (
+                  s.workspace === workspace && (
                     <button
-                      data-chat={i}
+                      data-session={i}
                       aria-pressed={i === 0}
                       class="nav-row group w-full rounded-lg pl-8! text-left text-(--muted) aria-pressed:bg-(--selected) aria-pressed:text-(--ink)"
                     >
@@ -217,7 +217,7 @@ const codeParts = (text: string) =>
         </div>
       </div>
       <div class="@container flex min-w-0 flex-1 flex-col rounded-l-xl border border-(--line) bg-(--page)">
-        <div class="chat-header flex h-11 items-center gap-3 pl-4 pr-14">
+        <div class="session-header flex h-11 items-center gap-3 pl-4 pr-14">
           <span data-title class="truncate font-bold">
             {first.prompt}
           </span>
@@ -326,16 +326,16 @@ const codeParts = (text: string) =>
       </div>
       <button
         hidden
-        aria-controls="preview-workspace"
+        aria-controls="preview-workbench"
         aria-expanded="false"
-        aria-label={m.workspace()}
-        title={m.workspace()}
+        aria-label={m.workbench()}
+        title={m.workbench()}
         class="group absolute top-0.5 right-2 z-10 grid size-10 place-items-center rounded-lg text-(--muted)"
       >
         <Rightpanel width={17} height={17} class="group-aria-expanded:hidden" />
         <RightpanelOpen width={17} height={17} class="hidden group-aria-expanded:block" />
       </button>
-      <div hidden id="preview-workspace" class="flex w-[31%] shrink-0 flex-col bg-(--page)">
+      <div hidden id="preview-workbench" class="flex w-[31%] shrink-0 flex-col bg-(--page)">
         <div
           aria-hidden="true"
           class="flex h-11 items-center justify-between border-b border-(--line) pl-4 pr-13"
@@ -413,7 +413,7 @@ const codeParts = (text: string) =>
   button:hover:not([aria-pressed="true"]) {
     background: var(--hover);
   }
-  .window:has(#preview-workspace:not([hidden])) .chat-header {
+  .window:has(#preview-workbench:not([hidden])) .session-header {
     padding-right: 1.5rem;
   }
   /* GPUI tints monochrome SVGs with the foreground color. */
@@ -444,45 +444,45 @@ const codeParts = (text: string) =>
 <script>
   const root = document.querySelector("#preview")!;
   const threads = root.querySelectorAll<HTMLElement>("[data-thread]");
-  const chats = root.querySelectorAll<HTMLButtonElement>("[data-chat]");
-  const projects = root.querySelectorAll<HTMLButtonElement>("[data-project]");
+  const sessions = root.querySelectorAll<HTMLButtonElement>("[data-session]");
+  const workspaces = root.querySelectorAll<HTMLButtonElement>("[data-workspace]");
   const title = root.querySelector<HTMLElement>("[data-title]")!;
-  const lastChat = new Map<string, number>();
+  const lastSession = new Map<string, number>();
 
-  function openChat(index: number) {
-    const selected = root.querySelector<HTMLButtonElement>(`[data-chat="${index}"]`)!;
+  function openSession(index: number) {
+    const selected = root.querySelector<HTMLButtonElement>(`[data-session="${index}"]`)!;
     title.textContent = threads[index].dataset.prompt!;
     root.querySelector("[data-count]")!.textContent = threads[index].dataset.count!;
 
-    chats.forEach((chat) => chat.setAttribute("aria-pressed", String(chat === selected)));
-    projects.forEach((project) => {
-      const list = document.getElementById(project.getAttribute("aria-controls")!)!;
+    sessions.forEach((session) => session.setAttribute("aria-pressed", String(session === selected)));
+    workspaces.forEach((workspace) => {
+      const list = document.getElementById(workspace.getAttribute("aria-controls")!)!;
       list.hidden = !list.contains(selected);
-      project.setAttribute("aria-expanded", String(!list.hidden));
+      workspace.setAttribute("aria-expanded", String(!list.hidden));
       if (!list.hidden) {
-        lastChat.set(project.dataset.project!, index);
+        lastSession.set(workspace.dataset.workspace!, index);
         root.querySelector("[data-branch]")!.textContent =
-          project.dataset.project === "oven" ? "plugin-js" : "main";
+          workspace.dataset.workspace === "oven" ? "plugin-js" : "main";
       }
     });
     threads.forEach((thread, i) => (thread.hidden = i !== index));
   }
-  projects.forEach((project) => {
-    const list = document.getElementById(project.getAttribute("aria-controls")!)!;
-    project.onclick = () => {
+  workspaces.forEach((workspace) => {
+    const list = document.getElementById(workspace.getAttribute("aria-controls")!)!;
+    workspace.onclick = () => {
       if (!list.hidden) {
         list.hidden = true;
-        project.setAttribute("aria-expanded", "false");
+        workspace.setAttribute("aria-expanded", "false");
       } else {
-        openChat(
-          lastChat.get(project.dataset.project!) ??
-            Number(list.querySelector<HTMLElement>("[data-chat]")!.dataset.chat),
+        openSession(
+          lastSession.get(workspace.dataset.workspace!) ??
+            Number(list.querySelector<HTMLElement>("[data-session]")!.dataset.session),
         );
       }
     };
   });
-  chats.forEach((chat) => (chat.onclick = () => openChat(Number(chat.dataset.chat))));
-  for (const id of ["preview-sidebar", "preview-workspace"]) {
+  sessions.forEach((session) => (session.onclick = () => openSession(Number(session.dataset.session))));
+  for (const id of ["preview-sidebar", "preview-workbench"]) {
     const panel = document.getElementById(id)!;
     const toggle = root.querySelector<HTMLButtonElement>(`[aria-controls="${id}"]`)!;
     panel.hidden = toggle.getAttribute("aria-expanded") !== "true";
@@ -492,5 +492,5 @@ const codeParts = (text: string) =>
       toggle.setAttribute("aria-expanded", String(!panel.hidden));
     };
   }
-  openChat(0);
+  openSession(0);
 </script>

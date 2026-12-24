@@ -1,10 +1,10 @@
 //! Stateless visual primitives shared by all desktop screens.
 mod button;
-mod chat;
 mod form;
 pub mod i18n;
-pub mod workspace;
-pub use chat::{sidebar, sidebar_width};
+mod session;
+pub mod workbench;
+pub use session::{sidebar, sidebar_width};
 mod list;
 mod overlay;
 mod theme;

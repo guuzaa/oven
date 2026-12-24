@@ -181,11 +181,11 @@ impl Desktop {
                             .text_color(rgb(t.muted))
                             .flex_1()
                             .text_size(px(ui::LABEL))
-                            .child(self.t(Key::Projects)),
+                            .child(self.t(Key::Workspaces)),
                     )
                     .child(
                         t.icon_button(
-                            "filter-projects",
+                            "filter-workspaces",
                             self.t(Key::Search),
                             Icon::Search.draw(16.),
                         )
@@ -194,16 +194,20 @@ impl Desktop {
                         .on_click(cx.listener(|s, _, w, cx| s.show_search(w, cx))),
                     )
                     .child(
-                        t.icon_button("add-project", self.t(Key::Open), Icon::FolderAdd.draw(17.))
-                            .w(px(29.))
-                            .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
+                        t.icon_button(
+                            "add-workspace",
+                            self.t(Key::Open),
+                            Icon::FolderAdd.draw(17.),
+                        )
+                        .w(px(29.))
+                        .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
                     ),
             )
-            .child(self.project_tree(cx));
+            .child(self.workspace_tree(cx));
         side.child(self.utility_buttons(cx))
     }
 
-    fn project_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
+    fn workspace_folder(&self, i: usize, group: &Group, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.sidebar_theme();
         let path = group.root.clone();
         let toggle = path.clone();
@@ -231,25 +235,25 @@ impl Desktop {
                 .truncate()
                 .child(group.name.clone())
                 .into_any_element(),
-            icon: ToggleIcon::Project,
+            icon: ToggleIcon::Workspace,
             expanded: group.expanded,
             theme: t,
         };
         let actions = bar()
             .gap_0()
             .child(
-                t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
-                    .debug_selector(|| "project-actions".into())
+                t.icon_button("workspace-actions", self.t(Key::WorkspaceActions), "⋯")
+                    .debug_selector(|| "workspace-actions".into())
                     .size(px(28.))
                     .text_color(rgb(t.muted))
                     .on_click(cx.listener(move |s, _, w, cx| {
-                        s.show_menu(w.mouse_position(), menu::Subject::Project(delete.clone()));
+                        s.show_menu(w.mouse_position(), menu::Subject::Workspace(delete.clone()));
                         cx.notify();
                     })),
             )
             .child(
                 t.icon_button(
-                    "new-chat",
+                    "new-session",
                     self.t(Key::New),
                     Icon::Plus.draw(16.).text_color(rgb(t.muted)),
                 )
@@ -257,8 +261,8 @@ impl Desktop {
                 .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
             );
         let row = bar()
-            .id("project-header")
-            .debug_selector(move || format!("project-row-{i}"))
+            .id("workspace-header")
+            .debug_selector(move || format!("workspace-row-{i}"))
             .gap_0()
             .h(px(ui::CONTROL))
             .rounded(px(ui::RADIUS))
@@ -266,7 +270,7 @@ impl Desktop {
             .child(toggle)
             .child(hover.controls(actions));
         column()
-            .id(("project", i))
+            .id(("workspace", i))
             .flex_shrink_0()
             .child(hover.row(row))
     }
@@ -274,7 +278,7 @@ impl Desktop {
     pub(super) fn search_overlay(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let actions = self.search_actions(cx);
-        let groups = self.sidebar.results(&self.chats, self.lang, cx);
+        let groups = self.sidebar.results(&self.sessions, self.lang, cx);
         let header = bar()
             .h(px(50.))
             .px_4()
@@ -325,7 +329,7 @@ impl Desktop {
             body = body.child(self.search_results(groups, cx));
         }
         let mut footer = bar().border_t_1().border_color(rgb(t.line)).p_1().gap_1();
-        for (i, key) in [Key::NoteAll, Key::MenuChat, Key::QuickActions]
+        for (i, key) in [Key::NoteAll, Key::MenuSession, Key::QuickActions]
             .into_iter()
             .enumerate()
         {
@@ -379,9 +383,9 @@ impl Desktop {
             let t = self.theme;
             let path = group.root.clone();
             let highlighted =
-                self.sidebar.search_target == Some(SearchTarget::NewChat(path.clone()));
+                self.sidebar.search_target == Some(SearchTarget::NewSession(path.clone()));
             bar()
-                .id(("search-project", i))
+                .id(("search-workspace", i))
                 .h(px(ui::CONTROL))
                 .px_2()
                 .gap_2()
@@ -398,14 +402,14 @@ impl Desktop {
                 )
                 .when(highlighted, |b| b.bg(rgb(t.selected)))
                 .child(
-                    t.button("search-new-chat", self.t(Key::New), false)
+                    t.button("search-new-session", self.t(Key::New), false)
                         .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
                 )
                 .into_any_element()
         } else {
             self.session_row(
                 row,
-                group.chats[row - start - 1].clone(),
+                group.sessions[row - start - 1].clone(),
                 SessionRow::Search,
                 cx,
             )
@@ -415,10 +419,10 @@ impl Desktop {
     fn search_results(&self, groups: &[Group], cx: &Context<Self>) -> impl IntoElement + use<> {
         let count = groups.iter().map(Group::row_count).sum();
         uniform_list(
-            "project-results",
+            "workspace-results",
             count,
             cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                let groups = s.sidebar.results(&s.chats, s.lang, cx);
+                let groups = s.sidebar.results(&s.sessions, s.lang, cx);
                 let mut rows = Vec::with_capacity(range.len());
                 let mut start = 0;
                 for (i, group) in groups.iter().enumerate() {
@@ -446,28 +450,28 @@ impl Desktop {
         .w_full()
     }
 
-    fn project_tree(&self, cx: &Context<Self>) -> AnyElement {
+    fn workspace_tree(&self, cx: &Context<Self>) -> AnyElement {
         let t = self.sidebar_theme();
         let groups = self.groups(cx);
         let mut tree = column()
-            .id("project-tree")
+            .id("workspace-tree")
             .track_scroll(&self.sidebar.tree_scroll)
             .flex_1()
             .overflow_y_scroll()
             .gap(px(2.));
 
         for (i, group) in groups.iter().enumerate() {
-            let mut folder = self.project_folder(i, group, cx);
+            let mut folder = self.workspace_folder(i, group, cx);
             if !group.expanded {
                 tree = tree.child(folder);
                 continue;
             }
             let limit = self.sidebar.session_limit(&group.root);
             let mut shown = 0;
-            let mut sessions = visible_sessions(&group.chats, limit, |item| {
+            let mut sessions = visible_sessions(&group.sessions, limit, |item| {
                 matches!(item.target, Target::Live(id) if self.active == Some(id))
-                    || self.sidebar.status(&item.target, &self.chats).is_some()
-                    || self.sidebar.unread(&item.target, &self.chats).is_some()
+                    || self.sidebar.status(&item.target, &self.sessions).is_some()
+                    || self.sidebar.unread(&item.target, &self.sessions).is_some()
             })
             .peekable();
             while let Some((j, item)) = sessions.next() {
@@ -477,7 +481,7 @@ impl Desktop {
                 folder = folder.child(self.session_row(j, item.clone(), row, cx));
                 shown += 1;
             }
-            if shown < group.chats.len() {
+            if shown < group.sessions.len() {
                 let root = group.root.clone();
                 folder = folder.child(
                     t.control("more-sessions")
@@ -516,8 +520,8 @@ impl Desktop {
             && matches!(item.target, Target::Live(id) if self.active == Some(id) && !self.in_settings());
         let status = self
             .sidebar
-            .status(&item.target, &self.chats)
-            .or_else(|| self.sidebar.unread(&item.target, &self.chats));
+            .status(&item.target, &self.sessions)
+            .or_else(|| self.sidebar.unread(&item.target, &self.sessions));
         let unread = matches!(status, Some(Key::Unread | Key::Failed));
         let color = match status {
             Some(Key::Failed) => t.bad,
@@ -602,7 +606,7 @@ impl Desktop {
             )
             .when(!remote_draft, |b| {
                 let actions = t
-                    .icon_button("session-actions", self.t(Key::ChatActions), "⋯")
+                    .icon_button("session-actions", self.t(Key::SessionActions), "⋯")
                     .size(px(24.))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.show_menu(w.mouse_position(), menu::Subject::Session(more.clone()));
@@ -626,7 +630,7 @@ mod tests {
     use crate::desktop::sidebar::SESSION_PAGE;
 
     #[test]
-    fn recent_sessions_reserve_space_for_active_chats_in_sorted_order() {
+    fn recent_sessions_reserve_space_for_active_sessions_in_sorted_order() {
         let sessions: Vec<_> = (0..14).collect();
         let shown = |limit, from| {
             visible_sessions(&sessions, limit, |i| *i >= from)

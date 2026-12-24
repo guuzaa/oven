@@ -17,7 +17,7 @@ cat > "$stage/usr/share/applications/io.github.guuzaa.oven.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Oven
-Comment=Coding agent
+Comment=Task console for coding agents
 Exec=oven-desktop %f
 Icon=io.github.guuzaa.oven
 Terminal=false
@@ -35,7 +35,7 @@ Maintainer: Oven contributors <guuzaa@users.noreply.github.com>
 Homepage: https://github.com/guuzaa/oven
 Depends: libc6 (>= 2.28), libgcc-s1, libfontconfig1, libfreetype6, libxcb1, libxkbcommon-x11-0, libxkbcommon0, libwayland-client0, libvulkan1
 Recommends: xdg-desktop-portal, xdg-utils, x-terminal-emulator
-Description: Oven coding agent for the desktop and terminal
+Description: Oven task console for the desktop and terminal
 CONTROL
 # Ubuntu 20.04's dpkg predates zstd support.
 dpkg-deb -Zxz --root-owner-group --build "$stage" "$out/Oven-Ubuntu-x64.deb"

@@ -2,10 +2,10 @@
 
 ## 自定义快捷键
 
-打开桌面端的「设置 → 快捷键」，选择「桌面端」或「TUI」。未打开项目时也能修改。可搜索操作名称、动作 ID、组合键，或点「按键查找」后按下组合。勾选「仅已修改」可以查看覆盖项。
+打开桌面端的「设置 → 快捷键」，选择「桌面端」或「TUI」。未打开工作区时也能修改。可搜索操作名称、动作 ID、组合键，或点「按键查找」后按下组合。勾选「仅已修改」可以查看覆盖项。
 
 1. 点击行尾的「＋」添加快捷键，或点击已有键位进行修改。在弹窗中按下新组合。使用「×」移除一个键，圆箭头恢复该行默认值。
-2. 在弹窗中检查变更预览。可以点「重新录入」换一个组合，或按 Esc 取消。遇到冲突时可取消或替换。两项能互换时也可点「交换」。允许不同作用域使用相同按键，例如紧凑与展开草稿。选区内加粗优先于切换侧栏。
+2. 在弹窗中检查变更预览。可以点「重新录入」换一个组合，或按 Esc 取消。遇到冲突时可取消或替换。两项能互换时也可点「交换」。允许不同作用域使用相同按键，例如紧凑与展开草稿。选区内加粗优先于切换工作区侧栏。
 3. 点「保存」。桌面端立即生效。在已运行的 TUI 中输入 `/reload-keys`，也可重启 TUI。可撤销本页上一次保存，或点「全部重置」并确认，恢复当前端的默认值。重置会包含被搜索隐藏的操作。
 
 例如在 macOS 搜索「发送」，点击「发送 · 紧凑输入框」的 Enter，按 ⌘+Enter，点「同时将 Enter 改为换行」，确认后保存。Windows 和 Linux 用 Ctrl+Enter。Shift+Enter 仍可换行。展开草稿、补全、提问和审批保留各自的行为。
@@ -14,7 +14,7 @@
 
 ## 保存位置与恢复
 
-用户配置位于 `~/.oven/keybindings.toml`，由[用户目录](../crates/oven-app/src/platform/dirs.rs)确定。首次保存修改才创建文件。Desktop 和 TUI 分区保存，只写与内置默认值不同的动作。项目配置不会改写快捷键。密钥和会话内容不进入此文件。
+用户配置位于 `~/.oven/keybindings.toml`，由[用户目录](../crates/oven-app/src/platform/dirs.rs)确定。首次保存修改才创建文件。Desktop 和 TUI 分区保存，只写与内置默认值不同的动作。工作区配置不会改写快捷键。密钥和会话内容不进入此文件。
 
 每个带引号的动作 ID 对应一组可选组合键。数组整体替换默认键，首项用于提示，空数组表示解绑，删除该项则恢复默认。单次按键可以带修饰键，暂不支持多段序列。桌面端的 `mod` 表示 macOS 的 ⌘ 或其他平台的 Ctrl。TUI 使用实际的 Ctrl、Alt、Shift。逗号和斜杠可写作 `comma`、`slash`。
 
@@ -40,6 +40,8 @@ version = 1
 
 ## 可配置的动作 ID
 
+沿用已有配置中的动作 ID。`project.*` 对应工作区操作，`chat.*` 对应会话操作。`view.sidebar` 控制左侧边栏，`view.workspace` 控制右侧工作台，`workspace.next` 和 `workspace.previous` 切换工作台标签。
+
 以[共享动作表](../crates/oven-app/src/keybindings.rs)为准。下列 ID 前缀与后缀用点连接。菜单动作 `chat.rename`、`chat.pin` 和 `project.terminal` 默认没有绑定，可以直接添加。
 
 | 客户端 | 前缀 | 后缀 |
@@ -61,7 +63,7 @@ version = 1
 
 ## Desktop 默认键
 
-`Mod` 表示 ⌘（macOS）或 Ctrl（Windows/Linux）。表中列出预期组合，部分手写分支只检查主键或部分修饰键，不把意外匹配当成额外默认绑定。菜单命令仍受项目、焦点、只读状态和弹窗限制。
+`Mod` 表示 ⌘（macOS）或 Ctrl（Windows/Linux）。表中列出预期组合，部分手写分支只检查主键或部分修饰键，不把意外匹配当成额外默认绑定。菜单命令仍受工作区、焦点、只读状态和弹窗限制。
 
 按 `commands::install` 的注册次数计，macOS 有 26 条，Windows、Linux 各 23 条，包含作用域不同的同键和重做的备用键。下表还覆盖直接由输入框、面板和弹窗处理的按键。
 
@@ -70,11 +72,11 @@ version = 1
 | 默认键 | 功能 | 条件或区别 |
 | --- | --- | --- |
 | `Mod+,` | 打开设置 | 可从设置返回 |
-| `Mod+O` / `Mod+Shift+R` | 打开文件夹 / 在文件管理器中显示当前项目 | 显示项目需要已打开项目 |
-| `Mod+N` / `Mod+W` | 当前项目新建对话 / 关闭窗口 | 关闭时检查未保存内容 |
-| `Mod+F` | 搜索项目、会话和快捷操作 | 聚焦侧栏搜索框 |
-| `Mod+B` / `Mod+Shift+B` | 切换侧栏 / 工作区 | 草稿有选区时前者为加粗 |
-| `Mod+Shift+U` | 查看用量 | 无项目也可打开 |
+| `Mod+O` / `Mod+Shift+R` | 打开文件夹 / 在文件管理器中显示当前工作区 | 显示工作区需要已打开工作区 |
+| `Mod+N` / `Mod+W` | 当前工作区新建会话 / 关闭窗口 | 关闭时检查未保存内容 |
+| `Mod+F` | 搜索工作区、会话和快捷操作 | 聚焦侧栏搜索框 |
+| `Mod+B` / `Mod+Shift+B` | 切换左侧工作区 / 右侧工作台 | 草稿有选区时前者为加粗 |
+| `Mod+Shift+U` | 查看用量 | 无工作区也可打开 |
 | `Mod+L` / `Mod+Shift+I` | 选择模型 / 添加附件 | 普通草稿可用时 |
 | `Ctrl+⌘+F` / `F11` | 切换全屏 | macOS / Windows、Linux |
 | `⌘+Shift+/` / `F1` | 打开帮助文档 | macOS / Windows、Linux |
@@ -82,9 +84,9 @@ version = 1
 | `⌘+H` / `Option+⌘+H` | 隐藏 Oven / 隐藏其他应用 | 仅 macOS |
 | `F10` | 打开或收起应用菜单 | Windows |
 
-[菜单注册](../crates/desktop/app/src/desktop/commands.rs)还包含无独立默认键的动作，如重命名、置顶、打开外部终端、选择模式、主题、停止、检查更新。工作区启动器的 T 打开内置终端。Esc 根据当前上下文处理，不能直接等同菜单的停止动作。
+[菜单注册](../crates/desktop/app/src/desktop/commands.rs)还包含无独立默认键的动作，如重命名、置顶、打开外部终端、选择模式、主题、停止、检查更新。工作台启动器的 T 打开内置终端。Esc 根据当前上下文处理，不能直接等同菜单的停止动作。
 
-### 对话、补全与阅读
+### 会话、补全与阅读
 
 | 场景 | 默认键与行为 |
 | --- | --- |
@@ -95,11 +97,11 @@ version = 1
 | 模型、服务商 | ↑/↓ 或 Tab、Shift+Tab 移动，Enter 确认，Esc 关闭或返回。模型搜索有歧义时须明确选择 |
 | 模式菜单 | ↑/↓ 选择，Enter 确认，Esc 关闭 |
 | 提问、审批、步数上限 | ↑/↓ 选项，Enter 提交选项或非空自由回答，Shift+Enter 在回答框换行。有文字时 ↑/↓ 优先移动光标。审批无默认同意键 |
-| 阅读与分页 | 聚焦回复后 Mod+A 全选，Mod+C 复制，Esc 清选区。PageUp/PageDown 滚动对话、文件或补丁面板。有待答请求时滚动问题，按住 Shift 改滚选项 |
+| 阅读与分页 | 聚焦回复后 Mod+A 全选，Mod+C 复制，Esc 清选区。PageUp/PageDown 滚动会话、文件或补丁面板。有待答请求时滚动问题，按住 Shift 改滚选项 |
 | 预览、重命名 | 图片或文本预览用 Esc 关闭。重命名框用 Enter 保存、Esc 取消 |
-| Esc 的后续处理 | 先处理当前局部状态，如补全、菜单、选区、搜索、面板。草稿中先收起展开编辑器，再取消消息编辑。没有局部操作时取消正在运行、等待响应的回合或压缩。长按 Enter、Esc 不重复触发对话提交或取消 |
+| Esc 的后续处理 | 先处理当前局部状态，如补全、菜单、选区、搜索、面板。草稿中先收起展开编辑器，再取消消息编辑。没有局部操作时取消正在运行、等待响应的回合或压缩。长按 Enter、Esc 不重复触发会话提交或取消 |
 
-入口见 [键盘分发](../crates/desktop/app/src/desktop/commands/keyboard.rs)、[补全](../crates/desktop/app/src/desktop/chat/mentions.rs)、[模型选择](../crates/desktop/app/src/desktop/view/composer/model_picker.rs)、[聊天状态](../crates/desktop/app/src/desktop/chat.rs)。
+入口见 [键盘分发](../crates/desktop/app/src/desktop/commands/keyboard.rs)、[补全](../crates/desktop/app/src/desktop/session/mentions.rs)、[模型选择](../crates/desktop/app/src/desktop/view/composer/model_picker.rs)、[会话状态](../crates/desktop/app/src/desktop/session.rs)。
 
 ### 文本编辑和 Markdown
 
@@ -120,24 +122,24 @@ version = 1
 
 [输入框](../crates/desktop/app/src/ui/input.rs)和 [Markdown](../crates/desktop/app/src/ui/input/markdown.rs)还处理[结构化输入](../crates/desktop/editor/src/block/typing.rs)。行首输入 `[]`、`[ ]`、`【】`、`- []`、`- 【】` 后按空格转成任务，`》` 转成引用，数字加 `。` 转成编号。内容起点 Backspace 可去掉一层结构。展开富文本中 Enter 延续列表或引用、退出空项，或补齐三反引号代码围栏。这些规则随富文本模式启用。
 
-### 工作区、搜索与设置
+### 工作台、搜索与设置
 
 | 场景 | 默认键与行为 |
 | --- | --- |
-| 工作区聚焦 | Ctrl+Tab / Ctrl+Shift+Tab 往后 / 往前切标签，包括 macOS。Esc 先取消放弃修改确认，否则隐藏面板。Trace 选择器可用 Esc 关闭 |
+| 工作台聚焦 | Ctrl+Tab / Ctrl+Shift+Tab 往后 / 往前切标签，包括 macOS。Esc 先取消放弃修改确认，否则隐藏面板。Trace 选择器可用 Esc 关闭 |
 | 启动器聚焦 | ↑/↓、Tab / Shift+Tab 移动，Enter 打开。F 文件、D 变更、T 终端、R 追踪、K 任务、B 浏览器。插件面板无默认字母键 |
 | 文件浏览 | ↑/↓、Home / End 移动，Enter 或 → 打开，← 或 Backspace 回上级 |
 | 文件编辑、浏览器 | Mod+S 保存文件，Enter 在文件内换行。地址栏 Enter 导航。macOS、Windows 上裸 Esc 可中断当前浏览器控制，网页焦点也有对应监听 |
-| 内置终端 | 粘贴动作使用 Mod+V。未被应用动作消费的字符、Ctrl+单字符、Enter、Esc、Tab、空格、退格、删除、方向、Home、End、PageUp、PageDown 由终端编码转发。Ctrl+Tab 系列留给工作区 |
-| 侧栏搜索 | ↑/↓ 移动，Enter 打开结果或执行操作，非空搜索默认首项。Shift+F10 打开项目或会话菜单，Esc 退出搜索 |
+| 内置终端 | 粘贴动作使用 Mod+V。未被应用动作消费的字符、Ctrl+单字符、Enter、Esc、Tab、空格、退格、删除、方向、Home、End、PageUp、PageDown 由终端编码转发。Ctrl+Tab 系列留给工作台 |
+| 侧栏搜索 | ↑/↓ 移动，Enter 打开结果或执行操作，非空搜索默认首项。Shift+F10 打开工作区或会话菜单，Esc 退出搜索 |
 | 上下文菜单、Windows 应用菜单 | ↑/↓、Tab / Shift+Tab 移动，Enter 或空格执行，Esc 关闭或退一级。应用菜单另支持 → 进入子菜单、← 返回 |
 | 用量 | ←/→、Tab / Shift+Tab 切换时段，有数据时 R 刷新，Esc 关闭 |
-| 初次引导 | 欢迎页 Tab / Shift+Tab 移动，Enter 或空格激活，Esc 跳过。语言列表也支持 ↑/↓，Esc 收起。服务商和项目列表 ↑/↓ 或 Tab 系列移动，Enter 选择。表单 Tab 系列切字段、Enter 验证，Esc 返回 |
+| 初次引导 | 欢迎页 Tab / Shift+Tab 移动，Enter 或空格激活，Esc 跳过。语言列表也支持 ↑/↓，Esc 收起。服务商和工作区列表 ↑/↓ 或 Tab 系列移动，Enter 选择。表单 Tab 系列切字段、Enter 验证，Esc 返回 |
 | 设置导航 | 有可选项时 ↑/↓、Tab / Shift+Tab 移动，Enter 激活，Esc 收起下拉或返回。服务商配置表单 Tab 系列切字段、Enter 提交 |
 | 用户配置、扩展编辑 | Tab / Shift+Tab 切字段，Mod+S 保存。用户配置字段聚焦时 Enter 也保存。多行 MCP 参数和 TOML 框 Enter 换行。Esc 退出编辑或返回 |
 | 记忆 | 列表 ↑/↓ 移动、Enter 查看。详情 Mod+C 复制、Enter 编辑。编辑时 Tab / Shift+Tab 切换摘要和正文，正文 Enter 换行，Mod+S 保存，Esc 返回 |
 
-参见[工作区](../crates/desktop/app/src/desktop/workspace.rs)、[启动器](../crates/desktop/ui/src/workspace.rs)、[文件浏览](../crates/desktop/app/src/desktop/workspace/files.rs)、[终端](../crates/desktop/app/src/desktop/workspace/terminal.rs)、[浏览器](../crates/desktop/app/src/desktop/workspace/browser/escape.js)、[引导](../crates/desktop/app/src/desktop/onboarding.rs)、[用量](../crates/desktop/app/src/desktop/usage.rs)和[菜单](../crates/desktop/app/src/desktop/commands/app_menu.rs)。
+参见[工作台](../crates/desktop/app/src/desktop/workbench.rs)、[启动器](../crates/desktop/ui/src/workbench.rs)、[文件浏览](../crates/desktop/app/src/desktop/workbench/files.rs)、[终端](../crates/desktop/app/src/desktop/workbench/terminal.rs)、[浏览器](../crates/desktop/app/src/desktop/workbench/browser/escape.js)、[引导](../crates/desktop/app/src/desktop/onboarding.rs)、[用量](../crates/desktop/app/src/desktop/usage.rs)和[菜单](../crates/desktop/app/src/desktop/commands/app_menu.rs)。
 
 ## TUI 默认键
 

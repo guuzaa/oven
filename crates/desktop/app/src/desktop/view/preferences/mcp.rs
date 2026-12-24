@@ -106,8 +106,8 @@ impl Desktop {
         }
         for (i, server) in ext.catalog.servers.iter().enumerate() {
             let remote = server.remote();
-            let source = if server.project.is_some() {
-                Key::McpProject
+            let source = if server.workspace.is_some() {
+                Key::McpWorkspace
             } else {
                 Key::UserConfig
             };
@@ -144,9 +144,9 @@ impl Desktop {
                                 .truncate(),
                         ),
                 );
-            if let Some(file) = server.project.clone() {
+            if let Some(file) = server.workspace.clone() {
                 row = row.child(
-                    t.button(("project-mcp", i), self.t(Key::Edit), false)
+                    t.button(("workspace-mcp", i), self.t(Key::Edit), false)
                         .tooltip(ui::hint(t, oven_host::display_path(&file)))
                         .on_click(move |_, _, cx| cx.open_with_system(&file)),
                 );

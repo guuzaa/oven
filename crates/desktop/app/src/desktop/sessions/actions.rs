@@ -1,4 +1,4 @@
-use super::{ChatId, Item, Target};
+use super::{Item, LocalSessionId, Target};
 use crate::desktop::{Desktop, Key, runtime};
 use gpui::{Context, Window};
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
@@ -6,14 +6,14 @@ use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 #[derive(Default)]
 pub(super) struct Pins {
     pub saved: BTreeSet<String>,
-    pub drafts: BTreeSet<ChatId>,
+    pub drafts: BTreeSet<LocalSessionId>,
 }
 
 impl Pins {
     // Only save the pin once the session can be restored from disk.
-    pub(super) fn promote(&mut self, chat: ChatId, saved: Option<&str>) -> bool {
+    pub(super) fn promote(&mut self, session: LocalSessionId, saved: Option<&str>) -> bool {
         if let Some(id) = saved
-            && self.drafts.remove(&chat)
+            && self.drafts.remove(&session)
         {
             return self.saved.insert(id.to_owned());
         }
@@ -26,23 +26,23 @@ impl Desktop {
         self.persist(self.sidebar.saved_pins(), Key::SaveFailed, cx);
     }
 
-    pub(in crate::desktop) fn sync_saved_chats(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn sync_saved_sessions(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
-        for (&id, chat) in &mut self.chats {
-            changed |= self.sidebar.promote(id, chat);
+        for (&id, session) in &mut self.sessions {
+            changed |= self.sidebar.promote(id, session);
         }
         if changed {
             self.save_pins(cx);
         }
-        self.trim_chats(cx);
+        self.trim_sessions(cx);
     }
 
     pub(in crate::desktop) fn toggle_pin(&mut self, target: &Target, cx: &mut Context<Self>) {
         self.menu = None;
-        if self.sidebar.toggle_pin(target, &self.chats) {
+        if self.sidebar.toggle_pin(target, &self.sessions) {
             self.save_pins(cx);
         }
-        self.trim_chats(cx);
+        self.trim_sessions(cx);
         cx.notify();
     }
 
@@ -58,36 +58,36 @@ impl Desktop {
         self.confirm_warning(
             Key::ConfirmDelete,
             &title,
-            Key::DeleteChat,
+            Key::DeleteSession,
             w,
             cx,
             move |s, _, cx| {
-                s.delete_chat(&item.target, cx);
+                s.delete_session(&item.target, cx);
             },
         );
     }
 
-    fn delete_chat(&mut self, target: &Target, cx: &mut Context<Self>) {
+    fn delete_session(&mut self, target: &Target, cx: &mut Context<Self>) {
         // Re-resolve after the prompt. Navigation and background tasks may have advanced.
         let (live, root, saved) = match target {
             Target::Live(i) => {
-                let Some(chat) = self.chats.get(i) else {
+                let Some(session) = self.sessions.get(i) else {
                     return;
                 };
                 (
                     Some(*i),
-                    chat.root.clone(),
-                    chat.saved_id().map(str::to_owned),
+                    session.root.clone(),
+                    session.saved_id().map(str::to_owned),
                 )
             }
             Target::Saved(root, id) => {
                 if self.sidebar.remote_draft(root, id) {
                     return;
                 }
-                (self.live_chat_id(id), root.clone(), Some(id.clone()))
+                (self.live_session_id(id), root.clone(), Some(id.clone()))
             }
         };
-        if live.is_some_and(|i| self.chats[&i].dock.unsaved(cx)) {
+        if live.is_some_and(|i| self.sessions[&i].dock.unsaved(cx)) {
             self.error = Some(Key::UnsavedEdits.into());
             cx.notify();
             return;
@@ -95,26 +95,27 @@ impl Desktop {
         self.failed_open = None;
         if self.deleting.as_ref() == Some(&root)
             || self.branching
-            || live
-                .is_some_and(|i| self.chats[&i].read_only() || !self.sidebar.idle(&self.chats[&i]))
+            || live.is_some_and(|i| {
+                self.sessions[&i].read_only() || !self.sidebar.idle(&self.sessions[&i])
+            })
             || saved
                 .as_ref()
                 .is_some_and(|id| self.navigation.opening.contains_key(id))
         {
-            self.error = Some(Key::ChatBusy.into());
+            self.error = Some(Key::SessionBusy.into());
             cx.notify();
             return;
         }
         self.error = None;
         if let Some(i) = live {
-            let chat = self.chats.remove(&i).unwrap();
-            if let Some(id) = chat.frame.levels.session.id.as_deref() {
+            let session = self.sessions.remove(&i).unwrap();
+            if let Some(id) = session.frame.levels.session.id.as_deref() {
                 self.sidebar.mark_read(id, cx);
             }
             self.navigation.usage.retain(|key| *key != i);
-            self.sidebar.remove_chat(i);
-            drop(chat.tx);
-            self.navigation.track_shutdown(saved.clone(), chat.done);
+            self.sidebar.remove_session(i);
+            drop(session.tx);
+            self.navigation.track_shutdown(saved.clone(), session.done);
             if self.active == Some(i) {
                 self.set_active(None, cx);
                 if !self.navigation.loading() {
@@ -146,16 +147,16 @@ impl Desktop {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn confirm_project(
+    pub(in crate::desktop) fn confirm_workspace(
         &mut self,
         root: PathBuf,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.confirm_warning(
-            Key::ConfirmProject,
+            Key::ConfirmWorkspace,
             &oven_host::display_path(&root),
-            Key::DeleteProject,
+            Key::DeleteWorkspace,
             w,
             cx,
             move |s, _, cx| {
@@ -167,29 +168,29 @@ impl Desktop {
                     Ok::<_, anyhow::Error>(())
                 });
                 Self::on_result(check, cx, move |s, result, cx| match result {
-                    Ok(()) => s.delete_project(root, cx),
+                    Ok(()) => s.delete_workspace(root, cx),
                     Err(error) => s.error = Some(error.to_string().into()),
                 });
             },
         );
     }
 
-    fn delete_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+    fn delete_workspace(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if !self.sidebar.contains(&root) {
             return;
         }
-        let chats: Vec<_> = self
-            .chats
+        let sessions: Vec<_> = self
+            .sessions
             .iter()
             .filter_map(|(&id, c)| (c.root == root).then_some(id))
             .collect();
-        if chats.iter().any(|id| self.chats[id].dock.unsaved(cx)) {
+        if sessions.iter().any(|id| self.sessions[id].dock.unsaved(cx)) {
             self.error = Some(Key::UnsavedEdits.into());
             cx.notify();
             return;
         }
-        if chats.iter().any(|id| self.chats[id].read_only()) {
-            self.error = Some(Key::ProjectInUse.into());
+        if sessions.iter().any(|id| self.sessions[id].read_only()) {
+            self.error = Some(Key::WorkspaceInUse.into());
             cx.notify();
             return;
         }
@@ -197,12 +198,12 @@ impl Desktop {
             || self.branching
             || self.navigation.loading()
             || !self.navigation.opening.is_empty()
-            || chats.iter().any(|id| {
-                let c = &self.chats[id];
+            || sessions.iter().any(|id| {
+                let c = &self.sessions[id];
                 !self.sidebar.idle(c) || c.notes.busy || c.composer.draft.read(cx).importing()
             })
         {
-            self.error = Some(Key::ChatBusy.into());
+            self.error = Some(Key::SessionBusy.into());
             cx.notify();
             return;
         }
@@ -213,13 +214,13 @@ impl Desktop {
         let mut shutdown = Vec::new();
         let mut suspended = Vec::new();
         let previous = self.active;
-        for id in chats {
-            let mut chat = self.chats.remove(&id).unwrap();
+        for id in sessions {
+            let mut session = self.sessions.remove(&id).unwrap();
             self.navigation.usage.retain(|i| *i != id);
-            if chat.frame.levels.session.id.is_some() {
-                shutdown.push(chat.disconnect());
+            if session.frame.levels.session.id.is_some() {
+                shutdown.push(session.disconnect());
             }
-            suspended.push((id, chat));
+            suspended.push((id, session));
             if self.active == Some(id) {
                 self.preview = None;
                 self.editor = None;
@@ -237,28 +238,28 @@ impl Desktop {
         self.sidebar.invalidate();
         let fallback = self.active;
         cx.notify();
-        let task = self.workers.delete_project(root.clone(), shutdown);
+        let task = self.workers.delete_workspace(root.clone(), shutdown);
         Self::on_result(task, cx, move |s, result, cx| {
             s.deleting = None;
             match result {
                 Ok(ids) => {
                     for (id, _) in suspended {
-                        s.sidebar.remove_chat(id);
+                        s.sidebar.remove_session(id);
                     }
-                    s.sidebar.forget_project(&root, ids, cx);
+                    s.sidebar.forget_workspace(&root, ids, cx);
                     s.save_pins(cx);
                     s.persist(runtime::Preference::Forget(root), Key::RecentFailed, cx);
                 }
                 Err(e) => {
-                    for (id, chat) in suspended {
-                        s.chats.insert(id, chat);
+                    for (id, session) in suspended {
+                        s.sessions.insert(id, session);
                         s.navigation.touch(id);
-                        s.reconnect_chat(id, cx);
+                        s.reconnect_session(id, cx);
                     }
                     if s.active == fallback
                         && !s.navigation.loading()
                         && previous != fallback
-                        && let Some(id) = previous.filter(|id| s.chats.contains_key(id))
+                        && let Some(id) = previous.filter(|id| s.sessions.contains_key(id))
                     {
                         s.set_active(Some(id), cx);
                     } else if let Some(id) = s.active {
@@ -275,16 +276,16 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatId, Pins};
+    use super::{LocalSessionId, Pins};
     #[test]
     fn draft_pin_migrates_once_on_first_save() {
         let mut pins = Pins::default();
-        let chat = ChatId(1);
-        pins.drafts.insert(chat);
-        assert!(!pins.promote(chat, None));
-        assert!(pins.promote(chat, Some("a")));
+        let session = LocalSessionId(1);
+        pins.drafts.insert(session);
+        assert!(!pins.promote(session, None));
+        assert!(pins.promote(session, Some("a")));
         assert!(pins.drafts.is_empty());
         assert!(pins.saved.contains("a"));
-        assert!(!pins.promote(chat, Some("b")));
+        assert!(!pins.promote(session, Some("b")));
     }
 }

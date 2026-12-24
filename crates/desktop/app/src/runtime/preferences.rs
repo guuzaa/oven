@@ -6,7 +6,7 @@ use std::path::PathBuf;
 const LAYOUT: &str = "desktop-layout.toml";
 const WIDTH: &str = "window_width";
 const HEIGHT: &str = "window_height";
-const PROJECT: &str = "last_project";
+const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
 
 fn system() -> Option<String> {
@@ -65,7 +65,7 @@ impl WindowState {
             .zip(dimension(HEIGHT))
             .map(|(width, height)| size(width, height));
         let text = |key: &str| table.get(key)?.as_str();
-        let session = text(PROJECT)
+        let session = text(WORKSPACE)
             .zip(text(SESSION))
             .map(|(root, id)| LastSession {
                 root: root.into(),
@@ -86,10 +86,10 @@ impl WindowState {
             if let Some(session) = &self.session
                 && let Some(root) = session.root.to_str()
             {
-                set(table, PROJECT, root);
+                set(table, WORKSPACE, root);
                 set(table, SESSION, session.id.as_str());
             } else {
-                table.remove(PROJECT);
+                table.remove(WORKSPACE);
                 table.remove(SESSION);
             }
         })
@@ -178,18 +178,21 @@ impl General {
 #[serde(default)]
 pub struct Layout {
     pub sidebar_open: bool,
-    pub workspace_open: bool,
-    pub workspace_width: f32,
-    pub chat_width: f32,
+    #[serde(rename = "workspace_open")]
+    pub workbench_open: bool,
+    #[serde(rename = "workspace_width")]
+    pub workbench_width: f32,
+    #[serde(rename = "chat_width")]
+    pub session_width: f32,
 }
 
 impl Default for Layout {
     fn default() -> Self {
         Self {
             sidebar_open: true,
-            workspace_open: false,
-            workspace_width: 400.,
-            chat_width: crate::ui::CONTENT,
+            workbench_open: false,
+            workbench_width: 400.,
+            session_width: crate::ui::CONTENT,
         }
     }
 }
@@ -200,7 +203,7 @@ impl gpui::Global for Layout {}
 pub enum Onboarding {
     Welcome,
     Model,
-    Project,
+    Workspace,
     Done,
 }
 
@@ -209,7 +212,7 @@ impl Onboarding {
         match table.get("onboarding").and_then(toml::Value::as_str) {
             Some("welcome") => Self::Welcome,
             Some("model") => Self::Model,
-            Some("project") => Self::Project,
+            Some("project") => Self::Workspace,
             None if !returning
                 && table
                     .keys()
@@ -228,8 +231,8 @@ impl Onboarding {
         }
         let path = AppConfig::default_user_config_path();
         match AppConfig::load(path.as_deref(), None).await {
-            Ok(config) if !config.needs_setup() => Self::Project,
-            _ if self == Self::Project => Self::Model,
+            Ok(config) if !config.needs_setup() => Self::Workspace,
+            _ if self == Self::Workspace => Self::Model,
             _ => self,
         }
     }
@@ -239,7 +242,7 @@ pub async fn save_onboarding(step: Onboarding) -> std::io::Result<()> {
     let value = match step {
         Onboarding::Welcome => "welcome",
         Onboarding::Model => "model",
-        Onboarding::Project => "project",
+        Onboarding::Workspace => "project",
         Onboarding::Done => "done",
     };
     edit(move |table| set(table, "onboarding", value)).await
@@ -281,11 +284,11 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
     let language = language
         .or_else(|| system().and_then(|s| Locale::parse(&s)))
         .unwrap_or(Locale::En);
-    if !layout.workspace_width.is_finite() || layout.workspace_width <= 0. {
-        layout.workspace_width = Layout::default().workspace_width;
+    if !layout.workbench_width.is_finite() || layout.workbench_width <= 0. {
+        layout.workbench_width = Layout::default().workbench_width;
     }
-    if !layout.chat_width.is_finite() || layout.chat_width <= 0. {
-        layout.chat_width = Layout::default().chat_width;
+    if !layout.session_width.is_finite() || layout.session_width <= 0. {
+        layout.session_width = Layout::default().session_width;
     }
     ((language, general, layout), onboarding, window)
 }
@@ -350,14 +353,14 @@ pub async fn save_layout(previous: Layout, current: Layout) -> std::io::Result<(
         if previous.sidebar_open != current.sidebar_open {
             set(table, "sidebar_open", current.sidebar_open);
         }
-        if previous.workspace_open != current.workspace_open {
-            set(table, "workspace_open", current.workspace_open);
+        if previous.workbench_open != current.workbench_open {
+            set(table, "workspace_open", current.workbench_open);
         }
-        if previous.workspace_width != current.workspace_width {
-            set(table, "workspace_width", f64::from(current.workspace_width));
+        if previous.workbench_width != current.workbench_width {
+            set(table, "workspace_width", f64::from(current.workbench_width));
         }
-        if previous.chat_width != current.chat_width {
-            set(table, "chat_width", f64::from(current.chat_width));
+        if previous.session_width != current.session_width {
+            set(table, "chat_width", f64::from(current.session_width));
         }
     })
     .await

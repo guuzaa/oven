@@ -127,7 +127,7 @@ impl Field {
     // edits. Let the field measure itself again whenever wrapping may change.
     pub fn composer_input(
         field: &Entity<Self>,
-        chat_width: Option<Pixels>,
+        session_width: Option<Pixels>,
         expanded: bool,
         progress: f32,
         w: &Window,
@@ -141,7 +141,7 @@ impl Field {
         if state.fill_height.replace(fill) != fill {
             state.reveal.set(true);
         }
-        let Some(width) = chat_width else {
+        let Some(width) = session_width else {
             // A review panel can reflow the same draft at a different width.
             state.draft_layout.take();
             return field.clone().into_any_element();

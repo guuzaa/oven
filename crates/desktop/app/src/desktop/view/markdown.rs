@@ -20,7 +20,7 @@ pub(super) struct RichText {
     pub files: Vec<(Range<usize>, PathBuf)>,
 }
 
-pub(super) enum Block {
+pub(super) enum RenderBlock {
     Text(RichText),
     Heading(HeadingLevel, RichText),
     Code(String, RichText),
@@ -208,17 +208,17 @@ pub(super) fn table_cell() -> Div {
     div().min_w_0().flex_1()
 }
 
-// Block spacing belongs to the layout. Only remove the list separator we added.
-fn flush_text(block: &mut RichText, blocks: &mut Vec<Block>) {
+// RenderBlock spacing belongs to the layout. Only remove the list separator we added.
+fn flush_text(block: &mut RichText, blocks: &mut Vec<RenderBlock>) {
     if block.text.ends_with('\n') {
         block.text.pop();
     }
     if !block.text.is_empty() {
-        blocks.push(Block::Text(std::mem::take(block)));
+        blocks.push(RenderBlock::Text(std::mem::take(block)));
     }
 }
 
-pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
+pub(super) fn markdown(source: &str, t: Theme) -> Vec<RenderBlock> {
     let mut blocks = vec![];
     let mut block = RichText::default();
     let mut language = None;
@@ -236,7 +236,7 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
         if let Some((url, mut alt)) = image.take() {
             match event {
                 Event::End(TagEnd::Image) => {
-                    blocks.push(Block::Image(url, alt));
+                    blocks.push(RenderBlock::Image(url, alt));
                     continue;
                 }
                 Event::Text(value) | Event::Code(value) => {
@@ -258,7 +258,7 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
             Event::End(TagEnd::Strong) => attributes.bold -= 1,
             Event::Start(Tag::Heading { .. }) => flush_text(&mut block, &mut blocks),
             Event::End(TagEnd::Heading(level)) => {
-                blocks.push(Block::Heading(level, std::mem::take(&mut block)));
+                blocks.push(RenderBlock::Heading(level, std::mem::take(&mut block)));
             }
             Event::Start(Tag::Emphasis) => attributes.italic += 1,
             Event::End(TagEnd::Emphasis) => attributes.italic -= 1,
@@ -282,7 +282,7 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
                     _ => unreachable!(),
                 }
             }
-            Event::End(TagEnd::CodeBlock) => blocks.push(Block::Code(
+            Event::End(TagEnd::CodeBlock) => blocks.push(RenderBlock::Code(
                 language.take().unwrap_or_default(),
                 std::mem::take(&mut block),
             )),
@@ -290,7 +290,9 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
             Event::End(TagEnd::TableHead | TagEnd::TableRow) => {
                 table.rows.push(std::mem::take(&mut row));
             }
-            Event::End(TagEnd::Table) => blocks.push(Block::Table(std::mem::take(&mut table))),
+            Event::End(TagEnd::Table) => {
+                blocks.push(RenderBlock::Table(std::mem::take(&mut table)))
+            }
             Event::Start(Tag::List(start)) => lists.push(start),
             Event::End(TagEnd::List(_)) => {
                 lists.pop();
@@ -359,7 +361,7 @@ pub(super) fn markdown(source: &str, t: Theme) -> Vec<Block> {
 mod tests {
     use super::*;
     #[test]
-    fn file_targets_decode_once_and_ignore_non_project_schemes() {
+    fn file_targets_decode_once_and_ignore_non_workspace_schemes() {
         for url in [
             "../outside",
             "%2e%2e/out",
@@ -380,7 +382,7 @@ mod tests {
             "见 [说明](docs/notes.md) 和 `src/main.rs`。$x^2$",
             Theme::new(gpui::WindowAppearance::Light),
         );
-        let [Block::Text(body)] = blocks.as_slice() else {
+        let [RenderBlock::Text(body)] = blocks.as_slice() else {
             panic!()
         };
         assert_eq!(body.text, "见 说明 和 src/main.rs。x²");
@@ -394,7 +396,7 @@ mod tests {
         let t = Theme::new(gpui::WindowAppearance::Light);
         let blocks = markdown("left![**alt** label](pic.png)right", t);
         assert!(
-            matches!(blocks.as_slice(),[Block::Text(_),Block::Image(src,alt),Block::Text(_)] if src=="pic.png" && alt.text=="alt label")
+            matches!(blocks.as_slice(),[RenderBlock::Text(_),RenderBlock::Image(src,alt),RenderBlock::Text(_)] if src=="pic.png" && alt.text=="alt label")
         );
     }
     #[test]
@@ -404,11 +406,11 @@ mod tests {
             Theme::new(gpui::WindowAppearance::Light),
         );
         let [
-            Block::Heading(HeadingLevel::H2, title),
-            Block::Text(body),
-            Block::Text(list),
-            Block::Text(link),
-            Block::Text(url),
+            RenderBlock::Heading(HeadingLevel::H2, title),
+            RenderBlock::Text(body),
+            RenderBlock::Text(list),
+            RenderBlock::Text(link),
+            RenderBlock::Text(url),
         ] = blocks.as_slice()
         else {
             panic!("expected heading, paragraph, list and links")
@@ -426,10 +428,10 @@ mod tests {
         let text = "- [ ] 未完成\n- [x] ~~已完成~~\n- 普通\n\n1. [X] 编号\n\n> 引用\n> 下一行\n\n```\n- [x] raw\n```";
         let blocks = markdown(text, Theme::new(gpui::WindowAppearance::Light));
         let [
-            Block::Text(tasks),
-            Block::Text(ordered),
-            Block::Text(quote),
-            Block::Code(_, code),
+            RenderBlock::Text(tasks),
+            RenderBlock::Text(ordered),
+            RenderBlock::Text(quote),
+            RenderBlock::Code(_, code),
         ] = blocks.as_slice()
         else {
             panic!("expected checklist, ordered task, quote and literal code")
@@ -455,10 +457,10 @@ mod tests {
         );
         assert_eq!(blocks.len(), 4);
         let [
-            Block::Text(start),
-            Block::Code(language, code),
-            Block::Text(end),
-            Block::Code(_, partial),
+            RenderBlock::Text(start),
+            RenderBlock::Code(language, code),
+            RenderBlock::Text(end),
+            RenderBlock::Code(_, partial),
         ] = blocks.as_slice()
         else {
             panic!("unexpected block sequence")
@@ -476,7 +478,11 @@ mod tests {
             "前文\n\n|名称|状态|数量|\n|:---|:---:|---:|\n|**中文**|a\\|b|`12`|\n|空||0|\n\n**后文**",
             Theme::new(gpui::WindowAppearance::Light),
         );
-        let [Block::Text(before), Block::Table(table), Block::Text(after)] = blocks.as_slice()
+        let [
+            RenderBlock::Text(before),
+            RenderBlock::Table(table),
+            RenderBlock::Text(after),
+        ] = blocks.as_slice()
         else {
             panic!("expected a table between paragraphs")
         };
@@ -502,7 +508,7 @@ mod tests {
             "```\nx|y\n---|---\n```\n\nx|y\n---|---\n|生成中",
             Theme::new(gpui::WindowAppearance::Dark),
         );
-        let [Block::Code(_, code), Block::Table(table)] = blocks.as_slice() else {
+        let [RenderBlock::Code(_, code), RenderBlock::Table(table)] = blocks.as_slice() else {
             panic!("expected code then a table")
         };
         assert_eq!(code.text, "x|y\n---|---\n");

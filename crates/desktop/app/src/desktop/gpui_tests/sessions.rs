@@ -10,10 +10,10 @@ use tokio::sync::{mpsc, watch};
 fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {
-        let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
-        chat.frame.levels.session.id = Some("saved".into());
-        chat.frame.levels.session.persisted = true;
-        d.sidebar.activate(&chat.root);
+        let session = d.sessions.get_mut(&d.active.unwrap()).unwrap();
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
+        d.sidebar.activate(&session.root);
     });
     let (selected, scale, quads) = ui.step(|d, w, _| {
         (
@@ -29,21 +29,21 @@ fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext)
             .any(|quad| quad.background == selected && quad.bounds.contains(&center))
     };
     assert!(highlighted("session-row-0"));
-    assert!(!highlighted("project-row-0"));
+    assert!(!highlighted("workspace-row-0"));
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn session_tree_ends_at_the_last_visible_chat_after_loading_more(cx: &mut TestAppContext) {
+fn session_tree_ends_at_the_last_visible_session_after_loading_more(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {
-        let root = d.active_chat().unwrap().root.clone();
+        let root = d.active_session().unwrap().root.clone();
         d.sidebar.activate(&root);
         for i in 0..7 {
             d.sidebar.remember(
                 root.clone(),
                 i.to_string(),
-                runtime::SavedChat {
+                runtime::SavedSession {
                     title: format!("Chat {i}"),
                     custom_title: None,
                     modified: SystemTime::UNIX_EPOCH,
@@ -69,42 +69,43 @@ fn session_tree_ends_at_the_last_visible_chat_after_loading_more(cx: &mut TestAp
 fn resuming_an_older_session_preserves_order_until_a_message_arrives(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let older = d.active.unwrap();
-        let newer = fixture::add_chat(d, cx);
+        let newer = fixture::add_session(d, cx);
         for (id, name, seconds) in [(older, "older", 1), (newer, "newer", 2)] {
-            let chat = d.chats.get_mut(&id).unwrap();
-            chat.frame.levels.session.id = Some(name.into());
-            chat.frame.levels.session.persisted = true;
-            let mut frame = chat.frame.clone();
+            let session = d.sessions.get_mut(&id).unwrap();
+            session.frame.levels.session.id = Some(name.into());
+            session.frame.levels.session.persisted = true;
+            let mut frame = session.frame.clone();
             Arc::make_mut(&mut frame.history)
-                .rows
-                .push(Arc::new(Row::new(RowKind::User, name)));
+                .blocks
+                .push(Arc::new(Block::new(BlockKind::User, name)));
             d.apply_frame(id, frame, cx);
-            d.chats.get_mut(&id).unwrap().modified =
+            d.sessions.get_mut(&id).unwrap().modified =
                 Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
         }
         let (tx, _rx) = mpsc::unbounded_channel();
-        d.chats.get_mut(&older).unwrap().tx = tx;
+        d.sessions.get_mut(&older).unwrap().tx = tx;
         d.activate(older, cx);
-        let mut frame = d.chats[&older].frame.clone();
+        let mut frame = d.sessions[&older].frame.clone();
         // Resuming rebuilds both the history and its rows from the same messages.
-        Arc::make_mut(&mut frame.history).rows[0] = Arc::new(Row::new(RowKind::User, "older"));
-        let modified = d.chats[&older].modified;
+        Arc::make_mut(&mut frame.history).blocks[0] =
+            Arc::new(Block::new(BlockKind::User, "older"));
+        let modified = d.sessions[&older].modified;
         d.apply_frame(older, frame.clone(), cx);
-        assert_eq!(d.chats[&older].modified, modified);
-        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        assert_eq!(d.sessions[&older].modified, modified);
+        let rows = &d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions;
         assert!(rows[0].target == Target::Live(newer));
 
         Arc::make_mut(&mut frame.history)
-            .rows
-            .push(Arc::new(Row::new(RowKind::Assistant, "reply")));
+            .blocks
+            .push(Arc::new(Block::new(BlockKind::Assistant, "reply")));
         d.apply_frame(older, frame, cx);
-        assert!(d.chats[&older].modified > modified);
-        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        assert!(d.sessions[&older].modified > modified);
+        let rows = &d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions;
         assert!(rows[0].target == Target::Live(older));
     });
 }
 
-fn cached_chat(cx: &mut TestAppContext) -> (Ui, ChatId, std::path::PathBuf) {
+fn cached_session(cx: &mut TestAppContext) -> (Ui, LocalSessionId, std::path::PathBuf) {
     let root = std::env::current_dir().unwrap();
     let dir = oven_app::dirs::sessions_dir().unwrap();
     std::fs::create_dir_all(&dir).unwrap();
@@ -126,13 +127,13 @@ fn cached_chat(cx: &mut TestAppContext) -> (Ui, ChatId, std::path::PathBuf) {
                 .unwrap(),
         ));
         let id = d.active.unwrap();
-        let chat = d.chats.get_mut(&id).unwrap();
-        chat.root = root;
-        chat.frame.levels.session.id = Some("saved".into());
-        chat.frame.levels.session.persisted = true;
-        chat.frame.levels.session.title = Some("original".into());
-        chat.visible = Some(watch::channel(false).0);
-        fixture::add_chat(d, cx);
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.root = root;
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
+        session.frame.levels.session.title = Some("original".into());
+        session.visible = Some(watch::channel(false).0);
+        fixture::add_session(d, cx);
         id
     });
     (ui, id, path)
@@ -162,15 +163,15 @@ fn hidden_rename_obeys_writer_lock_and_updates_cached_title(cx: &mut TestAppCont
     ) {
         return;
     }
-    let (mut ui, id, path) = cached_chat(cx);
+    let (mut ui, id, path) = cached_session(cx);
     let (sender, mut requests) = mpsc::unbounded_channel();
     let (visible, _visibility) = watch::channel(false);
     let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
     lock.try_lock().unwrap();
     ui.step(|d, _, cx| {
-        let chat = d.chats.get_mut(&id).unwrap();
-        chat.visible = Some(visible);
-        chat.rename = Some(sender);
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.visible = Some(visible);
+        session.rename = Some(sender);
         d.save_title("saved".into(), "denied".into(), cx);
     });
     assert!(
@@ -184,7 +185,7 @@ fn hidden_rename_obeys_writer_lock_and_updates_cached_title(cx: &mut TestAppCont
         d.error = None;
         d.save_title("saved".into(), "new title".into(), cx);
     });
-    wait_for(&mut ui, |d| d.chats[&id].title(d.lang) == "new title");
+    wait_for(&mut ui, |d| d.sessions[&id].title(d.lang) == "new title");
     assert!(std::fs::read_to_string(path).unwrap().contains("new title"));
     ui.step(|d, _, _| {
         assert_ne!(d.active, Some(id));
@@ -193,63 +194,64 @@ fn hidden_rename_obeys_writer_lock_and_updates_cached_title(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn reopening_closed_chat_retries_after_failure_without_losing_draft(cx: &mut TestAppContext) {
+fn reopening_closed_session_retries_after_failure_without_losing_draft(cx: &mut TestAppContext) {
     if !runtime::tests::in_test_home(
-        "desktop::gpui_tests::sessions::reopening_closed_chat_retries_after_failure_without_losing_draft",
+        "desktop::gpui_tests::sessions::reopening_closed_session_retries_after_failure_without_losing_draft",
     ) {
         return;
     }
-    let (mut ui, id, _) = cached_chat(cx);
+    let (mut ui, id, _) = cached_session(cx);
     let root = std::env::current_dir().unwrap();
     ui.step(|d, _, cx| {
-        let chat = d.chats.get_mut(&id).unwrap();
-        chat.root = root.join("missing");
-        chat.frame.levels.session.read_only = true;
-        chat.composer
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.root = root.join("missing");
+        session.frame.levels.session.read_only = true;
+        session
+            .composer
             .draft
             .update(cx, |field, cx| field.set("keep me".into(), cx));
         d.activate(id, cx);
     });
-    wait_for(&mut ui, |d| d.chats[&id].error().is_some());
+    wait_for(&mut ui, |d| d.sessions[&id].error().is_some());
     let other = ui.step(|d, _, cx| {
-        d.chats.get_mut(&id).unwrap().root = root.clone();
+        d.sessions.get_mut(&id).unwrap().root = root.clone();
         d.open(root, Some("saved".into()), cx);
-        assert!(d.chats[&id].reconnecting);
+        assert!(d.sessions[&id].reconnecting);
         d.activate(id, cx);
-        assert!(!d.chats[&id].idle());
-        let other = *d.chats.keys().find(|i| **i != id).unwrap();
+        assert!(!d.sessions[&id].idle());
+        let other = *d.sessions.keys().find(|i| **i != id).unwrap();
         d.activate(other, cx);
         other
     });
-    wait_for(&mut ui, |d| !d.chats[&id].tx.is_closed());
+    wait_for(&mut ui, |d| !d.sessions[&id].tx.is_closed());
     ui.step(|d, _, cx| {
         assert_eq!(d.active, Some(other));
-        assert!(d.chats[&id].detached());
+        assert!(d.sessions[&id].detached());
         d.activate(id, cx);
-        let chat = &d.chats[&id];
-        assert!(!chat.detached());
-        assert_eq!(chat.error(), None);
-        assert!(!chat.read_only());
-        assert_eq!(chat.frame.levels.session.id.as_deref(), Some("saved"));
-        assert_eq!(chat.composer.draft.read(cx).text, "keep me");
+        let session = &d.sessions[&id];
+        assert!(!session.detached());
+        assert_eq!(session.error(), None);
+        assert!(!session.read_only());
+        assert_eq!(session.frame.levels.session.id.as_deref(), Some("saved"));
+        assert_eq!(session.composer.draft.read(cx).text, "keep me");
         assert_eq!(d.active, Some(id));
-        assert_eq!(d.chats.len(), 2);
+        assert_eq!(d.sessions.len(), 2);
     });
 }
 
 #[gpui::test]
-fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
+fn hidden_session_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
     if !runtime::tests::in_test_home(
-        "desktop::gpui_tests::sessions::hidden_chat_can_be_deleted_after_remote_completion",
+        "desktop::gpui_tests::sessions::hidden_session_can_be_deleted_after_remote_completion",
     ) {
         return;
     }
-    let (mut ui, id, path) = cached_chat(cx);
+    let (mut ui, id, path) = cached_session(cx);
     let current = ui.step(|d, _, _| d.active.unwrap());
     let (tx, _commands) = mpsc::unbounded_channel();
     let (visible, _visibility) = watch::channel(false);
     let mut summary = ui.step(|d, _, _| {
-        let c = d.chats.get_mut(&id).unwrap();
+        let c = d.sessions.get_mut(&id).unwrap();
         c.tx = tx;
         c.visible = Some(visible);
         c.frame.levels.phase = AppPhase::Running {
@@ -270,7 +272,7 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
         summary.active = active;
         ui.step(|d, w, cx| {
             d.apply_directory(vec![summary.clone()], cx);
-            assert_eq!(d.sidebar.can_evict(&d.chats[&id], cx), !active);
+            assert_eq!(d.sidebar.can_evict(&d.sessions[&id], cx), !active);
             d.confirm_delete(
                 Rc::new(SessionItem {
                     target: Target::Live(id),
@@ -283,10 +285,10 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
             );
         });
         ui.cx
-            .simulate_prompt_answer(Locale::En.get(Key::DeleteChat));
+            .simulate_prompt_answer(Locale::En.get(Key::DeleteSession));
         ui.cx.run_until_parked();
         ui.step(|d, _, _| {
-            assert_eq!(d.chats.contains_key(&id), active);
+            assert_eq!(d.sessions.contains_key(&id), active);
             assert_eq!(d.error.is_some(), active);
             assert_eq!(d.active, Some(current));
             assert!(!d.navigation.loading());
@@ -297,7 +299,7 @@ fn hidden_chat_can_be_deleted_after_remote_completion(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn deleting_the_only_chat_skips_the_welcome_screen_while_opening(cx: &mut TestAppContext) {
+fn deleting_the_only_session_skips_the_welcome_screen_while_opening(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, w, cx| {
         d.confirm_delete(
@@ -312,22 +314,22 @@ fn deleting_the_only_chat_skips_the_welcome_screen_while_opening(cx: &mut TestAp
         );
     });
     ui.cx
-        .simulate_prompt_answer(Locale::En.get(Key::DeleteChat));
+        .simulate_prompt_answer(Locale::En.get(Key::DeleteSession));
     ui.cx.run_until_parked();
     ui.step(|d, _, _| {
         assert!(d.active.is_none());
         assert!(d.navigation.loading());
     });
-    assert!(ui.cx.debug_bounds("open-project").is_none());
+    assert!(ui.cx.debug_bounds("open-workspace").is_none());
 }
 
 #[gpui::test]
-fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
+fn workspace_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.unwrap();
-        let chat = d.chats.get_mut(&id).unwrap();
-        let root = chat.root.clone();
-        chat.composer.draft.update(cx, |f, cx| {
+        let session = d.sessions.get_mut(&id).unwrap();
+        let root = session.root.clone();
+        session.composer.draft.update(cx, |f, cx| {
             f.insert_item(
                 crate::ui::input::inline::Item::Image(oven_llm::ImageRef {
                     id: "screenshot".into(),
@@ -341,16 +343,16 @@ fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
             )
         });
         d.sidebar.activate(&root);
-        assert!(d.groups(cx)[0].chats.is_empty());
+        assert!(d.groups(cx)[0].sessions.is_empty());
         assert!(!d.groups(cx)[0].expanded);
         d.sidebar.toggle_folder(&root);
         d.sidebar.toggle_folder(&root);
         assert!(!d.groups(cx)[0].expanded);
-        let other = fixture::add_chat(d, cx);
-        d.chats.get_mut(&other).unwrap().root = "another".into();
+        let other = fixture::add_session(d, cx);
+        d.sessions.get_mut(&other).unwrap().root = "another".into();
         d.open(root.clone(), None, cx);
         assert_eq!(d.active, Some(id));
-        d.chats[&id].composer.draft.update(cx, |f, cx| {
+        d.sessions[&id].composer.draft.update(cx, |f, cx| {
             f.insert_fragment(
                 0..0,
                 crate::ui::input::inline::Fragment {
@@ -365,46 +367,46 @@ fn project_plus_restores_hidden_text_and_images(cx: &mut TestAppContext) {
         d.open(root, None, cx);
         assert_eq!(d.active, Some(id));
         assert!(!d.navigation.loading());
-        let chat = &d.chats[&id];
-        assert_eq!(chat.composer.draft.read(cx).text, "unsent\u{fffc}");
+        let session = &d.sessions[&id];
+        assert_eq!(session.composer.draft.read(cx).text, "unsent\u{fffc}");
         assert_eq!(
-            chat.composer.draft.read(cx).images().next().unwrap().id,
+            session.composer.draft.read(cx).images().next().unwrap().id,
             "screenshot"
         );
-        assert!(d.groups(cx).iter().all(|group| group.chats.is_empty()));
+        assert!(d.groups(cx).iter().all(|group| group.sessions.is_empty()));
     });
 }
 
 #[gpui::test]
-fn pinned_blank_chat_survives_switch_with_runtime_id(cx: &mut TestAppContext) {
+fn pinned_blank_session_survives_switch_with_runtime_id(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.unwrap();
-        let c = d.chats.get_mut(&id).unwrap();
+        let c = d.sessions.get_mut(&id).unwrap();
         c.frame.levels.session.id = Some("transient".into());
         let (visible, _visibility) = watch::channel(true);
         c.visible = Some(visible);
         let root = c.root.clone();
         d.sidebar.activate(&root);
         d.toggle_pin(&Target::Live(id), cx);
-        d.apply_frame(id, d.chats[&id].frame.clone(), cx);
+        d.apply_frame(id, d.sessions[&id].frame.clone(), cx);
         d.set_active(None, cx);
-        fixture::add_chat(d, cx);
-        d.trim_chats(cx);
-        assert!(d.chats.contains_key(&id));
+        fixture::add_session(d, cx);
+        d.trim_sessions(cx);
+        assert!(d.sessions.contains_key(&id));
         assert!(d.sidebar.draft_pinned(id));
         assert!(matches!(d.sidebar.saved_pins(), runtime::Preference::Pins(ids) if ids.is_empty()));
-        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        let rows = &d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions;
         assert!(rows.is_empty());
         d.toggle_pin(&Target::Live(id), cx);
-        assert!(!d.chats.contains_key(&id));
+        assert!(!d.sessions.contains_key(&id));
     });
 }
 
 #[gpui::test]
-fn hidden_chat_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext) {
+fn hidden_session_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.unwrap();
-        let c = d.chats.get_mut(&id).unwrap();
+        let c = d.sessions.get_mut(&id).unwrap();
         let (tx, _commands) = mpsc::unbounded_channel();
         let (visible, _visibility) = watch::channel(true);
         c.tx = tx;
@@ -414,8 +416,8 @@ fn hidden_chat_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext)
         assert!(c.command(Command::Rewind));
         let root = c.root.clone();
         d.set_active(None, cx);
-        assert!(!d.sidebar.can_evict(&d.chats[&id], cx));
-        let mut frame = d.chats[&id].frame.clone();
+        assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
+        let mut frame = d.sessions[&id].frame.clone();
         frame.commands_processed += 1;
         d.apply_frame(id, frame, cx);
         d.apply_directory(
@@ -431,9 +433,9 @@ fn hidden_chat_waits_for_local_receipts_and_remote_work(cx: &mut TestAppContext)
             }],
             cx,
         );
-        assert!(!d.sidebar.can_evict(&d.chats[&id], cx));
+        assert!(!d.sidebar.can_evict(&d.sessions[&id], cx));
         d.apply_directory(vec![], cx);
-        assert!(d.sidebar.can_evict(&d.chats[&id], cx));
+        assert!(d.sidebar.can_evict(&d.sessions[&id], cx));
     });
 }
 
@@ -442,16 +444,16 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, w, cx| {
         let id = d.active.unwrap();
-        let c = d.chats.get_mut(&id).unwrap();
+        let c = d.sessions.get_mut(&id).unwrap();
         let (visible, _visibility) = watch::channel(true);
         c.visible = Some(visible);
         c.frame.levels.session.id = Some("first".into());
         let root = c.root.clone();
-        d.rename_chat(w, cx);
+        d.rename_session(w, cx);
         assert!(d.editor.is_none());
         d.toggle_pin(&Target::Live(id), cx);
         d.set_active(None, cx);
-        fixture::add_chat(d, cx);
+        fixture::add_session(d, cx);
         let mut summary = oven_client::Summary {
             end: None,
             message_count: 0,
@@ -463,21 +465,21 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
             waiting: false,
         };
         d.apply_directory(vec![summary.clone()], cx);
-        d.sync_saved_chats(cx);
+        d.sync_saved_sessions(cx);
         assert!(d.sidebar.draft_pinned(id));
         summary.persisted = true;
         summary.active = false;
         d.apply_directory(vec![summary], cx);
-        d.sync_saved_chats(cx);
+        d.sync_saved_sessions(cx);
         assert!(!d.sidebar.draft_pinned(id));
-        assert_eq!(d.chats[&id].saved_id(), Some("first"));
+        assert_eq!(d.sessions[&id].saved_id(), Some("first"));
         let runtime::Preference::Pins(ids) = d.sidebar.saved_pins() else {
             unreachable!()
         };
         assert_eq!(ids, ["first".to_owned()].into());
         d.apply_directory(vec![], cx);
-        d.sync_saved_chats(cx);
-        assert!(d.sidebar.pinned(id, &d.chats[&id]));
+        d.sync_saved_sessions(cx);
+        assert!(d.sidebar.pinned(id, &d.sessions[&id]));
         d.toggle_pin(&Target::Live(id), cx);
         assert!(matches!(d.sidebar.saved_pins(), runtime::Preference::Pins(ids) if ids.is_empty()));
     });
@@ -487,36 +489,36 @@ fn draft_pin_migrates_on_first_save_even_after_detach(cx: &mut TestAppContext) {
 fn draft_pins_follow_saved_frames_and_history_after_a_short_turn(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let first = d.active.unwrap();
-        let chat = d.chats.get_mut(&first).unwrap();
-        chat.frame.levels.session.id = Some("first".into());
-        let mut saved = chat.frame.clone();
+        let session = d.sessions.get_mut(&first).unwrap();
+        session.frame.levels.session.id = Some("first".into());
+        let mut saved = session.frame.clone();
         d.toggle_pin(&Target::Live(first), cx);
         saved.levels.session.persisted = true;
         d.apply_frame(first, saved, cx);
         assert!(!d.sidebar.draft_pinned(first));
-        assert!(d.sidebar.pinned(first, &d.chats[&first]));
+        assert!(d.sidebar.pinned(first, &d.sessions[&first]));
 
-        let second = fixture::add_chat(d, cx);
-        let chat = d.chats.get_mut(&second).unwrap();
-        let root = chat.root.clone();
-        chat.visible = Some(watch::channel(true).0);
-        chat.frame.levels.session.id = Some("fast".into());
+        let second = fixture::add_session(d, cx);
+        let session = d.sessions.get_mut(&second).unwrap();
+        let root = session.root.clone();
+        session.visible = Some(watch::channel(true).0);
+        session.frame.levels.session.id = Some("fast".into());
         d.toggle_pin(&Target::Live(second), cx);
         d.set_active(Some(first), cx);
         // The directory may coalesce the first save and runtime removal.
         d.apply_directory(vec![], cx);
-        d.sync_saved_chats(cx);
+        d.sync_saved_sessions(cx);
         assert!(d.sidebar.draft_pinned(second));
         d.sidebar.remember(
             root,
             "fast".into(),
-            runtime::SavedChat {
+            runtime::SavedSession {
                 modified: SystemTime::now(),
                 title: "done".into(),
                 custom_title: None,
             },
         );
-        d.sync_saved_chats(cx);
+        d.sync_saved_sessions(cx);
         assert!(!d.sidebar.draft_pinned(second));
         let runtime::Preference::Pins(ids) = d.sidebar.saved_pins() else {
             unreachable!()
@@ -526,25 +528,25 @@ fn draft_pins_follow_saved_frames_and_history_after_a_short_turn(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn new_chat_title_uses_the_first_free_project_suffix(cx: &mut TestAppContext) {
+fn new_session_title_uses_the_first_free_workspace_suffix(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let i = d.active.unwrap();
-        let chat = d.chats.get_mut(&i).unwrap();
+        let session = d.sessions.get_mut(&i).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        chat.rename = Some(tx);
-        let mut frame = chat.frame.clone();
+        session.rename = Some(tx);
+        let mut frame = session.frame.clone();
         frame.levels.session.id = Some("current".into());
         frame.levels.session.persisted = true;
-        chat.composer.last = "Review".into();
+        session.composer.last = "Review".into();
         d.sidebar.update_history(
             [(
-                chat.root.clone(),
+                session.root.clone(),
                 ["Review", "Review(1)", "Review(3)"]
                     .into_iter()
                     .map(|title| {
                         (
                             title.to_string(),
-                            runtime::SavedChat {
+                            runtime::SavedSession {
                                 title: title.into(),
                                 custom_title: None,
                                 modified: std::time::SystemTime::UNIX_EPOCH,
@@ -563,18 +565,18 @@ fn new_chat_title_uses_the_first_free_project_suffix(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn reply_notifications_follow_window_focus_and_open_the_finished_chat(cx: &mut TestAppContext) {
+fn reply_notifications_follow_window_focus_and_open_the_finished_session(cx: &mut TestAppContext) {
     use oven_client::TurnEnd;
     let mut ui = Ui::new(cx);
     let (send, _commands) = mpsc::unbounded_channel();
     let id = ui.step(|d, w, cx| {
         w.activate_window();
         let id = d.active.unwrap();
-        let chat = d.chats.get_mut(&id).unwrap();
-        chat.tx = send;
-        chat.frame.levels.session.id = Some("test-session".into());
-        chat.frame.levels.session.persisted = true;
-        let mut frame = chat.frame.clone();
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.tx = send;
+        session.frame.levels.session.id = Some("test-session".into());
+        session.frame.levels.session.persisted = true;
+        let mut frame = session.frame.clone();
         frame.end = Some(TurnEnd::Completed(TurnId::next()));
         d.apply_frame(id, frame, cx);
         id
@@ -582,18 +584,18 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_chat(cx: &mut T
     assert!(cx.shown_system_notifications().is_empty());
     ui.cx.deactivate_window();
     ui.step(|d, _, cx| {
-        let mut frame = d.chats[&id].frame.clone();
+        let mut frame = d.sessions[&id].frame.clone();
         frame.end = Some(TurnEnd::Cancelled(TurnId::next()));
         d.apply_frame(id, frame.clone(), cx);
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.chats), None);
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
         frame.end = Some(TurnEnd::Completed(TurnId::next()));
         d.apply_frame(id, frame.clone(), cx);
         d.apply_frame(id, frame, cx);
         assert_eq!(
-            d.sidebar.unread(&Target::Live(id), &d.chats),
+            d.sidebar.unread(&Target::Live(id), &d.sessions),
             Some(Key::Unread)
         );
-        fixture::add_chat(d, cx);
+        fixture::add_session(d, cx);
     });
     let notifications = cx.shown_system_notifications();
     assert_eq!(notifications.len(), 1);
@@ -604,7 +606,7 @@ fn reply_notifications_follow_window_focus_and_open_the_finished_chat(cx: &mut T
     });
     ui.step(|d, _, _| {
         assert_eq!(d.active, Some(id));
-        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.chats), None);
+        assert_eq!(d.sidebar.unread(&Target::Live(id), &d.sessions), None);
     });
     assert!(cx.delivered_system_notifications().is_empty());
 }
@@ -629,13 +631,13 @@ fn background_commands_do_not_repeat_the_previous_turn_notification(cx: &mut Tes
             entry.active = active;
             d.apply_directory(vec![entry.clone()], cx);
         }
-        assert_eq!(d.sidebar.unread(&target, &d.chats), None);
+        assert_eq!(d.sidebar.unread(&target, &d.sessions), None);
         entry.active = true;
         entry.end = Some(TurnEnd::Completed(TurnId::next()));
         d.apply_directory(vec![entry.clone()], cx);
         entry.active = false;
         d.apply_directory(vec![entry], cx);
-        assert_eq!(d.sidebar.unread(&target, &d.chats), Some(Key::Unread));
+        assert_eq!(d.sidebar.unread(&target, &d.sessions), Some(Key::Unread));
     });
     let notifications = cx.shown_system_notifications();
     assert_eq!(notifications.len(), 1);
@@ -662,12 +664,12 @@ fn hidden_session_failure_and_unexpected_removal_stay_unread(cx: &mut TestAppCon
         entry.end = Some(TurnEnd::Failed(TurnId::next()));
         d.apply_directory(vec![entry.clone()], cx);
         d.apply_directory(vec![entry.clone()], cx);
-        assert_eq!(d.sidebar.unread(&target, &d.chats), Some(Key::Failed));
+        assert_eq!(d.sidebar.unread(&target, &d.sessions), Some(Key::Failed));
         entry.active = true;
         d.apply_directory(vec![entry], cx);
-        assert_eq!(d.sidebar.unread(&target, &d.chats), None);
+        assert_eq!(d.sidebar.unread(&target, &d.sessions), None);
         d.apply_directory(vec![], cx);
-        assert_eq!(d.sidebar.unread(&target, &d.chats), Some(Key::Failed));
+        assert_eq!(d.sidebar.unread(&target, &d.sessions), Some(Key::Failed));
     });
     let notifications = cx.shown_system_notifications();
     assert_eq!(notifications.len(), 2);
@@ -707,9 +709,9 @@ fn page_replacement_anchors_markdown_and_preserves_live_prompt(cx: &mut TestAppC
     ));
     projection.reconcile(&state);
     let original = projection.snapshot();
-    ui.chat(|chat, _, cx| {
-        chat.update(original.clone(), cx);
-        chat.list.scroll_to(gpui::ListOffset {
+    ui.session(|session, _, cx| {
+        session.update(original.clone(), cx);
+        session.list.scroll_to(gpui::ListOffset {
             item_ix: 10,
             offset_in_item: px(5.),
         });
@@ -721,18 +723,18 @@ fn page_replacement_anchors_markdown_and_preserves_live_prompt(cx: &mut TestAppC
     let next = projection.snapshot();
     assert!(next.history.same_generation(&original.history));
     assert!(Arc::ptr_eq(
-        &next.history.rows[10],
-        &original.history.rows[10]
+        &next.history.blocks[10],
+        &original.history.blocks[10]
     ));
-    assert_eq!(next.history.rows[1].body, body);
-    assert_eq!(next.history.rows.len(), 41);
-    assert_eq!(next.history.rows[40].body, "pending");
-    ui.chat(|chat, _, cx| {
-        chat.update(next, cx);
-        let item = chat.activity.turns[5].item;
+    assert_eq!(next.history.blocks[1].body, body);
+    assert_eq!(next.history.blocks.len(), 41);
+    assert_eq!(next.history.blocks[40].body, "pending");
+    ui.session(|session, _, cx| {
+        session.update(next, cx);
+        let item = session.activity.turns[5].item;
         assert!(item > 10);
-        assert_eq!(chat.list.logical_scroll_top().item_ix, item);
-        assert_eq!(chat.frame.history.rows[10].message_index, Some(10));
+        assert_eq!(session.list.logical_scroll_top().item_ix, item);
+        assert_eq!(session.frame.history.blocks[10].message_index, Some(10));
     });
     state.history = Arc::from([]);
     state.levels.phase = AppPhase::Idle;

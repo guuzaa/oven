@@ -1,6 +1,6 @@
 mod model;
 use anyhow::{Context, Result, ensure};
-pub use model::{first_chat, image_review, onboarding};
+pub use model::{first_session, image_review, onboarding};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -158,7 +158,7 @@ impl Fixture {
         Ok(())
     }
 
-    async fn remove_archived_chat(&self, test: &str, forget_project: bool) -> Result<()> {
+    async fn remove_archived_session(&self, test: &str, forget_project: bool) -> Result<()> {
         // Given a second project with its own source file and saved chat.
         let archive = self.home.path().join("旧项目");
         fs::create_dir(&archive)?;
@@ -219,11 +219,11 @@ pub async fn benchmark(test: &str) -> Result<()> {
 }
 
 pub async fn remove_project(test: &str) -> Result<()> {
-    Fixture::new()?.remove_archived_chat(test, true).await
+    Fixture::new()?.remove_archived_session(test, true).await
 }
 
-pub async fn remove_chat(test: &str) -> Result<()> {
-    Fixture::new()?.remove_archived_chat(test, false).await
+pub async fn remove_session(test: &str) -> Result<()> {
+    Fixture::new()?.remove_archived_session(test, false).await
 }
 
 pub async fn invalid_project(test: &str) -> Result<()> {

@@ -15,7 +15,7 @@ pub enum Preference {
     },
     Language(Locale),
     Onboarding(preferences::Onboarding),
-    Project(PathBuf),
+    Workspace(PathBuf),
     Forget(PathBuf),
     Pins(std::collections::BTreeSet<String>),
 }
@@ -24,7 +24,7 @@ type Save = (Preference, oneshot::Sender<std::io::Result<()>>);
 pub struct Startup {
     pub opening: oneshot::Receiver<Option<Opening>>,
     pub recent: oneshot::Receiver<Vec<PathBuf>>,
-    pub history: oneshot::Receiver<anyhow::Result<super::ProjectHistory>>,
+    pub history: oneshot::Receiver<anyhow::Result<super::WorkspaceHistory>>,
 }
 
 pub struct Opening {
@@ -54,8 +54,10 @@ impl Workers {
                     Preference::Onboarding(step) => preferences::save_onboarding(step).await,
                     Preference::Language(lang) => preferences::save_language(lang).await,
                     Preference::Pins(ids) => preferences::save_pins(&ids).await,
-                    Preference::Project(root) => super::projects::update_recent(root, true).await,
-                    Preference::Forget(root) => super::projects::update_recent(root, false).await,
+                    Preference::Workspace(root) => {
+                        super::workspaces::update_recent(root, true).await
+                    }
+                    Preference::Forget(root) => super::workspaces::update_recent(root, false).await,
                 };
                 let _ = result.send(saved);
             }
@@ -76,11 +78,11 @@ impl Workers {
     // window. The server loads its own catalog before creating the router.
     pub fn startup(
         &self,
-        project: Option<PathBuf>,
+        workspace: Option<PathBuf>,
         session: Option<preferences::LastSession>,
     ) -> Startup {
         // Publish the folder list independently. A directory with thousands
-        // of session files should delay neither the folders nor the chat.
+        // of session files should delay neither the folders nor the session.
         let (folders, recent) = oneshot::channel();
         let (resolved, initial) = oneshot::channel::<Option<PathBuf>>();
         let history = self.read(async move {
@@ -97,17 +99,17 @@ impl Workers {
         let mut quit = self.quit.subscribe();
         let job = self.rt.spawn(async move {
             let resolve = async {
-                let project = project.or_else(|| {
+                let workspace = workspace.or_else(|| {
                     session
                         .as_ref()
                         .filter(|s| s.root.is_absolute())
                         .map(|s| s.root.clone())
                 });
-                match project {
+                match workspace {
                     Some(path) if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir()) => {
                         Some(tokio::fs::canonicalize(&path).await.unwrap_or(path))
                     }
-                    _ => super::startup_project().await,
+                    _ => super::startup_workspace().await,
                 }
             };
             let root = tokio::select! {
@@ -122,7 +124,7 @@ impl Workers {
             };
             let session = match session {
                 Some(session) if session.root == root => {
-                    super::projects::existing_session(session.id).await
+                    super::workspaces::existing_session(session.id).await
                 }
                 _ => None,
             };
@@ -193,7 +195,7 @@ impl Workers {
         })
     }
 
-    pub fn delete_project(
+    pub fn delete_workspace(
         &self,
         root: PathBuf,
         shutdown: Vec<oneshot::Receiver<()>>,

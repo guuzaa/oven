@@ -26,9 +26,9 @@ actions!(
         CheckUpdates,
         Settings,
         OpenFolder,
-        NewChat,
+        NewSession,
         Find,
-        ToggleWorkspace,
+        ToggleWorkbench,
         Sidebar,
         Usage,
         Reveal,
@@ -123,12 +123,8 @@ pub(super) struct Bar {
 }
 
 impl Bar {
-    fn menus(&self) -> Vec<Menu> {
-        use Key::*;
-        use M::Separator as Sep;
-        let t = |key| self.lang.get(key);
-        let recent = self.recent.iter().take(12).map(|path| {
-            let name = sidebar::name(path);
+    fn recent_workspaces(&self) -> impl Iterator<Item = M> + '_ {
+        self.recent.iter().take(12).map(|path| {
             let label = if self
                 .recent
                 .iter()
@@ -136,10 +132,17 @@ impl Bar {
             {
                 oven_host::display_path(path)
             } else {
-                name
+                sidebar::name(path)
             };
             M::action(label, Recent(path.clone()))
-        });
+        })
+    }
+
+    fn menus(&self) -> Vec<Menu> {
+        use Key::*;
+        use M::Separator as Sep;
+        let t = |key| self.lang.get(key);
+        let recent = self.recent_workspaces();
         let themes = [
             (runtime::preferences::Appearance::System, System),
             (runtime::preferences::Appearance::Light, Light),
@@ -191,7 +194,7 @@ impl Bar {
         vec![
             Menu::new("Oven").items(app),
             Menu::new(t(MenuFile)).items([
-                M::action(t(New), NewChat),
+                M::action(t(New), NewSession),
                 M::action(format!("{}…", t(Open)), OpenFolder),
                 M::submenu(
                     Menu::new(t(MenuRecent))
@@ -221,7 +224,7 @@ impl Bar {
                     }),
                     Sidebar,
                 ),
-                M::action(t(Workspace), ToggleWorkspace),
+                M::action(t(Workbench), ToggleWorkbench),
                 M::action(t(TraceUsage), Usage),
                 Sep,
                 M::submenu(Menu::new(t(Appearance)).items(themes)),
@@ -235,10 +238,17 @@ impl Bar {
                     FullScreen,
                 ),
             ]),
-            Menu::new(t(MenuChat)).items([
-                M::action(t(New), NewChat),
-                M::action(format!("{}…", t(RenameChat)), Rename),
-                M::action(t(if self.pinned { UnpinChat } else { PinChat }), Pin),
+            Menu::new(t(MenuSession)).items([
+                M::action(t(New), NewSession),
+                M::action(format!("{}…", t(RenameSession)), Rename),
+                M::action(
+                    t(if self.pinned {
+                        UnpinSession
+                    } else {
+                        PinSession
+                    }),
+                    Pin,
+                ),
                 Sep,
                 M::action(format!("{}…", t(Models)), Model),
                 M::submenu(
@@ -281,18 +291,18 @@ impl Desktop {
     }
 
     pub(super) fn menu_bar(&mut self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
-        let chat = self.active.map(|id| &self.chats[&id]);
+        let session = self.active.map(|id| &self.sessions[&id]);
         let bar = Bar {
             lang: self.lang,
             recent: self.sidebar.recent.clone(),
             sidebar: self.sidebar.open,
             fullscreen: w.is_fullscreen(),
             appearance: cx.global::<General>().appearance,
-            modes: chat.map(|c| c.frame.modes.clone()).unwrap_or_default(),
-            mode: chat.map(|c| c.frame.levels.mode),
+            modes: session.map(|c| c.frame.modes.clone()).unwrap_or_default(),
+            mode: session.map(|c| c.frame.levels.mode),
             pinned: self
                 .active
-                .is_some_and(|id| self.sidebar.pinned(id, &self.chats[&id])),
+                .is_some_and(|id| self.sidebar.pinned(id, &self.sessions[&id])),
         };
         if self.bar.as_ref() != Some(&bar) {
             cx.set_menus(bar.menus());
@@ -300,9 +310,9 @@ impl Desktop {
         }
 
         let free = self.menus_available();
-        let workspace = free && !self.in_settings() && !self.branching && self.deleting.is_none();
-        let project = workspace && chat.is_some() && !self.navigation.loading();
-        let composer = project && chat.is_some_and(|c| c.showing_draft());
+        let main_view = free && !self.in_settings() && !self.branching && self.deleting.is_none();
+        let workspace = main_view && session.is_some() && !self.navigation.loading();
+        let composer = workspace && session.is_some_and(|c| c.showing_draft());
         let root = root
             .on_action(cx.listener(|s, _: &Close, w, cx| {
                 if s.confirm_window_close(w, cx) {
@@ -338,30 +348,30 @@ impl Desktop {
                 }))
                 .on_action(cx.listener(|s, _: &Settings, _, cx| s.show_settings(cx)))
             })
-            .when(self.choosing_project(), |r| {
+            .when(self.choosing_workspace(), |r| {
                 r.on_action(cx.listener(|s, _: &OpenFolder, _, cx| s.choose(cx)))
             })
-            .when(workspace, |r| {
+            .when(main_view, |r| {
                 r.on_action(cx.listener(|s, _: &Usage, _, cx| s.show_usage(cx)))
                     .on_action(cx.listener(|s, _: &Find, w, cx| s.show_search(w, cx)))
                     .on_action(cx.listener(|s, _: &OpenFolder, _, cx| s.choose(cx)))
                     .on_action(cx.listener(|s, a: &Recent, _, cx| {
                         if s.sidebar.contains(&a.0) {
-                            s.switch_project(a.0.clone(), cx);
+                            s.switch_workspace(a.0.clone(), cx);
                         }
                     }))
             })
-            .when(project, |r| {
+            .when(workspace, |r| {
                 r.on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
-                    .on_action(cx.listener(|s, _: &ToggleWorkspace, w, cx| s.toggle_dock(w, cx)))
-                    .on_action(cx.listener(|s, _: &NewChat, _, cx| {
+                    .on_action(cx.listener(|s, _: &ToggleWorkbench, w, cx| s.toggle_dock(w, cx)))
+                    .on_action(cx.listener(|s, _: &NewSession, _, cx| {
                         if let Some(i) = s.active {
-                            s.open(s.chats[&i].root.clone(), None, cx);
+                            s.open(s.sessions[&i].root.clone(), None, cx);
                         }
                     }))
                     .on_action(cx.listener(|s, _: &Reveal, _, cx| {
                         if let Some(i) = s.active {
-                            cx.reveal_path(&s.chats[&i].root);
+                            cx.reveal_path(&s.sessions[&i].root);
                         }
                     }))
                     .on_action(cx.listener(|s, _: &Terminal, _, cx| s.open_terminal(cx)))
@@ -372,48 +382,48 @@ impl Desktop {
                     }))
             })
             .when(
-                project && chat.is_some_and(|c| !c.read_only() && c.saved_id().is_some()),
-                |r| r.on_action(cx.listener(|s, _: &Rename, w, cx| s.rename_chat(w, cx))),
+                workspace && session.is_some_and(|c| !c.read_only() && c.saved_id().is_some()),
+                |r| r.on_action(cx.listener(|s, _: &Rename, w, cx| s.rename_session(w, cx))),
             )
-            .when(composer && chat.is_some_and(|c| !c.read_only()), |r| {
+            .when(composer && session.is_some_and(|c| !c.read_only()), |r| {
                 r.on_action(cx.listener(|s, _: &Model, _, cx| {
-                    if let Some(chat) = s.active_chat_mut() {
-                        chat.open_model_menu(cx);
+                    if let Some(session) = s.active_session_mut() {
+                        session.open_model_menu(cx);
                         s.refocus = true;
                         cx.notify();
                     }
                 }))
                 .on_action(cx.listener(|s, a: &Mode, _, cx| {
-                    if let Some(chat) = s.active_chat_mut()
-                        && chat.frame.modes.contains(&a.0)
+                    if let Some(session) = s.active_session_mut()
+                        && session.frame.modes.contains(&a.0)
                     {
-                        chat.close_pickers();
-                        chat.select_mode(a.0);
+                        session.close_pickers();
+                        session.select_mode(a.0);
                         s.refocus = true;
                         cx.notify();
                     }
                 }))
             })
             .when(
-                composer && chat.is_some_and(|c| c.panel() == Panel::Chat),
+                composer && session.is_some_and(|c| c.panel() == Panel::Session),
                 |r| r.on_action(cx.listener(|s, _: &Attach, _, cx| s.choose_attachments(cx))),
             )
             .when(
-                project && chat.is_some_and(|c| c.frame.levels.phase.is_active()),
+                workspace && session.is_some_and(|c| c.frame.levels.phase.is_active()),
                 |r| {
                     r.on_action(cx.listener(|s, _: &Stop, _, cx| {
                         if let Some(i) = s.active {
-                            s.chat_action(i, cx, |c, _| c.cancel());
+                            s.session_action(i, cx, |c, _| c.cancel());
                             cx.notify();
                         }
                     }))
                 },
             );
-        let note = self.memory_chat().is_some_and(|i| {
-            let n = &self.chats[&i].notes;
+        let note = self.memory_session().is_some_and(|i| {
+            let n = &self.sessions[&i].notes;
             n.selected.is_some() && !n.editing
         });
-        let reading = project && self.reading_focused(w);
+        let reading = workspace && self.reading_focused(w);
         let root = root.when(reading && self.reading_mut().has_anchor(), |r| {
             r.on_action(cx.listener(|s, _: &SelectAll, _, cx| s.select_reading(cx)))
         });
@@ -421,7 +431,7 @@ impl Desktop {
             note || (reading && self.reading_mut().has_selection()),
             |r| {
                 r.on_action(cx.listener(|s, _: &CopyText, _, cx| {
-                    if let Some(id) = s.memory_chat() {
+                    if let Some(id) = s.memory_session() {
                         s.copy_note(id, cx);
                     } else if s.active.is_some() {
                         s.copy_reading(None, cx);
@@ -433,7 +443,7 @@ impl Desktop {
 
     fn open_terminal(&mut self, cx: &mut Context<Self>) {
         let Some(i) = self.active else { return };
-        let path = self.chats[&i].root.clone();
+        let path = self.sessions[&i].root.clone();
         let task = cx.background_executor().spawn(async move {
             #[cfg(target_os = "macos")]
             let result = std::process::Command::new("/usr/bin/open")

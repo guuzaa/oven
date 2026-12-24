@@ -41,6 +41,18 @@ test("every translation preserves the message keys, parameters and rich links", 
   }
 });
 
+test("preview and docs agree on session and side panel controls", () => {
+  for (const {
+    lang,
+    messages: { preview, docs },
+  } of locales) {
+    assert.equal(preview.newSession, docs.createSession, lang);
+    assert.equal(preview.sidebar, docs.sidebar, lang);
+    assert.equal(preview.workbench, docs.workbench, lang);
+    assert.notEqual(preview.sidebar, preview.workbench, lang);
+  }
+});
+
 test("dynamic text uses the selected language", () => {
   for (const { lang, messages } of locales) {
     assert.match(typesafeI18nObject(lang, messages.download).forOS({ os: "macOS" }), /macOS/);

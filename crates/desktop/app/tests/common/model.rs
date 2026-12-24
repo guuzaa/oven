@@ -130,8 +130,8 @@ async fn reply(
     Ok(Sse::new(chunks.boxed()))
 }
 
-pub async fn first_chat(test: &str) -> Result<()> {
-    let (dir, model) = run_chat(test, false).await?;
+pub async fn first_session(test: &str) -> Result<()> {
+    let (dir, model) = run_session(test, false).await?;
     let home = dir.path();
     let requests = model.requests.lock().unwrap();
     ensure!(
@@ -178,7 +178,7 @@ pub async fn first_chat(test: &str) -> Result<()> {
     Ok(())
 }
 
-async fn run_chat(test: &str, with_stylesheet: bool) -> Result<(tempfile::TempDir, Arc<Model>)> {
+async fn run_session(test: &str, with_stylesheet: bool) -> Result<(tempfile::TempDir, Arc<Model>)> {
     // Given an approved review plugin and a loopback model.
     let dir = test_home(".first-chat-test")?;
     let home = dir.path();
@@ -231,7 +231,7 @@ async fn run_chat(test: &str, with_stylesheet: bool) -> Result<(tempfile::TempDi
 }
 
 pub async fn image_review(test: &str) -> Result<()> {
-    let (_dir, model) = run_chat(test, true).await?;
+    let (_dir, model) = run_session(test, true).await?;
     let requests = model.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
     let conversation = |index: usize| {

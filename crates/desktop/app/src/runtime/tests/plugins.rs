@@ -157,7 +157,7 @@ fn review_hook_rollback_removes_live_candidate_and_usage() {
             state.plugin_status = Default::default();
             projection.reconcile(&state);
             assert!(projection.snapshot().plugin_status.is_empty());
-            assert!(projection.snapshot().history.rows.is_empty());
+            assert!(projection.snapshot().history.blocks.is_empty());
             app.shutdown().await;
         },
     );

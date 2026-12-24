@@ -6,9 +6,9 @@ const MARK: f32 = 17.5;
 const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
 
 #[derive(Default)]
-pub(in crate::desktop) struct ChatLayout {
+pub(in crate::desktop) struct SessionLayout {
     sidebar: PanelMotion,
-    dock_chat: Option<ChatId>,
+    dock_session: Option<LocalSessionId>,
     pub(super) dock: PanelMotion,
     pub(super) maximize: PanelMotion,
     width: Pixels,
@@ -19,17 +19,17 @@ pub(in crate::desktop) struct ChatLayout {
     drag: Option<Drag>,
     handles: hover::Fade,
     hovered_edge: Option<bool>,
-    pub(super) current: Cell<Option<(ChatId, usize)>>,
+    pub(super) current: Cell<Option<(LocalSessionId, usize)>>,
     pub(super) visible_turns: Cell<(usize, usize)>,
-    pub(super) hovered_turn: Option<(ChatId, usize)>,
+    pub(super) hovered_turn: Option<(LocalSessionId, usize)>,
     pub(in crate::desktop) scroll: UniformListScrollHandle,
 }
 
-impl ChatLayout {
+impl SessionLayout {
     pub(in crate::desktop) fn new(layout: &runtime::preferences::Layout) -> Self {
         Self {
             sidebar: PanelMotion::new(layout.sidebar_open),
-            width: px(layout.chat_width),
+            width: px(layout.session_width),
             ..Default::default()
         }
     }
@@ -123,31 +123,32 @@ impl PanelMotion {
 }
 
 impl Desktop {
-    fn new_chat_page(&self) -> bool {
-        self.active_chat()
-            .is_some_and(|chat| chat.background_panel() == Panel::Chat && chat.show_empty_chat())
+    fn new_session_page(&self) -> bool {
+        self.active_session().is_some_and(|session| {
+            session.background_panel() == Panel::Session && session.show_empty_session()
+        })
     }
 
     pub(super) fn advance_panels(&mut self, w: &mut Window, cx: &App) {
         let now = cx.background_executor().now();
-        let chat = self.active_chat();
-        let snap = cx.reduce_motion() || chat.is_none_or(|c| c.pending().is_some());
+        let session = self.active_session();
+        let snap = cx.reduce_motion() || session.is_none_or(|c| c.pending().is_some());
         let settings = self.in_settings();
-        let welcome = chat.is_none() && !self.navigation.loading();
+        let welcome = session.is_none() && !self.navigation.loading();
         let show_sidebar = self.sidebar.open || welcome;
-        let dock = chat
-            .filter(|c| c.background_panel() == Panel::Chat)
+        let dock = session
+            .filter(|c| c.background_panel() == Panel::Session)
             .map(|c| &c.dock);
         let open = dock.is_some_and(|d| d.open);
         let maximized = dock.is_some_and(|d| d.maximized);
         let id = dock.and(self.active);
-        let new_chat = self.new_chat_page();
-        let editor = chat.map(|c| c.composer_field().entity_id());
-        let expanded = chat.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Chat);
-        let layout = &mut self.chat_layout;
-        if new_chat {
+        let new_session = self.new_session_page();
+        let editor = session.map(|c| c.composer_field().entity_id());
+        let expanded = session.is_some_and(|c| c.composer.expanded && c.panel() == Panel::Session);
+        let layout = &mut self.session_layout;
+        if new_session {
             if layout.drag.take().is_some() {
-                layout.width = px(cx.global::<runtime::preferences::Layout>().chat_width);
+                layout.width = px(cx.global::<runtime::preferences::Layout>().session_width);
             }
             layout.handles = hover::Fade::default();
             layout.hovered_edge = None;
@@ -155,7 +156,7 @@ impl Desktop {
         layout
             .sidebar
             .advance(show_sidebar, snap || settings, now, w);
-        // A new chat or incoming question has its own field and layout.
+        // A new session or incoming question has its own field and layout.
         layout.editor.advance(
             expanded,
             cx.reduce_motion() || layout.editor_field != editor,
@@ -163,8 +164,8 @@ impl Desktop {
             w,
         );
         layout.editor_field = editor;
-        let snap = snap || layout.dock_chat != id;
-        layout.dock_chat = id;
+        let snap = snap || layout.dock_session != id;
+        layout.dock_session = id;
         layout.dock.advance(open, snap, now, w);
         layout.maximize.advance(maximized, snap, now, w);
     }
@@ -174,7 +175,7 @@ impl Desktop {
         if self.in_settings() {
             width
         } else {
-            width * self.chat_layout.sidebar.fraction()
+            width * self.session_layout.sidebar.fraction()
         }
     }
 
@@ -182,32 +183,32 @@ impl Desktop {
         w.viewport_size().width - self.visible_sidebar(w) - self.dock_reserved(w)
     }
 
-    pub(super) fn chat_width(&self, w: &Window) -> Pixels {
-        let width = if self.new_chat_page() {
+    pub(super) fn session_width(&self, w: &Window) -> Pixels {
+        let width = if self.new_session_page() {
             px(ui::CONTENT)
         } else {
-            self.chat_layout.width
+            self.session_layout.width
         };
         constrain(width, self.available_width(w))
     }
 
-    pub(super) fn chat_workspace(
+    pub(super) fn session_body(
         &self,
         w: &Window,
-        chat: &Chat,
+        session: &Session,
         content: Div,
         cx: &Context<Self>,
     ) -> Div {
-        let width = self.chat_width(w);
+        let width = self.session_width(w);
         let mut body = content.w_full().max_w(width).relative();
-        let workspace = column().relative().flex_1().items_center();
-        if self.new_chat_page() {
-            return workspace.child(body);
+        let column_view = column().relative().flex_1().items_center();
+        if self.new_session_page() {
+            return column_view.child(body);
         }
-        let opacity = self.chat_layout.handles.opacity(w, cx);
+        let opacity = self.session_layout.handles.opacity(w, cx);
         for right in [false, true] {
             let t = self.theme;
-            let active = self.chat_layout.drag.is_some_and(|d| d.right == right);
+            let active = self.session_layout.drag.is_some_and(|d| d.right == right);
             let handle = div()
                 .absolute()
                 .top_0()
@@ -215,16 +216,23 @@ impl Desktop {
                 .w(px(10.))
                 .when(right, |b| b.right_0())
                 .when(!right, |b| b.left_0())
-                .id(("chat-width", right as usize))
-                .debug_selector(move || if right { "chat-right" } else { "chat-left" }.into())
-                .aria_label(self.t(Key::ResizeChat))
+                .id(("session-width", right as usize))
+                .debug_selector(move || {
+                    if right {
+                        "session-right"
+                    } else {
+                        "session-left"
+                    }
+                    .into()
+                })
+                .aria_label(self.t(Key::ResizeSession))
                 .cursor_col_resize()
                 .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                 .flex()
                 .items_center()
                 .justify_center()
                 .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
-                    let layout = &mut s.chat_layout;
+                    let layout = &mut s.session_layout;
                     if *inside {
                         layout.hovered_edge = Some(right);
                     } else if layout.hovered_edge == Some(right) {
@@ -238,13 +246,13 @@ impl Desktop {
                 .when_some(opacity, |b, opacity| {
                     b.child(
                         div()
-                            .debug_selector(|| "chat-width-indicator".into())
+                            .debug_selector(|| "session-width-indicator".into())
                             .opacity(if active { 1. } else { opacity })
                             .w(px(2.))
                             .h(px(56.))
                             .rounded_full()
                             .bg(rgb(
-                                if active || self.chat_layout.hovered_edge == Some(right) {
+                                if active || self.session_layout.hovered_edge == Some(right) {
                                     t.focus
                                 } else {
                                     t.line
@@ -255,8 +263,8 @@ impl Desktop {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {
-                        s.chat_layout.handles.set(true, cx);
-                        s.chat_layout.drag = Some(Drag {
+                        s.session_layout.handles.set(true, cx);
+                        s.session_layout.drag = Some(Drag {
                             start: e.position.x,
                             width,
                             right,
@@ -267,36 +275,36 @@ impl Desktop {
                 );
             body = body.child(handle);
         }
-        workspace.child(body).when(
-            chat.background_panel() == Panel::Chat && !chat.composer.expanded,
-            |b| b.children(self.outline(w, chat, cx)),
+        column_view.child(body).when(
+            session.background_panel() == Panel::Session && !session.composer.expanded,
+            |b| b.children(self.outline(w, session, cx)),
         )
     }
 
-    fn finish_chat_resize(&mut self, cx: &mut Context<Self>) {
-        self.chat_layout.drag = None;
+    fn finish_session_resize(&mut self, cx: &mut Context<Self>) {
+        self.session_layout.drag = None;
         self.remember_layout(cx, |layout| {
-            layout.chat_width = self.chat_layout.width.into()
+            layout.session_width = self.session_layout.width.into()
         });
-        self.chat_layout
+        self.session_layout
             .handles
-            .set(self.chat_layout.hovered_edge.is_some(), cx);
+            .set(self.session_layout.hovered_edge.is_some(), cx);
         cx.notify();
     }
 
     pub(super) fn resize_layer(&self, cx: &Context<Self>) -> Option<Div> {
-        let drag = self.chat_layout.drag?;
+        let drag = self.session_layout.drag?;
         Some(resize_overlay(
             cx,
             move |s, x, w, cx| {
-                s.chat_layout.width = drag.resized(x, s.available_width(w));
+                s.session_layout.width = drag.resized(x, s.available_width(w));
                 cx.notify();
             },
-            Self::finish_chat_resize,
+            Self::finish_session_resize,
         ))
     }
 
-    fn outline(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Option<Div> {
+    fn outline(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Option<Div> {
         let id = self.active?;
         let turns = &c.activity.turns;
         let count = turns.len();
@@ -309,7 +317,7 @@ impl Desktop {
             .saturating_sub(1);
         let following = c.list.is_following_tail();
         let current = if following { count - 1 } else { first };
-        let layout = &self.chat_layout;
+        let layout = &self.session_layout;
         let last = if following {
             current
         } else {
@@ -330,8 +338,11 @@ impl Desktop {
             .h(px(count as f32 * MARK))
             .max_h(relative(0.65))
             .child(self.regions.outline.element(self, w, cx, div().size_full()));
-        let gutter = (self.available_width(w) - self.chat_width(w)) * 0.5;
-        let width = if layout.hovered_turn.is_some_and(|(chat, _)| chat == id) {
+        let gutter = (self.available_width(w) - self.session_width(w)) * 0.5;
+        let width = if layout
+            .hovered_turn
+            .is_some_and(|(session, _)| session == id)
+        {
             gutter.min(px(56.))
         } else {
             px(RAIL)
@@ -349,11 +360,11 @@ impl Desktop {
     }
 
     pub(super) fn turn_rail(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let layout = &self.chat_layout;
+        let layout = &self.session_layout;
         let (id, _) = layout.current.get().unwrap();
-        let count = self.chats[&id].activity.turns.len();
+        let count = self.sessions[&id].activity.turns.len();
         let weak = cx.weak_entity();
-        uniform_list("conversation-turns", count, move |range, _, cx| {
+        uniform_list("session-turns", count, move |range, _, cx| {
             let Some(owner) = weak.upgrade() else {
                 return vec![];
             };
@@ -364,15 +375,15 @@ impl Desktop {
         .size_full()
     }
 
-    fn turn_marker(&self, id: ChatId, i: usize, view: WeakEntity<Self>) -> Stateful<Div> {
+    fn turn_marker(&self, id: LocalSessionId, i: usize, view: WeakEntity<Self>) -> Stateful<Div> {
         let t = self.theme;
         let preview = view.clone();
         let hover = view.clone();
-        let (first, last) = self.chat_layout.visible_turns.get();
+        let (first, last) = self.session_layout.visible_turns.get();
         let distance = self
-            .chat_layout
+            .session_layout
             .hovered_turn
-            .filter(|(chat, _)| *chat == id)
+            .filter(|(session, _)| *session == id)
             .map(|(_, index)| index.abs_diff(i));
         let width = MARK_WIDTHS[distance.unwrap_or(4).min(4)];
         let opacity = match distance {
@@ -391,7 +402,7 @@ impl Desktop {
             .aria_label(format!("{} {}", self.t(Key::Outline), i + 1))
             .on_hover(move |inside, _, cx| {
                 let _ = hover.update(cx, |s, cx| {
-                    let hovered = &mut s.chat_layout.hovered_turn;
+                    let hovered = &mut s.session_layout.hovered_turn;
                     if *inside {
                         *hovered = Some((id, i));
                     } else if *hovered == Some((id, i)) {
@@ -424,7 +435,7 @@ impl Desktop {
                     if s.active != Some(id) {
                         return;
                     }
-                    let c = &s.chats[&id];
+                    let c = &s.sessions[&id];
                     let Some(turn) = c.activity.turns.get(i) else {
                         return;
                     };
@@ -447,26 +458,27 @@ impl Desktop {
 struct TurnPreview {
     t: Theme,
     lang: Locale,
-    user: Arc<Row>,
-    reply: Option<Arc<Row>>,
+    user: Arc<Block>,
+    reply: Option<Arc<Block>>,
 }
 
 impl TurnPreview {
     // Keep cached markers independent of token updates. Take a snapshot
     // only when the user actually opens the tooltip.
-    fn new(desktop: &Desktop, id: ChatId, index: usize) -> Option<Self> {
-        let chat = desktop.chats.get(&id)?;
-        let turn = chat.activity.turns.get(index)?;
-        let rows = &chat.frame.history.rows;
+    fn new(desktop: &Desktop, id: LocalSessionId, index: usize) -> Option<Self> {
+        let session = desktop.sessions.get(&id)?;
+        let turn = session.activity.turns.get(index)?;
+        let rows = &session.frame.history.blocks;
         let reply = turn.reply.map(|i| rows[i].clone()).or_else(|| {
-            if index + 1 != chat.activity.turns.len() {
+            if index + 1 != session.activity.turns.len() {
                 return None;
             }
-            chat.frame
+            session
+                .frame
                 .live
                 .iter()
                 .rev()
-                .find(|r| r.kind == RowKind::Assistant)
+                .find(|r| r.kind == BlockKind::Assistant)
                 .cloned()
         });
         Some(Self {
@@ -481,7 +493,7 @@ impl TurnPreview {
 impl Render for TurnPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let t = self.t;
-        let excerpt = |row: &Row| {
+        let excerpt = |row: &Block| {
             row.body
                 .trim()
                 .chars()

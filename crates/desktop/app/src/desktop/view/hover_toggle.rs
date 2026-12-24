@@ -20,7 +20,7 @@ fn reveal(opacity: f32) -> Transformation {
 }
 
 pub(super) enum ToggleIcon {
-    Project,
+    Workspace,
     Activity(Icon),
     Cycle,
 }
@@ -41,14 +41,14 @@ impl RenderOnce for HoverToggle {
         let hovered = *hover.read(cx);
         let t = self.theme;
         let expanded = self.expanded;
-        let size = if matches!(self.icon, ToggleIcon::Project) {
+        let size = if matches!(self.icon, ToggleIcon::Workspace) {
             17.
         } else {
             SIZE
         };
         let (name, show_arrow, right, icon) = match self.icon {
-            ToggleIcon::Project => (
-                "project",
+            ToggleIcon::Workspace => (
+                "workspace",
                 hovered,
                 !expanded,
                 Some(if expanded {

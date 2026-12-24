@@ -4,7 +4,7 @@ use crate::ui::input::inline::{Inline, Item};
 #[derive(Clone)]
 pub(in crate::desktop) struct TextPreview {
     pub(in crate::desktop) text: Arc<str>,
-    pages: Arc<[std::ops::Range<usize>]>,
+    slices: Arc<[std::ops::Range<usize>]>,
     paste_at: Option<usize>,
     scroll: ListState,
 }
@@ -12,7 +12,7 @@ pub(in crate::desktop) struct TextPreview {
 impl TextPreview {
     fn new(text: Arc<str>, paste_at: Option<usize>) -> Self {
         // Bound shaping for pasted logs, including a single very long line.
-        let mut pages = Vec::new();
+        let mut slices = Vec::new();
         let mut start = 0;
         while start < text.len() {
             let mut end = text.floor_char_boundary((start + 4096).min(text.len()));
@@ -21,19 +21,19 @@ impl TextPreview {
             {
                 end = start + i + 1;
             }
-            pages.push(start..end);
+            slices.push(start..end);
             start = end;
         }
-        let scroll = ListState::new(pages.len(), ListAlignment::Top, px(120.));
+        let scroll = ListState::new(slices.len(), ListAlignment::Top, px(120.));
         Self {
             text,
-            pages: pages.into(),
+            slices: slices.into(),
             paste_at,
             scroll,
         }
     }
     fn content(self) -> AnyElement {
-        if self.pages.len() <= 1 {
+        if self.slices.len() <= 1 {
             return div()
                 .id("text-content")
                 .overflow_y_scroll()
@@ -41,7 +41,7 @@ impl TextPreview {
                 .into_any_element();
         }
         list(self.scroll, move |i, _, _| {
-            let part = &self.text[self.pages[i].clone()];
+            let part = &self.text[self.slices[i].clone()];
             div()
                 .child(part.strip_suffix('\n').unwrap_or(part).to_owned())
                 .into_any_element()
@@ -55,7 +55,7 @@ impl TextPreview {
 impl Desktop {
     fn show_text_preview(
         &mut self,
-        id: ChatId,
+        id: LocalSessionId,
         q: Arc<str>,
         paste_at: Option<usize>,
         cx: &mut Context<Self>,
@@ -70,7 +70,7 @@ impl Desktop {
             return;
         };
         cx.notify();
-        let Some(c) = self.active_chat_mut().filter(|c| c.showing_draft()) else {
+        let Some(c) = self.active_session_mut().filter(|c| c.showing_draft()) else {
             return;
         };
         let draft = &c.composer.draft;
@@ -86,14 +86,14 @@ impl Desktop {
         }
         let range = at..item.end();
         draft.update(cx, |f, cx| f.replace_bytes(range, &preview.text, w, cx));
-        c.switch_panel(Panel::Chat);
+        c.switch_panel(Panel::Session);
         c.composer.expanded = true;
         self.refocus = true;
     }
 
     fn open_inline_file(
         &mut self,
-        id: ChatId,
+        id: LocalSessionId,
         path: &std::path::Path,
         relative: Option<&std::path::Path>,
         w: &mut Window,
@@ -134,7 +134,7 @@ impl Desktop {
         item: Item,
         at: usize,
         i: usize,
-        id: ChatId,
+        id: LocalSessionId,
         owner: WeakEntity<Self>,
     ) -> (&'static str, Stateful<Div>) {
         let t = self.theme;
@@ -242,7 +242,7 @@ impl Desktop {
                 if let Some(n) = bytes {
                     hint.push_str(&format!(" · {n} B"));
                 }
-                let relative = oven_host::project_relative(&path, &self.active_chat()?.root)
+                let relative = oven_host::project_relative(&path, &self.active_session()?.root)
                     .map(|p| p.to_path_buf());
                 let tile = bar()
                     .id(("attachment-file", i))
@@ -346,7 +346,7 @@ impl Desktop {
                     .max_w(px(640.))
                     .w(relative(0.8))
                     .max_h(relative(0.7))
-                    .when(preview.pages.len() > 1, |body| body.h(relative(0.7)))
+                    .when(preview.slices.len() > 1, |body| body.h(relative(0.7)))
                     .bg(rgb(t.page))
                     .rounded_lg()
                     .p_4()

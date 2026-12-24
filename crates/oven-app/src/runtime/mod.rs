@@ -383,7 +383,7 @@ impl Runtime {
             return Ok(());
         }
         if self.control.config.compact_threshold <= 0.0 {
-            return Err("Conversation exceeds the model context window. Shorten the message, use /compact or start a new chat.".into());
+            return Err("Session history exceeds the model context window. Shorten the message, use /compact or start a new session.".into());
         }
         let cancel = self.control.begin_compaction();
         self.emit(AppEventKind::Compaction(CompactionEvent::Started));
@@ -391,7 +391,7 @@ impl Runtime {
             .await?;
         self.sync_selection();
         if over_window(&self.agent)? {
-            return Err("Conversation still exceeds the model context window after compaction. Shorten the message or start a new chat.".into());
+            return Err("Session history still exceeds the model context window after compaction. Shorten the message or start a new session.".into());
         }
         Ok(())
     }

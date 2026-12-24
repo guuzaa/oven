@@ -30,7 +30,7 @@ async fn catalog(
     let mut data = Catalog::default();
     if section == Section::Mcp {
         let user = paths[0].clone();
-        let project = if let Some(file) = paths.get(1) {
+        let workspace = if let Some(file) = paths.get(1) {
             AppConfig::load_file(file)
                 .await
                 .map_err(|_| Key::BadConfig)?
@@ -43,7 +43,7 @@ async fn catalog(
         .await
         .map_err(|_| Key::ConfigFailed)??;
         let mut config: AppConfig = toml::from_str(&data.mcp).map_err(|_| Key::BadConfig)?;
-        let overrides = project
+        let overrides = workspace
             .as_ref()
             .map(|p| {
                 p.mcps
@@ -52,12 +52,12 @@ async fn catalog(
                     .collect::<std::collections::BTreeSet<_>>()
             })
             .unwrap_or_default();
-        if let Some(project) = project {
-            config.merge(project);
+        if let Some(workspace) = workspace {
+            config.merge(workspace);
         }
         for (id, server) in config.mcps {
             data.servers.push(mcp::Server {
-                project: overrides.contains(&id).then(|| paths[1].clone()),
+                workspace: overrides.contains(&id).then(|| paths[1].clone()),
                 name: id,
                 config: server,
             });
@@ -134,7 +134,7 @@ impl Desktop {
         let Some(ext) = &mut self.preferences.extension else {
             return;
         };
-        if ext.busy || ext.catalog.servers[index].project.is_some() {
+        if ext.busy || ext.catalog.servers[index].workspace.is_some() {
             return;
         }
         if ext.removing == Some(index) {
@@ -188,7 +188,7 @@ impl Desktop {
         ext.busy = true;
         ext.status = None;
         let token = ext.fields[0].clone();
-        let root = self.active.map(|i| self.chats[&i].root.clone());
+        let root = self.active.map(|i| self.sessions[&i].root.clone());
         let task = async move {
             let paths = if section == Section::Mcp {
                 let mut files = vec![settings::path()?];
@@ -242,13 +242,13 @@ mod tests {
     use std::fs;
 
     #[tokio::test]
-    async fn project_extensions_override_user_entries() {
+    async fn workspace_extensions_override_user_entries() {
         let dir = tempfile::tempdir().unwrap();
         let user = dir.path().join("config.toml");
-        let project = dir.path().join(".oven.toml");
-        fs::write(&project, "[mcps.docs]\nurl='https://example.org/mcp'").unwrap();
+        let workspace = dir.path().join(".oven.toml");
+        fs::write(&workspace, "[mcps.docs]\nurl='https://example.org/mcp'").unwrap();
         let input = "[mcps.docs]\ncommand='test'".to_owned();
-        let files = vec![user, project.clone()];
+        let files = vec![user, workspace.clone()];
         let loaded = catalog(
             Section::Mcp,
             files.clone(),
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(loaded.servers.len(), 1);
         assert_eq!(loaded.servers[0].name, "docs");
         assert!(loaded.servers[0].remote());
-        assert_eq!(loaded.servers[0].project.as_ref(), Some(&project));
+        assert_eq!(loaded.servers[0].workspace.as_ref(), Some(&workspace));
         assert!(loaded.mcp.contains("command"));
         assert_eq!(
             catalog(Section::Mcp, files, None).await.unwrap().servers,

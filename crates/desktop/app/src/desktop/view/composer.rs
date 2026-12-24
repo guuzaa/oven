@@ -32,17 +32,17 @@ pub(super) fn mode_info(mode: AgentMode) -> (String, Icon, Key) {
 impl Desktop {
     pub(super) fn picker_height(&self, w: &Window) -> Pixels {
         let height = (w.viewport_size().height * 0.4).min(px(368.));
-        if self.active_chat().is_some_and(|c| c.composer.expanded) {
+        if self.active_session().is_some_and(|c| c.composer.expanded) {
             return height;
         }
         // Leave room for the gap above the composer and the window edge.
-        self.chat_layout
+        self.session_layout
             .composer_top
             .get()
             .map_or(height, |top| height.min((top - px(16.)).max(px(0.))))
     }
 
-    pub(super) fn modes(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn modes(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
         let mut rows = column()
@@ -110,7 +110,7 @@ impl Desktop {
                             return;
                         }
                         let Some(i) = session else { return };
-                        s.chats.get_mut(&i).unwrap().select_mode(mode);
+                        s.sessions.get_mut(&i).unwrap().select_mode(mode);
                         s.refocus = true;
                         cx.notify();
                     })),
@@ -125,7 +125,7 @@ impl Desktop {
             .occlude()
     }
 
-    fn mention_list(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    fn mention_list(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let id = self.active.unwrap();
         let m = &c.composer.mentions;
@@ -167,7 +167,7 @@ impl Desktop {
     fn plugin_review(
         &self,
         footer: Div,
-        c: &Chat,
+        c: &Session,
         review: &oven_app::PluginReview,
         cx: &Context<Self>,
     ) -> Div {
@@ -177,8 +177,8 @@ impl Desktop {
             self.t(Key::Dismiss),
             false,
             cx,
-            |chat, _| {
-                chat.slash("plugins", "close".into());
+            |session, _| {
+                session.slash("plugins", "close".into());
             },
         ));
         if let Some(action) = review.action.clone() {
@@ -187,12 +187,15 @@ impl Desktop {
             } else {
                 self.t(Key::DisablePlugin)
             };
-            buttons =
-                buttons.child(
-                    self.action("plugins-confirm", label, true, cx, move |chat, _| {
-                        chat.slash("plugins", action.clone());
-                    }),
-                );
+            buttons = buttons.child(self.action(
+                "plugins-confirm",
+                label,
+                true,
+                cx,
+                move |session, _| {
+                    session.slash("plugins", action.clone());
+                },
+            ));
         }
         let mut panel = column()
             .id("plugin-inspector")
@@ -210,8 +213,8 @@ impl Desktop {
                     format!("{} {id}", self.t(Key::InspectPlugin)),
                     false,
                     cx,
-                    move |chat, _| {
-                        chat.slash("plugins", format!("inspect {id}"));
+                    move |session, _| {
+                        session.slash("plugins", format!("inspect {id}"));
                     },
                 ));
             }
@@ -221,7 +224,7 @@ impl Desktop {
             .child(buttons)
     }
 
-    fn composer_footer(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    fn composer_footer(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
         c.reading.glass.latest.set(None);
@@ -281,7 +284,7 @@ impl Desktop {
             footer = footer.child(t.muted(self.t(Key::CommandKeys)));
         }
         if !c.composer.expanded
-            && self.chat_layout.editor.fraction() == 0.
+            && self.session_layout.editor.fraction() == 0.
             && !c.list.is_following_tail()
             && c.list.item_count() > 0
             && pending.is_none()
@@ -334,7 +337,7 @@ impl Desktop {
         footer
     }
 
-    fn queued_messages(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+    fn queued_messages(&self, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let id = self.active.unwrap();
         let mut queue = column()
@@ -368,8 +371,8 @@ impl Desktop {
                         .debug_selector(move || format!("unqueue-{i}"))
                         .px_2()
                         .on_click(cx.listener(move |s, _, _, cx| {
-                            if let Some(chat) = s.chats.get_mut(&id) {
-                                chat.command(oven_app::Command::Withdraw { id: input_id });
+                            if let Some(session) = s.sessions.get_mut(&id) {
+                                session.command(oven_app::Command::Withdraw { id: input_id });
                                 cx.notify();
                             }
                         })),
@@ -379,19 +382,19 @@ impl Desktop {
         queue
     }
 
-    fn send_draft(chat: &mut Chat, cx: &mut App) {
-        if chat.pending().is_some() {
+    fn send_draft(session: &mut Session, cx: &mut App) {
+        if session.pending().is_some() {
             return;
         }
-        if matches!(chat.panel(), Panel::Files | Panel::Trace) {
-            chat.switch_panel(Panel::Chat);
+        if matches!(session.panel(), Panel::Files | Panel::Trace) {
+            session.switch_panel(Panel::Session);
         }
-        if chat.panel() == Panel::Chat {
-            chat.send(cx);
+        if session.panel() == Panel::Session {
+            session.send(cx);
         }
     }
 
-    fn composer_action(&self, c: &Chat, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn composer_action(&self, c: &Session, stop: bool, cx: &Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let session = self.active;
         if !c.read_only() && !stop && c.draft_needs_setup(cx) {
@@ -441,11 +444,11 @@ impl Desktop {
             let Some(i) = session.filter(|&id| s.active == Some(id)) else {
                 return;
             };
-            s.chat_action(i, cx, |chat, cx| {
+            s.session_action(i, cx, |session, cx| {
                 if stop {
-                    chat.cancel();
+                    session.cancel();
                 } else {
-                    Self::send_draft(chat, cx);
+                    Self::send_draft(session, cx);
                 }
             });
             cx.notify();
@@ -469,7 +472,7 @@ impl Desktop {
             .join("   ·   ")
     }
 
-    fn editor_toolbar(&self, c: &Chat, cx: &App) -> Div {
+    fn editor_toolbar(&self, c: &Session, cx: &App) -> Div {
         let t = self.theme;
         let field = c.composer.input();
         field
@@ -491,7 +494,7 @@ impl Desktop {
             })
     }
 
-    fn expand_button(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+    fn expand_button(&self, c: &Session, cx: &Context<Self>) -> Stateful<Div> {
         let expanded = c.composer.expanded;
         let session = self.active;
         let (label, icon) = if expanded {
@@ -511,17 +514,17 @@ impl Desktop {
             .rounded_full()
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.active == session
-                    && let Some(chat) = s.active_chat_mut()
+                    && let Some(session) = s.active_session_mut()
                 {
-                    chat.switch_panel(Panel::Chat);
-                    chat.composer.expanded = !expanded;
+                    session.switch_panel(Panel::Session);
+                    session.composer.expanded = !expanded;
                     s.refocus = true;
                     cx.notify();
                 }
             }))
     }
 
-    pub(super) fn composer_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn composer_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
         let levels = &c.frame.levels;
@@ -561,12 +564,12 @@ impl Desktop {
                                     return;
                                 }
                                 let Some(i) = session else { return };
-                                let c = s.chats.get_mut(&i).unwrap();
+                                let c = s.sessions.get_mut(&i).unwrap();
                                 if c.read_only() {
                                     return;
                                 }
                                 if matches!(c.panel(), Panel::Files | Panel::Trace) {
-                                    c.switch_panel(Panel::Chat);
+                                    c.switch_panel(Panel::Session);
                                 }
                                 c.mode_scroll = ScrollHandle::new();
                                 c.mode_cursor =
@@ -586,7 +589,7 @@ impl Desktop {
         if let Some(request) = pending.filter(|p| p.free).map(|p| p.id) {
             controls = controls.child(
                 self.action("answer", self.t(Key::Answer), true, cx, move |c, cx| {
-                    if c.panel() == Panel::Chat && c.pending().is_some_and(|p| p.id == request) {
+                    if c.panel() == Panel::Session && c.pending().is_some_and(|p| p.id == request) {
                         c.send(cx)
                     }
                 })
@@ -601,7 +604,7 @@ impl Desktop {
         }
         controls
     }
-    fn mention_popup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    fn mention_popup(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         div()
             .absolute()
             .bottom(Self::popup_bottom(c))
@@ -620,7 +623,7 @@ impl Desktop {
             ))
     }
 
-    fn popup_bottom(c: &Chat) -> Length {
+    fn popup_bottom(c: &Session) -> Length {
         if c.composer.expanded {
             px(ui::CONTROL + 8.).into()
         } else {
@@ -628,7 +631,7 @@ impl Desktop {
         }
     }
 
-    fn edit_controls(&self, c: &Chat, cx: &Context<Self>) -> Div {
+    fn edit_controls(&self, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let session = self.active;
         let enabled = self.can_confirm_edit(c, cx);
@@ -665,13 +668,13 @@ impl Desktop {
     fn composer_column(
         &self,
         footer: Div,
-        c: &Chat,
+        c: &Session,
         input: &Entity<Field>,
         w: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let progress = self.chat_layout.editor.fraction();
-        let base = self.chat_layout.footer_base.clone();
+        let progress = self.session_layout.editor.fraction();
+        let base = self.session_layout.footer_base.clone();
         let field = input.clone();
         let toolbar = c.pending().is_none();
         let footer = footer.child(self.regions.usage.element(
@@ -689,12 +692,12 @@ impl Desktop {
         } else {
             footer
         };
-        let project = c.background_panel() == Panel::Chat && c.show_empty_chat();
+        let workspace = c.background_panel() == Panel::Session && c.show_empty_session();
         let content = column()
             .w_full()
             .max_w(px(ui::CONTENT))
-            .when(project && progress < 1., |b| {
-                let picker = self.regions.project.element(
+            .when(workspace && progress < 1., |b| {
+                let picker = self.regions.workspace.element(
                     self,
                     w,
                     cx,
@@ -722,18 +725,18 @@ impl Desktop {
         column()
             .flex_shrink_0()
             .px_6()
-            .when(!project && c.background_panel() == Panel::Chat, |b| {
+            .when(!workspace && c.background_panel() == Panel::Session, |b| {
                 b.mt(-px(OVERLAP) - growth)
             })
             .items_center()
             .child(content)
     }
 
-    pub(super) fn composer(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn composer(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let pending = c.pending();
         let footer = self.composer_footer(c, cx);
-        let progress = self.chat_layout.editor.fraction();
+        let progress = self.session_layout.editor.fraction();
         let expanded = progress > 0.;
         let session = self.active.unwrap();
         let editing = c.composer.edit.is_some() && pending.is_none();
@@ -748,7 +751,7 @@ impl Desktop {
         };
         let input = c.composer_field();
         let focused = pending.is_none_or(|p| p.free) && input.read(cx).focus.is_focused(w);
-        let top = self.chat_layout.composer_top.clone();
+        let top = self.session_layout.composer_top.clone();
         let has_popup = c.model_menu || c.mode_cursor.is_some() || c.composer.mentions.open();
         let footer = footer
             .on_children_prepainted(move |children, w, _| {
@@ -797,8 +800,9 @@ impl Desktop {
                                     let Some(i) = s.active else {
                                         return;
                                     };
-                                    if matches!(s.chats[&i].panel(), Panel::Files | Panel::Trace) {
-                                        s.open_panel(Panel::Chat, cx);
+                                    if matches!(s.sessions[&i].panel(), Panel::Files | Panel::Trace)
+                                    {
+                                        s.open_panel(Panel::Session, cx);
                                     }
                                 }),
                             )
@@ -806,8 +810,8 @@ impl Desktop {
                                 input,
                                 (!expanded
                                     && pending.is_none()
-                                    && c.background_panel() == Panel::Chat)
-                                    .then(|| self.chat_width(w)),
+                                    && c.background_panel() == Panel::Session)
+                                    .then(|| self.session_width(w)),
                                 c.composer.expanded,
                                 progress,
                                 w,
@@ -855,7 +859,7 @@ impl Desktop {
                             .mb_2()
                             .on_mouse_down_out(cx.listener(move |s, _, _, cx| {
                                 if s.active == Some(session) {
-                                    s.chats.get_mut(&session).unwrap().close_pickers();
+                                    s.sessions.get_mut(&session).unwrap().close_pickers();
                                     s.refocus = true;
                                     cx.notify();
                                 }

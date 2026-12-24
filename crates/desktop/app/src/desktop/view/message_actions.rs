@@ -15,7 +15,7 @@ impl Desktop {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t(Key::RenameChat)),
+                            .child(self.t(Key::RenameSession)),
                     )
                     .child(t.muted(self.t(Key::RenameHint)))
                     .child(t.field(&field, w, cx))

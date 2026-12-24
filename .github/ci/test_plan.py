@@ -65,7 +65,7 @@ class PlanTest(unittest.TestCase):
             "app/src/desktop/view/sidebar.rs",
             "app/src/ui/input.rs",
             "ui/src/lib.rs",
-            "app/tests/scenarios/first_chat.rs",
+            "app/tests/scenarios/first_session.rs",
         ):
             self.assertEqual(
                 plan(["crates/desktop/" + path]),

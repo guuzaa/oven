@@ -2,7 +2,7 @@
 //! between two driver actions and paints skipped by Scenario::wait.
 use super::Desktop;
 #[cfg(debug_assertions)]
-use crate::{desktop::Item, model::Row};
+use crate::{desktop::Item, model::Block};
 use gpui::{
     Bounds, Context, Div, Global, IntoElement, Pixels, Size, Styled, VisualTestContext, canvas, px,
 };
@@ -26,7 +26,7 @@ pub(super) struct Sample {
     pub draft: Option<Bounds<Pixels>>,
     pub empty: bool,
     #[cfg(debug_assertions)]
-    pub anchor: Option<(Weak<Row>, Pixels)>,
+    pub anchor: Option<(Weak<Block>, Pixels)>,
     #[cfg(debug_assertions)]
     pub following: bool,
 }
@@ -50,28 +50,30 @@ pub(in crate::desktop) fn probe(cx: &Context<Desktop>) -> Option<impl IntoElemen
             move |_, _, w, cx| {
                 let view = view.upgrade().unwrap();
                 let d = view.read(cx);
-                let chat = d.active.map(|id| &d.chats[&id]);
+                let session = d.active.map(|id| &d.sessions[&id]);
                 #[cfg(debug_assertions)]
-                let anchor = chat.filter(|c| !c.list.is_following_tail()).and_then(|c| {
-                    let index = c.list.logical_scroll_top().item_ix;
-                    let bounds = c.list.bounds_for_item(index)?;
-                    let Item::Row(i) = c.activity.item(index) else {
-                        return None;
-                    };
-                    let row = c.frame.history.rows.get(i)?;
-                    Some((
-                        Arc::downgrade(row),
-                        bounds.top() - c.list.viewport_bounds().top(),
-                    ))
-                });
+                let anchor = session
+                    .filter(|c| !c.list.is_following_tail())
+                    .and_then(|c| {
+                        let index = c.list.logical_scroll_top().item_ix;
+                        let bounds = c.list.bounds_for_item(index)?;
+                        let Item::Block(i) = c.activity.item(index) else {
+                            return None;
+                        };
+                        let row = c.frame.history.blocks.get(i)?;
+                        Some((
+                            Arc::downgrade(row),
+                            bounds.top() - c.list.viewport_bounds().top(),
+                        ))
+                    });
                 recording.samples.borrow_mut().push(Sample {
                     window: w.viewport_size(),
                     draft: recording.draft.take(),
-                    empty: chat.is_some_and(|c| c.show_empty_chat()),
+                    empty: session.is_some_and(|c| c.show_empty_session()),
                     #[cfg(debug_assertions)]
                     anchor,
                     #[cfg(debug_assertions)]
-                    following: chat.is_some_and(|c| c.list.is_following_tail()),
+                    following: session.is_some_and(|c| c.list.is_following_tail()),
                 });
             },
         )

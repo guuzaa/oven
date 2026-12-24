@@ -14,15 +14,16 @@ fn click(ui: &mut Ui, selector: &'static str) {
 #[gpui::test]
 fn quoting_multiple_passages_focuses_the_draft_without_scrolling(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        frame.live = vec![Arc::new(Row::new(
-            RowKind::Assistant,
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        frame.live = vec![Arc::new(Block::new(
+            BlockKind::Assistant,
             format!("alpha beta\n\n中文 text\n\n{}", "More text\n\n".repeat(60)),
         ))];
-        chat.update(frame, cx);
-        chat.list.scroll_to(gpui::ListOffset::default());
-        chat.composer
+        session.update(frame, cx);
+        session.list.scroll_to(gpui::ListOffset::default());
+        session
+            .composer
             .draft
             .update(cx, |f, cx| f.set("关于".into(), cx));
     });
@@ -45,18 +46,18 @@ fn quoting_multiple_passages_focuses_the_draft_without_scrolling(cx: &mut TestAp
                 .simulate_mouse_up(position, gpui::MouseButton::Right, Default::default());
             ui.cx.simulate_keystrokes("down down enter");
         }
-        ui.chat(|chat, w, cx| {
-            let f = chat.composer.draft.read(cx);
+        ui.session(|session, w, cx| {
+            let f = session.composer.draft.read(cx);
             assert_eq!(f.items.len(), i + 1);
             assert!(f.focus.is_focused(w));
-            assert!(!chat.reading.has_anchor());
-            assert!(!chat.list.is_following_tail());
-            assert!(chat.submission().is_none());
+            assert!(!session.reading.has_anchor());
+            assert!(!session.list.is_following_tail());
+            assert!(session.submission().is_none());
         });
         assert_eq!(ui.cx.debug_bounds(block), Some(before));
     }
     ui.cx.simulate_input("为什么？");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         let oven_app::Input::Chat(message) = f.fragment(0..f.text.len()).input(&c.root) else {
             panic!()
@@ -65,7 +66,7 @@ fn quoting_multiple_passages_focuses_the_draft_without_scrolling(cx: &mut TestAp
     });
     click(&mut ui, "quote-0");
     assert!(ui.cx.debug_bounds("edit-paste").is_none());
-    ui.chat(|c, _, _| {
+    ui.session(|c, _, _| {
         assert_eq!(c.reading.markers((0, 0, 0), "alpha beta"), vec![0..5]);
         assert_eq!(c.reading.markers((0, 0, 1), "中文 text"), vec![0..6]);
     });
@@ -75,8 +76,8 @@ fn quoting_multiple_passages_focuses_the_draft_without_scrolling(cx: &mut TestAp
 #[gpui::test]
 fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, w, cx| {
-        chat.composer.draft.update(cx, |f, cx| {
+    ui.session(|session, w, cx| {
+        session.composer.draft.update(cx, |f, cx| {
             f.focus.focus(w, cx);
             f.set("👩‍💻".into(), cx);
             f.insert_item(InlineItem::Quote("a\nb".into()), cx);
@@ -90,17 +91,17 @@ fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
         });
     });
     ui.cx.simulate_keystrokes("left backspace");
-    ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).items.len(), 1));
+    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).items.len(), 1));
     ui.cx
         .simulate_keystrokes("secondary-z secondary-a secondary-x");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),
         Some("👩‍💻a\nbabc.md")
     );
-    ui.chat(|chat, _, cx| assert!(chat.composer.draft.read(cx).text.is_empty()));
+    ui.session(|session, _, cx| assert!(session.composer.draft.read(cx).text.is_empty()));
     ui.cx.simulate_keystrokes("secondary-v");
-    ui.chat(|chat, w, cx| {
-        chat.composer.draft.update(cx, |f, cx| {
+    ui.session(|session, w, cx| {
+        session.composer.draft.update(cx, |f, cx| {
             assert_eq!(f.items.len(), 2);
             assert_eq!(f.text, format!("👩‍💻{OBJECT}{OBJECT}"));
             f.replace_and_mark_text_in_range(Some(5..6), "zh", None, w, cx);
@@ -110,7 +111,7 @@ fn inline_cut_paste_undo_and_ime(cx: &mut TestAppContext) {
         });
     });
     ui.cx.simulate_keystrokes("secondary-z");
-    ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).items.len(), 2));
+    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).items.len(), 2));
 }
 
 #[gpui::test]
@@ -119,25 +120,26 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("response.md");
     let answer = "**Result** 中文\n\n".repeat(100);
-    ui.chat(|chat, _, cx| {
-        chat.root = temp.path().to_path_buf();
-        let mut frame = chat.frame.clone();
-        let mut first = Row::new(RowKind::Assistant, "# Introduction");
+    ui.session(|session, _, cx| {
+        session.root = temp.path().to_path_buf();
+        let mut frame = session.frame.clone();
+        let mut first = Block::new(BlockKind::Assistant, "# Introduction");
         first.message_index = Some(3);
-        let mut last = Row::new(RowKind::Assistant, answer.clone());
+        let mut last = Block::new(BlockKind::Assistant, answer.clone());
         last.message_index = Some(3);
-        Arc::make_mut(&mut frame.history).rows = vec![
-            Arc::new(Row::new(RowKind::User, "Question")),
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Question")),
             Arc::new(first),
-            Arc::new(Row::new(RowKind::Thinking(None), "secret")),
+            Arc::new(Block::new(BlockKind::Thinking(None), "secret")),
             Arc::new(last),
         ];
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
-    ui.chat(|chat, _, _| {
-        assert!(chat.activity.len() > 5);
-        chat.activity
-            .toggle_answer(3, &chat.frame.history.rows, &chat.list);
+    ui.session(|session, _, _| {
+        assert!(session.activity.len() > 5);
+        session
+            .activity
+            .toggle_answer(3, &session.frame.history.blocks, &session.list);
     });
     assert!(ui.cx.debug_bounds("folded-answer-3").is_some());
     assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
@@ -157,9 +159,9 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
         format!("# Introduction\n\n{answer}")
     );
     click(&mut ui, "fold-answer-3");
-    ui.chat(|chat, _, _| {
-        assert!(chat.activity.len() > 5);
-        assert!(!chat.activity.collapsed(3));
+    ui.session(|session, _, _| {
+        assert!(session.activity.len() > 5);
+        assert!(!session.activity.collapsed(3));
     });
 }
 
@@ -172,12 +174,12 @@ fn inline_media_requires_explicit_remote_load(cx: &mut TestAppContext) {
         include_bytes!("../../../tests/scenarios/button.png"),
     )
     .unwrap();
-    ui.chat(|chat, _, cx| {
-        chat.root = temp.path().to_path_buf();
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        session.root = temp.path().to_path_buf();
+        let mut frame = session.frame.clone();
         let body = "![local](pic.png)\n\n![network](https://example.invalid/pic.png)";
-        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, body))];
-        chat.update(frame, cx);
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, body))];
+        session.update(frame, cx);
     });
     ui.cx.run_until_parked();
     ui.step(|_, _, _| {});
@@ -191,10 +193,10 @@ fn inline_media_requires_explicit_remote_load(cx: &mut TestAppContext) {
 fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.chat(|chat, w, cx| {
-        chat.tx = tx;
-        chat.frame.levels.provider.has_api_key = true;
-        chat.composer.draft.update(cx, |f, cx| {
+    ui.session(|session, w, cx| {
+        session.tx = tx;
+        session.frame.levels.provider.has_api_key = true;
+        session.composer.draft.update(cx, |f, cx| {
             f.focus.focus(w, cx);
         });
     });
@@ -203,13 +205,13 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
     ui.cx
         .write_to_clipboard(gpui::ClipboardItem::new_string(short.into()));
     ui.cx.simulate_keystrokes("secondary-v");
-    ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).text, short));
+    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).text, short));
     ui.cx.simulate_keystrokes("secondary-a");
     ui.cx
         .write_to_clipboard(gpui::ClipboardItem::new_string(long.clone()));
     ui.cx.simulate_keystrokes("secondary-v");
-    ui.chat(|chat, _, cx| {
-        let f = chat.composer.draft.read(cx);
+    ui.session(|session, _, cx| {
+        let f = session.composer.draft.read(cx);
         assert_eq!(f.text, OBJECT);
         assert!(matches!(&f.items[0].item,InlineItem::Paste{text,lines:10} if text.as_ref()==long));
     });
@@ -222,7 +224,7 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
     });
     click(&mut ui, "edit-paste");
     ui.advance_frame(320);
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         assert!(c.composer.expanded);
         let field = c.composer.draft.read(cx);
         assert_eq!(field.text, long);
@@ -230,12 +232,12 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
         assert!(field.focus.is_focused(w));
     });
     ui.cx.simulate_keystrokes("secondary-z escape");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, OBJECT));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, OBJECT));
     ui.cx.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), long);
     ui.cx.simulate_keystrokes("backspace secondary-z");
-    ui.chat(|chat, _, cx| {
-        chat.send(cx);
+    ui.session(|session, _, cx| {
+        session.send(cx);
         let Command::Submit {
             input: oven_app::Input::Chat(text),
         } = rx.try_recv().unwrap()
@@ -243,8 +245,8 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
             panic!()
         };
         assert_eq!(text, long);
-        chat.settle_submission(true, 0, &[], cx);
-        let field = chat.composer.draft.read(cx);
+        session.settle_submission(true, 0, &[], cx);
+        let field = session.composer.draft.read(cx);
         assert!(matches!(
             &field.items[0].item,
             InlineItem::Paste { lines: 10, .. }
@@ -254,8 +256,8 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
     ui.cx
         .write_to_clipboard(gpui::ClipboardItem::new_string("甲".repeat(4097)));
     ui.cx.simulate_keystrokes("secondary-v");
-    ui.chat(|chat, _, cx| {
-        let f = chat.composer.draft.read(cx);
+    ui.session(|session, _, cx| {
+        let f = session.composer.draft.read(cx);
         assert!(matches!(
             &f.items[0].item,
             InlineItem::Paste { lines: 1, .. }
@@ -275,8 +277,8 @@ fn inline_long_paste_preserves_every_line_and_restores(cx: &mut TestAppContext) 
 fn inline_async_order_and_ime(cx: &mut TestAppContext) {
     use crate::ui::input::inline::Fragment;
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, w, cx| {
-        chat.composer.draft.update(cx, |f, cx| {
+    ui.session(|session, w, cx| {
+        session.composer.draft.update(cx, |f, cx| {
             f.set("前".into(), cx);
             let a = f.begin_import(None);
             let b = f.begin_import(None);
@@ -296,7 +298,8 @@ fn inline_async_order_and_ime(cx: &mut TestAppContext) {
             f.finish_import(a, Ok(first), cx);
             assert!(f.items.is_empty());
             f.replace_text_in_range(None, "后", w, cx);
-            let oven_app::Input::Chat(text) = f.fragment(0..f.text.len()).input(&chat.root) else {
+            let oven_app::Input::Chat(text) = f.fragment(0..f.text.len()).input(&session.root)
+            else {
                 panic!()
             };
             assert_eq!(text, "前@\"a\" @\"b\"后");
@@ -309,8 +312,8 @@ fn inline_async_order_and_ime(cx: &mut TestAppContext) {
 fn inline_wraps_without_overlapping_at_minimum_size(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_resize(crate::minimum_size());
-    ui.chat(|chat, w, cx| {
-        chat.composer.draft.update(cx, |f, cx| {
+    ui.session(|session, w, cx| {
+        session.composer.draft.update(cx, |f, cx| {
             f.focus.focus(w, cx);
             f.set("中👩‍💻文".repeat(3), cx);
             for _ in 0..5 {
@@ -340,10 +343,10 @@ fn inline_wraps_without_overlapping_at_minimum_size(cx: &mut TestAppContext) {
 #[gpui::test]
 fn copying_selected_text_dismisses_actions_and_restarts_feedback(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, "alpha beta"))];
-        chat.update(frame, cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "alpha beta"))];
+        session.update(frame, cx);
     });
     for context_menu in [false, true] {
         let pos = ui.cx.debug_bounds("text-0-0-0").unwrap().origin + point(px(4.), px(7.));
@@ -368,7 +371,7 @@ fn copying_selected_text_dismisses_actions_and_restarts_feedback(cx: &mut TestAp
             cx.read_from_clipboard().unwrap().text().as_deref(),
             Some("alpha")
         );
-        ui.chat(|chat, _, _| assert!(!chat.reading.has_anchor()));
+        ui.session(|session, _, _| assert!(!session.reading.has_anchor()));
         assert!(ui.cx.debug_bounds("selection-copy").is_none());
         assert!(ui.cx.debug_bounds("copied-toast").is_some());
         ui.advance_frame(900);
@@ -382,7 +385,7 @@ fn copying_selected_text_dismisses_actions_and_restarts_feedback(cx: &mut TestAp
 fn rich_draft_formats_and_sends_the_same_markdown_when_expanded(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         c.tx = tx;
         c.frame.levels.provider.has_api_key = true;
         c.composer.draft.update(cx, |f, cx| {
@@ -392,7 +395,7 @@ fn rich_draft_formats_and_sends_the_same_markdown_when_expanded(cx: &mut TestApp
     });
     ui.cx.simulate_keystrokes("secondary-a");
     click(&mut ui, "format-bold");
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         let draft = c.composer.draft.read(cx);
         assert_eq!(draft.text, "**需求🦀**");
         assert_eq!(&draft.text[draft.selection()], "需求🦀");
@@ -405,13 +408,13 @@ fn rich_draft_formats_and_sends_the_same_markdown_when_expanded(cx: &mut TestApp
     click(&mut ui, "format-task");
     ui.cx.simulate_input("支持导出");
     ui.cx.simulate_keystrokes("escape");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert!(!c.composer.expanded);
         assert_eq!(c.composer.draft.read(cx).text, "**需求🦀**\n- [ ] 支持导出");
         assert!(c.submission().is_none());
     });
     ui.cx.simulate_keystrokes("secondary-z secondary-z");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "**需求🦀**\n"));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "**需求🦀**\n"));
     ui.cx
         .simulate_keystrokes("secondary-shift-z secondary-shift-z");
     click(&mut ui, "expand-composer");
@@ -421,7 +424,7 @@ fn rich_draft_formats_and_sends_the_same_markdown_when_expanded(cx: &mut TestApp
     assert!(matches!(rx.try_recv(), Ok(Command::Submit {
         input: oven_app::Input::Chat(text)
     }) if text == "**需求🦀**\n- [ ] 支持导出"));
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert!(!c.composer.expanded);
         assert!(c.composer.draft.read(cx).text.is_empty());
     });
@@ -430,7 +433,7 @@ fn rich_draft_formats_and_sends_the_same_markdown_when_expanded(cx: &mut TestApp
 #[gpui::test]
 fn rich_draft_preserves_items_and_composition_across_modes(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         c.composer.draft.update(cx, |f, cx| {
             f.set("## **标题**\n".into(), cx);
             f.insert_item(InlineItem::Quote("原文".into()), cx);
@@ -441,13 +444,13 @@ fn rich_draft_preserves_items_and_composition_across_modes(cx: &mut TestAppConte
     ui.advance_frame(320);
     ui.cx.simulate_keystrokes("secondary-a");
     click(&mut ui, "format-bullet");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.text, format!("- ## **标题**\n- {OBJECT}"));
         assert_eq!(f.items[0].at, f.text.find(OBJECT).unwrap());
     });
     ui.cx.simulate_keystrokes("secondary-z end");
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         c.composer.draft.update(cx, |f, cx| {
             assert_eq!(f.text, format!("## **标题**\n{OBJECT}"));
             f.replace_and_mark_text_in_range(None, "拼", None, w, cx);
@@ -455,7 +458,7 @@ fn rich_draft_preserves_items_and_composition_across_modes(cx: &mut TestAppConte
     });
     click(&mut ui, "format-bold");
     ui.cx.simulate_keystrokes("secondary-enter");
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         assert!(c.composer.expanded);
         c.composer.draft.update(cx, |f, cx| {
             assert_eq!(f.text, format!("## **标题**\n{OBJECT}拼"));
@@ -464,7 +467,7 @@ fn rich_draft_preserves_items_and_composition_across_modes(cx: &mut TestAppConte
     });
     ui.cx.simulate_keystrokes("escape");
     click(&mut ui, "remove-quote-0");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.text, "## **标题**\n拼音");
         assert!(f.items.is_empty());
@@ -480,15 +483,15 @@ fn markdown_source_is_opt_in_and_keeps_the_selection(cx: &mut TestAppContext) {
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     click(&mut ui, "markdown-source");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.selection(), 0..7);
     });
     ui.cx.simulate_keystrokes("end left");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).caret(), Some(6)));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).caret(), Some(6)));
     click(&mut ui, "markdown-source");
     ui.cx.simulate_keystrokes("end left");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.caret(), Some(4));
         assert_eq!(f.text, "**abc**");
@@ -507,13 +510,13 @@ fn draft_shortcuts_only_format_selected_text(cx: &mut TestAppContext) {
         ("secondary-e", "`中文🦀`"),
     ] {
         ui.cx.simulate_keystrokes(key);
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let draft = c.composer.draft.read(cx);
             assert_eq!(draft.text, expected);
             assert_eq!(&draft.text[draft.selection()], "中文🦀");
         });
         ui.cx.simulate_keystrokes(key);
-        ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "中文🦀"));
+        ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "中文🦀"));
     }
     ui.step(|d, _, _| assert_eq!(d.sidebar.open, open));
     ui.cx.simulate_keystrokes("end secondary-b");
@@ -526,16 +529,16 @@ fn numbered_draft_continues_and_converts_in_one_undo_step(cx: &mut TestAppContex
     ui.cx.simulate_input("甲\n乙");
     ui.cx.simulate_keystrokes("secondary-a");
     click(&mut ui, "format-ordered");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. 甲\n2. 乙"));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. 甲\n2. 乙"));
     click(&mut ui, "format-task");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "- [ ] 甲\n- [ ] 乙"));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "- [ ] 甲\n- [ ] 乙"));
     ui.cx.simulate_keystrokes("secondary-z end");
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     ui.cx.simulate_keystrokes("enter");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. 甲\n2. 乙\n3. "));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. 甲\n2. 乙\n3. "));
     ui.cx.simulate_keystrokes("enter");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. 甲\n2. 乙\n"));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. 甲\n2. 乙\n"));
 }
 
 #[gpui::test]
@@ -569,7 +572,7 @@ fn markdown_toolbar_fits_both_themes_and_source_preserves_unicode(cx: &mut TestA
             }
             ui.cx.simulate_keystrokes("secondary-a");
             click(&mut ui, "markdown-source");
-            ui.chat(|c, _, cx| {
+            ui.session(|c, _, cx| {
                 let f = c.composer.draft.read(cx);
                 assert_eq!(&f.text[f.selection()], raw);
             });
@@ -585,9 +588,9 @@ fn enter_after_formatted_list_text_keeps_closing_markers_on_the_line(cx: &mut Te
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     ui.cx.simulate_keystrokes("left right enter");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. **好**\n2. "));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. **好**\n2. "));
     ui.cx.simulate_keystrokes("secondary-z shift-enter");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. **好**\n"));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "1. **好**\n"));
 }
 
 #[gpui::test]
@@ -599,7 +602,7 @@ fn heading_menu_changes_level_and_returns_to_body_without_losing_selection(
     ui.cx.simulate_keystrokes("secondary-a");
     click(&mut ui, "format-heading");
     click(&mut ui, "format-heading-1");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.text, "# 标题🦀");
         assert_eq!(&f.text[f.selection()], "标题🦀");
@@ -613,7 +616,7 @@ fn heading_menu_changes_level_and_returns_to_body_without_losing_selection(
     ] {
         click(&mut ui, "format-heading");
         click(&mut ui, button);
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let f = c.composer.draft.read(cx);
             assert_eq!(f.text, expected);
             assert_eq!(&f.text[f.selection()], "标题🦀");
@@ -622,11 +625,11 @@ fn heading_menu_changes_level_and_returns_to_body_without_losing_selection(
     ui.cx.simulate_keystrokes("secondary-z");
     click(&mut ui, "format-heading");
     ui.cx.simulate_keystrokes("down enter");
-    ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "### 标题🦀"));
+    ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).text, "### 标题🦀"));
     click(&mut ui, "format-heading");
     ui.cx.simulate_keystrokes("escape");
     assert!(ui.cx.debug_bounds("format-heading-1").is_none());
-    ui.chat(|c, _, _| assert!(c.composer.expanded));
+    ui.session(|c, _, _| assert!(c.composer.expanded));
 }
 
 #[gpui::test]
@@ -638,7 +641,7 @@ fn dragging_past_the_left_edge_includes_the_first_character(cx: &mut TestAppCont
             click(&mut ui, "expand-composer");
             ui.advance_frame(320);
         }
-        let (bounds, second) = ui.chat(|c, w, cx| {
+        let (bounds, second) = ui.session(|c, w, cx| {
             c.composer.draft.update(cx, |f, cx| {
                 let bounds = f.bounds();
                 let second = f.bounds_for_range(6..7, bounds, w, cx).unwrap();
@@ -649,17 +652,17 @@ fn dragging_past_the_left_edge_includes_the_first_character(cx: &mut TestAppCont
         let outside = point(bounds.left() - px(48.), start.y);
         ui.cx.simulate_mouse_down(start, Left, Default::default());
         ui.cx.simulate_mouse_move(second, Left, Default::default());
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let f = c.composer.draft.read(cx);
             assert_eq!(&f.text[f.selection()], "头");
         });
         ui.cx.simulate_mouse_move(outside, Left, Default::default());
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let f = c.composer.draft.read(cx);
             assert_eq!(&f.text[f.selection()], "开头");
         });
         ui.cx.simulate_mouse_up(outside, Left, Default::default());
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let f = c.composer.draft.read(cx);
             assert_eq!(&f.text[f.selection()], "开头");
         });
@@ -670,30 +673,30 @@ fn dragging_past_the_left_edge_includes_the_first_character(cx: &mut TestAppCont
 fn drag_from_composer_padding_selects_the_whole_line(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_input("第一行\nHello🦀");
-    let bounds = ui.chat(|c, _, cx| c.composer.draft.read(cx).bounds());
+    let bounds = ui.session(|c, _, cx| c.composer.draft.read(cx).bounds());
     let card = ui.cx.debug_bounds("composer").unwrap();
     let left = point(card.left() + px(6.), bounds.top() + px(31.));
     let end = point(bounds.left() + px(160.), left.y);
     ui.cx.simulate_mouse_down(left, Left, Default::default());
     ui.cx.simulate_mouse_move(end, Left, Default::default());
     ui.cx.simulate_mouse_up(end, Left, Default::default());
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(&f.text[f.selection()], "Hello🦀");
     });
 }
 
 #[gpui::test]
-fn answer_links_open_project_documents(cx: &mut TestAppContext) {
+fn answer_links_open_workspace_documents(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let tmp = tempfile::tempdir().unwrap();
     let name = "项目 notes.md";
     std::fs::write(tmp.path().join(name), "hello").unwrap();
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         c.root = tmp.path().to_path_buf();
         let mut frame = c.frame.clone();
-        frame.live = vec![Arc::new(Row::new(
-            RowKind::Assistant,
+        frame.live = vec![Arc::new(Block::new(
+            BlockKind::Assistant,
             "[说明](./项目%20notes.md#L1)",
         ))];
         c.update(frame, cx);
@@ -701,7 +704,7 @@ fn answer_links_open_project_documents(cx: &mut TestAppContext) {
     let pos = ui.cx.debug_bounds("text-0-0-0").unwrap().origin + point(px(5.), px(8.));
     ui.cx.simulate_click(pos, Default::default());
     ui.cx.run_until_parked();
-    ui.chat(|c, _, _| {
+    ui.session(|c, _, _| {
         assert!(c.dock.open);
         assert!(c.dock.active == Some(crate::desktop::Tool::Document(name.into())));
         assert_eq!(
@@ -714,12 +717,12 @@ fn answer_links_open_project_documents(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quote_identity_includes_location_and_survives_folding_and_undo(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let mut frame = c.frame.clone();
-        Arc::make_mut(&mut frame.history).rows = vec![
-            Arc::new(Row::new(RowKind::User, "question")),
-            Arc::new(Row::new(
-                RowKind::Assistant,
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "question")),
+            Arc::new(Block::new(
+                BlockKind::Assistant,
                 format!("same same\n\n{}", "more text\n\n".repeat(160)),
             )),
         ];
@@ -736,30 +739,31 @@ fn quote_identity_includes_location_and_survives_folding_and_undo(cx: &mut TestA
         });
         ui.cx.simulate_mouse_up(position, Left, Default::default());
         click(&mut ui, "selection-quote");
-        ui.chat(|c, _, cx| assert_eq!(c.composer.draft.read(cx).items.len(), count));
+        ui.session(|c, _, cx| assert_eq!(c.composer.draft.read(cx).items.len(), count));
     }
     click(&mut ui, "remove-quote-0");
-    ui.chat(|c, _, _| assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![5..9]));
+    ui.session(|c, _, _| assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![5..9]));
     ui.cx.simulate_keystrokes("secondary-z");
-    ui.chat(|c, _, _| {
+    ui.session(|c, _, _| {
         assert_eq!(c.reading.markers((1, 0, 0), "same same"), vec![0..4, 5..9]);
-        c.activity.toggle_answer(1, &c.frame.history.rows, &c.list);
+        c.activity
+            .toggle_answer(1, &c.frame.history.blocks, &c.list);
     });
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     click(&mut ui, "quote-1");
     ui.advance_frame(320);
-    ui.chat(|c, _, _| assert!(!c.composer.expanded && !c.activity.collapsed(1)));
+    ui.session(|c, _, _| assert!(!c.composer.expanded && !c.activity.collapsed(1)));
     assert!(ui.cx.debug_bounds("text-1-0-0").unwrap().top() >= px(crate::ui::HEADER));
 }
 
 #[gpui::test]
 fn backward_quote_marks_only_selected_parts_and_falls_back_when_stale(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let mut frame = c.frame.clone();
-        frame.live = vec![Arc::new(Row::new(
-            RowKind::Assistant,
+        frame.live = vec![Arc::new(Block::new(
+            BlockKind::Assistant,
             "alpha **beta**\n\n中文 end",
         ))];
         c.update(frame, cx);
@@ -775,11 +779,11 @@ fn backward_quote_marks_only_selected_parts_and_falls_back_when_stale(cx: &mut T
     ui.cx.simulate_mouse_move(first, Left, Default::default());
     ui.cx.simulate_mouse_up(first, Left, Default::default());
     click(&mut ui, "selection-quote");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert_eq!(c.reading.markers((0, 0, 0), "alpha beta"), vec![6..10]);
         assert_eq!(c.reading.markers((0, 0, 1), "中文 end"), vec![0..6]);
         let mut frame = c.frame.clone();
-        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, "other body"))];
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "other body"))];
         c.update(frame, cx);
     });
     click(&mut ui, "quote-0");
@@ -794,15 +798,16 @@ fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppConte
         "## 工作区改动总结\n共 38 个文件修改，见 `README.md`。**{detail}**\n### 核心功能\n\n{}",
         "内容\n\n".repeat(24)
     );
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.history).rows = vec![
-            Arc::new(Row::new(RowKind::User, "变更")),
-            Arc::new(Row::new(RowKind::Assistant, source.clone())),
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "变更")),
+            Arc::new(Block::new(BlockKind::Assistant, source.clone())),
         ];
-        chat.update(frame, cx);
-        chat.activity
-            .toggle_answer(1, &chat.frame.history.rows, &chat.list);
+        session.update(frame, cx);
+        session
+            .activity
+            .toggle_answer(1, &session.frame.history.blocks, &session.list);
     });
     let folded = ui.cx.debug_bounds("folded-answer-1").unwrap();
     assert!(folded.size.height < px(150.));
@@ -821,10 +826,10 @@ fn folded_answer_renders_complete_markdown_before_clipping(cx: &mut TestAppConte
             ..Default::default()
         });
         ui.cx.simulate_mouse_up(position, Left, Default::default());
-        ui.chat(|c, _, _| assert_eq!(c.reading.selected(1), Some(expected.as_str())));
+        ui.session(|c, _, _| assert_eq!(c.reading.selected(1), Some(expected.as_str())));
     }
     click(&mut ui, "fold-answer-1");
-    ui.chat(|c, _, _| assert!(!c.activity.collapsed(1)));
+    ui.session(|c, _, _| assert!(!c.activity.collapsed(1)));
 }
 
 #[gpui::test]
@@ -833,7 +838,7 @@ fn expanded_typing_keeps_markdown_shortcuts_atomic(cx: &mut TestAppContext) {
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     let check = |ui: &mut Ui, expected: &str| {
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let f = c.composer.draft.read(cx);
             assert_eq!(f.text, expected);
             assert!(f.items.is_empty());
@@ -880,7 +885,7 @@ fn expanded_paste_and_source_mode_are_literal(cx: &mut TestAppContext) {
     ui.cx
         .write_to_clipboard(gpui::ClipboardItem::new_string(raw.into()));
     ui.cx.simulate_keystrokes("secondary-v");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.text, raw);
         assert!(f.items.is_empty());
@@ -891,7 +896,7 @@ fn expanded_paste_and_source_mode_are_literal(cx: &mut TestAppContext) {
     ui.cx.simulate_keystrokes("enter");
     ui.cx.simulate_input("```rs");
     ui.cx.simulate_keystrokes("enter");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert_eq!(
             c.composer.draft.read(cx).text,
             format!("{raw}\n[] \n```rs\n")
@@ -905,7 +910,7 @@ fn indent_and_undo_keep_attachments_and_ime_offsets(cx: &mut TestAppContext) {
     click(&mut ui, "expand-composer");
     ui.advance_frame(320);
     let raw = "# 标题\n- 一\n- **二** ";
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         c.composer.draft.update(cx, |f, cx| {
             f.set(raw.into(), cx);
             f.insert_item(
@@ -919,7 +924,7 @@ fn indent_and_undo_keep_attachments_and_ime_offsets(cx: &mut TestAppContext) {
         });
     });
     ui.cx.simulate_keystrokes("tab");
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         c.composer.draft.update(cx, |f, cx| {
             assert_eq!(f.items[0].at, raw.len() + 2);
             assert_eq!(f.caret(), Some(f.text.len()));
@@ -929,7 +934,7 @@ fn indent_and_undo_keep_attachments_and_ime_offsets(cx: &mut TestAppContext) {
     // Send just the key event. simulate_keystrokes would also simulate
     // the system committing a literal tab in place of the preedit.
     ui.cx.simulate_event(key("tab"));
-    ui.chat(|c, w, cx| {
+    ui.session(|c, w, cx| {
         c.composer.draft.update(cx, |f, cx| {
             assert!(f.composing());
             f.replace_text_in_range(None, "中", w, cx);
@@ -937,7 +942,7 @@ fn indent_and_undo_keep_attachments_and_ime_offsets(cx: &mut TestAppContext) {
         });
     });
     ui.cx.simulate_keystrokes("secondary-z secondary-z");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         let f = c.composer.draft.read(cx);
         assert_eq!(f.text, format!("{raw}{OBJECT}"));
         assert_eq!(f.items[0].at, raw.len());
@@ -950,9 +955,9 @@ fn custom_draft_keys_replace_old_dispatch_and_preserve_editing(cx: &mut TestAppC
     use oven_app::keybindings::{Client, Keymap};
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.chat(|chat, _, cx| {
-        chat.tx = tx;
-        chat.frame.levels.provider.has_api_key = true;
+    ui.session(|session, _, cx| {
+        session.tx = tx;
+        session.frame.levels.provider.has_api_key = true;
         let map = Keymap::parse(
             Client::Desktop,
             r#"[desktop]
@@ -971,10 +976,13 @@ fn custom_draft_keys_replace_old_dispatch_and_preserve_editing(cx: &mut TestAppC
         .simulate_keystrokes("secondary-a secondary-b secondary-shift-x");
     ui.step(|d, _, cx| {
         assert!(d.sidebar.open);
-        assert_eq!(d.active_chat().unwrap().composer.draft.read(cx).text, "One");
+        assert_eq!(
+            d.active_session().unwrap().composer.draft.read(cx).text,
+            "One"
+        );
     });
     ui.cx.simulate_keystrokes("secondary-k");
-    ui.chat(|chat, _, cx| assert_eq!(chat.composer.draft.read(cx).text, "**One**"));
+    ui.session(|session, _, cx| assert_eq!(session.composer.draft.read(cx).text, "**One**"));
     ui.cx.simulate_keystrokes("secondary-z end enter");
     ui.cx.simulate_input("Two");
     assert!(rx.try_recv().is_err());

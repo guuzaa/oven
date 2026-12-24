@@ -1,4 +1,6 @@
-use super::{Frame, History, Prompt, ResponseMetrics, Row, RowKind, history::HistoryCache, live};
+use super::{
+    Block, BlockKind, Frame, History, Prompt, ResponseMetrics, history::HistoryCache, live,
+};
 use crate::i18n::{Caption, Key};
 use oven_app::{
     AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
@@ -21,11 +23,11 @@ fn error_caption(message: &str) -> Arc<Caption> {
     )
 }
 
-fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Row>)]) -> Arc<History> {
+fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Block>)]) -> Arc<History> {
     let mut history = base.clone();
     for (at, row) in interrupted.iter().rev() {
-        if *at <= history.rows.len() {
-            history.rows.insert(*at, row.clone());
+        if *at <= history.blocks.len() {
+            history.blocks.insert(*at, row.clone());
         }
     }
     Arc::new(history)
@@ -37,8 +39,8 @@ pub struct Projection {
     step_usage: Option<ResponseMetrics>,
     history: HistoryCache,
     // Interrupted deltas belong to this window only, never to persisted history.
-    interrupted: Vec<(usize, Arc<Row>)>,
-    submitted: Option<(InputId, Arc<Row>)>,
+    interrupted: Vec<(usize, Arc<Block>)>,
+    submitted: Option<(InputId, Arc<Block>)>,
     // A scheduled prompt can start a turn or join an existing tool step.
     // Only a failed first request rolls back the prompt in the agent.
     scheduled: HashMap<InputId, u64>,
@@ -97,7 +99,7 @@ impl Projection {
         if frame.awaiting_turn
             && let Some((_, row)) = &self.submitted
         {
-            Arc::make_mut(&mut frame.history).rows.push(row.clone());
+            Arc::make_mut(&mut frame.history).blocks.push(row.clone());
         }
         frame
     }
@@ -141,7 +143,9 @@ impl Projection {
                         self.scheduled.remove(id);
                     }
                     live::finish_stream(&mut self.frame.live, None);
-                    self.frame.live.push(Row::new(RowKind::User, text).at(a.at));
+                    self.frame
+                        .live
+                        .push(Block::new(BlockKind::User, text).at(a.at));
                 }
                 AgentEvent::Turn(TurnEvent::StepStarted { model, .. }) => {
                     self.frame.recovering = false;
@@ -222,10 +226,10 @@ impl Projection {
 
     fn start_input(&mut self, queued: QueuedInput) {
         let row = match queued.input {
-            Input::Chat(text) | Input::Edit { text, .. } => Row::new(RowKind::User, text),
-            Input::Images { text, images } => Row::with_images(text, images),
+            Input::Chat(text) | Input::Edit { text, .. } => Block::new(BlockKind::User, text),
+            Input::Images { text, images } => Block::with_images(text, images),
             Input::Slash { name, args } => {
-                Row::new(RowKind::User, format!("/{name} {args}").trim_end())
+                Block::new(BlockKind::User, format!("/{name} {args}").trim_end())
             }
             _ => return,
         };
@@ -306,7 +310,7 @@ impl Projection {
                 frame.response = None;
             }
         }
-        self.history.refresh_page(current, &mut frame.history);
+        self.history.refresh_deferred(current, &mut frame.history);
         // A deferred prompt may already be running when the previous turn's
         // committed history arrives. Insert it after that history, once.
         if idle || starting {
@@ -327,15 +331,15 @@ impl Projection {
             let cancelled = idle && matches!(self.turn.end, Some(TurnEnd::Cancelled(_)));
             if cancelled
                 && let Some(last) = frame.live.last()
-                && last.kind == RowKind::Assistant
+                && last.kind == BlockKind::Assistant
                 && last.running
             {
                 self.interrupted.push((
-                    base.rows.len(),
-                    Arc::new(Row {
+                    base.blocks.len(),
+                    Arc::new(Block {
                         timestamp_ms: last.timestamp_ms,
                         model: last.model.clone(),
-                        ..Row::new(RowKind::Stopped, &last.body)
+                        ..Block::new(BlockKind::Stopped, &last.body)
                     }),
                 ));
             }
@@ -346,7 +350,7 @@ impl Projection {
             }
         }
         if starting && let Some((_, row)) = self.submitted.take() {
-            Arc::make_mut(&mut frame.history).rows.push(row);
+            Arc::make_mut(&mut frame.history).blocks.push(row);
         }
         if idle
             || frame.levels.session.id != current.levels.session.id

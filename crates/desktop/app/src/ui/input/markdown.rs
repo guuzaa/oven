@@ -122,7 +122,7 @@ impl Field {
                 SLOT,
             );
             if !source {
-                blocks = rich.page.sections(&self.text);
+                blocks = rich.index.sections(&self.text);
                 for (range, _) in &mut blocks {
                     *range = rich.mapping.visible(range.start)..rich.mapping.visible(range.end);
                 }

@@ -1,34 +1,34 @@
-use crate::desktop::{ChatId, Desktop, Key, Panel, runtime};
+use crate::desktop::{Desktop, Key, LocalSessionId, Panel, runtime};
 use gpui::{App, Context, PathPromptOptions};
 use std::path::PathBuf;
 
 impl Desktop {
-    pub(in crate::desktop) fn activate(&mut self, i: ChatId, cx: &mut Context<Self>) {
-        let Some(chat) = self.chats.get(&i) else {
+    pub(in crate::desktop) fn activate(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
+        let Some(session) = self.sessions.get(&i) else {
             return;
         };
         if self.active != Some(i)
-            && chat.read_only()
-            && let Some(retry) = &chat.retry_writer
+            && session.read_only()
+            && let Some(retry) = &session.retry_writer
         {
             retry.notify_one();
         }
         // Async opens already clear errors at start. A concurrent deletion can fail before attach.
         self.error = None;
         self.failed_open = None;
-        self.show_chat(i, cx);
+        self.show_session(i, cx);
     }
 
-    pub(super) fn show_chat(&mut self, i: ChatId, cx: &mut Context<Self>) {
-        let Some(chat) = self.chats.get_mut(&i) else {
+    pub(super) fn show_session(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
+        let Some(session) = self.sessions.get_mut(&i) else {
             return;
         };
-        if chat.pending().is_some() {
-            chat.switch_panel(Panel::Chat);
+        if session.pending().is_some() {
+            session.switch_panel(Panel::Session);
         }
         self.leave_memory();
         self.navigation.cancel();
-        if let Some(previous) = self.active_chat_mut() {
+        if let Some(previous) = self.active_session_mut() {
             previous.leave_settings(cx);
             previous.close_pickers()
         }
@@ -39,19 +39,23 @@ impl Desktop {
         self.menu = None;
         self.set_active(Some(i), cx);
         self.finish_onboarding(cx);
-        self.trim_chats(cx);
+        self.trim_sessions(cx);
         cx.notify();
     }
 
     pub(in crate::desktop) fn mark_active_read(&mut self, cx: &App) {
         if let Some(i) = self.active
-            && let Some(id) = self.chats[&i].frame.levels.session.id.as_deref()
+            && let Some(id) = self.sessions[&i].frame.levels.session.id.as_deref()
         {
             self.sidebar.mark_read(id, cx);
         }
     }
 
-    pub(in crate::desktop) fn set_active(&mut self, next: Option<ChatId>, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn set_active(
+        &mut self,
+        next: Option<LocalSessionId>,
+        cx: &mut Context<Self>,
+    ) {
         let previous = std::mem::replace(&mut self.active, next);
         self.mark_active_read(cx);
         if previous != next {
@@ -61,36 +65,36 @@ impl Desktop {
             self.pictures.clear(cx);
             for (id, visible) in [(previous, false), (next, true)] {
                 if let Some(sender) = id
-                    .and_then(|i| self.chats.get(&i))
+                    .and_then(|i| self.sessions.get(&i))
                     .and_then(|c| c.visible.as_ref())
                 {
                     sender.send_replace(visible);
                 }
             }
         }
-        self.workspace_return = None;
+        self.workbench_return = None;
         self.refocus = true;
         self.git_branch = None;
         let Some(id) = next else { return };
-        if self.chats[&id].tx.is_closed() {
-            self.reconnect_chat(id, cx);
+        if self.sessions[&id].tx.is_closed() {
+            self.reconnect_session(id, cx);
         }
         self.navigation.touch(id);
-        let root = self.chats[&id].root.clone();
+        let root = self.sessions[&id].root.clone();
         if self.sidebar.activate(&root) {
             self.load_history(vec![root.clone()], cx);
         }
         if previous
-            .and_then(|i| self.chats.get(&i))
+            .and_then(|i| self.sessions.get(&i))
             .is_none_or(|c| c.root != root)
         {
-            self.persist(runtime::Preference::Project(root), Key::RecentFailed, cx);
+            self.persist(runtime::Preference::Workspace(root), Key::RecentFailed, cx);
         }
         self.refresh_branch(id, cx);
     }
 
-    pub(super) fn refresh_branch(&mut self, i: ChatId, cx: &mut Context<Self>) {
-        let root = self.chats[&i].root.clone();
+    pub(super) fn refresh_branch(&mut self, i: LocalSessionId, cx: &mut Context<Self>) {
+        let root = self.sessions[&i].root.clone();
         self.branch_revision += 1;
         let revision = self.branch_revision;
         let job = self
@@ -104,11 +108,11 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn switch_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::desktop) fn switch_workspace(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let root = root.canonicalize().unwrap_or(root);
         if let Some(i) = self
             .navigation
-            .most_recent(|id| self.chats[&id].root == root)
+            .most_recent(|id| self.sessions[&id].root == root)
         {
             self.activate(i, cx)
         } else {
@@ -128,7 +132,7 @@ impl Desktop {
             let _ = view.update(cx, |s, cx| match picked {
                 Ok(Ok(Some(mut paths))) => {
                     if let Some(root) = paths.pop() {
-                        s.switch_project(root, cx)
+                        s.switch_workspace(root, cx)
                     }
                 }
                 Ok(Err(e)) => {

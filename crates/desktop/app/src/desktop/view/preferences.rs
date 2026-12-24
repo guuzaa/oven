@@ -17,7 +17,7 @@ impl Desktop {
                 .general
                 .element(self, w, cx, div().flex_1().min_h_0()),
             Some(Section::Memory)
-                if self.active_chat().is_some_and(|c| {
+                if self.active_session().is_some_and(|c| {
                     c.notes.selected.is_none() && !c.notes.busy && c.notes.error.is_none()
                 }) =>
             {
@@ -41,49 +41,49 @@ impl Desktop {
 
     pub(super) fn settings_dialog(&self, w: &Window, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
-        let (title, content, back) = if let Some(c) = self.active_chat().filter(|c| c.in_settings())
-        {
-            match c.panel() {
-                Panel::Providers => (Key::Providers, self.providers(w, c, cx), true),
-                Panel::Models => (Key::Models, self.models(w, c, cx), true),
-                Panel::Setup => (Key::Configure, self.setup(w, c, cx), true),
-                _ => unreachable!("unexpected settings panel"),
-            }
-        } else if let Some(id) = self.memory_chat() {
-            let c = &self.chats[&id];
-            let n = &c.notes;
-            (
-                Key::Memory,
-                self.note_detail(c, n.selected?, w, cx),
-                n.editing && !n.importing,
-            )
-        } else if self.preferences.section == Some(Section::Keybindings) {
-            let editor = self
-                .preferences
-                .shortcuts
-                .as_ref()
-                .filter(|e| e.dialog_open())?;
-            let title = match editor.target {
-                Some((id, slot)) if slot == editor.map.keys(id).len() => Key::ShortcutAdd,
-                Some(_) => Key::ShortcutEdit,
-                None if editor.capture.is_some() => Key::ShortcutFind,
-                None => Key::Shortcuts,
+        let (title, content, back) =
+            if let Some(c) = self.active_session().filter(|c| c.in_settings()) {
+                match c.panel() {
+                    Panel::Providers => (Key::Providers, self.providers(w, c, cx), true),
+                    Panel::Models => (Key::Models, self.models(w, c, cx), true),
+                    Panel::Setup => (Key::Configure, self.setup(w, c, cx), true),
+                    _ => unreachable!("unexpected settings panel"),
+                }
+            } else if let Some(id) = self.memory_session() {
+                let c = &self.sessions[&id];
+                let n = &c.notes;
+                (
+                    Key::Memory,
+                    self.note_detail(c, n.selected?, w, cx),
+                    n.editing && !n.importing,
+                )
+            } else if self.preferences.section == Some(Section::Keybindings) {
+                let editor = self
+                    .preferences
+                    .shortcuts
+                    .as_ref()
+                    .filter(|e| e.dialog_open())?;
+                let title = match editor.target {
+                    Some((id, slot)) if slot == editor.map.keys(id).len() => Key::ShortcutAdd,
+                    Some(_) => Key::ShortcutEdit,
+                    None if editor.capture.is_some() => Key::ShortcutFind,
+                    None => Key::Shortcuts,
+                };
+                (title, self.shortcut_change(editor, cx), false)
+            } else if self.preferences.section == Some(Section::Mcp) {
+                let ext = self
+                    .preferences
+                    .extension
+                    .as_ref()
+                    .filter(|ext| ext.editing)?;
+                let title = match &ext.server {
+                    Some(form) if form.original.is_none() => Key::McpAdd,
+                    _ => Key::EditMcp,
+                };
+                (title, self.mcp_editor(ext, w, cx), false)
+            } else {
+                return None;
             };
-            (title, self.shortcut_change(editor, cx), false)
-        } else if self.preferences.section == Some(Section::Mcp) {
-            let ext = self
-                .preferences
-                .extension
-                .as_ref()
-                .filter(|ext| ext.editing)?;
-            let title = match &ext.server {
-                Some(form) if form.original.is_none() => Key::McpAdd,
-                _ => Key::EditMcp,
-            };
-            (title, self.mcp_editor(ext, w, cx), false)
-        } else {
-            return None;
-        };
         let header = bar()
             .h(px(48.))
             .flex_shrink_0()
@@ -195,7 +195,7 @@ impl Desktop {
             // The virtualized list owns its scroll view.
             Some(Section::Memory) => {
                 if let Some(id) = self.active {
-                    return page.child(self.notes_panel(w, &self.chats[&id], cx));
+                    return page.child(self.notes_panel(w, &self.sessions[&id], cx));
                 }
                 column().child(t.muted(self.t(Key::ChooseHint)))
             }
@@ -518,7 +518,7 @@ impl Desktop {
                 .flex_1()
                 .gap_1()
                 .child(self.t(Key::FontSize))
-                .child(t.muted(self.t(Key::ChatOnly))),
+                .child(t.muted(self.t(Key::SessionOnly))),
         );
         for delta in [-1i8, 1] {
             let (label, key) = if delta < 0 {
@@ -602,9 +602,9 @@ impl Desktop {
                         .bg(rgb(t.faint)),
                 );
             }
-            let chat = &self.chats[&i];
-            if !chat.frame.levels.provider.needs_setup() {
-                let picker = chat.model_picker("");
+            let session = &self.sessions[&i];
+            if !session.frame.levels.provider.needs_setup() {
+                let picker = session.model_picker("");
                 if !picker.groups.is_empty() {
                     model = model.child(self.model_groups(picker, true, cx));
                 }
@@ -720,7 +720,7 @@ impl Desktop {
         let Some(id) = self.active else {
             return content.child(t.muted(self.t(Key::ChooseHint)));
         };
-        let plugins = &self.chats[&id].frame.plugins;
+        let plugins = &self.sessions[&id].frame.plugins;
         if plugins.is_empty() {
             return content.child(t.muted(self.t(Key::NoPlugins)));
         }
@@ -771,14 +771,20 @@ impl Desktop {
         }))
     }
 
-    fn run_plugin_command(&mut self, id: ChatId, args: String, cx: &mut Context<Self>) {
-        self.chat_action(id, cx, |chat, _| {
-            chat.slash("plugins", args);
+    fn run_plugin_command(&mut self, id: LocalSessionId, args: String, cx: &mut Context<Self>) {
+        self.session_action(id, cx, |session, _| {
+            session.slash("plugins", args);
         });
         cx.notify();
     }
 
-    fn confirm_plugin_off(&self, id: ChatId, name: &str, w: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_plugin_off(
+        &self,
+        id: LocalSessionId,
+        name: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let args = format!("disable {name}");
         self.confirm_warning(
             Key::ConfirmPluginOff,

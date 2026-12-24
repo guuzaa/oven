@@ -27,7 +27,7 @@ fn effort_options(support: &EffortSupport) -> impl Iterator<Item = (ReasoningEff
 }
 
 impl Desktop {
-    pub(super) fn model_trigger(&self, c: &Chat, cx: &Context<Self>) -> HoverMenu {
+    pub(super) fn model_trigger(&self, c: &Session, cx: &Context<Self>) -> HoverMenu {
         let t = self.theme;
         let open = c.model_menu;
         let session = self.active.unwrap();
@@ -57,7 +57,7 @@ impl Desktop {
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
                     if s.active == Some(session) && !open {
-                        s.chats.get_mut(&session).unwrap().open_model_menu(cx);
+                        s.sessions.get_mut(&session).unwrap().open_model_menu(cx);
                         s.refocus = true;
                         cx.notify();
                     }
@@ -86,7 +86,7 @@ impl Desktop {
                     .w(px(30.))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.active == Some(id) {
-                            s.chats.get_mut(&id).unwrap().model_cursor = Some(model.clone());
+                            s.sessions.get_mut(&id).unwrap().model_cursor = Some(model.clone());
                             cx.notify();
                         }
                     })),
@@ -97,7 +97,7 @@ impl Desktop {
 
     fn effort_menu(
         &self,
-        c: &Chat,
+        c: &Session,
         m: &ModelChoice,
         active: bool,
         cx: &Context<Self>,
@@ -124,8 +124,8 @@ impl Desktop {
                     }
                 });
             rows = rows.child(
-                self.action(word, self.t(label), false, cx, move |chat, _| {
-                    chat.select_model(arg.clone())
+                self.action(word, self.t(label), false, cx, move |session, _| {
+                    session.select_model(arg.clone())
                 })
                 .justify_start()
                 .aria_selected(checked)
@@ -166,7 +166,7 @@ impl Desktop {
         )
     }
 
-    pub(super) fn model_menu(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn model_menu(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let picker = c.model_picker(&c.model.read(cx).text);
         let target = c.model_cursor.as_deref().unwrap_or(picker.active);
@@ -189,11 +189,15 @@ impl Desktop {
             .child(Icon::Search.draw(16.).text_color(rgb(t.muted)))
             .child(div().flex_1().min_w_0().child(c.model.clone()))
             .when(custom, |b| {
-                b.child(
-                    self.action("use-model-id", self.t(Key::Switch), true, cx, |chat, cx| {
-                        chat.select_model(chat.model.read(cx).text.trim().to_owned())
-                    }),
-                )
+                b.child(self.action(
+                    "use-model-id",
+                    self.t(Key::Switch),
+                    true,
+                    cx,
+                    |session, cx| {
+                        session.select_model(session.model.read(cx).text.trim().to_owned())
+                    },
+                ))
             });
         let list = column()
             .flex_1()

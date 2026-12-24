@@ -3,7 +3,6 @@ mod hover_toggle;
 use hover_toggle::{HoverMenu, HoverToggle, ToggleIcon, branch_arrow, clipped_label, menu_arrow};
 mod composer;
 pub(super) use composer::TextPreview;
-pub(super) mod conversation;
 mod glass;
 mod header;
 pub(super) mod layout;
@@ -14,15 +13,16 @@ mod notifications;
 mod onboarding;
 mod preferences;
 mod regions;
+pub(super) mod session_view;
 pub(super) use regions::Regions;
 mod sidebar;
 pub(in crate::desktop) mod transcript;
 mod usage;
-mod workspace;
+mod workbench;
 
 use super::commands::bindings;
 use super::*;
-use crate::model::{Row, RowKind};
+use crate::model::{Block, BlockKind};
 use crate::ui::{self, Icon, Theme, bar, column, heading};
 use oven_app::AgentMode;
 use oven_app::keybindings::Shortcut;
@@ -42,7 +42,7 @@ fn local_timestamp(ms: u64, format: &str) -> Option<String> {
 
 #[derive(Clone, Copy, PartialEq)]
 struct TranscriptContext {
-    chat: ChatId,
+    session: LocalSessionId,
     panel: Panel,
     lang: Locale,
     theme: Theme,
@@ -80,13 +80,13 @@ impl Desktop {
 }
 
 impl TranscriptContext {
-    fn current(self, desktop: &mut Desktop) -> Option<&mut Chat> {
-        if desktop.active != Some(self.chat) {
+    fn current(self, desktop: &mut Desktop) -> Option<&mut Session> {
+        if desktop.active != Some(self.session) {
             return None;
         }
         desktop
-            .chats
-            .get_mut(&self.chat)
+            .sessions
+            .get_mut(&self.session)
             .filter(|c| c.shows(self.panel))
     }
 }
@@ -101,7 +101,7 @@ impl Desktop {
         label: impl Into<SharedString>,
         primary: bool,
         cx: &Context<Self>,
-        action: impl Fn(&mut Chat, &mut App) + 'static,
+        action: impl Fn(&mut Session, &mut App) + 'static,
     ) -> Stateful<Div> {
         self.bind_action(self.theme.button(id, label, primary), cx, action)
     }
@@ -110,16 +110,17 @@ impl Desktop {
         &self,
         button: Stateful<Div>,
         cx: &Context<Self>,
-        action: impl Fn(&mut Chat, &mut App) + 'static,
+        action: impl Fn(&mut Session, &mut App) + 'static,
     ) -> Stateful<Div> {
         let i = self.active.unwrap();
         button.on_click(cx.listener(move |s, _, w, cx| {
             if s.active != Some(i) {
                 return;
             }
-            let focused_dock = s.chats[&i].dock.focus.contains_focused(w, cx);
-            s.chat_action(i, cx, &action);
-            if focused_dock && s.chats[&i].dock.open && s.chats[&i].panel() == Panel::Chat {
+            let focused_dock = s.sessions[&i].dock.focus.contains_focused(w, cx);
+            s.session_action(i, cx, &action);
+            if focused_dock && s.sessions[&i].dock.open && s.sessions[&i].panel() == Panel::Session
+            {
                 s.refocus = false;
             }
             cx.notify();
@@ -165,9 +166,9 @@ impl Desktop {
         let page = rgb(self.theme.page);
         #[cfg(target_os = "macos")]
         {
-            let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
-            if workspace.accessibilityDisplayShouldReduceTransparency()
-                || workspace.accessibilityDisplayShouldIncreaseContrast()
+            let system = objc2_app_kit::NSWorkspace::sharedWorkspace();
+            if system.accessibilityDisplayShouldReduceTransparency()
+                || system.accessibilityDisplayShouldIncreaseContrast()
             {
                 return page;
             }
@@ -219,8 +220,8 @@ impl Desktop {
             )
     }
 
-    fn project_panels(&self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
-        let mut main = self.main_panel(w, self.active_chat(), cx);
+    fn workspace_panels(&self, root: Div, w: &Window, cx: &Context<Self>) -> Div {
+        let mut main = self.main_panel(w, self.active_session(), cx);
         let dock = self.dock_view(w, cx);
         if self.dock_overlay(w) {
             main = main
@@ -248,40 +249,41 @@ impl Desktop {
             .children(dock)
     }
 
-    fn main_panel(&self, w: &Window, active: Option<&Chat>, cx: &Context<Self>) -> Div {
+    fn main_panel(&self, w: &Window, active: Option<&Session>, cx: &Context<Self>) -> Div {
         let mut main = self.panel_surface();
-        if let Some(chat) = active {
-            let overlay = chat.background_panel() == Panel::Chat && !chat.show_empty_chat();
+        if let Some(session) = active {
+            let overlay =
+                session.background_panel() == Panel::Session && !session.show_empty_session();
             let header = self.header_layer(
                 self.regions.header.element(self, w, cx, div().size_full()),
-                overlay.then(|| chat.reading.glass.clone()),
+                overlay.then(|| session.reading.glass.clone()),
             );
-            let workspace = self.workspace(w, chat, cx);
+            let content = self.session_content(w, session, cx);
             main = if overlay {
-                main.child(workspace).child(header)
+                main.child(content).child(header)
             } else {
-                main.child(header).child(workspace)
+                main.child(header).child(content)
             };
         } else if !self.navigation.loading() {
             main = main.child(self.welcome(cx));
         }
         main.when(self.navigation.loading() || self.branching, |b| {
-            b.child(self.loading_chat(w, cx))
+            b.child(self.loading_session(w, cx))
         })
     }
 
-    fn workspace(&self, w: &Window, chat: &Chat, cx: &Context<Self>) -> Div {
-        let content = match chat.background_panel() {
-            Panel::Providers => self.providers(w, chat, cx),
-            Panel::Setup => self.setup(w, chat, cx),
-            Panel::Models => self.models(w, chat, cx),
+    fn session_content(&self, w: &Window, session: &Session, cx: &Context<Self>) -> Div {
+        let content = match session.background_panel() {
+            Panel::Providers => self.providers(w, session, cx),
+            Panel::Setup => self.setup(w, session, cx),
+            Panel::Models => self.models(w, session, cx),
             Panel::Trace => column().flex_1().child(self.trace_panel(
-                chat,
+                session,
                 w.viewport_size().width - self.visible_sidebar(w),
                 w,
                 cx,
             )),
-            Panel::Patch => self.patch_panel(chat, cx),
+            Panel::Patch => self.patch_panel(session, cx),
             Panel::Files => column()
                 .flex_1()
                 .child(
@@ -292,27 +294,27 @@ impl Desktop {
                         .child(div().flex_1())
                         .child(self.patch_button(self.t(Key::GitDiff), cx)),
                 )
-                .child(self.messages(chat, cx)),
-            Panel::Chat => {
-                let composer = self.composer(w, chat, cx);
-                let body = if chat.show_empty_chat() {
-                    self.empty_chat(chat, cx).into_any_element()
+                .child(self.messages(session, cx)),
+            Panel::Session => {
+                let composer = self.composer(w, session, cx);
+                let body = if session.show_empty_session() {
+                    self.empty_session(session, cx).into_any_element()
                 } else {
-                    self.messages(chat, cx)
+                    self.messages(session, cx)
                 };
                 column().flex_1().child(body).child(composer)
             }
         };
-        let review = matches!(chat.background_panel(), Panel::Files | Panel::Trace);
+        let review = matches!(session.background_panel(), Panel::Files | Panel::Trace);
         let content = content.when(
             review
                 && w.viewport_size().height >= px(700.)
-                && chat.idle()
-                && chat.pending().is_none(),
-            |b| b.child(self.composer(w, chat, cx)),
+                && session.idle()
+                && session.pending().is_none(),
+            |b| b.child(self.composer(w, session, cx)),
         );
-        if review || chat.background_panel() == Panel::Chat {
-            return self.chat_workspace(w, chat, content, cx);
+        if review || session.background_panel() == Panel::Session {
+            return self.session_body(w, session, content, cx);
         }
         column()
             .flex_1()
@@ -327,21 +329,23 @@ impl Render for Desktop {
         let probe = self
             .render_check
             .as_mut()
-            .and_then(|check| check.paint_probe(self.active.map(|id| &self.chats[&id])));
+            .and_then(|check| check.paint_probe(self.active.map(|id| &self.sessions[&id])));
         if w.is_window_active()
             && !self.in_settings()
-            && self.active_chat().is_some_and(|c| c.panel() == Panel::Chat)
+            && self
+                .active_session()
+                .is_some_and(|c| c.panel() == Panel::Session)
         {
             self.mark_active_read(cx);
         }
         self.theme = crate::ui::current_theme(w, cx);
         let t = self.theme;
         self.sync_pictures(cx);
-        if let Some(chat) = self.active_chat_mut() {
-            chat.sync_quotes(cx);
+        if let Some(session) = self.active_session_mut() {
+            session.sync_quotes(cx);
         }
         self.advance_panels(w, cx);
-        self.sync_workspace_focus(w, cx);
+        self.sync_workbench_focus(w, cx);
         self.sync_trace(cx);
         self.restore_focus(w, cx);
         let visible = self.visible_sidebar(w);
@@ -372,13 +376,13 @@ impl Render for Desktop {
                     root.child(self.sidebar_frame(w, visible, cx))
                 });
             let root = if settings {
-                for chat in self.chats.values() {
-                    chat.dock.browser.hide();
+                for session in self.sessions.values() {
+                    session.dock.browser.hide();
                 }
                 root.debug_selector(|| "settings-page".into())
                     .child(self.settings_panel(w, cx))
             } else {
-                self.project_panels(root, w, cx)
+                self.workspace_panels(root, w, cx)
             };
             let root = root.when(
                 !cfg!(windows) && (settings || self.active.is_some()),

@@ -12,7 +12,7 @@ pub(super) enum Step {
     Welcome,
     Providers,
     Setup,
-    Project,
+    Workspace,
 }
 
 pub(super) struct Guide {
@@ -51,7 +51,7 @@ impl Guide {
             language_cursor: None,
             form,
             issue: None,
-            configured: step == Step::Project,
+            configured: step == Step::Workspace,
         }
     }
 
@@ -88,7 +88,7 @@ impl Desktop {
             Onboarding::Done => return,
             Onboarding::Welcome => Step::Welcome,
             Onboarding::Model => Step::Providers,
-            Onboarding::Project => Step::Project,
+            Onboarding::Workspace => Step::Workspace,
         };
         self.guide = Some(Box::new(Guide::new(step, cx)));
         self.refocus = true;
@@ -98,23 +98,26 @@ impl Desktop {
     }
 
     // A launch path may have opened synchronously or may still be resolving.
-    // Only retire the guide after the project has actually attached.
+    // Only retire the guide after the workspace has actually attached.
     pub(super) fn finish_onboarding(&mut self, cx: &mut Context<Self>) {
         let Some(guide) = self.guide.take() else {
             return;
         };
         self.remember_guide(Onboarding::Done, cx);
-        if guide.step != Step::Project
+        if guide.step != Step::Workspace
             && self
-                .active_chat()
+                .active_session()
                 .is_some_and(|c| c.frame.levels.provider.needs_setup())
         {
             self.open_panel(Panel::Providers, cx);
         }
     }
 
-    pub(super) fn choosing_project(&self) -> bool {
-        self.guide.as_ref().is_some_and(|g| g.step == Step::Project) && !self.navigation.loading()
+    pub(super) fn choosing_workspace(&self) -> bool {
+        self.guide
+            .as_ref()
+            .is_some_and(|g| g.step == Step::Workspace)
+            && !self.navigation.loading()
     }
 
     fn remember_guide(&self, state: Onboarding, cx: &mut Context<Self>) {
@@ -146,7 +149,7 @@ impl Desktop {
         let state = match step {
             Step::Welcome => Onboarding::Welcome,
             Step::Providers | Step::Setup => Onboarding::Model,
-            Step::Project => Onboarding::Project,
+            Step::Workspace => Onboarding::Workspace,
         };
         if step != Step::Setup {
             self.remember_guide(state, cx);
@@ -204,7 +207,7 @@ impl Desktop {
 
     pub(super) fn guide_next(&mut self, cx: &mut Context<Self>) {
         match self.guide.as_ref().map(|g| g.step) {
-            Some(Step::Providers | Step::Setup) => self.guide_step(Step::Project, cx),
+            Some(Step::Providers | Step::Setup) => self.guide_step(Step::Workspace, cx),
             _ => self.skip_guide(cx),
         }
     }
@@ -214,7 +217,7 @@ impl Desktop {
         match g.step {
             Step::Welcome => self.skip_guide(cx),
             Step::Providers => self.guide_step(Step::Welcome, cx),
-            Step::Setup | Step::Project => self.guide_step(Step::Providers, cx),
+            Step::Setup | Step::Workspace => self.guide_step(Step::Providers, cx),
         }
     }
 
@@ -302,19 +305,19 @@ impl Desktop {
             }
             Ok(()) => {
                 g.configured = true;
-                self.guide_step(Step::Project, cx);
+                self.guide_step(Step::Workspace, cx);
             }
         }
     }
 
     pub(super) fn guide_drop(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        if !self.choosing_project() {
+        if !self.choosing_workspace() {
             return;
         }
         if let [path] = paths
             && path.is_dir()
         {
-            self.switch_project(path.clone(), cx);
+            self.switch_workspace(path.clone(), cx);
         } else {
             self.failed_open = None;
             self.error = Some(Key::DropFolder.into());
@@ -345,14 +348,14 @@ impl Desktop {
                     self.guide_provider(p, cx);
                 }
             }
-            (Step::Project, "enter") => {
+            (Step::Workspace, "enter") => {
                 if let Some(path) = g.cursor.and_then(|i| self.sidebar.recent.get(i)).cloned() {
-                    self.switch_project(path, cx);
+                    self.switch_workspace(path, cx);
                 } else {
                     self.choose(cx);
                 }
             }
-            (Step::Providers | Step::Project, "tab" | "up" | "down") => {
+            (Step::Providers | Step::Workspace, "tab" | "up" | "down") => {
                 let count = if g.step == Step::Providers {
                     g.providers(cx).len()
                 } else {
@@ -360,7 +363,7 @@ impl Desktop {
                 };
                 g.cursor = keyboard::next_index(count, g.cursor, reverse);
                 if let Some(i) = g.cursor
-                    && (g.step == Step::Project || i + 1 < count)
+                    && (g.step == Step::Workspace || i + 1 < count)
                 {
                     g.scroll.scroll_to_item(i);
                 }

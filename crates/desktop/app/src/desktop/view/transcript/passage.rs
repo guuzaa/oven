@@ -1,4 +1,4 @@
-use super::{Block, BlockId, Page, Table, Theme, markdown};
+use super::{BlockId, RenderBlock, RenderSlice, Table, Theme, markdown};
 use std::ops::Range;
 
 // Only build the plain-text representation on a cross-block gesture or Select All.
@@ -37,20 +37,20 @@ impl Passage {
         }
     }
 
-    pub fn append(&mut self, index: usize, page: Page, body: &str, theme: Theme) {
+    pub fn append(&mut self, index: usize, slice: RenderSlice, body: &str, theme: Theme) {
         let mut part = 0;
-        for block in markdown(&page.source(body), theme) {
-            let id = (index, page.start, part);
+        for block in markdown(&slice.source(body), theme) {
+            let id = (index, slice.start, part);
             match block {
-                Block::Text(text) | Block::Image(_, text) | Block::Heading(_, text) => {
-                    self.push(id, &text.text, '\n')
-                }
-                Block::Code(_, code) => {
+                RenderBlock::Text(text)
+                | RenderBlock::Image(_, text)
+                | RenderBlock::Heading(_, text) => self.push(id, &text.text, '\n'),
+                RenderBlock::Code(_, code) => {
                     self.push(id, code.text.strip_suffix('\n').unwrap_or(&code.text), '\n');
                 }
-                Block::Table(table) => {
+                RenderBlock::Table(table) => {
                     part += table.rows.len() * table.columns.len();
-                    self.table(id, table, page.continuation());
+                    self.table(id, table, slice.continuation());
                     continue;
                 }
             }

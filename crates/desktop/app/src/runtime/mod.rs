@@ -2,19 +2,21 @@
 pub mod memory;
 pub mod patch;
 pub mod preferences;
-mod projects;
 pub mod settings;
 pub mod update;
 mod workers;
+mod workspaces;
 use crate::{i18n::Key, model::*};
 use oven_app::*;
-pub use projects::{ChatHistory, ProjectHistory, SavedChat, recent, saved, startup_project};
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{
     broadcast::{Receiver, error::TryRecvError},
     mpsc, watch,
 };
 pub use workers::{Opening, Preference, Startup, Workers};
+pub use workspaces::{
+    SavedSession, SessionHistory, WorkspaceHistory, recent, saved, startup_workspace,
+};
 
 #[derive(Debug)]
 pub struct OpenError(pub Key);
@@ -85,7 +87,7 @@ pub async fn connect(
     connect_with(root, id, quit, ready, !cfg!(test)).await
 }
 
-fn validate_project(root: &std::path::Path) -> anyhow::Result<()> {
+fn validate_workspace(root: &std::path::Path) -> anyhow::Result<()> {
     anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
     anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
     Ok(())
@@ -109,7 +111,7 @@ async fn connect_with(
         oven_client::open_paged(&root, id, requests.clone(), position.clone()).await
     };
     let result = async {
-        validate_project(&root)?;
+        validate_workspace(&root)?;
         if shared {
             return Ok((open_session(id.as_deref()).await?, None, None));
         }

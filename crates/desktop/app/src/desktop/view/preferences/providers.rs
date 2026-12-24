@@ -2,7 +2,7 @@ use super::*;
 use oven_llm::{ProviderKind, ProviderName};
 
 pub(in crate::desktop::view) fn provider_choices(
-    c: &Chat,
+    c: &Session,
     catalog: &oven_models::Catalog,
     cx: &App,
 ) -> Vec<ProviderName> {
@@ -18,7 +18,7 @@ impl Desktop {
     pub(in crate::desktop::view) fn providers(
         &self,
         w: &Window,
-        c: &Chat,
+        c: &Session,
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
@@ -95,7 +95,12 @@ impl Desktop {
             )
     }
 
-    pub(in crate::desktop::view) fn setup(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn setup(
+        &self,
+        w: &Window,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let setup = &c.setup;
         self.provider_form(w, setup, &c.frame.levels.configured_providers, cx)
@@ -125,7 +130,7 @@ impl Desktop {
                         } else {
                             Key::SaveModel
                         };
-                        b.child(self.action("save", self.t(label), true, cx, Chat::send))
+                        b.child(self.action("save", self.t(label), true, cx, Session::send))
                     }),
             )
     }
@@ -178,8 +183,8 @@ impl Desktop {
     ) {
         let form = if let Some(guide) = &mut self.guide {
             &mut guide.form
-        } else if let Some(chat) = self.active_chat_mut() {
-            &mut chat.setup
+        } else if let Some(session) = self.active_session_mut() {
+            &mut session.setup
         } else {
             return;
         };

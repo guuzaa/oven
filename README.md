@@ -6,10 +6,11 @@
 
 **Lightweight by design. Fast by default.**
 
-Oven is a lightweight, open-source coding agent for the terminal and desktop.
-It can edit files, run shell commands, delegate tasks to
+Oven is a lightweight, open-source task console for the terminal and desktop.
+Coordinate coding agents, follow running tasks and review changes. Agents can
+edit files, run shell commands, delegate tasks to
 [subagents](docs/subagents.md) and
-[remember project details](docs/memory.md) across sessions.
+[remember workspace details](docs/memory.md) across sessions.
 
 <p>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-ff8550" alt="Platform: macOS, Linux, Windows" />
@@ -48,8 +49,12 @@ Restart your terminal and run `oven --help` to verify the installation.
 
 ## Usage
 
-Open your project directory. Run the first command to choose a provider and
-model, then run `oven` to start a chat.
+In [Oven Desktop](docs/desktop.md), choose a **workspace** on the left.
+Use the **session** in the center to submit tasks and respond to approvals.
+Open the **workbench** on the right to inspect files, changes and traces.
+
+In the terminal, open your workspace directory. Run the first command to choose a provider and
+model, then run `oven` to start a session.
 
 ```bash
 oven model add --activate
@@ -61,16 +66,16 @@ and Ask modes, or **Esc** twice to cancel a running turn. **Ctrl+C** quits.
 
 ```bash
 oven tui                              # Start the TUI (same as oven)
-oven desktop                          # Open the current project in Desktop
+oven desktop                          # Open the current workspace in Desktop
 oven desktop -C /path/to/project       # Open another directory in Desktop
 oven -Q "What does this project do?"  # Ask a single question
-oven -c                               # Resume the latest chat in this directory
+oven -c                               # Resume the latest session in this directory
 oven --session my-session             # Open a named session
 oven -C /path/to/project              # Work in another directory
 oven --amnesia                        # Skip durable memory for this run
 ```
 
-In chat, use `/model` to switch models, `/memory` to manage memories and
+In a session, use `/model` to switch models, `/memory` to manage memories and
 [`/loop <goal>`](docs/plugins.md#loop-over-a-change-goal) to implement, verify
 and review a change. See [more slash commands](docs/oven-app.md#slash-commands).
 
@@ -116,8 +121,8 @@ Only enable code you trust.
 
 ## Token usage
 
-Run `oven usage` in a terminal or `/usage` in chat to see token counts across
-projects. Add `week`, `month` or `year` for the past 7, 30 or 365 days.
+Run `oven usage` in a terminal or `/usage` in a session to see token counts across
+workspaces. Add `week`, `month` or `year` for the past 7, 30 or 365 days.
 
 The report runs locally and counts only [retained traces](docs/oven-cli.md#oven-trace),
 including subagent calls. Cached tokens count toward input. A dash (—) means

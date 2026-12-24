@@ -46,7 +46,7 @@ shortcuts! {
     New: Desktop, "chat.new", &["mod+n"];
     Find: Desktop, "app.search", &["mod+f"];
     Sidebar: Desktop, "view.sidebar", &["mod+b"];
-    Workspace: Desktop, "view.workspace", &["mod+shift+b"];
+    Workbench: Desktop, "view.workspace", &["mod+shift+b"];
     Usage: Desktop, "view.usage", &["mod+shift+u"];
     Model: Desktop, "chat.model", &["mod+l"];
     Attach: Desktop, "chat.attach", &["mod+shift+i"];
@@ -388,6 +388,29 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn desktop_action_ids_survive_the_workspace_and_workbench_rename() {
+        for (action, id) in [
+            (Shortcut::Open, "project.open"),
+            (Shortcut::Reveal, "project.reveal"),
+            (Shortcut::Terminal, "project.terminal"),
+            (Shortcut::Sidebar, "view.sidebar"),
+            (Shortcut::New, "chat.new"),
+            (Shortcut::Model, "chat.model"),
+            (Shortcut::Attach, "chat.attach"),
+            (Shortcut::Rename, "chat.rename"),
+            (Shortcut::Pin, "chat.pin"),
+            (Shortcut::Workbench, "view.workspace"),
+            (Shortcut::NextTab, "workspace.next"),
+            (Shortcut::PrevTab, "workspace.previous"),
+        ] {
+            assert_eq!(action.id(), id);
+            let source = format!("[desktop]\n'{id}' = ['f7']");
+            let map = Keymap::parse(Client::Desktop, &source).unwrap();
+            assert_eq!(map.keys(action)[0].to_string(), "f7", "{id}");
+        }
+    }
+
     #[test]
     fn scoped_replacement_and_unbinding() {
         let source = r#"version=1

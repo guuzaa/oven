@@ -213,7 +213,7 @@ impl Agent {
         }
         remaining
             .map(|_| ())
-            .ok_or_else(|| "Image context exceeds 32 MiB. Compact or start a new chat.".into())
+            .ok_or_else(|| "Image context exceeds 32 MiB. Compact or start a new session.".into())
     }
 
     /// Only the temporary request may contain inline data. History and events

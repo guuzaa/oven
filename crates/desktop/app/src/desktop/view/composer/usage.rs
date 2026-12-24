@@ -192,7 +192,7 @@ fn usage_ring(t: Theme, progress: f32) -> impl IntoElement {
 impl Desktop {
     pub(in crate::desktop::view) fn usage_bar(&self) -> Div {
         let t = self.theme;
-        let c = self.active_chat().unwrap();
+        let c = self.active_session().unwrap();
         let metrics = c.frame.metrics();
         let (context, cache) = crate::i18n::token_usage(
             self.lang,

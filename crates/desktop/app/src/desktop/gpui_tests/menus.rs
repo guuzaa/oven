@@ -7,13 +7,13 @@ use runtime::preferences::{Appearance, General};
 fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.unwrap();
-        let chat = d.chats.get_mut(&id).unwrap();
-        chat.frame.levels.session.id = Some("saved".into());
-        chat.frame.levels.session.persisted = true;
-        chat.frame.levels.session.title = Some("Custom title".into());
-        d.sidebar.activate(&chat.root);
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
+        session.frame.levels.session.title = Some("Custom title".into());
+        d.sidebar.activate(&session.root);
         d.toggle_pin(&Target::Live(id), cx);
-        let row = d.groups(cx)[0].chats[0].clone();
+        let row = d.groups(cx)[0].sessions[0].clone();
         assert!(row.pinned);
         assert_eq!(row.title.as_str(), "Custom title");
 
@@ -57,96 +57,97 @@ fn composer_pickers_always_show_their_arrow(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn project_actions_stay_visible_across_the_header(cx: &mut TestAppContext) {
+fn workspace_actions_stay_visible_across_the_header(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| {
-        let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
-        chat.frame.levels.session.id = Some("saved".into());
-        chat.frame.levels.session.persisted = true;
-        d.sidebar.activate(&chat.root);
+        let session = d.sessions.get_mut(&d.active.unwrap()).unwrap();
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
+        d.sidebar.activate(&session.root);
         cx.notify();
     });
-    let folder = ui.cx.debug_bounds("project-icon").unwrap();
-    assert!(ui.cx.debug_bounds("project-actions").is_none());
+    let folder = ui.cx.debug_bounds("workspace-icon").unwrap();
+    assert!(ui.cx.debug_bounds("workspace-actions").is_none());
     ui.cx
         .simulate_mouse_move(folder.center(), None, Default::default());
     ui.advance_frame(200);
-    assert_eq!(ui.cx.debug_bounds("project-down"), Some(folder));
-    let actions = ui.cx.debug_bounds("project-actions").unwrap();
+    assert_eq!(ui.cx.debug_bounds("workspace-down"), Some(folder));
+    let actions = ui.cx.debug_bounds("workspace-actions").unwrap();
     ui.cx
         .simulate_mouse_move(actions.center(), None, Default::default());
     ui.advance_frame(1000);
-    assert_eq!(ui.cx.debug_bounds("project-actions"), Some(actions));
+    assert_eq!(ui.cx.debug_bounds("workspace-actions"), Some(actions));
     ui.cx
         .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
     ui.advance_frame(60);
-    assert!(ui.cx.debug_bounds("project-actions").is_some());
+    assert!(ui.cx.debug_bounds("workspace-actions").is_some());
     ui.advance_frame(60);
-    assert!(ui.cx.debug_bounds("project-actions").is_none());
+    assert!(ui.cx.debug_bounds("workspace-actions").is_none());
     ui.cx
         .simulate_mouse_move(folder.center(), None, Default::default());
     ui.advance_frame(200);
     ui.cx.simulate_click(folder.center(), Default::default());
     ui.advance_frame(200);
-    assert_eq!(ui.cx.debug_bounds("project-right"), Some(folder));
+    assert_eq!(ui.cx.debug_bounds("workspace-right"), Some(folder));
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn title_arrow_tracks_hover_and_menu_without_moving_the_label(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, _| {
-        chat.frame.levels.session.id = Some("saved".into());
-        chat.frame.levels.session.persisted = true;
-        chat.frame.levels.session.title = Some("评审工作区改动".into());
+    ui.session(|session, _, _| {
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
+        session.frame.levels.session.title = Some("评审工作区改动".into());
     });
     ui.advance_frame(0);
-    let label = ui.cx.debug_bounds("chat-title-label").unwrap();
-    let icon = ui.cx.debug_bounds("chat-title-down").unwrap();
+    let label = ui.cx.debug_bounds("session-title-label").unwrap();
+    let icon = ui.cx.debug_bounds("session-title-down").unwrap();
     assert!(icon.left() >= label.right());
-    assert!(ui.cx.debug_bounds("chat-title-up").is_none());
+    assert!(ui.cx.debug_bounds("session-title-up").is_none());
     ui.cx
         .simulate_mouse_move(label.center(), None, Default::default());
     ui.advance_frame(160);
-    assert_eq!(ui.cx.debug_bounds("chat-title-down"), Some(icon));
-    assert_eq!(ui.cx.debug_bounds("chat-title-label"), Some(label));
+    assert_eq!(ui.cx.debug_bounds("session-title-down"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("session-title-label"), Some(label));
     ui.advance_frame(1000);
     assert!(ui.cx.debug_bounds("hint").is_none());
     ui.cx.simulate_click(icon.center(), Default::default());
     ui.advance_frame(40);
-    assert_eq!(ui.cx.debug_bounds("chat-title-turning"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("session-title-turning"), Some(icon));
     let popup = ui.cx.debug_bounds("session-menu").unwrap();
     ui.cx
         .simulate_mouse_move(popup.center(), None, Default::default());
     ui.advance_frame(160);
-    assert_eq!(ui.cx.debug_bounds("chat-title-up"), Some(icon));
-    assert_eq!(ui.cx.debug_bounds("chat-title-label"), Some(label));
+    assert_eq!(ui.cx.debug_bounds("session-title-up"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("session-title-label"), Some(label));
     ui.cx.simulate_keystrokes("escape");
     ui.advance_frame(160);
-    assert_eq!(ui.cx.debug_bounds("chat-title-down"), Some(icon));
-    assert!(ui.cx.debug_bounds("chat-title-up").is_none());
+    assert_eq!(ui.cx.debug_bounds("session-title-down"), Some(icon));
+    assert!(ui.cx.debug_bounds("session-title-up").is_none());
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn title_menu_tracks_the_active_chat(cx: &mut TestAppContext) {
+fn title_menu_tracks_the_active_session(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_resize(crate::minimum_size());
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let header = ui.cx.debug_bounds("chat-header").unwrap();
-    let workspace = ui.cx.debug_bounds("toggle-workspace").unwrap();
-    assert!(workspace.is_contained_within(&header));
+    let header = ui.cx.debug_bounds("session-header").unwrap();
+    let workbench = ui.cx.debug_bounds("toggle-workbench").unwrap();
+    assert!(workbench.is_contained_within(&header));
     assert_eq!(header.right(), crate::minimum_size().width);
-    assert!(header.right() - workspace.right() <= px(16.));
-    assert!(ui.cx.debug_bounds("chat-title").is_none());
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Hello"))];
-        chat.update(frame, cx);
+    assert!(header.right() - workbench.right() <= px(16.));
+    assert!(ui.cx.debug_bounds("session-title").is_none());
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks =
+            vec![Arc::new(Block::new(BlockKind::User, "Hello"))];
+        session.update(frame, cx);
     });
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let title = ui.cx.debug_bounds("chat-title").unwrap();
-    assert_eq!(ui.cx.debug_bounds("toggle-workspace"), Some(workspace));
+    let title = ui.cx.debug_bounds("session-title").unwrap();
+    assert_eq!(ui.cx.debug_bounds("toggle-workbench"), Some(workbench));
     ui.cx.simulate_click(title.center(), Default::default());
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
     let popup = ui.cx.debug_bounds("session-menu").unwrap();
@@ -163,18 +164,18 @@ fn title_menu_tracks_the_active_chat(cx: &mut TestAppContext) {
     });
     ui.cx.simulate_click(title.center(), Default::default());
     ui.cx.simulate_keystrokes("down");
-    ui.step(|d, _, _| assert_eq!(d.menu.as_ref().unwrap().selected, Some(Key::UnpinChat)));
+    ui.step(|d, _, _| assert_eq!(d.menu.as_ref().unwrap().selected, Some(Key::UnpinSession)));
     ui.cx.simulate_keystrokes("escape");
     ui.step(|d, _, _| assert!(d.menu.is_none()));
 
-    ui.chat(|c, _, _| {
+    ui.session(|c, _, _| {
         c.frame.levels.session.id = Some("saved".into());
         c.frame.levels.session.persisted = true;
         c.frame.levels.session.title = Some("Long conversation title ".repeat(20));
     });
     ui.cx.update(|w, cx| w.simulate_next_frame(cx));
-    let title = ui.cx.debug_bounds("chat-title").unwrap();
-    let toggle = ui.cx.debug_bounds("toggle-workspace").unwrap();
+    let title = ui.cx.debug_bounds("session-title").unwrap();
+    let toggle = ui.cx.debug_bounds("toggle-workbench").unwrap();
     assert!(title.right() <= toggle.left());
     ui.cx
         .simulate_mouse_move(title.center(), None, Default::default());
@@ -200,7 +201,7 @@ fn windows_caption_clears_header_controls(cx: &mut TestAppContext) {
         assert!(!d.sidebar.open);
         assert!(d.app_menu.is_none());
     });
-    for toggle in ["toggle-workspace", "hide-workspace"] {
+    for toggle in ["toggle-workbench", "hide-workbench"] {
         ui.cx.update(|w, cx| w.simulate_next_frame(cx));
         let minimize = ui.cx.debug_bounds("window-minimize").unwrap();
         let close = ui.cx.debug_bounds("window-close").unwrap();
@@ -224,9 +225,9 @@ fn windows_caption_clears_header_controls(cx: &mut TestAppContext) {
 #[gpui::test]
 fn collapsed_sidebar_and_title_follow_fullscreen(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, _| {
-        chat.frame.levels.session.id = Some("saved".into());
-        chat.frame.levels.session.persisted = true;
+    ui.session(|session, _, _| {
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
     });
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_keystrokes("secondary-b");
@@ -238,7 +239,7 @@ fn collapsed_sidebar_and_title_follow_fullscreen(cx: &mut TestAppContext) {
                 ui.cx.dispatch_action(commands::FullScreen);
                 ui.cx.update(|w, cx| w.simulate_next_frame(cx));
                 let toggle = ui.cx.debug_bounds("toggle-sidebar").unwrap();
-                let title = ui.cx.debug_bounds("chat-title").unwrap();
+                let title = ui.cx.debug_bounds("session-title").unwrap();
                 assert_eq!(toggle.left(), px(left));
                 assert_eq!(title.left(), toggle.right() + px(4.));
             }
@@ -289,7 +290,7 @@ fn settings_navigation_ignores_the_collapsed_workspace_sidebar(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn menus_follow_language_and_project_availability(cx: &mut TestAppContext) {
+fn menus_follow_language_and_workspace_availability(cx: &mut TestAppContext) {
     let (d, mut cx) = desktop(cx);
     for lang in Locale::ALL {
         d.update(&mut cx, |d, cx| {
@@ -301,7 +302,7 @@ fn menus_follow_language_and_project_availability(cx: &mut TestAppContext) {
             let menus = cx.get_menus().unwrap();
             assert_eq!(menus.len(), 7);
             assert_eq!(menus[1].name.as_ref(), lang.get(Key::MenuFile));
-            assert!(!w.is_action_available(&commands::NewChat, cx));
+            assert!(!w.is_action_available(&commands::NewSession, cx));
             assert!(!w.is_action_available(&commands::Terminal, cx));
             assert!(w.is_action_available(&commands::Usage, cx));
         });
@@ -324,8 +325,8 @@ fn search_dialog_switches_scope_and_dismisses_outside(cx: &mut TestAppContext) {
         assert!(field.bounds().size.width > button.size.width);
         assert!(panel.contains(&field.bounds().center()));
     });
-    let chats = ui.cx.debug_bounds("search-scope-1").unwrap();
-    ui.cx.simulate_click(chats.center(), Default::default());
+    let sessions = ui.cx.debug_bounds("search-scope-1").unwrap();
+    ui.cx.simulate_click(sessions.center(), Default::default());
     ui.step(|d, w, cx| {
         assert!(d.search_actions(cx).is_empty());
         assert!(d.sidebar.search.read(cx).focus.is_focused(w));
@@ -364,7 +365,7 @@ fn search_reveals_the_sidebar_without_changing_the_saved_layout(cx: &mut TestApp
 fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|_, w, cx| {
-        assert!(w.is_action_available(&commands::NewChat, cx));
+        assert!(w.is_action_available(&commands::NewSession, cx));
         assert!(!w.is_action_available(&commands::Stop, cx));
         assert!(!w.is_action_available(&commands::Rename, cx));
     });
@@ -376,15 +377,15 @@ fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) 
         .dispatch_action(commands::ThemeChoice(Appearance::Dark));
     ui.step(|_, _, cx| assert_eq!(cx.global::<General>().appearance, Appearance::Dark));
     ui.cx.simulate_keystrokes("secondary-l");
-    ui.chat(|c, _, _| assert!(c.model_menu));
+    ui.session(|c, _, _| assert!(c.model_menu));
     ui.cx.simulate_keystrokes("escape secondary-shift-u");
     ui.step(|d, w, cx| {
         assert!(d.usage.is_some());
-        assert!(!w.is_action_available(&commands::NewChat, cx));
+        assert!(!w.is_action_available(&commands::NewSession, cx));
     });
     ui.cx.simulate_keystrokes("escape");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.chat(|c, _, _| c.tx = tx);
+    ui.session(|c, _, _| c.tx = tx);
     ui.cx.dispatch_action(commands::Mode(AgentMode::Plan));
     assert!(matches!(
         rx.try_recv(),
@@ -395,10 +396,10 @@ fn native_actions_share_shortcuts_and_respect_overlays(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
+fn read_only_session_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    ui.chat(|c, _, _| {
+    ui.session(|c, _, _| {
         c.frame.levels.session.id = Some("shared".into());
         c.frame.levels.session.read_only = true;
         c.retry_writer = Some(Default::default());
@@ -407,12 +408,12 @@ fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
     ui.step(|d, _, cx| d.activate(d.active.unwrap(), cx));
     ui.cx.simulate_input("keep my draft");
     ui.step(|d, w, cx| {
-        let chat = &d.chats[&d.active.unwrap()];
-        assert!(!chat.can_submit_message(cx));
-        assert!(!d.can_branch(chat));
+        let session = &d.sessions[&d.active.unwrap()];
+        assert!(!session.can_submit_message(cx));
+        assert!(!d.can_branch(session));
         assert!(!w.is_action_available(&commands::Model, cx));
         assert!(w.is_action_available(&commands::Attach, cx));
-        assert!(w.is_action_available(&commands::NewChat, cx));
+        assert!(w.is_action_available(&commands::NewSession, cx));
     });
     #[cfg(debug_assertions)]
     {
@@ -423,23 +424,26 @@ fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
         ui.cx.simulate_click(send.center(), Default::default());
     }
     ui.cx.simulate_keystrokes("enter secondary-l");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert_eq!(c.composer.draft.read(cx).text, "keep my draft");
         assert!(!c.model_menu);
         assert!(!c.command(Command::Rewind));
     });
     ui.step(|d, _, cx| {
         let id = d.active.unwrap();
-        let signal = d.chats[&id].retry_writer.clone().unwrap();
+        let signal = d.sessions[&id].retry_writer.clone().unwrap();
         let mut notified = std::pin::pin!(signal.notified());
         assert!(!notified.as_mut().enable());
-        fixture::add_chat(d, cx);
+        fixture::add_session(d, cx);
         d.select_session(Target::Live(id), cx);
         assert!(notified.as_mut().enable());
-        assert_eq!(d.chats[&id].composer.draft.read(cx).text, "keep my draft");
+        assert_eq!(
+            d.sessions[&id].composer.draft.read(cx).text,
+            "keep my draft"
+        );
     });
-    ui.chat(|c, _, _| c.frame.levels.session.read_only = false);
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, _| c.frame.levels.session.read_only = false);
+    ui.session(|c, _, cx| {
         assert_eq!(c.composer.draft.read(cx).text, "keep my draft");
         assert!(c.can_submit_message(cx));
     });
@@ -452,7 +456,7 @@ fn read_only_chat_keeps_drafts_and_retries_on_return(cx: &mut TestAppContext) {
 fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let (sender, mut requests) = tokio::sync::mpsc::unbounded_channel();
-    ui.chat(|c, _, _| {
+    ui.session(|c, _, _| {
         c.frame.levels.session.id = Some("saved".into());
         c.frame.levels.session.persisted = true;
         c.rename = Some(sender);
@@ -481,13 +485,13 @@ fn edit_menu_uses_focused_field_and_rename_keeps_history(cx: &mut TestAppContext
     request.result.send(Ok(())).unwrap();
     ui.step(|d, _, _| {
         assert!(d.editor.is_none());
-        let chat = &d.chats[&d.active.unwrap()];
-        assert_ne!(chat.default_title(d.lang), "my title");
+        let session = &d.sessions[&d.active.unwrap()];
+        assert_ne!(session.default_title(d.lang), "my title");
     });
 }
 
 #[gpui::test]
-fn window_menu_navigates_back_and_dispatches_to_the_focused_chat(cx: &mut TestAppContext) {
+fn window_menu_navigates_back_and_dispatches_to_the_focused_session(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| d.toggle_app_menu(cx));
     ui.cx.simulate_keystrokes("down right");
@@ -506,7 +510,7 @@ fn window_menu_navigates_back_and_dispatches_to_the_focused_chat(cx: &mut TestAp
 fn windows_shortcuts_only_show_bound_keys(cx: &mut TestAppContext) {
     Ui::new(cx).step(|_, w, cx| {
         use commands::app_menu::shortcut;
-        assert_eq!(shortcut(&commands::NewChat, w, cx), "Ctrl+N");
+        assert_eq!(shortcut(&commands::NewSession, w, cx), "Ctrl+N");
         assert_eq!(shortcut(&commands::Reveal, w, cx), "Ctrl+Shift+R");
         assert_eq!(shortcut(&commands::FullScreen, w, cx), "F11");
         assert_eq!(shortcut(&commands::Terminal, w, cx), "");
@@ -563,7 +567,7 @@ fn windows_menu_opens_beside_hovered_row(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn recent_projects_with_the_same_name_are_distinguishable(cx: &mut TestAppContext) {
+fn recent_workspaces_with_the_same_name_are_distinguishable(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| {
         d.sidebar
@@ -589,11 +593,11 @@ fn recent_projects_with_the_same_name_are_distinguishable(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn dismissing_search_preserves_the_project_tree_scroll_position(cx: &mut TestAppContext) {
+fn dismissing_search_preserves_the_workspace_tree_scroll_position(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|s, _, _| {
         s.sidebar
-            .merge_recent((0..40).map(|i| format!("project-{i}").into()).collect())
+            .merge_recent((0..40).map(|i| format!("workspace-{i}").into()).collect())
     });
     ui.step(|s, _, _| s.sidebar.tree_scroll.set_offset(point(px(0.), px(-200.))));
     let before = ui.step(|s, _, _| s.sidebar.tree_scroll.offset());

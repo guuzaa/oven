@@ -57,7 +57,7 @@ impl Desktop {
         let content = if let Some(error) = self.open_error(cx) {
             error
         } else {
-            let c = self.active_chat()?;
+            let c = self.active_session()?;
             if self.guide.is_some() || self.preferences.open {
                 return None;
             }
@@ -98,7 +98,7 @@ impl Desktop {
             )
             .size(px(26.))
             .on_click(cx.listener(|s, _, _, cx| {
-                if let Some(c) = s.active_chat_mut() {
+                if let Some(c) = s.active_session_mut() {
                     c.dismiss_notice();
                 }
                 cx.notify();
@@ -179,9 +179,9 @@ impl Desktop {
         )
     }
 
-    fn alert(&self, c: &Chat, cx: &Context<Self>) -> Option<Div> {
+    fn alert(&self, c: &Session, cx: &Context<Self>) -> Option<Div> {
         let restore =
-            c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Chat && c.idle();
+            c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Session && c.idle();
         let mut alert = if let Some(error) = c.error() {
             let height = if c.pending().is_some() { 34. } else { 64. };
             self.error_bar("issue", "copy-issue", error.render(self.lang), height, cx)
@@ -214,7 +214,7 @@ impl Desktop {
                 self.t(Key::DiscardEdits),
                 false,
                 cx,
-                Chat::discard_submission,
+                Session::discard_submission,
             )
             .debug_selector(|| "discard-draft".into())
         };

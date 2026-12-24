@@ -4,21 +4,24 @@ use super::*;
 #[gpui::test]
 fn expanding_activity_at_the_tail_keeps_the_clicked_row_in_place(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.history).rows = vec![
-            Arc::new(Row::new(RowKind::User, "Earlier question")),
-            Arc::new(Row::new(RowKind::Assistant, "Earlier reply\n".repeat(60))),
-            Arc::new(Row::new(RowKind::User, "Check the project")),
-            Arc::new(Row::new(
-                RowKind::Tool("read".into()),
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "Earlier question")),
+            Arc::new(Block::new(
+                BlockKind::Assistant,
+                "Earlier reply\n".repeat(60),
+            )),
+            Arc::new(Block::new(BlockKind::User, "Check the project")),
+            Arc::new(Block::new(
+                BlockKind::Tool("read".into()),
                 "output\n".repeat(40),
             )),
-            Arc::new(Row::new(RowKind::Assistant, "Done.")),
+            Arc::new(Block::new(BlockKind::Assistant, "Done.")),
         ];
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
-    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    ui.session(|session, _, _| assert!(session.list.is_following_tail()));
     let summary = ui.cx.debug_bounds("process-toggle").unwrap();
     ui.cx.simulate_click(summary.center(), Default::default());
     assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
@@ -27,66 +30,67 @@ fn expanding_activity_at_the_tail_keeps_the_clicked_row_in_place(cx: &mut TestAp
     let tool = ui.cx.debug_bounds("activity-toggle").unwrap();
     let latest = ui.cx.debug_bounds("jump-latest").unwrap();
     ui.cx.simulate_click(latest.center(), Default::default());
-    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    ui.session(|session, _, _| assert!(session.list.is_following_tail()));
     let at_tail = ui.cx.debug_bounds("activity-toggle").unwrap();
     assert!(at_tail.top() < tool.top());
     ui.cx.simulate_click(at_tail.center(), Default::default());
     ui.advance_frame(160);
     assert_eq!(ui.cx.debug_bounds("activity-toggle"), Some(at_tail));
-    ui.chat(|chat, _, _| assert!(!chat.list.is_following_tail()));
+    ui.session(|session, _, _| assert!(!session.list.is_following_tail()));
     ui.cx.simulate_click(at_tail.center(), Default::default());
     ui.advance_frame(160);
     assert!(ui.cx.debug_bounds("jump-latest").is_none());
-    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    ui.session(|session, _, _| assert!(session.list.is_following_tail()));
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn live_activity_stays_put_as_more_steps_arrive(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Running {
             turn_id: TurnId::next(),
         };
-        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Go"))];
+        Arc::make_mut(&mut frame.history).blocks =
+            vec![Arc::new(Block::new(BlockKind::User, "Go"))];
         frame.live = (0..30)
-            .map(|_| Arc::new(Row::new(RowKind::Tool("read".into()), "ok")))
+            .map(|_| Arc::new(Block::new(BlockKind::Tool("read".into()), "ok")))
             .collect();
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     let summary = ui.cx.debug_bounds("process-toggle").unwrap();
     ui.cx.simulate_click(summary.center(), Default::default());
-    ui.chat(|chat, _, cx| {
-        assert!(!chat.list.is_following_tail());
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        assert!(!session.list.is_following_tail());
+        let mut frame = session.frame.clone();
         frame
             .live
-            .push(Arc::new(Row::new(RowKind::Tool("edit".into()), "ok")));
-        chat.update(frame, cx);
+            .push(Arc::new(Block::new(BlockKind::Tool("edit".into()), "ok")));
+        session.update(frame, cx);
     });
     ui.advance_frame(160);
     assert_eq!(ui.cx.debug_bounds("process-toggle"), Some(summary));
     ui.cx.simulate_click(summary.center(), Default::default());
-    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    ui.session(|session, _, _| assert!(session.list.is_following_tail()));
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.history).rows = vec![
-            Arc::new(Row::new(RowKind::User, "请总结这次改动。".repeat(8))),
-            Arc::new(Row::new(RowKind::Tool("read".into()), "ok")),
-            Arc::new(Row::new(RowKind::Assistant, "```rs\nlet x = 1;\n```")),
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "请总结这次改动。".repeat(8))),
+            Arc::new(Block::new(BlockKind::Tool("read".into()), "ok")),
+            Arc::new(Block::new(BlockKind::Assistant, "```rs\nlet x = 1;\n```")),
         ];
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     for size in [gpui::size(px(1600.), px(900.)), crate::minimum_size()] {
         ui.cx.simulate_resize(size);
-        let viewport = ui.chat(|chat, _, _| chat.list.viewport_bounds());
+        let viewport = ui.session(|session, _, _| session.list.viewport_bounds());
         let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
         let summary = ui.cx.debug_bounds("process-toggle").unwrap();
         let code = ui.cx.debug_bounds("code-block-2-0").unwrap();
@@ -134,15 +138,15 @@ fn summary_and_reply_align_across_window_sizes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        let mut user = Row::new(RowKind::User, "Hi");
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let mut user = Block::new(BlockKind::User, "Hi");
         user.timestamp_ms = Some(1_800_000_000_999);
-        let mut reply = Row::new(RowKind::Assistant, "```rs\nlet x = 1;\n```");
+        let mut reply = Block::new(BlockKind::Assistant, "```rs\nlet x = 1;\n```");
         reply.timestamp_ms = Some(1_800_000_005_000);
         reply.model = Some("provider/a-very-long-model-name-".repeat(6).into());
-        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(user), Arc::new(reply)];
-        chat.update(frame, cx);
+        Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(user), Arc::new(reply)];
+        session.update(frame, cx);
     });
     let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
     let code = ui.cx.debug_bounds("code-block-1-0").unwrap();
@@ -184,39 +188,41 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
 #[gpui::test]
 fn only_the_final_reply_reserves_space_for_hover_actions(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.session.id = Some("saved".into());
         frame.levels.session.persisted = true;
-        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Hi"))];
-        let mut progress = Row::new(RowKind::Assistant, "Checking the file.");
+        Arc::make_mut(&mut frame.history).blocks =
+            vec![Arc::new(Block::new(BlockKind::User, "Hi"))];
+        let mut progress = Block::new(BlockKind::Assistant, "Checking the file.");
         progress.timestamp_ms = Some(1_800_000_001_000);
         frame.live = vec![
-            Arc::new(Row::new(RowKind::Thinking(None), "Plan")),
+            Arc::new(Block::new(BlockKind::Thinking(None), "Plan")),
             Arc::new(progress),
-            Arc::new(Row::new(RowKind::Tool("read".into()), "ok")),
+            Arc::new(Block::new(BlockKind::Tool("read".into()), "ok")),
         ];
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     let progress = ui.cx.debug_bounds("text-2-0-0").unwrap();
     ui.cx
         .simulate_mouse_move(progress.center(), None, Default::default());
     assert!(ui.cx.debug_bounds("message-time-2").is_none());
-    let row = ui.chat(|chat, _, _| chat.list.bounds_for_item(2).unwrap());
+    let row = ui.session(|session, _, _| session.list.bounds_for_item(2).unwrap());
     assert_eq!(row.bottom() - progress.bottom(), progress.top() - row.top());
 
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        let rows = &mut Arc::make_mut(&mut frame.history).rows;
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let rows = &mut Arc::make_mut(&mut frame.history).blocks;
         rows.append(&mut frame.live);
         Arc::make_mut(&mut rows[2]).message_index = Some(1);
-        let mut reply = Row::new(RowKind::Assistant, "Done.");
+        let mut reply = Block::new(BlockKind::Assistant, "Done.");
         reply.message_index = Some(3);
         reply.timestamp_ms = Some(1_800_000_005_000);
         rows.push(Arc::new(reply));
-        chat.update(frame, cx);
-        chat.activity
-            .toggle(1, &chat.frame.history.rows, &chat.list);
+        session.update(frame, cx);
+        session
+            .activity
+            .toggle(1, &session.frame.history.blocks, &session.list);
     });
     let progress = ui.cx.debug_bounds("text-2-0-0").unwrap();
     ui.cx
@@ -234,17 +240,18 @@ fn only_the_final_reply_reserves_space_for_hover_actions(cx: &mut TestAppContext
 #[gpui::test]
 fn reply_copy_and_time_wait_for_turn_completion(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Running {
             turn_id: TurnId::next(),
         };
-        Arc::make_mut(&mut frame.history).rows = vec![Arc::new(Row::new(RowKind::User, "Hi"))];
-        let mut reply = Row::new(RowKind::Assistant, "Hello");
+        Arc::make_mut(&mut frame.history).blocks =
+            vec![Arc::new(Block::new(BlockKind::User, "Hi"))];
+        let mut reply = Block::new(BlockKind::Assistant, "Hello");
         reply.running = true;
         reply.timestamp_ms = Some(1_800_000_005_000);
         frame.live.push(Arc::new(reply));
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     let hover = |ui: &mut Ui| {
         let reply = ui.cx.debug_bounds("text-1-0-0").unwrap();
@@ -255,24 +262,24 @@ fn reply_copy_and_time_wait_for_turn_completion(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("message-copy-1").is_none());
     assert!(ui.cx.debug_bounds("message-time-1").is_none());
 
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         let reply = Arc::make_mut(&mut frame.live[0]);
         reply.body.push('!');
         reply.running = false;
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     hover(&mut ui);
     assert!(ui.cx.debug_bounds("message-copy-1").is_none());
     assert!(ui.cx.debug_bounds("message-time-1").is_none());
 
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Idle;
         Arc::make_mut(&mut frame.history)
-            .rows
+            .blocks
             .append(&mut frame.live);
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     hover(&mut ui);
     let copy = ui.cx.debug_bounds("message-copy-1").unwrap();
@@ -298,13 +305,13 @@ fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
         ("\n", "```"),
     ] {
         source.push_str(chunk);
-        ui.chat(|chat, _, cx| {
-            let mut frame = chat.frame.clone();
-            frame.live = vec![Arc::new(Row::new(
-                RowKind::Assistant,
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
+            frame.live = vec![Arc::new(Block::new(
+                BlockKind::Assistant,
                 format!("```{}\n{source}{fence}", "rust".repeat(100)),
             ))];
-            chat.update(frame, cx);
+            session.update(frame, cx);
         });
         let block = ui.cx.debug_bounds("code-block-0-0").unwrap();
         heights.push(block.size.height);
@@ -328,8 +335,8 @@ fn copy_streaming_code_keeps_unicode_and_indentation(cx: &mut TestAppContext) {
 #[gpui::test]
 fn wheel_moves_progressively_and_stops_at_requested_distance(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| crate::desktop::sample_history::populate(chat, cx));
-    let list = ui.chat(|chat, _, _| chat.list.clone());
+    ui.session(|session, _, cx| crate::desktop::sample_history::populate(session, cx));
+    let list = ui.session(|session, _, _| session.list.clone());
     let top = || list.bounds_for_item(401).unwrap().top();
     let start = top();
     ui.cx.simulate_event(gpui::ScrollEvent {
@@ -357,7 +364,7 @@ fn wheel_moves_progressively_and_stops_at_requested_distance(cx: &mut TestAppCon
 fn outline_lines_expand_around_the_pointer(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_resize(gpui::size(px(1500.), px(900.)));
-    ui.chat(|chat, _, cx| crate::desktop::sample_history::populate(chat, cx));
+    ui.session(|session, _, cx| crate::desktop::sample_history::populate(session, cx));
     ui.step(|_, _, _| {});
     let idle = ui.cx.debug_bounds("turn-line-200").unwrap();
     assert_eq!(idle.size.width, px(11.));
@@ -388,37 +395,43 @@ fn outline_lines_expand_around_the_pointer(cx: &mut TestAppContext) {
 fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppContext) {
     // Given a reader partway through a thousand messages.
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        crate::desktop::sample_history::populate(chat, cx);
+    ui.session(|session, _, cx| {
+        crate::desktop::sample_history::populate(session, cx);
     });
 
     // When more text arrives at the end.
-    ui.chat(|chat, _, cx| {
-        chat.list.bounds_for_item(400).unwrap();
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        session.list.bounds_for_item(400).unwrap();
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0])
             .body
             .push_str(&"继续输出\n".repeat(40));
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     // Then the viewport stays on the same message.
     let target = ui.step(|desktop, _, _| {
-        let chat = &desktop.chats[&desktop.active.unwrap()];
-        assert!(!chat.list.is_following_tail());
-        assert_eq!(chat.list.logical_scroll_top().item_ix, 400);
-        let rail = desktop.chat_layout.scroll.0.borrow().base_handle.bounds();
+        let session = &desktop.sessions[&desktop.active.unwrap()];
+        assert!(!session.list.is_following_tail());
+        assert_eq!(session.list.logical_scroll_top().item_ix, 400);
+        let rail = desktop
+            .session_layout
+            .scroll
+            .0
+            .borrow()
+            .base_handle
+            .bounds();
         assert!(rail.size.height >= px(60.));
-        assert!(rail.right() <= chat.list.viewport_bounds().left());
+        assert!(rail.right() <= session.list.viewport_bounds().left());
         rail.center() - point(px(0.), px(24.))
     });
 
     // When a reader jumps via the outline and drags the left edge inward.
     ui.cx.simulate_click(target, Default::default());
-    let (mut position, width) = ui.chat(|chat, _, _| {
-        let item = chat.list.logical_scroll_top().item_ix;
+    let (mut position, width) = ui.session(|session, _, _| {
+        let item = session.list.logical_scroll_top().item_ix;
         assert_ne!(item, 400);
         assert!(item.is_multiple_of(2));
-        let bounds = chat.list.viewport_bounds();
+        let bounds = session.list.viewport_bounds();
         (
             point(bounds.left() + px(5.), bounds.center().y),
             bounds.size.width,
@@ -427,7 +440,7 @@ fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppCon
     let button = gpui::MouseButton::Left;
     ui.cx
         .simulate_mouse_down(position, button, Default::default());
-    // Stay above the minimum chat width even with the outline and sidebar visible.
+    // Stay above the minimum session width even with the outline and sidebar visible.
     let inset = px(8.);
     position.x += inset;
     ui.cx
@@ -436,16 +449,17 @@ fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppCon
         .simulate_mouse_up(position, button, Default::default());
 
     // Then both margins grow equally and tail following can resume.
-    ui.chat(|chat, w, _| {
-        let bounds = chat.list.viewport_bounds();
+    ui.session(|session, w, _| {
+        let bounds = session.list.viewport_bounds();
         assert_eq!(bounds.size.width, width - inset * 2.);
         assert!(bounds.right() <= w.viewport_size().width);
-        chat.list.set_follow_mode(gpui::FollowMode::Tail);
+        session.list.set_follow_mode(gpui::FollowMode::Tail);
     });
-    ui.chat(|chat, _, _| {
-        assert!(chat.list.is_following_tail());
-        chat.list
-            .bounds_for_item(chat.list.item_count() - 1)
+    ui.session(|session, _, _| {
+        assert!(session.list.is_following_tail());
+        session
+            .list
+            .bounds_for_item(session.list.item_count() - 1)
             .unwrap();
     });
 }
@@ -454,73 +468,73 @@ fn streaming_keeps_reading_position_and_outline_drag_resizes(cx: &mut TestAppCon
 fn streaming_keeps_an_earlier_page_visible(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     // Given a reader on an earlier page of a long reply.
-    let page = ui.chat(|chat, _, cx| {
-        crate::desktop::sample_history::populate(chat, cx);
-        let mut frame = chat.frame.clone();
+    let page = ui.session(|session, _, cx| {
+        crate::desktop::sample_history::populate(session, cx);
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0])
             .body
             .push_str(&"\n\n继续输出 **测试** `let n = 1;`".repeat(500));
-        chat.update(frame, cx);
-        let page = chat.list.item_count().checked_sub(12).unwrap();
-        assert!(matches!(chat.activity.item(page), Item::Page(_, _)));
-        chat.list.scroll_to(gpui::ListOffset {
+        session.update(frame, cx);
+        let page = session.list.item_count().checked_sub(12).unwrap();
+        assert!(matches!(session.activity.item(page), Item::Slice(_, _)));
+        session.list.scroll_to(gpui::ListOffset {
             item_ix: page,
             offset_in_item: px(0.),
         });
         page
     });
     // When more paragraphs arrive.
-    ui.chat(|chat, _, cx| {
-        chat.list.bounds_for_item(page).unwrap();
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        session.list.bounds_for_item(page).unwrap();
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0])
             .body
             .push_str(&"\n\n继续输出 **测试** `let n = 1;`".repeat(16));
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
-    ui.chat(|chat, _, _| {
-        assert!(!chat.list.is_following_tail());
+    ui.session(|session, _, _| {
+        assert!(!session.list.is_following_tail());
         // Then the first visible page is unchanged.
-        assert_eq!(chat.list.logical_scroll_top().item_ix, page);
-        assert!(chat.list.bounds_for_item(page).is_some());
+        assert_eq!(session.list.logical_scroll_top().item_ix, page);
+        assert!(session.list.bounds_for_item(page).is_some());
     });
 }
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn copying_selected_patch_text_clears_the_workspace_selection(cx: &mut TestAppContext) {
+fn copying_selected_patch_text_clears_the_workbench_selection(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let diff = "- old\n+ 新版本";
-    ui.chat(|chat, _, cx| {
+    ui.session(|session, _, cx| {
         cx.set_reduce_motion(true);
-        chat.dock.select(Some(crate::desktop::Tool::Patch));
-        chat.patch.loaded(Ok(vec![format!("{diff}\n")]));
+        session.dock.select(Some(crate::desktop::Tool::Patch));
+        session.patch.loaded(Ok(vec![format!("{diff}\n")]));
     });
     let text = ui.cx.debug_bounds("text-0-0-0").unwrap();
     ui.cx
         .simulate_click(text.origin + point(px(16.), px(16.)), Default::default());
-    ui.chat(|c, w, _| {
+    ui.session(|c, w, _| {
         assert!(c.patch.reading.has_anchor(), "{text:?}");
         assert!(c.dock.focus.is_focused(w));
         assert_eq!(c.dock.selection, Panel::Patch);
     });
     ui.cx.simulate_keystrokes("secondary-a");
-    ui.chat(|c, _, _| assert_eq!(c.patch.reading.selected(0), Some(diff)));
+    ui.session(|c, _, _| assert_eq!(c.patch.reading.selected(0), Some(diff)));
     ui.cx.simulate_keystrokes("secondary-c");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),
         Some(diff)
     );
-    ui.chat(|c, _, _| assert!(!c.patch.reading.has_anchor()));
+    ui.session(|c, _, _| assert!(!c.patch.reading.has_anchor()));
     assert!(ui.cx.debug_bounds("copied-toast").is_some());
 }
 
 #[gpui::test]
-fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
+fn file_patch_and_workbench_trace_tabs(cx: &mut TestAppContext) {
     use crate::desktop::Tool;
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Idle;
         frame.live.clear();
         // Given a failed edit between two successful edits.
@@ -532,24 +546,27 @@ fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
         file.append("目标内容不唯一", true);
         file.append("- new\n+ final", false);
         Arc::make_mut(&mut frame.history).files = Arc::new(vec![file]);
-        chat.update(frame, cx);
-        chat.files.toggle("示例 文件.rs", &chat.frame.history.files);
-        chat.dock.select(Some(Tool::Changes));
+        session.update(frame, cx);
+        session
+            .files
+            .toggle("示例 文件.rs", &session.frame.history.files);
+        session.dock.select(Some(Tool::Changes));
     });
-    ui.chat(|chat, _, _| {
-        chat.files.state.bounds_for_item(2).unwrap();
-        assert_eq!(chat.files.state.item_count(), 4);
-        chat.dock.select(Some(Tool::Patch));
-        chat.patch
+    ui.session(|session, _, _| {
+        session.files.state.bounds_for_item(2).unwrap();
+        assert_eq!(session.files.state.item_count(), 4);
+        session.dock.select(Some(Tool::Patch));
+        session
+            .patch
             .loaded(Ok(vec!["- 原内容\n+ 新内容\n".repeat(24); 120]));
     });
     ui.step(|desktop, _, _| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        chat.patch.list.bounds_for_item(0).unwrap();
-        assert_eq!(chat.patch.list.item_count(), 120);
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        session.patch.list.bounds_for_item(0).unwrap();
+        assert_eq!(session.patch.list.item_count(), 120);
         use crate::model::timeline::{Kind, Run, Span};
-        chat.trace = crate::desktop::chat::trace::TracePanel::from_runs(vec![Run {
+        session.trace = crate::desktop::session::trace::TracePanel::from_runs(vec![Run {
             id: "trace-fixture".into(),
             at: 0,
             total: Default::default(),
@@ -574,21 +591,21 @@ fn file_patch_and_workspace_trace_tabs(cx: &mut TestAppContext) {
                 status: None,
             }]),
         }]);
-        chat.dock.select(Some(Tool::Trace));
+        session.dock.select(Some(Tool::Trace));
     });
     ui.cx.update(|window, _| window.refresh());
-    ui.chat(|chat, _, _| {
-        assert_eq!(chat.panel(), Panel::Chat);
-        assert_eq!(chat.dock.tabs, [Tool::Changes, Tool::Patch, Tool::Trace]);
-        assert_eq!(chat.dock.active, Some(Tool::Trace));
+    ui.session(|session, _, _| {
+        assert_eq!(session.panel(), Panel::Session);
+        assert_eq!(session.dock.tabs, [Tool::Changes, Tool::Patch, Tool::Trace]);
+        assert_eq!(session.dock.active, Some(Tool::Trace));
     });
     ui.cx.simulate_keystrokes("secondary-shift-b");
-    ui.chat(|chat, _, _| assert!(!chat.dock.open));
+    ui.session(|session, _, _| assert!(!session.dock.open));
     ui.cx.simulate_keystrokes("secondary-shift-b");
-    ui.chat(|chat, _, _| {
-        assert!(chat.dock.open);
-        assert_eq!(chat.dock.active, Some(Tool::Trace));
-        assert_eq!(chat.patch.list.item_count(), 120);
+    ui.session(|session, _, _| {
+        assert!(session.dock.open);
+        assert_eq!(session.dock.active, Some(Tool::Trace));
+        assert_eq!(session.patch.list.item_count(), 120);
     });
 }
 
@@ -603,10 +620,10 @@ fn search_wraps_between_visible_results_in_large_history(cx: &mut TestAppContext
         // When keyboard navigation wraps across the list boundary.
         ui.cx.simulate_keystrokes(key);
 
-        // Then the selected chat is fully visible below the project heading.
+        // Then the selected session is fully visible below the workspace heading.
         ui.step(|d, _, _| {
-            let Some(SearchTarget::Chat(Target::Saved(_, id))) = &d.sidebar.search_target else {
-                panic!("expected a saved chat")
+            let Some(SearchTarget::Session(Target::Saved(_, id))) = &d.sidebar.search_target else {
+                panic!("expected a saved session")
             };
             assert_eq!(id, &format!("fixture-{index:04}"));
             let scroll = d.sidebar.result_scroll.0.borrow();
@@ -623,16 +640,16 @@ fn search_wraps_between_visible_results_in_large_history(cx: &mut TestAppContext
 fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let row = "| src/lib.rs | 甲 | 乙 | 丙 | 丁 | 戊 | 己 |\n";
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         let table = format!("a|b|c|d|e|f|g\n--|--|--|--|--|--|--\n{}", row.repeat(100));
-        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, table))];
-        chat.update(frame, cx);
-        chat.list.scroll_to(gpui::ListOffset {
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, table))];
+        session.update(frame, cx);
+        session.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
             offset_in_item: px(140.),
         });
-        assert!(matches!(chat.activity.item(1), Item::Page(_, _)));
+        assert!(matches!(session.activity.item(1), Item::Slice(_, _)));
     });
     let first = "table-grid-0-true-0";
     let next = "table-grid-0-false-0";
@@ -647,23 +664,23 @@ fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAp
     let left = ui.cx.debug_bounds(first).unwrap().left();
     assert!(left < top.left());
     assert_eq!(left, ui.cx.debug_bounds(next).unwrap().left());
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0]).body.push_str(row);
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     assert_eq!(
         ui.cx.debug_bounds(next).unwrap().origin,
         point(left, second.top())
     );
-    ui.chat(|chat, _, _| chat.list.set_follow_mode(gpui::FollowMode::Tail));
+    ui.session(|session, _, _| session.list.set_follow_mode(gpui::FollowMode::Tail));
     let card = ui.cx.debug_bounds("composer").unwrap();
-    ui.chat(|chat, _, _| {
-        let last = chat
+    ui.session(|session, _, _| {
+        let last = session
             .list
-            .bounds_for_item(chat.list.item_count() - 1)
+            .bounds_for_item(session.list.item_count() - 1)
             .unwrap();
-        assert!(card.top() < chat.list.viewport_bounds().bottom());
+        assert!(card.top() < session.list.viewport_bounds().bottom());
         assert!((card.top() - last.bottom() - px(8.)).abs() <= px(1.));
     });
 }
@@ -686,22 +703,22 @@ fn measure_streaming_frames(cx: &mut TestAppContext) {
             sample_history::TABLE_APPEND,
         ),
     ] {
-        ui.chat(|chat, _, cx| {
-            let mut frame = chat.frame.clone();
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
             frame.levels.phase = AppPhase::Running {
                 turn_id: TurnId::next(),
             };
-            frame.live = vec![Arc::new(Row::new(RowKind::Assistant, start))];
-            chat.update(frame, cx);
-            chat.list.set_follow_mode(gpui::FollowMode::Tail);
+            frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, start))];
+            session.update(frame, cx);
+            session.list.set_follow_mode(gpui::FollowMode::Tail);
         });
         let mut samples = vec![];
         for i in 0..13 {
             let start = Instant::now();
-            ui.chat(|chat, _, cx| {
-                let mut frame = chat.frame.clone();
+            ui.session(|session, _, cx| {
+                let mut frame = session.frame.clone();
                 Arc::make_mut(&mut frame.live[0]).body.push_str(append);
-                chat.update(frame, cx);
+                session.update(frame, cx);
             });
             if i >= 2 {
                 samples.push(start.elapsed());
@@ -721,13 +738,13 @@ fn answer_selection_tracks_words_lines_and_rendered_blocks(cx: &mut TestAppConte
     use gpui::{Modifiers, MouseButton::Left, MouseDownEvent};
 
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        frame.live = vec![Arc::new(Row::new(
-            RowKind::Assistant,
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        frame.live = vec![Arc::new(Block::new(
+            BlockKind::Assistant,
             "**alpha** beta\nsecond\n\n中文 end",
         ))];
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     let first = ui.cx.debug_bounds("text-0-0-0").unwrap();
     let second = ui.cx.debug_bounds("text-0-0-1").unwrap();
@@ -739,7 +756,7 @@ fn answer_selection_tracks_words_lines_and_rendered_blocks(cx: &mut TestAppConte
         click_count,
         ..Default::default()
     };
-    let selected = |ui: &mut Ui| ui.chat(|c, _, _| c.reading.selected(0).map(str::to_owned));
+    let selected = |ui: &mut Ui| ui.session(|c, _, _| c.reading.selected(0).map(str::to_owned));
     ui.cx.simulate_event(down(end, 2));
     assert_eq!(selected(&mut ui).as_deref(), Some("中文"));
     ui.cx.simulate_mouse_move(start, Left, Default::default());
@@ -782,16 +799,16 @@ fn answer_selection_tracks_words_lines_and_rendered_blocks(cx: &mut TestAppConte
 fn answer_selection_copies_virtual_pages_once_and_follows_new_text(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let row = "| src/lib.rs | **中文** |\n";
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         let table = format!(
             "File|Label\n--|--\n{}\n```rs\n    let answer = 42;\n```\n\nDone",
             row.repeat(60)
         );
-        frame.live = vec![Arc::new(Row::new(RowKind::Assistant, table))];
-        chat.update(frame, cx);
-        chat.list.scroll_to(gpui::ListOffset::default());
-        assert!(matches!(chat.activity.item(1), Item::Page(_, _)));
+        frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, table))];
+        session.update(frame, cx);
+        session.list.scroll_to(gpui::ListOffset::default());
+        assert!(matches!(session.activity.item(1), Item::Slice(_, _)));
     });
     let header = ui.cx.debug_bounds("text-0-0-0").unwrap();
     ui.cx.simulate_click(header.center(), Default::default());
@@ -804,15 +821,15 @@ fn answer_selection_copies_virtual_pages_once_and_follows_new_text(cx: &mut Test
         cx.read_from_clipboard().unwrap().text(),
         Some(expected.clone())
     );
-    ui.chat(|chat, _, _| assert!(!chat.reading.has_anchor()));
+    ui.session(|session, _, _| assert!(!session.reading.has_anchor()));
     // Start a new selection and keep it through a streaming update.
     ui.cx.simulate_click(header.center(), Default::default());
     ui.cx.simulate_keystrokes("secondary-a");
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0]).body.push_str(" now");
-        chat.update(frame, cx);
-        assert_eq!(chat.reading.selected(0), Some(expected.as_str()));
+        session.update(frame, cx);
+        assert_eq!(session.reading.selected(0), Some(expected.as_str()));
     });
     ui.cx.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(
@@ -825,22 +842,28 @@ fn answer_selection_copies_virtual_pages_once_and_follows_new_text(cx: &mut Test
 #[gpui::test]
 fn jump_to_latest_floats_above_the_composer(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| crate::desktop::sample_history::populate(chat, cx));
+    ui.session(|session, _, cx| crate::desktop::sample_history::populate(session, cx));
     ui.step(|_, _, _| {});
     let button = ui.cx.debug_bounds("jump-latest").unwrap();
     let composer = ui.cx.debug_bounds("composer").unwrap();
     assert!(button.bottom() < composer.top());
-    let header = ui.cx.debug_bounds("chat-header").unwrap();
-    ui.chat(|chat, _, _| {
-        assert_eq!(chat.reading.glass.header.get(), Some(header));
-        assert_eq!(chat.reading.glass.latest.get(), Some(button));
-        assert_eq!(chat.list.viewport_bounds().top(), header.top());
-        assert!(chat.list.bounds_for_item(400).unwrap().intersects(&header));
+    let header = ui.cx.debug_bounds("session-header").unwrap();
+    ui.session(|session, _, _| {
+        assert_eq!(session.reading.glass.header.get(), Some(header));
+        assert_eq!(session.reading.glass.latest.get(), Some(button));
+        assert_eq!(session.list.viewport_bounds().top(), header.top());
+        assert!(
+            session
+                .list
+                .bounds_for_item(400)
+                .unwrap()
+                .intersects(&header)
+        );
     });
     ui.cx.simulate_click(button.center(), Default::default());
-    ui.chat(|chat, _, _| assert!(chat.list.is_following_tail()));
+    ui.session(|session, _, _| assert!(session.list.is_following_tail()));
     assert!(ui.cx.debug_bounds("jump-latest").is_none());
-    ui.chat(|chat, _, _| assert!(chat.reading.glass.latest.get().is_none()));
+    ui.session(|session, _, _| assert!(session.reading.glass.latest.get().is_none()));
     assert_eq!(ui.cx.debug_bounds("composer"), Some(composer));
 }
 
@@ -848,13 +871,13 @@ fn jump_to_latest_floats_above_the_composer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn compacting_is_a_transient_activity_even_without_new_messages(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.history).rows = vec![
-            Arc::new(Row::new(RowKind::User, "hello")),
-            Arc::new(Row::new(RowKind::Assistant, "ok")),
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![
+            Arc::new(Block::new(BlockKind::User, "hello")),
+            Arc::new(Block::new(BlockKind::Assistant, "ok")),
         ];
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
     for next in [
         AppPhase::Idle,
@@ -862,22 +885,22 @@ fn compacting_is_a_transient_activity_even_without_new_messages(cx: &mut TestApp
             turn_id: TurnId::next(),
         },
     ] {
-        ui.chat(|chat, _, cx| {
-            let mut frame = chat.frame.clone();
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
             frame.levels.phase = AppPhase::Compacting { id: TurnId::next() };
-            chat.update(frame, cx);
-            assert_eq!(chat.list.item_count(), 3);
-            assert_eq!(chat.activity.item(2), Item::Compacting);
+            session.update(frame, cx);
+            assert_eq!(session.list.item_count(), 3);
+            assert_eq!(session.activity.item(2), Item::Compacting);
         });
         let status = ui.cx.debug_bounds("compacting").unwrap();
         assert!(status.top() >= ui.cx.debug_bounds("user-bubble-0").unwrap().bottom());
         assert!(status.bottom() <= ui.cx.debug_bounds("composer").unwrap().top());
         assert!(ui.cx.debug_bounds("process-shimmer").is_some());
-        ui.chat(|chat, _, cx| {
-            let mut frame = chat.frame.clone();
+        ui.session(|session, _, cx| {
+            let mut frame = session.frame.clone();
             frame.levels.phase = next;
-            chat.update(frame, cx);
-            assert_eq!(chat.list.item_count(), 2);
+            session.update(frame, cx);
+            assert_eq!(session.list.item_count(), 2);
         });
         assert!(ui.cx.debug_bounds("compacting").is_none());
     }
@@ -900,11 +923,11 @@ fn long_user_messages_fold_by_visible_lines_and_copy_in_full(cx: &mut TestAppCon
         for size in [crate::minimum_size(), gpui::size(px(1080.), px(760.))] {
             ui.cx.simulate_resize(size);
             let mut show = |text: &str| {
-                ui.chat(|chat, _, cx| {
-                    let mut frame = chat.frame.clone();
-                    Arc::make_mut(&mut frame.history).rows =
-                        vec![Arc::new(Row::new(RowKind::User, text))];
-                    chat.update(frame, cx);
+                ui.session(|session, _, cx| {
+                    let mut frame = session.frame.clone();
+                    Arc::make_mut(&mut frame.history).blocks =
+                        vec![Arc::new(Block::new(BlockKind::User, text))];
+                    session.update(frame, cx);
                 });
                 (
                     ui.cx.debug_bounds("user-bubble-0").unwrap(),
@@ -941,14 +964,16 @@ fn long_user_messages_fold_by_visible_lines_and_copy_in_full(cx: &mut TestAppCon
 #[gpui::test]
 fn wrapped_paste_pages_are_bounded_and_can_be_collapsed(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        Arc::make_mut(&mut frame.history).rows =
-            vec![Arc::new(Row::new(RowKind::User, "中".repeat(3_333_334)))];
-        chat.update(frame, cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        Arc::make_mut(&mut frame.history).blocks = vec![Arc::new(Block::new(
+            BlockKind::User,
+            "中".repeat(3_333_334),
+        ))];
+        session.update(frame, cx);
     });
     let bubble = ui.cx.debug_bounds("user-bubble-0").unwrap();
-    let line_height = ui.step(|d, _, _| d.theme.chat_size + 9.);
+    let line_height = ui.step(|d, _, _| d.theme.session_size + 9.);
     assert!(bubble.size.height <= px(6. * line_height + 19.));
     let toggle = ui.cx.debug_bounds("user-toggle-0").unwrap();
     ui.cx.simulate_click(toggle.center(), Default::default());
@@ -972,28 +997,30 @@ fn wrapped_paste_pages_are_bounded_and_can_be_collapsed(cx: &mut TestAppContext)
 #[gpui::test]
 fn resize_indicator_stays_on_hover_and_fades_after_leaving(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, cx| {
-        let mut frame = chat.frame.clone();
-        frame.live.push(Arc::new(Row::new(RowKind::User, "Hello")));
-        chat.update(frame, cx);
+    ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        frame
+            .live
+            .push(Arc::new(Block::new(BlockKind::User, "Hello")));
+        session.update(frame, cx);
     });
-    let handle = ui.cx.debug_bounds("chat-right").unwrap();
+    let handle = ui.cx.debug_bounds("session-right").unwrap();
     ui.cx
         .simulate_mouse_move(handle.center(), None, Default::default());
     ui.advance_frame(1000);
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_some());
     let away = point(px(1.), px(1.));
     ui.cx.simulate_mouse_move(away, None, Default::default());
     ui.advance_frame(60);
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_some());
     ui.cx
         .simulate_mouse_move(handle.center(), None, Default::default());
     ui.advance_frame(500);
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_some());
     ui.cx.simulate_mouse_move(away, None, Default::default());
     ui.advance_frame(120);
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_none());
-    assert_eq!(ui.cx.debug_bounds("chat-right"), Some(handle));
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_none());
+    assert_eq!(ui.cx.debug_bounds("session-right"), Some(handle));
 
     let button = gpui::MouseButton::Left;
     let start = handle.center();
@@ -1002,13 +1029,13 @@ fn resize_indicator_stays_on_hover_and_fades_after_leaving(cx: &mut TestAppConte
     ui.cx.simulate_mouse_down(start, button, Default::default());
     ui.cx.simulate_mouse_move(end, button, Default::default());
     ui.advance_frame(500);
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_some());
     ui.cx.simulate_mouse_up(end, button, Default::default());
     ui.advance_frame(500);
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
-    let resized = ui.cx.debug_bounds("chat-right").unwrap();
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_some());
+    let resized = ui.cx.debug_bounds("session-right").unwrap();
     assert!(resized.left() < handle.left() && resized.contains(&end));
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_mouse_move(away, None, Default::default());
-    assert!(ui.cx.debug_bounds("chat-width-indicator").is_none());
+    assert!(ui.cx.debug_bounds("session-width-indicator").is_none());
 }

@@ -9,7 +9,7 @@ use toml_edit::{Array, DocumentMut, Item, Table, value};
 pub(in crate::desktop) struct Server {
     pub name: String,
     pub config: McpServerConfig,
-    pub project: Option<PathBuf>,
+    pub workspace: Option<PathBuf>,
 }
 
 impl Server {
@@ -129,7 +129,7 @@ impl Desktop {
             return;
         }
         let server = index.map(|i| &ext.catalog.servers[i]);
-        if server.is_some_and(|s| s.project.is_some()) {
+        if server.is_some_and(|s| s.workspace.is_some()) {
             return;
         }
         ext.server = Some(Form {

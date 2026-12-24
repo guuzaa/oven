@@ -2,7 +2,7 @@ use super::*;
 use crate::desktop::menu::Subject;
 
 #[gpui::test]
-fn restart_restores_window_and_selected_chat_independently_of_tui(cx: &mut TestAppContext) {
+fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::restart, |run| {
         let size = gpui::size(px(920.), px(650.));
         let root = std::env::current_dir()?.canonicalize()?;
@@ -27,12 +27,12 @@ fn restart_restores_window_and_selected_chat_independently_of_tui(cx: &mut TestA
             .metadata()?
             .modified()?;
         run.step("selected chat and window size", |d, w, _| {
-            let chat = d.active_chat()?;
-            assert_eq!(chat.root, root);
-            assert_eq!(chat.saved_id(), Some("upgrade-fixture"));
+            let session = d.active_session()?;
+            assert_eq!(session.root, root);
+            assert_eq!(session.saved_id(), Some("upgrade-fixture"));
             assert_eq!(w.window_bounds().get_bounds().size, size);
             if restarted() {
-                assert_eq!(chat.modified, Some(modified));
+                assert_eq!(session.modified, Some(modified));
             }
             Some(())
         })?;
@@ -68,20 +68,21 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
             Some(())
         })?;
         let lang = run.step("local draft", |d, w, cx| {
-            let c = &d.chats[&d.active?];
+            let c = &d.sessions[&d.active?];
             assert!(c.read_only());
             c.composer
                 .draft
                 .update(cx, |f, cx| f.set("unsent".into(), cx));
-            d.confirm_project(root.clone(), w, cx);
+            d.confirm_workspace(root.clone(), w, cx);
             Some(d.lang)
         })?;
-        run.app.simulate_prompt_answer(lang.get(Key::DeleteProject));
+        run.app
+            .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
         run.wait("busy rejection", |d, _, cx| {
             let error = d.error.as_ref()?;
             assert!(d.sidebar.contains(&root));
             assert!(
-                d.chats
+                d.sessions
                     .values()
                     .any(|c| c.composer.draft.read(cx).text == "unsent"),
                 "lost draft after {error:?}"
@@ -92,7 +93,7 @@ fn read_only_project_retains_its_draft_when_deletion_is_refused(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn hidden_writer_blocks_deletion_without_losing_active_chat(cx: &mut TestAppContext) {
+fn hidden_writer_blocks_deletion_without_losing_active_session(cx: &mut TestAppContext) {
     isolated(cx, module_path!(), common::project, |run| {
         let sessions = fixture_home(".settings-test")?.join(".oven/sessions");
         std::fs::copy(
@@ -108,12 +109,13 @@ fn hidden_writer_blocks_deletion_without_losing_active_chat(cx: &mut TestAppCont
         })?;
         let (id, lang) = run.step("edit draft and delete project", |d, w, cx| {
             let id = d.active?;
-            let chat = d.chats.get_mut(&id)?;
-            assert!(!chat.read_only());
-            chat.composer
+            let session = d.sessions.get_mut(&id)?;
+            assert!(!session.read_only());
+            session
+                .composer
                 .draft
                 .update(cx, |f, cx| f.set("unsent".into(), cx));
-            chat.composer.draft.update(cx, |f, cx| {
+            session.composer.draft.update(cx, |f, cx| {
                 f.insert_item(
                     crate::ui::input::inline::Item::Image(
                         oven_app::images::from_bytes(include_bytes!("button.png")).unwrap(),
@@ -121,20 +123,21 @@ fn hidden_writer_blocks_deletion_without_losing_active_chat(cx: &mut TestAppCont
                     cx,
                 )
             });
-            d.confirm_project(root.clone(), w, cx);
+            d.confirm_workspace(root.clone(), w, cx);
             Some((id, d.lang))
         })?;
-        run.app.simulate_prompt_answer(lang.get(Key::DeleteProject));
+        run.app
+            .simulate_prompt_answer(lang.get(Key::DeleteWorkspace));
         run.wait("reconnect after writer conflict", |d, _, cx| {
             d.error.as_ref()?;
-            let chat = d.chats.get(&id)?;
-            if chat.tx.is_closed() {
+            let session = d.sessions.get(&id)?;
+            if session.tx.is_closed() {
                 return None;
             }
             assert_eq!(d.active, Some(id));
-            assert_eq!(chat.composer.draft.read(cx).text, "unsent\u{fffc}");
-            assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
-            assert!(chat.idle() && !chat.read_only());
+            assert_eq!(session.composer.draft.read(cx).text, "unsent\u{fffc}");
+            assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+            assert!(session.idle() && !session.read_only());
             Some(())
         })
     });
@@ -145,7 +148,7 @@ fn remove_an_old_project_without_deleting_source_files(cx: &mut TestAppContext) 
     isolated(cx, module_path!(), common::remove_project, remove);
 }
 
-fn open_archive(run: &mut Scenario) -> anyhow::Result<(ChatId, std::path::PathBuf)> {
+fn open_archive(run: &mut Scenario) -> anyhow::Result<(LocalSessionId, std::path::PathBuf)> {
     let home = fixture_home(".settings-test")?.canonicalize()?;
     let archive = home.join("旧项目").canonicalize()?;
     anyhow::ensure!(
@@ -169,26 +172,26 @@ fn open_archive(run: &mut Scenario) -> anyhow::Result<(ChatId, std::path::PathBu
 }
 
 #[gpui::test]
-fn deleting_the_last_chat_starts_a_new_chat_in_the_same_project(cx: &mut TestAppContext) {
-    isolated(cx, module_path!(), common::remove_chat, |run| {
+fn deleting_the_last_session_starts_a_new_session_in_the_same_project(cx: &mut TestAppContext) {
+    isolated(cx, module_path!(), common::remove_session, |run| {
         let (_, archive) = open_archive(run)?;
         let label = run.step("delete active conversation", |d, w, cx| {
             let group = d.groups(cx).iter().find(|g| g.root == archive)?;
             let item = group
-                .chats
+                .sessions
                 .iter()
                 .find(|i| i.target == crate::desktop::sessions::Target::Live(d.active.unwrap()))?
                 .clone();
             d.confirm_delete(item, w, cx);
-            Some(d.lang.get(Key::DeleteChat))
+            Some(d.lang.get(Key::DeleteSession))
         })?;
         run.app.simulate_prompt_answer(label);
         run.step(
             "show a new conversation in the same repository",
             |d, _, _| {
-                let chat = &d.chats[&d.active?];
-                assert_eq!(chat.root, archive);
-                assert!(chat.is_new_conversation());
+                let session = &d.sessions[&d.active?];
+                assert_eq!(session.root, archive);
+                assert!(session.is_new_session());
                 assert!(d.sidebar.contains(&archive));
                 assert_eq!(d.git_branch.as_deref()?, "archived");
                 Some(())
@@ -207,29 +210,29 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
         };
         let lang =
             run.step(action, |d, w, cx| {
-                assert_eq!(d.chats[&d.active?].root, archive);
+                assert_eq!(d.sessions[&d.active?].root, archive);
                 assert!(d.sidebar.contains(&archive));
-                assert!(d.groups(cx).iter().flat_map(|g| &g.chats).all(|item| {
+                assert!(d.groups(cx).iter().flat_map(|g| &g.sessions).all(|item| {
                     item.target != crate::desktop::sessions::Target::Live(original)
                 }));
                 d.show_menu(
                     gpui::point(px(80.), px(100.)),
-                    Subject::Project(archive.clone()),
+                    Subject::Workspace(archive.clone()),
                 );
                 d.menu_key(&key("up"), w, cx);
-                assert_eq!(d.menu.as_ref()?.selected, Some(Key::DeleteProject));
+                assert_eq!(d.menu.as_ref()?.selected, Some(Key::DeleteWorkspace));
                 d.menu_key(&key("enter"), w, cx);
                 Some(d.lang)
             })?;
         assert_eq!(
             run.app.pending_prompt(),
             Some((
-                lang.get(Key::ConfirmProject).into(),
+                lang.get(Key::ConfirmWorkspace).into(),
                 oven_host::display_path(&archive)
             ))
         );
         run.app.simulate_prompt_answer(lang.get(if confirm {
-            Key::DeleteProject
+            Key::DeleteWorkspace
         } else {
             Key::CancelDelete
         }));
@@ -238,10 +241,10 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
                 "Then the old project and its saved conversation are still available",
                 |d, _, _| {
                     assert!(d.deleting.is_none());
-                    assert_eq!(d.chats[&d.active?].root, archive);
-                    let chat = &d.chats[&d.active?];
-                    assert_eq!(chat.frame.levels.session.id.as_deref(), Some("archived"));
-                    assert_eq!(chat.frame.history.rows.last()?.body, "保留的回答");
+                    assert_eq!(d.sessions[&d.active?].root, archive);
+                    let session = &d.sessions[&d.active?];
+                    assert_eq!(session.frame.levels.session.id.as_deref(), Some("archived"));
+                    assert_eq!(session.frame.history.blocks.last()?.body, "保留的回答");
                     Some(())
                 },
             )?;
@@ -255,7 +258,7 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
             }
             assert_eq!(d.active, Some(original));
             assert_eq!(d.git_branch.as_deref()?, "current");
-            assert!(d.chats.values().all(|c| c.root != archive));
+            assert!(d.sessions.values().all(|c| c.root != archive));
             Some(())
         },
     )

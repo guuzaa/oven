@@ -31,7 +31,7 @@ candidate's layout and event handling unchanged.
 | Task | Reference commit | Selectors needed by the tests |
 | --- | --- | --- |
 | `reply-actions` | `9cecb4c8` | `message-copy-{index}` on the copy button |
-| `sidebar-resume` | `4bc3bce6` | `project-row-{i}` and `session-row-{index}` on the sidebar rows |
+| `sidebar-resume` | `4bc3bce6` | `workspace-row-{i}` and `session-row-{index}` on the sidebar rows |
 
 Record one JSON object per line in a separate file for each batch.
 For example, a single attempt might look like this.

@@ -1,6 +1,6 @@
-use crate::desktop::chat::MessageEdit;
-use crate::desktop::{Activity, Chat, Desktop, Field, Key, Panel, images, runtime};
-use crate::model::{Row, RowKind};
+use crate::desktop::session::MessageEdit;
+use crate::desktop::{Activity, Desktop, Field, Key, Panel, Session, images, runtime};
+use crate::model::{Block, BlockKind, Page};
 use crate::ui::input::inline::{Fragment, Item};
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use oven_app::{Command, Input};
@@ -12,12 +12,12 @@ struct Branch {
     timestamp: u64,
 }
 
-impl Row {
+impl Block {
     pub(in crate::desktop) fn branch_action(&self) -> Option<Key> {
         self.message_index?;
         match self.kind {
-            RowKind::User | RowKind::Reply => Some(Key::Edit),
-            RowKind::Assistant => Some(Key::Fork),
+            BlockKind::User | BlockKind::Reply => Some(Key::Edit),
+            BlockKind::Assistant => Some(Key::Fork),
             _ => None,
         }
     }
@@ -26,7 +26,7 @@ impl Row {
 impl Branch {
     // A question tool and its reply form one exchange. At that boundary,
     // turn the question into assistant text so no unresolved call is replayed.
-    fn at(rows: &[Arc<Row>], raw: usize, edit: bool) -> Option<Self> {
+    fn at(rows: &[Arc<Block>], raw: usize, edit: bool) -> Option<Self> {
         let row = rows.get(raw)?;
         let expected = if edit { Key::Edit } else { Key::Fork };
         if row.branch_action()? != expected {
@@ -35,10 +35,10 @@ impl Branch {
         if !edit {
             return Self::answer(rows, raw);
         };
-        if row.kind == RowKind::Reply {
+        if row.kind == BlockKind::Reply {
             let question = rows[..raw]
                 .iter()
-                .rposition(|r| matches!(r.kind, RowKind::Question(_)))?;
+                .rposition(|r| matches!(r.kind, BlockKind::Question(_)))?;
             Self::answer(rows, question)
         } else {
             Some(Self {
@@ -49,37 +49,31 @@ impl Branch {
         }
     }
 
-    fn answer(rows: &[Arc<Row>], raw: usize) -> Option<Self> {
+    fn answer(rows: &[Arc<Block>], raw: usize) -> Option<Self> {
         let row = rows.get(raw)?;
         let index = row.message_index?;
-        let mut parts: Vec<_> = rows[..raw]
-            .iter()
-            .filter(|r| r.message_index == Some(index) && r.kind == RowKind::Assistant)
-            .map(|r| r.body.as_str())
-            .collect();
-        parts.push(&row.body);
         Some(Self {
             index,
-            answer: Some(parts.join("\n\n")),
+            answer: Some(Page::answer_source(rows, raw)),
             timestamp: row.timestamp_ms?,
         })
     }
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn can_branch(&self, chat: &Chat) -> bool {
-        chat.composer.edit.is_none() && self.can_change_history(chat)
+    pub(in crate::desktop) fn can_branch(&self, session: &Session) -> bool {
+        session.composer.edit.is_none() && self.can_change_history(session)
     }
 
-    fn can_change_history(&self, chat: &Chat) -> bool {
+    fn can_change_history(&self, session: &Session) -> bool {
         // Only rows in the saved prefix carry a message_index. A later turn
         // can keep streaming while we copy that prefix into a new session.
-        !chat.read_only()
+        !session.read_only()
             && !self.branching
             && self.deleting.is_none()
-            && chat.saved_id().is_some()
+            && session.saved_id().is_some()
             && !matches!(
-                chat.frame.levels.phase,
+                session.frame.levels.phase,
                 oven_app::AppPhase::Compacting { .. } | oven_app::AppPhase::ShuttingDown
             )
     }
@@ -93,22 +87,20 @@ impl Desktop {
         if use_selection && self.copy_reading(Some(index), cx) {
             return;
         }
-        let Some(c) = self.active_chat() else {
+        let Some(c) = self.active_session() else {
             return;
         };
         if c.frame.history.deferred_message(index).is_some() {
             return;
         }
-        let Some(row) = Activity::row(&c.frame, index) else {
+        let Some(row) = Activity::block(&c.frame, index) else {
             if let Some(prompt) = c.pending() {
                 self.copy_text(prompt.text.render(self.lang).to_string(), cx);
             }
             return;
         };
         if c.activity.is_final_reply(index) {
-            let answer = crate::desktop::chat::activity::answer_parts(&c.frame.history.rows, index)
-                .collect::<Vec<_>>()
-                .join("\n\n");
+            let answer = Page::answer_source(&c.frame.history.blocks, index);
             self.copy_text(answer, cx);
         } else if !row.body.is_empty() {
             self.copy_text(row.body.clone(), cx);
@@ -124,7 +116,7 @@ impl Desktop {
                 Ok(entries) => s.copy_item(ClipboardItem { entries }, cx),
                 Err(e) => s.error = Some(e.into()),
             });
-        } else if let RowKind::Tool(title) = &row.kind {
+        } else if let BlockKind::Tool(title) = &row.kind {
             self.copy_text(row.detail.as_ref().unwrap_or(title).clone(), cx);
         }
     }
@@ -139,8 +131,8 @@ impl Desktop {
         self.menu = None;
         cx.notify();
         let Some(id) = self.active else { return };
-        let c = &self.chats[&id];
-        if c.panel() != Panel::Chat {
+        let c = &self.sessions[&id];
+        if c.panel() != Panel::Session {
             return;
         }
         if action == Key::Quote && c.quotable(index) {
@@ -156,7 +148,11 @@ impl Desktop {
                 f.focus.focus(w, cx);
                 w.notify_text_input_changed(&f.focus);
             });
-            self.chats.get_mut(&id).unwrap().reading.clear_selection();
+            self.sessions
+                .get_mut(&id)
+                .unwrap()
+                .reading
+                .clear_selection();
             return;
         }
         if action == Key::Copy {
@@ -166,7 +162,7 @@ impl Desktop {
         if c.frame.history.deferred_message(index).is_some() {
             return;
         }
-        let Some(row) = Activity::row(&c.frame, index) else {
+        let Some(row) = Activity::block(&c.frame, index) else {
             return;
         };
         if !self.can_branch(c) || row.branch_action() != Some(action) {
@@ -183,7 +179,7 @@ impl Desktop {
                 f.focus.clone().focus(w, cx);
             });
             cx.observe(&field, |_, _, cx| cx.notify()).detach();
-            let c = self.chats.get_mut(&id).unwrap();
+            let c = self.sessions.get_mut(&id).unwrap();
             c.close_pickers();
             c.composer.edit = Some(MessageEdit {
                 index,
@@ -197,7 +193,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn cancel_message_edit(&mut self, cx: &mut Context<Self>) {
-        if let Some(c) = self.active_chat_mut() {
+        if let Some(c) = self.active_session_mut() {
             c.composer.edit = None;
             c.composer.expanded = false;
             self.refocus = true;
@@ -205,7 +201,7 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn can_confirm_edit(&self, c: &Chat, cx: &gpui::App) -> bool {
+    pub(in crate::desktop) fn can_confirm_edit(&self, c: &Session, cx: &gpui::App) -> bool {
         c.idle()
             && self.can_change_history(c)
             && c.composer.edit.as_ref().is_some_and(|edit| {
@@ -215,7 +211,9 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn confirm_message_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(c) = self.active_chat() else { return };
+        let Some(c) = self.active_session() else {
+            return;
+        };
         if !self.can_confirm_edit(c, cx) {
             return;
         }
@@ -227,7 +225,7 @@ impl Desktop {
         }
         let index = edit.index;
         let text = edit.field.read(cx).text.clone();
-        let Some(target) = Branch::at(&c.frame.history.rows, index, true) else {
+        let Some(target) = Branch::at(&c.frame.history.blocks, index, true) else {
             return;
         };
         let input = Input::Edit {
@@ -241,10 +239,10 @@ impl Desktop {
             text: text.clone(),
             ..Default::default()
         };
-        for image in &c.frame.history.rows[index].images {
+        for image in &c.frame.history.blocks[index].images {
             attachments.push(Item::Image(image.clone()));
         }
-        let c = self.active_chat_mut().unwrap();
+        let c = self.active_session_mut().unwrap();
         if c.command(Command::Submit { input }) {
             c.track_submission(text, attachments);
             self.cancel_message_edit(cx);
@@ -253,14 +251,14 @@ impl Desktop {
 
     pub(in crate::desktop) fn branch(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let c = &self.chats[&id];
+        let c = &self.sessions[&id];
         if !self.can_branch(c) {
             return;
         }
         let Some(source) = c.saved_id().map(str::to_owned) else {
             return;
         };
-        let Some(branch) = Branch::at(&c.frame.history.rows, index, false) else {
+        let Some(branch) = Branch::at(&c.frame.history.blocks, index, false) else {
             return;
         };
         let base = c.default_title(self.lang);
@@ -295,19 +293,19 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Branch, Row, RowKind};
+    use super::{Arc, Block, BlockKind, Branch};
     #[test]
     fn branch_targets_exact_question_reply_and_answer_block() {
         let rows: Vec<_> = [
-            (0, RowKind::User, "ask"),
-            (1, RowKind::Question(vec![]), "which?"),
-            (2, RowKind::Reply, "A"),
-            (3, RowKind::Assistant, "first"),
-            (3, RowKind::Assistant, "last"),
+            (0, BlockKind::User, "ask"),
+            (1, BlockKind::Question(vec![]), "which?"),
+            (2, BlockKind::Reply, "A"),
+            (3, BlockKind::Assistant, "first"),
+            (3, BlockKind::Assistant, "last"),
         ]
         .into_iter()
         .map(|(i, kind, text)| {
-            let mut row = Row::new(kind, text);
+            let mut row = Block::new(kind, text);
             row.message_index = Some(i);
             row.timestamp_ms = Some(i as u64);
             Arc::new(row)

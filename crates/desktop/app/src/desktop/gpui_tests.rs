@@ -1,4 +1,3 @@
-mod conversation;
 mod events;
 pub(super) mod fixture;
 #[cfg(debug_assertions)]
@@ -7,17 +6,19 @@ mod menus;
 mod providers;
 mod questions;
 mod reading;
+mod session_view;
 mod sessions;
-mod workspace;
+mod workbench;
 
-use crate::model::{Row, RowKind};
+use crate::model::{Block, BlockKind};
 use events::{UNDO, key};
 use fixture::Ui;
 
 use oven_app::{AnswerResponse, AppPhase, Command, TurnId, UserRequestId, UserResponse};
 
 use super::{
-    Chat, ChatId, Desktop, Dropdown, Item, Key, Locale, Panel, Section, Workers, menu, runtime,
+    Desktop, Dropdown, Item, Key, LocalSessionId, Locale, Panel, Section, Session, Workers, menu,
+    runtime,
 };
 use gpui::{
     Context, Entity, EntityInputHandler, KeyDownEvent, Keystroke, TestAppContext,
@@ -40,7 +41,7 @@ fn desktop(cx: &mut TestAppContext) -> (Entity<Desktop>, VisualTestContext) {
     cx.set_global(Locale::En);
     cx.set_global(runtime::preferences::General::default());
     cx.set_global(runtime::preferences::Layout::default());
-    // Supply empty startup results without reading the user's projects or preferences.
+    // Supply empty startup results without reading the user's workspaces or preferences.
     let startup = runtime::Startup {
         opening: ready(None),
         recent: ready(vec![]),
@@ -85,13 +86,13 @@ fn window_options_use_the_saved_size_before_opening(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn project_menu_wraps_and_escape_dismisses(cx: &mut TestAppContext) {
+fn workspace_menu_wraps_and_escape_dismisses(cx: &mut TestAppContext) {
     let (desktop, mut cx) = desktop(cx);
-    // Given a project context menu with no selection.
+    // Given a workspace context menu with no selection.
     desktop.update(&mut cx, |d, cx| {
         d.show_menu(
             point(px(24.), px(80.)),
-            menu::Subject::Project("project".into()),
+            menu::Subject::Workspace("project".into()),
         );
         cx.notify();
     });
@@ -99,7 +100,10 @@ fn project_menu_wraps_and_escape_dismisses(cx: &mut TestAppContext) {
     // When navigating backwards, then forwards.
     cx.simulate_keystrokes("up");
     desktop.read_with(&cx, |d, _| {
-        assert_eq!(d.menu.as_ref().unwrap().selected, Some(Key::DeleteProject))
+        assert_eq!(
+            d.menu.as_ref().unwrap().selected,
+            Some(Key::DeleteWorkspace)
+        )
     });
     cx.simulate_keystrokes("tab");
     desktop.read_with(&cx, |d, _| {
@@ -267,7 +271,7 @@ fn settings_escape_returns_one_level_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn usage_opens_outside_settings_and_preserves_the_chat(cx: &mut TestAppContext) {
+fn usage_opens_outside_settings_and_preserves_the_session(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let active = ui.step(|d, _, _| d.active);
     ui.cx.simulate_keystrokes("secondary-shift-u");
@@ -282,7 +286,7 @@ fn usage_opens_outside_settings_and_preserves_the_chat(cx: &mut TestAppContext) 
         assert!(d.usage.is_none());
         assert_eq!(d.active, active);
         assert!(
-            d.chats[&active.unwrap()]
+            d.sessions[&active.unwrap()]
                 .composer
                 .draft
                 .read(cx)
@@ -401,7 +405,7 @@ fn welcome_opens_a_folder_and_cancel_keeps_it_available(cx: &mut TestAppContext)
             cx.notify();
         });
         window.update(|w, cx| w.simulate_next_frame(cx));
-        let button = window.debug_bounds("open-project").unwrap();
+        let button = window.debug_bounds("open-workspace").unwrap();
         let sidebar = window.debug_bounds("sidebar").unwrap();
         assert!(button.left() > sidebar.right() && button.right() <= crate::minimum_size().width);
         assert!(window.debug_bounds("composer").is_none());
@@ -504,13 +508,13 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
     use super::sessions::Target;
     Ui::new(cx).step(|d, _, cx| {
         let id = d.active.take().unwrap();
-        let chat = d.chats.get_mut(&id).unwrap();
-        let root = chat.root.clone();
-        chat.frame.levels.session.id = Some("shared".into());
-        chat.frame.levels.phase = AppPhase::Running {
+        let session = d.sessions.get_mut(&id).unwrap();
+        let root = session.root.clone();
+        session.frame.levels.session.id = Some("shared".into());
+        session.frame.levels.phase = AppPhase::Running {
             turn_id: TurnId::next(),
         };
-        chat.visible = Some(tokio::sync::watch::channel(false).0);
+        session.visible = Some(tokio::sync::watch::channel(false).0);
         d.sidebar.activate(&root);
         let target = Target::Live(id);
         let mut s = oven_client::Summary {
@@ -524,26 +528,26 @@ fn hidden_session_uses_directory_instead_of_its_last_frame(cx: &mut TestAppConte
             waiting: false,
         };
         assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
-        assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
+        assert_eq!(d.sidebar.status(&target, &d.sessions), Some(Key::Running));
         s.waiting = true;
         assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
-        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        let rows = &d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].target == target);
-        assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Waiting));
-        assert!(d.sidebar.unread(&target, &d.chats).is_none());
+        assert_eq!(d.sidebar.status(&target, &d.sessions), Some(Key::Waiting));
+        assert!(d.sidebar.unread(&target, &d.sessions).is_none());
         s.active = false;
         s.waiting = false;
         assert_eq!(d.apply_directory(vec![s.clone()], cx), vec![root]);
-        assert_eq!(d.sidebar.status(&target, &d.chats), None);
+        assert_eq!(d.sidebar.status(&target, &d.sessions), None);
         assert!(d.apply_directory(vec![s], cx).is_empty());
         d.apply_directory(vec![], cx);
-        assert_eq!(d.sidebar.status(&target, &d.chats), None);
-        assert!(d.sidebar.unread(&target, &d.chats).is_some());
-        let saved = Target::Saved(d.chats[&id].root.clone(), "shared".into());
-        assert!(d.sidebar.unread(&saved, &d.chats).is_some());
+        assert_eq!(d.sidebar.status(&target, &d.sessions), None);
+        assert!(d.sidebar.unread(&target, &d.sessions).is_some());
+        let saved = Target::Saved(d.sessions[&id].root.clone(), "shared".into());
+        assert!(d.sidebar.unread(&saved, &d.sessions).is_some());
         d.select_session(target, cx);
-        assert!(d.sidebar.unread(&saved, &d.chats).is_none());
+        assert!(d.sidebar.unread(&saved, &d.sessions).is_none());
     });
 }
 
@@ -566,7 +570,7 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
         d.sidebar.activate(&root);
         let target = Target::Saved(root.clone(), s.id.clone());
         assert!(d.apply_directory(vec![s.clone()], cx).is_empty());
-        assert_eq!(d.sidebar.status(&target, &d.chats), Some(Key::Running));
+        assert_eq!(d.sidebar.status(&target, &d.sessions), Some(Key::Running));
         s.active = false;
         s.persisted = true;
         let mut short = s.clone();
@@ -576,7 +580,7 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
             vec![root.clone()]
         );
         let scan = d.sidebar.begin_scan();
-        let row = runtime::SavedChat {
+        let row = runtime::SavedSession {
             title: "terminal message".into(),
             custom_title: None,
             modified: std::time::SystemTime::now(),
@@ -586,10 +590,10 @@ fn terminal_history_refreshes_while_the_terminal_stays_open(cx: &mut TestAppCont
         d.sidebar
             .finish_startup_history(Ok([(root.clone(), Default::default())].into()))
             .unwrap();
-        let rows = &d.sidebar.groups(&d.chats, d.lang, cx)[0].chats;
+        let rows = &d.sidebar.groups(&d.sessions, d.lang, cx)[0].sessions;
         assert_eq!(rows.len(), 1);
         assert!(rows[0].target == target);
-        assert_eq!(d.sidebar.status(&target, &d.chats), None);
+        assert_eq!(d.sidebar.status(&target, &d.sessions), None);
         assert!(
             d.apply_directory(vec![s.clone(), short.clone()], cx)
                 .is_empty()

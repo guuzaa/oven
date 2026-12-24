@@ -31,12 +31,12 @@ A client using `--amnesia` cannot join a live session started with memory
 enabled, even as a reader. Start a new session or wait for the old runtime
 to close. A regular client joining a session started with `--amnesia` keeps
 memory disabled for that runtime, including after handoff.
-Desktop opens a new chat and rejects these session options.
+Desktop opens a new session and rejects these session options.
 
 ### Sharing an interactive session
 
-Run `oven -s ID` in the same project to join a running chat. `oven -c`
-prefers an active session in the project and falls back to saved history.
+Run `oven -s ID` in the same workspace to join a running session. `oven -c`
+prefers an active session in the workspace and falls back to saved history.
 The first client controls the session. Later clients follow the live
 response in read-only mode. Scroll with the arrow keys or Page Up and
 Page Down, press End to follow, or press `q` to leave. When the controller
@@ -81,7 +81,7 @@ startup. On interactive exit the resolved session id is printed as
 
 ### Diagnosing interrupted model streams
 
-If the model stream fails, keep the chat open and check which tools already
+If the model stream fails, keep the session open and check which tools already
 ran before asking Oven to continue. A failed first turn may have no saved
 history yet. Oven does not replay a partially consumed response.
 

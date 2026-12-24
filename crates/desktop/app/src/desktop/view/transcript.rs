@@ -1,7 +1,9 @@
-use super::markdown::{self, Block, Styles, Table, markdown};
-use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use super::markdown::{self, RenderBlock, Styles, Table, markdown};
+use super::{
+    Activity, Block, BlockKind, Icon, Key, Session, Theme, TranscriptContext, bar, column,
+};
 use super::{branch_arrow, clipped_label, hover::HoverGroup, menu_arrow};
-use crate::{desktop::chat::activity::Page, ui};
+use crate::{desktop::session::activity::RenderSlice, ui};
 mod answers;
 mod files;
 mod media;
@@ -19,7 +21,7 @@ use std::{
 
 const ACTIVITY_INSET: f32 = 32.;
 
-fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
+fn message_details(index: usize, row: &Block, t: Theme) -> Option<Div> {
     let time = super::local_timestamp(row.timestamp_ms?, "%Y-%m-%d %H:%M:%S")?;
     Some(
         div()
@@ -53,16 +55,16 @@ fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
     )
 }
 
-fn activity_label(row: &Row, lang: crate::i18n::Locale) -> String {
+fn activity_label(row: &Block, lang: crate::i18n::Locale) -> String {
     match &row.kind {
-        RowKind::Thinking(Some(ms)) if *ms < 1000 => {
+        BlockKind::Thinking(Some(ms)) if *ms < 1000 => {
             format!("{} · {ms} ms", lang.get(Key::Thought))
         }
-        RowKind::Thinking(Some(ms)) => {
+        BlockKind::Thinking(Some(ms)) => {
             format!("{} · {:.1} s", lang.get(Key::Thought), *ms as f64 / 1000.)
         }
-        RowKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
-        RowKind::Tool(s) => Activity::tool_label(s, lang),
+        BlockKind::Thinking(None) => lang.get(Key::Thought).to_owned(),
+        BlockKind::Tool(s) => Activity::tool_label(s, lang),
         _ => lang.get(Key::Tool).to_owned(),
     }
 }
@@ -127,7 +129,7 @@ pub(super) fn diff(source: &str, t: Theme) -> Styles {
         .collect()
 }
 
-// Logical message, source page offset and block (or table cell) within the page.
+// Logical message, source slice offset and block (or table cell) within the slice.
 use crate::ui::input::inline::{BlockId, Quote};
 
 #[derive(Default)]
@@ -136,7 +138,7 @@ pub struct Reading {
     pub(super) revision: u64,
     media: media::Cache,
     expanded: HashSet<usize>,
-    user_pages: HashMap<usize, usize>,
+    user_slices: HashMap<usize, usize>,
     table_scroll: RefCell<HashMap<(usize, usize), ScrollHandle>>,
     selection: Option<selection::Selection>,
     quotes: Vec<Quote>,
@@ -146,13 +148,13 @@ impl Reading {
     pub fn end_turn(&mut self, start: usize) {
         self.revision += 1;
         self.media.clear_from(start);
-        self.user_pages.retain(|&i, _| i < start);
+        self.user_slices.retain(|&i, _| i < start);
         self.expanded.retain(|&i| i < start);
         self.table_scroll.get_mut().retain(|&(i, _), _| i < start);
     }
 }
 
-impl Chat {
+impl Session {
     fn branch_button(
         index: usize,
         key: Key,
@@ -181,19 +183,19 @@ impl Chat {
     pub(super) fn transcript_row(
         &self,
         index: usize,
-        row: &Row,
-        (position, page): (usize, Page),
+        row: &Block,
+        (position, slice): (usize, RenderSlice),
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         can_branch: bool,
     ) -> AnyElement {
         let TranscriptContext { theme: t, lang, .. } = style;
-        if matches!(row.kind, RowKind::Assistant | RowKind::Stopped)
-            && (page.end < row.body.len() || row.running || !self.activity.is_final_reply(index))
+        if matches!(row.kind, BlockKind::Assistant | BlockKind::Stopped)
+            && (slice.end < row.body.len() || row.running || !self.activity.is_final_reply(index))
         {
             return self
                 .reading
-                .assistant_message(index, row, page, view, style, None)
+                .assistant_message(index, row, slice, view, style, None)
                 .into_any_element();
         }
         let hover = HoverGroup::default();
@@ -221,8 +223,8 @@ impl Chat {
                 });
             });
         let message = match &row.kind {
-            RowKind::User | RowKind::Reply | RowKind::Skipped => {
-                let message = if row.kind == RowKind::Skipped {
+            BlockKind::User | BlockKind::Reply | BlockKind::Skipped => {
+                let message = if row.kind == BlockKind::Skipped {
                     bar()
                         .justify_end()
                         .px_6()
@@ -232,7 +234,7 @@ impl Chat {
                     self.reading.user_message(
                         (index, position),
                         row,
-                        page,
+                        slice,
                         view,
                         style,
                         hover.controls(actions.child(copy)),
@@ -243,7 +245,7 @@ impl Chat {
                         .child(hover.controls(time.absolute().right_6().bottom_0()))
                 })
             }
-            RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
+            BlockKind::Assistant | BlockKind::Stopped | BlockKind::Question(_) => {
                 let (fold, actions) = if self.activity.is_final_reply(index) {
                     self.answer_controls(actions, index, view.clone(), style)
                 } else {
@@ -263,10 +265,10 @@ impl Chat {
                     self.folded_answer(index, actions, style, view)
                 } else {
                     self.reading
-                        .assistant_message(index, row, page, view, style, Some(actions))
+                        .assistant_message(index, row, slice, view, style, Some(actions))
                 }
             }
-            RowKind::Thinking(_) | RowKind::Tool(_) => {
+            BlockKind::Thinking(_) | BlockKind::Tool(_) => {
                 self.reading
                     .activity_row((index, position), row, view, style, copy, &hover)
             }
@@ -338,8 +340,8 @@ impl Reading {
     fn answer_blocks(
         &self,
         index: usize,
-        page: Page,
-        blocks: impl IntoIterator<Item = Block>,
+        slice: RenderSlice,
+        blocks: impl IntoIterator<Item = RenderBlock>,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
         folded: bool,
@@ -351,25 +353,25 @@ impl Reading {
         for block in blocks {
             let mut container = div()
                 .w_full()
-                .text_size(px(t.chat_size))
-                .line_height(px(t.chat_size + 10.));
-            let id = (index, page.start, part);
+                .text_size(px(t.session_size))
+                .line_height(px(t.session_size + 10.));
+            let id = (index, slice.start, part);
             let block = match block {
-                Block::Text(text) => text,
-                Block::Heading(level, text) => {
+                RenderBlock::Text(text) => text,
+                RenderBlock::Heading(level, text) => {
                     use pulldown_cmark::HeadingLevel::*;
                     let size = match level {
                         H1 => 19.,
                         H2 => 17.,
                         _ => 16.,
-                    } + t.chat_size
+                    } + t.session_size
                         - ui::BODY;
                     container = markdown::heading(container, size)
                         .line_height(px(size + 8.))
-                        .when(!folded && (page.start != 0 || part > 0), |b| b.mt_2());
+                        .when(!folded && (slice.start != 0 || part > 0), |b| b.mt_2());
                     text
                 }
-                Block::Image(url, alt) => {
+                RenderBlock::Image(url, alt) => {
                     elements.push(
                         self.media_view(id, url, alt, style, view.clone())
                             .into_any_element(),
@@ -377,7 +379,7 @@ impl Reading {
                     part += 1;
                     continue;
                 }
-                Block::Code(language, text) => {
+                RenderBlock::Code(language, text) => {
                     elements.push(
                         self.code_block(id, language, text, style, view.clone())
                             .into_any_element(),
@@ -385,10 +387,10 @@ impl Reading {
                     part += 1;
                     continue;
                 }
-                Block::Table(table) => {
+                RenderBlock::Table(table) => {
                     let count = table.rows.len() * table.columns.len();
                     elements.push(
-                        self.table(id, page, table, style, view.clone())
+                        self.table(id, slice, table, style, view.clone())
                             .into_any_element(),
                     );
                     part += count;
@@ -398,7 +400,7 @@ impl Reading {
             if folded {
                 container = container
                     .flex_shrink_0()
-                    .line_height(px(t.chat_size + 10.))
+                    .line_height(px(t.session_size + 10.))
                     .line_clamp(3);
             }
             elements.push(
@@ -413,36 +415,36 @@ impl Reading {
     fn assistant_message(
         &self,
         index: usize,
-        row: &Row,
-        page: Page,
+        row: &Block,
+        slice: RenderSlice,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         actions: Option<Div>,
     ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
-        let first = page.start == 0;
-        let last = page.end == row.body.len();
+        let first = slice.start == 0;
+        let last = slice.end == row.body.len();
         let mut message = column().id(("message", index)).w_full().flex_1().gap_2();
-        if first && row.kind != RowKind::Assistant {
+        if first && row.kind != BlockKind::Assistant {
             let header = bar()
                 .gap_2()
-                .when(matches!(row.kind, RowKind::Question(_)), |b| {
+                .when(matches!(row.kind, BlockKind::Question(_)), |b| {
                     b.child(t.muted(lang.get(Key::Question)))
                 })
-                .when(row.kind == RowKind::Stopped, |b| {
+                .when(row.kind == BlockKind::Stopped, |b| {
                     b.child(t.muted(lang.get(Key::Stopped)))
                 });
             message = message.child(header);
         }
         message = message.children(self.answer_blocks(
             index,
-            page,
-            markdown(&page.source(&row.body), t),
+            slice,
+            markdown(&slice.source(&row.body), t),
             style,
             view,
             false,
         ));
-        if let RowKind::Question(options) = &row.kind {
+        if let BlockKind::Question(options) = &row.kind {
             for option in options {
                 message = message.child(
                     div()
@@ -464,21 +466,21 @@ impl Reading {
             .items_start()
             .px_6()
             .when(first, |b| b.pt_2())
-            .when(!first && !page.continuation(), |b| b.pt_3())
+            .when(!first && !slice.continuation(), |b| b.pt_3())
             .when(last, |b| b.pb_2())
             .child(message.children(actions))
     }
     fn activity_row(
         &self,
         (index, position): (usize, usize),
-        row: &Row,
+        row: &Block,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         copy: Stateful<Div>,
         hover: &HoverGroup,
     ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
-        let thinking = matches!(row.kind, RowKind::Thinking(_));
+        let thinking = matches!(row.kind, BlockKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
         let icon = if row.failed {
             Icon::Close
@@ -508,15 +510,15 @@ impl Reading {
             .px_2()
             .on_click(move |_, _, cx| {
                 let _ = toggle.update(cx, |app, cx| {
-                    let Some(chat) = style.current(app) else {
+                    let Some(session) = style.current(app) else {
                         return;
                     };
-                    chat.reading.revision += 1;
-                    if !chat.reading.expanded.remove(&index) {
-                        chat.list.pause_following_tail();
-                        chat.reading.expanded.insert(index);
+                    session.reading.revision += 1;
+                    if !session.reading.expanded.remove(&index) {
+                        session.list.pause_following_tail();
+                        session.reading.expanded.insert(index);
                     }
-                    chat.list.remeasure_items(position..position + 1);
+                    session.list.remeasure_items(position..position + 1);
                     cx.notify()
                 });
             });
@@ -534,7 +536,7 @@ impl Reading {
                 b.child(
                     t.icon_button(
                         ("inspect-tool", index),
-                        lang.get(Key::Workspace),
+                        lang.get(Key::Workbench),
                         Icon::RightPanel.draw(15.),
                     )
                     .w(px(26.))
@@ -591,7 +593,7 @@ impl Reading {
                 ),
             );
         }
-        if let RowKind::Tool(summary) = &row.kind
+        if let BlockKind::Tool(summary) = &row.kind
             && !summary.is_empty()
         {
             content = content.child(div().px_2().text_size(px(ui::LABEL)).child(summary.clone()));
@@ -623,7 +625,7 @@ impl Reading {
     fn table(
         &self,
         (index, offset, first): BlockId,
-        page: Page,
+        slice: RenderSlice,
         table: Table,
         style: TranscriptContext,
         view: WeakEntity<crate::Desktop>,
@@ -632,8 +634,8 @@ impl Reading {
 
         let t = style.theme;
         let columns = table.columns.len();
-        let header = !page.continuation();
-        let last = page.table.is_none_or(|t| t.last);
+        let header = !slice.continuation();
+        let last = slice.table.is_none_or(|t| t.last);
         let mut grid = column()
             .debug_selector(move || format!("table-grid-{index}-{header}-{first}"))
             .w_full()
@@ -687,7 +689,7 @@ impl Reading {
             .when(header, |d| d.mt_2().border_t_1().rounded_t(px(ui::RADIUS)))
             .when(last, |d| d.mb_2().border_b_1().rounded_b(px(ui::RADIUS)))
             .overflow_x_scroll()
-            .when_some(page.table, |d, table| {
+            .when_some(slice.table, |d, table| {
                 let mut scroll = self.table_scroll.borrow_mut();
                 d.track_scroll(scroll.entry((index, table.start)).or_default())
             })
@@ -696,12 +698,12 @@ impl Reading {
 }
 #[cfg(test)]
 mod tests {
-    use super::{Block, diff, markdown};
+    use super::{RenderBlock, diff, markdown};
 
     #[test]
     fn missing_and_invalid_message_times_stay_hidden() {
         let theme = super::Theme::new(gpui::WindowAppearance::Light);
-        let mut row = super::Row::new(super::RowKind::User, "Hello");
+        let mut row = super::Block::new(super::BlockKind::User, "Hello");
         for timestamp in [None, Some(0), Some(u64::MAX)] {
             row.timestamp_ms = timestamp;
             assert!(super::message_details(0, &row, theme).is_none());
@@ -752,7 +754,7 @@ mod tests {
     #[test]
     fn selection_preserves_markdown_inside_and_outside_the_range() {
         let t = super::Theme::new(gpui::WindowAppearance::Light);
-        let Block::Text(block) = markdown("**中文** 和 `code` *end*", t).remove(0) else {
+        let RenderBlock::Text(block) = markdown("**中文** 和 `code` *end*", t).remove(0) else {
             panic!("expected text")
         };
         let start = block.text.find('文').unwrap();
@@ -782,7 +784,7 @@ mod tests {
             "# 示例\n\n**中文** 和 `code`\n\n```rust\nlet x = 1;\n```",
             t,
         );
-        let Block::Text(block) = &blocks[1] else {
+        let RenderBlock::Text(block) = &blocks[1] else {
             panic!("expected text")
         };
         let text = &block.text;

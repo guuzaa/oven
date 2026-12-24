@@ -11,10 +11,10 @@ impl Desktop {
             return;
         }
         let returning = if self.usage.is_some() || self.in_settings() {
-            self.remember_workspace_focus(w, cx);
+            self.remember_workbench_focus(w, cx);
             None
         } else {
-            self.workspace_return
+            self.workbench_return
                 .take()
                 .and_then(|focus| focus.upgrade())
         };
@@ -23,8 +23,8 @@ impl Desktop {
             return;
         }
         if self.preferences.open {
-            if let Some(id) = self.memory_chat()
-                && let Some(field) = self.chats[&id].notes.focus()
+            if let Some(id) = self.memory_session()
+                && let Some(field) = self.sessions[&id].notes.focus()
             {
                 field.read(cx).focus.clone().focus(w, cx);
             } else if let Some(ext) = &self.preferences.extension
@@ -37,11 +37,11 @@ impl Desktop {
             }
             return;
         }
-        let Some(c) = self.active_chat() else {
+        let Some(c) = self.active_session() else {
             self.focus.focus(w, cx);
             return;
         };
-        if c.panel() == Panel::Chat
+        if c.panel() == Panel::Session
             && c.dock.open
             && !c.model_menu
             && c.mode_cursor.is_none()
@@ -51,15 +51,15 @@ impl Desktop {
             focus.focus(w, cx);
             return;
         }
-        if c.panel() == Panel::Chat
+        if c.panel() == Panel::Session
             && c.dock.open
             && c.pending().is_some()
             && c.dock.focus.contains_focused(w, cx)
         {
-            // A background request must not turn workspace keystrokes into a response.
+            // A background request must not turn workbench keystrokes into a response.
             return;
         }
-        if c.panel() == Panel::Chat && c.dock.open && self.dock_overlay(w) {
+        if c.panel() == Panel::Session && c.dock.open && self.dock_overlay(w) {
             c.dock.target(cx).focus(w, cx);
             return;
         }
@@ -72,12 +72,12 @@ impl Desktop {
                     c.setup.fields().first().copied()
                 }
             }
-            Panel::Chat if c.model_menu => Some(&c.model),
+            Panel::Session if c.model_menu => Some(&c.model),
             Panel::Models => Some(&c.model),
             Panel::Providers => Some(&c.provider_filter),
             Panel::Files | Panel::Patch | Panel::Trace => None,
-            Panel::Chat if c.mode_cursor.is_some() => None,
-            Panel::Chat => match c.pending() {
+            Panel::Session if c.mode_cursor.is_some() => None,
+            Panel::Session => match c.pending() {
                 Some(p) if p.free => Some(&c.prompt.answer),
                 Some(_) => None,
                 None => Some(c.composer.input()),

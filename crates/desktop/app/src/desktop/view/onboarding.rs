@@ -102,7 +102,7 @@ impl Desktop {
                                 .on_click(cx.listener(|s, _, _, cx| s.guide_verify(cx))),
                         ),
                 ),
-            Step::Project => self.guide_project(guide, cx),
+            Step::Workspace => self.guide_workspace(guide, cx),
         };
         page.child(content.w_full().max_w(px(584.))).pb_5()
     }
@@ -159,7 +159,7 @@ impl Desktop {
     }
 
     fn guide_nav(&self, guide: &Guide, cx: &Context<Self>) -> Div {
-        let project = guide.step == Step::Project;
+        let workspace = guide.step == Step::Workspace;
         let t = self.theme;
         let progress = bar()
             .gap_3()
@@ -176,9 +176,9 @@ impl Desktop {
             .child(div().w(px(32.)).h(px(1.)).bg(rgb(t.line)))
             .child(
                 bar()
-                    .when(!project, |b| b.text_color(rgb(t.muted)))
+                    .when(!workspace, |b| b.text_color(rgb(t.muted)))
                     .child("2")
-                    .child(self.t(Key::ChooseProject)),
+                    .child(self.t(Key::ChooseWorkspace)),
             );
         bar()
             .w_full()
@@ -202,8 +202,8 @@ impl Desktop {
             .child(
                 t.button(
                     "guide-skip",
-                    self.t(if guide.configured && !project {
-                        Key::ChooseProject
+                    self.t(if guide.configured && !workspace {
+                        Key::ChooseWorkspace
                     } else {
                         Key::Skip
                     }),
@@ -272,7 +272,7 @@ impl Desktop {
             .children(custom_row)
     }
 
-    fn guide_project(&self, guide: &Guide, cx: &Context<Self>) -> Div {
+    fn guide_workspace(&self, guide: &Guide, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let recent = &self.sidebar.recent;
         let mut list = column()
@@ -291,7 +291,7 @@ impl Desktop {
                     .h(px(36.))
                     .aria_selected(focused)
                     .when(focused, |b| t.focused_row(b))
-                    .on_click(cx.listener(move |s, _, _, cx| s.switch_project(path.clone(), cx))),
+                    .on_click(cx.listener(move |s, _, _, cx| s.switch_workspace(path.clone(), cx))),
             );
         }
         column()
@@ -307,7 +307,7 @@ impl Desktop {
                     .gap_3()
                     .py_4()
                     .child(Icon::FolderOpen.draw(40.).text_color(rgb(t.ink)))
-                    .child(heading(self.t(Key::ProjectRequired)))
+                    .child(heading(self.t(Key::WorkspaceRequired)))
                     .child(t.muted(self.t(Key::ChooseHint)).text_center())
                     .child(
                         t.button("guide-open", self.t(Key::Open), true)

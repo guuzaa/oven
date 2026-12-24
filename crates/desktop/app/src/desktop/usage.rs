@@ -13,7 +13,7 @@ impl Desktop {
         self.menu = None;
         self.clear_search(cx);
         if let Some(id) = self.active {
-            self.chats.get_mut(&id).unwrap().close_pickers();
+            self.sessions.get_mut(&id).unwrap().close_pickers();
         }
         let period = self.usage.as_ref().map_or(3, |panel| panel.period);
         let job = self.workers.read(usage_summaries());

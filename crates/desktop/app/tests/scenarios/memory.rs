@@ -8,8 +8,8 @@ fn restore_session_memory(cx: &mut TestAppContext) {
 fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     run.step("Given a saved format-2 session", |desktop, _, cx| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        let root = chat.root.clone();
+        let session = desktop.sessions.get_mut(&active)?;
+        let root = session.root.clone();
         desktop.open(root, Some("upgrade-fixture".into()), cx);
         Some(())
     })?;
@@ -17,14 +17,14 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
         "When the old messages open in the project",
         |desktop, _, cx| {
             let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            let rows = &chat.frame.history.rows;
+            let session = desktop.sessions.get_mut(&active)?;
+            let rows = &session.frame.history.blocks;
             assert!(
-                (chat.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
+                (session.frame.levels.session.id.as_deref() == Some("upgrade-fixture")
                     && rows.len() == 2
-                    && rows[0].kind == RowKind::User
+                    && rows[0].kind == BlockKind::User
                     && rows[0].body == "升级前的问题"
-                    && rows[1].kind == RowKind::Assistant
+                    && rows[1].kind == BlockKind::Assistant
                     && rows[1].body == "保留的回答")
             );
             desktop.show_settings(cx);
@@ -35,8 +35,8 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     )?;
     run.step("Then the notes list has focus", |desktop, w, cx| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        if chat.notes.busy {
+        let session = desktop.sessions.get_mut(&active)?;
+        if session.notes.busy {
             return None;
         }
 
@@ -50,8 +50,8 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
         "When navigating from the last note to the first",
         |desktop, w, cx| {
             let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            if chat
+            let session = desktop.sessions.get_mut(&active)?;
+            if session
                 .notes
                 .scroll
                 .0
@@ -61,25 +61,25 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
             {
                 return None;
             }
-            let expected = chat.notes.rows.len();
-            assert!(check_note_list(&mut chat.notes));
+            let expected = session.notes.rows.len();
+            assert!(check_note_list(&mut session.notes));
             desktop.key(&key("up"), w, cx);
             assert_eq!(
-                desktop.chats[&active].notes.results.cursor,
+                desktop.sessions[&active].notes.results.cursor,
                 Some(expected - 1)
             );
             desktop.key(&key("down"), w, cx);
             desktop.key(&key("enter"), w, cx);
-            assert_eq!(desktop.chats[&active].notes.selected, Some(0));
+            assert_eq!(desktop.sessions[&active].notes.selected, Some(0));
             Some(())
         },
     )?;
     run.step("Then the note opens in preview", |desktop, w, cx| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        assert!(!chat.notes.editing);
-        assert!(chat.notes.focus().is_none());
-        assert!(chat.notes.body.read(cx).text.is_empty());
+        let session = desktop.sessions.get_mut(&active)?;
+        assert!(!session.notes.editing);
+        assert!(session.notes.focus().is_none());
+        assert!(session.notes.body.read(cx).text.is_empty());
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
@@ -87,14 +87,15 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
         "When editing a note and leaving Memory",
         |desktop, w, cx| {
             let active = desktop.active?;
-            let chat = desktop.chats.get_mut(&active)?;
-            let body = chat.notes.body.read(cx);
+            let session = desktop.sessions.get_mut(&active)?;
+            let body = session.notes.body.read(cx);
             assert!(desktop.preferences.open);
             assert_eq!(desktop.preferences.section, Some(Section::Memory));
-            assert_eq!(chat.panel(), Panel::Chat);
+            assert_eq!(session.panel(), Panel::Session);
             assert!(body.focus.is_focused(w));
             assert_eq!(body.text.trim(), "保留项目知识");
-            chat.notes
+            session
+                .notes
                 .body
                 .update(cx, |f, cx| f.set("未保存的编辑".into(), cx));
             Some(())
@@ -110,10 +111,10 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     )?;
     run.step("When returning from General", |desktop, _, _| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
+        let session = desktop.sessions.get_mut(&active)?;
         assert!(desktop.preferences.open);
         assert_eq!(desktop.preferences.section, Some(Section::General));
-        assert_eq!(chat.panel(), Panel::Chat);
+        assert_eq!(session.panel(), Panel::Session);
         Some(())
     })?;
     let index = Section::available(true)
@@ -127,22 +128,22 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     );
     run.step("Then the draft and focus survive", |desktop, w, cx| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        let body = chat.notes.body.read(cx);
+        let session = desktop.sessions.get_mut(&active)?;
+        let body = session.notes.body.read(cx);
         assert!(body.focus.is_focused(w));
         assert_eq!(body.text, "未保存的编辑");
-        assert_eq!(desktop.memory_chat(), Some(active));
+        assert_eq!(desktop.memory_session(), Some(active));
         desktop.navigate_back(cx);
-        let notes = &desktop.chats[&active].notes;
+        let notes = &desktop.sessions[&active].notes;
         assert!(!notes.editing);
         assert_eq!(notes.selected, Some(0));
         desktop.key(&key("escape"), w, cx);
-        let chat = &desktop.chats[&active];
-        assert!(chat.notes.selected.is_none());
-        assert_eq!(desktop.memory_chat(), Some(active));
-        assert!(!chat.in_settings());
+        let session = &desktop.sessions[&active];
+        assert!(session.notes.selected.is_none());
+        assert_eq!(desktop.memory_session(), Some(active));
+        assert!(!session.in_settings());
         desktop.navigate_back(cx);
-        assert!(desktop.chats[&active].notes.rows.is_empty());
+        assert!(desktop.sessions[&active].notes.rows.is_empty());
         assert!(desktop.preferences.open);
         assert!(desktop.preferences.section.is_none());
         desktop.close_settings(cx);
@@ -151,18 +152,23 @@ fn restore(run: &mut Scenario) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn notes_loaded(desktop: &Desktop, active: ChatId, w: &Window, cx: &Context<Desktop>) -> bool {
-    let chat = &desktop.chats[&active];
+fn notes_loaded(
+    desktop: &Desktop,
+    active: LocalSessionId,
+    w: &Window,
+    cx: &Context<Desktop>,
+) -> bool {
+    let session = &desktop.sessions[&active];
     let expected = 1;
-    let search = chat.notes.search.read(cx);
+    let search = session.notes.search.read(cx);
     desktop.preferences.open
         && desktop.preferences.section == Some(Section::Memory)
-        && chat.panel() == Panel::Chat
-        && !chat.in_settings()
+        && session.panel() == Panel::Session
+        && !session.in_settings()
         && search.focus.is_focused(w)
         && search.bounds().left() >= px(182.)
-        && chat.notes.rows.len() == expected
-        && chat.notes.rows[0].source.as_deref() == Some("fixture")
+        && session.notes.rows.len() == expected
+        && session.notes.rows[0].source.as_deref() == Some("fixture")
 }
 
 fn check_note_list(notes: &mut crate::desktop::preferences::memory::Notes) -> bool {

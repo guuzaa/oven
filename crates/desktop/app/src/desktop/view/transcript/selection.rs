@@ -1,6 +1,6 @@
 use super::markdown::RichText;
 use super::{
-    Activity, BlockId, Reading, RowKind, Styles, Theme, TranscriptContext, passage::Passage,
+    Activity, BlockId, BlockKind, Reading, Styles, Theme, TranscriptContext, passage::Passage,
 };
 use crate::ui::input::inline::{Item, Quote, QuotePart};
 use crate::{
@@ -85,7 +85,7 @@ impl Desktop {
     pub(in crate::desktop) fn reading_focused(&self, w: &Window) -> bool {
         !self.in_settings()
             && self
-                .active_chat()
+                .active_session()
                 .is_some_and(|c| self.focus.is_focused(w) || c.dock.focus.is_focused(w))
     }
 
@@ -95,11 +95,11 @@ impl Desktop {
         index: Option<usize>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(chat) = self.active_chat_mut() else {
+        let Some(session) = self.active_session_mut() else {
             return false;
         };
         let reading = if index.is_some() {
-            &mut chat.reading
+            &mut session.reading
         } else {
             self.reading_mut()
         };
@@ -138,7 +138,7 @@ impl Desktop {
         if sel.origin.0 != id.0 {
             return false;
         }
-        if panel == Panel::Chat
+        if panel == Panel::Session
             && sel
                 .block(id)
                 .is_none_or(|block| !sel.parts.is_empty() && block.len() < range.end)
@@ -150,26 +150,27 @@ impl Desktop {
 
     fn expand_selection(&mut self, through: Option<usize>) {
         let theme = self.theme;
-        let Some(chat) = self.active_chat_mut() else {
+        let Some(session) = self.active_session_mut() else {
             return;
         };
-        let Some(sel) = &mut chat.reading.selection else {
+        let Some(sel) = &mut session.reading.selection else {
             return;
         };
         let (index, offset, _) = sel.origin;
-        let Some(row) = Activity::row(&chat.frame, index) else {
+        let Some(row) = Activity::block(&session.frame, index) else {
             return;
         };
         if !matches!(
             row.kind,
-            RowKind::Assistant | RowKind::Stopped | RowKind::Question(_)
+            BlockKind::Assistant | BlockKind::Stopped | BlockKind::Question(_)
         ) {
             return;
         }
         let mut passage = Passage::default();
-        for page in chat.activity.message_pages(index, row) {
-            if through.is_none_or(|end| (offset.min(end)..=offset.max(end)).contains(&page.start)) {
-                passage.append(index, page, &row.body, theme);
+        for slice in session.activity.render_slices(index, row) {
+            if through.is_none_or(|end| (offset.min(end)..=offset.max(end)).contains(&slice.start))
+            {
+                passage.append(index, slice, &row.body, theme);
             }
         }
         sel.expand(passage);
@@ -177,8 +178,8 @@ impl Desktop {
 
     pub(in crate::desktop) fn select_reading(&mut self, cx: &mut Context<Self>) {
         if self
-            .active_chat()
-            .is_some_and(|c| c.panel() == Panel::Chat && c.dock.selection == Panel::Chat)
+            .active_session()
+            .is_some_and(|c| c.panel() == Panel::Session && c.dock.selection == Panel::Session)
         {
             self.expand_selection(None);
         }
@@ -239,7 +240,7 @@ impl Reading {
     }
 }
 
-impl super::Chat {
+impl super::Session {
     pub(in crate::desktop) fn sync_quotes(&mut self, cx: &gpui::App) {
         let draft = &self.composer.draft;
         let quotes = draft.read(cx).items.iter().filter_map(|i| match &i.item {
@@ -256,31 +257,31 @@ impl super::Chat {
 impl Desktop {
     pub(in crate::desktop::view) fn reveal_quote(&mut self, quote: &Quote) -> bool {
         let theme = self.theme;
-        let Some(chat) = self.active_chat_mut() else {
+        let Some(session) = self.active_session_mut() else {
             return false;
         };
         let Some(first) = quote.parts.first() else {
             return false;
         };
-        if quote.owner != Some(chat.composer.draft.entity_id()) {
+        if quote.owner != Some(session.composer.draft.entity_id()) {
             return false;
         }
         let (raw, offset, _) = first.block;
-        let Some(row) = Activity::row(&chat.frame, raw) else {
+        let Some(row) = Activity::block(&session.frame, raw) else {
             return false;
         };
-        if !matches!(row.kind, RowKind::Assistant | RowKind::Stopped) {
+        if !matches!(row.kind, BlockKind::Assistant | BlockKind::Stopped) {
             return false;
         }
-        let Some(page) = chat
+        let Some(slice) = session
             .activity
-            .message_pages(raw, row)
+            .render_slices(raw, row)
             .find(|p| p.start == offset)
         else {
             return false;
         };
         let mut passage = Passage::default();
-        passage.append(raw, page, &row.body, theme);
+        passage.append(raw, slice, &row.body, theme);
         let Some((_, span)) = passage.parts.iter().find(|(id, _)| *id == first.block) else {
             return false;
         };
@@ -290,18 +291,20 @@ impl Desktop {
         {
             return false;
         }
-        let Some(item_ix) =
-            chat.activity
-                .reveal_page(raw, offset, &chat.frame.history.rows, &chat.list)
-        else {
+        let Some(item_ix) = session.activity.reveal_slice(
+            raw,
+            offset,
+            &session.frame.history.blocks,
+            &session.list,
+        ) else {
             return false;
         };
-        chat.switch_panel(Panel::Chat);
-        chat.composer.expanded = false;
-        chat.reading.clear_selection();
-        chat.reading.reveal = Some((first.block, first.start));
-        chat.reading.revision += 1;
-        chat.list.scroll_to(gpui::ListOffset {
+        session.switch_panel(Panel::Session);
+        session.composer.expanded = false;
+        session.reading.clear_selection();
+        session.reading.reveal = Some((first.block, first.start));
+        session.reading.revision += 1;
+        session.list.scroll_to(gpui::ListOffset {
             item_ix,
             offset_in_item: if item_ix == 0 {
                 px(0.)
@@ -313,7 +316,7 @@ impl Desktop {
     }
 }
 
-// First reveal the virtual page, then position the selected line after wrapping.
+// First reveal the virtual slice, then position the selected line after wrapping.
 fn reveal_after_layout(
     block: Div,
     index: BlockId,
@@ -329,11 +332,13 @@ fn reveal_after_layout(
         let view = view.clone();
         cx.defer(move |cx| {
             let _ = view.update(cx, |s, cx| {
-                let Some(chat) = style.current(s) else { return };
-                if chat.reading.reveal == Some((index, start)) {
-                    chat.reading.reveal = None;
-                    let top = chat.list.viewport_bounds().top() + px(crate::ui::HEADER + 24.);
-                    chat.list.scroll_by(point.y - top);
+                let Some(session) = style.current(s) else {
+                    return;
+                };
+                if session.reading.reveal == Some((index, start)) {
+                    session.reading.reveal = None;
+                    let top = session.list.viewport_bounds().top() + px(crate::ui::HEADER + 24.);
+                    session.list.scroll_by(point.y - top);
                     cx.notify();
                 }
             });
@@ -350,7 +355,7 @@ fn file_links(
     layout: &TextLayout,
     view: &WeakEntity<Desktop>,
 ) -> Div {
-    if files.is_empty() || style.panel != Panel::Chat {
+    if files.is_empty() || style.panel != Panel::Session {
         return block.cursor_text();
     }
     let whole = files[0].0 == (0..len);
@@ -370,10 +375,10 @@ fn file_links(
                 return;
             };
             let _ = view.update(cx, |app, cx| {
-                let Some(chat) = style.current(app) else {
+                let Some(session) = style.current(app) else {
                     return;
                 };
-                let Some(sel) = &chat.reading.selection else {
+                let Some(sel) = &session.reading.selection else {
                     return;
                 };
                 if sel.origin != index
@@ -382,12 +387,12 @@ fn file_links(
                 {
                     return;
                 }
-                let path = oven_host::project_relative(path, &chat.root).unwrap_or(path);
+                let path = oven_host::project_relative(path, &session.root).unwrap_or(path);
                 if path.is_absolute() || path.as_os_str().is_empty() {
                     return;
                 }
                 let path = path.to_owned();
-                chat.reading.clear_selection();
+                session.reading.clear_selection();
                 app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
                 cx.stop_propagation();
             });
@@ -584,7 +589,7 @@ impl Reading {
         }
         let (style, tool) = presentation;
         let t = style.theme;
-        if style.panel == Panel::Chat {
+        if style.panel == Panel::Session {
             for range in self.markers(index, &body) {
                 styles = background(styles, range, t.quote_marker());
             }
@@ -621,16 +626,16 @@ impl Reading {
                     .line_height(px(21.))
             })
             .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                if style.panel != Panel::Chat {
+                if style.panel != Panel::Session {
                     return;
                 }
                 let _ = context_view.update(cx, |app, cx| {
-                    let Some(chat) = style.current(app) else {
+                    let Some(session) = style.current(app) else {
                         return;
                     };
                     let pos = context_layout.index_for_position(e.position).ok();
-                    if !chat.reading.contains(index, pos) {
-                        chat.reading.clear_selection();
+                    if !session.reading.contains(index, pos) {
+                        session.reading.clear_selection();
                     }
                     app.show_menu(e.position, Subject::Message(index.0));
                     cx.stop_propagation();
@@ -645,12 +650,12 @@ impl Reading {
                 };
                 let range = hit(&layout, &body, e.position, clicks);
                 let _ = weak.update(cx, |app, cx| {
-                    let Some(chat) = style.current(app) else {
+                    let Some(session) = style.current(app) else {
                         return;
                     };
-                    chat.dock.selection = style.panel;
-                    if chat.panel() != style.panel {
-                        chat.dock.focus.focus(w, cx);
+                    session.dock.selection = style.panel;
+                    if session.panel() != style.panel {
+                        session.dock.focus.focus(w, cx);
                     } else {
                         app.focus.focus(w, cx);
                     }
@@ -668,10 +673,10 @@ impl Reading {
                     return;
                 }
                 let _ = view.update(cx, |app, cx| {
-                    let Some(chat) = style.current(app) else {
+                    let Some(session) = style.current(app) else {
                         return;
                     };
-                    if chat.dock.selection != style.panel {
+                    if session.dock.selection != style.panel {
                         return;
                     }
                     let Some(sel) = &app.reading_mut().selection else {
@@ -686,7 +691,7 @@ impl Reading {
                     }
                 });
             })
-            .child(if style.panel == Panel::Chat {
+            .child(if style.panel == Panel::Session {
                 super::glass::Text(styled, self.glass.clone()).into_any_element()
             } else {
                 styled.into_any_element()
@@ -694,17 +699,17 @@ impl Reading {
     }
 }
 
-impl super::Chat {
+impl super::Session {
     pub(in crate::desktop) fn quotable(&self, index: usize) -> bool {
-        self.panel() == Panel::Chat
+        self.panel() == Panel::Session
             && self.showing_draft()
             && !self.read_only()
             && self
                 .reading
                 .selected(index)
                 .is_some_and(|v| !v.trim().is_empty())
-            && Activity::row(&self.frame, index)
-                .is_some_and(|r| matches!(r.kind, RowKind::Assistant | RowKind::Stopped))
+            && Activity::block(&self.frame, index)
+                .is_some_and(|r| matches!(r.kind, BlockKind::Assistant | BlockKind::Stopped))
     }
 }
 
@@ -715,16 +720,16 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use super::Key;
-        let chat = self.active_chat()?;
-        let sel = chat.reading.selection.as_ref()?;
+        let session = self.active_session()?;
+        let sel = session.reading.selection.as_ref()?;
         let index = sel.origin.0;
         let mut pos = sel.popup?;
         if self.menu.is_some()
             || self.text_preview.is_some()
             || self.preview.is_some()
             || !self.focus.is_focused(w)
-            || !chat.quotable(index)
-            || chat.composer.draft.read(cx).composing()
+            || !session.quotable(index)
+            || session.composer.draft.read(cx).composing()
         {
             return None;
         }

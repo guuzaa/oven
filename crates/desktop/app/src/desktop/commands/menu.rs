@@ -1,5 +1,5 @@
 use super::keyboard;
-use crate::desktop::{Activity, Chat, Desktop, Key, sessions};
+use crate::desktop::{Activity, Desktop, Key, Session, sessions};
 use crate::ui::{Icon, column};
 use gpui::{AnyElement, Context, KeyDownEvent, Pixels, Point, Window, div, prelude::*, px, rgb};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub(in crate::desktop) enum Subject {
     Message(usize),
     Session(Rc<sessions::Item>),
-    Project(PathBuf),
+    Workspace(PathBuf),
 }
 
 pub(in crate::desktop) struct Menu {
@@ -25,8 +25,8 @@ impl Desktop {
 
     pub(in crate::desktop) fn show_header_menu(&mut self, position: Point<Pixels>) {
         let Some(id) = self.active else { return };
-        let chat = &self.chats[&id];
-        let item = self.sidebar.live_item(id, chat, self.lang);
+        let session = &self.sessions[&id];
+        let item = self.sidebar.live_item(id, session, self.lang);
         self.open_menu(position, Subject::Session(Rc::new(item)), true);
     }
 
@@ -52,26 +52,26 @@ impl Desktop {
     }
 
     fn session_id<'a>(&'a self, target: &'a sessions::Target) -> Option<&'a str> {
-        target.saved_id(|id| self.chats.get(&id)?.saved_id())
+        target.saved_id(|id| self.sessions.get(&id)?.saved_id())
     }
 
     fn menu_items(&self, subject: &Subject) -> Vec<(Key, Icon)> {
         let mut items = vec![];
         match subject {
             Subject::Message(index) => {
-                let Some(chat) = self.active_chat() else {
+                let Some(session) = self.active_session() else {
                     return items;
                 };
-                let row = Activity::row(&chat.frame, *index);
-                if row.is_some() || chat.pending().is_some() {
+                let row = Activity::block(&session.frame, *index);
+                if row.is_some() || session.pending().is_some() {
                     items.push((Key::Copy, Icon::Copy));
                 }
-                if chat.quotable(*index) {
+                if session.quotable(*index) {
                     items.push((Key::Quote, Icon::Quote));
                 }
-                if self.can_branch(chat)
+                if self.can_branch(session)
                     && let Some(action) = row.and_then(|r| r.branch_action())
-                    && (action != Key::Edit || chat.idle())
+                    && (action != Key::Edit || session.idle())
                 {
                     items.push(if action == Key::Edit {
                         (Key::EditSend, Icon::New)
@@ -83,24 +83,24 @@ impl Desktop {
             Subject::Session(item) => {
                 items.push((
                     if item.pinned {
-                        Key::UnpinChat
+                        Key::UnpinSession
                     } else {
-                        Key::PinChat
+                        Key::PinSession
                     },
                     Icon::Pin,
                 ));
-                let read_only = matches!(item.target, sessions::Target::Live(id) if self.chats.get(&id).is_some_and(Chat::read_only));
+                let read_only = matches!(item.target, sessions::Target::Live(id) if self.sessions.get(&id).is_some_and(Session::read_only));
                 if !read_only && self.session_id(&item.target).is_some() {
-                    items.push((Key::RenameChat, Icon::New));
+                    items.push((Key::RenameSession, Icon::New));
                 }
                 items.push((Key::CopyTitle, Icon::Copy));
                 if !read_only {
-                    items.push((Key::DeleteChat, Icon::Trash));
+                    items.push((Key::DeleteSession, Icon::Trash));
                 }
             }
-            Subject::Project(_) => {
+            Subject::Workspace(_) => {
                 items.push((Key::New, Icon::New));
-                items.push((Key::DeleteProject, Icon::Trash));
+                items.push((Key::DeleteWorkspace, Icon::Trash));
             }
         }
         items
@@ -123,19 +123,19 @@ impl Desktop {
                 w,
                 cx,
             ),
-            Subject::Project(root) if action == Key::DeleteProject => {
-                self.confirm_project(root, w, cx)
+            Subject::Workspace(root) if action == Key::DeleteWorkspace => {
+                self.confirm_workspace(root, w, cx)
             }
-            Subject::Project(root) => self.open(root, None, cx),
+            Subject::Workspace(root) => self.open(root, None, cx),
             Subject::Session(item) => match action {
                 Key::CopyTitle => self.copy_text(item.title.to_string(), cx),
-                Key::RenameChat => {
+                Key::RenameSession => {
                     if let Some(id) = self.session_id(&item.target) {
                         self.open_editor(id.to_owned(), item.title.to_string(), w, cx);
                     }
                 }
-                Key::DeleteChat => self.confirm_delete(item, w, cx),
-                Key::PinChat | Key::UnpinChat => self.toggle_pin(&item.target, cx),
+                Key::DeleteSession => self.confirm_delete(item, w, cx),
+                Key::PinSession | Key::UnpinSession => self.toggle_pin(&item.target, cx),
                 _ => unreachable!(),
             },
         }
@@ -185,7 +185,7 @@ impl Desktop {
         if matches!(menu.subject, Subject::Session(_)) {
             content = content.debug_selector(|| "session-menu".into());
             if menu.from_header
-                && let Some(chat) = self.active_chat()
+                && let Some(session) = self.active_session()
             {
                 content = content
                     .child(
@@ -195,7 +195,7 @@ impl Desktop {
                             .gap_2()
                             .child(Icon::Folder.draw(15.).text_color(rgb(t.muted)))
                             .child(
-                                t.muted(crate::desktop::sidebar::name(&chat.root))
+                                t.muted(crate::desktop::sidebar::name(&session.root))
                                     .truncate()
                                     .flex_1(),
                             ),
@@ -204,7 +204,7 @@ impl Desktop {
             }
         }
         for (index, (action, icon)) in self.menu_items(&menu.subject).into_iter().enumerate() {
-            if action == Key::DeleteChat {
+            if action == Key::DeleteSession {
                 content = content.child(div().mx_2().my_1().h(px(1.)).bg(rgb(t.line)));
             }
             let selected = menu.selected == Some(action);
@@ -213,7 +213,7 @@ impl Desktop {
                     .aria_selected(selected)
                     .when(selected, |b| b.bg(rgb(t.selected)))
                     .when(
-                        matches!(action, Key::DeleteChat | Key::DeleteProject),
+                        matches!(action, Key::DeleteSession | Key::DeleteWorkspace),
                         |b| b.text_color(rgb(t.bad)),
                     )
                     .on_click(cx.listener(move |s, _, w, cx| s.choose_action(action, w, cx))),

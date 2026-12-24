@@ -18,7 +18,7 @@
 ## 使用
 
 - Desktop 支持点击回形针、拖放到输入框，或粘贴截图和复制的 PNG、JPEG 文件（⌘V / Ctrl+V）。剪贴板中的 TIFF、BMP 位图会转为 PNG。点击缩略图放大，点击右上角 ×、遮罩或按 Esc 关闭，发送前用行内项上的 ×、Backspace 或 Delete 移除。多图或正文中间的图片按出现顺序在文字中标为 `[Image 1]`、`[Image 2]` 等。单张结尾图片沿用原说明文字。通过 `@` 补全选中的图片只插入路径。
-- TUI 用 `/attach <路径>` 添加文件，支持带空格的路径。相对路径以项目根目录为准。`/paste-image` 或 Ctrl+V 可从运行 Oven 的机器上粘贴截图或一次复制的多个 PNG、JPEG 文件。图片以高亮的 `[image]` 出现在输入框内，方向键可整块跨过，按一次 Backspace 或 Delete 就能删除对应图片。手动输入的同名文字会原样保留。也可以用 `/detach N` 移除第 N 张。按 Alt+P 预览光标前的图片，光标前没有图片时预览第一张。`/preview N` 用彩色字符预览草稿或最近一条图片消息中的第 N 张，默认第 1 张。任意键退出预览。
+- TUI 用 `/attach <路径>` 添加文件，支持带空格的路径。相对路径以工作区根目录为准。`/paste-image` 或 Ctrl+V 可从运行 Oven 的机器上粘贴截图或一次复制的多个 PNG、JPEG 文件。图片以高亮的 `[image]` 出现在输入框内，方向键可整块跨过，按一次 Backspace 或 Delete 就能删除对应图片。手动输入的同名文字会原样保留。也可以用 `/detach N` 移除第 N 张。按 Alt+P 预览光标前的图片，光标前没有图片时预览第一张。`/preview N` 用彩色字符预览草稿或最近一条图片消息中的第 N 张，默认第 1 张。任意键退出预览。
 - 支持无文字图片及多图对比。忙碌时由运行时统一排队。图片单独开启新一轮，文本可在当前轮工具结果返回时追加。
 - 发送后，后续提问和压缩会把有效上下文中的图片传给当前模型。切换服务商前请考虑这一点。压缩成功后，新会话只保留摘要，需要继续看原图时请重新附上。
 
@@ -45,6 +45,8 @@
 5. [Completions](../crates/oven-llm/src/provider/completions/encoder.rs) 对图文使用 text 和 image_url 数组，纯文本沿用字符串。[Responses](../crates/oven-llm/src/provider/responses/encoder.rs) 使用 input_text 和 input_image。未解析的引用会报错。两个编码器均无需访问本地路径。
 
 ## 会话生命周期
+
+Desktop 在输入页的 Block 中保存图片引用。回复中的图片和文字按原顺序归入回复页。长内容的显示分片不会生成新附件。详见[会话页](desktop-markdown.md#session-pages)。
 
 Desktop 和 TUI 在发送前只将粘贴的图片保存在内存中。从草稿移除图片后不会留下附件文件。发送时只写入仍在消息中的图片，原始文件和历史消息引用的图片不受影响。
 

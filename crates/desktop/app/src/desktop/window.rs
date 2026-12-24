@@ -8,7 +8,7 @@ use runtime::preferences::{General, LastSession, WindowState};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc, time::Duration};
 
 impl Desktop {
-    pub(crate) fn project_ready(&self) -> Option<bool> {
+    pub(crate) fn workspace_ready(&self) -> Option<bool> {
         if self.navigation.loading() || self.refocus {
             return None;
         }
@@ -16,7 +16,7 @@ impl Desktop {
             self.error.is_none()
                 && self
                     .active
-                    .is_some_and(|id| self.chats[&id].error().is_none()),
+                    .is_some_and(|id| self.sessions[&id].error().is_none()),
         )
     }
 
@@ -65,7 +65,7 @@ impl Desktop {
                 if view
                     .update(cx, |s, cx| {
                         let roots = s.apply_directory(list, cx);
-                        s.sync_saved_chats(cx);
+                        s.sync_saved_sessions(cx);
                         s.load_history(roots, cx);
                         cx.notify();
                     })
@@ -97,11 +97,11 @@ impl Desktop {
             let mut state = WindowState::default();
             if cx.global::<General>().restore_window {
                 state.size = Some(size.get());
-                if let Some(chat) = desktop.active_chat()
-                    && let Some(id) = chat.saved_id()
+                if let Some(session) = desktop.active_session()
+                    && let Some(id) = session.saved_id()
                 {
                     state.session = Some(LastSession {
-                        root: chat.root.clone(),
+                        root: session.root.clone(),
                         id: id.to_owned(),
                     });
                 }
@@ -141,7 +141,7 @@ impl Desktop {
             app_menu: None,
             workers: owner,
             focus,
-            chats: Default::default(),
+            sessions: Default::default(),
             active: None,
             git_branch: None,
             branch_revision: 0,
@@ -152,7 +152,7 @@ impl Desktop {
             sidebar: sidebar::Sidebar::new(pins, cx),
             #[cfg(target_os = "macos")]
             glass: None,
-            chat_layout: view::layout::ChatLayout::new(cx.global()),
+            session_layout: view::layout::SessionLayout::new(cx.global()),
             deleting: None,
             branching: false,
             editor: None,
@@ -163,7 +163,7 @@ impl Desktop {
             text_preview: None,
             copy_feedback: None,
             refocus: false,
-            workspace_return: None,
+            workbench_return: None,
         };
         #[cfg(target_os = "macos")]
         if !cx.is_test() {
@@ -194,7 +194,7 @@ impl Desktop {
                 },
             );
         }
-        // Relative timestamps should advance even when all chats are idle.
+        // Relative timestamps should advance even when all sessions are idle.
         cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor()
@@ -211,18 +211,18 @@ impl Desktop {
             mut recent,
             mut history,
         } = startup;
-        // When the project is ready, paint it in the first frame. Slow
+        // When the workspace is ready, paint it in the first frame. Slow
         // lookups remain cancellable through the normal navigation path.
-        if let Ok(project) = opening.try_recv() {
-            if let Some(project) = project {
+        if let Ok(workspace) = opening.try_recv() {
+            if let Some(workspace) = workspace {
                 let id = desktop.navigation.begin_startup();
-                desktop.resume_open(id, project, cx);
+                desktop.resume_open(id, workspace, cx);
             }
         } else {
             let id = desktop.navigation.begin_startup();
             Self::on_task(opening, cx, move |s, result, cx| {
-                if let Ok(Some(project)) = result {
-                    s.resume_open(id, project, cx);
+                if let Ok(Some(workspace)) = result {
+                    s.resume_open(id, workspace, cx);
                 } else {
                     s.navigation.finish(id, None);
                 }
@@ -246,7 +246,7 @@ impl Desktop {
 
     fn finish_startup_history(
         &mut self,
-        result: anyhow::Result<runtime::ProjectHistory>,
+        result: anyhow::Result<runtime::WorkspaceHistory>,
         cx: &mut Context<Self>,
     ) {
         match self.sidebar.finish_startup_history(result) {

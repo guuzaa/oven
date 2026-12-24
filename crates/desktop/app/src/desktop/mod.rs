@@ -1,14 +1,14 @@
-//! Window controller. Chat actions submit commands, views consume snapshots.
-mod chat;
+//! Window controller. Session actions submit commands, views consume snapshots.
 pub(crate) mod commands;
 mod onboarding;
 mod preferences;
+mod session;
 mod sessions;
 mod tasks;
 mod usage;
 mod view;
 mod window;
-mod workspace;
+mod workbench;
 
 #[cfg(test)]
 mod gpui_tests;
@@ -27,19 +27,19 @@ use crate::{
     runtime::{self, Workers},
     ui::input::Field,
 };
-use chat::{
-    Chat,
+use commands::{app_menu, keyboard, menu};
+use gpui::{prelude::*, *};
+use preferences::{Dropdown, MODES, Section};
+use session::{
+    Session,
     activity::{self, Activity, Item},
     images,
     panels::Panel,
 };
-use commands::{app_menu, keyboard, menu};
-use gpui::{prelude::*, *};
-use preferences::{Dropdown, MODES, Section};
-use sessions::{ChatId, Navigation, OpenRequest, sidebar};
+use sessions::{LocalSessionId, Navigation, OpenRequest, sidebar};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use view::transcript::{FileList, Reading};
-use workspace::{Dock, Tool};
+use workbench::{Dock, Tool};
 
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
 
@@ -49,8 +49,8 @@ pub struct Desktop {
     app_menu: Option<app_menu::Popup>,
     workers: Arc<Workers>,
     focus: FocusHandle,
-    chats: BTreeMap<ChatId, Chat>,
-    active: Option<ChatId>,
+    sessions: BTreeMap<LocalSessionId, Session>,
+    active: Option<LocalSessionId>,
     git_branch: Option<String>,
     branch_revision: u64,
     navigation: Navigation,
@@ -60,7 +60,7 @@ pub struct Desktop {
     sidebar: sidebar::Sidebar,
     #[cfg(target_os = "macos")]
     glass: Option<NativeView>,
-    chat_layout: view::layout::ChatLayout,
+    session_layout: view::layout::SessionLayout,
     deleting: Option<PathBuf>,
     branching: bool,
     editor: Option<sessions::Editor>,
@@ -73,7 +73,7 @@ pub struct Desktop {
     theme: crate::ui::Theme,
     failed_open: Option<OpenRequest>,
     refocus: bool,
-    workspace_return: Option<WeakFocusHandle>,
+    workbench_return: Option<WeakFocusHandle>,
     pictures: images::Pictures,
     preview: Option<oven_llm::ImageRef>,
     text_preview: Option<view::TextPreview>,
@@ -81,39 +81,44 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    fn active_chat(&self) -> Option<&Chat> {
-        self.chats.get(&self.active?)
+    fn active_session(&self) -> Option<&Session> {
+        self.sessions.get(&self.active?)
     }
 
-    fn active_chat_mut(&mut self) -> Option<&mut Chat> {
-        self.chats.get_mut(&self.active?)
+    fn active_session_mut(&mut self) -> Option<&mut Session> {
+        self.sessions.get_mut(&self.active?)
     }
 
-    fn chat_action(&mut self, id: ChatId, cx: &mut App, action: impl FnOnce(&mut Chat, &mut App)) {
-        let Some(chat) = self.chats.get_mut(&id) else {
+    fn session_action(
+        &mut self,
+        id: LocalSessionId,
+        cx: &mut App,
+        action: impl FnOnce(&mut Session, &mut App),
+    ) {
+        let Some(session) = self.sessions.get_mut(&id) else {
             return;
         };
-        let previous = chat.submission();
-        action(chat, cx);
-        if previous != chat.submission() {
+        let previous = session.submission();
+        action(session, cx);
+        if previous != session.submission() {
             self.sidebar.invalidate();
         }
         self.refocus = true;
     }
 
     fn reading_mut(&mut self) -> &mut Reading {
-        let chat = self.active_chat_mut().unwrap();
-        let panel = if chat.panel() == Panel::Chat && chat.dock.open {
-            chat.dock.selection
+        let session = self.active_session_mut().unwrap();
+        let panel = if session.panel() == Panel::Session && session.dock.open {
+            session.dock.selection
         } else {
-            chat.panel()
+            session.panel()
         };
         if panel == Panel::Patch {
-            &mut chat.patch.reading
+            &mut session.patch.reading
         } else if panel == Panel::Files {
-            &mut chat.changes
+            &mut session.changes
         } else {
-            &mut chat.reading
+            &mut session.reading
         }
     }
 }

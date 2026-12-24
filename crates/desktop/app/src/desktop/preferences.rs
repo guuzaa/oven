@@ -4,7 +4,7 @@ pub(super) mod memory;
 pub(super) mod provider;
 pub(super) mod shortcuts;
 
-use super::{ChatId, Desktop, Field, Key, Locale, Panel, runtime};
+use super::{Desktop, Field, Key, LocalSessionId, Locale, Panel, runtime};
 use gpui::{Context, Entity, Window};
 use runtime::preferences::{Appearance, General};
 use runtime::settings::{self, Values};
@@ -47,10 +47,10 @@ impl Section {
         Self::About,
     ];
 
-    pub fn available(has_project: bool) -> impl Iterator<Item = Self> {
+    pub fn available(has_workspace: bool) -> impl Iterator<Item = Self> {
         Self::ALL
             .into_iter()
-            .filter(move |s| has_project || *s != Self::Memory)
+            .filter(move |s| has_workspace || *s != Self::Memory)
             .filter(|s| cfg!(any(target_os = "macos", windows)) || *s != Self::Browser)
     }
 
@@ -332,8 +332,8 @@ impl Desktop {
             _ => return,
         }
         #[cfg(any(target_os = "macos", windows))]
-        for chat in self.chats.values() {
-            chat.dock.browser.revoke();
+        for session in self.sessions.values() {
+            session.dock.browser.revoke();
         }
         self.apply_general(g, cx);
     }
@@ -345,14 +345,17 @@ impl Desktop {
         }
         let remeasure =
             previous.font_size != general.font_size || previous.font_family != general.font_family;
-        for chat in self.chats.values_mut() {
-            chat.activity
-                .display(&general, &chat.frame.history.rows, &chat.list);
+        for session in self.sessions.values_mut() {
+            session
+                .activity
+                .display(&general, &session.frame.history.blocks, &session.list);
             if previous.expand_steps != general.expand_steps {
-                chat.activity.refresh_live(&chat.frame, &chat.list, None);
+                session
+                    .activity
+                    .refresh_live(&session.frame, &session.list, None);
             }
             if remeasure {
-                chat.list.remeasure();
+                session.list.remeasure();
             }
         }
         cx.set_global(general.clone());
@@ -362,21 +365,22 @@ impl Desktop {
     }
 
     pub(super) fn in_settings(&self) -> bool {
-        self.preferences.open || self.active.is_some_and(|i| self.chats[&i].in_settings())
+        self.preferences.open || self.active.is_some_and(|i| self.sessions[&i].in_settings())
     }
 
     pub(super) fn open_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         let preferences_open = self.preferences.open;
-        let Some(chat) = self.active_chat_mut() else {
+        let Some(session) = self.active_session_mut() else {
             return;
         };
         if panel == Panel::Providers {
-            chat.provider_filter
+            session
+                .provider_filter
                 .update(cx, |f, cx| f.set(String::new(), cx));
-            chat.provider_cursor = None;
-            chat.provider_scroll.set_offset(Default::default());
+            session.provider_cursor = None;
+            session.provider_scroll.set_offset(Default::default());
         }
-        chat.open_panel(panel, preferences_open);
+        session.open_panel(panel, preferences_open);
         self.close_dropdown(cx);
         self.preferences.extension = None;
         if let Some(editor) = &mut self.preferences.shortcuts {
@@ -387,14 +391,14 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn memory_chat(&self) -> Option<ChatId> {
+    pub(super) fn memory_session(&self) -> Option<LocalSessionId> {
         self.active
             .filter(|_| self.preferences.open && self.preferences.section == Some(Section::Memory))
     }
 
     pub(super) fn leave_memory(&mut self) {
-        if let Some(id) = self.memory_chat() {
-            self.chats.get_mut(&id).unwrap().notes.release_list();
+        if let Some(id) = self.memory_session() {
+            self.sessions.get_mut(&id).unwrap().notes.release_list();
         }
     }
 
@@ -425,8 +429,8 @@ impl Desktop {
 
     pub(super) fn navigate_back(&mut self, cx: &mut Context<Self>) {
         if self.preferences.open {
-            if let Some(id) = self.memory_chat()
-                && self.chats.get_mut(&id).unwrap().notes.back(cx)
+            if let Some(id) = self.memory_session()
+                && self.sessions.get_mut(&id).unwrap().notes.back(cx)
             {
                 self.refocus = true;
                 cx.notify();
@@ -449,7 +453,7 @@ impl Desktop {
             return;
         }
         if let Some(i) = self.active {
-            self.preferences.open = self.chats.get_mut(&i).unwrap().back(cx);
+            self.preferences.open = self.sessions.get_mut(&i).unwrap().back(cx);
             self.refocus = true;
             cx.notify();
         }
@@ -463,9 +467,9 @@ impl Desktop {
             return;
         }
         if let Some(i) = self.active
-            && self.chats[&i].in_settings()
+            && self.sessions[&i].in_settings()
         {
-            self.chats.get_mut(&i).unwrap().leave_settings(cx);
+            self.sessions.get_mut(&i).unwrap().leave_settings(cx);
             self.preferences.open = true;
             self.refocus = true;
             cx.notify();
@@ -476,8 +480,8 @@ impl Desktop {
         self.preferences.cursor = None;
         self.preferences.expanded_provider = None;
         self.refocus = true;
-        if let Some(chat) = self.active_chat_mut() {
-            chat.close_pickers()
+        if let Some(session) = self.active_session_mut() {
+            session.close_pickers()
         }
         // A new dialog reads fresh values on first use. Section changes
         // within this dialog keep the same fields and any unsaved edits.
@@ -488,8 +492,8 @@ impl Desktop {
         cx.notify()
     }
     pub(super) fn dismiss_settings_dialog(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.memory_chat() {
-            let notes = &mut self.chats.get_mut(&id).unwrap().notes;
+        if let Some(id) = self.memory_session() {
+            let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
             if !notes.busy {
                 notes.select(None, cx);
                 self.refocus = true;
@@ -506,8 +510,8 @@ impl Desktop {
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.leave_memory();
-        if let Some(chat) = self.active_chat_mut() {
-            chat.leave_settings(cx);
+        if let Some(session) = self.active_session_mut() {
+            session.leave_settings(cx);
         }
         self.close_dropdown(cx);
         self.preferences.extension = None;
@@ -587,9 +591,9 @@ impl Desktop {
         self.sidebar.invalidate();
         self.lang = lang;
         cx.set_global(self.lang);
-        for chat in self.chats.values() {
-            chat.list.remeasure();
-            chat.files.state.remeasure();
+        for session in self.sessions.values() {
+            session.list.remeasure();
+            session.files.state.remeasure();
         }
         self.persist(
             runtime::Preference::Language(self.lang),
@@ -599,7 +603,7 @@ impl Desktop {
         cx.refresh_windows();
         cx.notify()
     }
-    // Only explicit layout changes should become defaults for future chats.
+    // Only explicit layout changes should become defaults for future sessions.
     pub(super) fn remember_layout(
         &self,
         cx: &mut Context<Self>,

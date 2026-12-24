@@ -1,12 +1,14 @@
 //! GPUI-independent projection of history and live events.
 mod history;
 mod live;
+mod page;
+pub use page::Page;
 mod projection;
 mod prompt;
 pub mod timeline;
 mod timeline_usage;
 use crate::i18n::Caption;
-pub use history::{FileChange, History, Row, RowKind};
+pub use history::{Block, BlockKind, FileChange, History};
 use oven_app::AppLevels;
 pub use projection::Projection;
 pub use prompt::Prompt;
@@ -23,10 +25,10 @@ pub struct Frame {
     pub history: Arc<History>,
     pub queued_inputs: Arc<Vec<oven_app::QueuedInputView>>,
     pub pending: Option<Prompt>,
-    pub live: Vec<Arc<Row>>,
+    pub live: Vec<Arc<Block>>,
     pub trace: timeline::Live,
     pub recovering: bool,
-    // Latest provider response in this window. Timings are not persisted in chat history.
+    // Latest provider response in this window. Timings are not persisted in session history.
     pub response: Option<ResponseMetrics>,
     // A new allocation identifies a new occurrence, even for identical messages.
     pub error: Option<Arc<Caption>>,
@@ -54,7 +56,7 @@ pub struct ResponseMetrics {
     pub provider_ms: u64,
 }
 
-pub fn chat_title(text: &str) -> String {
+pub fn session_title(text: &str) -> String {
     text.split(['\r', '\n'])
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("```") && !line.starts_with("~~~"))
@@ -66,14 +68,17 @@ pub fn chat_title(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::chat_title;
+    use super::session_title;
 
     #[test]
     fn title_skips_fence_markers_and_stays_on_one_line() {
         assert_eq!(
-            chat_title("解释这段代码\n```rs\nfn main() {}\n```"),
+            session_title("解释这段代码\n```rs\nfn main() {}\n```"),
             "解释这段代码"
         );
-        assert_eq!(chat_title("~~~py\r\n\r\nprint('🦀')\r\n~~~"), "print('🦀')");
+        assert_eq!(
+            session_title("~~~py\r\n\r\nprint('🦀')\r\n~~~"),
+            "print('🦀')"
+        );
     }
 }

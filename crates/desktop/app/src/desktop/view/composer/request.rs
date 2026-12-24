@@ -2,7 +2,7 @@ use super::*;
 impl Desktop {
     pub(super) fn request(
         &self,
-        c: &Chat,
+        c: &Session,
         p: &crate::model::Prompt,
         w: &Window,
         cx: &Context<Self>,
@@ -11,7 +11,7 @@ impl Desktop {
         // Reserve room for multiline answers and diagnostics at minimum height.
         let height = w.viewport_size().height;
         let limit = (height * 0.5 - px(238.)).clamp(px(52.), px(112.));
-        let progress = self.chat_layout.editor.fraction();
+        let progress = self.session_layout.editor.fraction();
         let height = expanded_height(w);
         let question_height = limit + (height * 0.35 - limit) * progress;
         let options_height = limit + (height * 0.2 - limit) * progress;
@@ -50,7 +50,7 @@ impl Desktop {
                     if s.active != session {
                         return;
                     }
-                    let c = s.chats.get_mut(&session.unwrap()).unwrap();
+                    let c = s.sessions.get_mut(&session.unwrap()).unwrap();
                     if c.pending().is_some_and(|p| p.id == id) {
                         c.respond(answer.clone());
                         s.refocus = true;
@@ -84,10 +84,10 @@ impl Desktop {
             )
             .when(p.free, |card| {
                 // Keep the question visible even while reading earlier messages.
-                let row = Row::new(RowKind::Question(vec![]), p.text.render(self.lang));
+                let row = Block::new(BlockKind::Question(vec![]), p.text.render(self.lang));
                 let style = TranscriptContext {
-                    chat: self.active.unwrap(),
-                    panel: Panel::Chat,
+                    session: self.active.unwrap(),
+                    panel: Panel::Session,
                     lang: self.lang,
                     theme: t,
                 };
@@ -98,9 +98,9 @@ impl Desktop {
                         .max_h(question_height)
                         .overflow_y_scroll()
                         .child(c.transcript_row(
-                            c.frame.history.rows.len() + c.frame.live.len(),
+                            c.frame.history.blocks.len() + c.frame.live.len(),
                             &row,
-                            (c.list.item_count(), activity::Page::whole(&row)),
+                            (c.list.item_count(), activity::RenderSlice::whole(&row)),
                             cx.weak_entity(),
                             style,
                             false,

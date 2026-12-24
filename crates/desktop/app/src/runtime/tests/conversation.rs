@@ -168,13 +168,13 @@ async fn first_turn() -> (PathBuf, String) {
             answered = true;
         }
         thinking |= f.live.last().is_some_and(|r| {
-            r.kind == RowKind::Thinking(None) && r.running && r.body == "检查输入"
+            r.kind == BlockKind::Thinking(None) && r.running && r.body == "检查输入"
         });
         streamed |= f
             .live
             .last()
-            .is_some_and(|r| r.kind == RowKind::Assistant && r.body.contains("已收到"));
-        if f.levels.phase.is_idle() && f.history.rows.iter().any(|r| r.body == "已收到") {
+            .is_some_and(|r| r.kind == BlockKind::Assistant && r.body.contains("已收到"));
+        if f.levels.phase.is_idle() && f.history.blocks.iter().any(|r| r.body == "已收到") {
             break;
         }
     }
@@ -185,10 +185,10 @@ async fn first_turn() -> (PathBuf, String) {
     assert_eq!(metrics.usage.output_tokens, 20);
     assert!(metrics.provider_ms > 0);
     let before = conn.frames.borrow().history.clone();
-    assert!(before.rows.windows(2).any(
-        |pair| matches!(&pair[0].kind, RowKind::Question(options) if options.len()==1)
+    assert!(before.blocks.windows(2).any(
+        |pair| matches!(&pair[0].kind, BlockKind::Question(options) if options.len()==1)
             && pair[0].body == "选择语言"
-            && pair[1].kind == RowKind::Reply
+            && pair[1].kind == BlockKind::Reply
             && pair[1].body == "中文"
     ));
     assert!(conn.frames.borrow().live.is_empty());
@@ -235,15 +235,17 @@ async fn check_history_and_preferences(root: PathBuf, id: String) {
     // Opening a folder before the first prompt must also make it switchable.
     let other = root.parent().unwrap().join("项目 B");
     std::fs::create_dir(&other).unwrap();
-    projects::update_recent(other.clone(), true).await.unwrap();
+    workspaces::update_recent(other.clone(), true)
+        .await
+        .unwrap();
     assert_eq!(
         recent().await,
         vec![other.clone(), root.canonicalize().unwrap()]
     );
-    projects::update_recent(root.canonicalize().unwrap(), true)
+    workspaces::update_recent(root.canonicalize().unwrap(), true)
         .await
         .unwrap();
-    projects::update_recent(root.canonicalize().unwrap(), true)
+    workspaces::update_recent(root.canonicalize().unwrap(), true)
         .await
         .unwrap();
     assert_eq!(recent().await, vec![root.canonicalize().unwrap(), other]);
@@ -317,7 +319,7 @@ async fn desktop_observes_a_session_open_in_the_terminal(root: &std::path::Path,
         .unwrap();
     }
     assert_eq!(
-        reader.frames.borrow().history.rows.last().unwrap().body,
+        reader.frames.borrow().history.blocks.last().unwrap().body,
         "已收到"
     );
     reader.send.send(Command::Rewind).unwrap();
@@ -362,14 +364,14 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
         Some("窗口标题")
     );
     assert_eq!(
-        conn.frames.borrow().history.rows.last().unwrap().body,
+        conn.frames.borrow().history.blocks.last().unwrap().body,
         "已收到"
     );
-    assert!(conn.frames.borrow().history.rows.windows(2).any(
-        |pair| matches!(pair[0].kind, RowKind::Thinking(Some(ms)) if ms>0)
+    assert!(conn.frames.borrow().history.blocks.windows(2).any(
+        |pair| matches!(pair[0].kind, BlockKind::Thinking(Some(ms)) if ms>0)
             && pair[0].body == "检查输入"
             && !pair[0].running
-            && pair[1].kind == RowKind::Assistant
+            && pair[1].kind == BlockKind::Assistant
             && pair[1].body == "已收到"
     ));
     conn.send
@@ -384,7 +386,7 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
         if !stopped
             && f.live
                 .last()
-                .is_some_and(|r| r.kind == RowKind::Assistant && r.body.contains("已收到"))
+                .is_some_and(|r| r.kind == BlockKind::Assistant && r.body.contains("已收到"))
         {
             assert!(f.live.last().unwrap().running);
             conn.send
@@ -397,9 +399,9 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
         if stopped && f.levels.phase.is_idle() {
             assert!(
                 f.history
-                    .rows
+                    .blocks
                     .iter()
-                    .any(|r| r.kind == RowKind::Stopped && r.body.contains("已收到"))
+                    .any(|r| r.kind == BlockKind::Stopped && r.body.contains("已收到"))
             );
             break;
         }
@@ -411,17 +413,17 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
         .unwrap();
     conn.frames
         .wait_for(|f| {
-            f.levels.phase.is_idle() && f.history.rows.iter().any(|r| r.body == "继续对话")
+            f.levels.phase.is_idle() && f.history.blocks.iter().any(|r| r.body == "继续对话")
         })
         .await
         .unwrap();
     let resumed = conn.frames.borrow().history.clone();
-    assert_eq!(resumed.rows.last().unwrap().body, "已收到");
+    assert_eq!(resumed.blocks.last().unwrap().body, "已收到");
     assert_eq!(
         resumed
-            .rows
+            .blocks
             .iter()
-            .filter(|r| r.kind == RowKind::Stopped)
+            .filter(|r| r.kind == BlockKind::Stopped)
             .count(),
         1
     );
@@ -436,7 +438,7 @@ async fn resume_and_cancel(root: PathBuf, id: String) {
         .wait_for(|f| {
             f.live
                 .iter()
-                .any(|row| row.running && row.kind == RowKind::Assistant)
+                .any(|row| row.running && row.kind == BlockKind::Assistant)
         })
         .await
         .unwrap();
@@ -454,16 +456,16 @@ async fn reopen_and_branch(root: PathBuf, id: String) {
     let (quit, rx) = watch::channel(false);
     let task = tokio::spawn(connect(root.clone(), Some(id.clone()), rx, tx));
     let reopened = ready.await.unwrap().unwrap();
-    let rows = reopened.frames.borrow().history.rows.clone();
+    let rows = reopened.frames.borrow().history.blocks.clone();
     assert_eq!(rows.last().unwrap().body, "关闭窗口");
-    assert_eq!(rows.last().unwrap().kind, RowKind::User);
+    assert_eq!(rows.last().unwrap().kind, BlockKind::User);
     assert!(rows.iter().any(|r| r.body == "继续对话"));
     assert!(reopened.frames.borrow().pending.is_none());
     let dir = dirs::sessions_dir().unwrap();
     let source = session::Session::open(&dir, &id).await.unwrap();
     let answer = rows
         .iter()
-        .find(|r| r.kind == RowKind::Assistant && r.body == "已收到")
+        .find(|r| r.kind == BlockKind::Assistant && r.body == "已收到")
         .unwrap();
     let fork = source
         .branch(
@@ -478,14 +480,14 @@ async fn reopen_and_branch(root: PathBuf, id: String) {
     let branch_task = tokio::spawn(connect(root.clone(), Some(fork), quit.subscribe(), tx));
     let branch = ready.await.unwrap().unwrap();
     let history = branch.frames.borrow().history.clone();
-    assert_eq!(history.rows.last().unwrap().body, "分支回答");
-    assert!(!history.rows.iter().any(|r| r.body == "继续对话"));
-    assert!(history.rows.iter().any(|r| r.body == "中文"));
+    assert_eq!(history.blocks.last().unwrap().body, "分支回答");
+    assert!(!history.blocks.iter().any(|r| r.body == "继续对话"));
+    assert!(history.blocks.iter().any(|r| r.body == "中文"));
     quit.send(true).unwrap();
     task.await.unwrap();
     branch_task.await.unwrap();
     assert_eq!(session::delete_project(&dir, &root).await.unwrap().len(), 2);
-    projects::update_recent(root.canonicalize().unwrap(), false)
+    workspaces::update_recent(root.canonicalize().unwrap(), false)
         .await
         .unwrap();
     assert_eq!(recent().await, vec![root.parent().unwrap().join("项目 B")]);

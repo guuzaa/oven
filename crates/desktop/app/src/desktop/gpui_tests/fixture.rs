@@ -36,15 +36,18 @@ pub(super) fn state() -> AppState {
     }
 }
 
-pub(in crate::desktop) fn add_chat(d: &mut Desktop, cx: &mut Context<Desktop>) -> ChatId {
+pub(in crate::desktop) fn add_session(
+    d: &mut Desktop,
+    cx: &mut Context<Desktop>,
+) -> LocalSessionId {
     let id = d.navigation.begin(None).unwrap();
     assert!(d.navigation.finish(id, None));
     let root = std::path::PathBuf::from("fixture");
     d.sidebar.merge_recent(vec![root.clone()]);
     let frame = Projection::new(state(), None).snapshot();
     let (tx, _) = tokio::sync::mpsc::unbounded_channel();
-    let chat = Chat::new(root, None, frame, tx, None, ready(()), cx);
-    d.chats.insert(id, chat);
+    let session = Session::new(root, None, frame, tx, None, ready(()), cx);
+    d.sessions.insert(id, session);
     d.active = Some(id);
     d.navigation.touch(id);
     d.refocus = true;
@@ -59,7 +62,7 @@ pub(in crate::desktop) struct Ui {
 impl Ui {
     pub fn new(cx: &mut TestAppContext) -> Self {
         let (view, mut cx) = desktop(cx);
-        view.update(&mut cx, add_chat);
+        view.update(&mut cx, add_session);
         Self { view, cx }
     }
 
@@ -71,13 +74,13 @@ impl Ui {
         self.cx.update(|w, cx| w.simulate_next_frame(cx));
     }
 
-    pub fn chat<R>(
+    pub fn session<R>(
         &mut self,
-        f: impl FnOnce(&mut Chat, &mut Window, &mut Context<Desktop>) -> R,
+        f: impl FnOnce(&mut Session, &mut Window, &mut Context<Desktop>) -> R,
     ) -> R {
         self.step(|d, w, cx| {
-            let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
-            f(chat, w, cx)
+            let session = d.sessions.get_mut(&d.active.unwrap()).unwrap();
+            f(session, w, cx)
         })
     }
 

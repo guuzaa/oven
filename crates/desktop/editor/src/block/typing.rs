@@ -1,6 +1,6 @@
 use super::{Marker, content};
-use crate::page::draft_parser;
-use crate::{BlockKind, Change, Edit, Format, Page, insert, lines, remove};
+use crate::index::draft_parser;
+use crate::{BlockKind, Change, Edit, Format, MarkdownIndex, insert, lines, remove};
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
 use std::ops::Range;
 
@@ -108,18 +108,18 @@ fn list_width(text: &str) -> Option<usize> {
 /// Shift a list item with its continuation lines and descendants as one transaction.
 pub fn indent_list(text: &str, selection: Range<usize>, outdent: bool) -> Option<Change> {
     let selected = lines(text, selection.clone());
-    let page = Page::from_parser(draft_parser(text));
-    let first = page
+    let index = MarkdownIndex::from_parser(draft_parser(text));
+    let first = index
         .blocks
         .iter()
         .find(|b| b.kind == BlockKind::Item && selected.contains(&b.source.start))?;
-    let list = page.blocks.iter().rev().find(|b| {
+    let list = index.blocks.iter().rev().find(|b| {
         b.kind == BlockKind::List
             && b.depth + 1 == first.depth
             && b.source.contains(&first.source.start)
     })?;
     let peers = || {
-        page.blocks.iter().filter(|b| {
+        index.blocks.iter().filter(|b| {
             b.kind == BlockKind::Item
                 && b.depth == first.depth
                 && list.source.contains(&b.source.start)
@@ -130,14 +130,14 @@ pub fn indent_list(text: &str, selection: Range<usize>, outdent: bool) -> Option
         .peekable();
     let end = siblings.clone().next_back()?.source.end;
     let begin = text[..first.source.start].rfind('\n').map_or(0, |i| i + 1);
-    let previous = if outdent {
-        page.blocks
-            .iter()
-            .rev()
-            .find(|b| b.kind == BlockKind::Item && b.source.start < begin && b.source.end > begin)
-    } else {
-        peers().rev().find(|b| b.source.start < begin)
-    };
+    let previous =
+        if outdent {
+            index.blocks.iter().rev().find(|b| {
+                b.kind == BlockKind::Item && b.source.start < begin && b.source.end > begin
+            })
+        } else {
+            peers().rev().find(|b| b.source.start < begin)
+        };
     let width = previous
         .and_then(|b| list_width(&text[b.source.clone()]))
         .unwrap_or(2);

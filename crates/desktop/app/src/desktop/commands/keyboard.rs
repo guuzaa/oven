@@ -2,7 +2,7 @@ use super::bindings::pressed;
 use super::menu;
 use crate::desktop::preferences::GeneralControl;
 use crate::desktop::{
-    Chat, Desktop, Dropdown, Field, Locale, MODES, Panel, Section, preferences, runtime, sidebar,
+    Desktop, Dropdown, Field, Locale, MODES, Panel, Section, Session, preferences, runtime, sidebar,
 };
 use gpui::{App, Context, Entity, KeyDownEvent, Keystroke, ScrollStrategy, Window, px};
 use oven_app::keybindings::Shortcut as S;
@@ -39,8 +39,8 @@ pub(in crate::desktop) fn cycle_focus(
 }
 
 impl Desktop {
-    fn chat_composing(&self, w: &Window, cx: &App) -> bool {
-        self.active_chat().is_some_and(|c| {
+    fn session_composing(&self, w: &Window, cx: &App) -> bool {
+        self.active_session().is_some_and(|c| {
             [
                 c.composer.input(),
                 &c.prompt.answer,
@@ -80,7 +80,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.chat_composing(w, cx) {
+        if self.session_composing(w, cx) {
             return;
         }
         if self.editor.is_some() {
@@ -105,7 +105,7 @@ impl Desktop {
         if !self.in_settings() && self.dock_key(k, cmd, w, cx) {
             return;
         }
-        if let Some(c) = self.active_chat_mut()
+        if let Some(c) = self.active_session_mut()
             && c.model_menu
             && !cmd
         {
@@ -128,8 +128,8 @@ impl Desktop {
             self.search_key(k, w, cx);
             return;
         }
-        if let Some(id) = self.memory_chat() {
-            let notes = &mut self.chats.get_mut(&id).unwrap().notes;
+        if let Some(id) = self.memory_session() {
+            let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
             match k.key.as_str() {
                 "escape" => self.navigate_back(cx),
                 "up" | "down" if !notes.busy && notes.selected.is_none() => {
@@ -198,7 +198,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        self.chat_key(k, cmd, e.is_held, w, cx);
+        self.session_key(k, cmd, e.is_held, w, cx);
     }
     fn editor_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
@@ -221,7 +221,7 @@ impl Desktop {
         cx.stop_propagation();
         use sidebar::SearchTarget;
         let actions = self.search_actions(cx);
-        let groups = self.sidebar.results(&self.chats, self.lang, cx);
+        let groups = self.sidebar.results(&self.sessions, self.lang, cx);
         let mut current = actions
             .iter()
             .position(|key| self.sidebar.search_target == Some(SearchTarget::Action(*key)));
@@ -257,7 +257,7 @@ impl Desktop {
             return;
         };
         let root = &group.root;
-        let item = group.chats.get(index);
+        let item = group.sessions.get(index);
         match k.key.as_str() {
             "enter" => match item {
                 Some(item) => self.select_session(item.target.clone(), cx),
@@ -266,7 +266,7 @@ impl Desktop {
             "f10" => {
                 let subject = match item {
                     Some(item) => menu::Subject::Session(item.clone()),
-                    None => menu::Subject::Project(root.clone()),
+                    None => menu::Subject::Workspace(root.clone()),
                 };
                 self.show_menu(self.sidebar.search.read(cx).bounds().bottom_left(), subject);
             }
@@ -275,8 +275,8 @@ impl Desktop {
                     .result_scroll
                     .scroll_to_item(row, ScrollStrategy::Nearest);
                 self.sidebar.search_target = Some(match item {
-                    Some(item) => SearchTarget::Chat(item.target.clone()),
-                    None => SearchTarget::NewChat(root.clone()),
+                    Some(item) => SearchTarget::Session(item.target.clone()),
+                    None => SearchTarget::NewSession(root.clone()),
                 });
             }
         }
@@ -320,9 +320,9 @@ impl Desktop {
         if fields.is_some_and(|fields| fields.iter().any(|f| f.read(cx).composing())) {
             return;
         }
-        let has_project = self.active.is_some();
+        let has_workspace = self.active.is_some();
         let choices = match p.section {
-            None => Section::available(has_project).count(),
+            None => Section::available(has_workspace).count(),
             Some(Section::About) => preferences::ABOUT_LINKS.len() + 1,
             Some(Section::Browser) if cx.global::<runtime::preferences::General>().browser_use => {
                 preferences::BROWSER_OPTIONS.len()
@@ -363,7 +363,7 @@ impl Desktop {
                 let Some(i) = p.cursor else { return };
                 match p.section {
                     None => {
-                        if let Some(section) = Section::available(has_project).nth(i) {
+                        if let Some(section) = Section::available(has_workspace).nth(i) {
                             self.show_section(section, cx)
                         }
                     }
@@ -402,7 +402,7 @@ impl Desktop {
         cx.notify();
     }
 
-    fn chat_key(
+    fn session_key(
         &mut self,
         k: &Keystroke,
         cmd: bool,
@@ -411,9 +411,9 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Some(i) = self.active else { return };
-        let c = self.chats.get_mut(&i).unwrap();
+        let c = self.sessions.get_mut(&i).unwrap();
         if c.pending().is_none()
-            && c.panel() == Panel::Chat
+            && c.panel() == Panel::Session
             && c.mode_cursor.is_none()
             && !c.model_menu
         {
@@ -430,7 +430,7 @@ impl Desktop {
                 if c.composer.edit.is_some() {
                     self.confirm_message_edit(cx);
                 } else {
-                    self.chat_action(i, cx, Chat::send);
+                    self.session_action(i, cx, Session::send);
                 }
                 cx.notify();
                 return;
@@ -490,7 +490,7 @@ impl Desktop {
                 c.composer.expanded = false;
                 self.refocus = true;
             }
-            "escape" if c.panel() != Panel::Chat => {
+            "escape" if c.panel() != Panel::Session => {
                 self.navigate_back(cx);
             }
             "escape" if c.composer.edit.is_some() && c.pending().is_none() => {
@@ -504,13 +504,13 @@ impl Desktop {
                 }
             }
             "enter" if !k.modifiers.shift => {
-                self.chat_action(i, cx, Chat::send);
+                self.session_action(i, cx, Session::send);
             }
             "pageup" | "pagedown"
-                if matches!(c.panel(), Panel::Chat | Panel::Files | Panel::Patch) =>
+                if matches!(c.panel(), Panel::Session | Panel::Files | Panel::Patch) =>
             {
                 let direction = if k.key == "pageup" { -1.0 } else { 1.0 };
-                if c.panel() == Panel::Chat && c.pending().is_some() {
+                if c.panel() == Panel::Session && c.pending().is_some() {
                     let handle = if k.modifiers.shift {
                         &c.prompt.options
                     } else {
@@ -531,7 +531,7 @@ impl Desktop {
                     list.scroll_by(w.viewport_size().height * 0.55 * direction)
                 }
             }
-            "up" | "down" if c.panel() == Panel::Chat && c.pending().is_some() => {
+            "up" | "down" if c.panel() == Panel::Session && c.pending().is_some() => {
                 let n = c.pending().unwrap().options.len();
                 c.prompt.selected = next_index(n, c.prompt.selected, k.key == "up");
                 if let Some(i) = c.prompt.selected {

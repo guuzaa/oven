@@ -8,24 +8,26 @@ pub(super) fn branch(run: &mut Scenario) -> anyhow::Result<()> {
 fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     let original = run.step("Given a completed assistant reply", |desktop, _, cx| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
-        chat.composer
+        let session = desktop.sessions.get_mut(&active)?;
+        session
+            .composer
             .draft
             .update(cx, |f, cx| f.set("继续".into(), cx));
-        chat.send(cx);
+        session.send(cx);
         Some(active)
     })?;
     run.step("While the next reply is streaming", |desktop, _, cx| {
-        let chat = desktop.chats.get_mut(&original)?;
-        if chat.frame.live.last()?.body != "后续" {
+        let session = desktop.sessions.get_mut(&original)?;
+        if session.frame.live.last()?.body != "后续" {
             return None;
         }
-        assert!(!chat.idle());
+        assert!(!session.idle());
         assert_eq!(
-            chat.frame.live.last()?.model.as_deref(),
+            session.frame.live.last()?.model.as_deref(),
             Some("fixture/second")
         );
-        chat.composer
+        session
+            .composer
             .draft
             .update(cx, |f, cx| f.set("补充要求".into(), cx));
         Some(())
@@ -39,11 +41,11 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     #[cfg(not(debug_assertions))]
     run.app.simulate_keystrokes("enter");
     let answer = run.step("When the driver accepts a follow-up", |desktop, _, _| {
-        let chat = &desktop.chats[&original];
-        let input = chat.frame.queued_inputs.first()?;
+        let session = &desktop.sessions[&original];
+        let input = session.frame.queued_inputs.first()?;
         assert!(input.deferred);
         assert_eq!(input.label, "补充要求");
-        Some(chat.list.bounds_for_item(1)?.center())
+        Some(session.list.bounds_for_item(1)?.center())
     })?;
     #[cfg(debug_assertions)]
     {
@@ -60,11 +62,11 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
         .simulate_mouse_down(answer, gpui::MouseButton::Right, Default::default());
     run.step("Then its menu offers Copy and Fork", |desktop, w, cx| {
         let active = desktop.active?;
-        let chat = desktop.chats.get_mut(&active)?;
+        let session = desktop.sessions.get_mut(&active)?;
         let crate::desktop::menu::Subject::Message(index) = desktop.menu.as_ref()?.subject else {
             panic!("unexpected AnswerMenu state");
         };
-        assert_eq!(chat.frame.history.rows.get(index)?.body, "流式回复");
+        assert_eq!(session.frame.history.blocks.get(index)?.body, "流式回复");
         desktop.menu_key(&key("down"), w, cx);
         assert_eq!(desktop.menu.as_ref()?.selected, Some(Key::Copy));
         desktop.menu_key(&key("down"), w, cx);
@@ -89,18 +91,21 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     run.step("Then the new session retains the reply", |desktop, _, _| {
         let active = desktop.active?;
         assert_ne!(active, original);
-        let source = &desktop.chats[&original];
+        let source = &desktop.sessions[&original];
         assert_eq!(source.frame.live.last()?.body, "后续");
-        let chat = &desktop.chats[&active];
-        assert_ne!(chat.frame.levels.session.id, source.frame.levels.session.id);
-        assert_eq!(chat.title(desktop.lang), "首次对话测试(1)");
-        assert_eq!(chat.frame.history.rows.len(), 2);
-        assert_eq!(chat.frame.history.rows.last()?.body, "流式回复");
+        let session = &desktop.sessions[&active];
+        assert_ne!(
+            session.frame.levels.session.id,
+            source.frame.levels.session.id
+        );
+        assert_eq!(session.title(desktop.lang), "首次对话测试(1)");
+        assert_eq!(session.frame.history.blocks.len(), 2);
+        assert_eq!(session.frame.history.blocks.last()?.body, "流式回复");
         assert_eq!(
-            chat.frame.history.rows.last()?.model.as_deref(),
+            session.frame.history.blocks.last()?.model.as_deref(),
             Some("fixture/second")
         );
-        assert!(chat.frame.levels.session.id.is_some());
+        assert!(session.frame.levels.session.id.is_some());
         Some(())
     })?;
     std::fs::write(
@@ -110,14 +115,21 @@ fn fork_while_streaming(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "Then the source finishes in the background",
         |desktop, _, _| {
-            let source = &desktop.chats[&original];
-            if !source.idle() || source.frame.history.rows.len() < 6 {
+            let source = &desktop.sessions[&original];
+            if !source.idle() || source.frame.history.blocks.len() < 6 {
                 return None;
             }
-            assert_eq!(source.frame.history.rows[3].body, "后续生成完成");
-            assert_eq!(source.frame.history.rows[4].body, "补充要求");
-            assert_eq!(source.frame.history.rows[5].body, "追发已收到");
-            assert_eq!(desktop.chats[&desktop.active?].frame.history.rows.len(), 2);
+            assert_eq!(source.frame.history.blocks[3].body, "后续生成完成");
+            assert_eq!(source.frame.history.blocks[4].body, "补充要求");
+            assert_eq!(source.frame.history.blocks[5].body, "追发已收到");
+            assert_eq!(
+                desktop.sessions[&desktop.active?]
+                    .frame
+                    .history
+                    .blocks
+                    .len(),
+                2
+            );
             Some(())
         },
     )
@@ -127,11 +139,12 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "Given a separate draft with an attachment",
         |desktop, w, cx| {
-            let chat = desktop.chats.get_mut(&desktop.active?)?;
-            chat.composer
+            let session = desktop.sessions.get_mut(&desktop.active?)?;
+            session
+                .composer
                 .draft
                 .update(cx, |f, cx| f.set("未发送的草稿".into(), cx));
-            chat.composer.draft.update(cx, |f, cx| {
+            session.composer.draft.update(cx, |f, cx| {
                 f.insert_item(
                     crate::ui::input::inline::Item::Image(
                         oven_app::images::from_rgba(1, 1, vec![255; 4]).unwrap(),
@@ -145,12 +158,12 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     )?;
     run.step("When the inline edit is blank", |desktop, w, cx| {
         assert!(desktop.editor.is_none());
-        let chat = &desktop.chats[&desktop.active?];
-        let input = chat.composer.input();
+        let session = &desktop.sessions[&desktop.active?];
+        let input = session.composer.input();
         assert!(input.read(cx).focus.is_focused(w));
         assert_eq!(input.read(cx).text, "首次对话测试");
         input.update(cx, |f, cx| f.set("  ".into(), cx));
-        assert!(!desktop.can_confirm_edit(chat, cx));
+        assert!(!desktop.can_confirm_edit(session, cx));
         Some(())
     })?;
     #[cfg(debug_assertions)]
@@ -166,15 +179,18 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     #[cfg(not(debug_assertions))]
     run.app.simulate_keystrokes("escape");
     let original = run.step("When the original prompt is edited", |desktop, w, cx| {
-        let chat = &desktop.chats[&desktop.active?];
-        assert!(chat.composer.edit.is_none());
-        assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿\u{fffc}");
-        assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
-        assert_eq!(chat.frame.history.rows.first()?.kind, RowKind::User);
+        let session = &desktop.sessions[&desktop.active?];
+        assert!(session.composer.edit.is_none());
+        assert_eq!(
+            session.composer.input().read(cx).text,
+            "未发送的草稿\u{fffc}"
+        );
+        assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+        assert_eq!(session.frame.history.blocks.first()?.kind, BlockKind::User);
         let original = (
             desktop.active?,
-            chat.saved_id()?.to_owned(),
-            desktop.chats.len(),
+            session.saved_id()?.to_owned(),
+            desktop.sessions.len(),
         );
         desktop.message_action(0, Key::Edit, w, cx);
         Some(original)
@@ -182,7 +198,7 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     let selection = run.step(
         "When the user selects the original prompt",
         |desktop, w, cx| {
-            let editor = desktop.chats[&desktop.active?].composer.edit.as_ref()?;
+            let editor = desktop.sessions[&desktop.active?].composer.edit.as_ref()?;
             assert_eq!(editor.field.read(cx).text, "首次对话测试");
             // A freshly created editor has no hit target until its first layout.
             let bounds = editor.field.read(cx).bounds();
@@ -206,7 +222,7 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
     run.app
         .simulate_mouse_down(selection, gpui::MouseButton::Right, Default::default());
     run.step("When the edited prompt is resent", |desktop, w, cx| {
-        let editor = desktop.chats[&desktop.active?].composer.edit.as_ref()?;
+        let editor = desktop.sessions[&desktop.active?].composer.edit.as_ref()?;
         assert_eq!(
             editor.field.read(cx).menu_actions(),
             [Key::Cut, Key::Copy, Key::Paste]
@@ -238,20 +254,28 @@ fn edit_prompt(run: &mut Scenario) -> anyhow::Result<()> {
         "Then the same session contains the replacement and its reply",
         |desktop, _, cx| {
             let active = desktop.active?;
-            let chat = &desktop.chats[&active];
-            assert!(chat.composer.edit.is_none());
-            assert_eq!(chat.composer.last, "修改后的输入");
-            assert_eq!(chat.composer.input().read(cx).text, "未发送的草稿\u{fffc}");
-            assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
-            if !chat.idle() || chat.frame.history.rows.first()?.body != "修改后的输入" {
+            let session = &desktop.sessions[&active];
+            assert!(session.composer.edit.is_none());
+            assert_eq!(session.composer.last, "修改后的输入");
+            assert_eq!(
+                session.composer.input().read(cx).text,
+                "未发送的草稿\u{fffc}"
+            );
+            assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+            if !session.idle() || session.frame.history.blocks.first()?.body != "修改后的输入"
+            {
                 return None;
             }
             assert_eq!(
-                (active, chat.saved_id()?.to_owned(), desktop.chats.len()),
+                (
+                    active,
+                    session.saved_id()?.to_owned(),
+                    desktop.sessions.len()
+                ),
                 original
             );
-            assert_eq!(chat.frame.history.rows.len(), 2);
-            assert_eq!(chat.frame.history.rows[1].kind, RowKind::Assistant);
+            assert_eq!(session.frame.history.blocks.len(), 2);
+            assert_eq!(session.frame.history.blocks[1].kind, BlockKind::Assistant);
             Some(())
         },
     )?;

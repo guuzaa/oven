@@ -1,5 +1,5 @@
 //! Native frame sampling for render_check.py. No interaction tests run here.
-use super::{Chat, Desktop, Panel, Section, sample_history};
+use super::{Desktop, Panel, Section, Session, sample_history};
 use gpui::{Context, KeyDownEvent, Keystroke, Window, px};
 use oven_app::AgentMode;
 use std::{
@@ -17,7 +17,7 @@ enum Scene {
     Mode,
     ModeMenu,
     Reading,
-    Chat,
+    Session,
     Stream,
     Table,
     Settings,
@@ -37,14 +37,14 @@ pub(crate) struct RenderCheck {
     mode_change: Option<(AgentMode, Instant)>,
     notes_open: Option<Instant>,
     startup: Option<Instant>,
-    project: Option<Instant>,
+    workspace: Option<Instant>,
 }
 
 impl RenderCheck {
     pub fn new(start: Instant) -> Self {
         Self {
             startup: Some(start),
-            project: Some(start),
+            workspace: Some(start),
             ..Self::default()
         }
     }
@@ -62,15 +62,15 @@ impl RenderCheck {
 
     pub(super) fn paint_probe(
         &mut self,
-        chat: Option<&super::Chat>,
+        session: Option<&super::Session>,
     ) -> Option<impl gpui::IntoElement + use<>> {
         use gpui::Styled;
         let startup = self.startup.take();
-        let project = chat.and_then(|_| self.project.take());
-        let notes_ready = chat
+        let workspace = session.and_then(|_| self.workspace.take());
+        let notes_ready = session
             .filter(|c| !c.notes.busy && c.notes.error.is_none())
             .and_then(|_| self.notes_open.take());
-        let mode = chat.map(|c| c.frame.levels.mode);
+        let mode = session.map(|c| c.frame.levels.mode);
         let mode_changed = self
             .mode_change
             .filter(|(target, _)| Some(*target) == mode)
@@ -78,14 +78,14 @@ impl RenderCheck {
         if mode_changed.is_some() {
             self.mode_change = None;
         }
-        if project.is_some() {
+        if workspace.is_some() {
             self.stage = Some("intro");
         }
         let stage = self.stage;
         let update = self.update.take();
         if stage.is_none()
             && startup.is_none()
-            && project.is_none()
+            && workspace.is_none()
             && mode_changed.is_none()
             && notes_ready.is_none()
             || matches!(stage, Some("stream" | "table")) && update.is_none()
@@ -106,7 +106,7 @@ impl RenderCheck {
                     let elapsed = end - start;
                     for (label, instant) in [
                         ("startup", startup),
-                        ("project", project),
+                        ("project", workspace),
                         ("mode-change", mode_changed),
                         ("notes-open", notes_ready),
                     ] {
@@ -133,7 +133,7 @@ impl RenderCheck {
         )
     }
 
-    fn sample_stream(&mut self, chat: &mut Chat, cx: &mut Context<Desktop>) -> bool {
+    fn sample_stream(&mut self, session: &mut Session, cx: &mut Context<Desktop>) -> bool {
         let (stage, chunk) = if matches!(self.scene, Scene::Table) {
             ("table", sample_history::TABLE_APPEND)
         } else {
@@ -143,9 +143,9 @@ impl RenderCheck {
         if !self.sample(stage, cx) {
             return false;
         }
-        let mut frame = chat.frame.clone();
+        let mut frame = session.frame.clone();
         Arc::make_mut(&mut frame.live[0]).body.push_str(chunk);
-        chat.update(frame, cx);
+        session.update(frame, cx);
         self.update = Some((start, start.elapsed()));
         true
     }
@@ -184,12 +184,20 @@ fn tail_visible(list: &gpui::ListState) -> Option<bool> {
 
 const PARAGRAPH: &str = "\n\n继续输出 **测试** `let n = 1;`";
 
+fn next_mode(current: AgentMode) -> AgentMode {
+    if current == AgentMode::Plan {
+        AgentMode::Agent
+    } else {
+        AgentMode::Plan
+    }
+}
+
 pub(crate) fn advance(
     desktop: &mut Desktop,
     w: &mut Window,
     cx: &mut Context<Desktop>,
 ) -> Option<bool> {
-    if !desktop.project_ready()? {
+    if !desktop.workspace_ready()? {
         return Some(false);
     }
     let check = desktop.render_check.as_mut()?;
@@ -197,13 +205,13 @@ pub(crate) fn advance(
         return None;
     }
     let active = desktop.active?;
-    let chat = desktop.chats.get_mut(&active)?;
+    let session = desktop.sessions.get_mut(&active)?;
     let next = match check.scene {
         Scene::Intro => {
-            if check.project.is_some() || check.settling() {
+            if check.workspace.is_some() || check.settling() {
                 return None;
             }
-            chat.composer.draft.update(cx, |f, cx| {
+            session.composer.draft.update(cx, |f, cx| {
                 f.set(
                     "检查这段代码。日本語 한국어 Cafe 🦀 A message from the user.\n".repeat(500),
                     cx,
@@ -216,16 +224,13 @@ pub(crate) fn advance(
             if check.sample("draft", cx) {
                 return None;
             }
-            chat.composer
+            session
+                .composer
                 .draft
                 .update(cx, |f, cx| f.set("/plug".into(), cx));
-            let target = if chat.frame.levels.mode == AgentMode::Plan {
-                AgentMode::Agent
-            } else {
-                AgentMode::Plan
-            };
+            let target = next_mode(session.frame.levels.mode);
             check.mode_change = Some((target, Instant::now()));
-            chat.select_mode(target);
+            session.select_mode(target);
             Scene::Mode
         }
         Scene::Mode => {
@@ -233,7 +238,7 @@ pub(crate) fn advance(
                 return None;
             }
             check.stage = Some("mode-enter");
-            chat.mode_cursor = Some(0);
+            session.mode_cursor = Some(0);
             desktop.refocus = true;
             Scene::ModeMenu
         }
@@ -241,36 +246,38 @@ pub(crate) fn advance(
             if check.settling() {
                 return None;
             }
-            chat.close_pickers();
-            chat.composer
+            session.close_pickers();
+            session
+                .composer
                 .draft
                 .update(cx, |f, cx| f.set(String::new(), cx));
-            sample_history::populate(chat, cx);
-            let mut frame = chat.frame.clone();
+            sample_history::populate(session, cx);
+            let mut frame = session.frame.clone();
             Arc::make_mut(&mut frame.live[0])
                 .body
                 .push_str(&PARAGRAPH.repeat(20));
-            chat.update(frame, cx);
+            session.update(frame, cx);
             Scene::Reading
         }
         Scene::Reading => {
-            chat.list.bounds_for_item(400)?;
-            if chat.list.is_following_tail() || chat.list.logical_scroll_top().item_ix != 400 {
+            session.list.bounds_for_item(400)?;
+            if session.list.is_following_tail() || session.list.logical_scroll_top().item_ix != 400
+            {
                 return Some(false);
             }
             if check.sample("reading", cx) {
-                let mut frame = chat.frame.clone();
+                let mut frame = session.frame.clone();
                 Arc::make_mut(&mut frame.live[0])
                     .body
                     .push_str(&PARAGRAPH.repeat(20));
-                chat.update(frame, cx);
+                session.update(frame, cx);
                 return None;
             }
-            chat.list.set_follow_mode(gpui::FollowMode::Tail);
-            Scene::Chat
+            session.list.set_follow_mode(gpui::FollowMode::Tail);
+            Scene::Session
         }
-        Scene::Chat => {
-            if !tail_visible(&chat.list)? {
+        Scene::Session => {
+            if !tail_visible(&session.list)? {
                 return Some(false);
             }
             if check.sample("chat", cx) {
@@ -279,22 +286,22 @@ pub(crate) fn advance(
             Scene::Stream
         }
         Scene::Stream | Scene::Table => {
-            if !tail_visible(&chat.list)? {
+            if !tail_visible(&session.list)? {
                 return Some(false);
             }
-            if check.sample_stream(chat, cx) {
+            if check.sample_stream(session, cx) {
                 return None;
             }
-            let mut frame = chat.frame.clone();
+            let mut frame = session.frame.clone();
             if matches!(check.scene, Scene::Stream) {
                 Arc::make_mut(&mut frame.live[0]).body = sample_history::table();
-                chat.update(frame, cx);
+                session.update(frame, cx);
                 Scene::Table
             } else {
                 frame.live.clear();
                 frame.levels.phase = oven_app::AppPhase::Idle;
-                chat.update(frame, cx);
-                chat.switch_panel(Panel::Models);
+                session.update(frame, cx);
+                session.switch_panel(Panel::Models);
                 check.stage = Some("settings-enter");
                 desktop.show_settings(cx);
                 Scene::Settings
@@ -304,13 +311,13 @@ pub(crate) fn advance(
             if check.settling() {
                 return None;
             }
-            let root = chat.root.clone();
+            let root = session.root.clone();
             desktop.close_settings(cx);
             desktop.open(root, Some("upgrade-fixture".into()), cx);
             Scene::Restore
         }
         Scene::Restore => {
-            if chat.frame.levels.session.id.as_deref() != Some("upgrade-fixture") {
+            if session.frame.levels.session.id.as_deref() != Some("upgrade-fixture") {
                 return Some(false);
             }
             check.notes_open = Some(Instant::now());
@@ -319,10 +326,10 @@ pub(crate) fn advance(
             Scene::Notes
         }
         Scene::Notes => {
-            if chat.notes.busy || check.notes_open.is_some() {
+            if session.notes.busy || check.notes_open.is_some() {
                 return None;
             }
-            if chat.notes.rows.len() != 1000 {
+            if session.notes.rows.len() != 1000 {
                 return Some(false);
             }
             if check.sample("notes", cx) {

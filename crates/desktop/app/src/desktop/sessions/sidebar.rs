@@ -1,5 +1,5 @@
-use super::{ChatId, Group, Item, Pins, Target, sort_chats};
-use crate::desktop::{Chat, Desktop, Field, Key, Locale, runtime};
+use super::{Group, Item, LocalSessionId, Pins, Target, sort_sessions};
+use crate::desktop::{Desktop, Field, Key, Locale, Session, runtime};
 use gpui::{App, Context, Entity, ScrollHandle, UniformListScrollHandle};
 use oven_client::{Summary, TurnEnd};
 use std::{
@@ -14,15 +14,15 @@ use std::{
 pub(in crate::desktop) const SESSION_PAGE: usize = 6;
 
 // History arrives newest first. Include one extra saved row for “Show more”
-// and keep all live rows so running and selected chats are always reachable.
+// and keep all live rows so running and selected sessions are always reachable.
 // Search must still visit every match, even beyond the current page.
 fn saved_rows<'a>(
-    history: &'a runtime::ChatHistory,
+    history: &'a runtime::SessionHistory,
     pins: &'a Pins,
     live: &'a HashSet<&str>,
     removed: &'a HashSet<String>,
     limit: Option<usize>,
-) -> impl Iterator<Item = (&'a String, &'a runtime::SavedChat)> {
+) -> impl Iterator<Item = (&'a String, &'a runtime::SavedSession)> {
     let mut pinned = Vec::new();
     if limit.is_some() {
         pinned.extend(pins.saved.iter().filter_map(|id| history.get_index_of(id)));
@@ -43,41 +43,41 @@ fn saved_rows<'a>(
 #[derive(PartialEq, Eq)]
 pub(in crate::desktop) enum SearchTarget {
     Action(Key),
-    Chat(Target),
-    NewChat(PathBuf),
+    Session(Target),
+    NewSession(PathBuf),
 }
 
 impl SearchTarget {
     pub fn matches(&self, target: &Target) -> bool {
-        matches!(self, Self::Chat(t) if t == target)
+        matches!(self, Self::Session(t) if t == target)
     }
 }
 
 impl Group {
-    // An empty project uses its header plus button as the search result.
+    // An empty workspace uses its header plus button as the search result.
     pub fn row_count(&self) -> usize {
-        1 + self.chats.len()
+        1 + self.sessions.len()
     }
 
     pub fn result_count(&self) -> usize {
-        self.chats.len().max(1)
+        self.sessions.len().max(1)
     }
 
     pub fn result_position(&self, target: &SearchTarget) -> Option<usize> {
         match target {
             SearchTarget::Action(_) => None,
-            SearchTarget::NewChat(path) => {
-                (self.chats.is_empty() && path == &self.root).then_some(0)
+            SearchTarget::NewSession(path) => {
+                (self.sessions.is_empty() && path == &self.root).then_some(0)
             }
-            SearchTarget::Chat(_) => self
-                .chats
+            SearchTarget::Session(_) => self
+                .sessions
                 .iter()
                 .position(|item| target.matches(&item.target)),
         }
     }
 }
 
-// Keyboard navigation skips headers unless the project has no matching chats.
+// Keyboard navigation skips headers unless the workspace has no matching sessions.
 pub(in crate::desktop) fn result_at(
     groups: &[Group],
     index: usize,
@@ -87,7 +87,7 @@ pub(in crate::desktop) fn result_at(
     for group in groups {
         if local < group.result_count() {
             return Some((
-                row + usize::from(!group.chats.is_empty()) + local,
+                row + usize::from(!group.sessions.is_empty()) + local,
                 group,
                 local,
             ));
@@ -108,7 +108,7 @@ pub(in crate::desktop) struct Sidebar {
     pub revision: u64,
     remote: Vec<Summary>,
     unread: HashMap<String, Unread>,
-    saved: runtime::ProjectHistory,
+    saved: runtime::WorkspaceHistory,
     scan: u64,
     last_scan: HashMap<PathBuf, u64>,
     // Hide deleted sessions even when an older history scan finishes later.
@@ -275,7 +275,7 @@ impl Sidebar {
     pub(in crate::desktop) fn unread(
         &self,
         target: &Target,
-        live: &BTreeMap<ChatId, Chat>,
+        live: &BTreeMap<LocalSessionId, Session>,
     ) -> Option<Key> {
         let id = match target {
             Target::Saved(_, id) => id,
@@ -284,38 +284,38 @@ impl Sidebar {
         self.unread.get(id).map(|entry| entry.status)
     }
     // After detach the last frame is frozen. Only local operations and
-    // the directory can tell us whether the chat is still busy.
-    pub(super) fn idle(&self, chat: &Chat) -> bool {
-        if !chat.detached() {
-            return chat.idle();
+    // the directory can tell us whether the session is still busy.
+    pub(super) fn idle(&self, session: &Session) -> bool {
+        if !session.detached() {
+            return session.idle();
         }
-        chat.locally_idle()
-            && chat
+        session.locally_idle()
+            && session
                 .frame
                 .levels
                 .session
                 .id
                 .as_deref()
-                .is_none_or(|id| self.remote_status(&chat.root, id).is_none())
+                .is_none_or(|id| self.remote_status(&session.root, id).is_none())
     }
 
-    pub(in crate::desktop) fn can_evict(&self, chat: &Chat, cx: &App) -> bool {
-        self.idle(chat) && chat.can_drop_local_state(cx)
+    pub(in crate::desktop) fn can_evict(&self, session: &Session, cx: &App) -> bool {
+        self.idle(session) && session.can_drop_local_state(cx)
     }
 
-    pub(super) fn project_draft(&self, chat: &Chat) -> bool {
-        chat.unsent_draft()
-            && chat.submission().is_none()
-            && !chat.frame.awaiting_turn
-            && chat.frame.queued_inputs.is_empty()
-            && chat.frame.levels.session.id.as_deref().is_none_or(|id| {
-                self.remote_session(&chat.root, id)
+    pub(super) fn workspace_draft(&self, session: &Session) -> bool {
+        session.unsent_draft()
+            && session.submission().is_none()
+            && !session.frame.awaiting_turn
+            && session.frame.queued_inputs.is_empty()
+            && session.frame.levels.session.id.as_deref().is_none_or(|id| {
+                self.remote_session(&session.root, id)
                     .is_none_or(|s| !s.active && !s.persisted)
             })
     }
 
-    pub(super) fn unused_composer(&self, chat: &Chat, cx: &App) -> bool {
-        chat.unsent_draft() && self.can_evict(chat, cx)
+    pub(super) fn unused_composer(&self, session: &Session, cx: &App) -> bool {
+        session.unsent_draft() && self.can_evict(session, cx)
     }
 
     fn remote_session(&self, root: &Path, id: &str) -> Option<&Summary> {
@@ -338,20 +338,20 @@ impl Sidebar {
     pub(in crate::desktop) fn status(
         &self,
         target: &Target,
-        live: &BTreeMap<ChatId, Chat>,
+        live: &BTreeMap<LocalSessionId, Session>,
     ) -> Option<Key> {
-        let chat = match target {
+        let session = match target {
             Target::Saved(root, id) => return self.remote_status(root, id),
             Target::Live(i) => &live[i],
         };
-        // Hidden chats keep drafts and their last frame, but are unsubscribed.
-        if chat.detached() {
-            return self.remote_status(&chat.root, chat.frame.levels.session.id.as_deref()?);
+        // Hidden sessions keep drafts and their last frame, but are unsubscribed.
+        if session.detached() {
+            return self.remote_status(&session.root, session.frame.levels.session.id.as_deref()?);
         }
-        if chat.pending().is_some() {
+        if session.pending().is_some() {
             Some(Key::Waiting)
-        } else if chat.frame.levels.phase.is_active()
-            || chat
+        } else if session.frame.levels.phase.is_active()
+            || session
                 .frame
                 .levels
                 .subagents
@@ -373,11 +373,11 @@ impl Sidebar {
     }
     pub fn finish_startup_history(
         &mut self,
-        result: anyhow::Result<runtime::ProjectHistory>,
+        result: anyhow::Result<runtime::WorkspaceHistory>,
     ) -> anyhow::Result<Vec<PathBuf>> {
         self.loading_history = false;
         self.update_history(result?);
-        // A different project may have been opened while the scan was running.
+        // A different workspace may have been opened while the scan was running.
         Ok(self
             .recent
             .iter()
@@ -392,7 +392,7 @@ impl Sidebar {
             return false;
         }
         Arc::make_mut(&mut self.recent).insert(0, root.clone());
-        // The startup scan also covers an explicit command-line project.
+        // The startup scan also covers an explicit command-line workspace.
         !self.loading_history && !self.saved.contains_key(root)
     }
     pub fn contains(&self, root: &PathBuf) -> bool {
@@ -418,17 +418,17 @@ impl Sidebar {
             .copied()
             .unwrap_or(SESSION_PAGE)
     }
-    pub fn history(&self, root: &Path) -> Option<&runtime::ChatHistory> {
+    pub fn history(&self, root: &Path) -> Option<&runtime::SessionHistory> {
         self.saved.get(root)
     }
-    pub fn update_history(&mut self, entries: runtime::ProjectHistory) {
+    pub fn update_history(&mut self, entries: runtime::WorkspaceHistory) {
         self.finish_scan(0, entries);
     }
     pub fn begin_scan(&mut self) -> u64 {
         self.scan += 1;
         self.scan
     }
-    pub fn finish_scan(&mut self, scan: u64, entries: runtime::ProjectHistory) {
+    pub fn finish_scan(&mut self, scan: u64, entries: runtime::WorkspaceHistory) {
         self.invalidate();
         // The startup scan (0) or an earlier refresh can finish out of order.
         for (root, rows) in entries {
@@ -439,11 +439,11 @@ impl Sidebar {
             }
         }
     }
-    pub fn remember(&mut self, root: PathBuf, id: String, item: runtime::SavedChat) {
+    pub fn remember(&mut self, root: PathBuf, id: String, item: runtime::SavedSession) {
         self.invalidate();
         let entries = self.saved.entry(root).or_default();
         entries.shift_remove(&id);
-        entries.insert_sorted_by(id, item, runtime::SavedChat::newest_first);
+        entries.insert_sorted_by(id, item, runtime::SavedSession::newest_first);
     }
     pub fn removed(&self, id: &str) -> bool {
         self.removed.contains(id)
@@ -463,7 +463,7 @@ impl Sidebar {
         }
         self.pins.saved.remove(id)
     }
-    pub fn forget_project(&mut self, root: &Path, ids: Vec<String>, cx: &App) {
+    pub fn forget_workspace(&mut self, root: &Path, ids: Vec<String>, cx: &App) {
         self.unread.retain(|id, entry| {
             if entry.root != root {
                 return true;
@@ -492,49 +492,59 @@ impl Sidebar {
     pub fn saved_pins(&self) -> runtime::Preference {
         runtime::Preference::Pins(self.pins.saved.clone())
     }
-    pub(in crate::desktop) fn live_item(&self, id: ChatId, chat: &Chat, lang: Locale) -> Item {
+    pub(in crate::desktop) fn live_item(
+        &self,
+        id: LocalSessionId,
+        session: &Session,
+        lang: Locale,
+    ) -> Item {
         Item {
             target: Target::Live(id),
-            pinned: self.pinned(id, chat),
-            title: chat.title(lang).into(),
-            modified: chat.modified,
+            pinned: self.pinned(id, session),
+            title: session.title(lang).into(),
+            modified: session.modified,
         }
     }
 
-    pub fn pinned(&self, id: ChatId, c: &Chat) -> bool {
+    pub fn pinned(&self, id: LocalSessionId, c: &Session) -> bool {
         self.draft_pinned(id)
             || c.saved_id()
                 .is_some_and(|key| self.pins.saved.contains(key))
     }
-    pub fn draft_pinned(&self, id: ChatId) -> bool {
+    pub fn draft_pinned(&self, id: LocalSessionId) -> bool {
         self.pins.drafts.contains(&id)
     }
-    pub fn remove_chat(&mut self, id: ChatId) {
+    pub fn remove_session(&mut self, id: LocalSessionId) {
         self.invalidate();
         self.pins.drafts.remove(&id);
     }
-    pub fn promote(&mut self, id: ChatId, chat: &mut Chat) -> bool {
+    pub fn promote(&mut self, id: LocalSessionId, session: &mut Session) -> bool {
         // The last frame can precede the first commit. A short-lived
         // runtime may already have left the directory by the next scan.
-        if !chat.frame.levels.session.persisted
-            && chat.detached()
-            && let Some(key) = chat.frame.levels.session.id.as_deref()
+        if !session.frame.levels.session.persisted
+            && session.detached()
+            && let Some(key) = session.frame.levels.session.id.as_deref()
         {
-            chat.frame.levels.session.persisted = self.remote_session(&chat.root, key).map_or_else(
-                || {
-                    self.history(&chat.root)
-                        .is_some_and(|rows| rows.contains_key(key))
-                },
-                |summary| summary.persisted,
-            );
+            session.frame.levels.session.persisted =
+                self.remote_session(&session.root, key).map_or_else(
+                    || {
+                        self.history(&session.root)
+                            .is_some_and(|rows| rows.contains_key(key))
+                    },
+                    |summary| summary.persisted,
+                );
         }
-        let changed = self.pins.promote(id, chat.saved_id());
+        let changed = self.pins.promote(id, session.saved_id());
         if changed {
             self.invalidate();
         }
         changed
     }
-    pub fn toggle_pin(&mut self, target: &Target, live: &BTreeMap<ChatId, Chat>) -> bool {
+    pub fn toggle_pin(
+        &mut self,
+        target: &Target,
+        live: &BTreeMap<LocalSessionId, Session>,
+    ) -> bool {
         self.invalidate();
         let id = match target {
             Target::Saved(root, key) => {
@@ -543,13 +553,13 @@ impl Sidebar {
                 }
                 key.as_str()
             }
-            Target::Live(chat) => {
-                let Some(c) = live.get(chat) else {
+            Target::Live(session) => {
+                let Some(c) = live.get(session) else {
                     return false;
                 };
                 let Some(key) = c.saved_id() else {
-                    if !self.pins.drafts.remove(chat) {
-                        self.pins.drafts.insert(*chat);
+                    if !self.pins.drafts.remove(session) {
+                        self.pins.drafts.insert(*session);
                     }
                     return false;
                 };
@@ -562,10 +572,10 @@ impl Sidebar {
         true
     }
     // Status, selection and relative timestamps are rendered from live state.
-    // Streaming text alone does not change project membership or titles.
+    // Streaming text alone does not change workspace membership or titles.
     pub(in crate::desktop) fn groups(
         &self,
-        live: &BTreeMap<ChatId, Chat>,
+        live: &BTreeMap<LocalSessionId, Session>,
         lang: Locale,
         _cx: &App,
     ) -> &[Group] {
@@ -573,7 +583,12 @@ impl Sidebar {
             .get_or_init(|| self.build_groups(live, lang, None))
     }
 
-    pub fn results(&self, live: &BTreeMap<ChatId, Chat>, lang: Locale, cx: &App) -> &[Group] {
+    pub fn results(
+        &self,
+        live: &BTreeMap<LocalSessionId, Session>,
+        lang: Locale,
+        cx: &App,
+    ) -> &[Group] {
         if self.scope == Key::QuickActions {
             return &[];
         }
@@ -585,7 +600,7 @@ impl Sidebar {
 
     fn build_groups(
         &self,
-        live: &BTreeMap<ChatId, Chat>,
+        live: &BTreeMap<LocalSessionId, Session>,
         lang: Locale,
         search: Option<&str>,
     ) -> Vec<Group> {
@@ -607,16 +622,16 @@ impl Sidebar {
                     root: root.clone(),
                     name: label.into(),
                     expanded,
-                    chats: Vec::new(),
+                    sessions: Vec::new(),
                 };
                 if !expanded {
                     return Some(group);
                 }
-                let chats = &mut group.chats;
+                let sessions = &mut group.sessions;
                 let matches = |title: &str| folder_match || title.to_lowercase().contains(query);
                 let mut live_ids = HashSet::new();
                 for (&i, c) in live.iter().rev().filter(|(_, c)| &c.root == root) {
-                    if self.project_draft(c) {
+                    if self.workspace_draft(c) {
                         continue;
                     }
                     if let Some(id) = c.frame.levels.session.id.as_deref() {
@@ -624,12 +639,12 @@ impl Sidebar {
                     }
                     let item = self.live_item(i, c, lang);
                     if matches(&item.title) {
-                        chats.push(Rc::new(item));
+                        sessions.push(Rc::new(item));
                     }
                 }
                 let mut add_saved = |id: &str, title: &str, modified| {
                     if matches(title) {
-                        chats.push(Rc::new(Item {
+                        sessions.push(Rc::new(Item {
                             target: Target::Saved(root.clone(), id.to_owned()),
                             pinned: self.pins.saved.contains(id),
                             title: title.to_owned().into(),
@@ -658,13 +673,13 @@ impl Sidebar {
                         item.modified,
                     );
                 }
-                sort_chats(chats, |id| live[&id].saved_id());
-                if chats.is_empty()
-                    && (!folder_match || (search.is_some() && self.scope == Key::MenuChat))
+                sort_sessions(sessions, |id| live[&id].saved_id());
+                if sessions.is_empty()
+                    && (!folder_match || (search.is_some() && self.scope == Key::MenuSession))
                 {
                     return None;
                 }
-                group.expanded &= !chats.is_empty();
+                group.expanded &= !sessions.is_empty();
                 Some(group)
             })
             .collect()
@@ -678,12 +693,12 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     #[test]
-    fn search_scroll_counts_headers_and_empty_project_actions() {
+    fn search_scroll_counts_headers_and_empty_workspace_actions() {
         let folder = |name: &'static str, ids: &[&'static str]| Group {
             name: name.into(),
             root: name.into(),
             expanded: true,
-            chats: ids
+            sessions: ids
                 .iter()
                 .map(|&id| {
                     std::rc::Rc::new(Item {
@@ -703,9 +718,9 @@ mod tests {
         for (index, expected) in [1, 2, 3, 5].into_iter().enumerate() {
             let (row, group, local) = result_at(&groups, index).unwrap();
             assert_eq!(row, expected);
-            let target = match group.chats.get(local) {
-                Some(item) => SearchTarget::Chat(item.target.clone()),
-                None => SearchTarget::NewChat("empty".into()),
+            let target = match group.sessions.get(local) {
+                Some(item) => SearchTarget::Session(item.target.clone()),
+                None => SearchTarget::NewSession("empty".into()),
             };
             assert_eq!(group.result_position(&target), Some(local));
         }
@@ -715,10 +730,10 @@ mod tests {
     #[test]
     fn history_pages_keep_pins_and_skip_live_and_deleted_rows_before_counting() {
         let mut history =
-            runtime::ChatHistory::from(["b", "c", "a", "d", "e", "f", "g", "h"].map(|id| {
+            runtime::SessionHistory::from(["b", "c", "a", "d", "e", "f", "g", "h"].map(|id| {
                 (
                     id.into(),
-                    runtime::SavedChat {
+                    runtime::SavedSession {
                         custom_title: None,
                         title: id.into(),
                         modified: SystemTime::UNIX_EPOCH
@@ -726,7 +741,7 @@ mod tests {
                     },
                 )
             }));
-        history.sort_unstable_by(runtime::SavedChat::newest_first);
+        history.sort_unstable_by(runtime::SavedSession::newest_first);
         let live = HashSet::from(["a"]);
         let removed = HashSet::from(["b".to_owned()]);
         let mut pins = Pins::default();
@@ -743,7 +758,7 @@ mod tests {
         // Search sees every candidate. It sorts the matches with live rows.
         assert_eq!(ids(&pins, None), ["c", "d", "e", "f", "g", "h"]);
         // Pin order follows history, including timestamp ties. Pins from
-        // other projects and deleted sessions never consume page slots.
+        // other workspaces and deleted sessions never consume page slots.
         pins.saved
             .extend(["e".into(), "b".into(), "c".into(), "other".into()]);
         assert_eq!(ids(&pins, Some(3)), ["c", "e", "h", "d"]);

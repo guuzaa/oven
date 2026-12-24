@@ -1,7 +1,7 @@
 //! Worker scenarios run with a temporary HOME. In-memory scenarios use the GPUI fixture.
 //! Only retry while awaiting a worker or layout.
-use super::{ChatId, Desktop, Panel, Section};
-use crate::{i18n::Key, model::RowKind};
+use super::{Desktop, LocalSessionId, Panel, Section};
+use crate::{i18n::Key, model::BlockKind};
 use gpui::{
     Context, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext, Window, WindowHandle, px,
 };
@@ -9,7 +9,7 @@ use oven_app::AgentMode;
 use std::time::{Duration, Instant};
 
 mod branching;
-mod first_chat;
+mod first_session;
 mod image_review;
 mod language;
 mod memory;

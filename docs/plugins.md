@@ -104,12 +104,12 @@ oven.registerCommand({
 });
 ```
 
-A `display` result needs nonblank text up to 64 KiB. Oven shows it locally and returns it to headless callers without making a model request or appending chat history. A plugin tool with `commandOnly: true` is mounted only for turns started by that plugin’s commands. Mode restrictions and tool gates still apply. Hooks still run on ordinary prompts, so guard any workflow logic with `ctx.turn.state`.
+A `display` result needs nonblank text up to 64 KiB. Oven shows it locally and returns it to headless callers without making a model request or appending session history. A plugin tool with `commandOnly: true` is mounted only for turns started by that plugin’s commands. Mode restrictions and tool gates still apply. Hooks still run on ordinary prompts, so guard any workflow logic with `ctx.turn.state`.
 
-### Desktop workspace panels
+### Desktop workbench panels
 
 An approved plugin with the `command` capability can opt a command into
-the Desktop workspace launcher. Set `panel` to a nonempty title of at most
+the Desktop workbench launcher. Set `panel` to a nonempty title of at most
 48 characters without control characters. See the [review package](../examples/plugins/review/init.js).
 
 ```js

@@ -15,12 +15,12 @@ fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
     run.step(
         "Given a new user who wants to ask about a screenshot",
         |d, _, cx| {
-            assert_eq!(d.chats[&d.active?].root.canonicalize().unwrap(), project);
-            assert!(d.chats[&d.active?].frame.levels.provider.needs_setup());
+            assert_eq!(d.sessions[&d.active?].root.canonicalize().unwrap(), project);
+            assert!(d.sessions[&d.active?].frame.levels.provider.needs_setup());
             d.show_settings(cx);
             d.show_section(Section::Models, cx);
             d.open_panel(Panel::Providers, cx);
-            assert_eq!(d.chats[&d.active?].panel(), Panel::Providers);
+            assert_eq!(d.sessions[&d.active?].panel(), Panel::Providers);
             Some(())
         },
     )?;
@@ -29,31 +29,32 @@ fn add_model(run: &mut Scenario) -> anyhow::Result<()> {
         |d, w, cx| {
             d.key(&key("up"), w, cx);
             d.key(&key("enter"), w, cx);
-            let chat = d.chats.get_mut(&d.active?)?;
-            assert_eq!(chat.panel(), Panel::Setup);
+            let session = d.sessions.get_mut(&d.active?)?;
+            assert_eq!(session.panel(), Panel::Setup);
             for (field, value) in [
-                (&chat.setup.provider, "fixture"),
-                (&chat.setup.endpoint, url.as_str()),
-                (&chat.setup.model, "first"),
-                (&chat.setup.key, "corrected"),
+                (&session.setup.provider, "fixture"),
+                (&session.setup.endpoint, url.as_str()),
+                (&session.setup.model, "first"),
+                (&session.setup.key, "corrected"),
             ] {
                 field.update(cx, |f, cx| f.set(value.to_owned(), cx));
             }
-            chat.send(cx);
+            session.send(cx);
             Some(())
         },
     )?;
     run.step("Then saving returns to model settings", |d, _, _| {
-        let chat = &d.chats[&d.active?];
-        if !chat.idle() {
+        let session = &d.sessions[&d.active?];
+        if !session.idle() {
             return None;
         }
         assert!(d.preferences.open);
         assert_eq!(d.preferences.section, Some(Section::Models));
-        assert_eq!(chat.panel(), Panel::Chat);
-        assert_eq!(chat.frame.levels.model, "fixture/first");
+        assert_eq!(session.panel(), Panel::Session);
+        assert_eq!(session.frame.levels.model, "fixture/first");
         assert!(
-            chat.frame
+            session
+                .frame
                 .levels
                 .models
                 .iter()
@@ -71,7 +72,7 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
         "When they paste a screenshot alongside a question",
         |d, _, cx| {
             let id = d.active?;
-            d.chats[&id].composer.draft.update(cx, |f, cx| {
+            d.sessions[&id].composer.draft.update(cx, |f, cx| {
                 f.set("保存按钮上的字几乎看不见，是什么原因？".into(), cx)
             });
             Some(())
@@ -86,12 +87,12 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
     let image = run.step(
         "When they send the question after the preview appears",
         |d, _, cx| {
-            let chat = &d.chats[&d.active?];
-            if chat.composer.draft.read(cx).importing() {
+            let session = &d.sessions[&d.active?];
+            if session.composer.draft.read(cx).importing() {
                 return None;
             }
-            assert_eq!(chat.composer.draft.read(cx).images().count(), 1);
-            let image = chat
+            assert_eq!(session.composer.draft.read(cx).images().count(), 1);
+            let image = session
                 .composer
                 .draft
                 .read(cx)
@@ -99,51 +100,51 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
                 .next()
                 .unwrap()
                 .clone();
-            assert!(chat.can_submit_message(cx));
-            d.chat_action(d.active?, cx, crate::desktop::Chat::send);
+            assert!(session.can_submit_message(cx));
+            d.session_action(d.active?, cx, crate::desktop::Session::send);
             Some(image)
         },
     )?;
-    let session = run.step(
+    let saved_id = run.step(
         "Then the reply and screenshot stay together and the composer clears",
         |d, _, cx| {
-            let chat = &d.chats[&d.active?];
-            if !chat.idle() {
+            let session = &d.sessions[&d.active?];
+            if !session.idle() {
                 return None;
             }
-            assert!(chat.error().is_none());
-            assert!(chat.composer.draft.read(cx).images().next().is_none());
-            assert!(chat.composer.draft.read(cx).text.is_empty());
-            let rows = &chat.frame.history.rows;
+            assert!(session.error().is_none());
+            assert!(session.composer.draft.read(cx).images().next().is_none());
+            assert!(session.composer.draft.read(cx).text.is_empty());
+            let rows = &session.frame.history.blocks;
             assert_eq!(rows[0].images.as_slice(), std::slice::from_ref(&image));
             assert_eq!(rows.last()?.body, "按钮文字对比度太低");
-            chat.frame.levels.session.id.clone()
+            session.frame.levels.session.id.clone()
         },
     )?;
     run.step(
         "When they ask how to fix the contrast without changing the background",
         |d, _, cx| {
             let id = d.active?;
-            d.chats[&id].composer.draft.update(cx, |f, cx| {
+            d.sessions[&id].composer.draft.update(cx, |f, cx| {
                 f.set("背景色要保留，文字换成什么颜色？".into(), cx)
             });
-            d.chat_action(id, cx, crate::desktop::Chat::send);
+            d.session_action(id, cx, crate::desktop::Session::send);
             Some(())
         },
     )?;
     let stylesheet = run.step(
         "Then the same chat suggests a darker foreground",
         |d, _, _| {
-            let chat = &d.chats[&d.active?];
-            if !chat.idle() || chat.frame.history.rows.len() < 4 {
+            let session = &d.sessions[&d.active?];
+            if !session.idle() || session.frame.history.blocks.len() < 4 {
                 return None;
             }
-            assert_eq!(chat.frame.levels.session.id.as_ref(), Some(&session));
+            assert_eq!(session.frame.levels.session.id.as_ref(), Some(&saved_id));
             assert_eq!(
-                chat.frame.history.rows.last()?.body,
+                session.frame.history.blocks.last()?.body,
                 "把文字颜色改成 #222222"
             );
-            Some(chat.root.join("button.css"))
+            Some(session.root.join("button.css"))
         },
     )?;
 
@@ -154,20 +155,21 @@ fn review(run: &mut Scenario) -> anyhow::Result<()> {
         &stylesheet,
         before.replace("color: #dedede", "color: #222222"),
     )?;
-    review_fix(run, &session)
+    review_fix(run, &saved_id)
 }
 
-fn review_fix(run: &mut Scenario, session: &str) -> anyhow::Result<()> {
+fn review_fix(run: &mut Scenario, saved_id: &str) -> anyhow::Result<()> {
     let follow_up = "/review 我改了 button.css，帮我检查保存按钮的颜色和测试覆盖";
     run.step(
         "Given a draft asking the review plugin to check the fix",
         |d, _, cx| {
-            let chat = d.chats.get_mut(&d.active?)?;
-            chat.composer
+            let session = d.sessions.get_mut(&d.active?)?;
+            session
+                .composer
                 .draft
                 .update(cx, |f, cx| f.set(follow_up.into(), cx));
-            chat.open_model_menu(cx);
-            chat.model.update(cx, |f, cx| f.set("second".into(), cx));
+            session.open_model_menu(cx);
+            session.model.update(cx, |f, cx| f.set("second".into(), cx));
             d.refocus = true;
             Some(())
         },
@@ -175,7 +177,7 @@ fn review_fix(run: &mut Scenario, session: &str) -> anyhow::Result<()> {
     run.step(
         "When they switch to another model before sending",
         |d, w, cx| {
-            if !d.chats[&d.active?].model.read(cx).focus.is_focused(w) {
+            if !d.sessions[&d.active?].model.read(cx).focus.is_focused(w) {
                 return None;
             }
             d.key(&key("enter"), w, cx);
@@ -185,34 +187,34 @@ fn review_fix(run: &mut Scenario, session: &str) -> anyhow::Result<()> {
     run.step(
         "Then the draft can be sent unchanged to the second model",
         |d, _, cx| {
-            let chat = &d.chats[&d.active?];
-            if !chat.idle() {
+            let session = &d.sessions[&d.active?];
+            if !session.idle() {
                 return None;
             }
-            assert_eq!(chat.frame.levels.model, "fixture/second");
-            assert_eq!(chat.composer.draft.read(cx).text, follow_up);
-            assert!(chat.can_submit_message(cx));
-            d.chat_action(d.active?, cx, crate::desktop::Chat::send);
+            assert_eq!(session.frame.levels.model, "fixture/second");
+            assert_eq!(session.composer.draft.read(cx).text, follow_up);
+            assert!(session.can_submit_message(cx));
+            d.session_action(d.active?, cx, crate::desktop::Session::send);
             Some(())
         },
     )?;
     run.step(
         "Then the review follows the original answer in the same chat",
         |d, _, _| {
-            let chat = &d.chats[&d.active?];
-            if !chat.idle() {
+            let session = &d.sessions[&d.active?];
+            if !session.idle() {
                 return None;
             }
-            assert_eq!(chat.error(), None);
-            let rows = &chat.frame.history.rows;
+            assert_eq!(session.error(), None);
+            let rows = &session.frame.history.blocks;
             let messages = rows
                 .iter()
-                .filter(|r| matches!(r.kind, RowKind::User | RowKind::Assistant))
+                .filter(|r| matches!(r.kind, BlockKind::User | BlockKind::Assistant))
                 .collect::<Vec<_>>();
             if messages.len() < 6 {
                 return None;
             }
-            assert_eq!(chat.frame.levels.session.id.as_deref(), Some(session));
+            assert_eq!(session.frame.levels.session.id.as_deref(), Some(saved_id));
             assert_eq!(
                 messages.iter().map(|r| r.body.as_str()).collect::<Vec<_>>(),
                 [

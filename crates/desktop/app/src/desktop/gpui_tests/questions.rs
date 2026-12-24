@@ -1,9 +1,9 @@
-use super::conversation::expand_activity;
+use super::session_view::expand_activity;
 use super::*;
 
 fn ask_question(desktop: &mut Desktop, cx: &mut Context<Desktop>) {
     let id = desktop.active.unwrap();
-    let mut frame = desktop.chats[&id].frame.clone();
+    let mut frame = desktop.sessions[&id].frame.clone();
     frame.levels.phase = AppPhase::Awaiting {
         turn_id: TurnId::next(),
     };
@@ -32,59 +32,61 @@ fn sidebar_settles_immediately_for_pending_question(cx: &mut TestAppContext) {
     let toggle = ui.cx.debug_bounds("toggle-sidebar").unwrap();
     ui.cx.simulate_click(toggle.center(), Default::default());
     assert!(ui.cx.debug_bounds("sidebar").is_none());
-    ui.chat(|chat, _, _| assert!(chat.pending().is_some()));
+    ui.session(|session, _, _| assert!(session.pending().is_some()));
 }
 
 #[gpui::test]
-fn pending_question_survives_chat_switch(cx: &mut TestAppContext) {
+fn pending_question_survives_session_switch(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     // Given an expanded transcript with a pending question.
     expand_activity(&mut ui);
     ui.step(|desktop, _, cx| {
         ask_question(desktop, cx);
     });
-    ui.chat(|chat, _, cx| {
-        assert!(chat.prompt.question.max_offset().y > px(0.));
-        assert!(chat.prompt.options.max_offset().y > px(0.));
-        assert_eq!(chat.list.item_count(), 5);
-        chat.frame.notice = Some(("\n 已保存\n详情".into(), std::time::Instant::now()));
-        assert_eq!(chat.notice(), Some("已保存"));
-        chat.frame.error = Some(Arc::new("模拟错误详情\n".repeat(60).into()));
-        chat.prompt
+    ui.session(|session, _, cx| {
+        assert!(session.prompt.question.max_offset().y > px(0.));
+        assert!(session.prompt.options.max_offset().y > px(0.));
+        assert_eq!(session.list.item_count(), 5);
+        session.frame.notice = Some(("\n 已保存\n详情".into(), std::time::Instant::now()));
+        assert_eq!(session.notice(), Some("已保存"));
+        session.frame.error = Some(Arc::new("模拟错误详情\n".repeat(60).into()));
+        session
+            .prompt
             .answer
             .update(cx, |field, cx| field.set("多行输入\n".repeat(12), cx));
     });
-    // When the user edits the answer and switches to another chat.
+    // When the user edits the answer and switches to another session.
     let request = ui.step(|desktop, w, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        let question = chat.prompt.question.bounds();
-        let options = chat.prompt.options.bounds();
-        assert!(chat.notice().is_none());
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        let question = session.prompt.question.bounds();
+        let options = session.prompt.options.bounds();
+        assert!(session.notice().is_none());
         assert!(question.top() >= px(0.));
         assert!(question.bottom() <= options.top());
         assert!(options.bottom() + px(160.) <= w.viewport_size().height);
-        chat.dismiss_error();
-        chat.dismiss_notice();
-        assert!(chat.notice().is_none());
-        chat.frame.notice.as_mut().unwrap().1 -= crate::desktop::NOTICE_DURATION;
-        assert!(chat.notice().is_none());
-        chat.frame.error = None;
-        chat.frame.notice = None;
-        let request = chat.pending().unwrap().id;
-        chat.prompt
+        session.dismiss_error();
+        session.dismiss_notice();
+        assert!(session.notice().is_none());
+        session.frame.notice.as_mut().unwrap().1 -= crate::desktop::NOTICE_DURATION;
+        assert!(session.notice().is_none());
+        session.frame.error = None;
+        session.frame.notice = None;
+        let request = session.pending().unwrap().id;
+        session
+            .prompt
             .answer
             .update(cx, |field, cx| field.set("回答🦀".into(), cx));
-        chat.switch_panel(Panel::Files);
-        fixture::add_chat(desktop, cx);
+        session.switch_panel(Panel::Files);
+        fixture::add_session(desktop, cx);
         request
     });
     ui.step(|desktop, _, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert!(chat.pending().is_none());
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert!(session.pending().is_none());
         let original = desktop
-            .chats
+            .sessions
             .iter()
             .find_map(|(&id, c)| c.pending().is_some_and(|p| p.id == request).then_some(id))
             .unwrap();
@@ -92,12 +94,12 @@ fn pending_question_survives_chat_switch(cx: &mut TestAppContext) {
     });
     ui.step(|desktop, w, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert_eq!(chat.panel(), Panel::Chat);
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert_eq!(session.panel(), Panel::Session);
         // Then returning restores focus and the exact answer for this request.
-        assert_eq!(chat.pending().unwrap().id, request);
-        assert_eq!(chat.prompt.answer.read(cx).text, "回答🦀");
-        assert!(chat.prompt.answer.read(cx).focus.is_focused(w));
+        assert_eq!(session.pending().unwrap().id, request);
+        assert_eq!(session.prompt.answer.read(cx).text, "回答🦀");
+        assert!(session.prompt.answer.read(cx).focus.is_focused(w));
     });
 }
 
@@ -112,12 +114,13 @@ fn question(
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let request = ui.step(|desktop, _, cx| {
         ask_question(desktop, cx);
-        let chat = desktop.chats.get_mut(&desktop.active.unwrap()).unwrap();
-        chat.tx = tx;
-        chat.prompt
+        let session = desktop.sessions.get_mut(&desktop.active.unwrap()).unwrap();
+        session.tx = tx;
+        session
+            .prompt
             .answer
             .update(cx, |f, cx| f.set("回答🦀".into(), cx));
-        chat.pending().unwrap().id
+        session.pending().unwrap().id
     });
     (ui, request, rx)
 }
@@ -134,10 +137,10 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
     use crate::runtime::preferences::{Appearance, General};
 
     let (mut ui, request, mut rx) = question(cx);
-    let compact = ui.chat(|c, _, _| c.prompt.question.bounds().size);
+    let compact = ui.session(|c, _, _| c.prompt.question.bounds().size);
     toggle_composer(&mut ui);
     ui.advance_frame(320);
-    ui.chat(|c, _, _| assert_eq!(c.prompt.question.bounds().size.width, compact.width));
+    ui.session(|c, _, _| assert_eq!(c.prompt.question.bounds().size.width, compact.width));
     for appearance in [Appearance::Light, Appearance::Dark] {
         ui.cx.update(|_, cx| {
             cx.set_global(General {
@@ -151,7 +154,7 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
             gpui::size(px(1920.), px(1200.)),
         ] {
             ui.cx.simulate_resize(size);
-            ui.chat(|c, w, cx| {
+            ui.session(|c, w, cx| {
                 let question = c.prompt.question.bounds();
                 let choices = c.prompt.options.bounds();
                 let answer = c.prompt.answer.read(cx);
@@ -172,14 +175,14 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
         }
     }
     ui.cx.simulate_keystrokes("shift-enter x escape");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert!(!c.composer.expanded);
         assert_eq!(c.prompt.answer.read(cx).text, "回答🦀\nx");
         assert!(rx.try_recv().is_err());
     });
     toggle_composer(&mut ui);
     ui.cx.simulate_keystrokes("enter");
-    ui.chat(|c, _, _| assert!(!c.composer.expanded));
+    ui.session(|c, _, _| assert!(!c.composer.expanded));
     assert!(
         matches!(rx.try_recv(), Ok(Command::Respond {request_id, ..}) if request_id == request)
     );
@@ -189,7 +192,7 @@ fn expanded_question_preserves_answer_and_escape_does_not_cancel(cx: &mut TestAp
 #[gpui::test]
 fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|c, _, _| c.frame.levels.provider.has_api_key = true);
+    ui.session(|c, _, _| c.frame.levels.provider.has_api_key = true);
     ui.cx.simulate_keystrokes("a b left");
     for size in [
         crate::minimum_size(),
@@ -219,7 +222,7 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
             anchor.top() - compact.top()
         );
         ui.advance_frame(300);
-        ui.chat(|c, _, cx| {
+        ui.session(|c, _, cx| {
             let input = c.composer.draft.read(cx).bounds();
             assert!(input.top() >= px(crate::ui::HEADER));
             assert!(input.size.height > px(300.));
@@ -263,7 +266,7 @@ fn expanded_draft_clears_titlebar_and_keeps_cursor(cx: &mut TestAppContext) {
         "{settling:?} {compact:?}"
     );
     ui.cx.simulate_keystrokes("x");
-    ui.chat(|c, _, cx| {
+    ui.session(|c, _, cx| {
         assert!(!c.composer.expanded);
         assert_eq!(c.composer.draft.read(cx).text, "a\nxb");
     });
@@ -275,7 +278,7 @@ fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext)
     let (mut ui, request, mut rx) = question(cx);
     ui.step(|desktop, w, cx| {
         let id = desktop.active.unwrap();
-        let answer = desktop.chats[&id].prompt.answer.clone();
+        let answer = desktop.sessions[&id].prompt.answer.clone();
 
         assert!(answer.read(cx).focus.is_focused(w));
 
@@ -331,7 +334,7 @@ fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext)
         // Then a repeated Enter submits the committed text exactly once.
         desktop.key(&key("enter"), w, cx);
         desktop.key(&key("enter"), w, cx);
-        let chat = desktop.chats.get_mut(&id).unwrap();
+        let session = desktop.sessions.get_mut(&id).unwrap();
         let Ok(Command::Respond {
             request_id,
             response: UserResponse::Answer(AnswerResponse::Answered { answer: text }),
@@ -342,12 +345,12 @@ fn ime_composition_and_repeated_enter_submit_one_answer(cx: &mut TestAppContext)
         assert_eq!(request_id, request);
         assert_eq!(text, "回答🦀中文");
         assert!(rx.try_recv().is_err());
-        assert!(chat.pending().is_none());
+        assert!(session.pending().is_none());
         // The same ID after an acknowledgement means the answer wasn't accepted.
-        let mut frame = chat.frame.clone();
+        let mut frame = session.frame.clone();
         frame.commands_processed += 1;
-        chat.update(frame, cx);
-        assert_eq!(chat.pending().unwrap().id, request);
+        session.update(frame, cx);
+        assert_eq!(session.pending().unwrap().id, request);
         assert_eq!(answer.read(cx).text, "回答🦀中文");
     });
 }
@@ -358,12 +361,12 @@ fn approval_requires_an_explicit_choice(cx: &mut TestAppContext) {
     let (mut ui, _, mut rx) = question(cx);
     ui.step(|desktop, w, cx| {
         let id = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&id).unwrap();
-        let answer = chat.prompt.answer.clone();
+        let session = desktop.sessions.get_mut(&id).unwrap();
+        let answer = session.prompt.answer.clone();
 
         // When a new approval replaces the question, Enter alone cannot approve it.
         let approval = UserRequestId::next();
-        let mut frame = chat.frame.clone();
+        let mut frame = session.frame.clone();
         frame.pending = crate::model::Prompt::from_event(oven_app::AgentEvent::Tool(
             oven_app::ToolEvent::ApprovalRequested {
                 request_id: approval,
@@ -372,7 +375,7 @@ fn approval_requires_an_explicit_choice(cx: &mut TestAppContext) {
                 view: oven_app::ToolView::named("example"),
             },
         ));
-        chat.update(frame, cx);
+        session.update(frame, cx);
         answer.update(cx, |field, cx| field.key(&key(UNDO), w, cx));
         assert!(answer.read(cx).text.is_empty());
         desktop.key(&key("enter"), w, cx);
@@ -399,22 +402,22 @@ fn escape_closes_search_and_panel_before_cancelling_once(cx: &mut TestAppContext
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     ui.step(|desktop, w, cx| {
         let id = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&id).unwrap();
-        chat.tx = tx;
-        let mut frame = chat.frame.clone();
+        let session = desktop.sessions.get_mut(&id).unwrap();
+        session.tx = tx;
+        let mut frame = session.frame.clone();
         frame.levels.phase = AppPhase::Running {
             turn_id: TurnId::next(),
         };
-        chat.update(frame, cx);
-        let turn = chat.frame.levels.phase.turn_id();
-        chat.switch_panel(Panel::Files);
+        session.update(frame, cx);
+        let turn = session.frame.levels.phase.turn_id();
+        session.switch_panel(Panel::Files);
         desktop.sidebar.filtering = true;
         // When Escape is pressed, search and the files panel close first.
         desktop.key(&key("escape"), w, cx);
         assert!(!desktop.sidebar.filtering);
-        assert_eq!(desktop.chats[&id].panel(), Panel::Files);
+        assert_eq!(desktop.sessions[&id].panel(), Panel::Files);
         desktop.key(&key("escape"), w, cx);
-        assert_eq!(desktop.chats[&id].panel(), Panel::Chat);
+        assert_eq!(desktop.sessions[&id].panel(), Panel::Session);
         assert!(rx.try_recv().is_err());
         desktop.key(&key("escape"), w, cx);
         desktop.key(&key("escape"), w, cx);

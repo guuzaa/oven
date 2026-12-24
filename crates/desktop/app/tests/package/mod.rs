@@ -95,7 +95,7 @@ async fn platform(root: &Path) -> Result<()> {
     )
     .await?;
     ensure!(
-        fs::read_to_string(log)?.contains("Oven project opened and workers stopped"),
+        fs::read_to_string(log)?.contains("Oven workspace opened and workers stopped"),
         "Launch Services check incomplete"
     );
     check_recent(&home, &project)

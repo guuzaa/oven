@@ -68,8 +68,8 @@ fn lag_recovery() {
         projection.reconcile(&state);
         let frame = projection.snapshot();
         assert!(!frame.recovering && frame.pending.is_none() && frame.live.is_empty());
-        assert_eq!(frame.history.rows.len(), 1);
-        assert_eq!(frame.history.rows[0].body, "prefix + missing + suffix");
+        assert_eq!(frame.history.blocks.len(), 1);
+        assert_eq!(frame.history.blocks[0].body, "prefix + missing + suffix");
         app.shutdown().await;
     });
 }
@@ -140,15 +140,15 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                     args: "first".into(),
                 });
                 projection.applied(Ok(CommandResult::Submitted(input.clone())));
-                assert!(projection.snapshot().history.rows.is_empty());
+                assert!(projection.snapshot().history.blocks.is_empty());
                 projection.event(&AppEventKind::InputStarted(input));
                 state.levels.phase = AppPhase::Running {
                     turn_id: TurnId::next(),
                 };
                 projection.reconcile(&state);
                 let frame = projection.snapshot();
-                assert_eq!(frame.history.rows.len(), 1);
-                assert_eq!(frame.history.rows[0].body, format!("/{command} first"));
+                assert_eq!(frame.history.blocks.len(), 1);
+                assert_eq!(frame.history.blocks[0].body, format!("/{command} first"));
                 state.levels.phase = AppPhase::Idle;
                 state.history = Arc::from([HistoryEntry {
                     model: None,
@@ -158,8 +158,8 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 }]);
                 projection.reconcile(&state);
                 let frame = projection.snapshot();
-                assert_eq!(frame.history.rows.len(), 1);
-                assert_eq!(frame.history.rows[0].body, "first");
+                assert_eq!(frame.history.blocks.len(), 1);
+                assert_eq!(frame.history.blocks[0].body, "first");
                 assert!(!frame.awaiting_turn);
             }
             for fast in [false, true] {
@@ -174,8 +174,8 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 projection.applied(Ok(CommandResult::Submitted(input)));
                 let check = |frame: Frame, waiting| {
                     assert_eq!(frame.awaiting_turn, waiting);
-                    assert_eq!(frame.history.rows.len(), 1);
-                    assert_eq!(frame.history.rows[0].body, "first");
+                    assert_eq!(frame.history.blocks.len(), 1);
+                    assert_eq!(frame.history.blocks[0].body, "first");
                 };
                 for _ in 0..2 {
                     projection.reconcile(&state);
@@ -200,7 +200,10 @@ fn submitted_prompt_survives_idle_discovery_until_history_catches_up() {
                 }]);
                 projection.reconcile(&state);
                 check(projection.snapshot(), false);
-                assert_eq!(projection.snapshot().history.rows[0].message_index, Some(0));
+                assert_eq!(
+                    projection.snapshot().history.blocks[0].message_index,
+                    Some(0)
+                );
             }
             app.shutdown().await;
         },
@@ -250,7 +253,7 @@ fn scheduled_inputs_appear_once_at_the_delivery_boundary() {
             assert_eq!(live.len(), 3);
             assert_eq!(live[0].body, "first");
             assert!(!live[0].running);
-            assert_eq!(live[1].kind, RowKind::User);
+            assert_eq!(live[1].kind, BlockKind::User);
             assert_eq!(live[1].body, "follow up");
             assert_eq!(live[1].timestamp_ms, Some(2345));
             assert_eq!(live[2].body, "second");
@@ -278,10 +281,10 @@ fn scheduled_inputs_appear_once_at_the_delivery_boundary() {
             projection.reconcile(&state);
             let frame = projection.snapshot();
             assert!(frame.live.is_empty());
-            assert_eq!(frame.history.rows.len(), 4);
-            assert_eq!(frame.history.rows[2].message_index, Some(2));
-            assert_eq!(frame.history.rows[3].body, "next");
-            assert_eq!(frame.history.rows[3].message_index, None);
+            assert_eq!(frame.history.blocks.len(), 4);
+            assert_eq!(frame.history.blocks[2].message_index, Some(2));
+            assert_eq!(frame.history.blocks[3].body, "next");
+            assert_eq!(frame.history.blocks[3].message_index, None);
             app.shutdown().await;
         },
     );

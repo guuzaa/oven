@@ -57,14 +57,14 @@ impl Cache {
 
 fn local(root: &Path, target: &str) -> Result<ImageRef, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let target = markdown::local_path(target).ok_or("Invalid project path")?;
+    let target = markdown::local_path(target).ok_or("Invalid workspace path")?;
     let path = root.join(oven_host::project_relative(&target, &root).unwrap_or(&target));
     if !path.starts_with(&root) {
-        return Err("Outside project".into());
+        return Err("Outside workspace".into());
     }
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     if !path.starts_with(root) || !path.is_file() {
-        return Err("Expected a project image".into());
+        return Err("Expected a workspace image".into());
     }
     oven_app::images::from_file(&path)
 }
@@ -89,12 +89,12 @@ async fn download(url: url::Url) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-impl Chat {
+impl Session {
     fn refresh_media(&mut self, id: BlockId) {
         self.reading.revision += 1;
         if let Some(index) = (0..self.activity.len()).find(|&ix| match self.activity.item(ix) {
-            Item::Row(i) => i == id.0,
-            Item::Page(i, p) => i == id.0 && p.start == id.1,
+            Item::Block(i) => i == id.0,
+            Item::Slice(i, p) => i == id.0 && p.start == id.1,
             _ => false,
         }) {
             self.list.remeasure_items(index..index + 1);
@@ -111,14 +111,14 @@ impl Desktop {
         manual: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = style.current(self) else {
+        let Some(session) = style.current(self) else {
             return;
         };
         let remote = remote_url(&source);
-        if (remote.is_some() || chat.reading.media.evicted.contains(&id)) && !manual {
+        if (remote.is_some() || session.reading.media.evicted.contains(&id)) && !manual {
             return;
         }
-        let cache = &mut chat.reading.media;
+        let cache = &mut session.reading.media;
         if cache
             .entries
             .iter()
@@ -137,18 +137,19 @@ impl Desktop {
             result: None,
         });
         cache.trim();
-        let root = chat.root.clone();
+        let root = session.root.clone();
         let asset = source.strip_prefix("asset:").map(|key| {
-            chat.frame
+            session
+                .frame
                 .history
-                .rows
+                .blocks
                 .iter()
                 .flat_map(|r| &r.images)
                 .find(|im| im.id == key)
                 .cloned()
         });
         if manual {
-            chat.refresh_media(id);
+            session.refresh_media(id);
             cx.notify();
         }
         let task = remote.map(|url| self.workers.rt.spawn(download(url)));
@@ -167,10 +168,10 @@ impl Desktop {
             local(&root, &input)
         });
         Self::on_task(job, cx, move |s, result, _| {
-            let Some(chat) = s.chats.get_mut(&style.chat) else {
+            let Some(session) = s.sessions.get_mut(&style.session) else {
                 return;
             };
-            let cache = &mut chat.reading.media;
+            let cache = &mut session.reading.media;
             if let Some(entry) = cache
                 .entries
                 .iter_mut()
@@ -178,7 +179,7 @@ impl Desktop {
             {
                 entry.result = Some(result);
                 cache.trim();
-                chat.refresh_media(id);
+                session.refresh_media(id);
             }
         });
     }
@@ -261,7 +262,7 @@ impl Reading {
                     image.clone(),
                     dimensions,
                     lang,
-                    style.chat,
+                    style.session,
                     view,
                 )
                 .debug_selector(move || format!("answer-image-{index}-{part}"))
@@ -343,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn project_images_stay_under_root() {
+    fn workspace_images_stay_under_root() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("project");
         std::fs::create_dir(&root).unwrap();

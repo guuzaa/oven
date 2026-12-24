@@ -1,4 +1,4 @@
-use crate::desktop::{Chat, Field, Key, Panel};
+use crate::desktop::{Field, Key, Panel, Session};
 use gpui::{App, Entity, ScrollHandle, Window, px};
 use oven_llm::{ModelId, ProviderKind, ProviderName};
 
@@ -186,7 +186,7 @@ fn limit(value: &str) -> Result<Option<u32>, Key> {
         .ok_or(Key::InvalidLimits)
 }
 
-impl Chat {
+impl Session {
     pub(in crate::desktop) fn configure(&mut self, provider: ProviderName, cx: &mut App) {
         if self.setup.configuring {
             return;

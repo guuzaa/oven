@@ -9,7 +9,7 @@ pub(in crate::desktop::view) struct ModelPicker<'a> {
     pub groups: Vec<(&'a str, Vec<&'a ModelChoice>)>,
 }
 
-impl Chat {
+impl Session {
     pub(in crate::desktop::view) fn model_picker<'a>(&'a self, query: &'a str) -> ModelPicker<'a> {
         let levels = &self.frame.levels;
         ModelPicker::new(&levels.models, &levels.model, query)
@@ -50,7 +50,7 @@ impl<'a> ModelPicker<'a> {
 impl Desktop {
     pub(in crate::desktop) fn picker_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.active else { return false };
-        let c = self.chats.get_mut(&id).unwrap();
+        let c = self.sessions.get_mut(&id).unwrap();
         let reverse = keyboard::backwards(k);
         let confirm = k.key == "enter";
         if !matches!(k.key.as_str(), "up" | "down" | "tab" | "enter")
@@ -126,7 +126,7 @@ impl Desktop {
         let id = self.active.unwrap();
         let model = m.clone();
         let focused =
-            !self.preferences.open && self.chats[&id].model_cursor.as_ref() == Some(&m.id);
+            !self.preferences.open && self.sessions[&id].model_cursor.as_ref() == Some(&m.id);
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
         t.control(m.id.clone())
@@ -161,17 +161,17 @@ impl Desktop {
     ) {
         let Some(id) = self.active else { return };
         let settings = self.in_settings();
-        let chat = self.chats.get_mut(&id).unwrap();
+        let session = self.sessions.get_mut(&id).unwrap();
         if settings {
-            if chat.setup.configuring {
+            if session.setup.configuring {
                 return;
             }
             let model = ModelId::from(choice.id.as_str());
             let provider = ProviderName::from(model.vendor().unwrap_or(&choice.provider));
-            chat.prepare_setup(provider, Some(model.wire_id()), cx);
+            session.prepare_setup(provider, Some(model.wire_id()), cx);
             self.open_panel(Panel::Setup, cx);
         } else {
-            chat.select_model(choice.id.clone());
+            session.select_model(choice.id.clone());
             self.refocus = true;
             cx.notify();
         }
@@ -180,7 +180,7 @@ impl Desktop {
     pub(super) fn model_list(
         &self,
         id: &'static str,
-        c: &Chat,
+        c: &Session,
         picker: ModelPicker<'_>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -216,15 +216,15 @@ impl Desktop {
             );
         }
         let id = self.active.unwrap();
-        let menu = self.chats[&id].model_menu;
+        let menu = self.sessions[&id].model_menu;
         let searching = !settings_page
             && (menu
                 || !query.is_empty()
-                || (!self.preferences.open && self.chats[&id].model_cursor.is_some()));
+                || (!self.preferences.open && self.sessions[&id].model_cursor.is_some()));
         let expanded_provider = if settings_page {
             self.preferences.expanded_provider.as_deref()
         } else {
-            self.chats[&id].expanded_provider.as_deref()
+            self.sessions[&id].expanded_provider.as_deref()
         };
         for (index, (name, choices)) in groups.into_iter().enumerate() {
             let provider = name.to_owned();
@@ -278,7 +278,7 @@ impl Desktop {
                         if s.preferences.open {
                             s.preferences.expanded_provider = next;
                         } else {
-                            s.chats.get_mut(&id).unwrap().expanded_provider = next;
+                            s.sessions.get_mut(&id).unwrap().expanded_provider = next;
                         }
                         cx.notify();
                     })),
@@ -295,7 +295,12 @@ impl Desktop {
         rows
     }
 
-    pub(in crate::desktop::view) fn models(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(in crate::desktop::view) fn models(
+        &self,
+        w: &Window,
+        c: &Session,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
         let levels = &c.frame.levels;
         let picker = c.model_picker(&c.model.read(cx).text);
@@ -325,7 +330,7 @@ impl Desktop {
                 bar()
                     .child(div().flex_1().min_w_0().child(t.field(&c.model, w, cx)))
                     .when(can_switch, |b| {
-                        b.child(self.action("switch", self.t(Key::Switch), true, cx, Chat::send))
+                        b.child(self.action("switch", self.t(Key::Switch), true, cx, Session::send))
                     }),
             )
             .when(has_matches, |b| {

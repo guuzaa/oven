@@ -51,22 +51,22 @@ fn desktop_defaults() {
     isolated("runtime::tests::desktop_defaults", async {
         use preferences::{Appearance, General};
         let home = oven_app::dirs::config_home().unwrap();
-        assert_eq!(startup_project().await, None);
+        assert_eq!(startup_workspace().await, None);
         assert!(!home.join("Workspace").exists());
         let missing = home.join("missing");
-        projects::update_recent(missing.clone(), true)
+        workspaces::update_recent(missing.clone(), true)
             .await
             .unwrap();
-        assert_eq!(startup_project().await, None);
+        assert_eq!(startup_workspace().await, None);
         assert!(!missing.exists());
         let project = std::env::current_dir().unwrap().join("recent");
         std::fs::create_dir(&project).unwrap();
         // Exercise normalization on every platform, including verbatim Windows paths.
         let alias = project.join("..").join("recent");
-        projects::update_recent(alias, true).await.unwrap();
-        projects::update_recent(missing, true).await.unwrap();
+        workspaces::update_recent(alias, true).await.unwrap();
+        workspaces::update_recent(missing, true).await.unwrap();
         assert_eq!(
-            startup_project().await,
+            startup_workspace().await,
             Some(project.canonicalize().unwrap())
         );
         let settings = General {
@@ -101,7 +101,7 @@ fn recent_sessions_skip_missing_and_invalid_ids() {
             std::fs::write(dir.join("cwd_latest.json"), index.to_string()).unwrap();
             assert_eq!(recent().await, vec![PathBuf::from("project")]);
             for i in 0..12 {
-                projects::update_recent(PathBuf::from(format!("desktop-{i}")), true)
+                workspaces::update_recent(PathBuf::from(format!("desktop-{i}")), true)
                     .await
                     .unwrap();
             }
@@ -149,7 +149,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
             preferences::save_layout(
                 initial,
                 Layout {
-                    workspace_open: true,
+                    workbench_open: true,
                     ..initial
                 },
             )
@@ -167,7 +167,7 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
                     next,
                     Layout {
                         sidebar_open: false,
-                        workspace_open: true,
+                        workbench_open: true,
                         ..initial
                     }
                 )
@@ -185,6 +185,12 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
                     ..initial
                 }
             );
+            std::fs::write(&path, "sidebar_open = false\nworkspace_open = true\nworkspace_width = 455.0\nchat_width = 731.0\n").unwrap();
+            let layout = preferences::load().2;
+            assert!(!layout.sidebar_open);
+            assert!(layout.workbench_open);
+            assert_eq!(layout.workbench_width, 455.);
+            assert_eq!(layout.session_width, 731.);
             std::fs::write(&path, "[broken").unwrap();
             assert!(preferences::save_language(lang).await.is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "[broken");
@@ -224,7 +230,7 @@ fn restore_project_during_window_creation() {
         "runtime::tests::restore_project_during_window_creation",
         async {
             let project = std::env::current_dir().unwrap();
-            projects::update_recent(project.clone(), true)
+            workspaces::update_recent(project.clone(), true)
                 .await
                 .unwrap();
             tokio::task::spawn_blocking(move || {
@@ -457,15 +463,15 @@ fn onboarding_resumes_from_settings_and_skips_existing_installations() {
             config::AppConfig::save_provider_at(&path, &provider)
                 .await
                 .unwrap();
-            assert_eq!(state().initial().await, Project);
+            assert_eq!(state().initial().await, Workspace);
             preferences::save_language(crate::i18n::Locale::Ja)
                 .await
                 .unwrap();
             assert_eq!(state().initial().await, Done);
             preferences::save_onboarding(Model).await.unwrap();
             assert_eq!(state(), Model);
-            assert_eq!(state().initial().await, Project);
-            preferences::save_onboarding(Project).await.unwrap();
+            assert_eq!(state().initial().await, Workspace);
+            preferences::save_onboarding(Workspace).await.unwrap();
             std::fs::remove_file(path).unwrap();
             assert_eq!(state().initial().await, Model);
             preferences::save_onboarding(Done).await.unwrap();

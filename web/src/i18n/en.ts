@@ -15,7 +15,7 @@ export default {
     title: "Lightweight by design. Fast by default.",
     passed: "24 tests passed",
     description:
-      "Oven is a lightweight, open-source coding agent. Small binaries. Fast startup. Low memory usage.",
+      "Oven is a lightweight, open-source task console. Assign work to coding agents, track progress and review changes.",
     code: "Your code.",
     codeTitle: "See every step. Review every change.",
     codeBody:
@@ -24,10 +24,10 @@ export default {
     models: "Your models.",
     modelsTitle: "Choose the model for the job.",
     modelsBody:
-      "Connect your provider with your own API key. Switch models during a conversation without starting over. Your provider may charge for usage.",
+      "Connect your provider with your own API key. Switch models during a session without starting over. Your provider may charge for usage.",
     modelsLink: "Explore model settings",
     memory: "Your memory.",
-    memoryTitle: "Keep project rules across sessions.",
+    memoryTitle: "Keep workspace rules across sessions.",
     memoryBody:
       "Save conventions as local notes that Oven can include in future model requests. Use /memory in the terminal to review or delete them.",
     memoryLink: "How memory works",
@@ -46,14 +46,14 @@ export default {
     platforms: "Desktop · Apple Silicon Macs and Windows x64/ARM64",
     systems: "CLI · macOS, Linux and Windows",
     providers: "Supported providers",
-    note: "Project note · CLI",
+    note: "Workspace note · CLI",
     noteBody: "Keep human-readable output by default. Use `--json` for scripts.",
     focus: "focus on error handling",
     review: "Check correctness and test coverage. Cite file and line numbers.",
     start: "Get started",
     startTitle: "Start on desktop or in the terminal.",
     startBody:
-      "Open a project and connect your model provider. Both apps share settings and saved conversations. Close a session in one app before resuming it in the other.",
+      "Open a workspace and connect a model. Desktop and the terminal share settings and sessions. When the controlling client leaves, the other can take over.",
     downloads: "View all downloads",
     cta: "Let’s get cooking.",
     warning: "Oven is a preview. Try it in a test project first.",
@@ -71,7 +71,7 @@ export default {
     setup:
       "We launched each desktop app once to set it up, then alternated the launch order with separate, signed-out profiles. Each run started a new process with the OS file cache intact. We left both apps on their opening screens without opening a project or sending a prompt.",
     timing:
-      "Time runs from process launch to the first visible window. This can include a welcome screen. It does not measure chat readiness or model latency.",
+      "Time runs from process launch to the first visible window. This can include a welcome screen. It does not measure session readiness or model latency.",
     rss: "We summed resident memory across each app’s processes {s:number} seconds after the window appeared. Shared pages may count more than once. Results vary by machine and workload.",
     raw: "Raw samples (JSON)",
     script: "Run the benchmark",
@@ -79,19 +79,19 @@ export default {
   roadmap: {
     title: "Roadmap",
     description:
-      "See what’s coming to Oven, from native desktop apps to JavaScript plugins, shared sessions, project knowledge and task recovery.",
+      "See what’s coming to Oven, from native desktop apps to JavaScript plugins, shared sessions, workspace knowledge and task recovery.",
     desktop: "Native desktop",
     desktopBody:
-      "Open a project, approve actions, inspect file changes and resume a chat on macOS or Windows.",
+      "Open a workspace, approve actions, inspect file changes and resume a session on macOS or Windows.",
     plugins: "JavaScript plugins",
     pluginsBody:
       "Use JavaScript to add commands, register tools and run checks before a tool call or a final answer. Inspect the code and permissions in either app before enabling a plugin.",
     sessions: "Shared sessions across terminal and desktop",
     sessionsBody:
-      "Start a task in the terminal, then open the desktop app to follow live output, approve actions and continue the conversation. Oven starts a local server on demand to keep tasks running as you switch clients.",
-    knowledge: "Project knowledge",
+      "Start a task in the terminal, then open the desktop app to follow live output, approve actions and continue the session. Oven starts a local server on demand to keep tasks running as you switch clients.",
+    knowledge: "Workspace knowledge",
     knowledgeBody:
-      "Carry decisions between models and conversations. Inspect where a memory came from and flag outdated guidance.",
+      "Carry decisions between models and sessions. Inspect where a memory came from and flag outdated guidance.",
     roles: "Model roles and budgets",
     rolesBody:
       "Choose models for planning, coding and review. Set a task budget and track spending across retries.",
@@ -166,8 +166,8 @@ export default {
   },
   preview: {
     label: "Interactive desktop example",
-    sidebar: "Toggle project sidebar",
-    workspace: "Toggle workspace",
+    sidebar: "Toggle workspace sidebar",
+    workbench: "Toggle workbench",
     openTool: "Open a tool",
     explorer: "Files",
     terminal: "Terminal",
@@ -211,15 +211,15 @@ export default {
     edited: "Edited",
     and: "and",
     ran: "Ran",
-    newChat: "New chat",
+    newSession: "New session",
     search: "Search",
-    projects: "Projects",
+    workspaces: "Workspaces",
     settings: "Settings",
     usage: "Usage",
-    placeholder: "Describe a task or type @ to mention a project file…",
+    placeholder: "Describe a task or type @ to mention a workspace file…",
     context: "Context",
     cache: "Cache hit",
-    menu: "File Edit View Chat Window Help",
+    menu: "File Edit View Session Window Help",
     elapsed: "Worked for 21.8s",
     file: "File",
   },
@@ -235,7 +235,7 @@ export default {
   docs: {
     title: "Documentation",
     description:
-      "Open a project and ask your first question. Follow a code change to learn how to switch modes, check tests and resume a chat.",
+      "Open a workspace and ask your first question. Follow a code change to learn how to switch modes, check tests and resume a session.",
     tracer: "Turn tracer",
     active: "Active crates",
     output: "What the TUI shows",
@@ -267,11 +267,12 @@ export default {
     shortcuts: "Terminal shortcuts",
     inspect: "Inspect a run",
     design: "Design notes",
-    folder: "Open a folder",
+    folder: "Open workspace",
     settings: "Open settings",
-    chat: "New chat",
-    sidebar: "Toggle sidebar",
-    find: "Find project or chat",
+    createSession: "New session",
+    sidebar: "Toggle workspace sidebar",
+    workbench: "Toggle workbench",
+    find: "Search workspaces and sessions",
     line: "Insert line break",
     apiNote: "Capabilities, callbacks, packages and approval.",
     profiles: "Runtime profiles",
@@ -291,13 +292,13 @@ export default {
     heading: "Oven documentation",
     intro: "New to a codebase? Ask Oven which file to open first and follow the code from there.",
     getDesktop:
-      "[Download Oven Desktop](/downloads#desktop) for an Apple Silicon Mac or Windows x64/ARM64. Launch Oven, click **Open project** and choose a folder you trust.",
+      "[Download Oven Desktop](/downloads#desktop) for an Apple Silicon Mac or Windows x64/ARM64. Launch Oven, click **Open workspace** and choose a folder you trust.",
     getCli:
       "[Install the CLI](/downloads#install), open a new terminal and change to your project directory.",
     setupDesktop:
       "In **Add model**, select your provider and enter your API key. Check the model ID and base URL, then click **Save and use**.",
     setupCli:
-      "Run `oven model add` and follow the prompts for your provider and API key. Then type `oven` to open a chat.",
+      "Run `oven model add` and follow the prompts for your provider and API key. Then type `oven` to open a session.",
     ask: "Choose **Ask** from the mode menu below the input and send this question.",
     traceIntro:
       "How could another program read the file list from `tiny ls`? Play this Plan mode example to see Oven add a `--json` flag. Use the left and right arrow keys to go at your own pace.",
@@ -310,16 +311,16 @@ export default {
     discovery:
       'The runtime can keep large JavaScript and MCP tool sets out of the initial request. The model uses `tool_search` to find matching schemas and `tool_invoke` to call a result. Mode restrictions, plugin filters and approvals still apply. In `~/.oven/config.toml`, set `discovery` under `[runtime]` to `"auto"` (default), `"always"` or `"off"` for direct calls only.',
     parallel:
-      "The two file edits take turns. The search and other checks can run at the same time. Run the example to compare the finish order with the order in the chat history.",
+      "The two file edits take turns. The search and other checks can run at the same time. Run the example to compare the finish order with the order in the session history.",
     planIntro:
       "The flag is in place. Did the tests run yet? Check the open items in **Plan**. In the terminal, switch with <kbd>Shift</kbd> + <kbd>Tab</kbd>. The change takes effect on the next step.",
     subIntro:
-      "Oven can give a subagent a focused job like finding the file that prints the list. It works in a separate conversation and brings back a report.",
+      "Oven can give a subagent a focused job like finding the file that prints the list. It works in a separate session and brings back a report.",
     readOnlyBody:
       "Finds code, reads files and reports where to look. **Plan** can only delegate to this role.",
     fullBody: "Can edit files and run tests. It can’t ask you questions or delegate the work again.",
     memoryIntro:
-      "Last time, a missing environment variable held up the tests. Oven can save that detail in a project note so it’s there when you start a new chat.",
+      "Last time, a missing environment variable held up the tests. Oven can save that detail in a workspace note so it’s there when you start a new session.",
     catalog:
       "Check saved **facts** against the code as projects change. **Preferences** like “keep commit messages short” can follow you across projects.",
     memoryTools:
@@ -329,11 +330,12 @@ export default {
     saveBody:
       "Oven saves committed messages and checklist changes to the session file in `~/.oven/sessions/`.",
     publishBody: "The app updates the status, checklist and token count.",
-    compactBody: "At 80% context usage by default, Oven summarizes the conversation and keeps the checklist.",
+    compactBody:
+      "At 80% context usage by default, Oven summarizes the session history and keeps the checklist.",
     idleBody:
       "Oven processes queued inputs in order. With an empty queue, press <kbd>Esc</kbd> twice to rewind the last exchange.",
     controlsBody:
-      "Use the Projects sidebar to resume a conversation. Choose the model below the input and select Ask, Plan or Agent. Open Trace in the top right to inspect model requests and tool calls.",
+      "Choose a session in the workspace sidebar on the left. Submit tasks, answer questions and approve actions in the center. Open the workbench on the right to inspect files, changes, the checklist and traces.",
     interactive: "interactive",
     tty: "To pick up where you left off, run `oven -c` in the same project directory.",
     headless: "Scripts",
@@ -342,8 +344,8 @@ export default {
       "Type `/trace` for live counts. After the turn, use the CLI to inspect tool calls, retries, tokens and timing.",
     privacy:
       "Execution history in `~/.oven/traces/` shares the session filename and omits free text by default. Deleting a session removes its history.",
-    workspace: "For this project, like a test environment variable.",
-    user: "Across projects, like your preferred commit format.",
+    workspace: "For this workspace, like a test environment variable.",
+    user: "Across workspaces, like your preferred commit format.",
     send: "send the prompt",
     cycle: "cycle **agent** → **plan** → **ask** (read-only, shell needs approval)",
     cancel: "cancel a running turn, or rewind the last exchange",
@@ -365,7 +367,7 @@ export default {
     runTitle: "Run Oven in a terminal",
     inside: "Terminal shortcuts and commands",
     readDesign: "Read the design notes",
-    open: "Open your project",
+    open: "Open workspace",
     connect: "Connect a model",
     first: "Ask your first question",
     discover: "How the model finds tools",
@@ -384,7 +386,7 @@ export default {
     events: "Events",
     where: "Where",
     finished: "Finish order",
-    history: "Order in the chat",
+    history: "Order in the session",
     widget: "Checklist",
     life: "Lifecycle — click a state",
     interface: "Choose an interface",
@@ -398,7 +400,7 @@ export default {
     whole: "**One item at a time** A list holds up to 40 items. Only one can be in progress.",
     switches:
       "**Changing modes** Oven can still see unfinished work. Switch back to Plan to update the list.",
-    saved: "**Picking up later** Reopen the chat to see the unfinished list.",
+    saved: "**Picking up later** Reopen the session to see the unfinished list.",
     wait: "**Give a clear brief** A subagent can’t ask you questions or request approval.",
     stop: "**Stop a task** Use `/agents stop`, cancel the turn or quit Oven.",
     duration:
@@ -434,7 +436,7 @@ export default {
       "Add a JSON output option. Find where the file list is printed, update the code and run the tests.",
     askEffect: "Oven can search and read files. Editing tools are off. Commands need your approval.",
     agentEffect:
-      "Oven can edit files and run commands directly. Look for the changes and test results in the chat.",
+      "Oven can edit files and run commands directly. Look for the changes and test results in the session.",
     planEffect:
       "Oven tracks progress on a checklist. Like Agent, Plan can edit files and run commands directly.",
     technical: "Events and source files",
@@ -445,7 +447,7 @@ export default {
     toolDetail: "Compare tools by mode",
     taskDetail: "Task status and reports",
     endDetail: "What happens at the end of a turn",
-    noteExample: "Sample project note",
+    noteExample: "Sample workspace note",
     noteText:
       "Run `OVEN_TEST_PROXY=1 cargo test -p tiny-cli`. Without the variable, each test waits 30 seconds for DNS.",
     noteSummary: "Integration tests need OVEN_TEST_PROXY=1",
@@ -515,7 +517,7 @@ export default {
     ending: "ending",
     start: "Open tiny-cli",
     startBody:
-      "The project is open. Look for plan at the bottom of the terminal. A checklist will track the work.",
+      "The workspace is open. Look for plan at the bottom of the terminal. A checklist will track the work.",
     planIdle: "plan · idle",
     enter: "You press Enter",
     enterBody: "Name the command and the flag you want. Oven can find the code that prints the list.",
@@ -544,7 +546,7 @@ export default {
     strip: "◆ explore#1 · running 4.2s · 3 tools · find how ls prints",
     report: "The report comes back",
     reportBody:
-      "The search points to src/ls.rs. The main conversation gets the report. Open /agents 1 to follow the search.",
+      "The search points to src/ls.rs. The main session gets the report. Open /agents 1 to follow the search.",
     doneStrip: "◇ explore#1 · done 12.3s · 6 tools",
     edit: "Step 2 · edit the code",
     editBody:
@@ -560,14 +562,14 @@ export default {
     fourth: "plan · step 4",
     remember: "…and remembers a gotcha",
     rememberBody:
-      "This project needs OVEN_TEST_PROXY=1 for integration tests. Oven saves a project note for future chats.",
+      "This project needs OVEN_TEST_PROXY=1 for integration tests. Oven saves a workspace note for future sessions.",
     answer: "Step 5 · the answer",
     answerBody:
       "Try tiny ls --json. You should see a JSON array. The reply also tells you how the tests went.",
     finishing: "plan · finishing",
     wrap: "Save progress",
     wrapBody:
-      "Oven saves the chat and checklist. Run oven -c in this directory to resume the latest conversation.",
+      "Oven saves the session and checklist. Run oven -c in this directory to resume the latest session.",
     context: "plan · idle · context 18%",
     fold: "Next prompt · the list folds away",
     foldBody:

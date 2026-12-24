@@ -350,7 +350,7 @@ fn draft_preserves_pipes_and_dollar_delimiters() {
 }
 
 #[test]
-fn draft_page_preserves_source_ranges_and_empty_lines() {
+fn draft_index_preserves_source_ranges_and_empty_lines() {
     for source in [
         "",
         "# ",
@@ -361,7 +361,7 @@ fn draft_page_preserves_source_ranges_and_empty_lines() {
     ] {
         let view = Presentation::new(source.into());
         let mut cursor = 0;
-        for (r, _) in view.page.sections(source) {
+        for (r, _) in view.index.sections(source) {
             assert_eq!(r.start, cursor);
             assert!(source.get(r.clone()).is_some());
             if r.end < source.len() {
@@ -374,7 +374,7 @@ fn draft_page_preserves_source_ranges_and_empty_lines() {
     assert_eq!(Presentation::new("# ".into()).text, "");
     let raw = "# A\n- B\n  - C\n\n```rs\n代码\n```";
     let view = Presentation::new(raw.into());
-    let sections = view.page.sections(raw);
+    let sections = view.index.sections(raw);
     assert_eq!(
         sections
             .iter()
@@ -402,7 +402,7 @@ fn object_and_delimiter_folds_share_raw_coordinates() {
         assert_eq!(view.mapping.source(view.mapping.visible(at) + 7), at + 3);
         assert_eq!(view.mapping.visible(text.len()), view.text.len());
         assert_eq!(
-            view.page.blocks.last().unwrap().source.start,
+            view.index.blocks.last().unwrap().source.start,
             text.find('-').unwrap()
         );
         assert!(view.text.ends_with('\u{fffc}'));
@@ -463,7 +463,7 @@ fn indent_moves_descendants_and_keeps_selection_and_object_positions() {
             let change = indent_list(&text, selection, outdent).unwrap_or_else(|| {
                 panic!(
                     "{text:?} {outdent} {:?}",
-                    Presentation::new(text.clone()).page
+                    Presentation::new(text.clone()).index
                 )
             });
             for edit in change.edits {

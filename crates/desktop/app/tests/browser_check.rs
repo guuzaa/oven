@@ -1,13 +1,13 @@
 //! Run with `cargo test -p oven-desktop --test browser_check -- --ignored`.
 #[cfg(target_os = "macos")]
-#[path = "../src/desktop/workspace/browser/macos.rs"]
+#[path = "../src/desktop/workbench/browser/macos.rs"]
 mod native;
 #[cfg(windows)]
-#[path = "../src/desktop/workspace/browser/windows.rs"]
+#[path = "../src/desktop/workbench/browser/windows.rs"]
 mod native;
 #[cfg(any(target_os = "macos", windows))]
 #[allow(unused_imports)] // libtest unit tests are disabled in this target.
-#[path = "../src/desktop/workspace/browser/navigation.rs"]
+#[path = "../src/desktop/workbench/browser/navigation.rs"]
 mod navigation;
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -250,7 +250,7 @@ mod fixture {
                     }
                 })
                 .with_initialization_script_for_main_only(
-                    include_str!("../src/desktop/workspace/browser/escape.js"),
+                    include_str!("../src/desktop/workbench/browser/escape.js"),
                     false,
                 )
                 .with_bounds(wry::Rect {
@@ -258,7 +258,7 @@ mod fixture {
                     size: wry::dpi::LogicalSize::new(600., 380.).into(),
                 })
                 .with_initialization_script(include_str!(
-                    "../src/desktop/workspace/browser/page.js"
+                    "../src/desktop/workbench/browser/page.js"
                 ))
                 .with_url(serve_fixture())
                 .with_on_page_load_handler(move |event, _| {

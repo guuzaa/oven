@@ -12,8 +12,8 @@ impl Desktop {
                 let Some(root) = s.sidebar.unread_root(&response.tag) else {
                     return;
                 };
-                if let Some(i) = s.live_chat_id(&response.tag) {
-                    s.chats.get_mut(&i).unwrap().switch_panel(Panel::Chat);
+                if let Some(i) = s.live_session_id(&response.tag) {
+                    s.sessions.get_mut(&i).unwrap().switch_panel(Panel::Session);
                 }
                 s.open(root, Some(response.tag.to_string()), cx);
                 cx.activate(true);
@@ -28,14 +28,14 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Vec<PathBuf> {
         let (roots, finished) = self.sidebar.directory(list, cx);
-        for (session, failed) in finished {
-            if let Some(i) = self.live_chat_id(&session.id) {
-                let chat = self.chats.get_mut(&i).unwrap();
-                if chat.detached() {
-                    chat.settle_submission(failed, session.message_count, &[], cx);
+        for (summary, failed) in finished {
+            if let Some(i) = self.live_session_id(&summary.id) {
+                let session = self.sessions.get_mut(&i).unwrap();
+                if session.detached() {
+                    session.settle_submission(failed, summary.message_count, &[], cx);
                 }
             }
-            self.notify_finished(&session.root, &session.id, failed, session.end, cx);
+            self.notify_finished(&summary.root, &summary.id, failed, summary.end, cx);
         }
         roots
     }
@@ -50,14 +50,15 @@ impl Desktop {
     ) {
         let viewing = cx.active_window() == Some(self.window)
             && !self.in_settings()
-            && self.active_chat().is_some_and(|chat| {
-                chat.frame.levels.session.id.as_deref() == Some(id) && chat.panel() == Panel::Chat
+            && self.active_session().is_some_and(|session| {
+                session.frame.levels.session.id.as_deref() == Some(id)
+                    && session.panel() == Panel::Session
             });
         if viewing || self.sidebar.removed(id) || !self.sidebar.mark_finished(root, id, failed, end)
         {
             return;
         }
-        // A legacy directory can report busy → idle for non-chat commands.
+        // A legacy directory can report busy → idle for non-session commands.
         if end.is_none() && !failed {
             return;
         }

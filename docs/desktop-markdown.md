@@ -1,10 +1,18 @@
 # Desktop Markdown editing
 
+## Session pages
+
+A [session page](../crates/desktop/app/src/model/page.rs) is an ordered list of [blocks](../crates/desktop/app/src/model/history.rs). Each user submission starts an input page. Text blocks from the same user message stay together. The following response page includes thinking, tool calls, questions, replies and assistant output up to the next submission. A stopped reply stays in its response. Unsent edits stay in the composer.
+
+The model borrows blocks from history and live output. It can join a response across the two buffers and reconstruct the same pages on replay. Copy, export and branch use original message indices and source blocks. For example, a prompt followed by a long table and a code sample occupies two logical pages even when the table spans many [render slices](../crates/desktop/app/src/desktop/session/activity/slices.rs). A repeated table heading only appears once in an export.
+
+## Editing and rendering
+
 The editable document is a Markdown string plus indexed attachments. The
-editor collects a page of nested source ranges as it parses Markdown, then
-splits the page into non-overlapping sections for GPUI. The same block
+editor builds an `oven_editor::MarkdownIndex` of nested source ranges as it parses Markdown, then
+splits that index into non-overlapping sections for GPUI. The same block
 index supplies list boundaries for indentation and top-level boundaries
-for paginating long replies. The transcript keeps its own read-only styles
+for paginating long replies. The transcript uses `RenderBlock` for read-only styles
 and table selection logic.
 
 A single styled string would minimize allocations but limit independent
@@ -30,7 +38,7 @@ layout and painting. The editor still parses the whole draft on edits.
 
 ## Walkthrough
 
-- In compact chat, paste a long log and open its preview. Expand the composer and paste the same text to edit it directly.
+- In the compact composer, paste a long log and open its preview. Expand the composer and paste the same text to edit it directly.
 - In rich mode type `[]` and a space. Undo the conversion, redo it, type a task, and press Enter in expanded mode to continue. Tab and Shift+Tab change list depth. Backspace at the start of the content removes formatting.
 - In expanded mode type three backticks followed by a language and press Enter. Edit inside the fence. Switch to source and check the delimiters. Source mode keeps typed characters literal.
 - Select across a heading, a list, code and an attachment. Check copying, undo, and sending with Cmd/Ctrl+Enter. Compact Enter still sends, and Shift+Enter inserts a literal line break.

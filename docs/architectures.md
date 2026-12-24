@@ -1,6 +1,10 @@
 # Oven protocol
 
-Oven is a lightweight agent harness. Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform. See the [local session startup measurements](startup.md) and [session wire format](session-wire.md).
+Oven is a task console for coordinating coding agents. The desktop client has a workspace sidebar on the left, a session in the center and a workbench on the right. A workspace groups sessions by root directory. Each open session keeps its own workbench tabs.
+
+The [desktop model](../crates/desktop/app/src/model/page.rs) reads the ordered blocks of a session as input and response pages. A page can span saved history and the live stream. [Render slices](../crates/desktop/app/src/desktop/session/activity/slices.rs) let the UI display long blocks incrementally. The protocol still carries messages and events, and the desktop derives page boundaries locally. See [Desktop Markdown](desktop-markdown.md).
+
+Record the expected impact on startup time, resident memory, artifact size and user steps before choosing an implementation. Compare against the same release build on the same platform. See the [local session startup measurements](startup.md) and [session wire format](session-wire.md).
 
 The [JavaScript plugin runtime](plugins.md) illustrates this boundary. The App owns approvals and registrations, the agent controls the loop and the clients render shared state. External plugin callbacks run on a worker after approval. The [runtime profile](runtime.md) also uses embedded JavaScript for built-in tools and commands. See the [QuickJS measurements](plugin-decisions.md).
 
@@ -61,7 +65,7 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | `oven-mem` | Durable memory: `Memory`, limits, id validation, file format, `MemoryStore`, catalog rendering |
 | `oven-plugin` | Plugin runtime, instance and host contracts |
 | `oven-js` | Embedded QuickJS, source snapshots, profiles and callback execution |
-| [`oven-desktop`](../crates/desktop/app/) | Native desktop application, project navigation, plugin reviews and packaging |
+| [`oven-desktop`](../crates/desktop/app/) | Workspace navigation, sessions, workbench tools, plugin reviews and packaging |
 | [`oven-ui`](../crates/desktop/ui/) | Shared GPUI components, theme and translations |
 | [`oven-icons`](../crates/desktop/icons/) | Embedded desktop icons and provider logos |
 | `oven-app` | Plugin approvals, registration and host services, `App`, `AppBuilder`, the app runtime actor, session persistence, local-shell orchestration, subagent supervision, memory tools, `/memory`, tracing subscriber install, the tracing projection of the agent event stream |

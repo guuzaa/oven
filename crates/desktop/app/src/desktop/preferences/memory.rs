@@ -1,4 +1,4 @@
-use crate::desktop::{Caption, ChatId, Desktop, Field, Key, Panel, runtime};
+use crate::desktop::{Caption, Desktop, Field, Key, LocalSessionId, Panel, runtime};
 use gpui::{App, Context, Entity, PathPromptOptions, UniformListScrollHandle, Window};
 use oven_app::{AgentMode, memory::Evidence};
 use oven_mem::{Memory, MemoryKind, MemoryStore};
@@ -84,12 +84,12 @@ impl Notes {
     ) -> Self {
         let search = Field::new(Key::NoteSearch, false, cx);
         cx.observe(&search, |s, field, cx| {
-            if let Some(chat) = s.chats.values_mut().find(|c| c.notes.search == field) {
+            if let Some(session) = s.sessions.values_mut().find(|c| c.notes.search == field) {
                 let query = field.read(cx).text.trim().to_lowercase();
-                if query != chat.notes.results.query {
-                    chat.notes.results.query = query;
-                    chat.notes.results.rebuild(&chat.notes.rows);
-                    chat.notes.scroll = UniformListScrollHandle::new();
+                if query != session.notes.results.query {
+                    session.notes.results.query = query;
+                    session.notes.results.rebuild(&session.notes.rows);
+                    session.notes.scroll = UniformListScrollHandle::new();
                     cx.notify();
                 }
             }
@@ -183,8 +183,8 @@ impl Notes {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn copy_note(&mut self, id: ChatId, cx: &mut Context<Self>) {
-        let notes = &self.chats[&id].notes;
+    pub(in crate::desktop) fn copy_note(&mut self, id: LocalSessionId, cx: &mut Context<Self>) {
+        let notes = &self.sessions[&id].notes;
         if let Some(i) = notes.selected
             && !notes.editing
         {
@@ -194,8 +194,8 @@ impl Desktop {
 
     pub(in crate::desktop) fn inspect_note(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let chat = self.chats.get_mut(&id).unwrap();
-        let n = &mut chat.notes;
+        let session = self.sessions.get_mut(&id).unwrap();
+        let n = &mut session.notes;
         if n.busy || index >= n.rows.len() || n.selected.is_some() {
             return;
         }
@@ -205,7 +205,7 @@ impl Desktop {
         let Some(evidence) = Evidence::from_note(&n.rows[index]) else {
             return;
         };
-        let root = chat.root.clone();
+        let root = session.root.clone();
         let job = self.workers.rt.spawn(async move {
             let status = match evidence.changed(&root).await {
                 Some(true) => Key::CodeChanged,
@@ -219,10 +219,10 @@ impl Desktop {
                 return;
             };
             let _ = view.update(cx, |s, cx| {
-                let Some(chat) = s.chats.get_mut(&id) else {
+                let Some(session) = s.sessions.get_mut(&id) else {
                     return;
                 };
-                let n = &mut chat.notes;
+                let n = &mut session.notes;
                 if n.selected == Some(index)
                     && Evidence::from_note(&n.rows[index]) == Some(expected)
                 {
@@ -243,34 +243,34 @@ impl Desktop {
             w,
             cx,
             move |s, _, cx| {
-                if s.memory_chat() != Some(id) {
+                if s.memory_session() != Some(id) {
                     return;
                 }
-                let c = s.chats.get_mut(&id).unwrap();
+                let c = s.sessions.get_mut(&id).unwrap();
                 if c.idle()
                     && c.frame.levels.mode == AgentMode::Agent
                     && c.slash("compact", String::new())
                 {
-                    c.switch_panel(Panel::Chat);
+                    c.switch_panel(Panel::Session);
                     s.close_settings(cx);
                 }
             },
         );
     }
 
-    fn finish_note_task(&mut self, id: ChatId) -> Option<&mut Notes> {
-        let notes = &mut self.chats.get_mut(&id)?.notes;
+    fn finish_note_task(&mut self, id: LocalSessionId) -> Option<&mut Notes> {
+        let notes = &mut self.sessions.get_mut(&id)?.notes;
         notes.busy = false;
         Some(notes)
     }
 
     pub(in crate::desktop) fn pick_note(&mut self, kind: MemoryKind, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let chat = self.chats.get_mut(&id).unwrap();
-        if chat.notes.busy || chat.notes.selected.is_some() {
+        let session = self.sessions.get_mut(&id).unwrap();
+        if session.notes.busy || session.notes.selected.is_some() {
             return;
         }
-        let root = chat.root.clone();
+        let root = session.root.clone();
         let rt = self.workers.rt.handle().clone();
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -278,7 +278,7 @@ impl Desktop {
             multiple: false,
             prompt: None,
         });
-        chat.notes.busy = true;
+        session.notes.busy = true;
         cx.notify();
         let job = async move {
             let Some(path) = picker.await??.and_then(|mut p| p.pop()) else {
@@ -301,7 +301,7 @@ impl Desktop {
                 Ok(None) => {}
                 Err(e) => n.error = Some(e.to_string().into()),
             }
-            if s.memory_chat() == Some(id) {
+            if s.memory_session() == Some(id) {
                 s.refocus = true;
             }
         });
@@ -309,15 +309,15 @@ impl Desktop {
 
     pub(in crate::desktop) fn reload_notes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let chat = self.chats.get_mut(&id).unwrap();
-        if chat.notes.busy || chat.notes.selected.is_some() {
+        let session = self.sessions.get_mut(&id).unwrap();
+        if session.notes.busy || session.notes.selected.is_some() {
             return;
         }
-        chat.notes.busy = true;
-        chat.notes.error = None;
-        let job = self.workers.rt.spawn(load(chat.root.clone()));
+        session.notes.busy = true;
+        session.notes.error = None;
+        let job = self.workers.rt.spawn(load(session.root.clone()));
         Self::on_result(job, cx, move |s, result, _| {
-            let visible = s.memory_chat() == Some(id);
+            let visible = s.memory_session() == Some(id);
             let Some(n) = s.finish_note_task(id) else {
                 return;
             };
@@ -337,8 +337,8 @@ impl Desktop {
 
     pub(in crate::desktop) fn save_note(&mut self, expire: bool, cx: &mut Context<Self>) {
         let Some(id) = self.active else { return };
-        let chat = self.chats.get_mut(&id).unwrap();
-        let n = &mut chat.notes;
+        let session = self.sessions.get_mut(&id).unwrap();
+        let n = &mut session.notes;
         let Some(index) = n.selected else { return };
         if n.busy || n.body.read(cx).composing() || n.description.read(cx).composing() {
             return;
@@ -353,7 +353,7 @@ impl Desktop {
         let old = n.rows[index].clone();
         let importing = n.importing;
         let store = n.store.clone();
-        let root = chat.root.clone();
+        let root = session.root.clone();
         let title = n.description.read(cx).text.clone();
         let body = n.body.read(cx).text.clone();
         let job = self.workers.background(async move {
@@ -367,7 +367,7 @@ impl Desktop {
             Ok::<_, oven_mem::MemoryError>((store, saved))
         });
         Self::on_result(job, cx, move |s, result, cx| {
-            let visible = s.memory_chat() == Some(id);
+            let visible = s.memory_session() == Some(id);
             let Some(n) = s.finish_note_task(id) else {
                 return;
             };

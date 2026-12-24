@@ -1,12 +1,12 @@
 use super::*;
 
 // Capture form submissions without writing any configuration or contacting a provider.
-fn setup_command(chat: &mut Chat, cx: &mut Context<Desktop>) -> Option<String> {
+fn setup_command(session: &mut Session, cx: &mut Context<Desktop>) -> Option<String> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let worker = std::mem::replace(&mut chat.tx, tx);
-    chat.send(cx);
-    chat.send(cx);
-    chat.tx = worker;
+    let worker = std::mem::replace(&mut session.tx, tx);
+    session.send(cx);
+    session.send(cx);
+    session.tx = worker;
     match rx.try_recv().ok()? {
         Command::Submit {
             input: oven_app::Input::Slash { name, args },
@@ -19,32 +19,32 @@ fn setup_command(chat: &mut Chat, cx: &mut Context<Desktop>) -> Option<String> {
 fn provider_validation_reveals_invalid_field_and_preserves_retry(cx: &mut TestAppContext) {
     // Given a new provider form, switch from a preset to a custom provider.
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, _| {
-        chat.switch_panel(Panel::Providers);
+    ui.session(|session, _, _| {
+        session.switch_panel(Panel::Providers);
     });
-    ui.chat(|chat, _, cx| {
-        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
+    ui.session(|session, _, cx| {
+        session.configure(oven_llm::ProviderName::DeepSeek, cx);
     });
-    ui.chat(|chat, _, cx| {
-        assert_eq!(chat.setup.provider.read(cx).text, "deepseek");
-        chat.configure(oven_llm::ProviderName::Custom(String::new()), cx);
+    ui.session(|session, _, cx| {
+        assert_eq!(session.setup.provider.read(cx).text, "deepseek");
+        session.configure(oven_llm::ProviderName::Custom(String::new()), cx);
     });
     ui.step(|desktop, w, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert!(chat.setup.endpoint.read(cx).text.is_empty());
-        assert!(chat.setup.model.read(cx).text.is_empty());
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert!(session.setup.endpoint.read(cx).text.is_empty());
+        assert!(session.setup.model.read(cx).text.is_empty());
         // When the endpoint is invalid.
         for (field, value) in [
-            (&chat.setup.provider, "fixture"),
-            (&chat.setup.key, "dummy"),
-            (&chat.setup.model, "local"),
-            (&chat.setup.endpoint, "http://example:bad"),
-            (&chat.composer.draft, "第一条消息"),
+            (&session.setup.provider, "fixture"),
+            (&session.setup.key, "dummy"),
+            (&session.setup.model, "local"),
+            (&session.setup.endpoint, "http://example:bad"),
+            (&session.composer.draft, "第一条消息"),
         ] {
             field.update(cx, |f, cx| f.set(value.to_owned(), cx));
         }
-        let secret_ok = chat.setup.key.update(cx, |field, cx| {
+        let secret_ok = session.setup.key.update(cx, |field, cx| {
             field.replace_text_in_range(None, "1", w, cx);
             field.key(&key(UNDO), w, cx);
             let unchanged = field.text == "dummy1";
@@ -52,48 +52,50 @@ fn provider_validation_reveals_invalid_field_and_preserves_retry(cx: &mut TestAp
             unchanged
         });
         assert!(secret_ok);
-        assert!(setup_command(chat, cx).is_none());
-        assert!(chat.error().is_some());
+        assert!(setup_command(session, cx).is_none());
+        assert!(session.error().is_some());
         desktop.refocus = true;
     });
-    ui.chat(|chat, w, cx| {
+    ui.session(|session, w, cx| {
         // Then the invalid field is focused and visible.
-        let field = chat.setup.endpoint.read(cx);
-        let viewport = chat.setup.scroll.bounds();
+        let field = session.setup.endpoint.read(cx);
+        let viewport = session.setup.scroll.bounds();
         assert!(field.focus.is_focused(w));
         assert!(field.bounds().top() >= viewport.top());
         assert!(field.bounds().bottom() <= viewport.bottom());
-        chat.setup
+        session
+            .setup
             .endpoint
             .update(cx, |f, cx| f.set("http://127.0.0.1/v1".into(), cx));
-        assert!(setup_command(chat, cx).is_some_and(|s| s.contains("api_key=dummy")));
+        assert!(setup_command(session, cx).is_some_and(|s| s.contains("api_key=dummy")));
         // When the provider rejects the first key.
-        let mut frame = chat.frame.clone();
+        let mut frame = session.frame.clone();
         frame.commands_processed += 1;
         frame.error = Some(Arc::new("API key rejected".to_owned().into()));
-        chat.update(frame, cx);
+        session.update(frame, cx);
     });
-    ui.chat(|chat, _, cx| {
+    ui.session(|session, _, cx| {
         // Then retrying keeps the draft and clears the secret on success.
-        assert_eq!(chat.panel(), Panel::Setup);
-        assert!(!chat.setup.configuring);
-        assert!(chat.error().is_some());
-        assert_eq!(chat.setup.key.read(cx).text, "dummy");
-        assert_eq!(chat.setup.endpoint.read(cx).text, "http://127.0.0.1/v1");
-        assert_eq!(chat.setup.model.read(cx).text, "local");
-        chat.setup
+        assert_eq!(session.panel(), Panel::Setup);
+        assert!(!session.setup.configuring);
+        assert!(session.error().is_some());
+        assert_eq!(session.setup.key.read(cx).text, "dummy");
+        assert_eq!(session.setup.endpoint.read(cx).text, "http://127.0.0.1/v1");
+        assert_eq!(session.setup.model.read(cx).text, "local");
+        session
+            .setup
             .key
             .update(cx, |f, cx| f.set("corrected".into(), cx));
-        assert!(setup_command(chat, cx).is_some_and(|s| s.contains("api_key=corrected")));
-        let mut frame = chat.frame.clone();
+        assert!(setup_command(session, cx).is_some_and(|s| s.contains("api_key=corrected")));
+        let mut frame = session.frame.clone();
         frame.commands_processed += 1;
         frame.error = None;
         frame.notice = Some(("已保存".into(), std::time::Instant::now()));
         frame.levels.provider.has_api_key = true;
-        chat.update(frame, cx);
-        assert_eq!(chat.panel(), Panel::Chat);
-        assert!(chat.setup.key.read(cx).text.is_empty());
-        assert_eq!(chat.composer.draft.read(cx).text, "第一条消息");
+        session.update(frame, cx);
+        assert_eq!(session.panel(), Panel::Session);
+        assert!(session.setup.key.read(cx).text.is_empty());
+        assert_eq!(session.composer.draft.read(cx).text, "第一条消息");
     });
 }
 
@@ -111,8 +113,8 @@ fn long_provider_list_scrolls_inside_settings_dialog(cx: &mut TestAppContext) {
     let dialog = ui.cx.debug_bounds("settings-dialog").unwrap();
     assert!(dialog.size.width <= px(640.));
     assert!((dialog.size.height - size.height * 0.85).abs() <= px(1.));
-    ui.chat(|chat, _, _| {
-        let scroll = &chat.provider_scroll;
+    ui.session(|session, _, _| {
+        let scroll = &session.provider_scroll;
         assert!(scroll.bounds().is_contained_within(&dialog));
         assert!(scroll.bounds().size.height > px(0.) && scroll.max_offset().y > px(0.));
     });
@@ -125,28 +127,28 @@ fn saving_model_returns_to_settings(cx: &mut TestAppContext) {
         d.show_settings(cx);
         d.show_section(Section::Models, cx);
         d.open_panel(Panel::Providers, cx);
-        let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
-        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
-        chat.setup.configuring = true;
+        let session = d.sessions.get_mut(&d.active.unwrap()).unwrap();
+        session.configure(oven_llm::ProviderName::DeepSeek, cx);
+        session.setup.configuring = true;
     });
     ui.step(|d, _, cx| {
         let id = d.active.unwrap();
-        let mut frame = d.chats[&id].frame.clone();
+        let mut frame = d.sessions[&id].frame.clone();
         frame.notice = Some(("已保存".into(), std::time::Instant::now()));
         frame.levels.provider.has_api_key = true;
         d.apply_frame(id, frame, cx);
         assert!(d.preferences.open);
         assert_eq!(d.preferences.section, Some(Section::Models));
-        assert!(!d.chats[&id].in_settings());
+        assert!(!d.sessions[&id].in_settings());
     });
 }
 
 #[gpui::test]
 fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
-    ui.chat(|chat, _, _| {
+    ui.session(|session, _, _| {
         // Given two models and an open model panel.
-        chat.frame.levels.models = ["openai/example", "deepseek/example"]
+        session.frame.levels.models = ["openai/example", "deepseek/example"]
             .into_iter()
             .map(|id| oven_app::ModelChoice {
                 id: id.into(),
@@ -154,8 +156,8 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
                 effort_support: Default::default(),
             })
             .collect();
-        chat.frame.levels.model = "openai/example".into();
-        chat.switch_panel(Panel::Models);
+        session.frame.levels.model = "openai/example".into();
+        session.switch_panel(Panel::Models);
     });
     ui.step(|desktop, _, cx| {
         // When settings opens a nested provider form.
@@ -165,19 +167,19 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
     });
     ui.step(|desktop, _, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
+        let session = desktop.sessions.get_mut(&active).unwrap();
         assert_eq!(desktop.preferences.section, Some(Section::Models));
-        let choice = chat.frame.levels.models[1].clone();
+        let choice = session.frame.levels.models[1].clone();
         desktop.activate_model(&choice, cx);
     });
     ui.step(|desktop, _, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert!(chat.in_settings());
-        assert_eq!(chat.panel(), Panel::Setup);
-        assert_eq!(chat.setup.preset, Some(oven_llm::ProviderName::DeepSeek));
-        assert_eq!(chat.setup.model.read(cx).text, "example");
-        assert_eq!(chat.frame.levels.model, "openai/example");
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert!(session.in_settings());
+        assert_eq!(session.panel(), Panel::Setup);
+        assert_eq!(session.setup.preset, Some(oven_llm::ProviderName::DeepSeek));
+        assert_eq!(session.setup.model.read(cx).text, "example");
+        assert_eq!(session.frame.levels.model, "openai/example");
         #[cfg(not(debug_assertions))]
         desktop.navigate_back(cx);
     });
@@ -194,34 +196,36 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
     });
     ui.step(|desktop, _, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
+        let session = desktop.sessions.get_mut(&active).unwrap();
         assert!(!desktop.preferences.open);
-        assert_eq!(chat.panel(), Panel::Providers);
-        chat.model.update(cx, |f, cx| f.set("example".into(), cx));
+        assert_eq!(session.panel(), Panel::Providers);
+        session
+            .model
+            .update(cx, |f, cx| f.set("example".into(), cx));
         desktop.open_panel(Panel::Models, cx);
     });
     ui.step(|desktop, w, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert_eq!(chat.panel(), Panel::Models);
-        assert!(chat.in_settings());
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert_eq!(session.panel(), Panel::Models);
+        assert!(session.in_settings());
         desktop.key(&key("enter"), w, cx);
-        assert_eq!(desktop.chats[&active].panel(), Panel::Models);
+        assert_eq!(desktop.sessions[&active].panel(), Panel::Models);
         desktop.key(&key("up"), w, cx);
         desktop.key(&key("enter"), w, cx);
-        let chat = &desktop.chats[&active];
-        assert_eq!(chat.panel(), Panel::Setup);
-        assert_eq!(chat.setup.provider.read(cx).text, "deepseek");
+        let session = &desktop.sessions[&active];
+        assert_eq!(session.panel(), Panel::Setup);
+        assert_eq!(session.setup.provider.read(cx).text, "deepseek");
         desktop.key(&key("escape"), w, cx);
-        assert_eq!(desktop.chats[&active].panel(), Panel::Models);
-        assert!(desktop.chats[&active].in_settings());
+        assert_eq!(desktop.sessions[&active].panel(), Panel::Models);
+        assert!(desktop.sessions[&active].in_settings());
         desktop.key(&key("escape"), w, cx);
     });
     ui.step(|desktop, _, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert_eq!(chat.panel(), Panel::Providers);
-        assert!(chat.in_settings());
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert_eq!(session.panel(), Panel::Providers);
+        assert!(session.in_settings());
         desktop.navigate_back(cx);
     });
     ui.step(|desktop, w, cx| {
@@ -240,21 +244,21 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
     });
     ui.step(|desktop, w, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
+        let session = desktop.sessions.get_mut(&active).unwrap();
         assert!(!desktop.preferences.open);
-        assert_eq!(chat.panel(), Panel::Models);
+        assert_eq!(session.panel(), Panel::Models);
         // Then backing out restores focus to the original model filter.
-        assert!(chat.model.read(cx).focus.is_focused(w));
+        assert!(session.model.read(cx).focus.is_focused(w));
         desktop.show_settings(cx);
         desktop.show_section(Section::Models, cx);
         desktop.open_panel(Panel::Providers, cx);
     });
     ui.step(|desktop, _, cx| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
-        assert!(chat.in_settings());
-        assert_eq!(chat.panel(), Panel::Providers);
-        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
+        let session = desktop.sessions.get_mut(&active).unwrap();
+        assert!(session.in_settings());
+        assert_eq!(session.panel(), Panel::Providers);
+        session.configure(oven_llm::ProviderName::DeepSeek, cx);
     });
     #[cfg(debug_assertions)]
     {
@@ -273,10 +277,10 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
     });
     ui.step(|desktop, _, _| {
         let active = desktop.active.unwrap();
-        let chat = desktop.chats.get_mut(&active).unwrap();
+        let session = desktop.sessions.get_mut(&active).unwrap();
         assert!(!desktop.preferences.open);
-        assert!(!chat.in_settings());
-        assert_eq!(chat.panel(), Panel::Models);
+        assert!(!session.in_settings());
+        assert_eq!(session.panel(), Panel::Models);
     });
 }
 
@@ -284,20 +288,22 @@ fn settings_navigation_restores_model_panel_and_focus(cx: &mut TestAppContext) {
 fn search_featured_provider_and_submit_defaults(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|desktop, _, cx| desktop.open_panel(Panel::Providers, cx));
-    ui.chat(|chat, w, cx| {
-        assert!(chat.provider_filter.read(cx).focus.is_focused(w));
-        chat.provider_filter
+    ui.session(|session, w, cx| {
+        assert!(session.provider_filter.read(cx).focus.is_focused(w));
+        session
+            .provider_filter
             .update(cx, |f, cx| f.set("MiMo".into(), cx));
     });
     ui.step(|desktop, w, cx| desktop.key(&key("enter"), w, cx));
-    ui.chat(|chat, _, cx| {
-        assert_eq!(chat.panel(), Panel::Setup);
-        assert_eq!(chat.setup.provider.read(cx).text, "xiaomi");
-        assert_eq!(chat.setup.model.read(cx).text, "mimo-v2.6-pro");
-        chat.setup
+    ui.session(|session, _, cx| {
+        assert_eq!(session.panel(), Panel::Setup);
+        assert_eq!(session.setup.provider.read(cx).text, "xiaomi");
+        assert_eq!(session.setup.model.read(cx).text, "mimo-v2.6-pro");
+        session
+            .setup
             .key
             .update(cx, |f, cx| f.set("example".into(), cx));
-        let args = setup_command(chat, cx).unwrap();
+        let args = setup_command(session, cx).unwrap();
         assert!(args.contains("base_url=https://api.xiaomimimo.com/v1"));
         assert!(args.contains("protocol=completions"));
     });
@@ -403,7 +409,7 @@ fn onboarding_minimum_window_skip_cancel_and_reopen(cx: &mut TestAppContext) {
         cx.simulate_path_prompt_response(|_| None);
         window.run_until_parked();
         view.update(&mut window, |s, cx| {
-            assert!(s.choosing_project() && s.active.is_none());
+            assert!(s.choosing_workspace() && s.active.is_none());
             s.guide_drop(&[], cx);
             assert!(s.error.is_some());
         });
@@ -420,13 +426,13 @@ fn onboarding_minimum_window_skip_cancel_and_reopen(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn onboarding_launch_with_project_only_prompts_for_missing_model(cx: &mut TestAppContext) {
+fn onboarding_launch_with_workspace_only_prompts_for_missing_model(cx: &mut TestAppContext) {
     use runtime::preferences::Onboarding;
     let mut ui = Ui::new(cx);
     ui.step(|s, _, cx| {
         s.start_onboarding(Onboarding::Welcome, cx);
         assert!(s.guide.is_none());
-        assert_eq!(s.active_chat().unwrap().panel(), Panel::Providers);
+        assert_eq!(s.active_session().unwrap().panel(), Panel::Providers);
     });
 }
 
@@ -435,27 +441,33 @@ fn provider_alternates_validate_switch_and_round_trip(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let primary = "https://primary.example/v1";
     let other = "https://other.example/v1";
-    ui.chat(|chat, _, cx| {
-        chat.frame.levels.provider.name = Some("deepseek".into());
-        chat.frame.levels.provider.base_url = Some(primary.into());
-        chat.frame.levels.provider.alternate_urls = vec![other.into()];
-        chat.configure(oven_llm::ProviderName::DeepSeek, cx);
-        chat.setup.key.update(cx, |f, cx| f.set("dummy".into(), cx));
+    ui.session(|session, _, cx| {
+        session.frame.levels.provider.name = Some("deepseek".into());
+        session.frame.levels.provider.base_url = Some(primary.into());
+        session.frame.levels.provider.alternate_urls = vec![other.into()];
+        session.configure(oven_llm::ProviderName::DeepSeek, cx);
+        session
+            .setup
+            .key
+            .update(cx, |f, cx| f.set("dummy".into(), cx));
     });
     ui.step(|d, w, cx| d.endpoint_action(Key::ActivateUrl, 0, w, cx));
-    ui.chat(|chat, _, cx| {
-        let args = chat.setup.arguments(cx).ok().unwrap();
+    ui.session(|session, _, cx| {
+        let args = session.setup.arguments(cx).ok().unwrap();
         let cfg = oven_app::parse_provider_setup(&args).unwrap();
         let toml = toml::to_string(&cfg).unwrap();
         let saved: oven_app::config::ProviderConfig = toml::from_str(&toml).unwrap();
         assert_eq!(saved.effective_base_url().as_deref(), Some(other));
         assert_eq!(saved.view().alternate_urls, [primary]);
-        chat.setup.alternates[0].update(cx, |f, cx| f.set(other.into(), cx));
-        assert_eq!(chat.setup.arguments(cx).unwrap_err().0, Key::DuplicateUrl);
+        session.setup.alternates[0].update(cx, |f, cx| f.set(other.into(), cx));
+        assert_eq!(
+            session.setup.arguments(cx).unwrap_err().0,
+            Key::DuplicateUrl
+        );
     });
     ui.step(|d, w, cx| d.endpoint_action(Key::RemoveUrl, 0, w, cx));
-    ui.chat(|chat, _, cx| {
-        let args = chat.setup.arguments(cx).ok().unwrap();
+    ui.session(|session, _, cx| {
+        let args = session.setup.arguments(cx).ok().unwrap();
         assert_eq!(
             oven_app::parse_provider_setup(&args)
                 .unwrap()

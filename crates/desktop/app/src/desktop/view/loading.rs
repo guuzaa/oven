@@ -44,7 +44,7 @@ impl Desktop {
         )
     }
 
-    pub(super) fn loading_chat(&self, w: &Window, cx: &App) -> Div {
+    pub(super) fn loading_session(&self, w: &Window, cx: &App) -> Div {
         let t = self.theme;
         let line = |width| {
             div()
@@ -80,7 +80,7 @@ impl Desktop {
                     .h(px(12.))
                     .rounded_full()
                     .id("loading-title")
-                    .aria_label(self.t(Key::LoadingChat))
+                    .aria_label(self.t(Key::LoadingSession))
                     .debug_selector(|| "loading-title".into())
                     .bg(rgb(t.selected)),
             );
@@ -93,7 +93,7 @@ impl Desktop {
             .inset_0()
             .occlude()
             .bg(rgb(t.page))
-            .debug_selector(|| "chat-skeleton".into())
+            .debug_selector(|| "session-skeleton".into())
             .child(pulse(skeleton, cx))
     }
 }

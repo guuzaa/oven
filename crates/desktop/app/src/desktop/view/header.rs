@@ -1,4 +1,4 @@
-use super::{Chat, Desktop, HoverMenu, Icon, Key, Panel, Tool, sidebar, ui};
+use super::{Desktop, HoverMenu, Icon, Key, Panel, Session, Tool, sidebar, ui};
 use crate::ui::bar;
 #[cfg(windows)]
 use gpui::WindowControlArea;
@@ -63,7 +63,7 @@ impl Desktop {
             .on_mouse_down(MouseButton::Left, ui::drag_titlebar)
     }
 
-    fn with_chat_title(&self, head: Div, c: &Chat, cx: &Context<Self>) -> Div {
+    fn with_session_title(&self, head: Div, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let title: SharedString = c.title(self.lang).into();
         let open = self.header_menu_open();
@@ -89,8 +89,8 @@ impl Desktop {
             open,
             theme: t,
             button: bar()
-                .id("chat-title")
-                .debug_selector(|| "chat-title".into())
+                .id("session-title")
+                .debug_selector(|| "session-title".into())
                 .aria_label(title)
                 .aria_expanded(open)
                 .text_size(px(ui::LABEL))
@@ -103,7 +103,7 @@ impl Desktop {
                     div()
                         .min_w_0()
                         .truncate()
-                        .debug_selector(|| "chat-title-label".into())
+                        .debug_selector(|| "session-title-label".into())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )
@@ -128,19 +128,21 @@ impl Desktop {
         self.theme.panel_header(inset)
     }
 
-    pub(super) fn header(&self, w: &Window, c: &Chat, cx: &Context<Self>) -> Div {
+    pub(super) fn header(&self, w: &Window, c: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let panel = c.background_panel();
-        let head = self.panel_header(w).debug_selector(|| "chat-header".into());
-        if matches!(panel, Panel::Chat | Panel::Files | Panel::Trace) {
+        let head = self
+            .panel_header(w)
+            .debug_selector(|| "session-header".into());
+        if matches!(panel, Panel::Session | Panel::Files | Panel::Trace) {
             let head = head
-                .when(!c.is_new_conversation(), |b| self.with_chat_title(b, c, cx))
+                .when(!c.is_new_session(), |b| self.with_session_title(b, c, cx))
                 .child(self.header_space());
-            if panel != Panel::Chat {
+            if panel != Panel::Session {
                 return head.child(self.panel_button(
-                    "conversation",
-                    self.t(Key::Conversation),
-                    Panel::Chat,
+                    "session",
+                    self.t(Key::Session),
+                    Panel::Session,
                     cx,
                 ));
             }
@@ -160,7 +162,7 @@ impl Desktop {
                 )
             })
             .when(!c.dock.open, |b| {
-                b.child(self.dock_toggle("toggle-workspace", cx))
+                b.child(self.dock_toggle("toggle-workbench", cx))
             })
         } else {
             let label = if panel == Panel::Setup {

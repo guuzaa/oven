@@ -1,9 +1,9 @@
 //! Fold deltas before publishing a snapshot. A watch receiver may skip frames.
-use super::{Row, RowKind};
+use super::{Block, BlockKind};
 use oven_app::{AnswerTool, StreamEvent, ToolCallId, ToolEvent};
 use std::{collections::HashMap, sync::Arc};
 
-impl Row {
+impl Block {
     // Keep the first event's time across subsequent deltas and redraws.
     pub(super) fn at(mut self, timestamp_ms: u64) -> Arc<Self> {
         self.timestamp_ms = Some(timestamp_ms);
@@ -15,12 +15,12 @@ impl Row {
 pub(super) struct Turn {
     pub model: Option<Arc<str>>,
     calls: HashMap<ToolCallId, usize>,
-    question: Option<Arc<Row>>,
+    question: Option<Arc<Block>>,
     pub end: Option<oven_client::TurnEnd>,
 }
 
 impl Turn {
-    pub fn tool(&mut self, rows: &mut Vec<Arc<Row>>, at: u64, event: &ToolEvent) {
+    pub fn tool(&mut self, rows: &mut Vec<Arc<Block>>, at: u64, event: &ToolEvent) {
         match event {
             ToolEvent::Started {
                 call_id,
@@ -31,13 +31,13 @@ impl Turn {
                 // The exclusive answer request carries the full structured question.
                 if name != AnswerTool::NAME {
                     self.calls.insert(*call_id, rows.len());
-                    let mut row = Row::tool(view.clone());
+                    let mut row = Block::tool(view.clone());
                     row.running = true;
                     rows.push(Arc::new(row));
                 }
             }
             ToolEvent::QuestionAsked { question, .. } => {
-                let mut row = Row::question(question.clone());
+                let mut row = Block::question(question.clone());
                 row.model.clone_from(&self.model);
                 self.question = Some(row.at(at));
             }
@@ -58,14 +58,14 @@ impl Turn {
                         rows.push(q);
                     }
                     if result.is_success()
-                        && let Some(reply) = Row::answer(result.output())
+                        && let Some(reply) = Block::answer(result.output())
                     {
                         rows.push(reply.at(at));
                         return;
                     }
                 }
                 let index = self.calls.remove(call_id).unwrap_or_else(|| {
-                    rows.push(Arc::new(Row::new(RowKind::Tool(name.clone()), "")));
+                    rows.push(Arc::new(Block::new(BlockKind::Tool(name.clone()), "")));
                     rows.len() - 1
                 });
                 let row = Arc::make_mut(&mut rows[index]);
@@ -83,27 +83,27 @@ impl Turn {
     }
 }
 
-pub(super) fn finish_stream(rows: &mut [Arc<Row>], duration: Option<u64>) {
+pub(super) fn finish_stream(rows: &mut [Arc<Block>], duration: Option<u64>) {
     if let Some(last) = rows.last_mut()
         && last.running
-        && matches!(last.kind, RowKind::Assistant | RowKind::Thinking(_))
+        && matches!(last.kind, BlockKind::Assistant | BlockKind::Thinking(_))
     {
         let row = Arc::make_mut(last);
         row.running = false;
-        if let RowKind::Thinking(ms) = &mut row.kind {
+        if let BlockKind::Thinking(ms) = &mut row.kind {
             *ms = duration;
         }
     }
 }
 
 impl Turn {
-    pub(super) fn stream(&self, rows: &mut Vec<Arc<Row>>, at: u64, event: &StreamEvent) {
+    pub(super) fn stream(&self, rows: &mut Vec<Arc<Block>>, at: u64, event: &StreamEvent) {
         let (kind, text) = match event {
             StreamEvent::ThinkingDone { duration_ms } => {
                 return finish_stream(rows, Some(*duration_ms));
             }
-            StreamEvent::ThinkingDelta { text } => (RowKind::Thinking(None), text),
-            StreamEvent::TextDelta { text } => (RowKind::Assistant, text),
+            StreamEvent::ThinkingDelta { text } => (BlockKind::Thinking(None), text),
+            StreamEvent::TextDelta { text } => (BlockKind::Assistant, text),
         };
         if text.is_empty() {
             return;
@@ -116,8 +116,8 @@ impl Turn {
         } else {
             // Very short thinking spans have no ThinkingDone event.
             finish_stream(rows, None);
-            let mut row = Row::new(kind, text);
-            if row.kind == RowKind::Assistant {
+            let mut row = Block::new(kind, text);
+            if row.kind == BlockKind::Assistant {
                 row.model.clone_from(&self.model);
             }
             row.running = true;
@@ -166,9 +166,9 @@ mod tests {
             },
         );
         assert!(snapshot[0].running);
-        assert_eq!(rows[0].kind, RowKind::Thinking(None));
+        assert_eq!(rows[0].kind, BlockKind::Thinking(None));
         assert!(!rows[0].running);
-        assert_eq!(rows[1].kind, RowKind::Assistant);
+        assert_eq!(rows[1].kind, BlockKind::Assistant);
         assert!(rows[1].running);
     }
 

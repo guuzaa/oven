@@ -6,11 +6,23 @@ from source. It shares the agent, provider settings,
 session format and tools with the CLI. Both clients use Rust 1.100.1 and the root
 `Cargo.lock`. Use `cargo test --workspace --locked` for the full workspace.
 
-Open **Settings → About Oven** to see the installed version and the first nine characters of the build commit when available. You can check for updates, visit the [website](https://oven.paulden.site) or open the [GitHub repository](https://github.com/guuzaa/oven) before opening a project.
+Open **Settings → About Oven** to see the installed version and the first nine characters of the build commit when available. You can check for updates, visit the [website](https://oven.paulden.site) or open the [GitHub repository](https://github.com/guuzaa/oven) before opening a workspace.
 
 Oven includes [JavaScript plugins](plugins.md). Enter `/plugins` in the composer to list plugins, then `/plugins inspect <id>` to review the source and capabilities before selecting **Approve and enable**. Use `/plugins reload` after edits and `/plugins disable <id>` to revoke approval.
 
 The default members keep GPUI out of CLI builds on other targets.
+
+## Workspaces, sessions and the workbench
+
+Oven is a task console. Open a folder as a **workspace** in the left sidebar.
+Select a **session** on the left. In the center, submit a task, queue more work,
+answer questions or approve actions. The sidebar shows which sessions are
+running or waiting. Open the **workbench** on the right to review the checklist,
+inspect changes or run a terminal alongside that session.
+
+Each input and response is a [logical page](desktop-markdown.md) made of ordered
+blocks. Long content can span several screenfuls. Scrolling and folding keep
+the same pages and source messages.
 
 ## Desktop menus
 
@@ -18,64 +30,64 @@ On macOS, use the system menu bar. On Windows, select **Oven** in the
 upper-left corner or press **F10**. Use ↑ and ↓ to move, Enter to choose
 and Esc to go back. Menus follow the language selected in Settings.
 
-- **File** opens projects, lists up to 12 recent projects and opens the current
+- **File** opens workspaces, lists up to 12 recent workspaces and opens the current
   folder in Finder, File Explorer or a terminal.
 - **Edit** acts on the focused field or selected text.
-- **View** controls the sidebar, usage panel, appearance and full screen.
-- **Chat** switches models and modes, attaches files and stops generation.
-  To rename a saved conversation, choose **Rename Chat** here or right-click
-  the chat in the sidebar. A blank name restores the original title.
-  Oven stores a custom title in the conversation’s `session_meta.title`
+- **View** controls the sidebar, workbench, usage panel, appearance and full screen.
+- **Session** switches models and modes, attaches files and stops generation.
+  To rename a saved session, choose **Rename Session** here or right-click
+  the session in the sidebar. A blank name restores the original title.
+  Oven stores a custom title in the session’s `session_meta.title`
   field. Renaming preserves the messages and last activity time. A read-only
-  conversation needs writer access before you can rename it. You can
-  rename an inactive chat from the sidebar if no other writer holds it.
+  session needs writer access before you can rename it. You can
+  rename an inactive session from the sidebar if no other writer holds it.
 - **Window** manages the application window. **Help** links to the guide,
   website, repository, release notes and issue tracker.
 
 **Oven → Check for Updates** opens About Oven and checks [oven.paulden.site](https://oven.paulden.site/latest) for the latest stable version.
 
-## Right workspace
+## Workbench
 
-Use the panel icon in the chat header, **View → Workspace**, or **⌘ Shift B**
+Use the panel icon in the session header, **View → Workbench**, or **⌘ Shift B**
 (**Ctrl Shift B** on Windows and Linux). Drag the left divider to resize the
-workspace. Narrow windows show it over the chat. Maximize fills the area
-beside the project sidebar. Click the exposed chat area or hide the workspace
-to return to the draft. Opening the model picker hides an overlapping workspace.
-The workspace and sidebar use the same spring animation. Panels move
+workbench. Narrow windows show it over the session. Maximize fills the area
+beside the workspace sidebar. Click the exposed session area or hide the workbench
+to return to the draft. Opening the model picker hides an overlapping workbench.
+The workbench and sidebar use the same spring animation. Panels move
 immediately when reduced motion is enabled or a question needs an answer.
 
-Oven remembers whether you opened or closed the sidebar and workspace, along
-with the widths you chose for the chat and workspace. These defaults apply
-on restart and to newly opened chats. A narrow window can temporarily limit
+Oven remembers whether you opened or closed the sidebar and workbench, along
+with the widths you chose for the session and workbench. These defaults apply
+on restart and to newly opened sessions. A narrow window can temporarily limit
 the widths. Opening search or the model picker leaves the saved layout alone.
-The welcome screen keeps the project sidebar visible until you open a project.
+The welcome screen keeps the workspace sidebar visible until you open a workspace.
 
-Each open chat keeps its own workspace and tabs while it stays in memory.
-On restart, an open workspace shows the tool launcher at normal size.
+Each open session keeps its own workbench and tabs while it stays in memory.
+On restart, an open workbench shows the tool launcher at normal size.
 Files, browser pages and terminals stay closed until you open them again.
 
-Questions and approvals leave the keyboard focused on the workspace while
-you edit a file or use the terminal. To respond by keyboard, hide the workspace
+Questions and approvals leave the keyboard focused on the workbench while
+you edit a file or use the terminal. To respond by keyboard, hide the workbench
 with **⌘ Shift B** (**Ctrl Shift B** on Windows and Linux).
 
 Select **+** for the launcher. Use ↑/↓ and Enter or press a letter while the
-launcher has focus. Typing in the chat, editor or terminal stays in that tool.
-With the workspace focused, Ctrl+Tab and Ctrl+Shift+Tab cycle through open tabs.
+launcher has focus. Typing in the session, editor or terminal stays in that tool.
+With the workbench focused, Ctrl+Tab and Ctrl+Shift+Tab cycle through open tabs.
 When space is tight, inactive tools shrink to icons. Hover to see their names.
 Closing the last tab returns to the launcher.
 
 | Key | Tool | What opens |
 | --- | --- | --- |
-| F | Files | Project folders and editable text files in separate tabs |
-| D | Changes | Edits recorded in this conversation, with a separate **Git diff** tab |
-| T | Terminal | An interactive shell in the project folder |
+| F | Files | Workspace folders and editable text files in separate tabs |
+| D | Changes | Edits recorded in this session, with a separate **Git diff** tab |
+| T | Terminal | An interactive shell in the workspace folder |
 | R | Trace | Recorded runs and token usage for this session |
 | K | Checklist | Live task status |
 | B | Browser | An HTTP or HTTPS address, including a local dev server |
 
-Hover over a completed tool step and select its workspace icon to see a
+Hover over a completed tool step and select its workbench icon to see a
 recorded change, a file or the captured result. Opening output does not
-rerun the command. The project shell is independent of agent commands.
+rerun the command. The workspace shell is independent of agent commands.
 Switching tabs or hiding the panel keeps the shell running. Closing its
 tab ends the shell. The terminal supports common control keys, scrollback,
 paste and copying the visible screen. It implements a subset of terminal
@@ -83,7 +95,7 @@ styling and input sequences.
 
 In **Files**, use ↑/↓ to select an entry or Home/End to jump to the first
 or last entry. Enter or → opens it. Use ← or Backspace to return to the
-parent folder. Hover over a file tab to see its project-relative path.
+parent folder. Hover over a file tab to see its workspace-relative path.
 
 Oven opens regular UTF-8 text files up to 256 KiB and skips symbolic links.
 New lines and pasted text follow the first line ending in the file (LF or
@@ -97,22 +109,22 @@ asks before discarding edits. Press Esc to keep editing.
 it opens the system browser. Enter a complete URL or a local address such
 as `localhost:3000`. Bare addresses use HTTP. On macOS and Windows, open
 **Settings → Integrations → Browser** to manage [agent access to the
-workspace browser](desktop-browser.md). The Plugins page links there too.
+workbench browser](desktop-browser.md). The Plugins page links there too.
 
-Enabled plugins can add [command panels](plugins.md#desktop-workspace-panels)
+Enabled plugins can add [command panels](plugins.md#desktop-workbench-panels)
 to the same launcher.
 
 ## Token usage
 
 Select **Usage** beside **Settings** at the bottom of the sidebar.
 Even with the sidebar hidden, you can open the usage panel with
-**⌘ Shift U** on macOS or **Ctrl Shift U** on Windows. No project needs to be open.
+**⌘ Shift U** on macOS or **Ctrl Shift U** on Windows. No workspace needs to be open.
 
-The panel shows [local token usage](../README.md#token-usage) across projects.
+The panel shows [local token usage](../README.md#token-usage) across workspaces.
 Use the arrow keys to select the last 7 days, 30 days, year (365 days), or all history. Models are
 ranked by total tokens. The bar and percentage show each model’s share.
 Hover over a shortened count (K, M, B, T, P, E) for the exact token count.
-Press **R** to refresh the snapshot and **Esc** to return to the conversation.
+Press **R** to refresh the snapshot and **Esc** to return to the session.
 
 ## Install the desktop preview
 
@@ -135,8 +147,8 @@ export PATH="/Applications/Oven.app/Contents/Helpers:$PATH"
 
 On Windows leave **Add the Oven CLI to my PATH** checked. The default CLI
 location is `%LOCALAPPDATA%\Programs\Oven\bin\oven.exe`.
-Reopen the terminal and run `oven --version`. From a project directory,
-`oven desktop` opens the desktop app and `oven tui` opens the terminal chat.
+Reopen the terminal and run `oven --version`. From a workspace directory,
+`oven desktop` opens the desktop app and `oven tui` opens the terminal session.
 See [launch options](oven-cli.md#mode-selection) for custom installations.
 
 On Linux, download the [standalone CLI](../README.md#install) or build
@@ -163,23 +175,23 @@ download replaces the previous pending package.
 
 On macOS, Oven needs write access to the
 folder containing Oven.app. Linux source builds require a manual rebuild.
-Back up the user folder `~/.oven` and project-local `.oven` directories first.
-After upgrading, open the same project and check an existing conversation
+Back up the user folder `~/.oven` and workspace-local `.oven` directories first.
+After upgrading, open the same workspace and check an existing session
 and its attachments.
 
 **Uninstall.** Quit Oven. On macOS remove Oven.app and its PATH line.
 On Windows use Installed apps.
 Removing the desktop package also removes the bundled CLI. Keep the user
-and project data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
+and workspace data for the standalone CLI or a later installation. Those directories can contain API keys and private history.
 
-**Shared conversations.** Open a running conversation in the sidebar to
+**Shared sessions.** Open a running session in the sidebar to
 follow live output. The first client controls sending, cancellation and
 approvals. When it leaves, the longest-connected reader takes control.
-Switching chats sends any commands you already submitted before leaving
+Switching sessions sends any commands you already submitted before leaving
 the previous session. Unsent drafts and attachments stay local. The sidebar
 continues to show running tasks and pending approvals. Completed terminal
-chats appear in project history even while the terminal remains open.
-If a connection fails, select the cached chat again to retry with your
+sessions appear in workspace history even while the terminal remains open.
+If a connection fails, select the cached session again to retry with your
 draft intact. Browsing the sidebar does not hold a session open. If everyone
 leaves during a turn, reopen it within **60 seconds** to continue. After that Oven cancels unfinished work. An idle
 session closes immediately. See [sharing a session](oven-cli.md#sharing-an-interactive-session)
@@ -206,31 +218,31 @@ You can change it later in **Settings → General → Language**.
    to that endpoint, which may incur a small charge. On success Oven saves
    the provider in `~/.oven/config.toml`, shared with the CLI. If the request
    fails, you can correct the values and retry. **Skip** continues to the
-   project picker without saving the form.
-2. Select **Open project** (打开项目), drop a folder or choose a recent
-   project. Use **⌘O** on macOS or **Ctrl+O** on Windows and Linux.
+   workspace picker without saving the form.
+2. Select **Open workspace** (打开工作区), drop a folder or choose a recent
+   workspace. Use **⌘O** on macOS or **Ctrl+O** on Windows and Linux.
    Choose a trusted folder where Oven can read and write files and run
    commands. Canceling the picker keeps this step open.
 
-A configured CLI user starts at project selection. An existing desktop
+A configured CLI user starts at workspace selection. An existing desktop
 installation keeps its normal startup behavior. **Set up later** dismisses
-the guide. Before opening a project you can return through **Settings →
+the guide. Before opening a workspace you can return through **Settings →
 Model settings → Open setup guide**. Oven remembers the setup step in
 `~/.oven/desktop-layout.toml`. Unsubmitted credentials are discarded on exit.
 
-### Opening a project
+### Opening a workspace
 
 By default, Desktop reopens at its previous window size and shows the
-saved chat that was selected when you quit. The terminal command
-`oven --continue` can open a different chat. If the selected chat was empty
-or has been deleted, Desktop starts a new chat. A different folder supplied
-on the command line opens a new chat in that folder.
+saved session that was selected when you quit. The terminal command
+`oven --continue` can open a different session. If the selected session was empty
+or has been deleted, Desktop starts a new session. A different folder supplied
+on the command line opens a new session in that folder.
 
-Turn off **Settings → General → Restore window size and last open chat on startup**
-to use the default window size and start a new chat in the specified folder
-or the most recent available desktop project. To switch projects in a new
-chat, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
-the project's `.oven.toml`, memory and configured integrations.
+Turn off **Settings → General → Restore window size and last open session on startup**
+to use the default window size and start a new session in the specified folder
+or the most recent available desktop workspace. To switch workspaces in a new
+session, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
+the workspace's `.oven.toml`, memory and configured integrations.
 
 If prompted, choose a provider and enter an API key. Review the model ID
 and base URL before choosing **Save and use**. This activates the model
@@ -239,7 +251,7 @@ button below the draft to switch later. If setup fails, correct the fields
 and choose **Retry**. Oven scrolls to the first invalid field. Tab and
 Shift+Tab keep the focused field in view. The form keeps your entries while
 it stays open and clears the API key on success or when you leave the form.
-The message draft stays in the chat.
+The message draft stays in the session.
 
 If the model list request returns HTTP 401 or 403, Oven keeps the previous
 configuration and highlights the key field. Check the endpoint, key and
@@ -251,7 +263,7 @@ Open **Settings → Environment** to see the shell, Git, ripgrep and Cargo
 paths visible to the desktop process. This checks executable files without
 running them. On macOS, Oven adds standard system, Homebrew and user Cargo
 directories to Finder's PATH. Windows uses PowerShell. Restart the app after
-changing its launch environment. Missing optional tools do not block chat.
+changing its launch environment. Missing optional tools do not prevent you from starting a session.
 
 Below the input, **Context** shows the share of the model window used by
 the latest response (input plus output). **Cache hit** is the share of input
@@ -259,11 +271,11 @@ tokens read from cache. Output tokens per second use the full model request
 time, including retries and excluding tool execution. The rate updates when
 a step finishes. Missing timing or window information appears as a dash.
 
-Choose **Workspace → Trace** to see the recorded runs for a chat.
+Choose **Workbench → Trace** to see the recorded runs for a session.
 The timeline shows turns, model requests and tool calls on a shared time
 axis, including overlapping work. The strip above it divides wall time into
 model, tool and other time. Hover a segment for exact durations. Narrow
-workspaces place timing bars below each event. **Slowest** compares call
+workbenches place timing bars below each event. **Slowest** compares call
 durations from a common zero. **Failures** includes rejected calls.
 
 **Live turn** follows the current turn while it runs. Scroll up to pause
@@ -295,24 +307,24 @@ unknown**. Token counts then reflect only recorded responses.
 See the [desktop evaluation cases](../evals/desktop/README.md) for the
 repeatable tasks and batch cost report.
 
-## Project memory
+## Workspace memory
 
-Open **Settings → Project memory** to search the active project's notes
+Open **Settings → Workspace memory** to search the active workspace's notes
 by ID, summary, content or source. Combine search with **All**, **Current**
 or **Outdated**. The counter shows matches and the total number of notes.
 Select a note to inspect its location
 and source, edit the summary and text, then choose **Save** or press ⌘S
 on macOS or Ctrl+S on Windows. **Mark as outdated** requires a second
 click and keeps the file. **Cancel** discards the edit. Leaving the panel
-retains the editor in that chat until you return or close the window.
+retains the editor in that session until you return or close the window.
 
-Use **Import instructions** for project rules you endorse or **Import
+Use **Import instructions** for workspace rules you endorse or **Import
 reference** for historical material. Pick one UTF-8 file up to 256 KiB.
 Review and edit the preview before saving. The summary is limited to
 120 characters and the body to 4,000. Instructions become preferences and
-references become facts. The saved source is project-relative for files
-under the project and otherwise includes the full path. Review this before
-sharing the project memory directory. Cancel leaves the source and store
+references become facts. The saved source is workspace-relative for files
+under the workspace and otherwise includes the full path. Review this before
+sharing the workspace memory directory. Cancel leaves the source and store
 untouched.
 
 **Reload** scans `.oven/memory` again. Saving checks the note against
@@ -321,13 +333,13 @@ cancel and reload. The editor only lists workspace notes. When the runtime
 profile omits memory, the editor builds its own workspace index on the
 first save. Editing a note leaves the runtime profile unchanged.
 
-When an Agent chat is idle, **Summarize and extract notes** asks for
+When an Agent session is idle, **Summarize and extract notes** asks for
 confirmation before calling the current model. This can incur costs.
 Oven continues with a summary and retains the original session. During
 compaction the model can suggest up to three verified facts, including
 decisions, rationale and failed approaches. Extraction is optional.
 
-When the model supplies project paths, Oven records up to eight tracked
+When the model supplies workspace paths, Oven records up to eight tracked
 files and the current HEAD commit. Opening the note compares those files
 with that revision, including local edits. A difference prompts review.
 It does not prove the note is wrong. The recorded revision is the baseline
@@ -336,7 +348,7 @@ Notes without references have no automatic comparison.
 
 ## Desktop controls
 
-**Settings → General** controls the mode for new chats, light, dark or
+**Settings → General** controls the mode for new sessions, light, dark or
 system appearance, message font size and how completed work steps and
 intermediate replies appear. Oven saves these preferences, the interface
 language and panel layout in `~/.oven/desktop-layout.toml`. The keys go at
@@ -356,18 +368,23 @@ workspace_width = 400.0
 chat_width = 880.0
 ```
 
+The existing preference keys remain valid. `sidebar_open` controls the left
+sidebar. `workspace_open` and `workspace_width` control the right workbench,
+and `chat_width` sets the width of the session. The recent workspace list
+still uses `desktop-projects.json`.
+
 On exit, Desktop saves `window_width` and `window_height` in the same file.
-For a saved chat, it also records `last_project` and `last_session`. Turning
+For a saved session, it also records `last_project` and `last_session`. Turning
 off restoration clears those four values on exit.
 
-Missing settings use the defaults. A project's `.oven.toml` cannot override
+Missing settings use the defaults. A workspace's `.oven.toml` cannot override
 desktop preferences.
 Use **Settings → General → Language** to switch immediately.
 Messages, tool output and backend diagnostics keep their original text.
 
-Pick **Agent**, **Plan** or **Ask** in a new conversation or open the mode
+Pick **Agent**, **Plan** or **Ask** in a new session or open the mode
 menu beside the model. Use ↑/↓ and Enter to choose, or Esc to dismiss.
-Agent and Plan can edit files and run commands. Ask can read the project
+Agent and Plan can edit files and run commands. Ask can read the workspace
 and requests confirmation for command execution.
 
 ### Keyboard shortcuts
@@ -389,21 +406,21 @@ The following table lists defaults.
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Open a folder | ⌘O | Ctrl+O |
-| Reveal project in Finder or File Explorer | ⇧⌘R | Ctrl+Shift+R |
+| Reveal workspace in Finder or File Explorer | ⇧⌘R | Ctrl+Shift+R |
 | Select a model | ⌘L | Ctrl+L |
 | Attach files | ⇧⌘I | Ctrl+Shift+I |
-| Show or hide the workspace | ⇧⌘B | Ctrl+Shift+B |
+| Show or hide the workbench | ⇧⌘B | Ctrl+Shift+B |
 | Toggle full screen | ⌃⌘F | F11 |
 | Open help | ⇧⌘/ | F1 |
 | Open settings | ⌘, | Ctrl+, |
 | Save in Settings → User configuration | ⌘S | Ctrl+S |
-| New chat in the current project | ⌘N | Ctrl+N |
-| Show or hide the sidebar when no draft text is selected | ⌘B | Ctrl+B |
+| New session in the current workspace | ⌘N | Ctrl+N |
+| Show or hide the workspace sidebar when no draft text is selected | ⌘B | Ctrl+B |
 | Bold, italicize or mark selected draft text as inline code | ⌘B, ⌘I, ⌘E | Ctrl+B, Ctrl+I, Ctrl+E |
 | Strike through selected rich text | ⇧⌘X | Ctrl+Shift+X |
 | Toggle numbered, bulleted or task lists in rich text | ⇧⌘7, ⇧⌘8, ⇧⌘9 | Ctrl+Shift+7, Ctrl+Shift+8, Ctrl+Shift+9 |
 | Indent or outdent a list item and its children | Tab, Shift+Tab | Tab, Shift+Tab |
-| Find a project or chat | ⌘F | Ctrl+F |
+| Find a workspace or session | ⌘F | Ctrl+F |
 | Send a compact draft or open the selected search result | Enter | Enter |
 | Send an expanded draft | ⌘Enter | Ctrl+Enter |
 | Insert a line break | Shift+Enter | Shift+Enter |
@@ -427,29 +444,29 @@ Each field keeps up to 100 steps in memory, with a 2 MiB limit per undo
 or redo stack. Sending a draft or switching to a new question resets the
 corresponding field's history. API key fields disable copy, cut and history.
 
-The **Projects** sidebar groups open and saved chats under their folders.
+The **Workspaces** sidebar groups open and saved sessions under their folders.
 Click a folder to expand or collapse it. Several folders can stay open at
-once. Click a chat to resume it, or hover over a folder and click the new
-chat icon. Running chats and pending questions show their status beside
-the title. Other chats show the time since their last activity.
+once. Click a session to resume it, or hover over a folder and click the new
+session icon. Running sessions and pending questions show their status beside
+the title. Other sessions show the time since their last activity.
 
-Each folder starts with six chats, with pinned chats first. The selected
-chat, running chats and chats awaiting a reply stay visible even if this
+Each folder starts with six sessions, with pinned sessions first. The selected
+session, running sessions and sessions awaiting a reply stay visible even if this
 takes more than six rows. Choose **More** to see the next six. Searching
-includes chats you haven't expanded with **More**.
+includes sessions you haven't expanded with **More**.
 
-Pin a blank chat to keep it when switching conversations. Until its first
+Pin a blank session to keep it when switching sessions. Until its first
 save, the pin lasts only in the current window. After Oven saves the first
 turn, the pin survives restarts even if the turn finished in the background.
-You can delete a completed background chat directly from the sidebar once
+You can delete a completed background session directly from the sidebar once
 other clients have released it.
 
-Use the filter icon to search projects and conversation titles, including
-collapsed folders. Type a query, use ↑/↓ to select a chat and press Enter
+Use the filter icon to search workspaces and session titles, including
+collapsed folders. Type a query, use ↑/↓ to select a session and press Enter
 to open it. Enter defaults to the first match. Shift+F10 opens the selected
-chat’s menu. In chat, project and message menus, use ↑/↓ or Tab to choose
+session’s menu. In session, workspace and message menus, use ↑/↓ or Tab to choose
 an action, Enter to activate it and Esc to dismiss the menu. Esc in the
-search field clears the filter and restores the project list's previous
+search field clears the filter and restores the workspace list's previous
 scroll position. If search opened a hidden sidebar, it hides again when
 you leave search.
 
@@ -472,10 +489,10 @@ expanded editor to edit the source with all markers visible. Choose it
 again to return to rich text. Both views send the same Markdown source.
 
 Use **Expand editor** in the upper right to float the draft over the
-conversation up to its header. The editor and the Git and token usage bar
+session up to its header. The editor and the Git and token usage bar
 use solid white backgrounds in light mode and the current page color in dark mode.
 The editor keeps its width and bottom edge, with the formatting toolbar
-visible above the text. The sidebar and workspace stay in place. Expanding
+visible above the text. The sidebar and workbench stay in place. Expanding
 and collapsing respect the system setting for reduced motion.
 
 In rich text, type `[]`, `[ ]` or `【】` at the start of a line followed by
@@ -497,7 +514,7 @@ Windows and Linux. **Esc** returns to the compact draft. Both views share
 the selection, attachments and undo history.
 
 Select text in an answer and choose **Quote** to insert it at the draft
-caret and focus the composer. The conversation stays in place so you can
+caret and focus the composer. The session stays in place so you can
 quote more passages and type between them before sending. Each quote
 includes the full selection, even when its preview is short.
 
@@ -526,22 +543,22 @@ For backup, keep the [attachment directory](image-input.md) with the JSONL file.
 
 Other files add a path reference to the message. Choosing a file from
 `@` completions also inserts a path, including for an image. The agent can
-use tools to read the file if it has access. Files inside the project use
-relative paths. For files outside the project, the full path goes into
-the message and chat history. Hover over a file to check its path.
+use tools to read the file if it has access. Files inside the workspace use
+relative paths. For files outside the workspace, the full path goes into
+the message and session history. Hover over a file to check its path.
 
 The folder-plus icon opens a directory picker. The desktop remembers up
-to 12 recent projects in `~/.oven/desktop-projects.json`. If there is room,
-the sidebar also lists up to six recent CLI projects. Switching between
-live chats retains their drafts. When a new chat or a renamed chat has the
-same title as another chat in the project, Oven appends the first available
+to 12 recent workspaces in `~/.oven/desktop-projects.json`. If there is room,
+the sidebar also lists up to six recent CLI workspaces. Switching between
+live sessions retains their drafts. When a new session or a renamed session has the
+same title as another session in the workspace, Oven appends the first available
 number, for example `Review(1)` or `Review(2)`.
 
-Choose **⋯ → Delete all project chats** beside a project to remove all its chats, branches,
-drafts and chat attachments after confirmation. This includes saved chats
-hidden by the filter. Project files and project memory stay in place.
-Wait for active turns to finish and close other clients writing to these chats.
-Switch back to any read-only chats before retrying. If another writer blocks
+Choose **⋯ → Delete all workspace sessions** beside a workspace to remove all its sessions, branches,
+drafts and session attachments after confirmation. This includes saved sessions
+hidden by the filter. Workspace files and workspace memory stay in place.
+Wait for active turns to finish and close other clients writing to these sessions.
+Switch back to any read-only sessions before retrying. If another writer blocks
 deletion, your drafts and attachments remain available.
 
 In a reply, double-click a word or triple-click a line. Keep the button down
@@ -552,25 +569,25 @@ code blocks and table cells. After clicking text, press **⌘A** on macOS or
 clear the selection. Copied table cells are separated by tabs.
 
 Right-click a message to copy it or a selected passage. Copying a selection
-in the conversation or a diff clears the highlight and briefly shows **Copied**.
+in the session or a diff clears the highlight and briefly shows **Copied**.
 In an editable field, copying keeps the selection. Right-click to paste,
 or select text to also see Cut and Copy. Choose
-**Branch from here** below a saved answer to start a new chat ending with
+**Branch from here** below a saved answer to start a new session ending with
 that answer, even while a later response is streaming.
 
 To revise your own input, wait for the response to finish, choose **Edit and resend**
-beside the message, and edit it in the chat input. Choose **Confirm** or press
-Enter to replace the message in the same chat and remove all later messages.
+beside the message, and edit it in the session input. Choose **Confirm** or press
+Enter to replace the message in the same session and remove all later messages.
 Choose **Back** or press Esc to cancel. Both actions restore any draft and
 attachments you had in the input. The revised prompt keeps its original
-images. If the first model request fails, Oven restores the original conversation.
-If a later request fails after tools have run, the conversation keeps those
-completed steps. Editing or branching does not undo changes to project files.
+images. If the first model request fails, Oven restores the original session.
+If a later request fails after tools have run, the session keeps those
+completed steps. Editing or branching does not undo changes to workspace files.
 
 Scroll up to read earlier messages and use the jump button to return to
 the latest reply. Click a tool summary for details. The copy button
 copies the original message. Code blocks show the language when supplied
-and have their own copy button. Use Page Up and Page Down in the conversation
+and have their own copy button. Use Page Up and Page Down in the session
 or file list. During a pending request these keys scroll the question.
 Hold Shift to scroll the options independently.
 
@@ -583,11 +600,11 @@ the answer to read it again. **Export Markdown** saves the full original
 answer to a new file, including code fences and image references. It skips
 tool output and thinking. Collapsing only changes the view.
 
-Click a project file link such as `[Notes](docs/notes.md)` or an inline
-code path such as `src/main.rs` to open it in the workspace editor. The
-usual project boundary, size and text file checks apply.
+Click a workspace file link such as `[Notes](docs/notes.md)` or an inline
+code path such as `src/main.rs` to open it in the workbench editor. The
+usual workspace boundary, size and text file checks apply.
 
-Markdown images can refer to a PNG or JPEG inside the project or to
+Markdown images can refer to a PNG or JPEG inside the workspace or to
 `asset:<digest>` for an image attached to the current session. For HTTP and
 HTTPS images, review the host and choose **Load image** to contact it.
 Oven skips redirects. Click a rendered image to enlarge it.
@@ -601,7 +618,7 @@ refreshes from saved history when the turn settles.
 
 When Oven asks a question, click a response,
 use the arrow keys and Enter, or type a free answer. Approvals require
-an explicit choice. Returning to a waiting chat brings its request back
+an explicit choice. Returning to a waiting session brings its request back
 into view. An unaccepted response keeps its draft until the request ID
 changes. Holding Enter or Esc does not repeat submission or cancellation.
 During composition the input method handles Esc. Clear an active search or
@@ -618,7 +635,7 @@ counts and the copied diff. Files with only failed attempts have no copy
 button. Full writes show the
 supplied contents as additions. Counts include every edit to the same line.
 Choose **Changes → Git diff** for a separate snapshot of tracked changes
-under the project directory relative to HEAD. This includes staged and
+under the workspace directory relative to HEAD. This includes staged and
 unstaged work, shell commands and edits made outside Oven. Untracked files
 are excluded. Git and an initial commit are required. Use **Reload** to
 refresh and **Copy** for the entire patch. Git represents binary changes
@@ -640,7 +657,7 @@ use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
 Esc goes back one level.
 
-You can change the language before opening a project. With a project open, expand a provider under
+You can change the language before opening a workspace. With a workspace open, expand a provider under
 **Model settings** to switch models. The current provider appears first.
 **Select a model** searches across providers and accepts a full model ID.
 
@@ -665,7 +682,7 @@ off automatic compaction. You can still use `/compact`.
 
 The form loads when you first open this page. Switching sections keeps
 your edits while Settings stays open. Save to apply these defaults to new
-chats. The form preserves comments and unrelated settings. If the same
+sessions. The form preserves comments and unrelated settings. If the same
 values changed on disk, use **Reload** to discard the form edits and read
 the current file.
 
@@ -691,15 +708,15 @@ The root Cargo workspace groups four crates under [`crates/desktop/`](../crates/
 Within `app/`, the source is organized by responsibility.
 
 - `src/main.rs` starts GPUI and arranges shutdown.
-- `src/runtime/` owns Tokio workers, project lookup and preference storage.
+- `src/runtime/` owns Tokio workers, workspace lookup and preference storage.
   Each worker publishes command results and the first update after an idle
   period immediately. During a burst it batches subsequent events until
   16 ms after the previous snapshot. Commands and shutdown can interrupt
   this wait.
-- `src/model/` projects events and saved history into messages, file
+- `src/model/` projects events and saved history into pages of blocks, file
   changes and requests without GPUI dependencies.
-- `src/desktop/` manages focus, navigation, per-chat state and commands.
-  Its `view/` modules render the sidebar, conversation, settings and diffs.
+- `src/desktop/` manages focus, navigation, per-session state and commands.
+  Its `view/` modules render the sidebar, session, settings and diffs.
 - `src/ui/` connects the input field and native preferences to the shared theme.
 
 ## Build and test
@@ -721,7 +738,7 @@ pending request. It runs as part of `cargo test` without a model request.
 
 The loopback model test starts with an empty home. It exercises a failed
 setup, a corrected provider URL, model selection, a question across two
-chats, streaming, writer exclusion, restore, cancellation and a follow-up.
+sessions, streaming, writer exclusion, restore, cancellation and a follow-up.
 It verifies that a rejected replacement leaves the saved configuration and
 working model intact. It also closes a worker during a streaming response, checks the cancelled
 trace and reopens the saved session. The lag test overflows the bounded
@@ -738,8 +755,8 @@ Run one scenario with `cargo test -p oven-desktop scenarios::language`.
 Run `cargo test --locked -p oven-desktop scenarios::stability` in the default
 debug profile. GPUI records element selectors only with debug assertions.
 Most [stability tests](../crates/desktop/app/tests/scenarios/stability.rs)
-drive an in-memory chat through controlled updates. File suggestions use an
-isolated project and the real file index. The resize test covers 780 × 580,
+drive an in-memory session through controlled updates. File suggestions use an
+isolated workspace and the real file index. The resize test covers 780 × 580,
 1080 × 760 and 1440 × 900 in Chinese and English with both themes.
 
 For a jump that disappears before the next action, start a
@@ -752,22 +769,22 @@ colors and GPU flicker in a native window.
 
 | Test | What it verifies |
 | --- | --- |
-| `onboarding_verifies_before_saving_and_restores_project` | First launch, rejected and corrected credentials, project selection and restart |
-| `headless_first_chat` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history, branching and editing in place |
-| `restore_session_memory` | Loading a format-2 conversation and retaining unsaved note edits across sections |
+| `onboarding_verifies_before_saving_and_restores_project` | First launch, rejected and corrected credentials, workspace selection and restart |
+| `headless_first_session` | A rejected key, corrected setup, selection of a second model, a partial streamed reply, a single submission, saved history, branching and editing in place |
+| `restore_session_memory` | Loading a format-2 session and retaining unsaved note edits across sections |
 | `settings_and_extensions` | Changing and restoring the default mode, preserving configuration drafts, and navigating MCP and skill editors |
-| `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a chat |
+| `invalid_project_fails_to_open` | A malformed configuration reports an error without opening a session |
 | `review_a_fix_after_discussing_an_image` | Image history, a follow-up, model switching and a plugin review that reads the edited CSS |
-| `remove_an_old_project_without_deleting_source_files` | Cancel and confirm deletion, preserving project files and unrelated conversations |
-| `default_mode_applies_to_new_chats_after_restart` | A new chat uses the saved default mode |
+| `remove_an_old_project_without_deleting_source_files` | Cancel and confirm deletion, preserving workspace files and unrelated sessions |
+| `default_mode_applies_to_new_sessions_after_restart` | A new session uses the saved default mode |
 | `switch_interface_languages_without_translating_user_content` | Switching languages preserves a draft, cancellation and restart preserve the selected language |
 
-The first-chat server listens on loopback and uses dummy credentials.
+The first-session server listens on loopback and uses dummy credentials.
 It waits for the test to observe the partial reply before streaming the
 remainder. The test checks that the composer docks once and stays in place
 as the completed reply moves into history.
 The native `--window-check` entry point only verifies that a packaged app
-opens its project and shuts down its workers.
+opens its workspace and shuts down its workers.
 
 Run `cargo test --locked -p oven-desktop benchmark_scenes` to exercise the
 [render benchmark](../crates/desktop/app/benches/render/mod.rs) in a
@@ -782,7 +799,7 @@ cargo bench --locked -p oven-desktop --bench render
 cargo bench --locked -p oven-desktop --bench render -- --language ja
 ```
 
-The script creates a temporary home and project. It requests 24 redraws
+The script creates a temporary home and workspace. It requests 24 redraws
 100 ms apart for each scene. The `draft` scene keeps a 500-line multilingual
 draft in the input. A separate GPUI test checks caret visibility.
 In `reading`, a reply grows by 20 paragraphs
@@ -792,22 +809,22 @@ one paragraph per update for `stream`, then appends one row per update to a
 5,000-row, three-column Markdown table for `table`. Both scenes check that
 the last item stays visible. The `notes` scene opens 1,000 workspace notes.
 The GPUI pagination test separately verifies that appending 16 paragraphs
-keeps an earlier page visible. The final `search` scene switches between the first and last of
-5,000 matching chats. It verifies both the selection and the scroll position.
-These chats exist only in the test window. Keep the window visible and avoid
+keeps an earlier render slice visible. The final `search` scene switches between the first and last of
+5,000 matching sessions. It verifies both the selection and the scroll position.
+These sessions exist only in the test window. Keep the window visible and avoid
 mouse movement during the run.
 
 Startup timings run from entry to Rust `main` to
-the first GPUI paint and the first paint with an active project. They can
+the first GPUI paint and the first paint with an active workspace. They can
 coincide when the session loads while the native window is being created.
-The fixture supplies an explicit project and a saved UI language. Use
+The fixture supplies an explicit workspace and a saved UI language. Use
 `--language en`, `--language ja` or `--language ko` to change the default
 `zh-CN`. The message and note data stay the same across languages. The launch
 breakdown separates setup, GPUI platform initialization, waiting for
 preferences and setting bounds, and native window creation. Background
 work overlaps these intervals. This includes font resolution and, on macOS,
-Metal device discovery. The desktop loads recent projects and scans saved
-chat titles during window creation. The project list can appear before the
+Metal device discovery. The desktop loads recent workspaces and scans saved
+session titles during window creation. The workspace list can appear before the
 titles finish loading.
 
 Frame timings run from desktop render through the final GPUI paint callback,
@@ -816,12 +833,12 @@ layout and prepaint up to the probe. Paint covers the remaining time through
 the probe’s paint callback. Each phase has its own median. The mode command
 timer starts when the fixture requests a new mode and ends when a frame
 with that mode reaches the paint callback, including the worker round trip.
-The notes opening timer starts when the fixture selects Project memory
+The notes opening timer starts when the fixture selects Workspace memory
 and stops at the first paint after the scan succeeds. This includes loading
 the 1,000 files, unlike the subsequent steady-state `notes` redraws.
 
 For each incremental update, `stream` measures
-the redraw, `stream-work` adds the time to apply the update to the chat, and
+the redraw, `stream-work` adds the time to apply the update to the session, and
 `stream-latency` includes the wait for the next frame. The `table`,
 `table-work` and `table-latency` timings follow the same rules. For all seven scenes,
 the median and p95 skip the first two frames. Total time includes every redraw.
@@ -840,20 +857,20 @@ To measure just the CPU cost of paginating a growing Markdown reply, run
 the following test. It works without a visible window.
 
 ```sh
-cargo test --locked --release -p oven-desktop measure_streaming_pages -- --ignored --nocapture
+cargo test --locked --release -p oven-desktop --bin oven-desktop measure_streaming_slices -- --ignored --nocapture
 ```
 
-The test compares parsing the entire reply with updating the existing pages
+The test compares parsing the entire reply with updating the existing render slices
 after each character. It reports the mean per append for three starting sizes.
-When a blank line separates the last two pages from earlier blocks, the
+When a blank line separates the last two render slices from earlier blocks, the
 update can resume there. An edit to earlier text or a new reference definition
 triggers a full parse. These timings exclude text layout, painting and display.
 
-The initial project view (`intro`), mode menu (`mode-enter`) and settings
+The initial workspace view (`intro`), mode menu (`mode-enter`) and settings
 panel (`settings-enter`) run without forced redraws. Each sample window
 includes the transition and two additional 100 ms checks to let it settle.
 The script reports the first frame, median and total rendering time,
-including incidental redraws. The first project frame can also be the
+including incidental redraws. The first workspace frame can also be the
 first window frame and include one-time setup. These measurements exclude
 scene-only sprite updates.
 macOS also reports peak RSS for the entire window check.
@@ -923,9 +940,9 @@ fill in missing targets. The workflow promotes the release for automatic
 updates once all nine CLI archives and three desktop packages are uploaded.
 
 The [headless fixtures](../crates/desktop/app/tests/common/mod.rs)
-check recent projects and trace records after exit and require the original
+check recent workspaces and trace records after exit and require the original
 session to remain byte-for-byte intact. The native package check uses a
-separate temporary home and a project path containing spaces and Chinese
+separate temporary home and a workspace path containing spaces and Chinese
 characters. On macOS it verifies the signature, launches the bundle through
 Launch Services with a minimal PATH and checks the worker shutdown marker.
 On hosted Windows runners it installs and upgrades the package, launches
@@ -974,16 +991,16 @@ The desktop crate pins the GPUI packages in its [manifest](../crates/desktop/app
 
 ## Desktop release acceptance checks
 
-- Launch from Finder or Explorer, pick an explicit project root and verify
+- Launch from Finder or Explorer, pick an explicit workspace root and verify
   shell and provider discovery without the launching terminal's environment.
 - Test Chinese IME composition, paste, selection, Markdown, long diffs and
   scrolling while streaming in the desktop composer and transcript.
 - Test long questions and options, approvals, Esc during generation, closing
   a window mid-turn, reopening a pending prompt and resuming saved history.
-  Check that a second window opens read-only, retains drafts if project
+  Check that a second window opens read-only, retains drafts if workspace
   deletion fails and can resume writing after the first window closes.
 - Edit a CRLF file while a question or approval arrives. Verify that typing
   stays in the file and that saving preserves the line endings. Shrink the
-  window with the workspace open and verify that the hidden chat cannot send.
+  window with the workbench open and verify that the hidden session cannot send.
 - Package and test a signed, notarized macOS app and a signed Windows
   installer on clean hosts. Keep desktop artifacts separate from CLI archives.

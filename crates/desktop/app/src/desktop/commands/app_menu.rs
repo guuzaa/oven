@@ -209,7 +209,7 @@ impl Desktop {
                 (Key::MenuRecent, Icon::FolderOpen),
                 (Key::MenuEdit, Icon::New),
                 (Key::MenuView, Icon::Monitor),
-                (Key::MenuChat, Icon::Chat),
+                (Key::MenuSession, Icon::Chat),
                 (Key::MenuWindow, Icon::Maximize),
                 (Key::MenuHelp, Icon::Book),
                 (Key::Appearance, Icon::Sun),
@@ -243,8 +243,8 @@ impl Desktop {
             };
         }
         icons! {
-            Recent => Folder, NewChat => New, OpenFolder => FolderAdd, Reveal => FolderOpen,
-            Settings => Gear, ToggleWorkspace => RightPanel, Sidebar => Sidebar, Usage => PieChart,
+            Recent => Folder, NewSession => New, OpenFolder => FolderAdd, Reveal => FolderOpen,
+            Settings => Gear, ToggleWorkbench => RightPanel, Sidebar => Sidebar, Usage => PieChart,
             Pin => Pin, Attach => Paperclip, Model => Agent, Terminal => Terminal, Rename => New,
             Stop => Stop, Close => Close, Find => Search, About => About, CheckUpdates => Refresh,
             Quit => Close, FullScreen => Maximize, Zoom => Maximize, Minimize => Down, Front => Up,

@@ -14,7 +14,7 @@ pub fn current_theme(w: &gpui::Window, cx: &gpui::App) -> Theme {
         },
         general.preset,
     );
-    theme.chat_size = general.font_size as f32;
+    theme.session_size = general.font_size as f32;
     theme
 }
 

@@ -1,32 +1,32 @@
 //! In-memory data shared by GPUI interaction tests and render benchmarks.
-use super::{Chat, Desktop};
-use crate::model::{Row, RowKind};
-use crate::runtime::SavedChat;
+use super::{Desktop, Session};
+use crate::model::{Block, BlockKind};
+use crate::runtime::SavedSession;
 use gpui::{App, Context, Window, px};
 use oven_app::{AppPhase, TurnId};
 use std::sync::Arc;
 
-pub(super) fn populate(chat: &mut Chat, cx: &mut App) {
-    let mut frame = chat.frame.clone();
+pub(super) fn populate(session: &mut Session, cx: &mut App) {
+    let mut frame = session.frame.clone();
     frame.pending = None;
     frame.levels.phase = AppPhase::Running {
         turn_id: TurnId::next(),
     };
-    Arc::make_mut(&mut frame.history).rows = (0..1000)
+    Arc::make_mut(&mut frame.history).blocks = (0..1000)
         .map(|i| {
-            Arc::new(Row::new(
+            Arc::new(Block::new(
                 if i % 2 == 0 {
-                    RowKind::User
+                    BlockKind::User
                 } else {
-                    RowKind::Assistant
+                    BlockKind::Assistant
                 },
                 format!("消息 {i}"),
             ))
         })
         .collect();
-    frame.live = vec![Arc::new(Row::new(RowKind::Assistant, "第一段"))];
-    chat.update(frame, cx);
-    chat.list.scroll_to(gpui::ListOffset {
+    frame.live = vec![Arc::new(Block::new(BlockKind::Assistant, "第一段"))];
+    session.update(frame, cx);
+    session.list.scroll_to(gpui::ListOffset {
         item_ix: 400,
         offset_in_item: px(0.),
     });
@@ -45,10 +45,10 @@ pub(super) const COUNT: usize = 5000;
 const QUERY: &str = "oven-sidebar-fixture";
 
 pub(super) fn search(desktop: &mut Desktop, w: &mut Window, cx: &mut Context<Desktop>) {
-    let root = desktop.chats[&desktop.active.unwrap()].root.clone();
+    let root = desktop.sessions[&desktop.active.unwrap()].root.clone();
     let rows = (0..COUNT)
         .map(|i| {
-            let row = SavedChat {
+            let row = SavedSession {
                 custom_title: None,
                 title: format!("{QUERY} 对话 {i}"),
                 modified: std::time::SystemTime::UNIX_EPOCH,

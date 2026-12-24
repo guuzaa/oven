@@ -17,24 +17,24 @@ fn main() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
-    let (project, check) = if first.as_deref() == Some(std::ffi::OsStr::new("--window-check")) {
-        let project = args.next().map(PathBuf::from).filter(|p| p.is_dir());
+    let (workspace, check) = if first.as_deref() == Some(std::ffi::OsStr::new("--window-check")) {
+        let workspace = args.next().map(PathBuf::from).filter(|p| p.is_dir());
         anyhow::ensure!(
-            project.is_some(),
-            "desktop check requires a project directory"
+            workspace.is_some(),
+            "desktop check requires a workspace directory"
         );
         (
-            project,
+            workspace,
             Some(launch::Check {
                 start: |_, _, _| {},
-                advance: |desktop, _, _| desktop.project_ready(),
+                advance: |desktop, _, _| desktop.workspace_ready(),
             }),
         )
     } else {
         (first.map(PathBuf::from), None)
     };
     launch::run(
-        project.map(std::path::absolute).transpose()?,
+        workspace.map(std::path::absolute).transpose()?,
         check,
         started,
     )

@@ -1,6 +1,6 @@
 mod mapping;
 mod math;
-use crate::page::{Page, draft_parser};
+use crate::index::{MarkdownIndex, draft_parser};
 pub use mapping::Mapping;
 use mapping::{Fold, Mark};
 use pulldown_cmark::{CodeBlockKind, Event, Tag, TagEnd};
@@ -23,7 +23,7 @@ pub enum Style {
 
 #[derive(Default, Debug)]
 pub struct Presentation {
-    pub page: Page,
+    pub index: MarkdownIndex,
     pub text: String,
     pub styles: Vec<(Range<usize>, Style)>,
     pub mapping: Mapping,
@@ -85,8 +85,8 @@ impl Presentation {
         let mut marks = Vec::new();
         let mut bullet = None;
         let mut quote_depth = 0;
-        let mut page = Page::default();
-        let mut events = page.track(draft_parser(&source));
+        let mut index = MarkdownIndex::default();
+        let mut events = index.track(draft_parser(&source));
         while let Some((event, r)) = events.next() {
             let value = &source[r.clone()];
             let (style, width) = match event {
@@ -165,7 +165,7 @@ impl Presentation {
             result.styles.push((r, style));
         }
         drop(events);
-        result.page = page;
+        result.index = index;
         if !fold {
             result
                 .styles

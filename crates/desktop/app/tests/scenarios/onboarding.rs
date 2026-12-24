@@ -54,7 +54,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
                     return None;
                 }
                 assert_eq!(g.issue, None);
-                assert!(s.choosing_project() && g.form.key.read(cx).text.is_empty());
+                assert!(s.choosing_workspace() && g.form.key.read(cx).text.is_empty());
                 assert!(home.join(".oven/config.toml").is_file());
                 s.guide_drop(std::slice::from_ref(&invalid), cx);
                 Some(())
@@ -62,7 +62,7 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
             run.wait(
                 "failed open keeps the project picker available",
                 |s, _, cx| {
-                    assert!(s.choosing_project() && s.active.is_none());
+                    assert!(s.choosing_workspace() && s.active.is_none());
                     assert!(s.error.is_some() && s.failed_open.is_some());
                     s.guide_drop(std::slice::from_ref(&project), cx);
                     Some(())
@@ -73,11 +73,11 @@ fn onboarding_verifies_before_saving_and_restores_project(cx: &mut TestAppContex
         run.step(
             "project restores directly to configured chat",
             |s, w, cx| {
-                let c = s.active_chat().unwrap();
+                let c = s.active_session().unwrap();
                 assert!(s.guide.is_none());
                 assert_eq!(s.lang.code(), language);
                 assert_eq!(c.root, project);
-                assert_eq!(c.panel(), Panel::Chat);
+                assert_eq!(c.panel(), Panel::Session);
                 assert!(!c.frame.levels.provider.needs_setup());
                 assert!(c.composer.draft.read(cx).focus.is_focused(w));
                 Some(())
