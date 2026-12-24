@@ -134,23 +134,14 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let OpenRequest { root, id, modified } = request;
-        // A new branch may open before its first background history scan.
+        // Opening a session is not activity. A pending scan can supply its timestamp later.
         let modified = id
             .as_ref()
             .and_then(|id| self.sidebar.history(&root)?.get(id))
             .map(|item| item.modified)
-            .or(modified)
-            .unwrap_or_else(SystemTime::now);
+            .or(modified);
         let frame = conn.frames.borrow_and_update().clone();
-        let mut session = Session::new(
-            root,
-            Some(modified),
-            frame,
-            conn.send,
-            conn.memory,
-            done,
-            cx,
-        );
+        let mut session = Session::new(root, modified, frame, conn.send, conn.memory, done, cx);
         session.visible = Some(conn.visible);
         session.viewport = Some(conn.viewport);
         session.retry_writer = Some(conn.retry_writer);

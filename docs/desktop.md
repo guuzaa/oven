@@ -550,8 +550,12 @@ the message and session history. Hover over a file to check its path.
 
 The folder-plus icon opens a directory picker. The desktop remembers up
 to 12 recent workspaces in `~/.oven/desktop-projects.json`. If there is room,
-the sidebar also lists up to six recent CLI workspaces. Switching between
-live sessions retains their drafts. When a new session or a renamed session has the
+the sidebar also lists up to six recent CLI workspaces. The sidebar and search
+results order workspaces by the most recent session modification, newest first.
+Workspaces without sessions appear last. Full paths break ties. Opening or
+restoring a session leaves this order unchanged.
+
+Switching between live sessions retains their drafts. When a new session or a renamed session has the
 same title as another session in the workspace, Oven appends the first available
 number, for example `Review(1)` or `Review(2)`.
 

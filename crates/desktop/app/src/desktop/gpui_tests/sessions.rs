@@ -7,6 +7,99 @@ use std::{
 use tokio::sync::{mpsc, watch};
 
 #[gpui::test]
+fn workspace_order_uses_latest_session_even_when_collapsed_or_filtered(cx: &mut TestAppContext) {
+    let (desktop, mut cx) = desktop(cx);
+    desktop.update(&mut cx, |d, cx| {
+        let row = |title: &str, seconds| runtime::SavedSession {
+            title: title.into(),
+            custom_title: None,
+            modified: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
+        };
+        let mut sidebar = super::super::sidebar::Sidebar::new(Default::default(), cx);
+        sidebar.merge_recent(vec!["empty".into(), "b".into(), "c".into(), "a".into()]);
+        sidebar.activate(&"b".into());
+        assert!(sidebar.groups(&d.sessions, d.lang, cx).is_empty());
+        sidebar
+            .finish_startup_history(Ok([
+                ("a".into(), [("1".into(), row("match", 2))].into()),
+                ("b".into(), [("2".into(), row("match", 2))].into()),
+                (
+                    "c".into(),
+                    [
+                        ("3".into(), row("latest", 3)),
+                        ("4".into(), row("match", 1)),
+                    ]
+                    .into(),
+                ),
+                ("empty".into(), Default::default()),
+            ]
+            .into()))
+            .unwrap();
+        let names = |groups: &[super::super::sessions::Group]| {
+            groups
+                .iter()
+                .map(|g| g.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(sidebar.groups(&d.sessions, d.lang, cx)),
+            ["c", "a", "b", "empty"]
+        );
+        sidebar.toggle_pin(&Target::Saved("c".into(), "4".into()), &d.sessions);
+        sidebar.search.update(cx, |f, cx| f.set("match".into(), cx));
+        assert_eq!(
+            names(sidebar.results(&d.sessions, d.lang, cx)),
+            ["c", "a", "b"]
+        );
+        sidebar.begin_delete("3".into());
+        assert_eq!(
+            names(sidebar.groups(&d.sessions, d.lang, cx)),
+            ["a", "b", "c", "empty"]
+        );
+        sidebar.restore("3");
+        assert_eq!(
+            names(sidebar.groups(&d.sessions, d.lang, cx)),
+            ["c", "a", "b", "empty"]
+        );
+    });
+}
+
+#[gpui::test]
+fn workspace_moves_on_new_messages_but_not_drafts_or_resume(cx: &mut TestAppContext) {
+    Ui::new(cx).step(|d, _, cx| {
+        let id = d.active.unwrap();
+        let root = d.sessions[&id].root.clone();
+        let other = std::path::PathBuf::from("other");
+        d.sidebar.merge_recent(vec![other.clone()]);
+        d.sidebar.remember(
+            other.clone(),
+            "newer".into(),
+            runtime::SavedSession {
+                title: "newer".into(),
+                custom_title: None,
+                modified: SystemTime::UNIX_EPOCH + Duration::from_secs(2),
+            },
+        );
+        d.sessions.get_mut(&id).unwrap().modified = Some(SystemTime::now());
+        d.sidebar.activate(&root);
+        assert_eq!(d.groups(cx)[0].root, other);
+
+        let session = d.sessions.get_mut(&id).unwrap();
+        session.frame.levels.session.id = Some("older".into());
+        session.frame.levels.session.persisted = true;
+        session.modified = Some(SystemTime::UNIX_EPOCH);
+        let mut frame = session.frame.clone();
+        d.sidebar.activate(&root);
+        assert_eq!(d.groups(cx)[0].root, other);
+        Arc::make_mut(&mut frame.history)
+            .blocks
+            .push(Arc::new(Block::new(BlockKind::User, "hello")));
+        d.apply_frame(id, frame, cx);
+        assert_eq!(d.groups(cx)[0].root, root);
+    });
+}
+
+#[gpui::test]
 fn only_the_selected_session_has_a_selection_background(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, _| {

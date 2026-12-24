@@ -4,6 +4,7 @@ use gpui::{App, Context, Entity, ScrollHandle, UniformListScrollHandle};
 use oven_client::{Summary, TurnEnd};
 use std::{
     cell::OnceCell,
+    cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
@@ -502,7 +503,10 @@ impl Sidebar {
             target: Target::Live(id),
             pinned: self.pinned(id, session),
             title: session.title(lang).into(),
-            modified: session.modified,
+            modified: session.modified.or_else(|| {
+                let saved = self.history(&session.root)?.get(session.saved_id()?)?;
+                Some(saved.modified)
+            }),
         }
     }
 
@@ -579,6 +583,10 @@ impl Sidebar {
         lang: Locale,
         _cx: &App,
     ) -> &[Group] {
+        // Avoid briefly showing the restore order before timestamps arrive.
+        if self.loading_history {
+            return &[];
+        }
         self.groups
             .get_or_init(|| self.build_groups(live, lang, None))
     }
@@ -589,13 +597,32 @@ impl Sidebar {
         lang: Locale,
         cx: &App,
     ) -> &[Group] {
-        if self.scope == Key::QuickActions {
+        if self.loading_history || self.scope == Key::QuickActions {
             return &[];
         }
         self.results.get_or_init(|| {
             let query = self.search.read(cx).text.trim().to_lowercase();
             self.build_groups(live, lang, Some(&query))
         })
+    }
+
+    fn workspace_modified(
+        &self,
+        root: &Path,
+        live: &BTreeMap<LocalSessionId, Session>,
+    ) -> Option<SystemTime> {
+        // History is newest first, independent of pins, pagination and search.
+        let saved = self.history(root).and_then(|rows| {
+            rows.iter()
+                .find(|(id, _)| !self.removed.contains(*id))
+                .map(|(_, row)| row.modified)
+        });
+        let latest = live
+            .values()
+            .filter(|s| s.root == root && !self.workspace_draft(s))
+            .filter_map(|s| s.modified)
+            .max();
+        saved.max(latest)
     }
 
     fn build_groups(
@@ -606,12 +633,15 @@ impl Sidebar {
     ) -> Vec<Group> {
         let query = search.unwrap_or_default();
         let mut counts = HashMap::new();
+        let mut roots = Vec::with_capacity(self.recent.len());
         for path in self.recent.iter() {
             *counts.entry(path.file_name()).or_insert(0usize) += 1;
+            roots.push((Reverse(self.workspace_modified(path, live)), path));
         }
-        self.recent
-            .iter()
-            .filter_map(|root| {
+        roots.sort_unstable();
+        roots
+            .into_iter()
+            .filter_map(|(_, root)| {
                 let mut label = name(root);
                 if counts[&root.file_name()] > 1 {
                     label = oven_host::display_path(root);
