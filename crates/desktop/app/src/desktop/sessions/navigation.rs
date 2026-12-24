@@ -1,4 +1,5 @@
 use crate::desktop::{Desktop, Key, LocalSessionId, Panel, runtime};
+use crate::i18n::error::describe;
 use gpui::{App, Context, PathPromptOptions};
 use std::path::PathBuf;
 
@@ -136,7 +137,7 @@ impl Desktop {
                     }
                 }
                 Ok(Err(e)) => {
-                    s.error = Some(e.to_string().into());
+                    s.error = Some(describe(Key::PickFolderFailed, e));
                     cx.notify()
                 }
                 _ => {}

@@ -10,6 +10,7 @@ mod loading;
 mod markdown;
 mod message_actions;
 mod notifications;
+pub(super) use notifications::inline_error;
 mod onboarding;
 mod preferences;
 mod regions;

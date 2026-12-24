@@ -85,10 +85,10 @@ catalog! {
     ExternalBrowser:"在系统浏览器中打开","Open in browser","ブラウザで開く","브라우저에서 열기";
     InvalidAddress:"请输入 HTTP 或 HTTPS 网址","Enter an HTTP or HTTPS URL","HTTP または HTTPS の URL を入力","HTTP 또는 HTTPS URL을 입력하세요";
     EmptyFolder:"此文件夹下没有可显示的文件","No files to show in this folder","このフォルダーに表示できるファイルはありません","이 폴더에 표시할 파일이 없습니다";
-    TextFilesOnly:"仅支持 UTF-8 文本文件。","Only UTF-8 text files are supported.","UTF-8 のテキストファイルのみ開けます。","UTF-8 텍스트 파일만 지원합니다.";
-    FileTooLarge:"文件超过 256 KiB，无法在此编辑。","This editor supports files up to 256 KiB.","編集できるファイルは 256 KiB までです。","256 KiB 이하의 파일만 편집할 수 있습니다.";
-    FileReadOnly:"此文件为只读，无法保存","This file is read-only. Changes could not be saved.","読み取り専用のため保存できません。","읽기 전용 파일이라 저장할 수 없습니다.";
-    FileConflict:"磁盘上的文件已更改。请先复制编辑内容，再关闭并重新打开文件。","The file changed on disk. Copy your edits before closing and reopening it.","ディスク上のファイルが変更されました。編集内容をコピーしてからファイルを開き直してください。","디스크의 파일이 변경되었습니다. 편집 내용을 복사한 후 파일을 닫고 다시 여세요.";
+    TextFilesOnly:"请选择 UTF-8 编码的文本文件","Only UTF-8 text files are supported.","UTF-8 のテキストファイルのみ開けます。","UTF-8 텍스트 파일만 지원합니다.";
+    FileTooLarge:"文件过大，请选择不超过 256 KiB 的文件","This editor supports files up to 256 KiB.","編集できるファイルは 256 KiB までです。","256 KiB 이하의 파일만 편집할 수 있습니다.";
+    FileReadOnly:"文件为只读，请先复制编辑内容，再检查写入权限","This file is read-only. Changes could not be saved.","読み取り専用のため保存できません。","읽기 전용 파일이라 저장할 수 없습니다.";
+    FileConflict:"磁盘上的文件已更改。请先复制编辑内容，再重新打开文件","The file changed on disk. Copy your edits before closing and reopening it.","ディスク上のファイルが変更されました。編集内容をコピーしてからファイルを開き直してください。","디스크의 파일이 변경되었습니다. 편집 내용을 복사한 후 파일을 닫고 다시 여세요.";
     CopyEdits:"复制编辑内容","Copy edits","編集内容をコピー","편집 내용 복사";
     SavingFile:"正在保存...","Saving…","保存中…","저장 중…";
     FileContents:"文件内容","File contents","ファイルの内容","파일 내용";
@@ -204,23 +204,23 @@ catalog! {
     NoteOld:"已过期","Outdated","古い情報","오래된 정보";
     NoteExpire:"标记为过期","Mark as outdated","古い情報としてマーク","오래된 정보로 표시";
     NoteConfirm:"保存并标记为过期","Save and mark as outdated","保存して古い情報としてマーク","저장하고 오래된 정보로 표시";
-    NoteChanged:"原文已更新。请复制要保留的内容，取消编辑后重新加载。","This note changed. Copy your edits, cancel and reload.","元の内容が変更されました。編集内容をコピーし、キャンセルして再読み込みしてください。","원본이 변경되었습니다. 수정 내용을 복사하고 취소한 후 다시 불러오세요.";
+    NoteChanged:"记忆已更改或不可用。请先复制编辑内容，取消编辑后重新加载","This note changed. Copy your edits, cancel and reload.","元の内容が変更されました。編集内容をコピーし、キャンセルして再読み込みしてください。","원본이 변경되었습니다. 수정 내용을 복사하고 취소한 후 다시 불러오세요.";
     About:"关于 Oven","About Oven","Oven について","Oven 정보";
     Slogan:"轻量设计，天生就快。","Lightweight by design. Fast by default.","軽量設計。はじめから高速。","가볍게 설계하고, 처음부터 빠르게.";
     Version:"版本","Version","バージョン","버전";
     CheckingUpdates:"正在检查更新...","Checking for updates…","アップデートを確認中…","업데이트 확인 중…";
     UpToDate:"已是最新版本","Up to date","最新バージョンです","최신 버전입니다";
-    UpdateCheckFailed:"检查更新失败","Update check failed","確認に失敗しました","업데이트 확인 실패";
+    UpdateCheckFailed:"无法检查更新，请稍后重试","Update check failed","確認に失敗しました","업데이트 확인 실패";
     DownloadUpdate:"下载更新","Download update","アップデートをダウンロード","업데이트 다운로드";
     NoPackage:"暂无适用的安装包","No compatible package","対応パッケージがありません","호환 패키지 없음";
     DownloadingUpdate:"正在下载更新...","Downloading update","ダウンロード中","업데이트 다운로드 중";
-    DownloadFailed:"下载或校验失败","Download or verification failed","ダウンロードまたは検証に失敗しました","다운로드 또는 검증 실패";
+    DownloadFailed:"无法下载或验证更新，请稍后重试","Download or verification failed","ダウンロードまたは検証に失敗しました","다운로드 또는 검증 실패";
     UpdateReady:"更新已下载","Update downloaded","ダウンロード完了","업데이트 다운로드 완료";
     SaveBeforeUpdate:"请先保存修改，再前往“关于 Oven”安装更新并重启。","Save your edits first, then restart from About Oven.","編集を保存してから「Oven について」で再起動してください。","편집 내용을 저장한 후 Oven 정보에서 다시 시작하세요.";
     RestartDetail:"重启会中断正在运行的任务。确定安装更新并重启 Oven？","Restarting interrupts running tasks. Install the update and restart Oven now?","実行中のタスクは中断されます。今すぐ更新して Oven を再起動しますか？","실행 중인 작업이 중단됩니다. 지금 업데이트를 설치하고 Oven을 다시 시작할까요?";
     RestartUpdate:"安装并重启","Restart and update","再起動して更新","다시 시작하여 업데이트";
     InstallingUpdate:"正在准备安装...","Preparing to install…","インストールの準備中…","설치 준비 중…";
-    InstallFailed:"无法启动安装","Could not start installation","インストールを開始できません","설치를 시작할 수 없음";
+    InstallFailed:"无法启动安装程序，请重试","Could not start installation","インストールを開始できません","설치를 시작할 수 없음";
     Website:"官方网站","Website","公式サイト","공식 웹사이트";
     Shortcuts:"快捷键","Keyboard shortcuts","キーボードショートカット","키보드 단축키";
     ShortcutNewline:"换行","New line","改行","줄 바꿈";
@@ -241,7 +241,7 @@ catalog! {
     ShortcutRecover:"这会备份原文件并恢复默认键位。若文件无法解析，桌面端和 TUI 都会重置。","Back up the file and restore defaults. Invalid TOML requires resetting both clients.","バックアップして既定値に戻します。TOML が破損している場合は両方の設定をリセットします。","파일을 백업하고 초기화합니다. TOML 오류 시 두 클라이언트 모두 초기화됩니다.";
     ShortcutSelection:"选中文本","Selected text","選択したテキスト","선택한 텍스트";
     ShortcutReserved:"退出、审批和文本编辑等保留键不可修改","Exit, approval and standard editing keys are reserved","終了、承認、基本編集のキーは予約済みです","종료, 승인, 기본 편집 키는 예약되어 있습니다";
-    ShortcutLoad:"无法加载快捷键","Cannot load shortcuts","ショートカットを読み込めません","단축키를 불러올 수 없습니다";
+    ShortcutLoad:"无法加载快捷键，请检查 keybindings.toml 文件","Cannot load shortcuts","ショートカットを読み込めません","단축키를 불러올 수 없습니다";
     ShortcutAdd:"添加快捷键","Add shortcut","ショートカットを追加","단축키 추가";
     ShortcutEdit:"修改快捷键","Edit shortcut","ショートカットを編集","단축키 편집";
     ShortcutAgain:"重新录入","Record again","もう一度入力","다시 입력";
@@ -358,7 +358,7 @@ catalog! {
     ShortcutReloadWarning:"快捷键配置已更改。请重新加载后再次设置此快捷键","Shortcuts changed elsewhere. Reload and set this shortcut again.","ショートカットが変更されました。再読み込みして設定し直してください。","단축키가 변경되었습니다. 다시 불러온 후 이 단축키를 다시 설정하세요.";
     ConfigChanged:"配置已在其他位置更改，请重新加载后再试","Settings changed elsewhere. Reload before saving.","設定が外部で変更されました。保存前に再読み込みしてください。","다른 곳에서 설정이 변경되었습니다. 저장하기 전에 다시 불러오세요.";
     ConfigFailed:"无法写入用户配置，请检查文件权限","Cannot save settings. Check file permissions.","設定を保存できません。ファイルの権限を確認してください。","설정을 저장할 수 없습니다. 파일 권한을 확인하세요.";
-    RecentFailed:"无法保存最近工作区","Could not save recent workspaces","最近のワークスペースを保存できません","최근 작업 공간을 저장할 수 없습니다";
+    RecentFailed:"无法保存最近工作区，请检查用户目录的写入权限","Could not save recent workspaces","最近のワークスペースを保存できません","최근 작업 공간을 저장할 수 없습니다";
     Open:"打开工作区","Open workspace","ワークスペースを開く","작업 공간 열기";
     WorkspaceRequired:"打开工作区以开始会话","Open a workspace to start a session","ワークスペースを開いてセッションを開始","작업 공간을 열어 세션을 시작하세요";
     ChooseHint:"Oven 可在工作区读写文件、运行命令。请只打开您信任的文件夹","Only open folders you trust. Oven can read and write files and run commands there.","信頼できるフォルダだけを開いてください。Oven はその中でファイルの読み書きやコマンドの実行ができます。","신뢰하는 폴더만 여세요. Oven은 이 폴더에서 파일을 읽고 쓰거나 명령을 실행할 수 있습니다.";
@@ -397,15 +397,15 @@ catalog! {
     LoadingSession:"正在加载会话...","Loading session…","セッションを読み込み中…","세션 불러오는 중…";
     Opening:"正在打开工作区...","Opening workspace…","ワークスペースを開いています…","작업 공간 여는 중…";
     NoDirectory:"工作区目录不可用，请检查文件夹是否已移动或删除","Workspace folder is unavailable","ワークスペースフォルダを利用できません","작업 공간 폴더를 사용할 수 없습니다";
-    NoStore:"找不到保存会话的目录","Session storage is unavailable","セッションの保存先が見つかりません","세션 저장소를 찾을 수 없습니다";
+    NoStore:"找不到会话保存位置，请检查用户目录","Session storage is unavailable","セッションの保存先が見つかりません","세션 저장소를 찾을 수 없습니다";
     ReadOnlySession:"会话只读","Read-only","読み取り専用","읽기 전용";
     ReadOnlyDraftHint:"可先写草稿。当前控制会话的窗口或终端退出后，最早连接的只读端会自动接手","Draft here. When the controller leaves, the first viewer takes control.","下書きできます。操作中の端末が離れると、最初に参加した端末に操作権が移ります。","초안을 작성할 수 있습니다. 제어 중인 창이 나가면 먼저 참여한 창이 제어권을 받습니다.";
     Closed:"会话已关闭","Session closed","セッション終了","세션 종료됨";
     Expired:"请求已失效","This request has expired.","このリクエストは期限切れです。","요청이 만료되었습니다.";
-    SaveGeneralFailed:"未能保存界面设置","Could not save interface settings","画面設定を保存できません","화면 설정을 저장할 수 없습니다";
-    SaveLayoutFailed:"未能保存窗口布局","Could not save the window layout","ウィンドウの配置を保存できません","창 레이아웃을 저장할 수 없습니다";
-    SavePinsFailed:"未能保存会话置顶状态","Could not save pinned sessions","セッションの固定状態を保存できません","세션 고정 상태를 저장할 수 없습니다";
-    SaveLanguageFailed:"未能保存语言设置","Could not save your language preference","言語設定を保存できません","언어 설정을 저장할 수 없습니다";
+    SaveGeneralFailed:"无法保存界面设置，请检查用户目录的写入权限","Could not save interface settings","画面設定を保存できません","화면 설정을 저장할 수 없습니다";
+    SaveLayoutFailed:"无法保存窗口布局，请检查用户目录的写入权限","Could not save the window layout","ウィンドウの配置を保存できません","창 레이아웃을 저장할 수 없습니다";
+    SavePinsFailed:"无法保存会话置顶状态，请检查用户目录的写入权限","Could not save pinned sessions","セッションの固定状態を保存できません","세션 고정 상태를 저장할 수 없습니다";
+    SaveLanguageFailed:"无法保存语言设置，请检查用户目录的写入权限","Could not save your language preference","言語設定を保存できません","언어 설정을 저장할 수 없습니다";
     Providers:"选择服务商","Choose a provider","プロバイダーを選択","제공업체 선택";
     CustomProvider:"自定义服务商","Custom provider","カスタムプロバイダー","사용자 지정 제공업체";
     CustomHint:"使用兼容 OpenAI 的服务地址","Use an OpenAI-compatible endpoint","OpenAI 互換の接続先を使用","OpenAI 호환 주소 사용";
@@ -551,6 +551,76 @@ catalog! {
     Send:"发送","Send","送信","전송";
     Keys:"Enter 发送   ·   Shift + Enter 换行","Enter to send   ·   Shift + Enter for a new line","Enter で送信   ·   Shift + Enter で改行","Enter 전송   ·   Shift + Enter 줄바꿈";
     Options:"↑ ↓ 选择   ·   Enter 确认","↑ ↓ to select   ·   Enter to confirm","↑ ↓ 選択   ·   Enter 確定","↑ ↓ 선택   ·   Enter 확인";
+    FileLoading:"正在打开文件...","Opening file…","ファイルを開いています…","파일 여는 중…";
+    FolderLoading:"正在读取文件夹...","Loading folder…","フォルダを読み込み中…","폴더 불러오는 중…";
+    UsageLoading:"正在读取用量记录...","Loading usage…","使用量を読み込み中…","사용량 불러오는 중…";
+    FileMissing:"找不到文件，请检查文件是否已移动或删除","File not found. Check if it was moved or deleted.","ファイルが見つかりません。移動または削除されていないか確認してください。","파일을 찾을 수 없습니다. 이동하거나 삭제했는지 확인하세요.";
+    FolderMissing:"找不到文件夹，请检查文件夹是否已移动或删除","Folder not found. Check if it was moved or deleted.","フォルダが見つかりません。移動または削除されていないか確認してください。","폴더를 찾을 수 없습니다. 이동하거나 삭제했는지 확인하세요.";
+    OriginalMissing:"找不到原文件，未保存更改。请先复制编辑内容","Original file missing. Changes weren’t saved. Copy your edits first.","元のファイルが見つからず保存できません。編集内容をコピーしてください。","원본 파일이 없어 저장하지 못했습니다. 편집 내용을 먼저 복사하세요.";
+    FileOpenFailed:"无法打开文件，请稍后重试","Can’t open the file. Try again later.","ファイルを開けません。しばらくしてから再試行してください。","파일을 열 수 없습니다. 잠시 후 다시 시도하세요.";
+    FolderOpenFailed:"无法读取文件夹，请刷新后重试","Can’t read the folder. Refresh and try again.","フォルダを読み込めません。更新して再試行してください。","폴더를 읽을 수 없습니다. 새로 고친 후 다시 시도하세요.";
+    FileSaveFailed:"无法保存文件，请先复制编辑内容，再重试","Can’t save the file. Copy your edits before retrying.","保存できません。編集内容をコピーしてから再試行してください。","저장할 수 없습니다. 편집 내용을 복사한 후 다시 시도하세요.";
+    ReadDenied:"无权读取文件，请检查文件权限","Can’t read the file. Check its permissions.","ファイルの読み取り権限を確認してください。","파일 읽기 권한을 확인하세요.";
+    FolderDenied:"无权读取文件夹，请检查文件夹权限","Can’t read the folder. Check its permissions.","フォルダの読み取り権限を確認してください。","폴더 읽기 권한을 확인하세요.";
+    SaveDenied:"无权保存文件，请检查文件和所在文件夹的写入权限","Can’t save. Check write access to the file and its folder.","ファイルとフォルダの書き込み権限を確認してください。","파일과 폴더의 쓰기 권한을 확인하세요.";
+    AccessDenied:"没有访问权限，请检查文件或文件夹的权限","Access denied. Check file and folder permissions.","ファイルまたはフォルダのアクセス権を確認してください。","파일 또는 폴더의 접근 권한을 확인하세요.";
+    StorageFull:"存储空间不足，请清理空间后重试","Not enough space. Free up space and try again.","空き容量が不足しています。容量を確保して再試行してください。","저장 공간이 부족합니다. 공간을 확보한 후 다시 시도하세요.";
+    OperationTimedOut:"操作超时，请稍后重试","The operation timed out. Try again later.","タイムアウトしました。しばらくしてから再試行してください。","시간이 초과되었습니다. 잠시 후 다시 시도하세요.";
+    RegularFileOnly:"请选择普通文件","Select a regular file.","通常のファイルを選択してください。","일반 파일을 선택하세요.";
+    WorkspacePathOnly:"请选择当前工作区内的文件或文件夹","Choose a file or folder in this workspace.","このワークスペース内のファイルかフォルダを選択してください。","현재 작업 공간의 파일이나 폴더를 선택하세요.";
+    SymlinkUnsupported:"暂不支持符号链接，请直接打开工作区内的原文件或文件夹","Symbolic links aren’t supported. Open the original file or folder in this workspace.","シンボリックリンクには対応していません。ワークスペース内のリンク先を直接開いてください。","심볼릭 링크는 지원하지 않습니다. 작업 공간에서 원본 파일이나 폴더를 직접 여세요.";
+    ExportFailed:"无法导出回答，请换个位置重试","Can’t export the answer. Try a different location.","回答を書き出せません。別の保存先を選択してください。","답변을 내보낼 수 없습니다. 다른 위치를 선택하세요.";
+    ExportExists:"已有同名文件，请使用其他文件名","A file with this name already exists. Choose a different name.","同名のファイルがあります。別の名前を指定してください。","같은 이름의 파일이 있습니다. 다른 이름을 사용하세요.";
+    ExportFolderMissing:"找不到保存位置，请重新选择文件夹","Save location not found. Choose another folder.","保存先が見つかりません。別のフォルダを選択してください。","저장 위치를 찾을 수 없습니다. 다른 폴더를 선택하세요.";
+    ExportDenied:"无权写入此文件夹，请选择其他保存位置","Can’t write to this folder. Choose another location.","このフォルダに書き込めません。別の保存先を選択してください。","이 폴더에 쓸 수 없습니다. 다른 위치를 선택하세요.";
+    AttachmentFailed:"无法添加附件，请重新选择文件","Can’t add the attachment. Select the file again.","添付できません。ファイルを選び直してください。","첨부할 수 없습니다. 파일을 다시 선택하세요.";
+    AttachmentMissing:"找不到附件，请重新选择文件","Attachment not found. Select the file again.","添付ファイルが見つかりません。選び直してください。","첨부 파일을 찾을 수 없습니다. 파일을 다시 선택하세요.";
+    AttachmentName:"无法识别文件路径，请重命名文件或所在文件夹后重试","Can’t read this path. Rename the file or folder and try again.","パスを認識できません。ファイル名またはフォルダ名を変更してください。","경로를 읽을 수 없습니다. 파일이나 폴더 이름을 변경하세요.";
+    CopyImageFailed:"无法复制图片，请检查原图是否可用","Can’t copy the image. Check that the original is available.","画像をコピーできません。元の画像を確認してください。","이미지를 복사할 수 없습니다. 원본을 확인하세요.";
+    NoteImportFailed:"无法导入工作区记忆，请重新选择文件","Can’t import this note. Select the file again.","メモを取り込めません。ファイルを選び直してください。","메모를 가져올 수 없습니다. 파일을 다시 선택하세요.";
+    NotesLoadFailed:"无法读取工作区记忆，请重新加载","Can’t read workspace notes. Reload and try again.","ワークスペースメモを読み込めません。再読み込みしてください。","작업 공간 메모를 읽을 수 없습니다. 다시 불러오세요.";
+    NoteSaveFailed:"无法保存工作区记忆，请先复制编辑内容，再重试","Can’t save the note. Copy your edits before retrying.","メモを保存できません。編集内容をコピーしてから再試行してください。","메모를 저장할 수 없습니다. 편집 내용을 복사한 후 다시 시도하세요.";
+    NoteFileEmpty:"文件没有内容，请选择其他文件","This file is empty. Select another file.","ファイルが空です。別のファイルを選択してください。","빈 파일입니다. 다른 파일을 선택하세요.";
+    NoteNeedsSummary:"请输入摘要","Enter a summary.","概要を入力してください。","요약을 입력하세요.";
+    NoteSummaryLimit:"摘要仅限一行，最多 120 个字符","Use one line and up to 120 characters for the summary.","概要は 1 行、120 文字以内で入力してください。","요약은 한 줄로 120자 이내로 입력하세요.";
+    NoteBodyLimit:"正文最多可输入 4,000 个字符，请精简后再保存","Shorten the note to 4,000 characters or fewer before saving.","本文を 4,000 文字以内にしてから保存してください。","본문을 4,000자 이내로 줄인 후 저장하세요.";
+    SessionOpenFailed:"无法打开会话，请稍后重试","Can’t open the session. Try again later.","セッションを開けません。しばらくしてから再試行してください。","세션을 열 수 없습니다. 잠시 후 다시 시도하세요.";
+    SessionLocked:"会话正由其他窗口或终端使用，请先在那里关闭会话再重试","Close the session in the other window or terminal and try again.","別のウィンドウまたは端末でセッションを閉じてから再試行してください。","다른 창이나 터미널에서 세션을 닫은 후 다시 시도하세요.";
+    BranchMissing:"所选消息已不可用，请重新选择消息","This message is no longer available. Choose another message.","選んだメッセージは利用できません。選び直してください。","선택한 메시지를 사용할 수 없습니다. 다른 메시지를 선택하세요.";
+    ProjectUnknown:"无法确定会话所属的工作区，未删除任何会话","Couldn’t identify the workspace. No sessions were deleted.","ワークスペースを特定できないため、セッションは削除されませんでした。","작업 공간을 확인할 수 없어 세션을 삭제하지 않았습니다.";
+    UnsupportedRecord:"当前版本不支持此记录格式，请使用兼容的 Oven 版本打开","This format isn’t supported. Open it with a compatible version of Oven.","この形式に対応するバージョンの Oven で開いてください。","이 형식을 지원하는 Oven 버전에서 여세요.";
+    InvalidSession:"会话记录不完整或格式有误，请检查会话文件","The session is incomplete or invalid. Check the session file.","セッションの内容または形式に問題があります。ファイルを確認してください。","세션 기록이 불완전하거나 형식이 잘못되었습니다. 파일을 확인하세요.";
+    BranchFailed:"无法创建分支，请重新打开会话后再试","Can’t create a branch. Reopen the session and try again.","分岐できません。セッションを開き直して再試行してください。","분기를 만들 수 없습니다. 세션을 다시 연 후 시도하세요.";
+    RenameFailed:"无法重命名会话，请稍后重试","Can’t rename the session. Try again later.","セッション名を変更できません。しばらくしてから再試行してください。","세션 이름을 변경할 수 없습니다. 잠시 후 다시 시도하세요.";
+    SessionDeleteFailed:"未能完成删除，请检查会话列表后再试","Couldn’t finish deleting the session. Check the session list before retrying.","削除を完了できません。セッション一覧を確認して再試行してください。","삭제를 완료할 수 없습니다. 세션 목록을 확인한 후 다시 시도하세요.";
+    WorkspaceDeleteFailed:"未能完成删除，请检查工作区和会话列表后再试","Couldn’t finish deleting the workspace. Check the workspace and sessions before retrying.","削除を完了できません。ワークスペースとセッション一覧を確認してください。","삭제를 완료할 수 없습니다. 작업 공간과 세션 목록을 확인하세요.";
+    PickFolderFailed:"无法选择工作区，请重新选择文件夹","Can’t select the workspace. Choose the folder again.","ワークスペースを選択できません。フォルダを選び直してください。","작업 공간을 선택할 수 없습니다. 폴더를 다시 선택하세요.";
+    HistoryFailed:"无法读取会话列表，请重新打开工作区","Can’t load sessions. Reopen the workspace.","セッション一覧を読み込めません。ワークスペースを開き直してください。","세션 목록을 읽을 수 없습니다. 작업 공간을 다시 여세요.";
+    SessionElsewhere:"此会话来自其他工作区，请先确认当前工作区","This session started elsewhere. Check the current workspace before continuing.","別のワークスペースで開始したセッションです。現在のワークスペースを確認してください。","다른 작업 공간에서 시작한 세션입니다. 현재 작업 공간을 확인하세요.";
+    InvalidConfig:"无法加载配置，请检查配置文件的内容和格式","Can’t load settings. Check the configuration file and its format.","設定を読み込めません。設定ファイルの内容と形式を確認してください。","설정을 불러올 수 없습니다. 설정 파일의 내용과 형식을 확인하세요.";
+    PatchFailed:"无法读取文件差异，请检查 Git 仓库后重试","Can’t load changes. Check the Git repository and try again.","差分を取得できません。Git リポジトリを確認して再試行してください。","변경 사항을 읽을 수 없습니다. Git 저장소를 확인한 후 다시 시도하세요.";
+    GitMissing:"无法启动 Git，请检查是否已安装 Git","Can’t start Git. Check that Git is installed.","Git を起動できません。インストールされているか確認してください。","Git을 시작할 수 없습니다. 설치 여부를 확인하세요.";
+    NotRepository:"当前工作区不在 Git 仓库中，请打开仓库内的文件夹","This workspace isn’t in a Git repository. Open a workspace inside one.","Git リポジトリ内のワークスペースを開いてください。","Git 저장소 안에 있는 작업 공간을 여세요.";
+    NoCommit:"当前分支还没有提交，首次提交后可查看差异","This branch has no commits yet. Changes are available after the first commit.","このブランチにはまだコミットがありません。初回コミット後に差分を確認できます。","이 브랜치에 커밋이 없습니다. 첫 커밋 후 변경 사항을 볼 수 있습니다.";
+    TerminalFailed:"无法启动终端，请检查终端设置和工作区路径","Can’t start the terminal. Check your shell settings and workspace path.","端末を起動できません。シェル設定とワークスペースのパスを確認してください。","터미널을 시작할 수 없습니다. 셸 설정과 작업 공간 경로를 확인하세요.";
+    TerminalBusy:"终端正忙，输入未发送。请稍后重试","Terminal busy. Input wasn’t sent. Try again later.","端末が処理中のため入力を送信できません。しばらくしてから再試行してください。","터미널이 사용 중이라 입력을 보내지 못했습니다. 잠시 후 다시 시도하세요.";
+    TerminalClosed:"终端已断开，请重新启动终端","Terminal disconnected. Restart the terminal.","端末が切断されました。再起動してください。","터미널 연결이 끊어졌습니다. 터미널을 다시 시작하세요.";
+    BrowserFailed:"无法打开网页，请检查网址或使用系统浏览器打开","Can’t open this page. Check the URL or open it in your default browser.","ページを開けません。URL を確認するか、既定のブラウザで開いてください。","페이지를 열 수 없습니다. 주소를 확인하거나 기본 브라우저에서 여세요.";
+    TraceFailed:"无法读取执行记录，请刷新后重试","Can’t load traces. Refresh and try again.","実行記録を読み込めません。更新して再試行してください。","실행 기록을 읽을 수 없습니다. 새로 고친 후 다시 시도하세요.";
+    InvalidTrace:"执行记录格式有误，请检查记录文件","Invalid trace format. Check the trace file.","実行記録の形式が正しくありません。ファイルを確認してください。","실행 기록 형식이 잘못되었습니다. 파일을 확인하세요.";
+    UsageFailed:"无法读取用量记录，请稍后重试","Can’t load usage. Try again later.","使用量を読み込めません。しばらくしてから再試行してください。","사용량을 읽을 수 없습니다. 잠시 후 다시 시도하세요.";
+    RequestFailed:"请求未完成，请稍后重试","The request didn’t finish. Try again later.","リクエストを完了できません。しばらくしてから再試行してください。","요청을 완료할 수 없습니다. 잠시 후 다시 시도하세요.";
+    RequestTimeout:"请求超时，请检查网络连接后重试","Request timed out. Check your connection and try again.","リクエストがタイムアウトしました。ネットワーク接続を確認して再試行してください。","요청 시간이 초과되었습니다. 네트워크 연결을 확인한 후 다시 시도하세요.";
+    ServiceBusy:"服务繁忙，请稍后重试","Service busy. Try again later.","サービスが混み合っています。しばらくしてから再試行してください。","서비스가 사용 중입니다. 잠시 후 다시 시도하세요.";
+    ServiceUnreachable:"无法连接服务，请检查网络连接和服务地址","Can’t reach the service. Check your connection and endpoint.","接続できません。ネットワークと接続先を確認してください。","서비스에 연결할 수 없습니다. 네트워크와 서비스 주소를 확인하세요.";
+    ModelUnavailable:"模型不可用，请检查模型和服务商设置","Model unavailable. Check your model and provider settings.","モデルを利用できません。モデルとプロバイダの設定を確認してください。","모델을 사용할 수 없습니다. 모델과 제공업체 설정을 확인하세요.";
+    ConnectionLost:"会话连接已断开，任务可能已中断。请重新打开会话，先检查执行结果再重试","Connection lost. Work may have stopped. Reopen the session and check results before retrying.","接続が切れ、処理が中断された可能性があります。セッションを開き直し、結果を確認してから再試行してください。","연결이 끊어져 작업이 중단되었을 수 있습니다. 세션을 다시 열어 결과를 확인한 후 다시 시도하세요.";
+    ErrorDetails:"查看错误详情","View error details","エラーの詳細を表示","오류 세부 정보 보기";
+    RemoteImageFailed:"无法加载图片，请检查网络连接和图片地址","Can’t load the image. Check your connection and the image URL.","画像を読み込めません。ネットワークと画像の URL を確認してください。","이미지를 불러올 수 없습니다. 네트워크와 이미지 주소를 확인하세요.";
+    ImageOversize:"图片超过 10 MiB，无法预览","Images over 10 MiB can’t be previewed.","10 MiB を超える画像はプレビューできません。","10 MiB를 초과하는 이미지는 미리 볼 수 없습니다.";
+    WorkspaceImageOnly:"只能预览当前工作区内的图片","Only images in this workspace can be previewed.","このワークスペース内の画像のみプレビューできます。","현재 작업 공간의 이미지만 미리 볼 수 있습니다.";
+    EditsTooLarge:"编辑内容超过 256 KiB，请精简后再保存","Edits exceed 256 KiB. Shorten the text before saving.","編集内容が 256 KiB を超えています。短くしてから保存してください。","편집 내용이 256 KiB를 초과했습니다. 내용을 줄인 후 저장하세요.";
+    MessageTooLong:"消息过长，请精简内容或分多次发送","Message too long. Shorten it or send it in parts.","メッセージが長すぎます。短くするか分けて送信してください。","메시지가 너무 깁니다. 내용을 줄이거나 나누어 보내세요.";
     CopyError:"复制完整错误信息","Copy full error","エラー全文をコピー","전체 오류 복사";
     PasteLine:"1 行","1 line","1 行","1줄";
     PasteLines:"{n} 行","{n} lines","{n} 行","{n}줄";
@@ -673,6 +743,7 @@ impl Locale {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caption {
     Local(Key),
+    Diagnostic(Key, std::sync::Arc<str>),
     Original(String),
     Approval(String, String),
     Limit(usize),
@@ -689,9 +760,16 @@ impl From<Key> for Caption {
     }
 }
 impl Caption {
+    pub fn details(&self) -> Option<std::sync::Arc<str>> {
+        match self {
+            Self::Diagnostic(_, details) => Some(details.clone()),
+            _ => None,
+        }
+    }
+
     pub fn render(&self, lang: Locale) -> String {
         match self {
-            Self::Local(key) => lang.get(*key).into(),
+            Self::Local(key) | Self::Diagnostic(key, _) => lang.get(*key).into(),
             Self::Original(s) => s.clone(),
             Self::Approval(name, body) => match lang {
                 Locale::Zh => format!("是否允许执行 {name}？\n{body}"),

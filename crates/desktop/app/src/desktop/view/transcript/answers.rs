@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::error::describe;
 use crate::{Desktop, model::Page};
 use std::io::Write;
 
@@ -88,7 +89,7 @@ impl Session {
             cx,
             |s, result, _| {
                 if let Err(e) = result {
-                    s.error = Some(e.to_string().into());
+                    s.error = Some(describe(Key::ExportFailed, e));
                 }
             },
         );

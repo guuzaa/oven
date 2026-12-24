@@ -122,16 +122,16 @@ impl Desktop {
                         }
                     }))
             }));
-        let message = |text: String| {
+        let message = |body: Div| {
             column()
                 .min_h(px(144.))
                 .items_center()
                 .justify_center()
-                .child(t.muted(text).max_w(px(600.)))
+                .child(body.max_w(px(600.)))
         };
         let body = match &panel.data {
-            None => message(self.t(Key::TraceLoading).into()),
-            Some(Err(e)) => message(e.to_string()).child(
+            None => message(t.muted(self.t(Key::UsageLoading))),
+            Some(Err(e)) => message(self.inline_error(e, cx).w_full()).child(
                 t.button("usage-retry", self.t(Key::Retry), false)
                     .on_click(cx.listener(|s, _, _, cx| s.show_usage(cx))),
             ),

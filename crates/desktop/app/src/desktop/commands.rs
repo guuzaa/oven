@@ -6,6 +6,7 @@ pub(super) mod keyboard;
 pub(super) mod menu;
 
 use super::*;
+use crate::i18n::error::describe;
 use gpui::MenuItem as M;
 use oven_app::AgentMode;
 use runtime::preferences::{Appearance, General};
@@ -483,7 +484,7 @@ impl Desktop {
         cx.spawn(async move |view, cx| {
             if let Err(error) = task.await {
                 let _ = view.update(cx, |s, cx| {
-                    s.error = Some(error.to_string().into());
+                    s.error = Some(describe(Key::TerminalFailed, error));
                     cx.notify();
                 });
             }

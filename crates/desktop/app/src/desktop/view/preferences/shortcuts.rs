@@ -129,14 +129,8 @@ impl Desktop {
         let client = e.map.client;
         let mut panel = column().gap_2();
 
-        panel = panel.child(
-            t.muted(format!(
-                "{} · keybindings.toml\n{}",
-                self.t(Key::ShortcutLoad),
-                error
-            ))
-            .text_color(rgb(t.bad)),
-        );
+        panel = panel
+            .child(self.inline_error(&Caption::Diagnostic(Key::ShortcutLoad, error.into()), cx));
         if let Some(status) = e.status {
             panel = panel.child(t.muted(self.t(status)));
         }

@@ -432,7 +432,12 @@ fn escape_closes_search_and_panel_before_cancelling_once(cx: &mut TestAppContext
 fn copying_an_error_keeps_the_banner_and_actions_visible(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     let details = "模拟错误详情\n".repeat(60);
-    ui.step(|s, _, _| s.error = Some(details.clone().into()));
+    ui.step(|s, _, _| {
+        s.error = Some(crate::i18n::Caption::Diagnostic(
+            Key::HistoryFailed,
+            details.as_str().into(),
+        ))
+    });
     let copy = ui.cx.debug_bounds("copy-open-error").unwrap();
     ui.cx.simulate_click(copy.center(), Default::default());
     assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), details);

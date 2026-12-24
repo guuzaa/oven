@@ -595,11 +595,55 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
     let dir = tempfile::tempdir().unwrap();
     let path = "same-name-in-a-very-long-path-文件名.txt";
     let disk = dir.path().join(path);
-    std::fs::write(&disk, [0]).unwrap();
+    ui.cx.simulate_resize(crate::minimum_size());
     ui.step(|s, w, cx| {
         s.active_session_mut().unwrap().root = dir.path().to_owned();
         s.select_tool(Some(Tool::Document(path.into())), w, cx);
     });
+    ui.cx.run_until_parked();
+    let diagnostic = ui.session(|c, _, _| {
+        let error = c.dock.docs[Path::new(path)].error.as_ref().unwrap();
+        assert_eq!(error.render(Locale::Zh), Locale::Zh.get(Key::FileMissing));
+        assert_eq!(error.render(Locale::En), Locale::En.get(Key::FileMissing));
+        error.details().unwrap().to_string()
+    });
+    use crate::runtime::preferences::{Appearance, General};
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        for size in [gpui::size(px(1080.), px(760.)), crate::minimum_size()] {
+            ui.cx.simulate_resize(size);
+            ui.step(|s, _, cx| {
+                cx.global_mut::<General>().appearance = appearance;
+                s.lang = if appearance == Appearance::Light {
+                    Locale::En
+                } else {
+                    Locale::Zh
+                };
+                cx.notify();
+            });
+            ui.advance_frame(300);
+            let dock = ui.cx.debug_bounds("workbench").unwrap();
+            for action in ["view-details", "copy-details", "retry-file"] {
+                assert!(
+                    ui.cx
+                        .debug_bounds(action)
+                        .unwrap()
+                        .is_contained_within(&dock),
+                    "{action}"
+                );
+            }
+        }
+    }
+    click(&mut ui, "view-details");
+    ui.step(|s, _, _| assert_eq!(s.text_preview.as_ref().unwrap().text.as_ref(), diagnostic));
+    ui.cx.simulate_keystrokes("escape");
+    assert!(ui.cx.debug_bounds("text-preview").is_none());
+    click(&mut ui, "copy-details");
+    assert_eq!(
+        ui.cx.read_from_clipboard().unwrap().text(),
+        Some(diagnostic)
+    );
+    std::fs::write(&disk, [0]).unwrap();
+    click(&mut ui, "retry-file");
     ui.cx.run_until_parked();
     ui.session(|c, _, _| {
         assert_eq!(
@@ -614,6 +658,23 @@ fn retry_open_and_copy_unsaved_edits_after_a_disk_conflict(cx: &mut TestAppConte
     ui.cx.simulate_keystrokes("secondary-a n e w");
     ui.session(|c, _, cx| assert_eq!(c.dock.docs[Path::new(path)].field.read(cx).bounds(), bounds));
     assert!(ui.cx.debug_bounds("workbench-dirty-0").is_some());
+    std::fs::remove_file(&disk).unwrap();
+    ui.cx.simulate_keystrokes("secondary-s");
+    ui.cx.run_until_parked();
+    ui.session(|c, _, cx| {
+        let doc = &c.dock.docs[Path::new(path)];
+        assert_eq!(
+            doc.error.as_ref().unwrap().render(Locale::Zh),
+            Locale::Zh.get(Key::OriginalMissing)
+        );
+        assert!(doc.dirty(cx));
+    });
+    assert!(!disk.exists());
+    click(&mut ui, "copy-edits");
+    assert_eq!(
+        ui.cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("new")
+    );
     std::fs::write(&disk, "external").unwrap();
     ui.cx.simulate_keystrokes("secondary-s");
     ui.cx.run_until_parked();

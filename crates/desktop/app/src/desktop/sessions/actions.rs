@@ -1,5 +1,6 @@
 use super::{Item, LocalSessionId, Target};
 use crate::desktop::{Desktop, Key, runtime};
+use crate::i18n::error::{Localized, describe};
 use gpui::{Context, Window};
 use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 
@@ -142,7 +143,7 @@ impl Desktop {
             }
             Err(e) => {
                 s.sidebar.restore(&id);
-                s.error = Some(e.to_string().into());
+                s.error = Some(describe(Key::SessionDeleteFailed, e));
                 s.load_history(vec![root], cx);
             }
         });
@@ -174,14 +175,13 @@ impl Desktop {
             move |s, _, cx| {
                 let path = root.clone();
                 let check = s.workers.rt.spawn(async move {
-                    let dir =
-                        oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
+                    let dir = oven_app::dirs::sessions_dir().ok_or(Localized(Key::NoStore))?;
                     oven_app::session::check_project_deletion(&dir, &path).await?;
                     Ok::<_, anyhow::Error>(())
                 });
                 Self::on_result(check, cx, move |s, result, cx| match result {
                     Ok(()) => s.delete_workspace(root, cx),
-                    Err(error) => s.error = Some(error.to_string().into()),
+                    Err(error) => s.error = Some(describe(Key::WorkspaceDeleteFailed, error)),
                 });
             },
         );
@@ -289,7 +289,7 @@ impl Desktop {
                         s.navigation.touch(id);
                     }
                     s.sidebar.invalidate();
-                    s.error = Some(e.to_string().into());
+                    s.error = Some(describe(Key::WorkspaceDeleteFailed, e));
                     s.load_history(vec![root], cx);
                 }
             }

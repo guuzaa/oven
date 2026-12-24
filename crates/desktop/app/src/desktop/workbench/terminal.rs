@@ -110,7 +110,7 @@ pub(in crate::desktop) struct Terminal {
     root: PathBuf,
     parser: vt100::Parser<CursorReport>,
     shell: Option<Shell>,
-    error: Option<String>,
+    error: Option<Caption>,
     exited: bool,
     reader: Option<Task<()>>,
 }
@@ -184,7 +184,9 @@ impl Terminal {
                             s.parser = parser(Some(&shell.input));
                             s.shell = Some(shell);
                         }
-                        Err(e) => s.error = Some(e.to_string()),
+                        Err(e) => {
+                            s.error = Some(crate::i18n::error::describe(Key::TerminalFailed, e))
+                        }
                     }
                     cx.notify()
                 })
@@ -222,10 +224,11 @@ impl Terminal {
     }
     fn input(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
         self.parser.screen_mut().set_scrollback(0);
-        if let Some(shell) = &self.shell
-            && let Err(e) = shell.input.try_send(bytes)
-        {
-            self.error = Some(e.to_string());
+        if let Some(shell) = &self.shell {
+            self.error = shell.input.try_send(bytes).err().map(|e| match e {
+                mpsc::error::TrySendError::Full(_) => Key::TerminalBusy.into(),
+                mpsc::error::TrySendError::Closed(_) => Key::TerminalClosed.into(),
+            });
         }
         cx.notify()
     }
@@ -375,13 +378,21 @@ impl Render for Terminal {
             .flex_1()
             .p_3()
             .child(body)
-            .when_some(self.error.clone(), |b, e| {
-                b.child(t.muted(e).text_color(rgb(t.bad)))
+            .when_some(self.error.as_ref(), |b, e| {
+                b.child(crate::desktop::view::inline_error(
+                    t,
+                    lang,
+                    e,
+                    self.owner.clone(),
+                ))
             })
             .child(
                 bar()
                     .when(self.exited, |b| {
-                        b.child(t.muted(lang.get(Key::ShellExited))).child(
+                        b.when(self.error.is_none(), |b| {
+                            b.child(t.muted(lang.get(Key::ShellExited)))
+                        })
+                        .child(
                             t.button("restart-shell", lang.get(Key::RestartShell), false)
                                 .on_click(cx.listener(|s, _, w, cx| {
                                     s.launch(cx);

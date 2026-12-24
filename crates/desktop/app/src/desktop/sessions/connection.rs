@@ -1,5 +1,5 @@
-use crate::desktop::session::attachments::attachment_error;
-use crate::desktop::{Desktop, LocalSessionId, NOTICE_DURATION, Panel, Session, runtime};
+use crate::desktop::{Desktop, Key, LocalSessionId, NOTICE_DURATION, Panel, Session, runtime};
+use crate::i18n::error::describe;
 use crate::model::Frame;
 use gpui::Context;
 use oven_client::TurnEnd;
@@ -109,10 +109,7 @@ impl Desktop {
             let conn = match result {
                 Ok(c) => c,
                 Err(e) => {
-                    s.error = Some(match e.downcast_ref::<runtime::OpenError>() {
-                        Some(error) => error.0.into(),
-                        None => e.to_string().into(),
-                    });
+                    s.error = Some(describe(Key::SessionOpenFailed, e));
                     s.failed_open = Some(request);
                     return;
                 }
@@ -177,7 +174,7 @@ impl Desktop {
             &self.sessions[&i].composer.draft,
             move |s, _, event: &crate::ui::input::inline::InvalidInsert, cx| {
                 if let Some(session) = s.sessions.get_mut(&i) {
-                    session.local_error(attachment_error(&event.0));
+                    session.local_error(event.0.clone());
                     cx.notify();
                 }
             },
@@ -224,7 +221,7 @@ impl Desktop {
                     s.apply_frame(i, frames.borrow_and_update().clone(), cx);
                     Self::watch(frames, cx, move |s, frame, cx| s.apply_frame(i, frame, cx));
                 }
-                Err(e) => session.local_error(e.to_string()),
+                Err(e) => session.local_error(describe(Key::SessionOpenFailed, e)),
             }
         });
     }

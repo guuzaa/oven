@@ -1,4 +1,5 @@
 use crate::desktop::{Caption, Desktop, Field, Key, LocalSessionId, Panel, runtime};
+use crate::i18n::error::describe;
 use gpui::{App, Context, Entity, PathPromptOptions, UniformListScrollHandle, Window};
 use oven_app::{AgentMode, memory::Evidence};
 use oven_mem::{Memory, MemoryKind, MemoryStore};
@@ -299,7 +300,7 @@ impl Desktop {
                     n.select(Some(n.rows.len() - 1), cx);
                 }
                 Ok(None) => {}
-                Err(e) => n.error = Some(e.to_string().into()),
+                Err(e) => n.error = Some(describe(Key::NoteImportFailed, e)),
             }
             if s.memory_session() == Some(id) {
                 s.refocus = true;
@@ -330,7 +331,7 @@ impl Desktop {
                     n.results.rebuild(&rows);
                     n.rows = rows;
                 }
-                Err(e) => n.error = Some(e.to_string().into()),
+                Err(e) => n.error = Some(describe(Key::NotesLoadFailed, e)),
             }
         });
     }
@@ -390,7 +391,7 @@ impl Desktop {
                     }
                 }
                 Ok((_, None)) => n.error = Some(Key::NoteChanged.into()),
-                Err(e) => n.error = Some(e.to_string().into()),
+                Err(e) => n.error = Some(describe(Key::NoteSaveFailed, e)),
             }
         });
         cx.notify();

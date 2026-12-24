@@ -387,7 +387,10 @@ controls session restoration. When enabled, Oven records `last_project` and
 Missing settings use the defaults. A workspace's `.oven.toml` cannot override
 desktop preferences.
 Use **Settings → General → Language** to switch immediately.
-Messages, tool output and backend diagnostics keep their original text.
+Messages and tool output keep their original text. [Desktop error messages](desktop-errors.md)
+follow the selected language, including messages already on screen. When technical
+details are available, use **View error details** or **Copy full error** to inspect
+the original diagnostic.
 
 Pick **Agent**, **Plan** or **Ask** in a new session or open the mode
 menu beside the model. Use ↑/↓ and Enter to choose, or Esc to dismiss.
@@ -637,7 +640,8 @@ dismiss a menu or panel with Esc before cancelling the turn. Repeated presses
 send only one cancellation for that turn.
 
 Brief notices use one line in the header for four seconds. Errors take
-priority. Scroll through a long error or copy its full text before dismissing it.
+priority. You can view or copy the details without dismissing the error. In the
+file editor, **Copy edits** copies your unsaved text.
 
 **Changes** (文件变更) groups file_edit and file_write calls by path.
 Expand a file to read numbered attempts and failure messages in order, in

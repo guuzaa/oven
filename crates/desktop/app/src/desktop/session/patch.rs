@@ -1,11 +1,12 @@
 use crate::desktop::{Desktop, LocalSessionId, Panel, Reading, runtime};
+use crate::i18n::{Caption, Key, error::describe};
 use gpui::{Context, ListAlignment, ListState, px};
 
 pub(in crate::desktop) struct Patch {
     pub list: ListState,
     pub reading: Reading,
     request: std::rc::Rc<()>,
-    pub result: Option<anyhow::Result<Vec<String>>>,
+    pub result: Option<Result<Vec<String>, Caption>>,
 }
 impl Default for Patch {
     fn default() -> Self {
@@ -23,7 +24,7 @@ impl Patch {
         if let Ok(chunks) = &result {
             self.list.reset(chunks.len());
         }
-        self.result = Some(result);
+        self.result = Some(result.map_err(|e| describe(Key::PatchFailed, e)));
     }
 }
 

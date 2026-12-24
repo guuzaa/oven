@@ -1,4 +1,5 @@
 use crate::desktop::{Caption, Desktop, Key, LocalSessionId, Panel};
+use crate::i18n::error::{attachment as attachment_error, describe};
 use crate::ui::input::inline::{Fragment, Item};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
@@ -8,45 +9,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(in crate::desktop) fn attachment_error(message: &str) -> Caption {
-    match message {
-        images::COUNT_LIMIT => Key::ImageCountLimit,
-        images::SIZE_LIMIT => Key::ImageSizeLimit,
-        images::TOTAL_LIMIT => Key::ImageTotalLimit,
-        images::DIMENSION_LIMIT => Key::ImageDimensions,
-        images::UNSUPPORTED_FORMAT | images::ANIMATED_PNG => Key::ImageFormat,
-        _ => return message.to_owned().into(),
-    }
-    .into()
-}
-
 impl Fragment {
-    fn load(paths: Vec<PathBuf>) -> Result<Self, String> {
+    fn load(paths: Vec<PathBuf>) -> Result<Self, Caption> {
         let mut batch = Self::default();
         for path in paths {
-            let meta = fs::metadata(&path)
-                .map_err(|e| format!("{}: {e}", oven_host::display_path(&path)))?;
+            let file_error = |e: std::io::Error| {
+                describe(
+                    Key::AttachmentFailed,
+                    anyhow::Error::from(e).context(oven_host::display_path(&path)),
+                )
+            };
+            let meta = fs::metadata(&path).map_err(file_error)?;
             if !meta.is_file() {
-                return Err(format!(
-                    "Expected a regular file: {}",
-                    oven_host::display_path(&path)
-                ));
+                return Err(Key::RegularFileOnly.into());
             }
             // Keep extensionless screenshots working without loading entire documents.
             let mut header = Vec::with_capacity(8);
             fs::File::open(&path)
                 .and_then(|f| f.take(8).read_to_end(&mut header))
-                .map_err(|e| format!("{}: {e}", oven_host::display_path(&path)))?;
+                .map_err(file_error)?;
             if header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff") {
                 if batch.images().count() == images::MAX_IMAGES {
-                    return Err(images::COUNT_LIMIT.into());
+                    return Err(Key::ImageCountLimit.into());
                 }
-                batch.push(Item::Image(images::from_file(&path)?));
-            } else if path.to_str().is_none() {
-                return Err(format!(
-                    "Invalid UTF-8 path: {}",
-                    oven_host::display_path(&path)
+                batch.push(Item::Image(
+                    images::from_file(&path).map_err(|e| attachment_error(&e))?,
                 ));
+            } else if path.to_str().is_none() {
+                return Err(Key::AttachmentName.into());
             } else {
                 batch.push(Item::File {
                     path,
@@ -145,7 +135,7 @@ impl Desktop {
                 match picked {
                     Ok(Ok(Some(paths))) => s.attach_paths(paths, cx),
                     Ok(Err(e)) => {
-                        s.error = Some(e.to_string().into());
+                        s.error = Some(describe(Key::AttachmentFailed, e));
                         cx.notify();
                     }
                     _ => {}
@@ -181,7 +171,7 @@ impl Desktop {
                     return Fragment::load(paths);
                 }
                 let mut batch = Fragment::default();
-                for image in paste.load()? {
+                for image in paste.load().map_err(|e| attachment_error(&e))? {
                     batch.push(Item::Image(image));
                 }
                 Ok(batch)
@@ -194,7 +184,7 @@ impl Desktop {
         &mut self,
         id: LocalSessionId,
         at: Option<usize>,
-        load: impl FnOnce() -> Result<Fragment, String> + Send + 'static,
+        load: impl FnOnce() -> Result<Fragment, Caption> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let field = &self.sessions[&id].composer.draft;
@@ -235,7 +225,7 @@ mod tests {
         let diagnostic = "file.png: permission denied";
         assert_eq!(
             attachment_error(diagnostic),
-            Caption::Original(diagnostic.into())
+            Caption::Diagnostic(Key::AttachmentFailed, diagnostic.into())
         );
     }
 

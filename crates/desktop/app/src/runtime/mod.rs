@@ -1,4 +1,5 @@
 //! Tokio owns each App, drains bounded events and publishes only the latest frame.
+pub mod files;
 pub mod memory;
 pub mod patch;
 pub mod preferences;
@@ -6,7 +7,10 @@ pub mod settings;
 pub mod update;
 mod workers;
 mod workspaces;
-use crate::{i18n::Key, model::*};
+use crate::{
+    i18n::{Key, error::Localized},
+    model::*,
+};
 use oven_app::*;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::{
@@ -17,15 +21,6 @@ pub use workers::{Opening, Preference, Startup, Workers};
 pub use workspaces::{
     SavedSession, SessionHistory, WorkspaceHistory, recent, saved, startup_workspace,
 };
-
-#[derive(Debug)]
-pub struct OpenError(pub Key);
-impl std::fmt::Display for OpenError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}", self.0)
-    }
-}
-impl std::error::Error for OpenError {}
 
 pub struct Rename {
     pub id: String,
@@ -88,8 +83,8 @@ pub async fn connect(
 }
 
 fn validate_workspace(root: &std::path::Path) -> anyhow::Result<()> {
-    anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
-    anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
+    anyhow::ensure!(root.is_dir(), Localized(Key::NoDirectory));
+    anyhow::ensure!(dirs::sessions_dir().is_some(), Localized(Key::NoStore));
     Ok(())
 }
 
@@ -185,7 +180,7 @@ async fn connect_with(
                         pending = false;
                     }
                     Err(e) => {
-                        projection.event(&AppEventKind::Error { message: e.to_string() });
+                        projection.open_failed(e);
                         tx.send_replace(projection.snapshot());
                         break;
                     }
@@ -199,7 +194,7 @@ async fn connect_with(
                 let Some((builder, id)) = &reader else { continue };
                 match builder.try_resume_writer(id).await {
                     Ok(None) => continue,
-                    Err(e) => projection.event(&AppEventKind::Error { message: e.to_string() }),
+                    Err(e) => projection.open_failed(e),
                     Ok(Some(writer)) => {
                         // Keep the window's connection and draft. Only the
                         // backend and its subscriptions change ownership.
@@ -273,7 +268,7 @@ async fn flush_requests(
 
 async fn apply_command(app: &App, projection: &mut Projection, command: Command) {
     let command = classify_command(app, command);
-    projection.applied(app.apply(command).await.map_err(|e| e.to_string()));
+    projection.applied(app.apply(command).await);
 }
 
 fn classify_command(app: &App, command: Command) -> Command {

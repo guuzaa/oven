@@ -1,6 +1,72 @@
 use super::*;
 
+pub(in crate::desktop) fn inline_error(
+    t: Theme,
+    lang: Locale,
+    message: &Caption,
+    owner: WeakEntity<Desktop>,
+) -> Div {
+    bar()
+        .min_w_0()
+        .child(
+            t.muted(message.render(lang))
+                .min_w_0()
+                .flex_1()
+                .text_color(rgb(t.bad)),
+        )
+        .when_some(message.details(), |b, details| {
+            b.child(error_actions(t, lang, owner, "copy-details", details, true))
+        })
+}
+
+fn error_actions(
+    t: Theme,
+    lang: Locale,
+    owner: WeakEntity<Desktop>,
+    copy_id: &'static str,
+    details: Arc<str>,
+    preview: bool,
+) -> Div {
+    bar()
+        .gap_0()
+        .when(preview, |actions| {
+            let owner = owner.clone();
+            let details = details.clone();
+            actions.child(
+                t.icon_button(
+                    "view-details",
+                    lang.get(Key::ErrorDetails),
+                    Icon::About.draw(15.),
+                )
+                .debug_selector(|| "view-details".into())
+                .size(px(28.))
+                .on_click(move |_, _, cx| {
+                    let _ = owner.update(cx, |app, cx| {
+                        app.text_preview = Some(TextPreview::new(details.clone(), None));
+                        cx.notify();
+                    });
+                }),
+            )
+        })
+        .child(
+            t.icon_button(copy_id, lang.get(Key::CopyError), Icon::Copy.draw(15.))
+                .debug_selector(move || copy_id.into())
+                .size(px(28.))
+                .on_click(move |_, _, cx| {
+                    let _ = owner.update(cx, |app, cx| app.copy_text(details.to_string(), cx));
+                }),
+        )
+}
+
 impl Desktop {
+    pub(in crate::desktop::view) fn inline_error(
+        &self,
+        message: &Caption,
+        cx: &Context<Self>,
+    ) -> Div {
+        inline_error(self.theme, self.lang, message, cx.weak_entity())
+    }
+
     pub(in crate::desktop) fn copy_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.copy_item(ClipboardItem::new_string(text), cx);
     }
@@ -129,11 +195,15 @@ impl Desktop {
         &self,
         id: &'static str,
         copy_id: &'static str,
-        message: String,
+        error: &Caption,
         max_height: f32,
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
+        let message = error.render(self.lang);
+        let details = error.details();
+        let preview = details.is_some();
+        let details = details.unwrap_or_else(|| message.as_str().into());
         bar()
             .bg(rgb(t.removed))
             .text_color(rgb(t.bad))
@@ -144,19 +214,21 @@ impl Desktop {
                     .min_w_0()
                     .overflow_y_scroll()
                     .max_h(px(max_height))
-                    .child(message.clone()),
+                    .child(message),
             )
-            .child(
-                t.icon_button(copy_id, self.t(Key::CopyError), Icon::Copy.draw(15.))
-                    .w(px(30.))
-                    .debug_selector(move || copy_id.into())
-                    .on_click(cx.listener(move |s, _, _, cx| s.copy_text(message.clone(), cx))),
-            )
+            .child(error_actions(
+                t,
+                self.lang,
+                cx.weak_entity(),
+                copy_id,
+                details,
+                preview,
+            ))
     }
 
     fn open_error(&self, cx: &Context<Self>) -> Option<Div> {
         let t = self.theme;
-        let message = self.error.as_ref()?.render(self.lang);
+        let message = self.error.as_ref()?;
         Some(
             self.error_bar("open-error", "copy-open-error", message, 60., cx)
                 .w_full()
@@ -184,7 +256,7 @@ impl Desktop {
             c.showing_draft() && c.can_restore(cx) && c.panel() == Panel::Session && c.idle();
         let mut alert = if let Some(error) = c.error() {
             let height = if c.pending().is_some() { 34. } else { 64. };
-            self.error_bar("issue", "copy-issue", error.render(self.lang), height, cx)
+            self.error_bar("issue", "copy-issue", error, height, cx)
                 .w_full()
         } else if restore {
             bar()

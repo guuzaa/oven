@@ -546,11 +546,11 @@ impl Desktop {
                 ),
         );
         if let Some(error) = &e.error {
-            return b.child(t.muted(error.clone()).text_color(rgb(t.bad)));
+            return b.child(self.inline_error(error, cx));
         }
         if e.entries.is_empty() {
             return b.child(self.dock_empty(if e.loading {
-                Key::FindingFiles
+                Key::FolderLoading
             } else {
                 Key::EmptyFolder
             }));
@@ -666,7 +666,7 @@ impl Desktop {
                 )
             })
             .when_some(doc.error.as_ref(), |b, msg| {
-                let b = b.child(t.muted(msg.render(self.lang)).text_color(rgb(t.bad)));
+                let b = b.child(self.inline_error(msg, cx));
                 if doc.original.is_some() {
                     let field = doc.field.clone();
                     b.child(
@@ -689,7 +689,7 @@ impl Desktop {
             })
             .when(doc.original.is_some(), |b| b.child(doc.field.clone()))
             .when(doc.original.is_none() && doc.error.is_none(), |b| {
-                b.child(self.dock_empty(Key::Opening))
+                b.child(self.dock_empty(Key::FileLoading))
             })
     }
 

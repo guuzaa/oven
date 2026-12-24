@@ -3,6 +3,7 @@ mod focus;
 mod macos;
 
 use super::{Desktop, Key, Locale, Workers, runtime, sidebar, view};
+use crate::i18n::error::describe;
 use gpui::{Context, PromptButton, PromptLevel, Window};
 use runtime::preferences::{General, LastSession, WindowState};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc, time::Duration};
@@ -253,7 +254,7 @@ impl Desktop {
         match self.sidebar.finish_startup_history(result) {
             Ok(missing) if !missing.is_empty() => self.load_history(missing, cx),
             Ok(_) => {}
-            Err(error) => self.error = Some(error.to_string().into()),
+            Err(error) => self.error = Some(describe(Key::HistoryFailed, error)),
         }
     }
 }

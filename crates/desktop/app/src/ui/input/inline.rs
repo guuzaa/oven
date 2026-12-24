@@ -1,5 +1,6 @@
 //! Only object characters with an entry carry data. A literal U+FFFC is ordinary text.
 use super::Field;
+use crate::i18n::{Caption, error::attachment};
 use gpui::{App, ClipboardItem, Context, Global, Window};
 use oven_llm::ImageRef;
 use std::{ops::Range, path::PathBuf, sync::Arc};
@@ -118,7 +119,7 @@ impl Global for Copied {}
 pub(super) struct Pending {
     id: uuid::Uuid,
     at: usize,
-    result: Option<Result<Fragment, String>>,
+    result: Option<Result<Fragment, Caption>>,
 }
 
 impl Field {
@@ -138,7 +139,7 @@ impl Field {
     pub fn finish_import(
         &mut self,
         id: uuid::Uuid,
-        result: Result<Fragment, String>,
+        result: Result<Fragment, Caption>,
         cx: &mut Context<Self>,
     ) {
         if let Some(job) = self.imports.iter_mut().find(|j| j.id == id) {
@@ -253,7 +254,7 @@ impl Field {
         true
     }
 
-    pub fn validate_insert(&self, range: &Range<usize>, data: &Fragment) -> Result<(), String> {
+    fn validate_insert(&self, range: &Range<usize>, data: &Fragment) -> Result<(), Caption> {
         let mut all: Vec<_> = self
             .items
             .iter()
@@ -270,7 +271,7 @@ impl Field {
         if all.is_empty() {
             Ok(())
         } else {
-            oven_app::images::validate(&all)
+            oven_app::images::validate(&all).map_err(|e| attachment(&e))
         }
     }
 
@@ -326,5 +327,5 @@ impl Field {
     }
 }
 
-pub(crate) struct InvalidInsert(pub String);
+pub(crate) struct InvalidInsert(pub Caption);
 impl gpui::EventEmitter<InvalidInsert> for Field {}

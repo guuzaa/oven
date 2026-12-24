@@ -1,3 +1,4 @@
+use crate::i18n::{Key, error::Localized};
 use oven_mem::{Memory, MemoryId, MemoryKind, MemoryScope, MemoryStore, PutOutcome};
 use std::path::{Path, PathBuf};
 pub async fn editor_store(root: &Path) -> std::sync::Arc<MemoryStore> {
@@ -18,20 +19,9 @@ pub async fn load(root: PathBuf) -> anyhow::Result<Vec<Memory>> {
 }
 
 pub fn preview(root: &Path, path: &Path, kind: MemoryKind) -> anyhow::Result<Memory> {
-    use std::io::Read;
-    let metadata = path.metadata()?;
-    anyhow::ensure!(metadata.is_file(), "Select a text file");
-    let mut text = String::new();
-    const LIMIT: u64 = 256 * 1024;
-    std::fs::File::open(path)?
-        .take(LIMIT + 1)
-        .read_to_string(&mut text)?;
-    anyhow::ensure!(
-        text.len() as u64 <= LIMIT && !text.contains('\0'),
-        "Select UTF-8 text up to 256 KiB"
-    );
+    let text = super::files::read(path)?;
     let body = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
-    anyhow::ensure!(!body.trim().is_empty(), "Empty file");
+    anyhow::ensure!(!body.trim().is_empty(), Localized(Key::NoteFileEmpty));
     let title = path
         .file_name()
         .unwrap_or_default()

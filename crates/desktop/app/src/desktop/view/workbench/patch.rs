@@ -68,8 +68,9 @@ impl Desktop {
             .child(t.muted(self.t(Key::GitScope)));
         match &c.patch.result {
             None => panel.child(t.muted(self.t(Key::GitLoading))),
-            Some(Err(error)) => panel
-                .child(ui::panel_error("patch-error", error.to_string()).text_color(rgb(t.bad))),
+            Some(Err(error)) => {
+                panel.child(ui::panel_error("patch-error", self.inline_error(error, cx)))
+            }
             Some(Ok(chunks)) if chunks.is_empty() => panel.child(t.muted(self.t(Key::NoChanges))),
             Some(Ok(_)) => {
                 let view = cx.weak_entity();

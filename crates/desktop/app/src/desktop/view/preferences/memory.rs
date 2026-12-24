@@ -94,7 +94,7 @@ impl Desktop {
         if n.selected.is_none()
             && let Some(e) = &n.error
         {
-            panel = panel.child(t.muted(e.render(self.lang)).text_color(rgb(t.bad)));
+            panel = panel.child(self.inline_error(e, cx));
         }
         // Imported drafts are appended to rows until saved or cancelled.
         let total = n.rows.len() - usize::from(n.importing);
@@ -289,7 +289,7 @@ impl Desktop {
             return panel.child(t.muted(self.t(Key::NoteBusy)));
         }
         if let Some(e) = &n.error {
-            panel = panel.child(t.muted(e.render(self.lang)).text_color(rgb(t.bad)));
+            panel = panel.child(self.inline_error(e, cx));
         }
         let row = &n.rows[i];
         let mut actions = bar().flex_shrink_0().child(div().flex_1());

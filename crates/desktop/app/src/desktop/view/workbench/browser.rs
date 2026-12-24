@@ -276,12 +276,7 @@ impl Desktop {
         });
         body.child(self.browser_toolbar(c, cx))
             .when_some(b.error.as_ref(), |el, msg| {
-                el.child(
-                    self.theme
-                        .muted(msg.render(self.lang))
-                        .px_3()
-                        .text_color(rgb(self.theme.bad)),
-                )
+                el.child(self.inline_error(msg, cx).px_3())
             })
             .when(preview, |el| {
                 // Reserve a fixed rim. GPUI cannot paint above the native child

@@ -1,4 +1,5 @@
 //! Snapshot tracked changes on demand, independent of the session's tool history.
+use crate::i18n::{Key, error::Localized};
 use std::{path::Path, time::Duration};
 
 /// A detached HEAD or a non-repository has no branch badge.
@@ -30,6 +31,7 @@ pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
         Duration::from_secs(30),
         git.current_dir(root)
             .kill_on_drop(true)
+            .env("LC_ALL", "C")
             .args([
                 "-c",
                 "core.quotePath=false",
@@ -44,13 +46,33 @@ pub async fn load(root: &Path) -> anyhow::Result<Vec<String>> {
             ])
             .output(),
     )
-    .await??;
-    anyhow::ensure!(
-        output.status.success(),
-        "git diff ({}): {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
+    .await?
+    .map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound && !root.is_dir() {
+            anyhow::Error::from(error).context(Localized(Key::NoDirectory))
+        } else {
+            error.into()
+        }
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let key = if stderr.starts_with("fatal: not a git repository")
+            // Outside a repository Git may fall back to comparing two paths.
+            || stderr.trim() == "error: Could not access 'HEAD'"
+        {
+            Key::NotRepository
+        } else if stderr.starts_with("fatal: bad revision 'HEAD'")
+            || stderr.starts_with("fatal: ambiguous argument 'HEAD'")
+        {
+            Key::NoCommit
+        } else {
+            Key::PatchFailed
+        };
+        return Err(
+            anyhow::anyhow!("git diff ({}): {}", output.status, stderr.trim())
+                .context(Localized(key)),
+        );
+    }
     // Keep line endings so copying a patch preserves the final newline.
     let mut chunks = Vec::new();
     let mut chunk = String::new();
@@ -87,7 +109,16 @@ async fn tracked_diff_includes_index_and_worktree_but_stays_inside_project() {
             .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
     };
+    let failure = |e| crate::i18n::error::describe(Key::PatchFailed, e);
+    assert!(matches!(
+        failure(load(root).await.unwrap_err()),
+        crate::i18n::Caption::Diagnostic(Key::NotRepository, _)
+    ));
     git(&["init", "-q", "-b", "oven-test"]);
+    assert!(matches!(
+        failure(load(root).await.unwrap_err()),
+        crate::i18n::Caption::Diagnostic(Key::NoCommit, _)
+    ));
     assert_eq!(branch(root).await.as_deref(), Some("oven-test"));
     let project = root.join("示例 项目");
     fs::create_dir(&project).unwrap();

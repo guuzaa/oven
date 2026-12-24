@@ -1,4 +1,9 @@
 use super::*;
+use crate::desktop::view::inline_error;
+use crate::i18n::{
+    Caption,
+    error::{Localized, describe},
+};
 use crate::{
     Desktop,
     desktop::{Item, images},
@@ -18,7 +23,7 @@ fn remote_url(src: &str) -> Option<url::Url> {
 struct Entry {
     id: BlockId,
     source: String,
-    result: Option<Result<ImageRef, String>>,
+    result: Option<Result<ImageRef, Caption>>,
 }
 
 #[derive(Default)]
@@ -55,18 +60,33 @@ impl Cache {
     }
 }
 
-fn local(root: &Path, target: &str) -> Result<ImageRef, String> {
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let target = markdown::local_path(target).ok_or("Invalid workspace path")?;
+fn image_error(message: String) -> Caption {
+    match message.as_str() {
+        oven_app::images::SIZE_LIMIT => Key::ImageOversize.into(),
+        oven_app::images::DIMENSION_LIMIT => Key::ImageDimensions.into(),
+        oven_app::images::UNSUPPORTED_FORMAT | oven_app::images::ANIMATED_PNG => {
+            Key::ImageFormat.into()
+        }
+        _ => Caption::Diagnostic(Key::ImageMissing, message.into()),
+    }
+}
+
+fn local(root: &Path, target: &str) -> Result<ImageRef, Caption> {
+    let root = root
+        .canonicalize()
+        .map_err(|e| describe(Key::FolderOpenFailed, e))?;
+    let target = markdown::local_path(target).ok_or(Key::WorkspaceImageOnly)?;
     let path = root.join(oven_host::project_relative(&target, &root).unwrap_or(&target));
     if !path.starts_with(&root) {
-        return Err("Outside workspace".into());
+        return Err(Key::WorkspaceImageOnly.into());
     }
-    let path = path.canonicalize().map_err(|e| e.to_string())?;
+    let path = path
+        .canonicalize()
+        .map_err(|e| describe(Key::FileOpenFailed, e))?;
     if !path.starts_with(root) || !path.is_file() {
-        return Err("Expected a workspace image".into());
+        return Err(Key::WorkspaceImageOnly.into());
     }
-    oven_app::images::from_file(&path)
+    oven_app::images::from_file(&path).map_err(image_error)
 }
 
 async fn download(url: url::Url) -> anyhow::Result<Vec<u8>> {
@@ -79,11 +99,14 @@ async fn download(url: url::Url) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(response.status().is_success(), "HTTP {}", response.status());
     anyhow::ensure!(
         response.content_length().unwrap_or_default() <= LIMIT as u64,
-        "Image exceeds 10 MiB"
+        Localized(Key::ImageOversize)
     );
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        anyhow::ensure!(chunk.len() <= LIMIT - bytes.len(), "Image exceeds 10 MiB");
+        anyhow::ensure!(
+            chunk.len() <= LIMIT - bytes.len(),
+            Localized(Key::ImageOversize)
+        );
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
@@ -158,12 +181,12 @@ impl Desktop {
             if let Some(job) = task {
                 let bytes = job
                     .await
-                    .map_err(|e| e.to_string())?
-                    .map_err(|e| e.to_string())?;
-                return oven_app::images::from_bytes(&bytes);
+                    .map_err(|e| describe(Key::RemoteImageFailed, e))?
+                    .map_err(|e| describe(Key::RemoteImageFailed, e))?;
+                return oven_app::images::from_bytes(&bytes).map_err(image_error);
             }
             if let Some(asset) = asset {
-                return asset.ok_or("Unknown image".to_owned());
+                return asset.ok_or_else(|| Key::ImageMissing.into());
             }
             local(&root, &input)
         });
@@ -216,11 +239,12 @@ impl Reading {
         let manual = remote.is_some() || self.media.evicted.contains(&id);
         if result.is_some_and(Result::is_err) || (manual && entry.is_none()) {
             let label = if let Some(Err(err)) = result {
-                header = header.child(
-                    t.muted(lang.get(Key::ImageMissing))
-                        .id(("failed-media", part))
-                        .tooltip(ui::hint(t, err.clone())),
-                );
+                panel = panel.child(div().id(("failed-media", part)).child(inline_error(
+                    t,
+                    lang,
+                    err,
+                    view.clone(),
+                )));
                 Key::Retry
             } else {
                 Key::LoadImage
@@ -299,7 +323,7 @@ mod tests {
             cache.entries.push(Entry {
                 id: (1, 0, i),
                 source: "missing".into(),
-                result: Some(Err("missing".into())),
+                result: Some(Err(super::Key::ImageMissing.into())),
             });
             cache.trim();
         }
@@ -338,7 +362,10 @@ mod tests {
             } else if status.starts_with("302") {
                 assert!(bytes.unwrap_err().to_string().contains("302"));
             } else {
-                assert!(bytes.unwrap_err().to_string().contains("10 MiB"));
+                assert_eq!(
+                    super::describe(super::Key::RemoteImageFailed, bytes.unwrap_err()),
+                    super::Key::ImageOversize.into()
+                );
             }
         }
     }

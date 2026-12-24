@@ -1,4 +1,5 @@
 use crate::desktop::{Desktop, Key, LocalSessionId, Panel, Tool};
+use crate::i18n::{Caption, error::describe};
 use crate::model::timeline::{self, Details, Kind, Run, Turn};
 use gpui::{Context, Pixels, ScrollHandle, ScrollStrategy, UniformListScrollHandle};
 use oven_client::TurnEnd;
@@ -47,7 +48,7 @@ pub(in crate::desktop) struct Detail {
 #[derive(Default)]
 pub(in crate::desktop) struct TracePanel {
     pub loading: bool,
-    pub error: Option<String>,
+    pub error: Option<Caption>,
     pub runs: Vec<Run>,
     pub selected: usize,
     pub picker: Option<ScrollHandle>,
@@ -488,7 +489,7 @@ impl Desktop {
             let runs = match result {
                 Ok(runs) => runs,
                 Err(error) => {
-                    state.error = Some(error.to_string());
+                    state.error = Some(describe(Key::TraceFailed, error));
                     return;
                 }
             };

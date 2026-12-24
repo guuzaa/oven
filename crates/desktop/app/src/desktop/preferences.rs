@@ -734,14 +734,10 @@ impl Desktop {
 
     pub(super) fn persist(&self, change: runtime::Preference, error: Key, cx: &mut Context<Self>) {
         let save = self.workers.save(change);
-        cx.spawn(async move |view, cx| {
-            if !matches!(save.await, Ok(Ok(()))) {
-                let _ = view.update(cx, |s, cx| {
-                    s.error = Some(error.into());
-                    cx.notify()
-                });
+        Self::on_result(save, cx, move |s, result, _| {
+            if let Err(cause) = result {
+                s.error = Some(crate::i18n::error::describe(error, cause));
             }
-        })
-        .detach();
+        });
     }
 }

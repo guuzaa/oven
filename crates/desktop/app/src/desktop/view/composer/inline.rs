@@ -10,7 +10,7 @@ pub(in crate::desktop) struct TextPreview {
 }
 
 impl TextPreview {
-    fn new(text: Arc<str>, paste_at: Option<usize>) -> Self {
+    pub(in crate::desktop::view) fn new(text: Arc<str>, paste_at: Option<usize>) -> Self {
         // Bound shaping for pasted logs, including a single very long line.
         let mut slices = Vec::new();
         let mut start = 0;

@@ -1,4 +1,5 @@
 use crate::desktop::{Desktop, Field, Key, runtime};
+use crate::i18n::error::{Localized, describe};
 use gpui::{Context, Entity, Window};
 use std::{collections::HashSet, path::Path};
 
@@ -159,7 +160,7 @@ impl Desktop {
             let id = id.clone();
             let title = title.clone();
             self.workers.background(async move {
-                let dir = oven_app::dirs::sessions_dir().ok_or(runtime::OpenError(Key::NoStore))?;
+                let dir = oven_app::dirs::sessions_dir().ok_or(Localized(Key::NoStore))?;
                 oven_app::session::rename(&dir, &id, title).await?;
                 Ok(())
             })
@@ -173,7 +174,7 @@ impl Desktop {
                 }
                 s.sidebar.update_title(&id, title);
             }
-            Err(error) => s.error = Some(error.to_string().into()),
+            Err(error) => s.error = Some(describe(Key::RenameFailed, error)),
         });
     }
 }

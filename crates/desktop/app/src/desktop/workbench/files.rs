@@ -1,12 +1,14 @@
 use super::*;
+use crate::{
+    i18n::error::{Localized, describe},
+    runtime::files::{check_text, read},
+};
 use anyhow::{Result, ensure};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Component, Path},
 };
-
-const LIMIT: usize = 256 * 1024;
 
 #[derive(Default)]
 pub(in crate::desktop) struct Explorer {
@@ -14,7 +16,7 @@ pub(in crate::desktop) struct Explorer {
     pub entries: Vec<(PathBuf, bool)>,
     pub cursor: Option<usize>,
     pub scroll: UniformListScrollHandle,
-    pub error: Option<String>,
+    pub error: Option<Caption>,
     pub loading: bool,
     request: u64,
 }
@@ -40,15 +42,18 @@ fn resolve(root: &Path, relative: &Path) -> Result<PathBuf> {
     for part in relative.components() {
         ensure!(
             matches!(part, Component::Normal(_)),
-            "Invalid workspace path"
+            Localized(Key::WorkspacePathOnly)
         );
         path.push(part);
         ensure!(
             !path.symlink_metadata()?.is_symlink(),
-            "Symbolic links are not supported"
+            Localized(Key::SymlinkUnsupported)
         );
     }
-    ensure!(path.canonicalize()?.starts_with(root), "Outside workspace");
+    ensure!(
+        path.canonicalize()?.starts_with(root),
+        Localized(Key::WorkspacePathOnly)
+    );
     Ok(path)
 }
 
@@ -65,51 +70,23 @@ fn directory(root: &Path, dir: &Path) -> Result<Vec<(PathBuf, bool)>> {
     Ok(entries)
 }
 
-fn diagnostic(error: impl ToString) -> Caption {
-    error.to_string().into()
-}
-
-fn read(path: &Path) -> Result<String, Caption> {
-    if !path.metadata().map_err(diagnostic)?.is_file() {
-        return Err(Key::TextFilesOnly.into());
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .map_err(diagnostic)?
-        .take((LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(diagnostic)?;
-    check_text(&bytes)?;
-    String::from_utf8(bytes).map_err(|_| Key::TextFilesOnly.into())
-}
-
-fn check_text(bytes: &[u8]) -> Result<(), Caption> {
-    if bytes.len() > LIMIT {
-        return Err(Key::FileTooLarge.into());
-    }
-    if bytes.contains(&0) {
-        return Err(Key::TextFilesOnly.into());
-    }
-    Ok(())
-}
-
-fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<(), Caption> {
+fn save(root: &Path, relative: &Path, original: &str, text: &str) -> Result<()> {
     check_text(text.as_bytes())?;
-    let path = resolve(root, relative).map_err(diagnostic)?;
-    let permissions = path.metadata().map_err(diagnostic)?.permissions();
-    if permissions.readonly() {
-        return Err(Key::FileReadOnly.into());
+    let path = resolve(root, relative)?;
+    let permissions = path.metadata()?.permissions();
+    ensure!(!permissions.readonly(), Localized(Key::FileReadOnly));
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file().set_permissions(permissions)?;
+    tmp.as_file().sync_all()?;
+    let current = resolve(root, relative)?;
+    ensure!(current == path, Localized(Key::FileConflict));
+    match read(&path) {
+        Ok(current) if current == original => {}
+        Err(e) if !e.is::<Localized>() => return Err(e),
+        _ => return Err(Localized(Key::FileConflict).into()),
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(diagnostic)?;
-    tmp.write_all(text.as_bytes()).map_err(diagnostic)?;
-    tmp.as_file()
-        .set_permissions(permissions)
-        .map_err(diagnostic)?;
-    tmp.as_file().sync_all().map_err(diagnostic)?;
-    if resolve(root, relative).map_err(diagnostic)? != path || read(&path)? != original {
-        return Err(Key::FileConflict.into());
-    }
-    tmp.persist(path).map_err(diagnostic)?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -216,7 +193,7 @@ impl Desktop {
                     }
                     state.entries = entries;
                 }
-                Err(e) => state.error = Some(e.to_string()),
+                Err(e) => state.error = Some(describe(Key::FolderOpenFailed, e)),
             }
         });
         cx.notify();
@@ -266,8 +243,7 @@ impl Desktop {
         );
         cx.notify();
         let relative = path.clone();
-        let job = cx
-            .background_spawn(async move { read(&resolve(&root, &relative).map_err(diagnostic)?) });
+        let job = cx.background_spawn(async move { read(&resolve(&root, &relative)?) });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             let _ = view.update_in(cx, |s, w, cx| {
@@ -282,7 +258,7 @@ impl Desktop {
                         field.update(cx, |f, cx| f.set_file(text.clone(), cx));
                         doc.original = Some(text);
                     }
-                    Err(e) => doc.error = Some(e),
+                    Err(e) => doc.error = Some(describe(Key::FileOpenFailed, e)),
                 }
                 if doc.original.is_some()
                     && s.active == Some(id)
@@ -332,7 +308,7 @@ impl Desktop {
                     doc.original = Some(text);
                     doc.confirm = false;
                 }
-                Err(e) => doc.error = Some(e),
+                Err(e) => doc.error = Some(describe(Key::FileSaveFailed, e)),
             }
         });
         cx.notify();
@@ -341,7 +317,8 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{LIMIT, Path, fs, read, resolve, save};
+    use super::{Key, Path, describe, fs, read, resolve, save};
+    use crate::runtime::files::TEXT_LIMIT;
     #[test]
     fn editor_checks_disk_and_rejects_unreadable_targets() {
         let dir = tempfile::tempdir().unwrap();
@@ -352,13 +329,28 @@ mod tests {
         save(root, name, "before", "after").unwrap();
         assert!(save(root, name, "before", "stale").is_err());
         assert_eq!(read(&path).unwrap(), "after");
-        assert!(resolve(root, Path::new("../outside")).is_err());
+        let outside = resolve(root, Path::new("../outside")).unwrap_err();
+        assert_eq!(
+            describe(Key::FileOpenFailed, outside),
+            Key::WorkspacePathOnly.into()
+        );
+        let large = "a".repeat(TEXT_LIMIT + 1);
+        let oversize = save(root, name, "after", &large).unwrap_err();
+        assert_eq!(
+            describe(Key::FileSaveFailed, oversize),
+            Key::EditsTooLarge.into()
+        );
+        assert_eq!(read(&path).unwrap(), "after");
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&path, root.join("link")).unwrap();
-            assert!(resolve(root, Path::new("link")).is_err());
+            let link = resolve(root, Path::new("link")).unwrap_err();
+            assert_eq!(
+                describe(Key::FileOpenFailed, link),
+                Key::SymlinkUnsupported.into()
+            );
         }
-        for bytes in [vec![0], vec![255], vec![1; LIMIT + 1]] {
+        for bytes in [vec![0], vec![255], vec![1; TEXT_LIMIT + 1]] {
             fs::write(&path, bytes).unwrap();
             assert!(read(&path).is_err());
         }

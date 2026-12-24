@@ -1,3 +1,5 @@
+#[path = "i18n/error.rs"]
+pub mod error;
 pub use oven_ui::i18n::{Caption, Key, Locale};
 
 #[derive(Clone)]

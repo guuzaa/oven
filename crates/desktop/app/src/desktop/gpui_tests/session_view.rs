@@ -1226,7 +1226,7 @@ fn queued_disconnect_restores_only_unanswered_drafts(cx: &mut TestAppContext) {
             if first_fails && second_fails {
                 session.send(cx);
                 assert!(matches!(commands.try_recv(), Ok(Command::Submit { .. })));
-                projection.applied(Err("offline".into()));
+                projection.applied(Err(oven_app::AppError::Runtime("offline".into())));
                 projection.reconcile(&state);
                 session.update(projection.snapshot(), cx);
             } else {

@@ -1,27 +1,16 @@
 use super::{
     Block, BlockKind, Frame, History, Prompt, ResponseMetrics, history::HistoryCache, live,
 };
-use crate::i18n::{Caption, Key};
+use crate::i18n::{
+    Caption, Key,
+    error::{attachment, describe, request},
+};
 use oven_app::{
-    AgentError, AgentEvent, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
+    AgentEvent, AppError, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
     TurnEvent,
 };
 use oven_client::TurnEnd;
 use std::{collections::HashMap, sync::Arc, time::Instant};
-
-fn error_caption(message: &str) -> Arc<Caption> {
-    let detail = message.strip_prefix("agent error: ").unwrap_or(message);
-    Arc::new(
-        if detail == AgentError::API_KEY_REJECTED
-            || detail.starts_with("provider: authentication failed:")
-            || detail.starts_with("API key rejected:")
-        {
-            Key::CredentialRejected.into()
-        } else {
-            message.to_owned().into()
-        },
-    )
-}
 
 fn with_interruptions(base: &History, interrupted: &[(usize, Arc<Block>)]) -> Arc<History> {
     let mut history = base.clone();
@@ -70,7 +59,7 @@ impl Projection {
             failed_submissions: Default::default(),
             awaiting_turn: false,
             end: None,
-            error: startup.map(|s| Arc::new(s.to_owned().into())),
+            error: startup.map(|s| Arc::new(Caption::Diagnostic(Key::SessionElsewhere, s.into()))),
             notice: initial
                 .plugin_notice
                 .as_ref()
@@ -103,6 +92,9 @@ impl Projection {
         }
         frame
     }
+    pub fn open_failed(&mut self, error: impl Into<anyhow::Error>) {
+        self.frame.error = Some(Arc::new(describe(Key::SessionOpenFailed, error)));
+    }
     pub fn event(&mut self, kind: &AppEventKind) {
         if let AppEventKind::Agent(event) = kind {
             self.frame.trace.push(event, self.frame.levels.agent_id);
@@ -125,9 +117,10 @@ impl Projection {
                 self.first_request = self.scheduled.remove(&queued.id);
                 self.start_input(queued.clone());
             }
-            AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
-                self.frame.error = Some(error_caption(message))
+            AppEventKind::ImagesRejected { message, .. } => {
+                self.frame.error = Some(Arc::new(attachment(message)))
             }
+            AppEventKind::Error { message } => self.frame.error = Some(Arc::new(request(message))),
             AppEventKind::Notification { text } => {
                 self.frame.notice = Some((text.clone(), Instant::now()))
             }
@@ -183,7 +176,7 @@ impl Projection {
                         Arc::make_mut(&mut self.frame.failed_submissions).push(command);
                     }
                     self.turn.end = Some(TurnEnd::Failed(a.turn_id));
-                    self.frame.error = Some(error_caption(&error.to_string()))
+                    self.frame.error = Some(Arc::new(request(&error.to_string())))
                 }
                 AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Cancelled { .. }) => {
                     self.first_request = None;
@@ -241,7 +234,7 @@ impl Projection {
         self.submitted = Some((queued.id, row.at(now)));
     }
 
-    pub fn applied(&mut self, result: Result<CommandResult, String>) {
+    pub fn applied(&mut self, result: Result<CommandResult, AppError>) {
         self.frame.commands_processed += 1;
         if !self.frame.failed_submissions.is_empty()
             && self.frame.levels.phase.is_idle()
@@ -251,7 +244,7 @@ impl Projection {
             self.frame.failed_submissions = Default::default();
         }
         self.frame.error = match result {
-            Err(error) => Some(Arc::new(error.into())),
+            Err(error) => Some(Arc::new(describe(Key::RequestFailed, error))),
             Ok(CommandResult::Refused) => Some(Arc::new(Key::Expired.into())),
             Ok(CommandResult::Accepted(id)) => {
                 self.scheduled.insert(id, self.frame.commands_processed);
@@ -383,19 +376,20 @@ fn pending_prompt(state: &AppState) -> Option<Prompt> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentError, Caption, Key, error_caption};
+    use super::{Caption, Key, request};
+    use oven_app::AgentError;
     use oven_llm::ProviderError;
 
     #[test]
     fn authentication_toast_omits_response_body() {
         let error = AgentError::from(ProviderError::Auth("sensitive response".into()));
         assert_eq!(
-            error_caption(&error.to_string()).as_ref(),
-            &Caption::Local(Key::CredentialRejected)
+            request(&error.to_string()),
+            Caption::Local(Key::CredentialRejected)
         );
         assert_eq!(
-            error_caption("request timeout").as_ref(),
-            &Caption::Original("request timeout".into())
+            request("request timeout"),
+            Caption::Diagnostic(Key::RequestTimeout, "request timeout".into())
         );
     }
 }

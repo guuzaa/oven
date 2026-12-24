@@ -75,7 +75,7 @@ impl Desktop {
             return panel.child(t.muted(self.t(Key::TraceLoading)));
         }
         if let Some(error) = &state.error {
-            panel = panel.child(ui::panel_error("trace-error", error.clone()));
+            panel = panel.child(ui::panel_error("trace-error", self.inline_error(error, cx)));
         }
         let Some(run) = run else {
             if state.error.is_some() {

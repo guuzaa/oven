@@ -1,10 +1,11 @@
 use super::Desktop;
+use crate::i18n::{Caption, Key, error::describe};
 use gpui::{Context, Keystroke, Task};
 use oven_app::trace::{UsageSummary, usage_summaries};
 
 pub(super) struct UsagePanel {
     pub period: usize,
-    pub data: Option<anyhow::Result<[UsageSummary; 4]>>,
+    pub data: Option<Result<[UsageSummary; 4], Caption>>,
     _load: Task<()>,
 }
 
@@ -24,7 +25,7 @@ impl Desktop {
                 .and_then(|r| r.map_err(Into::into));
             let _ = view.update(cx, |s, cx| {
                 if let Some(panel) = &mut s.usage {
-                    panel.data = Some(result);
+                    panel.data = Some(result.map_err(|e| describe(Key::UsageFailed, e)));
                     cx.notify();
                 }
             });

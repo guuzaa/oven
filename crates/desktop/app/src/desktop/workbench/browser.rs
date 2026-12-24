@@ -289,7 +289,10 @@ impl Desktop {
         }
         #[cfg(any(target_os = "macos", windows))]
         if let Err(e) = browser.load(id, &url, w, cx) {
-            browser.error = Some(e.to_string().into());
+            browser.error = Some(Caption::Diagnostic(
+                Key::BrowserFailed,
+                e.to_string().into(),
+            ));
         }
     }
 }

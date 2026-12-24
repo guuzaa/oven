@@ -7,6 +7,7 @@ mod notifications;
 pub(super) mod sidebar;
 
 use super::{Desktop, Key, runtime};
+use crate::i18n::error::describe;
 use actions::Pins;
 pub(super) use connection::OpenRequest;
 pub(super) use editor::Editor;
@@ -238,7 +239,7 @@ impl Desktop {
                 s.sidebar.finish_scan(scan, entries);
                 s.sync_saved_sessions(cx);
             }
-            Err(e) => s.error = Some(e.to_string().into()),
+            Err(e) => s.error = Some(describe(Key::HistoryFailed, e)),
         });
     }
     pub(super) fn show_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
