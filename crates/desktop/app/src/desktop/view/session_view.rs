@@ -231,9 +231,14 @@ impl Desktop {
                 .px_2()
                 .max_w(relative(0.9))
                 .text_size(px(14.))
-                .tooltip(ui::hint(t, oven_host::display_path(root)))
-                .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted)))
-                .child(div().min_w_0().truncate().child(workspace))
+                .child(
+                    div()
+                        .id("workspace-path")
+                        .flex_shrink_0()
+                        .tooltip(ui::hint(t, oven_host::display_path(root)))
+                        .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted))),
+                )
+                .child(div().min_w_0().truncate().child(t.marquee(workspace)))
                 .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
         })
     }
@@ -353,7 +358,7 @@ fn process_title(title: String, first: usize, theme: Theme, active: bool) -> Any
     if !active {
         return text
             .debug_selector(|| format!("process-title-{title}"))
-            .child(title)
+            .child(theme.marquee(title))
             .into_any_element();
     }
     text.debug_selector(|| "process-shimmer".into())
@@ -515,7 +520,7 @@ fn transcript_item(
                 } else {
                     label.clone()
                 })
-                .tooltip(ui::hint(t, label))
+                .when(title != label, |b| b.tooltip(ui::hint(t, label)))
                 .on_click(move |_, _, cx| {
                     let _ = toggle.update(cx, |app, cx| {
                         let Some(session) = style.current(app) else {

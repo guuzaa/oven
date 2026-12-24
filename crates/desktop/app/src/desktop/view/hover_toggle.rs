@@ -20,7 +20,7 @@ fn reveal(opacity: f32) -> Transformation {
 }
 
 pub(super) enum ToggleIcon {
-    Workspace,
+    Workspace(String),
     Activity(Icon),
     Cycle,
 }
@@ -41,13 +41,13 @@ impl RenderOnce for HoverToggle {
         let hovered = *hover.read(cx);
         let t = self.theme;
         let expanded = self.expanded;
-        let size = if matches!(self.icon, ToggleIcon::Workspace) {
+        let size = if matches!(self.icon, ToggleIcon::Workspace(_)) {
             17.
         } else {
             SIZE
         };
-        let (name, show_arrow, right, icon) = match self.icon {
-            ToggleIcon::Workspace => (
+        let (name, show_arrow, right, icon) = match &self.icon {
+            ToggleIcon::Workspace(_) => (
                 "workspace",
                 hovered,
                 !expanded,
@@ -57,7 +57,7 @@ impl RenderOnce for HoverToggle {
                     Icon::Folder
                 }),
             ),
-            ToggleIcon::Activity(icon) => ("activity", hovered, expanded, Some(icon)),
+            ToggleIcon::Activity(icon) => ("activity", hovered, expanded, Some(*icon)),
             ToggleIcon::Cycle => ("activity", hovered, expanded, None),
         };
         let slot = div().relative().size(px(size)).flex_shrink_0().with_spring(
@@ -101,7 +101,15 @@ impl RenderOnce for HoverToggle {
             .active(|b| b.opacity(0.8))
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(move |inside, _, cx| hover.write(cx, *inside))
-            .child(slot)
+            .child(match self.icon {
+                ToggleIcon::Workspace(path) => div()
+                    .id("workspace-path")
+                    .flex_shrink_0()
+                    .tooltip(ui::hint(t, path))
+                    .child(slot)
+                    .into_any_element(),
+                _ => slot.into_any_element(),
+            })
             .child(self.title)
     }
 }
@@ -186,15 +194,6 @@ impl RenderOnce for HoverMenu {
             .on_hover(move |inside, _, cx| hover.write(cx, *inside))
             .child(slot)
     }
-}
-
-pub(super) fn clipped_label(t: Theme, label: impl Into<SharedString>) -> InteractiveText {
-    let full = label.into();
-    let text = StyledText::new(full.clone());
-    let layout = text.layout().clone();
-    InteractiveText::new("clipped-label", text).tooltip(move |_, w, cx| {
-        (layout.text() != full.as_str()).then(|| ui::hint(t, full.clone())(w, cx))
-    })
 }
 
 fn cycle(color: u32, opacity: f32) -> impl IntoElement {

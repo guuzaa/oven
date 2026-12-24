@@ -474,8 +474,7 @@ impl Desktop {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .tooltip(ui::hint(t, row.model.clone()))
-                                    .child(row.model.clone()),
+                                    .child(t.marquee(row.model.clone())),
                             )
                             .child(t.muted(percent)),
                     )

@@ -651,6 +651,18 @@ fn files_and_long_document_tabs_fit_together_in_a_narrow_workbench(cx: &mut Test
     let title = ui.cx.debug_bounds("workbench-title-1").unwrap();
     let close = ui.cx.debug_bounds("workbench-close-1").unwrap();
     assert!(title.size.width > px(0.) && title.right() + px(3.) <= close.left());
+    let dirty = ui.cx.debug_bounds("workbench-dirty-1").unwrap();
+    ui.cx
+        .simulate_mouse_move(title.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_none());
+    assert_eq!(ui.cx.debug_bounds("workbench-title-1"), Some(title));
+    assert_eq!(ui.cx.debug_bounds("workbench-close-1"), Some(close));
+    assert_eq!(ui.cx.debug_bounds("workbench-dirty-1"), Some(dirty));
+    ui.cx
+        .simulate_mouse_move(dirty.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
     for name in [
         "workbench-tab-0",
         "workbench-close-0",

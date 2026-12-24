@@ -75,7 +75,7 @@ impl Desktop {
                 .when(custom && !focused, |b| {
                     b.border_1().border_color(rgb(t.line))
                 })
-                .child(t.muted(hint).truncate())
+                .child(t.muted_marquee(hint).truncate())
                 .child(Icon::Forward.draw(15.)),
             );
         }

@@ -227,7 +227,7 @@ impl Reading {
             };
             if let Some(url) = remote {
                 header = header.child(
-                    t.muted(url.host_str().unwrap_or_default().to_owned())
+                    t.muted_marquee(url.host_str().unwrap_or_default().to_owned())
                         .truncate()
                         .id(("remote-media", part))
                         .tooltip(ui::hint(t, url.to_string())),

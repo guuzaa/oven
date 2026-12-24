@@ -3,8 +3,8 @@ use crate::ui::bar;
 #[cfg(windows)]
 use gpui::WindowControlArea;
 use gpui::{
-    Context, Div, FontWeight, InteractiveText, MouseButton, Point, SharedString, StyledText,
-    Window, div, point, prelude::*, px, rgb,
+    Context, Div, FontWeight, MouseButton, Point, SharedString, Window, div, point, prelude::*, px,
+    rgb,
 };
 
 #[cfg(windows)]
@@ -67,17 +67,11 @@ impl Desktop {
         let t = self.theme;
         let title: SharedString = c.title(self.lang).into();
         let open = self.header_menu_open();
-        let text = StyledText::new(title.clone());
-        let layout = text.layout().clone();
-        let label = InteractiveText::new("title-text", text).when(!open, |label| {
-            let root = c.root.clone();
-            let full = title.clone();
-            label.tooltip(move |_, w, cx| {
-                (layout.text() != full.as_str()).then(|| {
-                    ui::hint(t, format!("{full}\n{}", oven_host::display_path(&root)))(w, cx)
-                })
-            })
-        });
+        let label = if open {
+            title.clone().into_any_element()
+        } else {
+            t.marquee(title.clone()).into_any_element()
+        };
         let anchor = std::rc::Rc::new(std::cell::Cell::new(Point::default()));
         let position = anchor.clone();
         head.on_children_prepainted(move |children, _, _| {

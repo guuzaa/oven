@@ -79,7 +79,7 @@ impl Desktop {
         let n = &session.notes;
         let mut panel = column().flex_1().py_4().gap_2().child(
             bar().child(
-                t.muted(oven_host::display_path(&session.root))
+                t.muted_marquee(oven_host::display_path(&session.root))
                     .text_size(px(ui::LABEL))
                     .flex_1()
                     .min_w_0()
@@ -241,7 +241,7 @@ impl Desktop {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(row.description.clone()),
+                            .child(t.marquee(row.description.clone())),
                     )
                     .child(
                         t.muted(self.t(if row.kind == MemoryKind::Preference {
@@ -259,10 +259,10 @@ impl Desktop {
                 div()
                     .text_size(px(14.))
                     .truncate()
-                    .child(excerpt(&row.body, query)),
+                    .child(t.marquee(excerpt(&row.body, query))),
             )
             .child(
-                t.muted(match &row.source {
+                t.muted_marquee(match &row.source {
                     Some(source) => format!("{label} · {source}"),
                     None => label,
                 })

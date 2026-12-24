@@ -45,7 +45,7 @@ impl Desktop {
                     Key::TracePartial
                 };
                 b.child(
-                    t.muted(self.t(status))
+                    t.muted_marquee(self.t(status))
                         .truncate()
                         .when(status == Key::Failed, |d| d.text_color(rgb(t.bad))),
                 )
@@ -94,14 +94,14 @@ impl Desktop {
                     .py_1()
                     .child(metric(
                         t,
-                        self.t(Key::TraceDuration),
+                        lang,
+                        Key::TraceDuration,
                         duration(stats.elapsed_ms.saturating_add(extra)),
                     ))
-                    .child(metric(t, self.t(Key::TraceModel), stats.steps.to_string()))
-                    .child(metric(t, self.t(Key::TraceTools), stats.tools.to_string()))
+                    .child(metric(t, lang, Key::TraceModel, stats.steps.to_string()))
+                    .child(metric(t, lang, Key::TraceTools, stats.tools.to_string()))
                     .child(
-                        metric(t, self.t(Key::TraceCost), cost(&run.total))
-                            .id("trace-cost")
+                        metric(t, lang, Key::TraceCost, cost(&run.total))
                             .tooltip(ui::hint(t, precise(&run.total, lang))),
                     ),
             )
@@ -263,17 +263,18 @@ fn duration(ms: u64) -> String {
         format!("{}m {:02}s", ms / 60_000, ms / 1000 % 60)
     }
 }
-fn metric(t: Theme, key: &'static str, value: String) -> Div {
+fn metric(t: Theme, lang: Locale, key: Key, value: String) -> Stateful<Div> {
     column()
+        .id(("trace-metric", key as usize))
         .flex_1()
         .min_w_0()
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
-                .child(value),
+                .child(t.marquee(value)),
         )
-        .child(t.muted(key).truncate())
+        .child(t.muted_marquee(lang.get(key)).truncate())
 }
 fn cost(u: &Totals) -> String {
     match u.cost() {
@@ -349,7 +350,7 @@ fn breakdown(run: &Run, extra: u64, lang: Locale, t: Theme) -> Div {
                         .bg(rgb(color))
                         .flex_shrink_0(),
                 )
-                .child(t.muted(label).truncate())
+                .child(t.muted_marquee(label).truncate())
                 .aria_label(tip.clone())
                 .tooltip(ui::hint(t, tip)),
         );
@@ -374,7 +375,8 @@ fn usage(run: &Run, state: &TracePanel, lang: Locale, t: Theme) -> Div {
                 )
                 .children(
                     [Key::TraceInput, Key::TraceOutput, Key::TraceCost].map(|k| {
-                        t.muted(lang.get(k))
+                        t.muted_marquee(lang.get(k))
+                            .id(("trace-heading", k as usize))
                             .w(relative(0.21))
                             .truncate()
                             .text_right()
@@ -436,13 +438,13 @@ fn usage_row(i: usize, name: String, u: &Totals, lang: Locale, t: Theme) -> Div 
                 .child(
                     div()
                         .truncate()
-                        .child(name.clone())
                         .id(("usage-name", i))
-                        .tooltip(ui::hint(t, name)),
+                        .child(t.marquee(name)),
                 )
                 .when(u.retries > 0, |c| {
                     c.child(
-                        t.muted(format!("↻ {} · {}", u.retries, duration(u.waited_ms)))
+                        t.muted_marquee(format!("↻ {} · {}", u.retries, duration(u.waited_ms)))
+                            .id(("usage-retries", i))
                             .truncate(),
                     )
                 }),

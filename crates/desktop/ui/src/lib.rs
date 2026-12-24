@@ -6,11 +6,13 @@ mod session;
 pub mod workbench;
 pub use session::{sidebar, sidebar_width};
 mod list;
+mod marquee;
 mod overlay;
 mod theme;
 pub use form::labeled_field;
 use gpui::{prelude::*, *};
 pub use list::panel_error;
+pub use marquee::MarqueeText;
 pub use oven_icons::{Icon, Icons};
 pub use overlay::{backdrop, overlay, popup};
 pub use theme::{Preset, Theme};
@@ -84,12 +86,19 @@ pub fn heading(label: impl Into<SharedString>) -> Div {
         .child(label.into())
 }
 impl Theme {
-    pub fn muted(self, label: impl Into<SharedString>) -> Div {
-        div()
-            .text_size(px(12.))
-            .text_color(rgb(self.muted))
-            .child(label.into())
+    fn muted_text(self) -> Div {
+        div().text_size(px(12.)).text_color(rgb(self.muted))
     }
+
+    pub fn muted(self, label: impl Into<SharedString>) -> Div {
+        self.muted_text().child(label.into())
+    }
+
+    #[track_caller]
+    pub fn muted_marquee(self, label: impl Into<SharedString>) -> Div {
+        self.muted_text().child(self.marquee(label))
+    }
+
     pub fn shortcut(self, label: impl Into<SharedString>) -> Div {
         self.muted(label)
             .flex_shrink_0()

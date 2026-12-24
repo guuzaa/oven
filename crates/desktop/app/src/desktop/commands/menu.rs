@@ -193,9 +193,17 @@ impl Desktop {
                             .px_2()
                             .py_1()
                             .gap_2()
-                            .child(Icon::Folder.draw(15.).text_color(rgb(t.muted)))
                             .child(
-                                t.muted(crate::desktop::sidebar::name(&session.root))
+                                div()
+                                    .id("menu-workspace")
+                                    .tooltip(crate::ui::hint(
+                                        t,
+                                        oven_host::display_path(&session.root),
+                                    ))
+                                    .child(Icon::Folder.draw(15.).text_color(rgb(t.muted))),
+                            )
+                            .child(
+                                t.muted_marquee(crate::desktop::sidebar::name(&session.root))
                                     .truncate()
                                     .flex_1(),
                             ),

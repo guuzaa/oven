@@ -180,7 +180,9 @@ fn title_menu_tracks_the_active_session(cx: &mut TestAppContext) {
     ui.cx
         .simulate_mouse_move(title.center(), None, Default::default());
     ui.advance_frame(1000);
-    assert!(ui.cx.debug_bounds("hint").is_some());
+    assert!(ui.cx.debug_bounds("hint").is_none());
+    assert_eq!(ui.cx.debug_bounds("session-title"), Some(title));
+    assert_eq!(ui.cx.debug_bounds("toggle-workbench"), Some(toggle));
     ui.cx.simulate_click(title.center(), Default::default());
     ui.advance_frame(160);
     assert!(ui.cx.debug_bounds("hint").is_none());
@@ -604,4 +606,84 @@ fn dismissing_search_preserves_the_workspace_tree_scroll_position(cx: &mut TestA
     assert!(before.y < px(0.));
     ui.cx.simulate_keystrokes("secondary-f p r o escape");
     ui.step(|s, _, _| assert_eq!(s.sidebar.tree_scroll.offset(), before));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn marquee_only_animates_while_clipped_and_hovered(cx: &mut TestAppContext) {
+    use gpui::{Render, WindowAppearance, div, prelude::*, size};
+    struct Label;
+    impl Render for Label {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w_full()
+                .truncate()
+                .h(px(26.))
+                .debug_selector(|| "label".into())
+                .child(
+                    crate::ui::Theme::new(WindowAppearance::Light)
+                        .marquee("工作区 📦 /workspace/long-file-name.rs"),
+                )
+        }
+    }
+    let window = cx.open_window(size(px(80.), px(80.)), |_, _| Label);
+    let mut ui = VisualTestContext::from_window(window.into(), cx);
+    let advance = |ui: &mut VisualTestContext, ms| {
+        ui.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        ui.update(|w, cx| w.simulate_next_frame(cx))
+    };
+    let label = ui.debug_bounds("label").unwrap();
+    let outside = point(px(40.), px(70.));
+    ui.simulate_mouse_move(outside, None, Default::default());
+    advance(&mut ui, 0);
+    ui.simulate_mouse_move(label.center(), None, Default::default());
+    assert_eq!(advance(&mut ui, 450), 0);
+    ui.simulate_mouse_move(outside, None, Default::default());
+    assert_eq!(advance(&mut ui, 200), 0);
+    ui.simulate_mouse_move(label.center(), None, Default::default());
+    assert_eq!(advance(&mut ui, 490), 0);
+    assert!(advance(&mut ui, 200) > 0);
+    assert_eq!(ui.debug_bounds("label"), Some(label));
+    assert!(ui.debug_bounds("hint").is_none());
+    ui.simulate_mouse_move(outside, None, Default::default());
+    assert!(advance(&mut ui, 75) > 0);
+    advance(&mut ui, 80);
+    assert_eq!(advance(&mut ui, 20), 0);
+    ui.simulate_mouse_move(label.center(), None, Default::default());
+    assert!(advance(&mut ui, 800) > 0);
+    // The distance depends on font metrics. Find the first idle frame at the tail.
+    assert!((0..160).any(|_| advance(&mut ui, 100) == 0));
+    assert_eq!(advance(&mut ui, 1100), 0);
+    assert!(advance(&mut ui, 310) > 0);
+    advance(&mut ui, 320);
+    assert_eq!(advance(&mut ui, 2000), 0);
+    assert!(advance(&mut ui, 640) > 0);
+    ui.simulate_resize(size(px(900.), px(80.)));
+    ui.simulate_mouse_move(label.center(), None, Default::default());
+    advance(&mut ui, 0);
+    assert_eq!(advance(&mut ui, 800), 0);
+    assert!(ui.debug_bounds("hint").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn marquee_reverts_to_full_title_hint_with_reduced_motion(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.session(|session, _, cx| {
+        cx.set_reduce_motion(true);
+        session.frame.levels.session.id = Some("saved".into());
+        session.frame.levels.session.persisted = true;
+        session.frame.levels.session.title = Some("工作区 📦 Long conversation title ".repeat(20));
+    });
+    ui.advance_frame(0);
+    let label = ui.cx.debug_bounds("session-title-label").unwrap();
+    ui.cx
+        .simulate_mouse_move(label.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
+    ui.cx
+        .simulate_mouse_move(point(px(0.), px(0.)), None, Default::default());
+    ui.advance_frame(160);
+    assert!(ui.cx.debug_bounds("hint").is_none());
 }

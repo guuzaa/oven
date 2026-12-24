@@ -247,7 +247,7 @@ impl Desktop {
                 .h(px(40.))
                 .aria_selected(focused)
                 .when(focused, |b| t.focused_row(b))
-                .child(t.muted(hint).truncate())
+                .child(t.muted_marquee(hint).truncate())
                 .child(Icon::Forward.draw(15.))
                 .on_click(cx.listener(move |s, _, _, cx| s.guide_provider(provider.clone(), cx)));
             if custom {
@@ -286,8 +286,7 @@ impl Desktop {
             let title = oven_host::display_path(&path);
             let focused = guide.cursor == Some(i);
             list = list.child(
-                t.nav(("guide-recent", i), Icon::Folder, title.clone())
-                    .tooltip(ui::hint(t, title))
+                t.nav(("guide-recent", i), Icon::Folder, title)
                     .h(px(36.))
                     .aria_selected(focused)
                     .when(focused, |b| t.focused_row(b))

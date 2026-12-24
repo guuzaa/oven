@@ -212,7 +212,7 @@ impl Desktop {
             .gap_1()
             .when_some(self.git_branch.clone(), |b, branch| {
                 b.child(Icon::Fork.draw(13.).text_color(rgb(t.muted)))
-                    .child(t.muted(branch).min_w_0().truncate())
+                    .child(t.muted_marquee(branch).min_w_0().truncate())
             })
             .child(div().flex_1())
             .when_some(context, |b, meter| {

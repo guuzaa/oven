@@ -179,9 +179,14 @@ impl Desktop {
             .debug_selector(move || format!("{key}-{i}"))
             .gap_1()
             .cursor_pointer()
-            .tooltip(ui::hint(t, hint))
-            .child(icon)
-            .child(div().min_w_0().flex_1().truncate().child(label))
+            .child(
+                div()
+                    .id("preview")
+                    .flex_shrink_0()
+                    .tooltip(ui::hint(t, hint))
+                    .child(icon),
+            )
+            .child(div().min_w_0().flex_1().truncate().child(t.marquee(label)))
             .on_click(move |_, _, cx| {
                 let _ = owner.update(cx, |s, cx| {
                     if s.active == Some(id)
@@ -225,11 +230,11 @@ impl Desktop {
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(div().min_w_0().truncate().child(format!(
+                .child(div().min_w_0().truncate().child(t.marquee(format!(
                     "{} {}",
                     self.t(Key::Image),
                     i + 1
-                )));
+                ))));
                 ("remove-image", tile)
             }
             Item::File { path, bytes } => {
@@ -249,9 +254,14 @@ impl Desktop {
                     .debug_selector(move || format!("attachment-file-{i}"))
                     .gap_1()
                     .cursor_pointer()
-                    .tooltip(ui::hint(t, hint))
-                    .child(Icon::Files.draw(13.))
-                    .child(div().min_w_0().flex_1().truncate().child(name))
+                    .child(
+                        div()
+                            .id("file-info")
+                            .flex_shrink_0()
+                            .tooltip(ui::hint(t, hint))
+                            .child(Icon::Files.draw(13.)),
+                    )
+                    .child(div().min_w_0().flex_1().truncate().child(t.marquee(name)))
                     .on_click(move |_, w, cx| {
                         let _ = owner.update(cx, |s, cx| {
                             s.open_inline_file(id, &path, relative.as_deref(), w, cx)

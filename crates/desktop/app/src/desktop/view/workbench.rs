@@ -13,13 +13,30 @@ const MIN_TAB_WIDTH: f32 = 80.;
 // Three action buttons, four gaps, drag handle, right inset and divider.
 const TAB_HEADER_ACTIONS: f32 = 3. * 32. + 4. * 4. + 4. + sidebar::INSET + 1.;
 
-fn tab_title(i: usize, title: String) -> Div {
+fn tab_icon(t: Theme, i: usize, icon: Icon, dirty: bool, path: Option<&str>) -> impl IntoElement {
+    div()
+        .id("tab-icon")
+        .flex_shrink_0()
+        .when_some(path, |b, path| b.tooltip(ui::hint(t, path.to_owned())))
+        .when_else(
+            dirty,
+            |b| {
+                b.debug_selector(move || format!("workbench-dirty-{i}"))
+                    .w(px(14.))
+                    .text_center()
+                    .child("●")
+            },
+            |b| b.child(icon.draw(14.).text_color(rgb(t.muted))),
+        )
+}
+
+fn tab_title(t: Theme, i: usize, title: String) -> Div {
     div()
         .debug_selector(move || format!("workbench-title-{i}"))
         .min_w_0()
         .max_w(px(98.))
         .truncate()
-        .child(title)
+        .child(t.marquee(title))
 }
 
 impl Desktop {
@@ -249,7 +266,7 @@ impl Desktop {
                     .child(
                         bar()
                             .py_2()
-                            .child(t.muted(label.clone()).flex_1().min_w_0().truncate())
+                            .child(t.muted_marquee(label.clone()).flex_1().min_w_0().truncate())
                             .child(t.button("copy-output", self.t(Key::Copy), false).on_click(
                                 cx.listener(move |s, _, _, cx| s.copy_text(text.to_string(), cx)),
                             )),
@@ -390,25 +407,21 @@ impl Desktop {
                                 .aria_selected(active)
                                 .aria_label(label.clone())
                                 .debug_selector(move || format!("workbench-tab-{i}"))
-                                .tooltip(ui::hint(t, label.clone()))
+                                .when(icon_only, |b| b.tooltip(ui::hint(t, label.clone())))
                                 .h(px(30.))
                                 .rounded_full()
                                 .pl_1()
                                 .when(icon_only, |b| b.w(px(24.)))
                                 .gap_1()
-                                .child(if dirty {
-                                    div()
-                                        .debug_selector(move || format!("workbench-dirty-{i}"))
-                                        .w(px(14.))
-                                        .flex_shrink_0()
-                                        .text_center()
-                                        .child("●")
-                                        .into_any_element()
-                                } else {
-                                    icon.draw(14.).text_color(rgb(t.muted)).into_any_element()
-                                })
+                                .child(tab_icon(
+                                    t,
+                                    i,
+                                    icon,
+                                    dirty,
+                                    (label != title).then_some(&label),
+                                ))
                                 .when(!icon_only, |b| {
-                                    b.pr(px(4.)).overflow_hidden().child(tab_title(i, title))
+                                    b.pr(px(4.)).overflow_hidden().child(tab_title(t, i, title))
                                 })
                                 .on_click(cx.listener(move |s, _, w, cx| {
                                     s.select_tool(Some(select.clone()), w, cx)
@@ -524,7 +537,7 @@ impl Desktop {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(clipped_label(t, location)),
+                        .child(t.marquee(location)),
                 )
                 .child(
                     t.icon_button("refresh-dir", self.t(Key::Reload), Icon::Refresh.draw(15.))
@@ -586,13 +599,7 @@ impl Desktop {
                         .draw(16.)
                         .text_color(rgb(t.ink)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(clipped_label(t, name)),
-                )
+                .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)))
                 .debug_selector(move || format!("workbench-entry-{index}"))
                 .aria_selected(selected)
                 .when(selected, |b| b.bg(rgb(t.selected)))
@@ -627,7 +634,7 @@ impl Desktop {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .child(clipped_label(t, location)),
+                            .child(t.marquee(location)),
                     )
                     .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
                     .when(doc.dirty(cx) && !doc.saving, |b| {

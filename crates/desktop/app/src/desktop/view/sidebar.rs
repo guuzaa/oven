@@ -217,7 +217,6 @@ impl Desktop {
             button: bar()
                 .id("toggle")
                 .aria_label(group.name.clone())
-                .tooltip(ui::hint(t, oven_host::display_path(&group.root)))
                 .flex_1()
                 .flex_shrink(1.)
                 .min_w_0()
@@ -233,9 +232,9 @@ impl Desktop {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(group.name.clone())
+                .child(t.marquee(group.name.clone()))
                 .into_any_element(),
-            icon: ToggleIcon::Workspace,
+            icon: ToggleIcon::Workspace(oven_host::display_path(&group.root)),
             expanded: group.expanded,
             theme: t,
         };
@@ -398,7 +397,7 @@ impl Desktop {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(group.name.clone()),
+                        .child(t.marquee(group.name.clone())),
                 )
                 .when(highlighted, |b| b.bg(rgb(t.selected)))
                 .child(
@@ -576,7 +575,7 @@ impl Desktop {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(clipped_label(t, item.title.clone())),
+                    .child(t.marquee(item.title.clone())),
             )
             .when(item.pinned, |row| {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))

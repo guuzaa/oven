@@ -2,7 +2,7 @@ use super::markdown::{self, RenderBlock, Styles, Table, markdown};
 use super::{
     Activity, Block, BlockKind, Icon, Key, Session, Theme, TranscriptContext, bar, column,
 };
-use super::{branch_arrow, clipped_label, hover::HoverGroup, menu_arrow};
+use super::{branch_arrow, hover::HoverGroup, menu_arrow};
 use crate::{desktop::session::activity::RenderSlice, ui};
 mod answers;
 mod files;
@@ -48,7 +48,7 @@ fn message_details(index: usize, row: &Block, t: Theme) -> Option<Div> {
                             .debug_selector(move || format!("reply-model-{index}"))
                             .min_w_0()
                             .truncate()
-                            .child(clipped_label(t, model)),
+                            .child(t.marquee(model)),
                     )
                 },
             ),
@@ -317,7 +317,7 @@ impl Reading {
             .border_b_1()
             .border_color(rgb(t.line))
             .child(
-                t.muted(language)
+                t.muted_marquee(language)
                     .debug_selector(move || format!("code-language-{index}-{part}"))
                     .min_w_0()
                     .font_weight(FontWeight::MEDIUM)
@@ -529,7 +529,7 @@ impl Reading {
                 b.child(lang.get(Key::Running))
             })
             .when(row.failed, |b| b.child(lang.get(Key::Failed)))
-            .child(div().min_w_0().truncate().child(label));
+            .child(div().min_w_0().truncate().child(t.marquee(label)));
         let tools = bar()
             .gap_1()
             .when(!thinking && !row.running, |b| {
@@ -563,7 +563,7 @@ impl Reading {
         if !expanded {
             return block.when(row.failed, |b| {
                 b.child(
-                    t.muted(row.body.lines().next().unwrap_or_default().to_owned())
+                    t.muted_marquee(row.body.lines().next().unwrap_or_default().to_owned())
                         .px_2()
                         .truncate(),
                 )

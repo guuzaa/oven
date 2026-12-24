@@ -90,7 +90,12 @@ impl Desktop {
                     .child(
                         column()
                             .flex_1()
-                            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(t.marquee(name)),
+                            )
                             .child(
                                 t.muted(self.t(help))
                                     .text_size(px(ui::LABEL))
@@ -252,7 +257,7 @@ impl Desktop {
                 div()
                     .text_sm()
                     .truncate()
-                    .child(oven_app::workflow_label(&c.frame.plugin_status)),
+                    .child(t.marquee(oven_app::workflow_label(&c.frame.plugin_status))),
             );
         }
         if !self.in_settings()
@@ -275,7 +280,12 @@ impl Desktop {
                         .justify_start()
                         .aria_selected(selected)
                         .when(selected, |b| b.bg(rgb(t.selected)))
-                        .child(t.muted(hint.to_owned()).flex_1().min_w_0().truncate())
+                        .child(
+                            t.muted_marquee(hint.to_owned())
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                        )
                         .on_click(
                             cx.listener(move |s, _, w, cx| s.fill_command(id, &chosen, w, cx)),
                         ),
@@ -360,11 +370,12 @@ impl Desktop {
             queue = queue.child(
                 row.child(
                     div()
+                        .id(("queued-label", i))
                         .debug_selector(move || format!("queued-label-{i}"))
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(input.label.clone()),
+                        .child(t.marquee(input.label.clone())),
                 )
                 .child(
                     t.icon_button(("unqueue", i), self.t(Key::Unqueue), Icon::Close.draw(15.))
@@ -486,7 +497,7 @@ impl Desktop {
             .border_color(rgb(t.line))
             .when(c.showing_draft(), |bar| {
                 bar.child(div().flex_1()).child(
-                    t.muted(self.editor_keys(true, cx))
+                    t.muted_marquee(self.editor_keys(true, cx))
                         .min_w_0()
                         .truncate()
                         .pr_1(),
@@ -556,7 +567,7 @@ impl Desktop {
                         .px_2()
                         .gap_1()
                         .text_color(rgb(t.muted))
-                        .child(div().min_w_0().truncate().child(mode))
+                        .child(div().min_w_0().truncate().child(t.marquee(mode)))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |s, _, _, cx| {

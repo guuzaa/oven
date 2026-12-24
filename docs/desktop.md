@@ -20,6 +20,12 @@ answer questions or approve actions. The sidebar shows which sessions are
 running or waiting. Open the **workbench** on the right to review the checklist,
 inspect changes or run a terminal alongside that session.
 
+Hover for half a second over a clipped session title, tab or file name to
+scroll through it in place. The text pauses at the end and repeats while
+the pointer stays over it. With reduced motion enabled, the full label
+appears in a tooltip. Hover over a workspace folder icon or a document tab
+icon to see its path.
+
 Each input and response is a [logical page](desktop-markdown.md) made of ordered
 blocks. Long content can span several screenfuls. Scrolling and folding keep
 the same pages and source messages.

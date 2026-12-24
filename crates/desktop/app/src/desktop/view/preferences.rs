@@ -63,7 +63,7 @@ impl Desktop {
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(16.))
                             .truncate()
-                            .child(self.t(section.title())),
+                            .child(self.theme.marquee(self.t(section.title()))),
                     ),
             )
             .when_some(save_hint, |header, key| {
@@ -369,7 +369,10 @@ impl Desktop {
                     .gap_2()
                     .when(self.preferences.cursor == Some(i), |row| t.focused_row(row))
                     .child(div().flex_1().child(labels[i]))
-                    .child(t.muted(url.trim_start_matches("https://")).truncate())
+                    .child(
+                        t.muted_marquee(url.trim_start_matches("https://"))
+                            .truncate(),
+                    )
                     .child(Icon::Forward.draw(16.))
                     .on_click(move |_, _, cx| cx.open_url(url))
             }))
@@ -384,7 +387,7 @@ impl Desktop {
                         t.focused_row(row)
                     })
                     .child(div().flex_1().child(self.t(action)))
-                    .child(t.muted(status).truncate())
+                    .child(t.muted_marquee(status).truncate())
                     .when_else(
                         self.preferences.update.busy(),
                         |row| row.cursor_default(),
@@ -580,7 +583,6 @@ impl Desktop {
                 };
                 choices = choices.child(
                     t.button(("settings-choice", i), label.clone(), false)
-                        .when(font, |b| b.tooltip(ui::hint(t, label.clone())))
                         .flex_shrink_0()
                         .debug_selector(move || format!("settings-choice-{i}"))
                         .px_2()
@@ -791,7 +793,7 @@ impl Desktop {
                 if !current.is_empty() {
                     model = model
                         .child(self.group_title(Key::CurrentModel))
-                        .child(div().truncate().child(current.clone()))
+                        .child(div().truncate().child(t.marquee(current.clone())))
                         .child(
                             self.group_title(Key::ModelManagement)
                                 .mt_3()
@@ -926,6 +928,7 @@ impl Desktop {
         content.children(plugins.iter().enumerate().map(|(i, plugin)| {
             let enabled = plugin.generation.is_some();
             let summary = column()
+                .id(("plugin-summary", i))
                 .flex_1()
                 .gap_1()
                 .when(!enabled, |row| row.text_color(rgb(t.muted)))
@@ -933,7 +936,7 @@ impl Desktop {
                     div()
                         .font_weight(FontWeight::MEDIUM)
                         .truncate()
-                        .child(plugin.id.clone()),
+                        .child(t.marquee(plugin.id.clone())),
                 )
                 .when(!plugin.description.is_empty(), |row| {
                     row.child(
@@ -1178,6 +1181,7 @@ impl Desktop {
             let reveal = path.clone();
             content = content.child(
                 bar()
+                    .id(("extension-row", i))
                     .pb_3()
                     .border_b_1()
                     .border_color(rgb(t.line))
@@ -1189,10 +1193,10 @@ impl Desktop {
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
-                                    .child(name.clone()),
+                                    .child(t.marquee(name.clone())),
                             )
                             .child(
-                                t.muted(oven_host::display_path(path))
+                                t.muted_marquee(oven_host::display_path(path))
                                     .text_size(px(ui::LABEL))
                                     .overflow_hidden()
                                     .whitespace_nowrap()

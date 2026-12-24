@@ -157,7 +157,7 @@ impl FileList {
                             app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
                         });
                     })
-                    .child(clipped_label(t, label)),
+                    .child(t.marquee(label)),
             )
             .when(file.failures > 0, |d| {
                 d.child(div().text_color(rgb(t.bad)).child(format!(

@@ -55,7 +55,7 @@ impl Desktop {
                     .font_weight(FontWeight::MEDIUM)
                     .child(title.clone()),
             )
-            .child(t.muted(date.clone()).min_w_0().truncate());
+            .child(t.muted_marquee(date.clone()).min_w_0().truncate());
         if state.runs.len() == 1 {
             return text
                 .id("single-trace")
@@ -144,9 +144,9 @@ impl Desktop {
                 .min_w_0()
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
-                .child(title);
-            let date = t.muted(date).truncate();
-            let tools = t.muted(tools).truncate().text_right();
+                .child(t.marquee(title));
+            let date = t.muted_marquee(date).truncate();
+            let tools = t.muted_marquee(tools).truncate().text_right();
             let time = div().truncate().text_right().child(time);
             let button = if stacked {
                 button

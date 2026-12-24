@@ -114,7 +114,7 @@ impl Desktop {
                     .min_w_0()
                     .flex_shrink(1.)
                     .truncate()
-                    .child(text.to_owned()),
+                    .child(t.marquee(text.to_owned())),
             )
             .child(dismiss)
     }

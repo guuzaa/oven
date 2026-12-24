@@ -129,23 +129,28 @@ impl Desktop {
             !self.preferences.open && self.sessions[&id].model_cursor.as_ref() == Some(&m.id);
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
+        let qualified = m.id.as_str() != label;
         t.control(m.id.clone())
-            .px_3()
+            .pl_4()
             .aria_label(m.id.clone())
-            .when(m.id.as_str() != label, |b| {
-                b.tooltip(ui::hint(t, m.id.clone()))
-            })
-            .child(div().min_w_0().truncate().child(clipped_label(t, label)))
+            .child(div().min_w_0().truncate().child(t.marquee(label)))
             .when(focused, |b| t.focused_row(b))
             .aria_selected(selected || focused)
             .justify_start()
             .h(px(36.))
-            .pl_4()
-            .when(selected, |b| {
-                b.bg(rgb(t.selected))
-                    .child(div().flex_1())
-                    .child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
-            })
+            .when(selected, |b| b.bg(rgb(t.selected)))
+            .child(
+                bar()
+                    .id("model-id")
+                    .flex_1()
+                    .h_full()
+                    .pr_3()
+                    .justify_end()
+                    .when(qualified, |b| b.tooltip(ui::hint(t, m.id.clone())))
+                    .when(selected, |b| {
+                        b.child(Icon::Check.draw(16.).text_color(rgb(t.ink)))
+                    }),
+            )
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.active != Some(id) {
                     return;
@@ -232,10 +237,11 @@ impl Desktop {
             if searching {
                 rows = rows.child(
                     bar()
+                        .id(("model-provider", index))
                         .px_2()
                         .h(px(30.))
                         .child(logo.draw(17.).text_color(rgb(t.muted)))
-                        .child(provider)
+                        .child(div().min_w_0().truncate().child(t.marquee(provider)))
                         .child(t.muted(choices.len().to_string())),
                 );
                 if menu {
@@ -263,7 +269,7 @@ impl Desktop {
                     .font_weight(FontWeight::MEDIUM)
                     .when_some(current, |b, m| {
                         b.child(
-                            t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())
+                            t.muted_marquee(ModelId::from(m.id.as_str()).wire_id().to_owned())
                                 .truncate(),
                         )
                         .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
@@ -315,7 +321,7 @@ impl Desktop {
             .p_6()
             .when(!c.in_settings(), |b| b.child(heading(self.t(Key::Models))))
             .child(
-                t.muted(format!(
+                t.muted_marquee(format!(
                     "{}   {}",
                     self.t(Key::ActiveModel),
                     if levels.model.is_empty() {

@@ -117,6 +117,7 @@ impl Desktop {
                 Key::McpLocal
             };
             let mut row = bar()
+                .id(("mcp-row", i))
                 .gap_3()
                 .pb_3()
                 .border_b_1()
@@ -136,10 +137,10 @@ impl Desktop {
                             div()
                                 .font_weight(FontWeight::MEDIUM)
                                 .truncate()
-                                .child(server.name.clone()),
+                                .child(t.marquee(server.name.clone())),
                         )
                         .child(
-                            t.muted(format!("{} · {}", self.t(kind), self.t(source)))
+                            t.muted_marquee(format!("{} · {}", self.t(kind), self.t(source)))
                                 .text_size(px(ui::LABEL))
                                 .truncate(),
                         ),

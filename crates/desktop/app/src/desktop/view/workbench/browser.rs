@@ -69,7 +69,13 @@ impl Desktop {
                     .text_size(px(12.))
                     .text_color(rgb(0xf7f7ff))
                     .child(Icon::Agent.draw(15.).text_color(rgb(0x83ecff)))
-                    .child(div().flex_shrink(1.).min_w_0().truncate().child(state))
+                    .child(
+                        div()
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .truncate()
+                            .child(self.theme.marquee(state)),
+                    )
                     .child(div().h(px(14.)).w(px(1.)).bg(rgba(0xffffff38)))
                     .child(
                         div()
@@ -118,7 +124,6 @@ impl Desktop {
                             .debug_selector(move || format!("browser-tab-{number}"))
                             .aria_selected(active)
                             .aria_label(title.clone())
-                            .tooltip(ui::hint(t, title.clone()))
                             .h(px(26.))
                             .px_2()
                             .min_w_0()
@@ -126,7 +131,7 @@ impl Desktop {
                             .max_w(px(152.))
                             .text_size(px(12.))
                             .text_color(rgb(if active { t.ink } else { t.muted }))
-                            .child(div().min_w_0().truncate().child(title))
+                            .child(div().min_w_0().truncate().child(t.marquee(title)))
                             .on_click(cx.listener(move |s, _, w, cx| {
                                 let b = &mut s.active_session_mut().unwrap().dock.browser;
                                 b.revoke();

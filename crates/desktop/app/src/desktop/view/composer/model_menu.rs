@@ -46,7 +46,7 @@ impl Desktop {
             .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
                 b.child(Icon::provider(provider).draw(15.).text_color(rgb(t.muted)))
             })
-            .child(div().min_w_0().truncate().child(clipped_label(t, label)))
+            .child(div().min_w_0().truncate().child(t.marquee(label)))
             .aria_expanded(open)
             .flex_shrink(1.)
             .min_w_0()
@@ -158,7 +158,7 @@ impl Desktop {
                         })),
                 )
                 .child(
-                    t.muted(ModelId::from(m.id.as_str()).wire_id().to_owned())
+                    t.muted_marquee(ModelId::from(m.id.as_str()).wire_id().to_owned())
                         .px_2()
                         .truncate(),
                 )

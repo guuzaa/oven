@@ -250,7 +250,7 @@ impl Style {
                         b.child(Icon::Close.draw(14.).text_color(rgb(t.bad)))
                     })
                     .child(
-                        t.muted(self.turn_summary(task, tools, tasks))
+                        t.muted_marquee(self.turn_summary(task, tools, tasks))
                             .min_w_0()
                             .truncate(),
                     );
@@ -316,10 +316,10 @@ impl Style {
                             .when(!target.is_empty() && action.chars().count() < 8, |d| {
                                 d.flex_shrink_0()
                             })
-                            .child(action.to_owned()),
+                            .child(t.marquee(action.to_owned())),
                     )
                     .when(!target.is_empty(), |b| {
-                        b.child(t.muted(target.to_owned()).min_w_0().truncate())
+                        b.child(t.muted_marquee(target.to_owned()).min_w_0().truncate())
                     })
                     .when_some(status.filter(|_| !running), |b, k| {
                         b.child(

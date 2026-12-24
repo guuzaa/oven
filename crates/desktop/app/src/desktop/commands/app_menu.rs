@@ -369,7 +369,7 @@ impl Desktop {
                         )
                     })
                     .child(icon.draw(16.).text_color(rgb(t.muted)))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().flex_1().min_w_0().truncate().child(t.marquee(name)))
                     .when(checked, |row| row.child(Icon::Check.draw(14.)))
                     .when(sub, |row| row.child(Icon::Forward.draw(14.)))
                     .when(!shortcut.is_empty(), |row| {
