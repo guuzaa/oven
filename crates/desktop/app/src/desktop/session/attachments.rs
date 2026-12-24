@@ -1,4 +1,4 @@
-use crate::desktop::{Desktop, Key, LocalSessionId, Panel};
+use crate::desktop::{Caption, Desktop, Key, LocalSessionId, Panel};
 use crate::ui::input::inline::{Fragment, Item};
 use gpui::{Context, PathPromptOptions};
 use oven_app::{Input, images};
@@ -7,6 +7,18 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+
+pub(in crate::desktop) fn attachment_error(message: &str) -> Caption {
+    match message {
+        images::COUNT_LIMIT => Key::ImageCountLimit,
+        images::SIZE_LIMIT => Key::ImageSizeLimit,
+        images::TOTAL_LIMIT => Key::ImageTotalLimit,
+        images::DIMENSION_LIMIT => Key::ImageDimensions,
+        images::UNSUPPORTED_FORMAT | images::ANIMATED_PNG => Key::ImageFormat,
+        _ => return message.to_owned().into(),
+    }
+    .into()
+}
 
 impl Fragment {
     fn load(paths: Vec<PathBuf>) -> Result<Self, String> {
@@ -27,7 +39,7 @@ impl Fragment {
                 .map_err(|e| format!("{}: {e}", oven_host::display_path(&path)))?;
             if header.starts_with(b"\x89PNG\r\n\x1a\n") || header.starts_with(b"\xff\xd8\xff") {
                 if batch.images().count() == images::MAX_IMAGES {
-                    return Err("Choose up to four images".into());
+                    return Err(images::COUNT_LIMIT.into());
                 }
                 batch.push(Item::Image(images::from_file(&path)?));
             } else if path.to_str().is_none() {
@@ -202,11 +214,30 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fragment, Item};
+    use super::{Caption, Fragment, Item, Key, attachment_error};
     use oven_app::{Input, images};
     use std::{fs, path::PathBuf};
 
     const SCREENSHOT: &[u8] = include_bytes!("../../../tests/scenarios/button.png");
+
+    #[test]
+    fn image_warnings_stay_localizable_and_keep_unknown_diagnostics() {
+        for (error, key) in [
+            (images::COUNT_LIMIT, Key::ImageCountLimit),
+            (images::SIZE_LIMIT, Key::ImageSizeLimit),
+            (images::TOTAL_LIMIT, Key::ImageTotalLimit),
+            (images::DIMENSION_LIMIT, Key::ImageDimensions),
+            (images::UNSUPPORTED_FORMAT, Key::ImageFormat),
+            (images::ANIMATED_PNG, Key::ImageFormat),
+        ] {
+            assert_eq!(attachment_error(error), Caption::Local(key));
+        }
+        let diagnostic = "file.png: permission denied";
+        assert_eq!(
+            attachment_error(diagnostic),
+            Caption::Original(diagnostic.into())
+        );
+    }
 
     #[test]
     fn send_expands_only_real_items_in_order() {

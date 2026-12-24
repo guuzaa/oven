@@ -1155,7 +1155,7 @@ async fn esc_on_a_settled_strip_confirms_a_rewind() {
     terminal.draw(|f| ui.draw(f)).unwrap();
     let before = buffer_text(terminal.backend().buffer());
     assert!(
-        before.contains("enter view · esc undo"),
+        before.contains("enter view · esc ×2 rewind turn"),
         "a rewindable message keeps esc on undo: {before}"
     );
     assert!(

@@ -18,12 +18,21 @@ pub use clipboard::ClipboardImages;
 const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_PIXELS: u64 = 24_000_000;
 pub const MAX_IMAGES: usize = 4;
+pub const COUNT_LIMIT: &str = "Choose up to four images";
+pub const SIZE_LIMIT: &str = "Image exceeds 10 MiB";
+pub const TOTAL_LIMIT: &str = "Attachments exceed 20 MiB in total";
+pub const DIMENSION_LIMIT: &str = "Image exceeds 24 MP or 16384 pixels per side";
+pub const UNSUPPORTED_FORMAT: &str = "Choose a PNG or JPEG image";
+pub const ANIMATED_PNG: &str = "Animated PNG is not supported";
 
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
-    if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
-        return Err("Expected an image file up to 10 MiB".into());
+    if !meta.is_file() {
+        return Err("Expected an image file".into());
+    }
+    if meta.len() > MAX_BYTES as u64 {
+        return Err(SIZE_LIMIT.into());
     }
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1)
@@ -40,7 +49,7 @@ fn dimensions(width: u32, height: u32) -> Result<(), String> {
     if !(1..=MAX_PIXELS).contains(&(u64::from(width) * u64::from(height)))
         || width.max(height) > 16384
     {
-        return Err("Image exceeds 24 MP or 16384 pixels per side".into());
+        return Err(DIMENSION_LIMIT.into());
     }
     Ok(())
 }
@@ -48,19 +57,19 @@ fn dimensions(width: u32, height: u32) -> Result<(), String> {
 // Attachments accept only PNG and JPEG. Select their codecs directly so
 // building with Desktop does not pull unrelated image codecs into the CLI.
 fn decoder(bytes: &[u8]) -> Result<(ImageFormat, Box<dyn ImageDecoder + '_>), String> {
-    let format = image::guess_format(bytes).map_err(|_| "Choose a PNG or JPEG image")?;
+    let format = image::guess_format(bytes).map_err(|_| UNSUPPORTED_FORMAT)?;
     let reader = Cursor::new(bytes);
     let mut decoder: Box<dyn ImageDecoder + '_> = match format {
         ImageFormat::Png => {
             let decoder = png::PngDecoder::with_limits(reader, Limits::default())
                 .map_err(|e| e.to_string())?;
             if decoder.is_apng().map_err(|e| e.to_string())? {
-                return Err("Animated PNG is not supported".into());
+                return Err(ANIMATED_PNG.into());
             }
             Box::new(decoder)
         }
         ImageFormat::Jpeg => Box::new(jpeg::JpegDecoder::new(reader).map_err(|e| e.to_string())?),
-        _ => return Err("Choose a PNG or JPEG image".into()),
+        _ => return Err(UNSUPPORTED_FORMAT.into()),
     };
     decoder
         .set_limits(Limits::default())
@@ -72,7 +81,7 @@ fn decoder(bytes: &[u8]) -> Result<(ImageFormat, Box<dyn ImageDecoder + '_>), St
 
 pub fn from_bytes(bytes: &[u8]) -> Result<ImageRef, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("Image exceeds 10 MiB".into());
+        return Err(SIZE_LIMIT.into());
     }
     let (format, decoder) = decoder(bytes)?;
     decode_snapshot(decoder, format)
@@ -120,11 +129,11 @@ fn snapshot(pixels: DynamicImage, format: ImageFormat) -> Result<ImageRef, Strin
     match format {
         ImageFormat::Png => pixels.write_with_encoder(png::PngEncoder::new(&mut data)),
         ImageFormat::Jpeg => pixels.write_with_encoder(jpeg::JpegEncoder::new(&mut data)),
-        _ => return Err("Choose a PNG or JPEG image".into()),
+        _ => return Err(UNSUPPORTED_FORMAT.into()),
     }
     .map_err(|e| e.to_string())?;
     if data.len() > MAX_BYTES {
-        return Err("Processed image exceeds 10 MiB".into());
+        return Err(SIZE_LIMIT.into());
     }
     Ok(ImageRef {
         id: format!("{:x}", Sha256::digest(&data)),
@@ -152,12 +161,14 @@ impl ImageReader for Draft {
 }
 
 pub fn validate(images: &[ImageRef]) -> Result<(), String> {
-    if images.is_empty()
-        || images.len() > MAX_IMAGES
-        || images.iter().any(|i| i.bytes > MAX_BYTES)
-        || images.iter().map(|i| i.bytes).sum::<usize>() > 2 * MAX_BYTES
-    {
-        return Err("Attach 1–4 images, up to 10 MiB each and 20 MiB total".into());
+    if !(1..=MAX_IMAGES).contains(&images.len()) {
+        return Err(COUNT_LIMIT.into());
+    }
+    if images.iter().any(|i| i.bytes > MAX_BYTES) {
+        return Err(SIZE_LIMIT.into());
+    }
+    if images.iter().map(|i| i.bytes).sum::<usize>() > 2 * MAX_BYTES {
+        return Err(TOTAL_LIMIT.into());
     }
     Ok(())
 }
@@ -403,11 +414,27 @@ mod tests {
     }
 
     #[test]
+    fn image_limit_messages_identify_which_limit_was_exceeded() {
+        let mut image = from_rgba(1, 1, vec![255; 4]).unwrap();
+        assert_eq!(
+            validate(&vec![image.clone(); MAX_IMAGES + 1]).unwrap_err(),
+            COUNT_LIMIT
+        );
+        image.bytes = MAX_BYTES + 1;
+        assert_eq!(
+            validate(std::slice::from_ref(&image)).unwrap_err(),
+            SIZE_LIMIT
+        );
+        image.bytes = MAX_BYTES;
+        assert!(validate(&[image.clone(), image.clone()]).is_ok());
+        assert_eq!(validate(&vec![image; 3]).unwrap_err(), TOTAL_LIMIT);
+    }
+
+    #[test]
     fn image_import_checks_limits_and_detects_corruption() {
         assert!(from_bytes(b"not an image").is_err());
         assert!(from_rgba(80_000, 2, vec![]).is_err());
         let mut image = from_rgba(1, 1, vec![255; 4]).unwrap();
-        assert!(validate(&vec![image.clone(); 5]).is_err());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("one.jsonl");
         save(&path, std::slice::from_mut(&mut image)).unwrap();

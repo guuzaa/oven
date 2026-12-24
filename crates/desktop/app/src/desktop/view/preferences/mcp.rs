@@ -24,6 +24,11 @@ impl Desktop {
                     .child(body.p_6()),
             )
             .when_some(ext.status, |d, key| {
+                let key = if key == Key::ConfigChanged {
+                    Key::McpReloadWarning
+                } else {
+                    key
+                };
                 d.child(t.muted(self.t(key)).px_6().text_color(rgb(t.bad)))
             })
             .child(

@@ -435,7 +435,11 @@ impl Desktop {
             }
         }
         cx.set_global(general.clone());
-        self.persist(runtime::Preference::General(general), Key::SaveFailed, cx);
+        self.persist(
+            runtime::Preference::General(general),
+            Key::SaveGeneralFailed,
+            cx,
+        );
         cx.refresh_windows();
         cx.notify();
     }
@@ -700,7 +704,7 @@ impl Desktop {
         }
         self.persist(
             runtime::Preference::Language(preference),
-            Key::SaveFailed,
+            Key::SaveLanguageFailed,
             cx,
         );
         cx.refresh_windows();
@@ -722,7 +726,7 @@ impl Desktop {
                     previous,
                     current: layout,
                 },
-                Key::SaveFailed,
+                Key::SaveLayoutFailed,
                 cx,
             );
         }

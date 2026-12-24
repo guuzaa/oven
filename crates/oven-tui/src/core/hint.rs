@@ -6,19 +6,20 @@ use unicode_width::UnicodeWidthStr;
 use super::esc::EscAction;
 
 pub const IDLE: &str = "enter send · alt-enter newline · shift-tab mode";
-pub const REWIND: &str = "enter send · alt-enter newline · shift-tab mode · esc undo";
+pub const REWIND: &str = "enter send · alt-enter newline · shift-tab mode · esc ×2 rewind turn";
 pub const VIEWER: &str = "esc back · ↑↓ switch · pgup/pgdn scroll · x stop";
 /// Arrows move a highlight. Enter is not live until one lands.
 pub const STRIP_SELECT: &str = "↑↓ select";
-pub const STRIP_SELECT_BUSY: &str = "↑↓ select · esc cancel";
+pub const STRIP_SELECT_BUSY: &str = "↑↓ select · esc ×2 cancel";
 pub const STRIP: &str = "↑↓ select · enter view";
-pub const STRIP_BUSY: &str = "↑↓ select · enter view · esc cancel";
+pub const STRIP_BUSY: &str = "↑↓ select · enter view · esc ×2 cancel";
 pub const STRIP_DONE: &str = "↑↓ select · enter view · esc close";
-pub const BUSY: &str = "esc cancel · enter queue";
-pub const QUEUED: &str = "esc edit last queued · enter queue";
-pub const ESC_ARMED: &str = "esc again to undo";
-pub const WITHDRAW: &str = "esc edit last queued";
-pub const WITHDRAW_ARMED: &str = "esc again to withdraw";
+pub const BUSY: &str = "esc ×2 cancel · enter queue";
+pub const QUEUED: &str = "esc ×2 edit last queued · enter queue";
+pub const CANCEL_ARMED: &str = "esc again to cancel";
+pub const ESC_ARMED: &str = "esc again to rewind turn";
+pub const WITHDRAW: &str = "esc ×2 edit last queued";
+pub const WITHDRAW_ARMED: &str = "esc again to edit last queued";
 pub const ANSWER: &str = "enter send · esc back";
 
 /// What an open overlay prompt states on the composer border.
@@ -80,7 +81,7 @@ pub fn composer(keys: Keys) -> Option<&'static str> {
     if keys.esc_armed {
         return Some(match keys.action {
             EscAction::PopQueue(_) => WITHDRAW_ARMED,
-            EscAction::Cancel => "esc again to cancel",
+            EscAction::Cancel => CANCEL_ARMED,
             _ => ESC_ARMED,
         });
     }
@@ -90,13 +91,13 @@ pub fn composer(keys: Keys) -> Option<&'static str> {
         (Strip::Off, EscAction::PopQueue(_)) => QUEUED,
         (Strip::Off, _) => IDLE,
         (Strip::Select, EscAction::Cancel) => STRIP_SELECT_BUSY,
-        (Strip::Select, EscAction::Rewind) => "↑↓ select · esc undo",
-        (Strip::Select, EscAction::PopQueue(_)) => "↑↓ select · esc edit last queued",
+        (Strip::Select, EscAction::Rewind) => "↑↓ select · esc ×2 rewind turn",
+        (Strip::Select, EscAction::PopQueue(_)) => "↑↓ select · esc ×2 edit last queued",
         (Strip::Select, _) => STRIP_SELECT,
         (Strip::Open { .. }, EscAction::Cancel) => STRIP_BUSY,
-        (Strip::Open { .. }, EscAction::Rewind) => "↑↓ select · enter view · esc undo",
+        (Strip::Open { .. }, EscAction::Rewind) => "↑↓ select · enter view · esc ×2 rewind turn",
         (Strip::Open { .. }, EscAction::PopQueue(_)) => {
-            "↑↓ select · enter view · esc edit last queued"
+            "↑↓ select · enter view · esc ×2 edit last queued"
         }
         (Strip::Open { settled: true }, _) => STRIP_DONE,
         (Strip::Open { .. }, _) => STRIP,
@@ -108,8 +109,21 @@ pub(crate) fn fit(hint: &str, width: usize) -> Cow<'_, str> {
     if hint.width() <= width {
         return Cow::Borrowed(hint);
     }
-    if hint.starts_with("esc again ") && width >= "esc again".width() {
-        return Cow::Borrowed("esc again");
+    if hint.starts_with("esc again ") {
+        let compact = match hint {
+            ESC_ARMED => "esc rewind",
+            WITHDRAW_ARMED => "esc edit queue",
+            CANCEL_ARMED => "esc cancel",
+            _ => "esc again",
+        };
+        if compact.width() <= width {
+            return Cow::Borrowed(compact);
+        }
+        return Cow::Borrowed(if width >= "esc again".width() {
+            "esc again"
+        } else {
+            ""
+        });
     }
     if hint.starts_with("y ") && width < "y approve · n reject".width() {
         return Cow::Borrowed(match width {
@@ -120,7 +134,7 @@ pub(crate) fn fit(hint: &str, width: usize) -> Cow<'_, str> {
     }
     let mut keys: Vec<_> = hint.split(" · ").collect();
     while keys.len() > 1 {
-        let remove = if keys.len() > 2 && keys.last().is_some_and(|key| key.starts_with("esc ")) {
+        let remove = if keys.last().is_some_and(|key| key.starts_with("esc ")) {
             keys.len() - 2
         } else {
             keys.len() - 1
@@ -165,6 +179,9 @@ mod tests {
         assert_eq!(fit(approval, 16), "y yes · n no");
         assert_eq!(fit(ANSWER, 9), "esc back");
         assert_eq!(fit(WITHDRAW_ARMED, 12), "esc again");
+        assert_eq!(fit(ESC_ARMED, 14), "esc rewind");
+        assert_eq!(fit(BUSY, 15), "esc ×2 cancel");
+        assert_eq!(fit(REWIND, 20), "esc ×2 rewind turn");
     }
 
     #[test]

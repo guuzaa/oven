@@ -926,6 +926,7 @@ impl Desktop {
         if plugins.is_empty() {
             return content.child(self.settings_hint(Key::NoPlugins));
         }
+        let content = content.child(self.settings_hint(Key::PluginApprovalHint));
         content.children(plugins.iter().enumerate().map(|(i, plugin)| {
             let enabled = plugin.generation.is_some();
             let summary = column()
@@ -948,9 +949,9 @@ impl Desktop {
                     )
                 });
             let (key, selector) = if enabled {
-                (Key::TurnOffPlugin, "plugin-off")
+                (Key::DisablePlugin, "plugin-off")
             } else {
-                (Key::TurnOnPlugin, "plugin-on")
+                (Key::EnablePlugin, "plugin-on")
             };
             let name = plugin.id.clone();
             let digest = plugin.digest.clone();
@@ -998,8 +999,8 @@ impl Desktop {
         let args = format!("disable {name}");
         self.confirm_warning(
             Key::ConfirmPluginOff,
-            name,
-            Key::TurnOffPlugin,
+            &format!("{name}\n{}", self.t(Key::PluginRevocationHint)),
+            Key::DisablePlugin,
             w,
             cx,
             move |s, _, cx| {
@@ -1060,6 +1061,11 @@ impl Desktop {
             }
         }
         if let Some(status) = p.status {
+            let status = if status == Key::ConfigChanged {
+                Key::ConfigReloadWarning
+            } else {
+                status
+            };
             config = config.child(self.settings_hint(status).text_color(rgb(
                 if status == Key::ConfigSaved {
                     t.good

@@ -674,7 +674,7 @@ fn toast_does_not_move_the_conversation(cx: &mut TestAppContext) {
     ui.step(|_, _, _| {});
     assert!(bounds(&mut ui.cx, "global-toast").top() >= title.bottom());
     assert_eq!(bounds(&mut ui.cx, "session-title"), title);
-    ui.session(|session, _, _| session.local_error("test failure".into()));
+    ui.session(|session, _, _| session.local_error("test failure".to_owned()));
     ui.step(|_, _, _| {});
     assert!(bounds(&mut ui.cx, "global-toast").bottom() < composer.top());
     assert_eq!(bounds(&mut ui.cx, "composer"), composer);

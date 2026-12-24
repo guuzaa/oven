@@ -270,7 +270,7 @@ impl Session {
     pub(super) fn error(&self) -> Option<&Caption> {
         self.feedback.visible(self.frame.error.as_ref())
     }
-    pub(super) fn local_error(&mut self, error: String) {
+    pub(super) fn local_error(&mut self, error: impl Into<Caption>) {
         self.feedback.local = Some(error.into());
     }
     pub(super) fn dismiss_error(&mut self) {

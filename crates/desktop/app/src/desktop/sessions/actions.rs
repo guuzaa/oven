@@ -23,7 +23,7 @@ impl Pins {
 
 impl Desktop {
     pub(super) fn save_pins(&self, cx: &mut Context<Self>) {
-        self.persist(self.sidebar.saved_pins(), Key::SaveFailed, cx);
+        self.persist(self.sidebar.saved_pins(), Key::SavePinsFailed, cx);
     }
 
     pub(in crate::desktop) fn sync_saved_sessions(&mut self, cx: &mut Context<Self>) {
@@ -93,11 +93,14 @@ impl Desktop {
             return;
         }
         self.failed_open = None;
+        if live.is_some_and(|i| self.sessions[&i].read_only()) {
+            self.error = Some(Key::WorkspaceInUse.into());
+            cx.notify();
+            return;
+        }
         if self.deleting.as_ref() == Some(&root)
             || self.branching
-            || live.is_some_and(|i| {
-                self.sessions[&i].read_only() || !self.sidebar.idle(&self.sessions[&i])
-            })
+            || live.is_some_and(|i| !self.sidebar.idle(&self.sessions[&i]))
             || saved
                 .as_ref()
                 .is_some_and(|id| self.navigation.opening.contains_key(id))
@@ -153,9 +156,18 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut detail = format!(
+            "{}\n{}",
+            oven_host::display_path(&root),
+            self.lang.get(Key::WorkspaceDeleteDetail)
+        );
+        if !self.sidebar.search.read(cx).text.trim().is_empty() {
+            detail.push('\n');
+            detail.push_str(self.lang.get(Key::HiddenSessionsIncluded));
+        }
         self.confirm_warning(
             Key::ConfirmWorkspace,
-            &oven_host::display_path(&root),
+            &detail,
             Key::DeleteWorkspace,
             w,
             cx,
@@ -194,16 +206,27 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.deleting.is_some()
+        let blocked = if sessions
+            .iter()
+            .any(|id| self.sessions[id].composer.draft.read(cx).importing())
+        {
+            Some(Key::DeletingDuringImport)
+        } else if sessions.iter().any(|id| self.sessions[id].notes.busy) {
+            Some(Key::DeletingDuringMemory)
+        } else if self.deleting.is_some()
             || self.branching
             || self.navigation.loading()
             || !self.navigation.opening.is_empty()
-            || sessions.iter().any(|id| {
-                let c = &self.sessions[id];
-                !self.sidebar.idle(c) || c.notes.busy || c.composer.draft.read(cx).importing()
-            })
+            || sessions
+                .iter()
+                .any(|id| !self.sidebar.idle(&self.sessions[id]))
         {
-            self.error = Some(Key::SessionBusy.into());
+            Some(Key::SessionBusy)
+        } else {
+            None
+        };
+        if let Some(reason) = blocked {
+            self.error = Some(reason.into());
             cx.notify();
             return;
         }

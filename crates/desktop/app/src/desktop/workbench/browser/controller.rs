@@ -403,6 +403,32 @@ struct Authorization {
     grant_site: Option<String>,
 }
 
+fn reads_page(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Snapshot
+            | Action::Wait { .. }
+            | Action::Style { .. }
+            | Action::Network
+            | Action::Console
+    )
+}
+
+fn permission_labels(action: &Action, diagnostics: bool) -> (Key, Key) {
+    if reads_page(action) {
+        let title = if diagnostics {
+            Key::BrowserReadDiagnostics
+        } else {
+            Key::BrowserRead
+        };
+        (title, Key::BrowserAllowRead)
+    } else if matches!(action, Action::Screenshot) {
+        (Key::BrowserCapture, Key::BrowserSendCapture)
+    } else {
+        (Key::BrowserConfirm, Key::Approve)
+    }
+}
+
 async fn authorize(
     desktop: &WeakEntity<Desktop>,
     id: LocalSessionId,
@@ -410,14 +436,7 @@ async fn authorize(
     args: &Value,
     cx: &mut AsyncWindowContext,
 ) -> Result<Authorization> {
-    let read = matches!(
-        action,
-        Action::Snapshot
-            | Action::Wait { .. }
-            | Action::Style { .. }
-            | Action::Network
-            | Action::Console
-    );
+    let read = reads_page(action);
     let (state, view, url, detail) = desktop.update_in(cx, |s, _, _| {
         let browser = s.controlled(id)?;
         let state = browser.state.clone();
@@ -466,16 +485,11 @@ async fn authorize(
             None
         } else {
             ensure!(!w.has_active_prompt(), "Another dialog is open");
-            let title = if read {
-                Key::BrowserRead
-            } else if matches!(action, Action::Screenshot) {
-                Key::BrowserCapture
-            } else {
-                Key::BrowserConfirm
-            };
+            let (title, allow) =
+                permission_labels(action, cx.global::<General>().browser_diagnostics);
             let mut buttons = vec![
                 PromptButton::cancel(lang.get(Key::CancelDelete)),
-                PromptButton::new(lang.get(Key::Approve)),
+                PromptButton::new(lang.get(allow)),
             ];
             let mut detail = format!("{detail}\n{args}\n{target}");
             if let Some(origin) = &site {
@@ -806,8 +820,28 @@ impl Page<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Download, PageState, site_for};
+    use super::{Action, Download, Key, PageState, permission_labels, site_for};
     use tokio::sync::oneshot;
+
+    #[test]
+    fn approval_buttons_describe_the_granted_scope() {
+        assert_eq!(
+            permission_labels(&Action::Snapshot, false),
+            (Key::BrowserRead, Key::BrowserAllowRead)
+        );
+        assert_eq!(
+            permission_labels(&Action::Snapshot, true),
+            (Key::BrowserReadDiagnostics, Key::BrowserAllowRead)
+        );
+        assert_eq!(
+            permission_labels(&Action::Screenshot, true),
+            (Key::BrowserCapture, Key::BrowserSendCapture)
+        );
+        assert_eq!(
+            permission_labels(&Action::Reload, true),
+            (Key::BrowserConfirm, Key::Approve)
+        );
+    }
 
     #[test]
     fn revoked_references_require_a_new_snapshot_even_after_resuming() {

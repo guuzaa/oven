@@ -231,7 +231,11 @@ fn remove(run: &mut Scenario) -> anyhow::Result<()> {
             run.app.pending_prompt(),
             Some((
                 lang.get(Key::ConfirmWorkspace).into(),
-                oven_host::display_path(&archive)
+                format!(
+                    "{}\n{}",
+                    oven_host::display_path(&archive),
+                    lang.get(Key::WorkspaceDeleteDetail)
+                )
             ))
         );
         run.app.simulate_prompt_answer(lang.get(if confirm {

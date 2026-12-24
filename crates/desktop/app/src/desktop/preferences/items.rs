@@ -146,7 +146,7 @@ impl Section {
             Self::Mcp => &[Key::McpAdd, Key::EditMcp],
             Self::Skills => &[Key::AddSkill],
             Self::Memory => &[Key::NoteInstruction, Key::NoteReference],
-            Self::Plugins => &[Key::TurnOnPlugin, Key::TurnOffPlugin],
+            Self::Plugins => &[Key::EnablePlugin, Key::DisablePlugin],
         }
     }
 }

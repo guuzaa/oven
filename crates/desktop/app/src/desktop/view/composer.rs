@@ -655,7 +655,7 @@ impl Desktop {
             .gap_2()
             .child(t.muted(self.t(Key::EditHint)).flex_1().min_w_0())
             .child(
-                t.button("back-message-edit", self.t(Key::GoBack), false)
+                t.button("back-message-edit", self.t(Key::CancelEdit), false)
                     .debug_selector(|| "back-message-edit".into())
                     .flex_shrink_0()
                     .on_click(cx.listener(move |s, _, _, cx| {

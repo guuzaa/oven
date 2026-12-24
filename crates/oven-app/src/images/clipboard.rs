@@ -31,7 +31,7 @@ impl ClipboardImages {
             Self::Encoded(images) => images.len(),
         };
         if !(1..=MAX_IMAGES).contains(&count) {
-            return Err("Choose up to four images".into());
+            return Err(super::COUNT_LIMIT.into());
         }
         match self {
             Self::Files(files) => files.iter().map(|path| from_file(path)).collect(),

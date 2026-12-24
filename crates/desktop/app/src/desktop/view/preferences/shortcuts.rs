@@ -355,6 +355,11 @@ impl Desktop {
             );
         }
         if let Some(status) = e.status {
+            let status = if status == Key::ConfigChanged {
+                Key::ShortcutReloadWarning
+            } else {
+                status
+            };
             body = body.child(t.muted(self.t(status)).text_color(rgb(t.bad)));
         }
         buttons = buttons.child(

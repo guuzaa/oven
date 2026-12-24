@@ -188,7 +188,7 @@ async fn answering_a_question_keeps_slash_text_out_of_the_command_menu() {
     screen.shows("enter send · esc back");
     assert!(!screen.text().contains("▸ /clear"));
     screen.press(Enter);
-    screen.shows("esc cancel · enter queue");
+    screen.shows("esc ×2 cancel · enter queue");
     assert!(matches!(
         screen.ui.outbox.as_slice(),
         [Outbox::Command(Command::Respond { .. })]
@@ -324,7 +324,7 @@ async fn a_short_terminal_keeps_the_tool_and_choices_visible_over_a_viewer() {
 async fn escape_describes_the_action_and_only_confirms_the_same_queue_entry() {
     let mut screen = Screen::new(80, 12).await;
     screen.shows("alt-enter newline");
-    assert!(!screen.text().contains("esc undo"));
+    assert!(!screen.text().contains("esc ×2 rewind turn"));
     screen.ui.state.busy = true;
     for (send, expected) in [("enter", "enter queue"), ("f7", "F7 queue")] {
         let source = format!("[tui]\n'composer.send'=['{send}']");

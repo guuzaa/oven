@@ -587,9 +587,9 @@ or select text to also see Cut and Copy. Choose
 that answer, even while a later response is streaming.
 
 To revise your own input, wait for the response to finish, choose **Edit and resend**
-beside the message, and edit it in the session input. Choose **Confirm** or press
+beside the message, and edit it in the session input. Choose **Resend** or press
 Enter to replace the message in the same session and remove all later messages.
-Choose **Back** or press Esc to cancel. Both actions restore any draft and
+Choose **Cancel edit** or press Esc to cancel. Both actions restore any draft and
 attachments you had in the input. The revised prompt keeps its original
 images. If the first model request fails, Oven restores the original session.
 If a later request fails after tools have run, the session keeps those

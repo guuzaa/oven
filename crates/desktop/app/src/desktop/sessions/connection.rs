@@ -1,3 +1,4 @@
+use crate::desktop::session::attachments::attachment_error;
 use crate::desktop::{Desktop, LocalSessionId, NOTICE_DURATION, Panel, Session, runtime};
 use crate::model::Frame;
 use gpui::Context;
@@ -176,7 +177,7 @@ impl Desktop {
             &self.sessions[&i].composer.draft,
             move |s, _, event: &crate::ui::input::inline::InvalidInsert, cx| {
                 if let Some(session) = s.sessions.get_mut(&i) {
-                    session.local_error(event.0.clone());
+                    session.local_error(attachment_error(&event.0));
                     cx.notify();
                 }
             },
