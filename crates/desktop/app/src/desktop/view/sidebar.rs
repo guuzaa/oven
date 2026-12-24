@@ -169,7 +169,7 @@ impl Desktop {
                 )
             });
         if self.in_settings() {
-            return side.child(self.settings_navigation(cx));
+            return side.child(self.settings_navigation(w, cx));
         }
         side = side
             .child(

@@ -50,7 +50,10 @@ fn restart_restores_window_and_selected_session_independently_of_tui(cx: &mut Te
             let layout = std::fs::read_to_string(
                 fixture_home(".settings-test")?.join(".oven/desktop-layout.toml"),
             )?;
-            assert!(!layout.contains("last_session") && !layout.contains("window_width"));
+            assert!(!layout.contains("last_session") && !layout.contains("last_project"));
+            assert!(
+                layout.contains("window_width = 920") && layout.contains("window_height = 650")
+            );
         }
         Ok(())
     });

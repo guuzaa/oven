@@ -6,7 +6,9 @@ mod shortcuts;
 pub(super) use providers::provider_choices;
 
 use super::*;
-use crate::desktop::preferences::{ABOUT_LINKS, BROWSER_OPTIONS, GeneralControl};
+use crate::desktop::preferences::{
+    ABOUT_LINKS, BROWSER_OPTIONS, GeneralControl, Setting, browser_values,
+};
 use runtime::preferences::{Appearance, General};
 
 impl Desktop {
@@ -27,15 +29,46 @@ impl Desktop {
             }
             _ => self.preferences_view(w, cx).into_any_element(),
         };
+        let section = self.preferences.section.unwrap_or(Section::General);
+        let save_hint = match section {
+            Section::General | Section::Browser => Some(Key::AutoSaved),
+            Section::Config
+                if self
+                    .preferences
+                    .config
+                    .as_ref()
+                    .is_some_and(|form| form.dirty(cx)) =>
+            {
+                Some(Key::PendingChanges)
+            }
+            Section::Config => Some(Key::SaveRequired),
+            _ => None,
+        };
         let header = self
             .panel_header(w)
+            .border_b_1()
+            .border_color(rgb(self.theme.line))
             .debug_selector(|| "settings-header".into())
             .child(
                 self.header_space()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(16.))
-                    .child(self.t(Key::Preferences)),
-            );
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_color(rgb(self.theme.muted))
+                            .child(self.t(Key::Preferences)),
+                    )
+                    .child(div().text_color(rgb(self.theme.muted)).child("/"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(16.))
+                            .truncate()
+                            .child(self.t(section.title())),
+                    ),
+            )
+            .when_some(save_hint, |header, key| {
+                header.child(self.settings_hint(key))
+            });
         self.panel_surface().child(header).child(content)
     }
 
@@ -143,18 +176,66 @@ impl Desktop {
         )
     }
 
-    pub(super) fn settings_navigation(&self, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn settings_navigation(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.sidebar_theme();
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
+        let compact = w.viewport_size().height < px(640.);
         let mut menu = column()
             .id("settings-navigation")
             .flex_1()
             .overflow_y_scroll()
-            .gap(px(2.));
-        for (i, section) in Section::available(self.active.is_some()).enumerate() {
-            if section == Section::Plugins {
-                menu = menu.child(t.muted(self.t(Key::Integrations)).px_2().mt_2().mb_1());
+            .track_scroll(&p.navigation_scroll)
+            .gap(if compact { px(0.) } else { px(2.) });
+        let mut side = column().flex_1().gap_2();
+        let filtering = !p.query(cx).is_empty();
+        if let Some(search) = &p.search {
+            side = side.child(
+                bar()
+                    .gap_1()
+                    .child(
+                        t.field(search, w, cx)
+                            .debug_selector(|| "settings-search".into())
+                            .py_1()
+                            .px_2()
+                            .min_w_0()
+                            .flex_1(),
+                    )
+                    .when(filtering, |row| {
+                        row.child(
+                            t.icon_button(
+                                "clear-settings-search",
+                                self.t(Key::ClearSettingsSearch),
+                                Icon::Close.draw(15.),
+                            )
+                            .w(px(26.))
+                            .on_click(cx.listener(|s, _, _, cx| s.clear_settings_search(cx))),
+                        )
+                    }),
+            );
+        }
+        let results = self.settings_results(cx);
+        if results.is_empty() {
+            menu = menu.child(t.muted(self.t(Key::NoSettings)).px_2().py_3());
+        }
+        let group_gap = if compact { px(6.) } else { px(18.) };
+        let divider_gap = if compact { px(6.) } else { px(12.) };
+        let mut previous = None;
+        for (i, result) in results.into_iter().enumerate() {
+            let section = result.section;
+            let mut entry = column().flex_shrink_0();
+            if !filtering && section.group() != previous {
+                previous = section.group();
+                entry = entry.child(if let Some(group) = previous {
+                    t.muted(self.t(group))
+                        .text_size(px(ui::LABEL))
+                        .font_weight(FontWeight::MEDIUM)
+                        .px_2()
+                        .when(i > 0, |h| h.mt(group_gap))
+                        .mb_1()
+                } else {
+                    div().h(px(1.)).bg(rgb(t.line)).mx_2().my(divider_gap)
+                });
             }
             let icon = match section {
                 Section::About => Icon::About,
@@ -168,38 +249,63 @@ impl Desktop {
                 Section::Plugins => Icon::Plug,
                 Section::Browser => Icon::Language,
             };
+            let label = result.item.map_or(section.title(), Setting::label);
+            let focused = p.search_cursor == Some(i)
+                || (!filtering && p.section.is_none() && p.cursor == Some(i));
             menu = menu.child(
-                t.nav(("settings-section", i), icon, self.t(section.title()))
-                    .debug_selector(move || format!("settings-section-{section:?}"))
-                    .gap_2()
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .aria_selected(selected == section)
-                    .when(selected == section, |b| b.bg(rgb(t.selected)))
-                    .when(p.section.is_none() && p.cursor == Some(i), |b| {
-                        b.border_color(rgb(t.focus))
-                    })
-                    .on_click(cx.listener(move |s, _, _, cx| s.show_section(section, cx))),
+                entry.child(
+                    t.nav(("settings-section", i), icon, self.t(label))
+                        .when(result.item.is_some(), |b| {
+                            b.tooltip(ui::hint(
+                                t,
+                                format!("{} / {}", self.t(section.title()), self.t(label)),
+                            ))
+                        })
+                        .debug_selector(move || format!("settings-section-{section:?}"))
+                        .gap_2()
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .aria_selected(!filtering && selected == section)
+                        .when(!filtering && selected == section, |b| b.bg(rgb(t.selected)))
+                        .when(focused, |b| b.border_color(rgb(t.focus)))
+                        .on_click(cx.listener(move |s, _, _, cx| s.select_setting(result, cx))),
+                ),
             );
         }
-        menu
+        side.child(menu)
     }
 
     pub(super) fn preferences_view(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
         let selected = p.section.unwrap_or(Section::General);
-        let page = div().flex().size_full().flex_1().min_h_0();
+        let compact = w.viewport_size().height < px(680.);
+        let page = column().size_full().flex_1().items_center().px_4();
+        let body = column()
+            .debug_selector(|| "settings-body".into())
+            .w_full()
+            .max_w(px(ui::CONTENT))
+            .flex_1();
         let content = match p.section {
-            None | Some(Section::General) => self.general_preferences(w, cx),
+            None | Some(Section::General) => {
+                return page.child(
+                    body.id("general-scroll")
+                        .overflow_y_scroll()
+                        .track_scroll(&p.general_scroll)
+                        .py(if compact { px(6.) } else { px(16.) })
+                        .children(self.general_preferences(w, cx)),
+                );
+            }
             // The virtualized list owns its scroll view.
             Some(Section::Memory) => {
                 if let Some(id) = self.active {
-                    return page.child(self.notes_panel(w, &self.sessions[&id], cx));
+                    return page.child(body.child(self.notes_panel(w, &self.sessions[&id], cx)));
                 }
                 column().child(t.muted(self.t(Key::ChooseHint)))
             }
-            Some(Section::Keybindings) => return page.child(self.shortcut_settings(w, cx)),
+            Some(Section::Keybindings) => {
+                return page.child(body.child(self.shortcut_settings(w, cx)));
+            }
             Some(Section::Models) => self.model_preferences(cx),
             Some(Section::Config) => self.config_preferences(w, cx),
             Some(section @ (Section::Mcp | Section::Skills)) => {
@@ -210,13 +316,10 @@ impl Desktop {
             Some(Section::About) => self.about_preferences(cx),
         };
         page.child(
-            column()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .id(("settings-scroll", selected as usize))
+            body.id(("settings-scroll", selected as usize))
                 .overflow_y_scroll()
-                .child(content.flex_shrink_0().p_4()),
+                .py(if compact { px(6.) } else { px(16.) })
+                .child(content.flex_shrink_0()),
         )
     }
 
@@ -343,7 +446,7 @@ impl Desktop {
 
     fn appearance_cards(&self, g: &General, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut cards = bar().child(div().flex_1().child(self.t(Key::Appearance)));
+        let mut cards = bar().gap_1().flex_wrap().justify_end();
         for (appearance, icon, key) in [
             (Appearance::Light, Icon::Sun, Key::Light),
             (Appearance::Dark, Icon::Moon, Key::Dark),
@@ -381,9 +484,10 @@ impl Desktop {
         &self,
         menu: Dropdown,
         labels: [String; N],
+        w: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let width = px(168.);
+        let width = px(184.);
         let t = self.theme;
         let p = &self.preferences;
         let open = p.dropdown == Some(menu);
@@ -394,14 +498,7 @@ impl Desktop {
         } else {
             &labels[selected]
         };
-        let title = self.t(match menu {
-            Dropdown::Preset => Key::ColorTheme,
-            Dropdown::Font => Key::FontFamily,
-            Dropdown::Mode => Key::DefaultMode,
-            Dropdown::Language => Key::Language,
-            Dropdown::Steps => Key::Steps,
-            Dropdown::Replies => Key::FoldedReplies,
-        });
+        let title = self.t(Setting::Menu(menu).label());
         let swatches = |index| {
             bar().gap(px(2.)).children(
                 t.swatches(ui::Preset::ALL[index])
@@ -445,29 +542,53 @@ impl Desktop {
                 .border_color(rgb(t.line))
                 .occlude()
                 .on_mouse_down_out(cx.listener(|s, _, _, cx| s.close_dropdown(cx)));
-            let mut list =
-                list.id(("settings-list", menu as usize))
-                    .when(menu == Dropdown::Font, |list| {
-                        list.max_h(px(240.))
-                            .overflow_y_scroll()
-                            .track_scroll(&p.font_scroll)
-                    });
-            let fonts = if menu == Dropdown::Font {
-                p.fonts.as_slice()
+            let font = menu == Dropdown::Font;
+            let mut popup = list.id(("settings-list", menu as usize));
+            if font && let Some(search) = &p.font_search {
+                popup = popup.child(
+                    t.field(search, w, cx)
+                        .debug_selector(|| "font-search".into())
+                        .py_1()
+                        .px_2()
+                        .mb_1(),
+                );
+            }
+            let mut choices = column()
+                .id(("settings-options", menu as usize))
+                .when(font, |list| {
+                    list.max_h(px(204.))
+                        .overflow_y_scroll()
+                        .track_scroll(&p.font_scroll)
+                });
+            let indices = if font {
+                self.font_options(cx)
             } else {
-                &[]
+                (0..N).collect()
             };
-            for (i, label) in labels.into_iter().chain(fonts.iter().cloned()).enumerate() {
-                list = list.child(
-                    t.button(("settings-choice", i), label, false)
+            if indices.is_empty() {
+                choices = choices.child(
+                    self.settings_hint(Key::NoFonts)
+                        .p_2()
+                        .debug_selector(|| "no-fonts".into()),
+                );
+            }
+            for (i, index) in indices.into_iter().enumerate() {
+                let label = if index < N {
+                    &labels[index]
+                } else {
+                    &p.fonts[index - N]
+                };
+                choices = choices.child(
+                    t.button(("settings-choice", i), label.clone(), false)
+                        .when(font, |b| b.tooltip(ui::hint(t, label.clone())))
                         .flex_shrink_0()
                         .debug_selector(move || format!("settings-choice-{i}"))
                         .px_2()
                         .gap_1()
                         .justify_between()
-                        .aria_selected(i == selected)
+                        .aria_selected(index == selected)
                         .when(menu == Dropdown::Preset, |b| b.child(swatches(i)))
-                        .when(i == selected, |b| b.child(Icon::Check.draw(14.)))
+                        .when(index == selected, |b| b.child(Icon::Check.draw(14.)))
                         .when(p.cursor == Some(i), |b| b.bg(rgb(t.selected)))
                         .on_click(cx.listener(move |s, _, _, cx| s.choose_option(i, cx))),
                 );
@@ -481,45 +602,153 @@ impl Desktop {
                             Anchor::BottomLeft,
                         )
                         .offset(point(px(0.), px(4.)))
-                        .child(list),
+                        .child(popup.child(choices)),
                 )
                 .with_priority(4),
             );
         }
-        bar().child(div().flex_1().child(title)).child(field)
+        field
     }
 
-    fn general_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
+    fn settings_hint(&self, key: Key) -> Div {
+        self.theme
+            .muted(self.t(key))
+            .text_size(px(ui::LABEL))
+            .line_height(px(19.))
+    }
+
+    fn group_title(&self, key: Key) -> Div {
+        div()
+            .text_size(px(16.))
+            .line_height(px(22.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(self.t(key))
+    }
+
+    fn setting_label(&self, item: Setting, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let key = item.label();
+        let disabled =
+            matches!(item, Setting::Browser(i) if i > 0 && !cx.global::<General>().browser_use);
+        let title = bar()
+            .gap_1()
+            .child(div().min_w_0().child(self.t(key)))
+            .when(!disabled && self.modified(item, cx), |label| {
+                let hint = format!("{} · {}", self.t(key), self.t(Key::ModifiedSetting));
+                label.child(
+                    t.icon_button(
+                        ("reset-setting", key as usize),
+                        hint,
+                        Icon::Refresh.draw(14.).text_color(rgb(t.muted)),
+                    )
+                    .debug_selector(move || format!("reset-{key:?}"))
+                    .size(px(22.))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        cx.stop_propagation();
+                        s.reset_setting(item, cx);
+                    })),
+                )
+            });
+        column()
+            .flex_1()
+            .gap(px(3.))
+            .child(title)
+            .when_some(item.hint(), |label, hint| {
+                label.child(self.settings_hint(hint))
+            })
+    }
+
+    fn general_preferences(&self, w: &Window, cx: &Context<Self>) -> Vec<Div> {
         let t = self.theme;
         let g = cx.global::<General>();
-        let padding = if w.viewport_size().height >= px(680.) {
-            px(11.)
-        } else {
-            px(6.)
-        };
-        let row = |content: Div| content.py(padding).border_b_1().border_color(rgb(t.line));
-        let modes = self.dropdown(
-            Dropdown::Mode,
-            MODES.map(|m| {
-                m.map_or_else(
-                    || self.t(Key::AutoMode).to_owned(),
-                    |mode| super::composer::mode_info(mode).0,
-                )
-            }),
-            cx,
-        );
-        let languages = self.dropdown(
-            Dropdown::Language,
-            Locale::ALL.map(|l| l.name().to_owned()),
-            cx,
-        );
-        let mut size = bar().child(
-            column()
-                .flex_1()
-                .gap_1()
-                .child(self.t(Key::FontSize))
-                .child(t.muted(self.t(Key::SessionOnly))),
-        );
+        let compact = w.viewport_size().height < px(680.);
+        Setting::GENERAL
+            .into_iter()
+            .map(|item| {
+                let mut block = column().flex_shrink_0();
+                let group = match item {
+                    Setting::Menu(Dropdown::Mode) => Some(Key::StartupGroup),
+                    Setting::Menu(Dropdown::Language) => Some(Key::InterfaceGroup),
+                    Setting::Size => Some(Key::MessageGroup),
+                    _ => None,
+                };
+                if let Some(title) = group {
+                    let space = if compact { px(6.) } else { px(16.) };
+                    block = block
+                        .when(title != Key::StartupGroup, |b| {
+                            b.mt(space).pt(space).border_t_1().border_color(rgb(t.line))
+                        })
+                        .child(
+                            self.group_title(title)
+                                .mb(if compact { px(0.) } else { px(6.) }),
+                        );
+                }
+                let row = bar()
+                    .py(if compact { px(4.) } else { px(7.) })
+                    .child(self.setting_label(item, cx));
+                let row = match item {
+                    Setting::Menu(menu) => row.child(match menu {
+                        Dropdown::Mode => self.dropdown(
+                            menu,
+                            MODES.map(|mode| {
+                                mode.map_or_else(
+                                    || self.t(Key::AutoMode).to_owned(),
+                                    |m| super::composer::mode_info(m).0,
+                                )
+                            }),
+                            w,
+                            cx,
+                        ),
+                        Dropdown::Language => {
+                            self.dropdown(menu, Locale::ALL.map(|l| l.name().to_owned()), w, cx)
+                        }
+                        Dropdown::Preset => self.dropdown(
+                            menu,
+                            ui::Preset::ALL.map(|p| self.t(p.label()).to_owned()),
+                            w,
+                            cx,
+                        ),
+                        Dropdown::Font => {
+                            self.dropdown(menu, [self.t(Key::System).to_owned()], w, cx)
+                        }
+                        Dropdown::Steps | Dropdown::Replies => {
+                            let options = if menu == Dropdown::Steps {
+                                [Key::FoldAfter, Key::KeepOpen]
+                            } else {
+                                [Key::FinalOnly, Key::AllReplies]
+                            };
+                            self.dropdown(menu, options.map(|key| self.t(key).to_owned()), w, cx)
+                        }
+                    }),
+                    Setting::Restore => {
+                        let toggle = row
+                            .id("restore-window")
+                            .debug_selector(|| "restore-window".into())
+                            .role(Role::Switch)
+                            .aria_label(self.t(Key::RestoreWindow))
+                            .aria_toggled(g.restore_window.into())
+                            .rounded(px(ui::RADIUS))
+                            .cursor_pointer()
+                            .hover(move |b| b.bg(rgb(t.hover)))
+                            .child(self.preference_switch(g.restore_window));
+                        return block.child(self.general_button(
+                            toggle,
+                            GeneralControl::RestoreWindow,
+                            cx,
+                        ));
+                    }
+                    Setting::Appearance => row.child(self.appearance_cards(g, cx)),
+                    Setting::Size => row.child(self.font_size_control(g, cx)),
+                    _ => unreachable!("unexpected general setting"),
+                };
+                block.child(row)
+            })
+            .collect()
+    }
+
+    fn font_size_control(&self, g: &General, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let mut size = bar();
         for delta in [-1i8, 1] {
             let (label, key) = if delta < 0 {
                 ("−", Key::DecreaseFont)
@@ -539,53 +768,7 @@ impl Desktop {
                 size = size.child(format!("{} px", g.font_size));
             }
         }
-        let options = |menu, labels: [Key; 2]| {
-            row(self.dropdown(menu, labels.map(|key| self.t(key).to_owned()), cx))
-        };
-        column()
-            .child(modes)
-            .child(
-                t.muted(self.t(Key::DefaultModeHint))
-                    .mt_1()
-                    .pb(padding)
-                    .border_b_1()
-                    .border_color(rgb(t.line)),
-            )
-            .child(row(languages))
-            .child(row(self.appearance_cards(g, cx)))
-            .child(row(self.dropdown(
-                Dropdown::Preset,
-                ui::Preset::ALL.map(|preset| self.t(preset.label()).to_owned()),
-                cx,
-            )))
-            .child(row(size))
-            .child(row(self.dropdown(
-                Dropdown::Font,
-                [self.t(Key::System).to_owned()],
-                cx,
-            )))
-            .child(options(Dropdown::Steps, [Key::FoldAfter, Key::KeepOpen]))
-            .child(options(
-                Dropdown::Replies,
-                [Key::FinalOnly, Key::AllReplies],
-            ))
-            .child(
-                self.general_button(
-                    bar()
-                        .id("restore-window")
-                        .debug_selector(|| "restore-window".into())
-                        .role(Role::Switch)
-                        .aria_label(self.t(Key::RestoreWindow))
-                        .aria_toggled(g.restore_window.into())
-                        .cursor_pointer()
-                        .py(padding)
-                        .gap_3()
-                        .child(div().flex_1().child(self.t(Key::RestoreWindow)))
-                        .child(self.preference_switch(g.restore_window)),
-                    GeneralControl::RestoreWindow,
-                    cx,
-                ),
-            )
+        size
     }
 
     fn model_preferences(&self, cx: &Context<Self>) -> Div {
@@ -604,15 +787,30 @@ impl Desktop {
             }
             let session = &self.sessions[&i];
             if !session.frame.levels.provider.needs_setup() {
+                let current = &session.frame.levels.model;
+                if !current.is_empty() {
+                    model = model
+                        .child(self.group_title(Key::CurrentModel))
+                        .child(div().truncate().child(current.clone()))
+                        .child(
+                            self.group_title(Key::ModelManagement)
+                                .mt_3()
+                                .pt_4()
+                                .border_t_1()
+                                .border_color(rgb(t.line)),
+                        );
+                }
                 let picker = session.model_picker("");
                 if !picker.groups.is_empty() {
-                    model = model.child(self.model_groups(picker, true, cx));
+                    return model
+                        .child(buttons)
+                        .child(self.model_groups(picker, true, cx));
                 }
             }
             model = model.child(buttons);
         } else {
             model = model
-                .child(t.muted(self.t(Key::SetupHint)))
+                .child(self.settings_hint(Key::SetupHint))
                 .child(
                     t.nav("settings-guide", Icon::Oven, self.t(Key::RestartGuide))
                         .debug_selector(|| "settings-guide".into())
@@ -651,60 +849,62 @@ impl Desktop {
     fn browser_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let g = cx.global::<General>();
-        let settings = [
-            g.browser_use,
-            g.browser_screenshots,
-            g.browser_files,
-            g.browser_diagnostics,
-        ];
-        column()
-            .gap_3()
-            .child(heading(self.t(Key::Browser)))
-            .child(t.muted(self.t(Key::BrowserHint)))
-            .children(BROWSER_OPTIONS.into_iter().zip(settings).enumerate().map(
-                |(i, ((label, hint), checked))| {
-                    let enabled = i == 0 || g.browser_use;
-                    let title = self.t(label);
-                    bar()
-                        .id(("browser-setting", i))
-                        .role(Role::Switch)
-                        .aria_label(title)
-                        .aria_toggled((enabled && checked).into())
-                        .debug_selector(move || format!("browser-setting-{i}"))
-                        .gap_3()
-                        .p_3()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(t.line))
-                        .when(!enabled, |row| row.opacity(0.5))
-                        .when(self.preferences.cursor == Some(i), |row| {
-                            row.border_color(rgb(t.focus))
-                        })
-                        .when(enabled, |row| {
-                            row.cursor_pointer()
-                                .hover(move |b| b.bg(rgb(t.hover)))
-                                .on_click(
-                                    cx.listener(move |s, _, _, cx| s.toggle_browser_option(i, cx)),
-                                )
-                        })
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .gap_1()
-                                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                                .child(t.muted(self.t(hint))),
-                        )
-                        .child(self.preference_switch(enabled && checked))
-                },
-            ))
+        let mut page = column().gap_2().child(self.settings_hint(Key::BrowserHint));
+        for (i, checked) in browser_values(g).into_iter().enumerate() {
+            let enabled = i == 0 || g.browser_use;
+            if i == 1 {
+                page = page
+                    .child(
+                        self.group_title(Key::BrowserAccess)
+                            .mt_2()
+                            .pt_4()
+                            .border_t_1()
+                            .border_color(rgb(t.line)),
+                    )
+                    .when(!enabled, |p| {
+                        p.child(self.settings_hint(Key::BrowserPaused))
+                    });
+            }
+            let row = bar()
+                .id(("browser-setting", i))
+                .py_2()
+                .gap_3()
+                .rounded(px(ui::RADIUS))
+                .role(Role::Switch)
+                .aria_label(self.t(BROWSER_OPTIONS[i].0))
+                .aria_toggled((enabled && checked).into())
+                .debug_selector(move || format!("browser-setting-{i}"))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .when(enabled && self.preferences.cursor == Some(i), |b| {
+                    b.border_color(rgb(t.focus))
+                })
+                .when_else(
+                    enabled,
+                    |b| {
+                        b.cursor_pointer()
+                            .hover(move |b| b.bg(rgb(t.hover)))
+                            .on_click(
+                                cx.listener(move |s, _, _, cx| s.toggle_browser_option(i, cx)),
+                            )
+                    },
+                    |b| b.cursor_default().text_color(rgb(t.muted)),
+                )
+                .child(self.setting_label(Setting::Browser(i), cx))
+                .child(
+                    self.preference_switch(enabled && checked)
+                        .when(!enabled, |b| b.opacity(0.5)),
+                );
+            page = page.child(row);
+        }
+        page
     }
 
     fn plugin_preferences(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let content = column().gap_3().child(heading(self.t(Key::Plugins))).when(
-            cfg!(any(target_os = "macos", windows)),
-            |content| {
+        let content = column()
+            .gap_3()
+            .when(cfg!(any(target_os = "macos", windows)), |content| {
                 content.child(
                     t.nav("plugin-browser", Icon::Language, self.t(Key::Browser))
                         .debug_selector(|| "plugin-browser".into())
@@ -715,25 +915,31 @@ impl Desktop {
                         .child(Icon::Forward.draw(14.))
                         .on_click(cx.listener(|s, _, _, cx| s.show_section(Section::Browser, cx))),
                 )
-            },
-        );
+            });
         let Some(id) = self.active else {
             return content.child(t.muted(self.t(Key::ChooseHint)));
         };
         let plugins = &self.sessions[&id].frame.plugins;
         if plugins.is_empty() {
-            return content.child(t.muted(self.t(Key::NoPlugins)));
+            return content.child(self.settings_hint(Key::NoPlugins));
         }
         content.children(plugins.iter().enumerate().map(|(i, plugin)| {
             let enabled = plugin.generation.is_some();
             let summary = column()
                 .flex_1()
                 .gap_1()
-                .when(!enabled, |row| row.text_color(rgb(t.muted)).opacity(0.72))
-                .child(div().truncate().child(plugin.id.clone()))
+                .when(!enabled, |row| row.text_color(rgb(t.muted)))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .truncate()
+                        .child(plugin.id.clone()),
+                )
                 .when(!plugin.description.is_empty(), |row| {
                     row.child(
                         t.muted(plugin.description.clone())
+                            .text_size(px(ui::LABEL))
+                            .line_height(px(19.))
                             .debug_selector(|| "plugin-description".into()),
                     )
                 });
@@ -806,32 +1012,51 @@ impl Desktop {
     fn config_preferences(&self, w: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let p = &self.preferences;
-        let mut config = column().gap_3().child(
-            bar().child(
-                t.button("open-config", self.t(Key::EditConfig), false)
-                    .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
-            ),
-        );
+        let mut config = column().gap_2();
         if let Some(form) = &p.config
             && !p.busy
         {
-            for (name, field) in runtime::settings::LABELS.iter().zip(&form.fields) {
+            for (i, field) in form.fields.iter().enumerate() {
+                let item = Setting::Config(i);
+                match item.label() {
+                    Key::Timeout => config = config.child(self.group_title(Key::RequestGroup)),
+                    Key::Iterations => {
+                        config = config.child(
+                            self.group_title(Key::ExecutionGroup)
+                                .mt_3()
+                                .pt_4()
+                                .border_t_1()
+                                .border_color(rgb(t.line)),
+                        )
+                    }
+                    _ => {}
+                }
+                let input = t
+                    .field(field, w, cx)
+                    .debug_selector(move || format!("config-field-{i}"))
+                    .when(
+                        item.label() == Key::CompactThreshold
+                            && !field.read(cx).text.trim_end().ends_with(['%', '％']),
+                        |field| {
+                            field.flex().items_center().gap_1().child(
+                                div()
+                                    .flex_shrink_0()
+                                    .debug_selector(|| "threshold-unit".into())
+                                    .text_color(rgb(t.muted))
+                                    .child("%"),
+                            )
+                        },
+                    );
                 config = config.child(
                     bar()
-                        .child(
-                            column()
-                                .flex_1()
-                                .child(self.t(*name))
-                                .when(*name == Key::CompactThreshold, |label| {
-                                    label.child(t.muted(self.t(Key::CompactThresholdHint)))
-                                }),
-                        )
-                        .child(div().w(px(115.)).child(t.field(field, w, cx))),
-                )
+                        .py_1()
+                        .child(self.setting_label(item, cx))
+                        .child(div().w(px(115.)).child(input)),
+                );
             }
         }
         if let Some(status) = p.status {
-            config = config.child(t.muted(self.t(status)).text_color(rgb(
+            config = config.child(self.settings_hint(status).text_color(rgb(
                 if status == Key::ConfigSaved {
                     t.good
                 } else {
@@ -842,18 +1067,28 @@ impl Desktop {
         if !p.busy {
             config = config.child(
                 bar()
-                    .mt_1()
+                    .mt_3()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(t.line))
+                    .child(
+                        t.button("open-config", self.t(Key::EditConfig), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.open_config(cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        t.button("reload-config", self.t(Key::Reload), false)
+                            .on_click(cx.listener(|s, _, _, cx| s.config_task(false, cx))),
+                    )
                     .when(p.config.is_some(), |b| {
                         b.child(
                             t.button("save-config", self.t(Key::Save), true)
                                 .on_click(cx.listener(|s, _, _, cx| s.config_task(true, cx))),
                         )
-                    })
-                    .child(
-                        t.button("reload-config", self.t(Key::Reload), false)
-                            .on_click(cx.listener(|s, _, _, cx| s.config_task(false, cx))),
-                    ),
+                    }),
             );
+        } else {
+            config = config.child(self.settings_hint(Key::Running));
         }
         config
     }
@@ -881,13 +1116,8 @@ impl Desktop {
             return content;
         };
         let mcp = section == Section::Mcp;
-        if mcp {
-            content = content
-                .child(heading(self.t(Key::Mcp)))
-                .child(t.muted(self.t(Key::McpIntro)));
-        } else {
-            content = content.child(t.muted(self.t(Key::SkillHint)));
-        }
+        content =
+            content.child(self.settings_hint(if mcp { Key::McpIntro } else { Key::SkillHint }));
         if ext.busy && (!mcp || !ext.editing) {
             return content.child(t.muted(self.t(Key::Running)));
         }
@@ -948,9 +1178,9 @@ impl Desktop {
             let reveal = path.clone();
             content = content.child(
                 bar()
-                    .rounded(px(ui::RADIUS))
-                    .p_2()
-                    .bg(rgb(t.surface))
+                    .pb_3()
+                    .border_b_1()
+                    .border_color(rgb(t.line))
                     .child(
                         column()
                             .flex_1()
@@ -963,6 +1193,7 @@ impl Desktop {
                             )
                             .child(
                                 t.muted(oven_host::display_path(path))
+                                    .text_size(px(ui::LABEL))
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis_start(),

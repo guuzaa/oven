@@ -1,4 +1,6 @@
 pub(super) mod extensions;
+mod items;
+pub(super) use items::{Setting, browser_values};
 pub(super) mod mcp;
 pub(super) mod memory;
 pub(super) mod provider;
@@ -37,13 +39,13 @@ impl Section {
     const ALL: [Self; 10] = [
         Self::General,
         Self::Keybindings,
-        Self::Models,
         Self::Config,
+        Self::Models,
+        Self::Skills,
+        Self::Memory,
         Self::Plugins,
         Self::Browser,
         Self::Mcp,
-        Self::Skills,
-        Self::Memory,
         Self::About,
     ];
 
@@ -109,17 +111,17 @@ pub(super) enum GeneralControl {
 impl GeneralControl {
     pub const ALL: [Self; 12] = [
         Self::Menu(Dropdown::Mode),
+        Self::RestoreWindow,
         Self::Menu(Dropdown::Language),
         Self::Theme(Appearance::Light),
         Self::Theme(Appearance::Dark),
         Self::Theme(Appearance::System),
         Self::Menu(Dropdown::Preset),
+        Self::Menu(Dropdown::Font),
         Self::Size(-1),
         Self::Size(1),
-        Self::Menu(Dropdown::Font),
         Self::Menu(Dropdown::Steps),
         Self::Menu(Dropdown::Replies),
-        Self::RestoreWindow,
     ];
 
     pub fn enabled(self, g: &General) -> bool {
@@ -140,10 +142,42 @@ pub(super) const MODES: [Option<oven_app::AgentMode>; 4] = [
 pub(super) struct ConfigForm {
     pub fields: [Entity<Field>; settings::LABELS.len()],
     initial: Values,
+    pub defaults: [String; settings::LABELS.len()],
+}
+
+impl ConfigForm {
+    pub(super) fn new(initial: Values, cx: &mut Context<Desktop>) -> Self {
+        let fields = settings::LABELS.map(|name| {
+            let field = Field::new(name, false, cx);
+            cx.observe(&field, |s, _, cx| {
+                if s.preferences.status == Some(Key::ConfigSaved)
+                    && s.preferences
+                        .config
+                        .as_ref()
+                        .is_some_and(|form| form.dirty(cx))
+                {
+                    s.preferences.status = None;
+                }
+                cx.notify();
+            })
+            .detach();
+            field
+        });
+        Self {
+            fields,
+            defaults: Values::defaults().inputs(),
+            initial,
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Preferences {
+    pub search: Option<Entity<Field>>,
+    pub search_cursor: Option<usize>,
+    pub navigation_scroll: gpui::ScrollHandle,
+    pub general_scroll: gpui::ScrollHandle,
+    pub default_language: Option<Locale>,
     pub shortcuts: Option<shortcuts::Editor>,
     pub update: Update,
     pub extension: Option<extensions::Extensions>,
@@ -151,6 +185,7 @@ pub(super) struct Preferences {
     pub cursor: Option<usize>,
     pub dropdown: Option<Dropdown>,
     pub fonts: Vec<String>,
+    pub font_search: Option<Entity<Field>>,
     pub font_scroll: gpui::ScrollHandle,
     pub open: bool,
     pub expanded_provider: Option<String>,
@@ -275,11 +310,42 @@ impl Desktop {
         self.apply_general(g, cx);
     }
 
+    pub(super) fn font_options(&self, cx: &gpui::App) -> Vec<usize> {
+        let p = &self.preferences;
+        let query = p
+            .font_search
+            .as_ref()
+            .map(|field| field.read(cx).text.trim().to_lowercase())
+            .unwrap_or_default();
+        std::iter::once(self.lang.get(Key::System))
+            .chain(p.fonts.iter().map(String::as_str))
+            .enumerate()
+            .filter_map(|(i, name)| {
+                (query.is_empty() || name.to_lowercase().contains(&query)).then_some(i)
+            })
+            .collect()
+    }
+
     pub(super) fn open_dropdown(&mut self, dropdown: Dropdown, cx: &mut Context<Self>) {
         self.show_section(Section::General, cx);
         self.preferences.dropdown = Some(dropdown);
+        self.refocus = true;
         if dropdown == Dropdown::Font {
             self.preferences.fonts = cx.text_system().all_font_names();
+            let field = Field::new(Key::SearchFonts, false, cx);
+            let mut previous = String::new();
+            cx.observe(&field, move |s, field, cx| {
+                if s.preferences.font_search.as_ref() == Some(&field)
+                    && previous != field.read(cx).text
+                {
+                    previous.clone_from(&field.read(cx).text);
+                    s.preferences.cursor = (!s.font_options(cx).is_empty()).then_some(0);
+                    s.preferences.font_scroll.scroll_to_item(0);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.preferences.font_search = Some(field);
         }
         let selected = dropdown.selected(self.lang, cx.global(), &self.preferences.fonts);
         self.preferences.cursor = Some(selected);
@@ -291,6 +357,7 @@ impl Desktop {
 
     pub(super) fn close_dropdown(&mut self, cx: &mut Context<Self>) {
         if let Some(menu) = self.preferences.dropdown.take() {
+            self.preferences.font_search = None;
             self.preferences.cursor = GeneralControl::ALL
                 .iter()
                 .position(|&item| item == GeneralControl::Menu(menu));
@@ -302,7 +369,16 @@ impl Desktop {
         let Some(menu) = self.preferences.dropdown else {
             return;
         };
+        let index = if menu == Dropdown::Font {
+            let Some(&i) = self.font_options(cx).get(index) else {
+                return;
+            };
+            i
+        } else {
+            index
+        };
         self.close_dropdown(cx);
+        self.refocus = true;
         let mut g = cx.global::<General>().clone();
         match menu {
             Dropdown::Language => return self.switch_language(Locale::ALL[index], cx),
@@ -460,6 +536,22 @@ impl Desktop {
     }
 
     pub(super) fn show_settings(&mut self, cx: &mut Context<Self>) {
+        if self.preferences.search.is_none() {
+            let field = Field::new(Key::SearchSettings, false, cx);
+            let mut previous = String::new();
+            cx.observe(&field, move |s, field, cx| {
+                if previous == field.read(cx).text {
+                    return;
+                }
+                previous.clone_from(&field.read(cx).text);
+                s.preferences.search_cursor = None;
+                s.preferences.navigation_scroll.scroll_to_item(0);
+                cx.notify();
+            })
+            .detach();
+            self.preferences.search = Some(field);
+            self.preferences.default_language = Some(runtime::preferences::default_language());
+        }
         self.menu = None;
         self.navigation.cancel();
         self.clear_search(cx);
@@ -478,6 +570,13 @@ impl Desktop {
         self.preferences.open = true;
         self.preferences.section = None;
         self.preferences.cursor = None;
+        self.clear_settings_search(cx);
+        self.preferences
+            .general_scroll
+            .set_offset(Default::default());
+        self.preferences
+            .navigation_scroll
+            .set_offset(Default::default());
         self.preferences.expanded_provider = None;
         self.refocus = true;
         if let Some(session) = self.active_session_mut() {
@@ -560,15 +659,15 @@ impl Desktop {
             p.busy = false;
             match result {
                 Ok(values) => {
-                    let form = p.config.get_or_insert_with(|| ConfigForm {
-                        fields: settings::LABELS.map(|name| Field::new(name, false, cx)),
-                        initial: values,
-                    });
+                    let form = p.config.get_or_insert_with(|| ConfigForm::new(values, cx));
                     form.initial = values;
                     for (field, value) in form.fields.iter().zip(values.inputs()) {
                         field.update(cx, |f, cx| f.set(value, cx))
                     }
                     p.status = save.then_some(Key::ConfigSaved);
+                    if p.open && p.section == Some(Section::Config) && p.cursor.is_some() {
+                        s.refocus = true;
+                    }
                 }
                 Err(key) => p.status = Some(key),
             }
@@ -585,7 +684,11 @@ impl Desktop {
     }
 
     pub(super) fn switch_language(&mut self, lang: Locale, cx: &mut Context<Self>) {
-        if self.lang == lang {
+        self.set_language(Some(lang), cx)
+    }
+    fn set_language(&mut self, preference: Option<Locale>, cx: &mut Context<Self>) {
+        let lang = preference.unwrap_or_else(runtime::preferences::default_language);
+        if self.lang == lang && preference.is_some() {
             return;
         }
         self.sidebar.invalidate();
@@ -596,7 +699,7 @@ impl Desktop {
             session.files.state.remeasure();
         }
         self.persist(
-            runtime::Preference::Language(self.lang),
+            runtime::Preference::Language(preference),
             Key::SaveFailed,
             cx,
         );

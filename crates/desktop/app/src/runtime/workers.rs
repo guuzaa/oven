@@ -13,7 +13,7 @@ pub enum Preference {
         previous: preferences::Layout,
         current: preferences::Layout,
     },
-    Language(Locale),
+    Language(Option<Locale>),
     Onboarding(preferences::Onboarding),
     Workspace(PathBuf),
     Forget(PathBuf),

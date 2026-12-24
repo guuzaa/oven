@@ -3,6 +3,31 @@ use crate::desktop::{commands::bindings, keyboard};
 use gpui::{App, Context, Entity, Keystroke, ScrollHandle, Subscription, Window};
 use oven_app::keybindings::{self, Chord, Client, Keymap, Shortcut as S};
 
+pub(in crate::desktop) fn group(id: S) -> Key {
+    match id {
+        S::Settings
+        | S::Find
+        | S::Sidebar
+        | S::Workbench
+        | S::Usage
+        | S::FullScreen
+        | S::Close
+        | S::Help => Key::SettingsApp,
+        S::Open
+        | S::Reveal
+        | S::New
+        | S::Model
+        | S::NextTab
+        | S::PrevTab
+        | S::Rename
+        | S::Pin
+        | S::Terminal
+        | S::Mode
+        | S::Plugin => Key::ShortcutNavigation,
+        _ => Key::ShortcutEditing,
+    }
+}
+
 pub(in crate::desktop) fn label(id: S, lang: Locale) -> String {
     let key = match id {
         S::Settings => Key::Preferences,
@@ -120,7 +145,7 @@ impl Editor {
 
     pub fn rows(&self, lang: Locale, cx: &App) -> Vec<S> {
         let query = self.search.read(cx).text.to_lowercase().replace(' ', "");
-        S::for_client(self.map.client)
+        let mut rows: Vec<_> = S::for_client(self.map.client)
             .filter(|&id| {
                 (!self.modified || self.map.keys(id) != self.defaults.keys(id))
                     && (query.is_empty()
@@ -134,7 +159,13 @@ impl Editor {
                                 || k.to_string().contains(&query)
                         }))
             })
-            .collect()
+            .collect();
+        rows.sort_by_key(|&id| match group(id) {
+            Key::SettingsApp => 0,
+            Key::ShortcutNavigation => 1,
+            _ => 2,
+        });
+        rows
     }
 
     pub fn dialog_open(&self) -> bool {

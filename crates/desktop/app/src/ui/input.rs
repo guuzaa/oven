@@ -176,6 +176,13 @@ impl Field {
             .map_or(px(24.), |layout| layout.height().clamp(px(24.), px(112.)))
     }
 
+    fn single_line_search(&self) -> bool {
+        matches!(
+            self.hint,
+            Key::Search | Key::SearchSettings | Key::SearchFonts
+        )
+    }
+
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
     }
@@ -331,7 +338,7 @@ impl Field {
         cx: &mut Context<Self>,
     ) {
         let converted;
-        let text = if self.hint == Key::Search && text.contains(['\r', '\n']) {
+        let text = if self.single_line_search() && text.contains(['\r', '\n']) {
             converted = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
             &converted
         } else if self.crlf && text.contains('\n') {
@@ -863,7 +870,7 @@ impl Field {
     fn reveal_cursor(&self, p: Point<Pixels>, cursor: usize, height: Pixels, w: &mut Window) {
         let scroll = &self.scroll;
         let viewport = scroll.bounds();
-        let delta = if self.hint == Key::Search {
+        let delta = if self.single_line_search() {
             let dx = if cursor == 0 {
                 -scroll.offset().x
             } else {
@@ -914,14 +921,14 @@ impl Render for Field {
                 !self.fill_height.get() && self.hint != Key::FileContents,
                 |b| b.max_h(px(112.)),
             )
-            .when(self.hint == Key::Search, |b| {
+            .when(self.single_line_search(), |b| {
                 b.flex()
                     .whitespace_nowrap()
                     .h(px(24.))
                     .overflow_x_scroll()
                     .overflow_y_hidden()
             })
-            .when(self.hint != Key::Search, |b| b.overflow_y_scroll())
+            .when(!self.single_line_search(), |b| b.overflow_y_scroll())
             .track_scroll(&self.scroll)
             .line_height(px(22.))
             .text_size(px(14.))
@@ -969,7 +976,7 @@ impl Render for Field {
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_drag))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_drag))
-            .child(if self.hint == Key::Search {
+            .child(if self.single_line_search() {
                 div()
                     .flex_shrink_0()
                     .pr(px(2.))

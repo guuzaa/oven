@@ -143,6 +143,7 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
                 None
             );
             desktop.key(&key("down"), w, cx);
+            desktop.key(&key("down"), w, cx);
             desktop.key(&key("enter"), w, cx);
             Some(())
         },
@@ -163,7 +164,6 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         desktop.key(&key("escape"), w, cx);
         desktop.key(&key("down"), w, cx);
         desktop.key(&key("down"), w, cx);
-        desktop.key(&key("down"), w, cx);
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
@@ -182,11 +182,11 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
         desktop.key(&key("shift-tab"), w, cx);
         let field = desktop.preferences.config.as_ref()?.fields[3].clone();
         assert!(field.read(cx).focus.is_focused(w));
-        assert_eq!(field.read(cx).text, "0.8");
-        field.update(cx, |f, cx| f.set("90".into(), cx));
+        assert_eq!(field.read(cx).text, "80");
+        field.update(cx, |f, cx| f.set("101".into(), cx));
         desktop.key(&key("enter"), w, cx);
         assert_eq!(desktop.preferences.status, Some(Key::BadCompactThreshold));
-        field.update(cx, |f, cx| f.set("0.9".into(), cx));
+        field.update(cx, |f, cx| f.set("90".into(), cx));
         desktop.key(&key("enter"), w, cx);
         Some(())
     })?;
@@ -197,9 +197,11 @@ fn preferences(run: &mut Scenario) -> anyhow::Result<()> {
                 return None;
             }
             assert_eq!(desktop.preferences.status, Some(Key::ConfigSaved));
-            assert_eq!(crate::runtime::settings::load().unwrap().inputs()[3], "0.9");
+            assert_eq!(crate::runtime::settings::load().unwrap().inputs()[3], "90");
             desktop.key(&key("escape"), w, cx);
-            desktop.key(&key("tab"), w, cx);
+            for _ in 0..4 {
+                desktop.key(&key("tab"), w, cx);
+            }
             desktop.key(&key("enter"), w, cx);
             Some(())
         },
@@ -311,8 +313,13 @@ fn extensions(run: &mut Scenario) -> anyhow::Result<()> {
             assert!(ext.fields[0].read(cx).focus.is_focused(w));
             desktop.key(&key("escape"), w, cx);
             desktop.key(&key("escape"), w, cx);
-            desktop.key(&key("down"), w, cx);
             if section == Section::Mcp {
+                let sections = Section::available(true).collect::<Vec<_>>();
+                let current = sections.iter().position(|s| *s == Section::Mcp)?;
+                let target = sections.iter().position(|s| *s == Section::Skills)?;
+                for _ in target..current {
+                    desktop.key(&key("up"), w, cx);
+                }
                 desktop.key(&key("enter"), w, cx);
             } else {
                 desktop.close_settings(cx);

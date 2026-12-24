@@ -1,5 +1,5 @@
 use super::*;
-use crate::desktop::preferences::shortcuts::{Change, Editor, label};
+use crate::desktop::preferences::shortcuts::{Change, Editor, group, label};
 use oven_app::keybindings::{Client, Keymap as UserMap, Shortcut as S};
 
 fn summary(map: &UserMap, id: S, lang: Locale) -> String {
@@ -20,10 +20,7 @@ impl Desktop {
             return div();
         };
         let client = e.map.client;
-        let mut header = bar()
-            .gap_1()
-            .flex_wrap()
-            .child(heading(self.t(Key::Shortcuts)).flex_1().min_w_0());
+        let mut header = bar().gap_1().flex_wrap();
         for (target, text) in [
             (Client::Desktop, self.t(Key::ShortcutDesktop)),
             (Client::Tui, "TUI"),
@@ -40,7 +37,7 @@ impl Desktop {
                     })),
             );
         }
-        let mut panel = column().min_w_0().flex_1().p_4().gap_2().child(header);
+        let mut panel = column().min_w_0().flex_1().py_4().gap_2().child(header);
         if let Some(error) = &e.error {
             return panel.child(self.shortcut_error(e, error, cx));
         }
@@ -76,7 +73,17 @@ impl Desktop {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&e.scroll)
-            .children(rows.iter().map(|&id| self.shortcut_row(e, id, cx)))
+            .children(rows.iter().enumerate().map(|(i, &id)| {
+                let row = self.shortcut_row(e, id, cx);
+                if i == 0 || group(rows[i - 1]) != group(id) {
+                    column()
+                        .flex_shrink_0()
+                        .child(self.group_title(group(id)).mt_3().mb_1())
+                        .child(row)
+                } else {
+                    row
+                }
+            }))
             .child(t.muted(self.t(Key::ShortcutReserved)).py_3());
         panel.child(list).child(
             bar()
@@ -187,7 +194,7 @@ impl Desktop {
             .py_2()
             .px_1()
             .border_b_1()
-            .border_color(rgb(t.line))
+            .border_color(rgb(t.line).opacity(0.6))
             .when(active, |row| row.bg(rgb(t.selected)))
             .child(
                 column()

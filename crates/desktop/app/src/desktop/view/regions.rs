@@ -185,19 +185,29 @@ enum SidebarContent {
         offset: Point<Pixels>,
     },
     Settings {
+        query: String,
+        search_focus: bool,
+        search_cursor: Option<usize>,
         section: Option<Section>,
         cursor: Option<usize>,
     },
 }
 
 impl Snapshot for SidebarKey {
-    fn capture(s: &Desktop, _: &Window, _: &App) -> Self {
+    fn capture(s: &Desktop, w: &Window, cx: &App) -> Self {
         Self {
             active: s.active,
             theme: s.sidebar_theme(),
             lang: s.lang,
             content: if s.in_settings() {
                 SidebarContent::Settings {
+                    query: s.preferences.query(cx).to_owned(),
+                    search_focus: s
+                        .preferences
+                        .search
+                        .as_ref()
+                        .is_some_and(|field| field.read(cx).focus.is_focused(w)),
+                    search_cursor: s.preferences.search_cursor,
                     section: s.preferences.section,
                     cursor: s
                         .preferences

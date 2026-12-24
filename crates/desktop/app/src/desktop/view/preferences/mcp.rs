@@ -118,9 +118,8 @@ impl Desktop {
             };
             let mut row = bar()
                 .gap_3()
-                .p_3()
-                .rounded(px(ui::RADIUS))
-                .border_1()
+                .pb_3()
+                .border_b_1()
                 .border_color(rgb(t.line))
                 .child(
                     if remote {
@@ -141,6 +140,7 @@ impl Desktop {
                         )
                         .child(
                             t.muted(format!("{} · {}", self.t(kind), self.t(source)))
+                                .text_size(px(ui::LABEL))
                                 .truncate(),
                         ),
                 );

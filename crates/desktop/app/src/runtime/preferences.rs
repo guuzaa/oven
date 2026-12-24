@@ -9,6 +9,12 @@ const HEIGHT: &str = "window_height";
 const WORKSPACE: &str = "last_project";
 const SESSION: &str = "last_session";
 
+pub fn default_language() -> Locale {
+    system()
+        .and_then(|s| Locale::parse(&s))
+        .unwrap_or(Locale::En)
+}
+
 fn system() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
@@ -272,18 +278,15 @@ pub fn load_desktop() -> ((Locale, General, Layout), Onboarding, WindowState) {
             .find(|preset| preset.id() == id)
             .unwrap_or_default();
     }
-    let window = if general.restore_window {
-        WindowState::from_layout(&table)
-    } else {
-        WindowState::default()
-    };
+    let mut window = WindowState::from_layout(&table);
+    if !general.restore_window {
+        window.session = None;
+    }
     let mut layout: Layout = table.try_into().unwrap_or_default();
     general.font_size = general
         .font_size
         .clamp(*General::SIZES.start(), *General::SIZES.end());
-    let language = language
-        .or_else(|| system().and_then(|s| Locale::parse(&s)))
-        .unwrap_or(Locale::En);
+    let language = language.unwrap_or_else(default_language);
     if !layout.workbench_width.is_finite() || layout.workbench_width <= 0. {
         layout.workbench_width = Layout::default().workbench_width;
     }
@@ -312,8 +315,15 @@ fn set(table: &mut toml_edit::DocumentMut, key: &str, value: impl Into<toml_edit
     table[key] = toml_edit::Item::Value(value);
 }
 
-pub async fn save_language(lang: Locale) -> std::io::Result<()> {
-    edit(move |table| set(table, "language", lang.code())).await
+pub async fn save_language(lang: impl Into<Option<Locale>>) -> std::io::Result<()> {
+    let lang = lang.into();
+    edit(move |table| match lang {
+        Some(lang) => set(table, "language", lang.code()),
+        None => {
+            table.remove("language");
+        }
+    })
+    .await
 }
 
 pub async fn save_general(g: General) -> std::io::Result<()> {

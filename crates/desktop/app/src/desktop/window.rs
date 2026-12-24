@@ -94,17 +94,18 @@ impl Desktop {
         })
         .detach();
         cx.on_release(move |desktop, cx| {
-            let mut state = WindowState::default();
-            if cx.global::<General>().restore_window {
-                state.size = Some(size.get());
-                if let Some(session) = desktop.active_session()
-                    && let Some(id) = session.saved_id()
-                {
-                    state.session = Some(LastSession {
-                        root: session.root.clone(),
-                        id: id.to_owned(),
-                    });
-                }
+            let mut state = WindowState {
+                size: Some(size.get()),
+                session: None,
+            };
+            if cx.global::<General>().restore_window
+                && let Some(session) = desktop.active_session()
+                && let Some(id) = session.saved_id()
+            {
+                state.session = Some(LastSession {
+                    root: session.root.clone(),
+                    id: id.to_owned(),
+                });
             }
             // App quit may have already drained the ordinary preference writer.
             if let Err(error) = state.save() {

@@ -26,14 +26,31 @@ pub struct Values {
 }
 
 impl Values {
+    pub fn defaults() -> Self {
+        Self::from_config(AppConfig::default())
+    }
+    fn from_config(c: AppConfig) -> Self {
+        Self {
+            limits: [
+                c.request_timeout_secs,
+                c.max_retries.into(),
+                c.max_iters as u64,
+            ],
+            compact_threshold: c.compact_threshold,
+        }
+    }
+
+    fn percentage(self) -> String {
+        let percent = (self.compact_threshold * 100.).round();
+        if self.compact_threshold > 0. && percent == 0. {
+            return "1".into();
+        }
+        percent.to_string()
+    }
+
     pub fn inputs(self) -> [String; LABELS.len()] {
         let [timeout, retries, iterations] = self.limits.map(|n| n.to_string());
-        [
-            timeout,
-            retries,
-            iterations,
-            self.compact_threshold.to_string(),
-        ]
+        [timeout, retries, iterations, self.percentage()]
     }
 }
 
@@ -48,14 +65,7 @@ pub async fn ensure() -> Result<PathBuf, Key> {
 }
 fn parse(text: &str) -> Result<Values, Key> {
     let c: AppConfig = toml::from_str(text).map_err(|_| Key::BadConfig)?;
-    Ok(Values {
-        limits: [
-            c.request_timeout_secs,
-            c.max_retries.into(),
-            c.max_iters as u64,
-        ],
-        compact_threshold: c.compact_threshold,
-    })
+    Ok(Values::from_config(c))
 }
 fn read(path: &Path) -> Result<String, Key> {
     match std::fs::read_to_string(path) {
@@ -75,9 +85,13 @@ pub fn validate(input: [&str; LABELS.len()]) -> Result<Values, Key> {
         return Err(Key::BadNumbers);
     }
     let compact_threshold = threshold
-        .parse::<f64>()
+        .strip_suffix(['%', '％'])
+        .unwrap_or(threshold)
+        .trim_end()
+        .parse::<u8>()
         .ok()
-        .filter(|v| (0.0..=1.0).contains(v))
+        .filter(|&v| v <= 100)
+        .map(|v| f64::from(v) / 100.)
         .ok_or(Key::BadCompactThreshold)?;
     Ok(Values {
         limits,
@@ -113,7 +127,8 @@ fn update(path: &Path, old: Values, new: Values) -> Result<Values, Key> {
             set(key, (new.limits[i] as i64).into());
         }
     }
-    if old.compact_threshold != new.compact_threshold || source.is_empty() {
+    // Preserve a higher-precision TOML threshold when editing another field.
+    if old.percentage() != new.percentage() || source.is_empty() {
         set("compact_threshold", new.compact_threshold.into());
     }
     let text = doc.to_string();
@@ -292,15 +307,33 @@ mod tests {
     }
 
     #[test]
-    fn compact_threshold_accepts_only_fractions_including_zero_and_one() {
+    fn compact_threshold_accepts_whole_percentages_including_zero_and_one_hundred() {
         let parse_input = |s| validate(["60", "2", "200", s]);
-        assert_eq!(parse("").unwrap().inputs()[3], "0.8");
-        for input in ["0", "0.875", "1"] {
+        assert_eq!(parse("").unwrap().inputs()[3], "80");
+        for input in ["0", "1", "80", "100"] {
             assert_eq!(parse_input(input).unwrap().inputs()[3], input);
         }
-        for input in ["", "-0.1", "1.01", "80", "NaN", "inf", "abc"] {
+        assert_eq!(parse_input("80%").unwrap().compact_threshold, 0.8);
+        assert_eq!(parse_input("90％").unwrap().compact_threshold, 0.9);
+        for input in ["", "-1", "0.8", "1.01", "101", "NaN", "inf", "abc"] {
             assert_eq!(parse_input(input), Err(Key::BadCompactThreshold));
         }
+    }
+
+    #[test]
+    fn editing_timeout_preserves_existing_fractional_percentages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let original = "compact_threshold = 0.875 # preserve precision\n";
+        std::fs::write(&path, original).unwrap();
+        let old = parse(original).unwrap();
+        let mut inputs = old.inputs();
+        assert_eq!(inputs[3], "88");
+        inputs[0] = "123".into();
+        let new = validate(inputs.each_ref().map(String::as_str)).unwrap();
+        let saved = update(&path, old, new).unwrap();
+        assert_eq!(saved.compact_threshold, 0.875);
+        assert!(read(&path).unwrap().contains(original));
     }
 
     #[test]
@@ -323,10 +356,10 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let old = parse(original).unwrap();
         let mut inputs = old.inputs();
-        inputs[3] = "0.875".into();
+        inputs[3] = "87".into();
         let new = validate(inputs.each_ref().map(String::as_str)).unwrap();
         assert_eq!(update(&path, old, new), Ok(new));
-        assert_eq!(read(&path).unwrap(), original.replace("0.75", "0.875"));
+        assert_eq!(read(&path).unwrap(), original.replace("0.75", "0.87"));
         assert_eq!(update(&path, old, old), Err(Key::ConfigChanged));
     }
 
@@ -337,7 +370,7 @@ mod tests {
         let original = "max_retries = 2 # keep\n[providers.openai]\nmodel = 'test'\n";
         std::fs::write(&p, original).unwrap();
         let old = parse(original).unwrap();
-        let new = validate(["90", "0", "18", "0.8"]).unwrap();
+        let new = validate(["90", "0", "18", "80"]).unwrap();
         assert_eq!(update(&p, old, new), Ok(new));
         let saved = read(&p).unwrap();
         assert!(saved.contains("0 # keep"));
@@ -345,7 +378,7 @@ mod tests {
         assert!(!saved.contains("compact_threshold"));
         assert_eq!(update(&p, old, new), Err(Key::ConfigChanged));
         assert_eq!(read(&p).unwrap(), saved);
-        assert_eq!(validate(["0", "2", "1", "0.8"]), Err(Key::BadNumbers));
+        assert_eq!(validate(["0", "2", "1", "80"]), Err(Key::BadNumbers));
         assert!(parse("").is_ok());
     }
 }

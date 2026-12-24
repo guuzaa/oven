@@ -77,21 +77,17 @@ impl Desktop {
     pub(super) fn notes_panel(&self, w: &Window, session: &Session, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let n = &session.notes;
-        let mut panel = column()
-            .flex_1()
-            .p_4()
-            .gap_2()
-            .child(heading(self.t(Key::Memory)))
-            .child(
-                bar().child(
-                    t.muted(oven_host::display_path(&session.root))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_start(),
-                ),
-            );
+        let mut panel = column().flex_1().py_4().gap_2().child(
+            bar().child(
+                t.muted(oven_host::display_path(&session.root))
+                    .text_size(px(ui::LABEL))
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_start(),
+            ),
+        );
         if n.busy && n.selected.is_none() {
             return panel.child(t.muted(self.t(Key::NoteBusy)));
         }

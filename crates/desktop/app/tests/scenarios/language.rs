@@ -56,7 +56,7 @@ fn switch(run: &mut Scenario) -> anyhow::Result<()> {
     ] {
         // Open Settings → General → Language through the focused window.
         run.app
-            .simulate_keystrokes("secondary-, down enter down down enter");
+            .simulate_keystrokes("secondary-, down enter down down down enter");
         run.step(action, |d, _, _| {
             assert_eq!(d.preferences.dropdown, Some(Dropdown::Language));
             assert_eq!(Locale::ALL[d.preferences.cursor?], d.lang);

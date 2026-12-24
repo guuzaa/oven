@@ -238,8 +238,8 @@ saved session that was selected when you quit. The terminal command
 or has been deleted, Desktop starts a new session. A different folder supplied
 on the command line opens a new session in that folder.
 
-Turn off **Settings → General → Restore window size and last open session on startup**
-to use the default window size and start a new session in the specified folder
+Turn off **Settings → General → Reopen last session on startup**
+to start a new session in the specified folder
 or the most recent available desktop workspace. To switch workspaces in a new
 session, use the folder button above the draft. Oven loads `~/.oven/config.toml`,
 the workspace's `.oven.toml`, memory and configured integrations.
@@ -374,8 +374,9 @@ and `chat_width` sets the width of the session. The recent workspace list
 still uses `desktop-projects.json`.
 
 On exit, Desktop saves `window_width` and `window_height` in the same file.
-For a saved session, it also records `last_project` and `last_session`. Turning
-off restoration clears those four values on exit.
+Oven always restores these dimensions. The existing `restore_window` key
+controls session restoration. When enabled, Oven records `last_project` and
+`last_session` for a saved session. Turning it off clears both session keys on exit.
 
 Missing settings use the defaults. A workspace's `.oven.toml` cannot override
 desktop preferences.
@@ -652,6 +653,13 @@ button becomes a back arrow, and **⌘B** (**Ctrl+B** on Windows and Linux)
 is disabled while Settings is open. Click the arrow to return to the app
 with the workspace sidebar as you left it.
 
+Use **⌘F** (**Ctrl+F** on Windows and Linux) in Settings to find a page
+or setting. Select a result with ↑/↓ and Enter. Esc cancels the search.
+In **General → Interface font**, type part of a font name to filter the menu.
+General and Browser changes save automatically. The circular arrow next to a
+modified setting restores its default. In **User configuration**, resetting an
+item updates the form draft. Choose **Save** to apply it.
+
 To change the language, choose **General → Language**. On the settings home and General pages,
 use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
@@ -676,8 +684,9 @@ Switching is manual. The provider table stores the current address in
 
 Under **User configuration**, edit the request timeout in seconds, retry
 count, step limit per turn and context auto-compaction threshold. Enter a
-fraction from 0 to 1. The default of 0.8 triggers compaction after a turn
-when context usage reaches 80% of the model's window. Set it to 0 to turn
+whole percentage from 0 to 100. The default of 80% triggers compaction after
+a turn when context usage reaches that share of the model's window. The file
+keeps the fractional value (`compact_threshold = 0.8`). Set it to 0 to turn
 off automatic compaction. You can still use `/compact`.
 
 The form loads when you first open this page. Switching sections keeps

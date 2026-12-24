@@ -1,0 +1,241 @@
+#[cfg(debug_assertions)]
+use super::Locale;
+use super::{Dropdown, Section, TestAppContext, desktop};
+use crate::desktop::preferences::{GeneralControl, Setting};
+use crate::runtime::preferences::General;
+#[cfg(debug_assertions)]
+use gpui::{px, size};
+
+#[gpui::test]
+fn search_settings_selects_a_row_and_escape_cancels_search(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-, secondary-f");
+    window.simulate_input("FONT SIZE");
+    view.read_with(&window, |d, cx| {
+        assert_eq!(d.preferences.query(cx), "FONT SIZE");
+        assert_eq!(d.settings_results(cx).len(), 1);
+    });
+    window.simulate_keystrokes("enter");
+    view.read_with(&window, |d, cx| {
+        assert_eq!(d.preferences.section, Some(Section::General));
+        assert!(d.preferences.query(cx).is_empty());
+        assert_eq!(
+            GeneralControl::ALL[d.preferences.cursor.unwrap()].setting(),
+            Setting::Size
+        );
+    });
+    window.simulate_keystrokes("secondary-f");
+    window.simulate_input("no-such-setting");
+    window.simulate_keystrokes("enter escape");
+    view.read_with(&window, |d, cx| {
+        assert_eq!(d.preferences.section, Some(Section::General));
+        assert!(d.preferences.query(cx).is_empty());
+    });
+}
+
+#[gpui::test]
+fn font_search_maps_filtered_results_and_cancels_without_changes(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    view.update(&mut window, |d, cx| {
+        d.open_dropdown(Dropdown::Font, cx);
+        d.preferences.fonts = vec![
+            "Arial".into(),
+            "Noto Sans".into(),
+            "Noto Serif".into(),
+            "思源宋体".into(),
+        ];
+    });
+    window.update(|w, cx| w.simulate_next_frame(cx));
+    window.simulate_input("nOtO");
+    view.read_with(&window, |d, cx| assert_eq!(d.font_options(cx), vec![2, 3]));
+    window.simulate_keystrokes("down enter");
+    view.read_with(&window, |d, cx| {
+        assert_eq!(
+            cx.global::<General>().font_family.as_deref(),
+            Some("Noto Serif")
+        );
+        assert!(d.preferences.dropdown.is_none());
+    });
+    window.simulate_keystrokes("enter");
+    window.simulate_input("unknown-font-name-000");
+    window.simulate_keystrokes("enter");
+    view.read_with(&window, |d, _| {
+        assert_eq!(d.preferences.dropdown, Some(Dropdown::Font))
+    });
+    window.simulate_keystrokes("escape");
+    view.read_with(&window, |d, cx| {
+        assert_eq!(
+            cx.global::<General>().font_family.as_deref(),
+            Some("Noto Serif")
+        );
+        assert!(d.preferences.font_search.is_none());
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn modified_row_resets_only_that_preference(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.update(|_, cx| {
+        cx.set_global(General {
+            font_size: 19,
+            expand_steps: true,
+            ..General::default()
+        })
+    });
+    window.simulate_keystrokes("secondary-,");
+    let reset = window.debug_bounds("reset-FontSize").unwrap();
+    window.simulate_click(reset.center(), Default::default());
+    view.read_with(&window, |_, cx| {
+        let g = cx.global::<General>();
+        assert_eq!(g.font_size, General::default().font_size);
+        assert!(g.expand_steps);
+    });
+    assert!(window.debug_bounds("reset-FontSize").is_none());
+    assert!(window.debug_bounds("reset-Steps").is_some());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn settings_center_and_bound_the_form_in_all_languages(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    for viewport in [
+        crate::minimum_size(),
+        size(px(1080.), px(760.)),
+        size(px(1600.), px(960.)),
+    ] {
+        window.simulate_resize(viewport);
+        for lang in Locale::ALL {
+            view.update(&mut window, |d, cx| {
+                d.lang = lang;
+                cx.set_global(lang);
+                cx.notify()
+            });
+            window.update(|w, cx| w.simulate_next_frame(cx));
+            let body = window.debug_bounds("settings-body").unwrap();
+            let header = window.debug_bounds("settings-header").unwrap();
+            assert!(body.size.width <= px(crate::ui::CONTENT));
+            assert!((body.center().x - header.center().x).abs() <= px(1.));
+            for label in [
+                "settings-dropdown-Mode",
+                "settings-dropdown-Language",
+                "settings-dropdown-Font",
+                "settings-dropdown-Preset",
+                "settings-dropdown-Steps",
+                "settings-dropdown-Replies",
+            ] {
+                let row = window.debug_bounds(label).unwrap();
+                assert!(
+                    row.top() >= body.top()
+                        && row.bottom() <= body.bottom()
+                        && row.right() == body.right(),
+                    "{lang:?} {label} {row:?} {body:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn find_and_reset_config_keeps_other_drafts(cx: &mut TestAppContext) {
+    use crate::desktop::preferences::ConfigForm;
+    use crate::runtime::settings::Values;
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    view.update(&mut window, |d, cx| {
+        let form = ConfigForm::new(Values::defaults(), cx);
+        for (field, value) in form.fields.iter().zip(&form.defaults) {
+            field.update(cx, |f, cx| f.set(value.clone(), cx));
+        }
+        form.fields[0].update(cx, |f, cx| f.set("123".into(), cx));
+        form.fields[3].update(cx, |f, cx| f.set("90".into(), cx));
+        d.preferences.config = Some(form);
+        cx.notify();
+    });
+    window.simulate_keystrokes("secondary-f");
+    window.simulate_input("compaction");
+    window.simulate_keystrokes("enter");
+    window.update(|w, cx| {
+        let d = view.read(cx);
+        assert_eq!(d.preferences.section, Some(Section::Config));
+        assert!(
+            d.preferences.config.as_ref().unwrap().fields[3]
+                .read(cx)
+                .focus
+                .is_focused(w)
+        );
+    });
+    let unit = window.debug_bounds("threshold-unit").unwrap();
+    let input = window.debug_bounds("config-field-3").unwrap();
+    assert!(unit.is_contained_within(&input));
+    let reset = window.debug_bounds("reset-CompactThreshold").unwrap();
+    window.simulate_click(reset.center(), Default::default());
+    view.read_with(&window, |d, cx| {
+        let form = d.preferences.config.as_ref().unwrap();
+        assert_eq!(form.fields[3].read(cx).text, "80");
+        assert_eq!(form.fields[0].read(cx).text, "123");
+        assert!(form.dirty(cx) && !d.preferences.busy);
+    });
+}
+
+#[cfg(all(debug_assertions, any(target_os = "macos", windows)))]
+#[gpui::test]
+fn browser_reset_preserves_other_permissions(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    view.update(&mut window, |d, cx| {
+        d.show_section(Section::Browser, cx);
+        d.toggle_browser_option(1, cx);
+        d.toggle_browser_option(2, cx);
+        d.toggle_browser_option(0, cx);
+    });
+    window.update(|w, cx| w.simulate_next_frame(cx));
+    assert!(window.debug_bounds("reset-BrowserFiles").is_none());
+    for label in ["reset-BrowserUse", "reset-BrowserFiles"] {
+        let reset = window.debug_bounds(label).unwrap();
+        window.simulate_click(reset.center(), Default::default());
+    }
+    view.read_with(&window, |_, cx| {
+        let g = cx.global::<General>();
+        assert!(g.browser_use && g.browser_files && !g.browser_screenshots);
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn font_search_survives_menu_scrolling_and_selects_chinese_result(cx: &mut TestAppContext) {
+    let (view, mut window) = desktop(cx);
+    window.simulate_keystrokes("secondary-,");
+    let trigger = window.debug_bounds("settings-dropdown-Font").unwrap();
+    window.simulate_click(trigger.center(), Default::default());
+    view.update(&mut window, |d, cx| {
+        d.preferences.fonts = (0..100)
+            .map(|i| format!("Font {i}"))
+            .chain(["思源宋体".into()])
+            .collect();
+        cx.notify();
+    });
+    window.update(|w, cx| w.simulate_next_frame(cx));
+    let search = window.debug_bounds("font-search").unwrap();
+    window.simulate_keystrokes("up");
+    assert_eq!(window.debug_bounds("font-search").unwrap(), search);
+    window.simulate_input("思源");
+    let choice = window.debug_bounds("settings-choice-0").unwrap();
+    window.simulate_click(choice.center(), Default::default());
+    view.read_with(&window, |_, cx| {
+        assert_eq!(
+            cx.global::<General>().font_family.as_deref(),
+            Some("思源宋体")
+        )
+    });
+}
+
+#[test]
+fn general_keyboard_order_follows_visible_settings() {
+    let mut items = GeneralControl::ALL.map(GeneralControl::setting).to_vec();
+    items.dedup();
+    assert_eq!(items, Setting::GENERAL);
+}

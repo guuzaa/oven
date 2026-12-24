@@ -128,6 +128,9 @@ impl Desktop {
             self.search_key(k, w, cx);
             return;
         }
+        if self.preferences.open && self.settings_search_key(k, w, cx) {
+            return;
+        }
         if let Some(id) = self.memory_session() {
             let notes = &mut self.sessions.get_mut(&id).unwrap().notes;
             match k.key.as_str() {
@@ -282,6 +285,63 @@ impl Desktop {
         }
         cx.notify();
     }
+    fn settings_search_key(
+        &mut self,
+        k: &Keystroke,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let p = &self.preferences;
+        let Some(field) = &p.search else { return false };
+        if p.shortcuts
+            .as_ref()
+            .is_some_and(|editor| editor.dialog_open())
+            || p.extension.as_ref().is_some_and(|ext| ext.editing)
+            || self
+                .memory_session()
+                .is_some_and(|id| self.sessions[&id].notes.selected.is_some())
+        {
+            return false;
+        }
+        let search = field.read(cx);
+        if pressed(cx, k, S::Find) {
+            let focus = search.focus.clone();
+            self.close_dropdown(cx);
+            self.refocus = false;
+            focus.focus(w, cx);
+            cx.notify();
+        } else if !search.focus.is_focused(w) {
+            return false;
+        } else if search.composing() {
+            return true;
+        } else {
+            match k.key.as_str() {
+                "escape" => self.clear_settings_search(cx),
+                "down" | "up" | "tab" => {
+                    let next = next_index(
+                        self.settings_results(cx).len(),
+                        p.search_cursor,
+                        backwards(k),
+                    );
+                    if let Some(i) = next {
+                        p.navigation_scroll.scroll_to_item(i);
+                    }
+                    self.preferences.search_cursor = next;
+                    cx.notify();
+                }
+                "enter" => {
+                    if let Some(&result) =
+                        self.settings_results(cx).get(p.search_cursor.unwrap_or(0))
+                    {
+                        self.select_setting(result, cx);
+                    }
+                }
+                _ => return true,
+            }
+        }
+        cx.stop_propagation();
+        true
+    }
     fn preferences_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
         if self.preferences.section == Some(Section::Keybindings) {
             return self.shortcut_key(k, w, cx);
@@ -312,6 +372,11 @@ impl Desktop {
             return;
         }
         let p = &self.preferences;
+        if let Some(field) = &p.font_search
+            && field.read(cx).composing()
+        {
+            return;
+        }
         let fields = p
             .config
             .as_ref()
@@ -331,7 +396,7 @@ impl Desktop {
             Some(Section::Plugins) if cfg!(any(target_os = "macos", windows)) => 1,
             Some(Section::General) => match p.dropdown {
                 Some(Dropdown::Preset) => oven_ui::Preset::ALL.len(),
-                Some(Dropdown::Font) => p.fonts.len() + 1,
+                Some(Dropdown::Font) => self.font_options(cx).len(),
                 Some(Dropdown::Language) => Locale::ALL.len(),
                 Some(Dropdown::Mode) => MODES.len(),
                 Some(Dropdown::Steps | Dropdown::Replies) => 2,
@@ -340,7 +405,10 @@ impl Desktop {
             _ => 0,
         };
         match k.key.as_str() {
-            "escape" if p.dropdown.is_some() => self.close_dropdown(cx),
+            "escape" if p.dropdown.is_some() => {
+                self.close_dropdown(cx);
+                self.refocus = true;
+            }
             "escape" => self.navigate_back(cx),
             "up" | "down" | "tab" if choices > 0 => {
                 let reverse = backwards(k);
@@ -355,6 +423,13 @@ impl Desktop {
                     && let Some(i) = next
                 {
                     p.font_scroll.scroll_to_item(i);
+                }
+                if let Some(i) = next {
+                    if p.section.is_none() {
+                        p.navigation_scroll.scroll_to_item(i);
+                    } else if p.section == Some(Section::General) && p.dropdown.is_none() {
+                        p.reveal_general(i);
+                    }
                 }
                 self.preferences.cursor = next;
                 cx.notify();

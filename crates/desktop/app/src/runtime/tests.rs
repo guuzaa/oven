@@ -173,6 +173,9 @@ fn desktop_layout_keeps_language_settings_and_panel_edits_independent() {
                 )
             );
             assert!(!dir.join("config.toml").exists());
+            preferences::save_language(None).await.unwrap();
+            assert_eq!(preferences::load().0, preferences::default_language());
+            assert!(!std::fs::read_to_string(&path).unwrap().contains("language"));
             std::fs::write(
                 &path,
                 "sidebar_open = false\nworkspace_width = nan\nchat_width = -12.0\n",
@@ -217,7 +220,8 @@ fn window_restore_respects_disabled_and_invalid_settings() {
             let path = dirs::config_home().unwrap().join("desktop-layout.toml");
             std::fs::write(&path, "restore_window = false\nwindow_width = 900\nwindow_height = 650\nlast_project = 'project'\nlast_session = 'chat'\n").unwrap();
             let (_, _, state) = preferences::load_desktop();
-            assert!(state.size.is_none() && state.session.is_none());
+            assert_eq!(state.size, Some(gpui::size(gpui::px(900.), gpui::px(650.))));
+            assert!(state.session.is_none());
             std::fs::write(&path, "window_width = nan\nwindow_height = 650\n").unwrap();
             assert!(preferences::load_desktop().2.size.is_none());
         },
