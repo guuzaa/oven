@@ -149,6 +149,7 @@ impl Desktop {
             cx,
         );
         chat.visible = Some(conn.visible);
+        chat.viewport = Some(conn.viewport);
         chat.retry_writer = Some(conn.retry_writer);
         chat.rename = Some(conn.rename);
         if id.is_none()

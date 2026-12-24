@@ -110,7 +110,13 @@ impl Server {
     ) -> Result<()> {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
-        let Open::Session { root, id, amnesia } = open else {
+        let Open::Session {
+            root,
+            id,
+            amnesia,
+            paged,
+        } = open
+        else {
             let (mut entries, mut changes) = self.directory.subscribe();
             let mut b = [0u8; 1];
             loop {
@@ -131,8 +137,13 @@ impl Server {
             Err(e) => return send(&mut io, &Update::Error(e.to_string())).await,
         };
         let (mut reader, mut writer) = tokio::io::split(io);
+        let (viewport, mut requests) = watch::channel(0);
         let incoming = async {
             while let Ok(action) = wire::read_action(&mut reader).await {
+                if let Action::HistoryPage(index) = action {
+                    viewport.send_replace(index);
+                    continue;
+                }
                 if matches!(action, Action::Detach)
                     || tx.send(Request::Call(client, action)).await.is_err()
                 {
@@ -142,11 +153,24 @@ impl Server {
         };
         let outgoing = async {
             let mut history = wire::HistorySync::default();
-            while let Some(msg) = updates.recv().await {
+            let mut window = wire::HistoryWindow::default();
+            loop {
+                let update = tokio::select! {
+                    msg = updates.recv() => {
+                        let Some(msg) = msg else { break };
+                        let mut update = Arc::unwrap_or_clone(msg);
+                        if paged { window.project(&mut update); }
+                        update
+                    }
+                    Ok(()) = requests.changed(), if paged => {
+                        let Some(update) = window.reveal(*requests.borrow_and_update()) else { continue };
+                        update
+                    }
+                };
                 if !matches!(
                     timeout(
                         Duration::from_secs(5),
-                        history.send_update(&mut writer, Arc::unwrap_or_clone(msg))
+                        history.send_update(&mut writer, update)
                     )
                     .await,
                     Ok(Ok(()))

@@ -385,6 +385,20 @@ fn process_title(title: String, first: usize, theme: Theme, active: bool) -> Any
         .into_any_element()
 }
 
+// GPUI only requests visible items and a small overdraw region. Keep the
+// outline excerpt out of selection, clipboard and edit actions.
+fn loading_history(c: &Chat, index: usize, style: TranscriptContext) -> AnyElement {
+    if let Some(viewport) = &c.viewport {
+        viewport.send_replace(index);
+    }
+    div()
+        .h(px(64.))
+        .px_4()
+        .text_color(rgb(style.theme.muted))
+        .child(style.lang.get(Key::LoadingChat))
+        .into_any_element()
+}
+
 fn transcript_item(
     c: &Chat,
     index: usize,
@@ -414,6 +428,9 @@ fn transcript_item(
             let Some(row) = Activity::row(&c.frame, raw) else {
                 return div().into_any_element();
             };
+            if let Some(index) = c.frame.history.deferred_message(raw) {
+                return loading_history(c, index, style);
+            }
             if row.running && matches!(row.kind, RowKind::Thinking(_)) {
                 return transcript::thinking_preview(&row.body, style);
             }

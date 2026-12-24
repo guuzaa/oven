@@ -677,3 +677,70 @@ fn hidden_session_failure_and_unexpected_removal_stay_unread(cx: &mut TestAppCon
             .all(|n| n.title == Locale::En.get(Key::ReplyInterrupted))
     );
 }
+
+#[gpui::test]
+fn page_replacement_anchors_markdown_and_preserves_live_prompt(cx: &mut TestAppContext) {
+    use crate::model::Projection;
+    use oven_app::HistoryEntry;
+    use oven_llm::Message;
+    let mut ui = Ui::new(cx);
+    let mut state = fixture::state();
+    state.history = (0..40)
+        .map(|i| HistoryEntry {
+            message: Arc::new(if i % 2 == 0 {
+                Message::user_text(format!("user {i}"))
+            } else {
+                Message::assistant_text("preview")
+            }),
+            timestamp: i,
+            model: None,
+            thinking_ms: None,
+        })
+        .collect();
+    state.deferred_history = Arc::from([1]);
+    let mut projection = Projection::new(state.clone(), None);
+    state.levels.phase = AppPhase::Running {
+        turn_id: TurnId::next(),
+    };
+    projection.event(&oven_app::AppEventKind::InputStarted(
+        oven_app::QueuedInput::new(oven_app::Input::Chat("pending".into())),
+    ));
+    projection.reconcile(&state);
+    let original = projection.snapshot();
+    ui.chat(|chat, _, cx| {
+        chat.update(original.clone(), cx);
+        chat.list.scroll_to(gpui::ListOffset {
+            item_ix: 10,
+            offset_in_item: px(5.),
+        });
+    });
+    let body = "这是完整的回答，分成许多段。\n\n".repeat(120);
+    Arc::make_mut(&mut state.history)[1].message = Arc::new(Message::assistant_text(&body));
+    state.deferred_history = Arc::default();
+    projection.reconcile(&state);
+    let next = projection.snapshot();
+    assert!(next.history.same_generation(&original.history));
+    assert!(Arc::ptr_eq(
+        &next.history.rows[10],
+        &original.history.rows[10]
+    ));
+    assert_eq!(next.history.rows[1].body, body);
+    assert_eq!(next.history.rows.len(), 41);
+    assert_eq!(next.history.rows[40].body, "pending");
+    ui.chat(|chat, _, cx| {
+        chat.update(next, cx);
+        let item = chat.activity.turns[5].item;
+        assert!(item > 10);
+        assert_eq!(chat.list.logical_scroll_top().item_ix, item);
+        assert_eq!(chat.frame.history.rows[10].message_index, Some(10));
+    });
+    state.history = Arc::from([]);
+    state.levels.phase = AppPhase::Idle;
+    projection.reconcile(&state);
+    assert!(
+        !projection
+            .snapshot()
+            .history
+            .same_generation(&original.history)
+    );
+}

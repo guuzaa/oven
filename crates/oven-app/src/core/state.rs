@@ -44,6 +44,7 @@ pub(crate) fn app_state(
             session,
             models: Vec::new(),
         },
+        deferred_history: Default::default(),
         history: agent.history_snapshot(),
     }
 }

@@ -20,6 +20,7 @@ const SNAPSHOT: u8 = 2;
 
 fn history_slot(update: &mut Update) -> Option<&mut Arc<[HistoryEntry]>> {
     match update {
+        Update::HistoryPage { history, .. } => Some(history),
         Update::Ready { state, .. }
         | Update::State {
             state,

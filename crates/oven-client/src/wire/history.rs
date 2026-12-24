@@ -14,7 +14,7 @@ const MAX_UPDATE: usize = 512 * 1024 * 1024;
 #[derive(Default)]
 pub struct HistorySync {
     session: Option<String>,
-    rows: Arc<[HistoryEntry]>,
+    pub(super) rows: Arc<[HistoryEntry]>,
 }
 
 impl HistorySync {
@@ -25,9 +25,41 @@ impl HistorySync {
         }
     }
 
-    // Rows share immutable messages on the server. Compare the other fields
-    // too, since a restore or edit may replace metadata at the same index.
-    pub(super) fn prepare(&mut self, update: &mut Update, buf: &mut Vec<u8>) {
+    pub(super) fn is_prefix(&self, state: &AppState) -> bool {
+        self.session == state.levels.session.id
+            && self.rows.len() <= state.history.len()
+            && self.rows.iter().zip(state.history.iter()).all(|(a, b)| {
+                Arc::ptr_eq(&a.message, &b.message)
+                    && a.timestamp == b.timestamp
+                    && a.model == b.model
+                    && a.thinking_ms == b.thinking_ms
+            })
+    }
+
+    // Apply the same replacement on both ends so subsequent append frames
+    // refer to the displayed prefix, even after several viewport jumps.
+    fn patch(&mut self, indices: &[usize], history: &[HistoryEntry]) -> Result<()> {
+        ensure!(
+            !indices.is_empty()
+                && indices.len() == history.len()
+                && indices.windows(2).all(|w| w[0] < w[1])
+                && indices.last().is_some_and(|i| *i < self.rows.len()),
+            "invalid history page"
+        );
+        let rows = Arc::make_mut(&mut self.rows);
+        for (&index, entry) in indices.iter().zip(history) {
+            rows[index] = entry.clone();
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare(&mut self, update: &mut Update, buf: &mut Vec<u8>) -> Result<()> {
+        if let Update::HistoryPage {
+            indices, history, ..
+        } = update
+        {
+            return self.patch(indices, history);
+        }
         let Update::State {
             state,
             same_history: false,
@@ -36,25 +68,17 @@ impl HistorySync {
             if let Update::Ready { state, .. } = update {
                 *self = Self::from_state(state);
             }
-            return;
+            return Ok(());
         };
         let next = Self::from_state(state);
         let len = self.rows.len();
-        if len > 0
-            && state.history.len() > len
-            && self.session == next.session
-            && self.rows.iter().zip(state.history.iter()).all(|(a, b)| {
-                Arc::ptr_eq(&a.message, &b.message)
-                    && a.timestamp == b.timestamp
-                    && a.model == b.model
-                    && a.thinking_ms == b.thinking_ms
-            })
-        {
+        if len > 0 && state.history.len() > len && self.is_prefix(state) {
             buf.push(APPEND);
             buf.extend_from_slice(&(len as u32).to_be_bytes());
             state.history = Arc::from(&state.history[len..]);
         }
         *self = next;
+        Ok(())
     }
 
     pub(super) fn restore(&mut self, update: &mut Update, prefix: Option<usize>) -> Result<()> {
@@ -79,6 +103,13 @@ impl HistorySync {
                 .chain(state.history.iter())
                 .cloned()
                 .collect();
+        }
+        if let Update::HistoryPage {
+            indices, history, ..
+        } = update
+        {
+            self.patch(indices, history)?;
+            *history = self.rows.clone();
         }
         if let Update::Ready { state, .. }
         | Update::State {

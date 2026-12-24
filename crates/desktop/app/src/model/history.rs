@@ -189,6 +189,11 @@ impl FileChange {
 #[derive(Clone, Default)]
 pub struct History {
     pub message_count: usize,
+    pub deferred: Arc<[usize]>,
+    // An edit stays valid when only the viewport changes.
+    generation: Arc<()>,
+    // Estimate once on publication, never walk every chat on each live delta.
+    pub cache_bytes: usize,
     // Cloning the list to append the pending input must not copy tool bodies.
     pub rows: Vec<Arc<Row>>,
     pub files: Arc<Vec<FileChange>>,
@@ -205,7 +210,72 @@ impl HistoryCache {
         self.history.clone()
     }
 
-    pub fn project(&mut self, messages: &[HistoryEntry]) -> Arc<History> {
+    // A page patch reuses the last message. A replacement snapshot always
+    // decodes a new tail, even when its length and timestamps are identical.
+    pub fn refresh_page(&mut self, current: &oven_app::AppState, displayed: &mut Arc<History>) {
+        let deferred = &current.deferred_history;
+        let old = &self.history;
+        if Arc::ptr_eq(deferred, &old.deferred)
+            || deferred == &old.deferred
+            || self.messages.len() > current.history.len()
+            || !self
+                .messages
+                .last()
+                .zip(current.history.get(self.messages.len().saturating_sub(1)))
+                .is_some_and(|(a, b)| Arc::ptr_eq(&a.message, &b.message))
+        {
+            return;
+        }
+        let history = Arc::make_mut(&mut self.history);
+        for rows in history
+            .rows
+            .chunk_by_mut(|a, b| a.message_index == b.message_index)
+        {
+            let Some(i) = rows[0].message_index else {
+                continue;
+            };
+            let next = &current.history[i];
+            if Arc::ptr_eq(&self.messages[i].message, &next.message) {
+                continue;
+            }
+            let bodies = next
+                .message
+                .content
+                .iter()
+                .filter_map(|block| match block {
+                    ContentBlock::Text { text } => Some(text),
+                    ContentBlock::Thinking { thinking } if next.message.role == Role::Assistant => {
+                        Some(thinking)
+                    }
+                    _ => None,
+                })
+                .filter(|body| !body.trim().is_empty());
+            for (row, body) in rows.iter_mut().zip(bodies) {
+                history.cache_bytes -= row.body.capacity();
+                Arc::make_mut(row).body = body.clone();
+                history.cache_bytes += row.body.capacity();
+            }
+            self.messages[i] = next.clone();
+        }
+        history.deferred = deferred.clone();
+        // A live prompt or locally interrupted answer is absent from the
+        // persisted history. Keep these rows and their original positions.
+        if displayed.rows.len() == history.rows.len() {
+            *displayed = self.history.clone();
+        } else {
+            let frame = Arc::make_mut(displayed);
+            let mut rows = history.rows.iter().filter(|r| r.message_index.is_some());
+            for row in frame.rows.iter_mut().filter(|r| r.message_index.is_some()) {
+                if let Some(updated) = rows.next() {
+                    *row = updated.clone();
+                }
+            }
+            frame.deferred = deferred.clone();
+            frame.cache_bytes = history.cache_bytes;
+        }
+    }
+
+    pub fn project(&mut self, messages: &[HistoryEntry], deferred: &Arc<[usize]>) -> Arc<History> {
         let prefix = self.messages.len();
         let extends = messages.len() >= prefix
             && self.messages.iter().zip(messages).all(|(a, b)| {
@@ -227,11 +297,38 @@ impl HistoryCache {
             0
         };
         self.messages.extend_from_slice(&messages[start..]);
-        self.unmatched_calls = Arc::make_mut(&mut self.history).append(messages, start);
+        let history = Arc::make_mut(&mut self.history);
+        history.deferred = deferred.clone();
+        history.generation = Arc::default();
+        self.unmatched_calls = history.append(messages, start);
+        history.cache_bytes = history
+            .rows
+            .iter()
+            .map(|row| {
+                std::mem::size_of::<Row>()
+                    + row.body.capacity()
+                    + row.detail.as_ref().map_or(0, String::capacity)
+            })
+            .sum::<usize>()
+            + history
+                .files
+                .iter()
+                .flat_map(|f| &f.chunks)
+                .map(|c| c.body.len())
+                .sum::<usize>();
         self.snapshot()
     }
 }
 impl History {
+    pub fn same_generation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.generation, &other.generation)
+    }
+
+    pub fn deferred_message(&self, raw: usize) -> Option<usize> {
+        let index = self.rows.get(raw)?.message_index?;
+        self.deferred.binary_search(&index).ok().map(|_| index)
+    }
+
     // Reconnecting rebuilds the history and every row, even for an unchanged session.
     pub fn has_new_activity_since(&self, previous: &Self) -> bool {
         let Some(last) = self.rows.last() else {
@@ -396,7 +493,7 @@ impl HistoryCache {
                 thinking_ms: None,
             })
             .collect::<Vec<_>>();
-        self.project(&entries)
+        self.project(&entries, &Arc::default())
     }
 }
 

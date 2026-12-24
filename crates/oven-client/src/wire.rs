@@ -100,6 +100,8 @@ pub fn lock(name: &str) -> Result<std::fs::File> {
     Ok(file)
 }
 
+mod window;
+pub use window::HistoryWindow;
 mod history;
 pub use history::HistorySync;
 mod attachments;
@@ -155,6 +157,131 @@ mod tests {
             })
             .collect();
         Box::new(state)
+    }
+
+    #[tokio::test]
+    async fn paged_reader_replaces_only_requested_bodies_and_keeps_append_prefix() {
+        let body = "流水🦀".repeat(400);
+        let full = state((0..600).map(|i| Message::user_text(format!("{i} {body}"))));
+        let mut window = super::HistoryWindow::default();
+        let mut sender = HistorySync::default();
+        let mut reader = HistorySync::default();
+        let mut ready = Update::Ready {
+            supports_browser: false,
+            state: full.clone(),
+            live: vec![],
+            notice: None,
+            slash: vec![],
+            seq: 0,
+        };
+        window.project(&mut ready);
+        let mut bytes = vec![];
+        sender.send_update(&mut bytes, ready).await.unwrap();
+        let Update::Ready { state: initial, .. } =
+            reader.read_update(&mut bytes.as_slice()).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(initial.history.len(), 600);
+        assert_eq!(initial.deferred_history.len(), 472);
+        assert_eq!(initial.history[0].message.text().chars().count(), 220);
+        assert_eq!(
+            initial.history[599].message.text(),
+            full.history[599].message.text()
+        );
+        assert!(window.reveal(usize::MAX).is_none());
+        assert!(window.reveal(599).is_none());
+        for index in [0, 303, 0] {
+            let page = window.reveal(index).unwrap();
+            bytes.clear();
+            sender.send_update(&mut bytes, page).await.unwrap();
+            let Update::HistoryPage {
+                indices,
+                history,
+                deferred,
+            } = reader.read_update(&mut bytes.as_slice()).await.unwrap()
+            else {
+                panic!()
+            };
+            assert!(indices.len() <= 256);
+            assert!(deferred.binary_search(&index).is_err());
+            assert_eq!(
+                history[index].message.text(),
+                full.history[index].message.text()
+            );
+            assert!(Arc::ptr_eq(
+                &history[599].message,
+                &initial.history[599].message
+            ));
+            assert!(window.reveal(index).is_none());
+            if index == 303 {
+                assert_eq!(history[0].message.text().chars().count(), 220);
+            }
+        }
+        let mut next = full.clone();
+        next.history = full
+            .history
+            .iter()
+            .chain(&state([Message::assistant_text("done")]).history[..])
+            .cloned()
+            .collect();
+        let mut append = Update::State {
+            state: next,
+            same_history: false,
+        };
+        window.project(&mut append);
+        bytes.clear();
+        sender.send_update(&mut bytes, append).await.unwrap();
+        assert!(bytes.len() < 8192);
+        let Update::State {
+            state: appended, ..
+        } = reader.read_update(&mut bytes.as_slice()).await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(appended.history.len(), 601);
+        assert_eq!(
+            appended.history[0].message.text(),
+            full.history[0].message.text()
+        );
+        assert_eq!(appended.history[600].message.text(), "done");
+        let mut rewind = Update::State {
+            state: state([Message::user_text("replacement")]),
+            same_history: false,
+        };
+        window.project(&mut rewind);
+        assert!(window.reveal(303).is_none());
+        let Update::State { state: new, .. } = rewind else {
+            panic!()
+        };
+        assert!(new.deferred_history.is_empty());
+        assert_eq!(new.history[0].message.text(), "replacement");
+    }
+
+    #[test]
+    fn short_conversations_with_large_messages_page_by_bytes() {
+        let original = state([
+            Message::user_text("大".repeat(800_000)),
+            Message::assistant_text("old answer"),
+            Message::user_text("follow-up"),
+        ]);
+        let mut window = super::HistoryWindow::default();
+        let mut snapshot = Update::State {
+            state: original.clone(),
+            same_history: false,
+        };
+        window.project(&mut snapshot);
+        let Update::State { state, .. } = snapshot else {
+            panic!()
+        };
+        assert_eq!(state.deferred_history.as_ref(), &[0]);
+        let Some(Update::HistoryPage { history, .. }) = window.reveal(0) else {
+            panic!()
+        };
+        assert_eq!(
+            history[0].message.text(),
+            original.history[0].message.text()
+        );
     }
 
     #[tokio::test]

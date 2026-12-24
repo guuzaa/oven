@@ -92,7 +92,7 @@ async fn dial() -> Result<Stream> {
 }
 
 pub async fn open(root: &Path, id: Option<&str>, amnesia: bool) -> Result<App> {
-    connect_session(root, id, amnesia, None).await
+    connect_session(root, id, amnesia, None, None).await
 }
 
 #[derive(Clone)]
@@ -107,7 +107,18 @@ pub struct BrowserRequest {
 }
 
 pub async fn open_desktop(root: &Path, id: Option<&str>, browser: DesktopBrowser) -> Result<App> {
-    connect_session(root, id, false, Some(browser)).await
+    connect_session(root, id, false, Some(browser), None).await
+}
+
+type Viewport = tokio::sync::watch::Receiver<usize>;
+
+pub async fn open_paged(
+    root: &Path,
+    id: Option<&str>,
+    browser: Option<DesktopBrowser>,
+    viewport: Viewport,
+) -> Result<App> {
+    connect_session(root, id, false, browser, Some(viewport)).await
 }
 
 async fn connect_session(
@@ -115,16 +126,17 @@ async fn connect_session(
     id: Option<&str>,
     amnesia: bool,
     browser: Option<DesktopBrowser>,
+    viewport: Option<Viewport>,
 ) -> Result<App> {
     // Retrying the initial handshake is safe. Never retry an action
     // whose receipt might have been lost.
     for delay in [10, 30, 90, 270] {
-        match open_once(root, id, amnesia, browser.clone()).await {
+        match open_once(root, id, amnesia, browser.clone(), viewport.clone()).await {
             Err(e) if transient(&e) => sleep(Duration::from_millis(delay)).await,
             result => return result,
         }
     }
-    open_once(root, id, amnesia, browser).await
+    open_once(root, id, amnesia, browser, viewport).await
 }
 
 fn transient(error: &anyhow::Error) -> bool {
@@ -142,6 +154,7 @@ async fn open_once(
     id: Option<&str>,
     amnesia: bool,
     browser: Option<DesktopBrowser>,
+    viewport: Option<Viewport>,
 ) -> Result<App> {
     let root = root.canonicalize()?;
     let mut socket = dial().await?;
@@ -150,6 +163,7 @@ async fn open_once(
         &Open::Session {
             root: root.clone(),
             id: id.map(str::to_owned),
+            paged: viewport.is_some(),
             amnesia,
         },
     )
@@ -184,6 +198,7 @@ async fn open_once(
             next.2,
             resumed,
             browser.clone().filter(|_| supports_browser),
+            viewport.clone(),
         )
         .await
         {
@@ -202,7 +217,11 @@ async fn open_once(
                         supports_browser: supported,
                         ..
                     },
-                ))) = timeout(Duration::from_secs(3), resume(&root, &bridge, amnesia)).await
+                ))) = timeout(
+                    Duration::from_secs(3),
+                    resume(&root, &bridge, amnesia, viewport.is_some()),
+                )
+                .await
             {
                 bridge.state.send_replace(*state);
                 bridge.event(AppEventKind::HistoryChanged {
@@ -222,7 +241,12 @@ async fn open_once(
     Ok(app)
 }
 
-async fn resume(root: &Path, bridge: &Bridge, amnesia: bool) -> Result<(Stream, Update)> {
+async fn resume(
+    root: &Path,
+    bridge: &Bridge,
+    amnesia: bool,
+    paged: bool,
+) -> Result<(Stream, Update)> {
     let Some(id) = bridge.state.borrow().levels.session.id.clone() else {
         bail!("no active session")
     };
@@ -236,6 +260,7 @@ async fn resume(root: &Path, bridge: &Bridge, amnesia: bool) -> Result<(Stream, 
         &Open::Session {
             root: root.to_owned(),
             id: Some(id),
+            paged,
             amnesia,
         },
     )
@@ -258,6 +283,7 @@ async fn pump(
     mut live: Vec<AppEventKind>,
     mut subscribed: bool,
     mut browser: Option<DesktopBrowser>,
+    mut viewport: Option<Viewport>,
 ) -> Result<()> {
     let (mut reader, mut writer) = tokio::io::split(socket);
     let (tx, mut incoming) = mpsc::channel(32);
@@ -291,6 +317,17 @@ async fn pump(
         tokio::select! {
             biased;
             _ = bridge.subscribed.notified(), if !subscribed => subscribed = true,
+            changed = async { viewport.as_mut().unwrap().changed().await }, if viewport.is_some() => {
+                if changed.is_err() {
+                    viewport = None;
+                    continue;
+                }
+                let index = *viewport.as_mut().unwrap().borrow_and_update();
+                // An older server ignores the opt-in and always sends full rows.
+                if bridge.state.borrow().deferred_history.binary_search(&index).is_ok() {
+                    send(&mut writer, &Action::HistoryPage(index)).await?;
+                }
+            }
             changed = async { browser.as_mut().unwrap().enabled.changed().await }, if browser.is_some() => {
                 let enabled = match changed {
                     Ok(()) => *browser.as_mut().unwrap().enabled.borrow_and_update(),
@@ -338,8 +375,18 @@ async fn pump(
                     bridge.event(event);
                 }
                 Some(Update::State { mut state, same_history }) => {
-                    if same_history { state.history = bridge.state.borrow().history.clone(); }
+                    if same_history {
+                        let previous = bridge.state.borrow();
+                        state.history = previous.history.clone();
+                        state.deferred_history = previous.deferred_history.clone();
+                    }
                     bridge.state.send_replace(*state);
+                }
+                Some(Update::HistoryPage { history, deferred, .. }) => {
+                    bridge.state.send_modify(|state| {
+                        state.history = history;
+                        state.deferred_history = deferred;
+                    });
                 }
                 Some(Update::Echo(input)) => bridge.event(AppEventKind::InputStarted(input)),
                 Some(Update::Reply(result)) => if let Some(reply) = pending.take() {

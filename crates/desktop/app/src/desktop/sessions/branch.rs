@@ -96,6 +96,9 @@ impl Desktop {
         let Some(c) = self.active_chat() else {
             return;
         };
+        if c.frame.history.deferred_message(index).is_some() {
+            return;
+        }
         let Some(row) = Activity::row(&c.frame, index) else {
             if let Some(prompt) = c.pending() {
                 self.copy_text(prompt.text.render(self.lang).to_string(), cx);
@@ -160,6 +163,9 @@ impl Desktop {
             self.copy_message(index, true, cx);
             return;
         }
+        if c.frame.history.deferred_message(index).is_some() {
+            return;
+        }
         let Some(row) = Activity::row(&c.frame, index) else {
             return;
         };
@@ -214,7 +220,7 @@ impl Desktop {
             return;
         }
         let edit = c.composer.edit.as_ref().unwrap();
-        if !Arc::ptr_eq(&edit.history, &c.frame.history) {
+        if !edit.history.same_generation(&c.frame.history) {
             self.error = Some(Key::Expired.into());
             cx.notify();
             return;

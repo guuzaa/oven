@@ -86,6 +86,9 @@ pub struct AppState {
     #[serde(default)]
     pub queued_inputs: Arc<Vec<QueuedInputView>>,
     pub levels: AppLevels,
+    /// Sorted indices of preview-only messages on a paged desktop connection.
+    #[serde(default, skip_serializing_if = "<[usize]>::is_empty")]
+    pub deferred_history: Arc<[usize]>,
     pub history: Arc<[HistoryEntry]>,
 }
 
@@ -330,6 +333,7 @@ mod tests {
                     effort_support: EffortSupport::Unknown,
                 }],
             },
+            deferred_history: Arc::default(),
             history: Arc::from([HistoryEntry {
                 model: None,
                 message: Arc::new(Message::user_text("hi")),

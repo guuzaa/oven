@@ -16,15 +16,22 @@ pub enum Open {
         root: PathBuf,
         id: Option<String>,
         amnesia: bool,
+        #[serde(default)]
+        paged: bool,
     },
 }
 
 #[derive(Serialize, Deserialize)]
 pub enum Action {
     Apply(Command),
-    Rename { id: String, title: Option<String> },
+    Rename {
+        id: String,
+        title: Option<String>,
+    },
     DesktopBrowser(bool),
     BrowserReply(u64, crate::browser::BrowserResult),
+    /// Read-only viewport hint, handled by the connection writer.
+    HistoryPage(usize),
     Detach,
 }
 
@@ -83,6 +90,12 @@ pub enum Update {
     State {
         state: Box<AppState>,
         same_history: bool,
+    },
+    /// Replace only rows entering or leaving the reading window.
+    HistoryPage {
+        indices: Vec<usize>,
+        history: std::sync::Arc<[crate::HistoryEntry]>,
+        deferred: std::sync::Arc<[usize]>,
     },
     Event {
         seq: u64,

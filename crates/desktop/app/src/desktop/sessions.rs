@@ -15,6 +15,7 @@ use std::{cmp::Reverse, collections::HashMap, path::PathBuf, rc::Rc, time::Syste
 use tokio::sync::oneshot;
 
 const MAX_LIVE_CHATS: usize = 5;
+const INACTIVE_HISTORY_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ChatId(u64);
@@ -41,14 +42,26 @@ impl Navigation {
         self.usage.iter().rev().copied().find(|id| matches(*id))
     }
 
-    fn evict(&mut self, mut eligible: impl FnMut(ChatId) -> bool) -> Option<ChatId> {
-        if self.usage.len() <= MAX_LIVE_CHATS {
+    fn evict(&mut self, mut eligible: impl FnMut(ChatId) -> Option<usize>) -> Option<ChatId> {
+        // Protected sessions cannot be reclaimed. Charging them to the budget
+        // would evict every small composer while a large draft remains open.
+        let (_, inactive) = self.usage.split_last()?;
+        let mut bytes = 0usize;
+        let mut oldest = None;
+        for (index, &id) in inactive.iter().enumerate() {
+            let Some(cost) = eligible(id) else { continue };
+            if self.usage.len() > MAX_LIVE_CHATS {
+                return Some(self.usage.remove(index));
+            }
+            if cost > 0 {
+                oldest.get_or_insert(index);
+                bytes = bytes.saturating_add(cost);
+            }
+        }
+        if bytes <= INACTIVE_HISTORY_BYTES {
             return None;
         }
-        // The most recently activated chat is the current one.
-        let inactive = &self.usage[..self.usage.len() - 1];
-        let index = inactive.iter().position(|id| eligible(*id))?;
-        Some(self.usage.remove(index))
+        Some(self.usage.remove(oldest?))
     }
 
     pub fn track_shutdown(&mut self, saved: Option<String>, done: oneshot::Receiver<()>) {
@@ -179,7 +192,9 @@ impl Desktop {
         });
 
         while let Some(id) = self.navigation.evict(|id| {
-            !self.sidebar.draft_pinned(id) && self.sidebar.can_evict(&self.chats[&id], cx)
+            let chat = &self.chats[&id];
+            (!self.sidebar.draft_pinned(id) && self.sidebar.can_evict(chat, cx))
+                .then_some(chat.frame.history.cache_bytes)
         }) {
             let chat = self.chats.remove(&id).unwrap();
             self.sidebar.remove_chat(id);
@@ -306,12 +321,12 @@ mod tests {
         for n in 1..=5 {
             nav.touch(ChatId(n));
         }
-        assert_eq!(nav.evict(|_| true), None);
+        assert_eq!(nav.evict(|_| Some(0)), None);
         nav.touch(ChatId(1));
         nav.touch(ChatId(6));
-        assert_eq!(nav.evict(|_| true), Some(ChatId(2)));
+        assert_eq!(nav.evict(|_| Some(0)), Some(ChatId(2)));
         assert_eq!(nav.most_recent(|id| id.0 <= 3), Some(ChatId(1)));
-        assert_eq!(nav.evict(|_| true), None);
+        assert_eq!(nav.evict(|_| Some(0)), None);
     }
 
     #[test]
@@ -320,10 +335,36 @@ mod tests {
         for n in 1..=7 {
             nav.touch(ChatId(n));
         }
-        assert_eq!(nav.evict(|id| id.0 == 7), None, "active chat stays open");
-        assert_eq!(nav.evict(|id| id.0 >= 3), Some(ChatId(3)));
-        assert_eq!(nav.evict(|_| true), Some(ChatId(1)));
-        assert_eq!(nav.evict(|_| true), None);
+        assert_eq!(
+            nav.evict(|id| (id.0 == 7).then_some(0)),
+            None,
+            "active chat stays open"
+        );
+        assert_eq!(nav.evict(|id| (id.0 >= 3).then_some(0)), Some(ChatId(3)));
+        assert_eq!(nav.evict(|_| Some(0)), Some(ChatId(1)));
+        assert_eq!(nav.evict(|_| Some(0)), None);
+    }
+
+    #[test]
+    fn inactive_history_budget_reclaims_only_eligible_lru_rows() {
+        let mut nav = Navigation::default();
+        for n in 1..=5 {
+            nav.touch(ChatId(n));
+        }
+        let cost = |id: ChatId| match id.0 {
+            1 => None, // pinned or unsaved draft
+            2 => Some(0),
+            3 => Some(1),
+            4 => Some(super::INACTIVE_HISTORY_BYTES),
+            _ => panic!("never evict the active chat"),
+        };
+        assert_eq!(nav.evict(cost), Some(ChatId(3)));
+        assert_eq!(nav.evict(cost), None);
+        assert_eq!(nav.usage, [ChatId(1), ChatId(2), ChatId(4), ChatId(5)]);
+        assert_eq!(
+            nav.evict(|id| (id.0 == 1).then_some(usize::MAX)),
+            Some(ChatId(1))
+        );
     }
 
     #[test]

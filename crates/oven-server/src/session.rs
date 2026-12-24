@@ -77,7 +77,7 @@ async fn execute(app: &App, action: Action) -> Result<CommandResult, String> {
             .await
             .map(|_| CommandResult::Applied)
             .map_err(|e| e.to_string()),
-        Action::DesktopBrowser(_) | Action::BrowserReply(..) => {
+        Action::DesktopBrowser(_) | Action::BrowserReply(..) | Action::HistoryPage(_) => {
             Err("unexpected browser frame".into())
         }
         Action::Detach => Ok(CommandResult::Applied),

@@ -119,7 +119,7 @@ impl HistorySync {
     ) -> Result<()> {
         let data = prepare(update_images(&mut update)).map_err(Error::msg)?;
         let mut buf = frame();
-        self.prepare(&mut update, &mut buf);
+        self.prepare(&mut update, &mut buf)?;
         codec::encode_update(&mut buf, update)?;
         history::write_update(w, buf).await?;
         send_data(w, data).await

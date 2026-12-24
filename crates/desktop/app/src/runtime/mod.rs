@@ -69,6 +69,7 @@ pub struct Connection {
     #[cfg(any(target_os = "macos", windows))]
     pub browser: Option<BrowserConnection>,
     pub visible: watch::Sender<bool>,
+    pub viewport: watch::Sender<usize>,
     pub rename: mpsc::UnboundedSender<Rename>,
     pub memory: Option<std::sync::Arc<oven_mem::MemoryStore>>,
     pub retry_writer: std::sync::Arc<tokio::sync::Notify>,
@@ -84,6 +85,12 @@ pub async fn connect(
     connect_with(root, id, quit, ready, !cfg!(test)).await
 }
 
+fn validate_project(root: &std::path::Path) -> anyhow::Result<()> {
+    anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
+    anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
+    Ok(())
+}
+
 async fn connect_with(
     root: PathBuf,
     id: Option<String>,
@@ -94,16 +101,17 @@ async fn connect_with(
     #[cfg(any(target_os = "macos", windows))]
     let (requests, browser) = BrowserConnection::channel();
     #[cfg(any(target_os = "macos", windows))]
-    let open_session =
-        async |id: Option<&str>| oven_client::open_desktop(&root, id, requests.clone()).await;
+    let requests = Some(requests);
     #[cfg(not(any(target_os = "macos", windows)))]
-    let open_session = async |id: Option<&str>| oven_client::open(&root, id, false).await;
+    let requests = None;
+    let (viewport, position) = watch::channel(0);
+    let open_session = async |id: Option<&str>| {
+        oven_client::open_paged(&root, id, requests.clone(), position.clone()).await
+    };
     let result = async {
-        anyhow::ensure!(root.is_dir(), OpenError(Key::NoDirectory));
-        anyhow::ensure!(dirs::sessions_dir().is_some(), OpenError(Key::NoStore));
+        validate_project(&root)?;
         if shared {
-            let app = open_session(id.as_deref()).await?;
-            return Ok((app, None, None));
+            return Ok((open_session(id.as_deref()).await?, None, None));
         }
         let mut builder = AppBuilder::new(root.clone());
         builder.load_config().await?;
@@ -134,6 +142,7 @@ async fn connect_with(
         #[cfg(any(target_os = "macos", windows))]
         browser: shared.then_some(browser),
         visible,
+        viewport,
         rename,
         retry_writer: retry_writer.clone(),
         send,

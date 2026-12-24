@@ -474,6 +474,17 @@ impl Activity {
 
     // Return the first list item whose contents or measurement may have changed.
     pub fn update_list(&mut self, f: &Frame, list: &ListState, previous: &Frame) -> Option<usize> {
+        let paging = !Arc::ptr_eq(&previous.history, &f.history)
+            && previous.history.same_generation(&f.history)
+            && !Arc::ptr_eq(&previous.history.deferred, &f.history.deferred);
+        // A newly visible Markdown reply can expand into many list items.
+        // Anchor by raw row and page, not by the old list index.
+        let anchor = if paging && !list.is_following_tail() {
+            let top = list.logical_scroll_top();
+            self.items.get(top.item_ix).map(|item| (*item, top))
+        } else {
+            None
+        };
         let prefix = if Arc::ptr_eq(&previous.history, &f.history) {
             let shared = shared_prefix(&previous.live, &f.live);
             // Compaction can start and finish without changing any message.
@@ -502,9 +513,20 @@ impl Activity {
                 + self.update_live(f, shared, previous.live.get(shared).map(Arc::as_ref))
         } else {
             let shared = shared_prefix(&previous.history.rows, &f.history.rows);
-            self.toggled.retain(|&i| i < shared);
-            self.collapsed.retain(|&i| i < shared);
-            self.pages.retain(|&i, _| i < shared);
+            if paging {
+                self.pages.retain(|&i, _| {
+                    previous
+                        .history
+                        .rows
+                        .get(i)
+                        .zip(f.history.rows.get(i))
+                        .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+                });
+            } else {
+                self.toggled.retain(|&i| i < shared);
+                self.collapsed.retain(|&i| i < shared);
+                self.pages.retain(|&i, _| i < shared);
+            }
             self.rebuild(&f.history.rows);
             self.live.clear();
             self.live_toggled.clear();
@@ -522,6 +544,17 @@ impl Activity {
         let changed = prefix.min(old.min(len).saturating_sub(1));
         if len > 0 {
             list.remeasure_items(changed..len);
+        }
+        if let Some((old, mut top)) = anchor
+            && let Some(i) = self
+                .items
+                .iter()
+                .position(|item| *item == old)
+                .or_else(|| self.items.iter().position(|item| item.raw() == old.raw()))
+            && i != top.item_ix
+        {
+            top.item_ix = i;
+            list.scroll_to(top);
         }
         Some(changed)
     }

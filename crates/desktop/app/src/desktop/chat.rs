@@ -98,6 +98,7 @@ pub(super) struct Chat {
     pub(super) modified: Option<std::time::SystemTime>,
     pub(super) frame: Frame,
     pub(super) tx: mpsc::UnboundedSender<Command>,
+    pub(super) viewport: Option<tokio::sync::watch::Sender<usize>>,
     pub(super) visible: Option<tokio::sync::watch::Sender<bool>>,
     pub(super) reconnecting: bool,
     pub(super) retry_writer: Option<Arc<tokio::sync::Notify>>,
@@ -173,6 +174,7 @@ impl Chat {
             root,
             tx,
             visible: None,
+            viewport: None,
             reconnecting: false,
             retry_writer: None,
             rename: None,
@@ -444,6 +446,7 @@ impl Chat {
     // Release the writer while retaining local fields, attachments and workspace tabs.
     pub(super) fn disconnect(&mut self) -> tokio::sync::oneshot::Receiver<()> {
         self.visible = None;
+        self.viewport = None;
         self.tx = mpsc::unbounded_channel().0;
         std::mem::replace(&mut self.done, tokio::sync::oneshot::channel().1)
     }
@@ -457,6 +460,7 @@ impl Chat {
         self.composer.submission = None;
         self.tx = conn.send;
         self.visible = Some(conn.visible);
+        self.viewport = Some(conn.viewport);
         self.retry_writer = Some(conn.retry_writer);
         self.rename = Some(conn.rename);
         self.notes.store = conn.memory;

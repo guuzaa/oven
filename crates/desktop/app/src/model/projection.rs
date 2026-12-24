@@ -56,7 +56,7 @@ impl Projection {
             plugins: initial.plugins,
             bundled_commands: initial.bundled_commands,
             plugin_review: initial.plugin_review,
-            history: history.project(&initial.history),
+            history: history.project(&initial.history, &initial.deferred_history),
             queued_inputs: initial.queued_inputs,
             levels: initial.levels,
             pending,
@@ -306,6 +306,7 @@ impl Projection {
                 frame.response = None;
             }
         }
+        self.history.refresh_page(current, &mut frame.history);
         // A deferred prompt may already be running when the previous turn's
         // committed history arrives. Insert it after that history, once.
         if idle || starting {
@@ -315,7 +316,9 @@ impl Projection {
                 self.interrupted.clear()
             }
             let old = self.history.snapshot();
-            let base = self.history.project(&current.history);
+            let base = self
+                .history
+                .project(&current.history, &current.deferred_history);
             // The scheduler can dequeue before the turn starts (e.g. image import).
             // A fast turn may also settle between two frames.
             if idle && !queued && (frame.error.is_some() || !Arc::ptr_eq(&base, &old)) {
