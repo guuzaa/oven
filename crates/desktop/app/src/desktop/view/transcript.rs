@@ -1,5 +1,6 @@
 use super::markdown::{self, Block, Styles, Table, markdown};
 use super::{Activity, Chat, Icon, Key, Row, RowKind, Theme, TranscriptContext, bar, column};
+use super::{branch_arrow, clipped_label, hover::HoverGroup, menu_arrow};
 use crate::{desktop::chat::activity::Page, ui};
 mod answers;
 mod files;
@@ -27,8 +28,6 @@ fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
             .items_center()
             .gap_1()
             .line_height(px(16.))
-            .invisible()
-            .group_hover("chat-message", |b| b.visible())
             .child(
                 t.muted(time)
                     .debug_selector(move || format!("message-time-{index}"))
@@ -40,12 +39,14 @@ fn message_details(index: usize, row: &Row, t: Theme) -> Option<Div> {
                 |b, model| {
                     let model = SharedString::from(model.to_owned());
                     b.child(t.muted("·")).child(
-                        t.muted(model.clone())
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
                             .id(("reply-model", index))
                             .debug_selector(move || format!("reply-model-{index}"))
                             .min_w_0()
                             .truncate()
-                            .tooltip(ui::hint(t, model)),
+                            .child(clipped_label(t, model)),
                     )
                 },
             ),
@@ -192,12 +193,11 @@ impl Chat {
         {
             return self
                 .reading
-                .assistant_message(index, row, page, view, style, None);
+                .assistant_message(index, row, page, view, style, None)
+                .into_any_element();
         }
-        let mut actions = bar()
-            .gap_0()
-            .invisible()
-            .group_hover("chat-message", |b| b.visible());
+        let hover = HoverGroup::default();
+        let mut actions = bar().gap_0().min_w_0().flex_shrink(1.);
         if can_branch
             && let Some(key) = row.branch_action()
             && (key != Key::Edit || self.idle())
@@ -220,7 +220,7 @@ impl Chat {
                     }
                 });
             });
-        match &row.kind {
+        let message = match &row.kind {
             RowKind::User | RowKind::Reply | RowKind::Skipped => {
                 let message = if row.kind == RowKind::Skipped {
                     bar()
@@ -235,35 +235,45 @@ impl Chat {
                         page,
                         view,
                         style,
-                        actions.child(copy),
+                        hover.controls(actions.child(copy)),
                     )
                 };
-                message
-                    .group("chat-message")
-                    .when_some(message_details(index, row, t), |b, time| {
-                        b.pb(px(20.)).child(time.absolute().right_6().bottom_0())
-                    })
-                    .into_any_element()
+                message.when_some(message_details(index, row, t), |b, time| {
+                    b.pb(px(20.))
+                        .child(hover.controls(time.absolute().right_6().bottom_0()))
+                })
             }
             RowKind::Assistant | RowKind::Stopped | RowKind::Question(_) => {
-                if self.activity.is_final_reply(index) {
-                    actions = self.answer_controls(actions, index, view.clone(), style);
-                }
+                let (fold, actions) = if self.activity.is_final_reply(index) {
+                    self.answer_controls(actions, index, view.clone(), style)
+                } else {
+                    (None, actions)
+                };
                 let actions = actions
                     .child(copy)
                     .when_some(message_details(index, row, t), |b, details| {
                         b.child(details.ml_2())
                     });
+                let actions = bar()
+                    .gap_0()
+                    .min_w_0()
+                    .children(fold)
+                    .child(hover.controls(actions));
                 if self.activity.collapsed(index) {
-                    return self.folded_answer(index, actions, style, view);
+                    self.folded_answer(index, actions, style, view)
+                } else {
+                    self.reading
+                        .assistant_message(index, row, page, view, style, Some(actions))
                 }
-                self.reading
-                    .assistant_message(index, row, page, view, style, Some(actions))
             }
-            RowKind::Thinking(_) | RowKind::Tool(_) => self
-                .reading
-                .activity_row(index, row, position, view, style, copy),
-        }
+            RowKind::Thinking(_) | RowKind::Tool(_) => {
+                self.reading
+                    .activity_row((index, position), row, view, style, copy, &hover)
+            }
+        };
+        hover
+            .row(message.id(("message-hover", index)))
+            .into_any_element()
     }
 }
 
@@ -408,7 +418,7 @@ impl Reading {
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         actions: Option<Div>,
-    ) -> AnyElement {
+    ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
         let first = page.start == 0;
         let last = page.end == row.body.len();
@@ -451,24 +461,22 @@ impl Reading {
         }
         bar()
             .w_full()
-            .group("chat-message")
             .items_start()
             .px_6()
             .when(first, |b| b.pt_2())
             .when(!first && !page.continuation(), |b| b.pt_3())
             .when(last, |b| b.pb_2())
             .child(message.children(actions))
-            .into_any_element()
     }
     fn activity_row(
         &self,
-        index: usize,
+        (index, position): (usize, usize),
         row: &Row,
-        position: usize,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
         copy: Stateful<Div>,
-    ) -> AnyElement {
+        hover: &HoverGroup,
+    ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
         let thinking = matches!(row.kind, RowKind::Thinking(_));
         let expanded = self.expanded.contains(&index);
@@ -520,17 +528,8 @@ impl Reading {
             })
             .when(row.failed, |b| b.child(lang.get(Key::Failed)))
             .child(div().min_w_0().truncate().child(label));
-        let header = bar()
+        let tools = bar()
             .gap_1()
-            .text_color(rgb(if row.failed { t.bad } else { t.muted }))
-            .child(super::ActivityToggle {
-                button,
-                title: title.into_any_element(),
-                icon,
-                cycling: false,
-                expanded,
-                theme: t,
-            })
             .when(!thinking && !row.running, |b| {
                 b.child(
                     t.icon_button(
@@ -539,57 +538,58 @@ impl Reading {
                         Icon::RightPanel.draw(15.),
                     )
                     .w(px(26.))
-                    .invisible()
-                    .group_hover("activity-row", |b| b.visible())
                     .on_click(inspect_tool),
                 )
             })
-            .child(
-                copy.invisible()
-                    .group_hover("activity-row", |b| b.visible()),
-            );
+            .child(copy);
+        let header = bar()
+            .gap_1()
+            .text_color(rgb(if row.failed { t.bad } else { t.muted }))
+            .child(super::HoverToggle {
+                button,
+                title: title.into_any_element(),
+                icon: super::ToggleIcon::Activity(icon),
+                expanded,
+                theme: t,
+            })
+            .child(hover.controls(tools));
         let block = column()
-            .group("activity-row")
             .w_full()
             .pl(px(ACTIVITY_INSET))
             .pr_6()
             .child(header);
         if !expanded {
-            return block
-                .when(row.failed, |b| {
-                    b.child(
-                        t.muted(row.body.lines().next().unwrap_or_default().to_owned())
-                            .px_2()
-                            .truncate(),
-                    )
-                })
-                .into_any_element();
+            return block.when(row.failed, |b| {
+                b.child(
+                    t.muted(row.body.lines().next().unwrap_or_default().to_owned())
+                        .px_2()
+                        .truncate(),
+                )
+            });
         }
         let mut content = block;
         if thinking {
-            return content
-                .child(
-                    self.text(
-                        (index, 0, 0),
-                        row.body.clone(),
-                        vec![(
-                            0..row.body.len(),
-                            HighlightStyle {
-                                color: Some(rgb(t.muted).into()),
-                                ..Default::default()
-                            },
-                        )],
-                        (style, false),
-                        div()
-                            .w_full()
-                            .ml_2()
-                            .pl_3()
-                            .border_l_2()
-                            .border_color(rgb(t.line)),
-                        view,
-                    ),
-                )
-                .into_any_element();
+            return content.child(
+                self.text(
+                    (index, 0, 0),
+                    row.body.clone(),
+                    vec![(
+                        0..row.body.len(),
+                        HighlightStyle {
+                            color: Some(rgb(t.muted).into()),
+                            ..Default::default()
+                        },
+                    )],
+                    (style, false),
+                    div()
+                        .w_full()
+                        .ml_2()
+                        .pl_3()
+                        .border_l_2()
+                        .border_color(rgb(t.line)),
+                    view,
+                ),
+            );
         }
         if let RowKind::Tool(summary) = &row.kind
             && !summary.is_empty()
@@ -618,7 +618,7 @@ impl Reading {
                     view,
                 ));
         }
-        content.into_any_element()
+        content
     }
     fn table(
         &self,

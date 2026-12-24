@@ -81,7 +81,7 @@ impl Reading {
         page: Page,
         view: WeakEntity<crate::Desktop>,
         style: TranscriptContext,
-        actions: Div,
+        actions: impl IntoElement,
     ) -> Div {
         let TranscriptContext { theme: t, lang, .. } = style;
         let expanded = self.user_pages.get(&index).copied();
@@ -183,10 +183,10 @@ fn user_controls(
             });
         }
     };
-    let (key, icon, next) = if expanded.is_some() {
-        (Key::Collapse, Icon::Up, None)
+    let (key, next) = if expanded.is_some() {
+        (Key::Collapse, None)
     } else {
-        (Key::Expand, Icon::Down, Some(0))
+        (Key::Expand, Some(0))
     };
     bar()
         .gap_1()
@@ -226,7 +226,7 @@ fn user_controls(
                 .px_2()
                 .gap_1()
                 .child(lang.get(key))
-                .child(icon.draw(13.))
+                .child(menu_arrow(t.muted, 13., expanded.is_some()))
                 .on_click(change(next)),
         )
 }

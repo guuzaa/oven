@@ -129,9 +129,13 @@ impl Desktop {
             !self.preferences.open && self.chats[&id].model_cursor.as_ref() == Some(&m.id);
         let selected = m.id == active;
         let label = ModelId::from(m.id.as_str()).wire_id().to_owned();
-        t.button(m.id.clone(), label, false)
+        t.control(m.id.clone())
+            .px_3()
             .aria_label(m.id.clone())
-            .tooltip(ui::hint(t, m.id.clone()))
+            .when(m.id.as_str() != label, |b| {
+                b.tooltip(ui::hint(t, m.id.clone()))
+            })
+            .child(div().min_w_0().truncate().child(clipped_label(t, label)))
             .when(focused, |b| t.focused_row(b))
             .aria_selected(selected || focused)
             .justify_start()
@@ -265,7 +269,7 @@ impl Desktop {
                         .child(Icon::Check.draw(14.).text_color(rgb(t.ink)))
                     })
                     .child(t.muted(choices.len().to_string()))
-                    .child(if expanded { Icon::Up } else { Icon::Down }.draw(14.))
+                    .child(menu_arrow(t.muted, 14., expanded))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if s.active != Some(id) {
                             return;

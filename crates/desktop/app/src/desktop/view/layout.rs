@@ -1,7 +1,6 @@
 use super::*;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
-const HANDLE_DURATION: Duration = Duration::from_millis(100);
 const RAIL: f32 = 28.;
 const MARK: f32 = 17.5;
 const MARK_WIDTHS: [f32; 5] = [46., 35., 25., 18., 11.];
@@ -18,7 +17,8 @@ pub(in crate::desktop) struct ChatLayout {
     pub(super) footer_base: Rc<Cell<Pixels>>,
     pub(super) composer_top: Rc<Cell<Option<Pixels>>>,
     drag: Option<Drag>,
-    handles_until: Option<Instant>,
+    handles: hover::Fade,
+    hovered_edge: Option<bool>,
     pub(super) current: Cell<Option<(ChatId, usize)>>,
     pub(super) visible_turns: Cell<(usize, usize)>,
     pub(super) hovered_turn: Option<(ChatId, usize)>,
@@ -148,13 +148,8 @@ impl Desktop {
             if layout.drag.take().is_some() {
                 layout.width = px(cx.global::<runtime::preferences::Layout>().chat_width);
             }
-            layout.handles_until = None;
-        } else if let Some(until) = layout.handles_until {
-            if now >= until {
-                layout.handles_until = None;
-            } else {
-                w.request_animation_frame();
-            }
+            layout.handles = hover::Fade::default();
+            layout.hovered_edge = None;
         }
         layout.sidebar.advance(show_sidebar, snap, now, w);
         // A new chat or incoming question has its own field and layout.
@@ -188,11 +183,6 @@ impl Desktop {
         constrain(width, self.available_width(w))
     }
 
-    fn show_resize_handles(&mut self, cx: &mut Context<Self>) {
-        self.chat_layout.handles_until = Some(cx.background_executor().now() + HANDLE_DURATION);
-        cx.notify();
-    }
-
     pub(super) fn chat_workspace(
         &self,
         w: &Window,
@@ -206,15 +196,7 @@ impl Desktop {
         if self.new_chat_page() {
             return workspace.child(body);
         }
-        let opacity = self.chat_layout.handles_until.map_or(0., |until| {
-            let left = until.saturating_duration_since(cx.background_executor().now());
-            if cx.reduce_motion() {
-                1.
-            } else {
-                let t = (left.as_secs_f32() / HANDLE_DURATION.as_secs_f32()).min(1.);
-                t * t * (3. - 2. * t)
-            }
-        });
+        let opacity = self.chat_layout.handles.opacity(w, cx);
         for right in [false, true] {
             let t = self.theme;
             let active = self.chat_layout.drag.is_some_and(|d| d.right == right);
@@ -229,14 +211,23 @@ impl Desktop {
                 .debug_selector(move || if right { "chat-right" } else { "chat-left" }.into())
                 .aria_label(self.t(Key::ResizeChat))
                 .cursor_col_resize()
-                .group("resize-chat")
+                .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                 .flex()
                 .items_center()
                 .justify_center()
-                .on_mouse_move(cx.listener(|s, _: &MouseMoveEvent, _, cx| {
-                    s.show_resize_handles(cx);
+                .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
+                    let layout = &mut s.chat_layout;
+                    if *inside {
+                        layout.hovered_edge = Some(right);
+                    } else if layout.hovered_edge == Some(right) {
+                        layout.hovered_edge = None;
+                    }
+                    layout
+                        .handles
+                        .set(layout.drag.is_some() || layout.hovered_edge.is_some(), cx);
+                    cx.notify();
                 }))
-                .when(active || opacity > 0., |b| {
+                .when_some(opacity, |b, opacity| {
                     b.child(
                         div()
                             .debug_selector(|| "chat-width-indicator".into())
@@ -244,13 +235,19 @@ impl Desktop {
                             .w(px(2.))
                             .h(px(56.))
                             .rounded_full()
-                            .bg(rgb(if active { t.focus } else { t.line }))
-                            .group_hover("resize-chat", move |b| b.bg(rgb(t.focus))),
+                            .bg(rgb(
+                                if active || self.chat_layout.hovered_edge == Some(right) {
+                                    t.focus
+                                } else {
+                                    t.line
+                                },
+                            )),
                     )
                 })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, e: &MouseDownEvent, _, cx| {
+                        s.chat_layout.handles.set(true, cx);
                         s.chat_layout.drag = Some(Drag {
                             start: e.position.x,
                             width,
@@ -273,7 +270,9 @@ impl Desktop {
         self.remember_layout(cx, |layout| {
             layout.chat_width = self.chat_layout.width.into()
         });
-        self.show_resize_handles(cx);
+        self.chat_layout
+            .handles
+            .set(self.chat_layout.hovered_edge.is_some(), cx);
         cx.notify();
     }
 

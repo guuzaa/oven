@@ -1,9 +1,11 @@
-use super::{Chat, Desktop, Icon, Key, Panel, Tool, sidebar, ui};
-#[cfg(windows)]
+use super::{Chat, Desktop, HoverMenu, Icon, Key, Panel, Tool, sidebar, ui};
 use crate::ui::bar;
 #[cfg(windows)]
 use gpui::WindowControlArea;
-use gpui::{Context, Div, FontWeight, MouseButton, Point, Window, div, point, prelude::*, px, rgb};
+use gpui::{
+    Context, Div, FontWeight, InteractiveText, MouseButton, Point, SharedString, StyledText,
+    Window, div, point, prelude::*, px, rgb,
+};
 
 #[cfg(windows)]
 impl Desktop {
@@ -63,8 +65,19 @@ impl Desktop {
 
     fn with_chat_title(&self, head: Div, c: &Chat, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let title = c.title(self.lang);
+        let title: SharedString = c.title(self.lang).into();
         let open = self.header_menu_open();
+        let text = StyledText::new(title.clone());
+        let layout = text.layout().clone();
+        let label = InteractiveText::new("title-text", text).when(!open, |label| {
+            let root = c.root.clone();
+            let full = title.clone();
+            label.tooltip(move |_, w, cx| {
+                (layout.text() != full.as_str()).then(|| {
+                    ui::hint(t, format!("{full}\n{}", oven_host::display_path(&root)))(w, cx)
+                })
+            })
+        });
         let anchor = std::rc::Rc::new(std::cell::Cell::new(Point::default()));
         let position = anchor.clone();
         head.on_children_prepainted(move |children, _, _| {
@@ -72,34 +85,28 @@ impl Desktop {
                 anchor.set(button.bottom_left() + point(px(0.), px(4.)));
             }
         })
-        .child(
-            t.control("chat-title")
+        .child(HoverMenu {
+            open,
+            theme: t,
+            button: bar()
+                .id("chat-title")
                 .debug_selector(|| "chat-title".into())
-                .aria_label(title.clone())
+                .aria_label(title)
                 .aria_expanded(open)
+                .text_size(px(ui::LABEL))
                 .min_w_0()
                 .flex_shrink(1.)
-                .rounded_full()
                 .h(px(30.))
-                .gap_2()
                 .px_2()
-                .when(open, |b| b.bg(rgb(t.hover)))
-                .when(!open, |b| {
-                    b.tooltip(ui::hint(
-                        t,
-                        format!("{title}\n{}", oven_host::display_path(&c.root)),
-                    ))
-                })
+                .gap_1()
                 .child(
                     div()
                         .min_w_0()
                         .truncate()
                         .debug_selector(|| "chat-title-label".into())
-                        .text_size(px(ui::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .child(label),
                 )
-                .child(Icon::Down.draw(13.).text_color(rgb(t.ink)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, _, cx| {
@@ -109,7 +116,7 @@ impl Desktop {
                         }
                     }),
                 ),
-        )
+        })
     }
 
     pub(super) fn panel_header(&self, w: &Window) -> Div {

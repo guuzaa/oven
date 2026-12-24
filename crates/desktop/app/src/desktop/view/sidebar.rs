@@ -192,74 +192,67 @@ impl Desktop {
         let path = group.root.clone();
         let toggle = path.clone();
         let delete = path.clone();
-        let icon = if group.expanded {
-            Icon::FolderOpen
-        } else {
-            Icon::Folder
+        let hover = hover::HoverGroup::default();
+        let toggle = HoverToggle {
+            button: bar()
+                .id("toggle")
+                .aria_label(group.name.clone())
+                .tooltip(ui::hint(t, oven_host::display_path(&group.root)))
+                .flex_1()
+                .flex_shrink(1.)
+                .min_w_0()
+                .h_full()
+                .px_2()
+                .on_click(cx.listener(move |s, _, _, cx| {
+                    if s.sidebar.toggle_folder(&toggle) {
+                        s.load_history(vec![toggle.clone()], cx);
+                    }
+                    cx.notify()
+                })),
+            title: div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(group.name.clone())
+                .into_any_element(),
+            icon: ToggleIcon::Project,
+            expanded: group.expanded,
+            theme: t,
         };
-        column().id(("project", i)).flex_shrink_0().child(
-            bar()
-                .group("project-row")
-                .debug_selector(move || format!("project-row-{i}"))
-                .gap_0()
-                .h(px(ui::CONTROL))
-                .rounded(px(ui::RADIUS))
-                .hover(move |b| b.bg(rgb(t.hover)))
-                .child(
-                    bar()
-                        .id("toggle")
-                        .role(Role::Button)
-                        .aria_label(group.name.clone())
-                        .tooltip(ui::hint(t, oven_host::display_path(&group.root)))
-                        .aria_expanded(group.expanded)
-                        .flex_1()
-                        .flex_shrink(1.)
-                        .min_w_0()
-                        .h_full()
-                        .px_2()
-                        .gap_2()
-                        .cursor_pointer()
-                        .text_size(px(ui::LABEL))
-                        .child(icon.draw(17.).text_color(rgb(t.muted)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(group.name.clone()),
-                        )
-                        .on_click(cx.listener(move |s, _, _, cx| {
-                            if s.sidebar.toggle_folder(&toggle) {
-                                s.load_history(vec![toggle.clone()], cx);
-                            }
-                            cx.notify()
-                        })),
+        let actions = bar()
+            .gap_0()
+            .child(
+                t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
+                    .debug_selector(|| "project-actions".into())
+                    .size(px(28.))
+                    .text_color(rgb(t.muted))
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.show_menu(w.mouse_position(), menu::Subject::Project(delete.clone()));
+                        cx.notify();
+                    })),
+            )
+            .child(
+                t.icon_button(
+                    "new-chat",
+                    self.t(Key::New),
+                    Icon::Plus.draw(16.).text_color(rgb(t.muted)),
                 )
-                .child(
-                    t.icon_button("project-actions", self.t(Key::ProjectActions), "⋯")
-                        .invisible()
-                        .group_hover("project-row", |b| b.visible())
-                        .w(px(28.))
-                        .h(px(28.))
-                        .text_color(rgb(t.muted))
-                        .on_click(cx.listener(move |s, _, w, cx| {
-                            s.show_menu(w.mouse_position(), menu::Subject::Project(delete.clone()));
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    t.icon_button(
-                        "new-chat",
-                        self.t(Key::New),
-                        Icon::Plus.draw(16.).text_color(rgb(t.muted)),
-                    )
-                    .w(px(28.))
-                    .h(px(28.))
-                    .invisible()
-                    .group_hover("project-row", |b| b.visible())
-                    .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
-                ),
-        )
+                .size(px(28.))
+                .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
+            );
+        let row = bar()
+            .id("project-header")
+            .debug_selector(move || format!("project-row-{i}"))
+            .gap_0()
+            .h(px(ui::CONTROL))
+            .rounded(px(ui::RADIUS))
+            .hover(move |b| b.bg(rgb(t.hover).opacity(0.45)))
+            .child(toggle)
+            .child(hover.controls(actions));
+        column()
+            .id(("project", i))
+            .flex_shrink_0()
+            .child(hover.row(row))
     }
 
     pub(super) fn search_overlay(&self, cx: &Context<Self>) -> Div {
@@ -365,7 +358,7 @@ impl Desktop {
         start: usize,
         row: usize,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         if row == start {
             let t = self.theme;
             let path = group.root.clone();
@@ -392,6 +385,7 @@ impl Desktop {
                     t.button("search-new-chat", self.t(Key::New), false)
                         .on_click(cx.listener(move |s, _, _, cx| s.open(path.clone(), None, cx))),
                 )
+                .into_any_element()
         } else {
             self.session_row(
                 row,
@@ -495,7 +489,7 @@ impl Desktop {
         item: std::rc::Rc<Item>,
         row: SessionRow,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let search_result = matches!(row, SessionRow::Search);
         let t = if search_result {
             self.theme
@@ -528,15 +522,15 @@ impl Desktop {
             matches!(&item.target, Target::Saved(root, id) if self.sidebar.remote_draft(root, id));
         let right = item.clone();
         let more = item.clone();
-        t.control(("session", index))
-            .group("session-row")
+        let hover = hover::HoverGroup::default();
+        let row = t
+            .control(("session", index))
             .debug_selector(move || format!("session-row-{index}"))
             .aria_label(if let Some(key) = status {
                 format!("{} · {}", item.title, self.t(key)).into()
             } else {
                 item.title.clone()
             })
-            .tooltip(ui::hint(t, item.title.clone()))
             .aria_selected(selected || highlighted)
             .when(highlighted, |b| b.bg(rgb(t.selected)))
             .on_mouse_down(
@@ -562,7 +556,7 @@ impl Desktop {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(item.title.clone()),
+                    .child(clipped_label(t, item.title.clone())),
             )
             .when(item.pinned, |row| {
                 row.child(div().text_color(rgb(t.accent)).child(Icon::Pin.draw(14.)))
@@ -582,31 +576,31 @@ impl Desktop {
             .when_some(
                 caption.filter(|_| !matches!(status, Some(Key::Running))),
                 |b, text| {
-                    b.child(
-                        t.muted(text)
-                            .flex_shrink_0()
-                            .when(status.is_some(), |b| b.text_color(rgb(color)))
-                            .when(status.is_none(), |b| {
-                                b.invisible().group_hover("session-row", |b| b.visible())
-                            }),
-                    )
+                    let label = t.muted(text).flex_shrink_0();
+                    if status.is_some() {
+                        b.child(label.text_color(rgb(color)))
+                    } else {
+                        b.child(hover.controls(label))
+                    }
                 },
             )
-            .child(
-                t.icon_button("session-actions", self.t(Key::ChatActions), "⋯")
-                    .when(remote_draft, |b| b.hidden())
-                    .w(px(24.))
-                    .h(px(24.))
-                    .when(!selected && !highlighted, |b| {
-                        b.invisible().group_hover("session-row", |b| b.visible())
-                    })
+            .when(!remote_draft, |b| {
+                let actions = t
+                    .icon_button("session-actions", self.t(Key::ChatActions), "⋯")
+                    .size(px(24.))
                     .on_click(cx.listener(move |s, _, w, cx| {
                         s.show_menu(w.mouse_position(), menu::Subject::Session(more.clone()));
                         cx.stop_propagation();
                         cx.notify();
-                    })),
-            )
-            .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)))
+                    }));
+                if selected || highlighted {
+                    b.child(actions)
+                } else {
+                    b.child(hover.controls(bar().child(actions)))
+                }
+            })
+            .on_click(cx.listener(move |s, _, _, cx| s.select_session(item.target.clone(), cx)));
+        hover.row(row).into_any_element()
     }
 }
 

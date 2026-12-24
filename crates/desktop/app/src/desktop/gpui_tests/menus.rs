@@ -32,6 +32,103 @@ fn header_and_sidebar_agree_on_the_pinned_session(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
+fn composer_pickers_always_show_their_arrow(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    for (id, down, up) in [
+        ("mode", "mode-down", "mode-up"),
+        ("model", "model-down", "model-up"),
+    ] {
+        let button = ui.cx.debug_bounds(id).unwrap();
+        let arrow = ui.cx.debug_bounds(down).unwrap();
+        assert!(button.contains(&arrow.center()));
+        ui.cx
+            .simulate_mouse_move(button.center(), None, Default::default());
+        ui.advance_frame(500);
+        assert_eq!(ui.cx.debug_bounds(down), Some(arrow));
+        ui.cx.simulate_click(arrow.center(), Default::default());
+        ui.advance_frame(160);
+        assert_eq!(ui.cx.debug_bounds(up), Some(arrow));
+        assert_eq!(ui.cx.debug_bounds(id), Some(button));
+        ui.cx.simulate_keystrokes("escape");
+        ui.advance_frame(160);
+        assert_eq!(ui.cx.debug_bounds(down), Some(arrow));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn project_actions_stay_visible_across_the_header(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        let chat = d.chats.get_mut(&d.active.unwrap()).unwrap();
+        chat.frame.levels.session.id = Some("saved".into());
+        chat.frame.levels.session.persisted = true;
+        d.sidebar.activate(&chat.root);
+        cx.notify();
+    });
+    let folder = ui.cx.debug_bounds("project-icon").unwrap();
+    assert!(ui.cx.debug_bounds("project-actions").is_none());
+    ui.cx
+        .simulate_mouse_move(folder.center(), None, Default::default());
+    ui.advance_frame(200);
+    assert_eq!(ui.cx.debug_bounds("project-down"), Some(folder));
+    let actions = ui.cx.debug_bounds("project-actions").unwrap();
+    ui.cx
+        .simulate_mouse_move(actions.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert_eq!(ui.cx.debug_bounds("project-actions"), Some(actions));
+    ui.cx
+        .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+    ui.advance_frame(60);
+    assert!(ui.cx.debug_bounds("project-actions").is_some());
+    ui.advance_frame(60);
+    assert!(ui.cx.debug_bounds("project-actions").is_none());
+    ui.cx
+        .simulate_mouse_move(folder.center(), None, Default::default());
+    ui.advance_frame(200);
+    ui.cx.simulate_click(folder.center(), Default::default());
+    ui.advance_frame(200);
+    assert_eq!(ui.cx.debug_bounds("project-right"), Some(folder));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn title_arrow_tracks_hover_and_menu_without_moving_the_label(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.chat(|chat, _, _| {
+        chat.frame.levels.session.id = Some("saved".into());
+        chat.frame.levels.session.persisted = true;
+        chat.frame.levels.session.title = Some("评审工作区改动".into());
+    });
+    ui.advance_frame(0);
+    let label = ui.cx.debug_bounds("chat-title-label").unwrap();
+    let icon = ui.cx.debug_bounds("chat-title-down").unwrap();
+    assert!(icon.left() >= label.right());
+    assert!(ui.cx.debug_bounds("chat-title-up").is_none());
+    ui.cx
+        .simulate_mouse_move(label.center(), None, Default::default());
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("chat-title-down"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("chat-title-label"), Some(label));
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_none());
+    ui.cx.simulate_click(icon.center(), Default::default());
+    ui.advance_frame(40);
+    assert_eq!(ui.cx.debug_bounds("chat-title-turning"), Some(icon));
+    let popup = ui.cx.debug_bounds("session-menu").unwrap();
+    ui.cx
+        .simulate_mouse_move(popup.center(), None, Default::default());
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("chat-title-up"), Some(icon));
+    assert_eq!(ui.cx.debug_bounds("chat-title-label"), Some(label));
+    ui.cx.simulate_keystrokes("escape");
+    ui.advance_frame(160);
+    assert_eq!(ui.cx.debug_bounds("chat-title-down"), Some(icon));
+    assert!(ui.cx.debug_bounds("chat-title-up").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
 fn title_menu_tracks_the_active_chat(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.cx.simulate_resize(crate::minimum_size());
@@ -79,7 +176,13 @@ fn title_menu_tracks_the_active_chat(cx: &mut TestAppContext) {
     let title = ui.cx.debug_bounds("chat-title").unwrap();
     let toggle = ui.cx.debug_bounds("toggle-workspace").unwrap();
     assert!(title.right() <= toggle.left());
+    ui.cx
+        .simulate_mouse_move(title.center(), None, Default::default());
+    ui.advance_frame(1000);
+    assert!(ui.cx.debug_bounds("hint").is_some());
     ui.cx.simulate_click(title.center(), Default::default());
+    ui.advance_frame(160);
+    assert!(ui.cx.debug_bounds("hint").is_none());
     ui.cx.simulate_keystrokes("down down enter");
     ui.step(|d, _, _| assert!(d.editor.is_some()));
 }

@@ -120,11 +120,7 @@ impl Desktop {
             .when(open || guide.cursor == Some(2), |b| t.focused_row(b))
             .child(Icon::Language.draw(16.).text_color(rgb(t.muted)))
             .child(self.lang.name())
-            .child(
-                if open { Icon::Up } else { Icon::Down }
-                    .draw(14.)
-                    .text_color(rgb(t.muted)),
-            )
+            .child(menu_arrow(t.muted, 14., open))
             .on_click(cx.listener(|s, _, _, cx| s.toggle_guide_language(cx)));
         let field = column()
             .absolute()

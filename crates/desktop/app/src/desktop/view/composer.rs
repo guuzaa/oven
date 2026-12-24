@@ -538,8 +538,13 @@ impl Desktop {
         }
         if pending.is_none() {
             controls = controls
-                .child(
-                    t.control("mode")
+                .child(HoverMenu {
+                    open,
+                    theme: t,
+                    button: bar()
+                        .id("mode")
+                        .h(px(ui::CONTROL))
+                        .text_size(px(ui::LABEL))
                         .debug_selector(|| "mode".into())
                         .aria_label(mode.clone())
                         .tooltip(ui::hint(t, format!("{mode} · {}", self.t(help))))
@@ -548,9 +553,7 @@ impl Desktop {
                         .px_2()
                         .gap_1()
                         .text_color(rgb(t.muted))
-                        .when(open, |b| b.bg(rgb(t.selected)))
                         .child(div().min_w_0().truncate().child(mode))
-                        .child(if open { Icon::Up } else { Icon::Down }.draw(13.))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |s, _, _, cx| {
@@ -575,7 +578,7 @@ impl Desktop {
                                 cx.notify()
                             }),
                         ),
-                )
+                })
                 .child(self.model_trigger(c, cx));
         }
         controls = controls.child(div().flex_1());

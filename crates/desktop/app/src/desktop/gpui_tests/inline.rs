@@ -142,6 +142,12 @@ fn inline_fold_export_and_expand(cx: &mut TestAppContext) {
     assert!(ui.cx.debug_bounds("folded-answer-3").is_some());
     assert!(ui.cx.debug_bounds("text-1-0-0").is_some());
     assert!(ui.cx.debug_bounds("text-3-0-0").is_some());
+    let folded = ui.cx.debug_bounds("folded-answer-3").unwrap();
+    assert!(ui.cx.debug_bounds("fold-answer-3").is_some());
+    assert!(ui.cx.debug_bounds("export-answer-3").is_none());
+    ui.cx
+        .simulate_mouse_move(folded.center(), None, Default::default());
+    ui.advance_frame(500);
     click(&mut ui, "export-answer-3");
     assert!(cx.did_prompt_for_new_path());
     cx.simulate_new_path_selection(|_| Some(path.clone()));

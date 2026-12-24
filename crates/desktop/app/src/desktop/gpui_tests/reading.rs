@@ -151,6 +151,7 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
 
     ui.cx
         .simulate_mouse_move(bubble.center(), None, Default::default());
+    ui.advance_frame(1000);
     let user_time = ui.cx.debug_bounds("message-time-0").unwrap();
     assert!(user_time.top() >= bubble.bottom() && user_time.bottom() <= code.top());
     assert_eq!(user_time.right(), bubble.right());
@@ -160,6 +161,9 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
 
     ui.cx
         .simulate_mouse_move(code.center(), None, Default::default());
+    ui.advance_frame(60);
+    assert!(ui.cx.debug_bounds("message-time-0").is_some());
+    ui.advance_frame(60);
     assert!(ui.cx.debug_bounds("message-time-0").is_none());
     let reply_time = ui.cx.debug_bounds("message-time-1").unwrap();
     let model = ui.cx.debug_bounds("reply-model-1").unwrap();
@@ -169,6 +173,7 @@ fn hovering_only_shows_the_current_message_time_without_reflow(cx: &mut TestAppC
     assert!(reply_time.top() >= code.bottom() && reply_time.right() <= code.right());
     ui.cx
         .simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+    ui.advance_frame(120);
     assert!(ui.cx.debug_bounds("reply-model-1").is_none());
     assert!(ui.cx.debug_bounds("message-time-1").is_none());
     assert_eq!(ui.cx.debug_bounds("user-bubble-0"), Some(bubble));
@@ -965,7 +970,7 @@ fn wrapped_paste_pages_are_bounded_and_can_be_collapsed(cx: &mut TestAppContext)
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn resize_indicator_expires_after_100ms_without_hiding_the_hit_area(cx: &mut TestAppContext) {
+fn resize_indicator_stays_on_hover_and_fades_after_leaving(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.chat(|chat, _, cx| {
         let mut frame = chat.frame.clone();
@@ -975,9 +980,35 @@ fn resize_indicator_expires_after_100ms_without_hiding_the_hit_area(cx: &mut Tes
     let handle = ui.cx.debug_bounds("chat-right").unwrap();
     ui.cx
         .simulate_mouse_move(handle.center(), None, Default::default());
-    ui.advance_frame(50);
+    ui.advance_frame(1000);
     assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
-    ui.advance_frame(50);
+    let away = point(px(1.), px(1.));
+    ui.cx.simulate_mouse_move(away, None, Default::default());
+    ui.advance_frame(60);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    ui.cx
+        .simulate_mouse_move(handle.center(), None, Default::default());
+    ui.advance_frame(500);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    ui.cx.simulate_mouse_move(away, None, Default::default());
+    ui.advance_frame(120);
     assert!(ui.cx.debug_bounds("chat-width-indicator").is_none());
     assert_eq!(ui.cx.debug_bounds("chat-right"), Some(handle));
+
+    let button = gpui::MouseButton::Left;
+    let start = handle.center();
+    let end = start - point(px(20.), px(0.));
+    ui.cx.simulate_mouse_move(start, None, Default::default());
+    ui.cx.simulate_mouse_down(start, button, Default::default());
+    ui.cx.simulate_mouse_move(end, button, Default::default());
+    ui.advance_frame(500);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    ui.cx.simulate_mouse_up(end, button, Default::default());
+    ui.advance_frame(500);
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_some());
+    let resized = ui.cx.debug_bounds("chat-right").unwrap();
+    assert!(resized.left() < handle.left() && resized.contains(&end));
+    ui.step(|_, _, cx| cx.set_reduce_motion(true));
+    ui.cx.simulate_mouse_move(away, None, Default::default());
+    assert!(ui.cx.debug_bounds("chat-width-indicator").is_none());
 }

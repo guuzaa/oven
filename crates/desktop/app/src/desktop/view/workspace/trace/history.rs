@@ -66,8 +66,10 @@ impl Desktop {
                 .into_any_element();
         }
         let open = state.picker.is_some();
-        let chevron = if open { Icon::Up } else { Icon::Down };
-        t.control("history-trace")
+        let button = bar()
+            .id("history-trace")
+            .h(px(ui::CONTROL))
+            .text_size(px(ui::LABEL))
             .debug_selector(|| "history-trace".into())
             .aria_label(format!("{title}  {date}"))
             .aria_expanded(open)
@@ -75,9 +77,7 @@ impl Desktop {
             .flex_shrink(1.)
             .px_1()
             .gap_1()
-            .when(open, |b| b.bg(rgb(t.faint)))
             .child(text)
-            .child(chevron.draw(14.).flex_shrink_0().text_color(rgb(t.muted)))
             .when(!run.id.is_empty(), |b| b.tooltip(ui::hint(t, hint(run))))
             .on_mouse_down(
                 MouseButton::Left,
@@ -92,8 +92,13 @@ impl Desktop {
                     c.trace.picker = Some(scroll);
                     cx.notify();
                 }),
-            )
-            .into_any_element()
+            );
+        super::HoverMenu {
+            button,
+            open,
+            theme: t,
+        }
+        .into_any_element()
     }
 
     pub(super) fn run_picker(

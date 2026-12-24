@@ -435,11 +435,7 @@ impl Desktop {
                 open || self.general_focus(GeneralControl::Menu(menu)),
                 |b| b.border_color(rgb(t.ink)),
             )
-            .child(
-                if open { Icon::Up } else { Icon::Down }
-                    .draw(14.)
-                    .text_color(rgb(t.muted)),
-            )
+            .child(menu_arrow(t.muted, 14., open))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {

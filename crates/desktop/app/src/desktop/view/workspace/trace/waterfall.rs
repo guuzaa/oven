@@ -113,7 +113,6 @@ fn toggle_button(
         } => (collapsed, indent(depth), Key::TraceChild),
         _ => return None,
     };
-    let icon = if collapsed { Icon::Forward } else { Icon::Down };
     Some(
         bar()
             .id(("trace-fold", idx))
@@ -127,7 +126,7 @@ fn toggle_button(
             .aria_expanded(!collapsed)
             .role(Role::Button)
             .aria_label(lang.get(key))
-            .child(icon.draw(13.).text_color(rgb(t.muted)))
+            .child(super::branch_arrow(t.muted, 13., !collapsed))
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 let _ = view.update(cx, |s, cx| {

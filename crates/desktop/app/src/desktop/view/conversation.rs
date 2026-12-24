@@ -221,8 +221,12 @@ impl Desktop {
         let t = self.theme;
         let root = &self.active_chat().unwrap().root;
         let project = crate::desktop::sidebar::name(root);
-        bar().w_full().child(
-            t.control("chat-project")
+        bar().w_full().child(HoverMenu {
+            open: false,
+            theme: t,
+            button: bar()
+                .id("chat-project")
+                .h(px(ui::CONTROL))
                 .aria_label(format!("{} · {project}", self.t(Key::Open)))
                 .px_2()
                 .max_w(relative(0.9))
@@ -230,9 +234,8 @@ impl Desktop {
                 .tooltip(ui::hint(t, oven_host::display_path(root)))
                 .child(Icon::FolderOpen.draw(17.).text_color(rgb(t.muted)))
                 .child(div().min_w_0().truncate().child(project))
-                .child(Icon::Down.draw(14.).text_color(rgb(t.muted)))
                 .on_click(cx.listener(|s, _, _, cx| s.choose(cx))),
-        )
+        })
     }
 
     pub(super) fn empty_chat(&self, chat: &Chat, cx: &Context<Self>) -> Div {
@@ -510,11 +513,14 @@ fn transcript_item(
                 .h(px(40.))
                 .flex()
                 .items_center()
-                .child(ActivityToggle {
+                .child(HoverToggle {
                     button,
                     title: process_title(title, first, t, active),
-                    icon: Icon::Layers,
-                    cycling: active,
+                    icon: if active {
+                        ToggleIcon::Cycle
+                    } else {
+                        ToggleIcon::Activity(Icon::Layers)
+                    },
                     expanded: open,
                     theme: t,
                 })

@@ -27,7 +27,7 @@ fn effort_options(support: &EffortSupport) -> impl Iterator<Item = (ReasoningEff
 }
 
 impl Desktop {
-    pub(super) fn model_trigger(&self, c: &Chat, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn model_trigger(&self, c: &Chat, cx: &Context<Self>) -> HoverMenu {
         let t = self.theme;
         let open = c.model_menu;
         let session = self.active.unwrap();
@@ -37,22 +37,22 @@ impl Desktop {
         } else {
             name.clone()
         };
-        t.control("model")
+        let button = bar()
+            .id("model")
+            .h(px(ui::CONTROL))
+            .text_size(px(ui::LABEL))
             .debug_selector(|| "model".into())
             .aria_label(label.clone())
-            .tooltip(ui::hint(t, label.clone()))
             .when_some(c.frame.levels.provider.name.as_deref(), |b, provider| {
                 b.child(Icon::provider(provider).draw(15.).text_color(rgb(t.muted)))
             })
-            .child(div().min_w_0().truncate().child(label))
+            .child(div().min_w_0().truncate().child(clipped_label(t, label)))
             .aria_expanded(open)
             .flex_shrink(1.)
             .min_w_0()
             .max_w(px(260.))
             .px_2()
             .text_color(rgb(t.muted))
-            .when(open, |b| b.bg(rgb(t.selected)))
-            .child(if open { Icon::Up } else { Icon::Down }.draw(13.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, _, _, cx| {
@@ -62,7 +62,12 @@ impl Desktop {
                         cx.notify();
                     }
                 }),
-            )
+            );
+        HoverMenu {
+            button,
+            open,
+            theme: t,
+        }
     }
 
     pub(super) fn menu_row(&self, m: &ModelChoice, row: Stateful<Div>, cx: &Context<Self>) -> Div {

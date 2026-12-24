@@ -124,8 +124,9 @@ impl FileList {
                 t.icon_button(
                     ("file", i),
                     lang.get(if open { Key::Collapse } else { Key::Expand }),
-                    (if open { Icon::Down } else { Icon::Forward }).draw(14.),
+                    branch_arrow(t.muted, 14., open),
                 )
+                .aria_expanded(open)
                 .size(px(24.))
                 .on_click(move |_, _, cx| {
                     let _ = view.update(cx, |app, cx| {
@@ -144,7 +145,6 @@ impl FileList {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .tooltip(ui::hint(t, label.clone()))
                     .cursor_pointer()
                     .hover(move |b| b.text_color(rgb(t.accent)))
                     .on_click(move |_, w, cx| {
@@ -157,7 +157,7 @@ impl FileList {
                             app.select_tool(Some(crate::desktop::Tool::Document(path)), w, cx);
                         });
                     })
-                    .child(label),
+                    .child(clipped_label(t, label)),
             )
             .when(file.failures > 0, |d| {
                 d.child(div().text_color(rgb(t.bad)).child(format!(

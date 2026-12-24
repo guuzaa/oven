@@ -517,12 +517,14 @@ impl Desktop {
                     )
                 })
                 .child(
-                    t.muted(location.clone())
+                    div()
                         .id("workspace-directory")
-                        .tooltip(ui::hint(t, location))
+                        .text_size(px(12.))
+                        .text_color(rgb(t.muted))
                         .flex_1()
                         .min_w_0()
-                        .truncate(),
+                        .truncate()
+                        .child(clipped_label(t, location)),
                 )
                 .child(
                     t.icon_button("refresh-dir", self.t(Key::Reload), Icon::Refresh.draw(15.))
@@ -574,23 +576,34 @@ impl Desktop {
         let name = path.file_name()?.to_string_lossy().to_string();
 
         Some(
-            t.nav(
-                ("entry", index),
-                if *folder { Icon::Folder } else { Icon::Files },
-                name.clone(),
-            )
-            .tooltip(ui::hint(t, name))
-            .debug_selector(move || format!("workspace-entry-{index}"))
-            .aria_selected(selected)
-            .when(selected, |b| b.bg(rgb(t.selected)))
-            .h(px(30.))
-            .on_click(move |_, w, cx| {
-                let _ = weak.update(cx, |s, cx| {
-                    if s.active == Some(id) {
-                        s.open_entry(index, w, cx);
-                    }
-                });
-            }),
+            t.control(("entry", index))
+                .aria_label(name.clone())
+                .justify_start()
+                .px_2()
+                .gap_3()
+                .child(
+                    if *folder { Icon::Folder } else { Icon::Files }
+                        .draw(16.)
+                        .text_color(rgb(t.ink)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(clipped_label(t, name)),
+                )
+                .debug_selector(move || format!("workspace-entry-{index}"))
+                .aria_selected(selected)
+                .when(selected, |b| b.bg(rgb(t.selected)))
+                .h(px(30.))
+                .on_click(move |_, w, cx| {
+                    let _ = weak.update(cx, |s, cx| {
+                        if s.active == Some(id) {
+                            s.open_entry(index, w, cx);
+                        }
+                    });
+                }),
         )
     }
     fn document(&self, c: &Chat, path: &PathBuf, cx: &Context<Self>) -> Div {
@@ -607,12 +620,14 @@ impl Desktop {
                 bar()
                     .h(px(ui::CONTROL))
                     .child(
-                        t.muted(location.clone())
+                        div()
                             .id("document-path")
-                            .tooltip(ui::hint(t, location))
+                            .text_size(px(12.))
+                            .text_color(rgb(t.muted))
                             .flex_1()
                             .min_w_0()
-                            .truncate(),
+                            .truncate()
+                            .child(clipped_label(t, location)),
                     )
                     .when(doc.saving, |b| b.child(t.muted(self.t(Key::SavingFile))))
                     .when(doc.dirty(cx) && !doc.saving, |b| {

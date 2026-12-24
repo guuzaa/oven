@@ -1,5 +1,6 @@
-mod activity_toggle;
-use activity_toggle::ActivityToggle;
+mod hover;
+mod hover_toggle;
+use hover_toggle::{HoverMenu, HoverToggle, ToggleIcon, branch_arrow, clipped_label, menu_arrow};
 mod composer;
 pub(super) use composer::TextPreview;
 pub(super) mod conversation;

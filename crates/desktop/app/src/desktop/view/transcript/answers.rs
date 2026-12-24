@@ -14,11 +14,11 @@ impl Chat {
     }
     pub(super) fn answer_controls(
         &self,
-        mut actions: Div,
+        actions: Div,
         index: usize,
         view: WeakEntity<Desktop>,
         style: TranscriptContext,
-    ) -> Div {
+    ) -> (Option<Stateful<Div>>, Div) {
         let TranscriptContext { theme: t, lang, .. } = style;
         let folded = self.activity.collapsed(index);
         let mut chars = 0;
@@ -28,29 +28,25 @@ impl Chat {
             lines += part.lines().take(12).count();
             chars > 600 || lines >= 12
         });
-        if long || folded {
-            let (key, icon) = if folded {
-                (Key::Expand, Icon::Down)
-            } else {
-                (Key::Collapse, Icon::Up)
-            };
+        let fold = (long || folded).then(|| {
+            let key = if folded { Key::Expand } else { Key::Collapse };
             let target = view.clone();
-            actions = actions.child(
-                t.icon_button(
-                    ("fold-answer", index),
-                    lang.get(key),
-                    icon.draw(15.).text_color(rgb(t.muted)),
-                )
+            t.control(("fold-answer", index))
+                .aria_label(lang.get(key))
+                .aria_expanded(!folded)
+                .px_2()
+                .gap_1()
+                .text_color(rgb(t.muted))
+                .child(lang.get(key))
+                .child(menu_arrow(t.muted, 13., !folded))
                 .debug_selector(move || format!("fold-answer-{index}"))
-                .w(px(28.))
                 .on_click(move |_, _, cx| {
                     let _ = target.update(cx, |s, cx| {
                         let _ = style.current(s).map(|chat| chat.toggle_fold(index, cx));
                     });
-                }),
-            );
-        }
-        actions.child(
+                })
+        });
+        let actions = actions.child(
             t.icon_button(
                 ("export-answer", index),
                 lang.get(Key::ExportAnswer),
@@ -69,7 +65,8 @@ impl Chat {
                     chat.export_answer(index, cx);
                 });
             }),
-        )
+        );
+        (fold, actions)
     }
 
     fn export_answer(&self, index: usize, cx: &mut Context<Desktop>) {
@@ -104,7 +101,7 @@ impl Chat {
         actions: Div,
         style: TranscriptContext,
         view: WeakEntity<Desktop>,
-    ) -> AnyElement {
+    ) -> Div {
         // Parse complete pages before clipping to preserve paired delimiters
         // and the original block IDs used for selection, links and quotes.
         let mut summary = Vec::new();
@@ -126,7 +123,6 @@ impl Chat {
             }
         }
         column()
-            .group("chat-message")
             .px_6()
             .py_2()
             .gap_1()
@@ -137,7 +133,6 @@ impl Chat {
                     .overflow_hidden()
                     .children(summary),
             )
-            .child(actions.visible())
-            .into_any_element()
+            .child(actions)
     }
 }
