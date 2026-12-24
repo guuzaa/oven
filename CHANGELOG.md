@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.2] - 2026-12-25
+
+### Desktop
+- Expand the editor to switch between rich text and Markdown source. Place images, file references, long pastes and quotes anywhere in the draft. Click a quote to jump back to the original passage, even in a folded answer.
+- Open workspace file links in the workbench and export a complete answer as Markdown. Folding an answer keeps its formatting and leaves the export intact.
+- Oven remembers the window size and can reopen the last session on startup. Workspaces with recent session changes appear first.
+- Search Settings, reset individual options and set the context auto-compaction threshold as a percentage. Set it to 0 to disable automatic compaction.
+
+### Runtime and TUI
+- Customize Desktop and TUI shortcuts in **Settings → Keyboard shortcuts**. Desktop changes apply immediately. Run `/reload-keys` in an open TUI session to pick up changes.
+- Desktop loads long conversations in pages and limits how much history it keeps in memory for inactive sessions.
+
+### Fixed
+- If a queued message fails to send, Desktop restores the draft with its attachments. Read recovery steps in your language and view or copy diagnostic details.
+- Windows paths displayed in Oven no longer show internal namespace prefixes.
+
 ## [0.4.1] - 2026-12-22
 
 ### Desktop
