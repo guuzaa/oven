@@ -1,0 +1,51 @@
+# Rust CI
+
+[Rust CI](../.github/workflows/ci.yml) checks pull requests against
+`master`. The [planner](../.github/ci/plan.py) compares the PR merge commit
+with its base. A move counts as a deletion and an addition.
+
+| Change | Checks on a pull request |
+| --- | --- |
+| Root Markdown, `docs/`, `scripts/` or `web/` only | Planner tests |
+| CLI, TUI or JavaScript fixtures | Linux CLI build, smoke, fixtures, default workspace tests and Clippy |
+| Desktop crates | Linux desktop smoke |
+| Desktop views, UI, GPUI tests or scenarios | Linux and Windows desktop smoke, Windows Clippy |
+| Shared crates, runtime or plugins | Both Linux suites |
+| Cargo manifests, lockfile, build scripts, toolchain, CI or unknown paths | Full matrix |
+
+The planner combines scopes. Platform filenames and platform markers in
+added or deleted Rust lines add Windows or macOS jobs to the affected suites.
+Windows CLI checks cover x64 and ARM64. Windows desktop checks cover x64.
+A missing base triggers the full matrix.
+
+A separate quick job checks formatting for Rust builds and runs the
+`oven-editor` unit tests for desktop changes. Clippy runs alongside tests.
+The default workspace includes `oven-llm`. Running its tests separately
+from desktop smoke avoids changing the dependency features between the
+desktop tests and the render benchmark.
+
+## Full coverage
+
+A qualifying push to `master` or a manual Rust CI run checks the CLI on
+Linux, macOS and both Windows architectures. It also runs [desktop
+smoke](../.github/workflows/desktop-smoke.yml) on Linux, macOS and Windows
+x64. The full matrix and PRs touching `crates/desktop/app/benches/` compile
+the render benchmark. Run Desktop smoke manually for the optional
+[packaged application check](desktop.md).
+
+The [setup action](../.github/actions/rust-ci/action.yml) uses the pinned
+Rust toolchain, disables incremental builds and debug symbols, and keeps
+debug assertions enabled. Only pushes to `master` save dependency caches.
+Build family, task, OS and architecture separate the caches. When comparing
+runs, check queue time, cache hits, compilation and test duration separately.
+The first run after a toolchain change can start cold.
+
+## Check routing locally
+
+Run these commands at the repository root with Python 3.11 or later.
+Use a merge base for a local branch. The planner reads committed changes.
+
+```sh
+python3 -B -m unittest discover -s .github/ci
+BASE_SHA="$(git merge-base origin/master HEAD)" python3 .github/ci/plan.py
+```
