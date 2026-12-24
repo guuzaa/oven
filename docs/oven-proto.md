@@ -5,9 +5,9 @@ runtime share. Everything a frontend can observe or request is named here —
 the events that report what happened, the state that says what the system is
 now, and the commands that ask for something to be done.
 
-The crate is a **leaf**. It uses `oven-llm` for messages and tokens, serde
-for JSON and rkyv for binary payloads. It has no runtime, filesystem, clock
-or agent dependency.
+The crate uses `oven-llm` for messages and tokens, `oven-errors` for error
+codes and reports, serde for JSON and rkyv for binary payloads. It has no
+runtime, filesystem, clock or agent dependency.
 
 That is the whole point. A frontend that speaks this crate — a terminal, a web
 page, a remote client — can be written without the agent runtime in its
@@ -102,9 +102,13 @@ Shell(ShellEvent)              a `!` command ran
 Compaction(CompactionEvent)    the history was summarized
 Plugin { plugin_id, turn_id, name, data }    transient structured payload from a plugin
 Notification { text }          something to tell the user
-Error { message }              something went wrong
+ImagesRejected { code, message, text, images }    failed input returned to the composer
+Error { code, message }        a failure with an optional classification
 Exited                         the app is done
 ```
+
+The [session protocol](session-wire.md#error-compatibility) describes how
+clients handle missing codes, structured rejections and older peers.
 
 `AgentEvent` is the agent's half of the same vocabulary: `Turn`, `Stream`,
 `Tool`, `TodosChanged` and `Usage`.

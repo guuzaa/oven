@@ -2,6 +2,7 @@ use super::{Command, Outbox, Ui};
 use crate::platform::clipboard;
 use crate::widgets::input::image_prompt;
 use oven_app::{Input, images};
+use oven_errors::{Code, Report};
 use oven_llm::{ImageRef, Role};
 use ratatui::{
     style::{Color, Style},
@@ -10,21 +11,26 @@ use ratatui::{
 
 impl Ui {
     pub(super) fn load_image(&mut self, path: Option<std::path::PathBuf>) {
-        if self.importing.is_some() || self.input.images().count() >= images::MAX_IMAGES {
+        if self.input.images().count() >= images::MAX_IMAGES {
             self.status
-                .set_reply("Wait for the import or remove an image with /detach N".into());
+                .set_reply(crate::errors::message(Code::ImageCountLimit).into());
+            return;
+        }
+        if self.importing.is_some() {
+            self.status
+                .set_reply("Wait for the image to finish loading".into());
             return;
         }
         self.importing = Some(tokio::task::spawn_blocking(move || match path {
-            Some(path) => images::from_file(&path).map(|image| vec![image]),
-            None => clipboard::paste_images(),
+            Some(path) => images::load_attachment(&path).map(|image| vec![image]),
+            None => clipboard::paste_images().map_err(|e| oven_app::errors::attachment(&e)),
         }));
     }
 
-    pub(super) fn finish_images(&mut self, result: Result<Vec<ImageRef>, String>) {
+    pub(super) fn finish_images(&mut self, result: Result<Vec<ImageRef>, Report>) {
         let batch = result.and_then(|batch| {
             let images: Vec<_> = self.input.images().chain(&batch).cloned().collect();
-            images::validate(&images)?;
+            images::validate_attachments(&images)?;
             Ok(batch)
         });
         match batch {
@@ -33,7 +39,7 @@ impl Ui {
                     self.input.insert_image(image);
                 }
             }
-            Err(e) => self.status.set_reply(e),
+            Err(e) => self.report(e),
         }
     }
 

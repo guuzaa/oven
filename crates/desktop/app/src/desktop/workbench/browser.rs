@@ -289,9 +289,9 @@ impl Desktop {
         }
         #[cfg(any(target_os = "macos", windows))]
         if let Err(e) = browser.load(id, &url, w, cx) {
-            browser.error = Some(Caption::Diagnostic(
+            browser.error = Some(crate::i18n::error::diagnostic(
                 Key::BrowserFailed,
-                e.to_string().into(),
+                e.to_string(),
             ));
         }
     }

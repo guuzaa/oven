@@ -270,13 +270,11 @@ impl Desktop {
             oven_app::verify(&provider, Duration::from_secs(12))
                 .await
                 .map(|_| provider)
-                .map_err(|e| match e {
-                    oven_app::AppError::Provider(message)
-                        if message == oven_app::AgentError::API_KEY_REJECTED =>
-                    {
-                        Key::CredentialRejected
+                .map_err(|e| {
+                    match oven_app::errors::report(&e, oven_errors::Code::Unknown).code() {
+                        oven_errors::Code::Unknown => Key::VerifyFailed,
+                        code => code.into(),
                     }
-                    _ => Key::VerifyFailed,
                 })
         });
         Self::on_config(job, cx, |s, checked, cx| {

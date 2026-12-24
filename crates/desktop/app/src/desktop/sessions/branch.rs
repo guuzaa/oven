@@ -1,6 +1,6 @@
 use crate::desktop::session::MessageEdit;
-use crate::desktop::{Activity, Caption, Desktop, Field, Key, Panel, Session, images};
-use crate::i18n::error::{Localized, describe};
+use crate::desktop::{Activity, Desktop, Field, Key, Panel, Session, images};
+use crate::i18n::error::{Localized, describe, diagnostic};
 use crate::model::{Block, BlockKind, Page};
 use crate::ui::input::inline::{Fragment, Item};
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
@@ -115,7 +115,7 @@ impl Desktop {
             });
             Self::on_task(job, cx, |s, result, cx| match result {
                 Ok(entries) => s.copy_item(ClipboardItem { entries }, cx),
-                Err(e) => s.error = Some(Caption::Diagnostic(Key::CopyImageFailed, e.into())),
+                Err(e) => s.error = Some(diagnostic(Key::CopyImageFailed, e)),
             });
         } else if let BlockKind::Tool(title) = &row.kind {
             self.copy_text(row.detail.as_ref().unwrap_or(title).clone(), cx);

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use oven_agent::{CancellationToken, PendingInbox, TurnContext};
+use oven_errors::{Code, Report};
 use oven_host::run_shell_command;
 use oven_llm::{Message, Role};
 use oven_proto::AGENT_TARGET;
@@ -21,14 +22,18 @@ impl Runtime {
         &mut self,
         text: &str,
         mut images: Vec<oven_llm::ImageRef>,
-    ) -> Result<Vec<oven_llm::ImageRef>, String> {
-        crate::images::validate(&images)?;
-        self.shared.check_vision()?;
-        self.make_room(text, images.len()).await?;
+    ) -> Result<Vec<oven_llm::ImageRef>, Report> {
+        crate::images::validate_attachments(&images)?;
+        self.shared
+            .check_vision()
+            .map_err(|e| Report::new(Code::VisionUnavailable, e))?;
+        self.make_room(text, images.len())
+            .await
+            .map_err(|e| crate::errors::attachment(&e))?;
         let bytes = images.iter().map(|i| i.bytes).sum::<usize>();
         self.agent
             .check_image_budget(bytes)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
         let Some(store) = &self.session else {
             return Ok(images);
         };
@@ -37,7 +42,7 @@ impl Runtime {
             self.control
                 .drive(Self::prepare_session(Some(store)))
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?
         } else {
             None
         };
@@ -45,17 +50,18 @@ impl Runtime {
         let images = self
             .control
             .drive(tokio::task::spawn_blocking(move || {
-                crate::images::save(session.path(), &mut images)?;
-                Ok::<_, String>(images)
+                crate::images::save(session.path(), &mut images)
+                    .map_err(|e| crate::errors::attachment(&e))?;
+                Ok::<_, Report>(images)
             }))
             .await
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))??;
         if let Some(session) = next {
             let mut records = self
                 .control
                 .drive(store.current().load_records())
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
             if !matches!(records.first(), Some(oven_proto::Record::SessionMeta(_))) {
                 records.insert(
                     0,
@@ -76,7 +82,7 @@ impl Runtime {
             self.control
                 .drive(session.overwrite(&records))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| crate::errors::report(&e, Code::AttachmentFailed))?;
             self.switch_session(Some(session));
             store.set_title(crate::session::session_title(&records));
             store.mark_content(true);

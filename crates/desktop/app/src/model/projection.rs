@@ -2,8 +2,8 @@ use super::{
     Block, BlockKind, Frame, History, Prompt, ResponseMetrics, history::HistoryCache, live,
 };
 use crate::i18n::{
-    Caption, Key,
-    error::{attachment, describe, request},
+    Key,
+    error::{describe, diagnostic, rejected_image, request},
 };
 use oven_app::{
     AgentEvent, AppError, AppEventKind, AppState, CommandResult, Input, InputId, QueuedInput,
@@ -59,7 +59,7 @@ impl Projection {
             failed_submissions: Default::default(),
             awaiting_turn: false,
             end: None,
-            error: startup.map(|s| Arc::new(Caption::Diagnostic(Key::SessionElsewhere, s.into()))),
+            error: startup.map(|s| Arc::new(diagnostic(Key::SessionElsewhere, s))),
             notice: initial
                 .plugin_notice
                 .as_ref()
@@ -117,10 +117,12 @@ impl Projection {
                 self.first_request = self.scheduled.remove(&queued.id);
                 self.start_input(queued.clone());
             }
-            AppEventKind::ImagesRejected { message, .. } => {
-                self.frame.error = Some(Arc::new(attachment(message)))
+            AppEventKind::ImagesRejected { message, code, .. } => {
+                self.frame.error = Some(Arc::new(rejected_image(*code, message)))
             }
-            AppEventKind::Error { message } => self.frame.error = Some(Arc::new(request(message))),
+            AppEventKind::Error { code, message } => {
+                self.frame.error = Some(Arc::new(request(*code, message)))
+            }
             AppEventKind::Notification { text } => {
                 self.frame.notice = Some((text.clone(), Instant::now()))
             }
@@ -176,7 +178,7 @@ impl Projection {
                         Arc::make_mut(&mut self.frame.failed_submissions).push(command);
                     }
                     self.turn.end = Some(TurnEnd::Failed(a.turn_id));
-                    self.frame.error = Some(Arc::new(request(&error.to_string())))
+                    self.frame.error = Some(Arc::new(request(error.code, &error.to_string())))
                 }
                 AgentEvent::Turn(TurnEvent::Completed { .. } | TurnEvent::Cancelled { .. }) => {
                     self.first_request = None;
@@ -376,7 +378,8 @@ fn pending_prompt(state: &AppState) -> Option<Prompt> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Caption, Key, request};
+    use super::{Key, request};
+    use crate::i18n::Caption;
     use oven_app::AgentError;
     use oven_llm::ProviderError;
 
@@ -384,11 +387,11 @@ mod tests {
     fn authentication_toast_omits_response_body() {
         let error = AgentError::from(ProviderError::Auth("sensitive response".into()));
         assert_eq!(
-            request(&error.to_string()),
+            request(error.code, &error.to_string()),
             Caption::Local(Key::CredentialRejected)
         );
         assert_eq!(
-            request("request timeout"),
+            request(oven_errors::Code::Unknown, "request timeout"),
             Caption::Diagnostic(Key::RequestTimeout, "request timeout".into())
         );
     }

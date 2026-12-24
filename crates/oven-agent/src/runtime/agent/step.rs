@@ -25,7 +25,7 @@ use oven_proto::TodoList;
 use oven_proto::ToolAccess;
 use oven_proto::ToolCallId;
 use oven_proto::ToolView;
-use oven_proto::{AGENT_TARGET, AgentError, MAX_ITERS_EXCEEDED};
+use oven_proto::{AGENT_TARGET, AgentError, Code, MAX_ITERS_EXCEEDED};
 use oven_proto::{AgentEvent, CallOutcome, ToolEvent, ToolResult, TurnEvent};
 use oven_proto::{ApprovalDecision, LoopLimitDecision};
 
@@ -46,14 +46,14 @@ pub(super) const NOTHING_TO_RESUME: &str = "nothing is waiting for the agent to 
 /// token limit — and the turn has to say so instead of reporting success.
 fn reply_problem(response: &Response) -> Option<AgentError> {
     if response.stop_reason == Some(StopReason::MaxTokens) {
-        return Some(AgentError::from(REPLY_CUT_OFF));
+        return Some(AgentError::with_code(Code::ReplyCutOff, REPLY_CUT_OFF));
     }
     if !response.has_tool_calls()
         && !response.content.iter().any(
             |block| matches!(block, ContentBlock::Text { text } if !text.trim_start().is_empty()),
         )
     {
-        return Some(AgentError::from(REPLY_EMPTY));
+        return Some(AgentError::with_code(Code::ReplyEmpty, REPLY_EMPTY));
     }
     None
 }

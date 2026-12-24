@@ -589,7 +589,7 @@ async fn stop_controls_report_missing_and_empty_subagents_to_the_subscriber() {
         let mut missing = false;
         while let Some(event) = events.recv().await {
             match &event.kind {
-                AppEventKind::Error { message } => {
+                AppEventKind::Error { message, .. } => {
                     assert_eq!(message, &format!("no subagent {id:?} to stop"));
                     missing = true;
                 }
@@ -1338,7 +1338,7 @@ async fn wait_setup(handle: &App, input: &str) -> String {
                 if let Some(text) = notification(&ev) {
                     return text.to_string();
                 }
-                if let AppEventKind::Error { message } = &ev.kind {
+                if let AppEventKind::Error { message, .. } = &ev.kind {
                     panic!("setup failed: {message}");
                 }
             }
@@ -6337,7 +6337,7 @@ impl CancelReport {
         if matches!(compaction_of(ev), Some(CompactionEvent::Cancelled)) {
             self.cancel_count += 1;
         }
-        if let AppEventKind::Error { message } = &ev.kind {
+        if let AppEventKind::Error { message, .. } = &ev.kind {
             self.errors.push(message.clone());
         }
         if let Some(text) = notification(ev) {

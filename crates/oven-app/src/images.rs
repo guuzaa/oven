@@ -3,6 +3,7 @@ use image::{
     DynamicImage, ImageDecoder, ImageFormat, Limits,
     codecs::{jpeg, png},
 };
+use oven_errors::{Code, Report};
 use oven_llm::{ContentBlock, ImageReader, ImageRef, ImageSource};
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,24 +26,29 @@ pub const DIMENSION_LIMIT: &str = "Image exceeds 24 MP or 16384 pixels per side"
 pub const UNSUPPORTED_FORMAT: &str = "Choose a PNG or JPEG image";
 pub const ANIMATED_PNG: &str = "Animated PNG is not supported";
 
-fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let meta = file.metadata().map_err(|e| e.to_string())?;
+fn read_file(path: &Path) -> Result<Vec<u8>, Report> {
+    let file_error = |e: std::io::Error| crate::errors::report(&e, Code::AttachmentFailed);
+    let file = fs::File::open(path).map_err(file_error)?;
+    let meta = file.metadata().map_err(file_error)?;
     if !meta.is_file() {
-        return Err("Expected an image file".into());
+        return Err(Report::new(Code::RegularFileOnly, "Expected an image file"));
     }
     if meta.len() > MAX_BYTES as u64 {
-        return Err(SIZE_LIMIT.into());
+        return Err(Report::new(Code::ImageSizeLimit, SIZE_LIMIT));
     }
     let mut bytes = Vec::new();
     file.take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(file_error)?;
     Ok(bytes)
 }
 
+pub fn load_attachment(path: &Path) -> Result<ImageRef, Report> {
+    from_bytes(&read_file(path)?).map_err(|message| crate::errors::attachment(&message))
+}
+
 pub fn from_file(path: &Path) -> Result<ImageRef, String> {
-    from_bytes(&read_file(path)?)
+    load_attachment(path).map_err(|e| e.to_string())
 }
 
 fn dimensions(width: u32, height: u32) -> Result<(), String> {
@@ -161,14 +167,18 @@ impl ImageReader for Draft {
 }
 
 pub fn validate(images: &[ImageRef]) -> Result<(), String> {
+    validate_attachments(images).map_err(|e| e.to_string())
+}
+
+pub fn validate_attachments(images: &[ImageRef]) -> Result<(), Report> {
     if !(1..=MAX_IMAGES).contains(&images.len()) {
-        return Err(COUNT_LIMIT.into());
+        return Err(Report::new(Code::ImageCountLimit, COUNT_LIMIT));
     }
     if images.iter().any(|i| i.bytes > MAX_BYTES) {
-        return Err(SIZE_LIMIT.into());
+        return Err(Report::new(Code::ImageSizeLimit, SIZE_LIMIT));
     }
     if images.iter().map(|i| i.bytes).sum::<usize>() > 2 * MAX_BYTES {
-        return Err(TOTAL_LIMIT.into());
+        return Err(Report::new(Code::ImageTotalLimit, TOTAL_LIMIT));
     }
     Ok(())
 }
@@ -221,7 +231,7 @@ impl ImageReader for Assets {
                 image.id
             ));
         }
-        let data = read_file(&path)?;
+        let data = read_file(&path).map_err(|e| e.to_string())?;
         verify(image, &data)?;
         Ok(data.into())
     }

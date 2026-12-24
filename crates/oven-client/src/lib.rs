@@ -5,6 +5,7 @@ pub mod wire;
 use anyhow::{Result, bail, ensure};
 use oven_app::{App, AppEventKind, Bridge, Command, CommandResult, HistoryChangeReason, Input};
 use oven_proto::local::{Action, Open, Update, VERSION};
+use oven_proto::{Code, Report};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     sync::{Mutex, mpsc},
@@ -172,6 +173,7 @@ async fn open_once(
     send(
         &mut socket,
         &Open::Session {
+            structured_errors: true,
             root: root.clone(),
             id: id.map(str::to_owned),
             paged: viewport.is_some(),
@@ -185,8 +187,10 @@ async fn open_once(
         send(&mut socket, &oven_host::environment::capture()).await?;
         first = wire::read_update(&mut socket).await?;
     }
-    if let Update::Error(error) = first {
-        bail!(error);
+    match first {
+        Update::Error(error) => return Err(Report::new(Code::Unknown, error).into()),
+        Update::Rejected(error) => return Err(error.into()),
+        _ => {}
     }
     let Update::Ready {
         mut supports_browser,
@@ -250,9 +254,12 @@ async fn open_once(
                 resumed = true;
                 continue;
             }
-            bridge.event(AppEventKind::Error {
-                message: format!("Oven connection lost: {error}. Work may have been interrupted. Reopen saved history and check tool results before retrying."),
-            });
+            let message = format!(
+                "Oven connection lost: {error}. Work may have been interrupted. Reopen saved history and check tool results before retrying."
+            );
+            bridge.event(
+                oven_app::AppEvent::reported(Report::new(Code::ConnectionLost, message)).kind,
+            );
             break;
         }
     });
@@ -277,6 +284,7 @@ async fn resume(
     send(
         &mut socket,
         &Open::Session {
+            structured_errors: true,
             root: root.to_owned(),
             id: Some(id),
             paged,
@@ -410,7 +418,11 @@ async fn pump(
                 }
                 Some(Update::Echo(input)) => bridge.event(AppEventKind::InputStarted(input)),
                 Some(Update::Reply(result)) => if let Some(reply) = pending.take() {
-                    let _ = reply.send(result);
+                    let _ = reply.send(result.map_err(|e| Report::new(Code::Unknown,e)));
+                },
+                Some(Update::Rejected(error)) => {
+                    let Some(reply) = pending.take() else { return Err(error.into()) };
+                    let _ = reply.send(Err(error));
                 },
                 Some(Update::Closed) => return Ok(()),
                 Some(Update::Error(err)) => bail!(err),

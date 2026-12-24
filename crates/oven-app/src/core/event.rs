@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use oven_errors::{Code, Report};
 use oven_proto::{
     AgentEvent, AgentEventEnvelope, AgentId, AppEvent, AppEventKind, EventSink, StreamEvent,
     ToolEvent, TurnEvent, TurnId,
@@ -298,9 +299,12 @@ impl EventBus {
     }
 
     pub(crate) fn emit_error(&self, message: impl Into<String>) {
-        let message = message.into();
-        tracing::warn!(error = %message, "app error");
-        self.emit(AppEventKind::Error { message });
+        self.emit_report(Report::new(Code::Unknown, message));
+    }
+
+    pub(crate) fn emit_report(&self, report: Report) {
+        tracing::warn!(code = ?report.code(), error = %report, "app error");
+        self.emit(AppEvent::reported(report).kind);
     }
 }
 

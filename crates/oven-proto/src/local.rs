@@ -24,6 +24,8 @@ pub enum Open {
         paged: bool,
         #[serde(default)]
         desktop: bool,
+        #[serde(default)]
+        structured_errors: bool,
     },
 }
 
@@ -110,7 +112,51 @@ pub enum Update {
     Echo(crate::QueuedInput),
     Reply(Result<CommandResult, String>),
     Error(String),
+    /// Sent only after the client opts in. Before Ready this rejects Open,
+    /// afterwards it answers the one outstanding command.
+    Rejected(oven_errors::Report),
     Browser(u64, crate::browser::BrowserAction),
     CancelBrowser(u64),
     Closed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Open, Update};
+    use crate::{AgentError, AppEventKind, Code, Report, codec};
+    use serde_json::json;
+
+    #[test]
+    fn version_two_clients_can_omit_error_codes_and_capabilities() {
+        let old = json!({"Session":{"root":"/tmp","id":null,"amnesia":false}});
+        assert!(matches!(
+            serde_json::from_value::<Open>(old).unwrap(),
+            Open::Session {
+                structured_errors: false,
+                ..
+            }
+        ));
+        for json in [json!({"Error":"legacy"}), json!({"Reply":{"Err":"legacy"}})] {
+            let update: Update = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(serde_json::to_value(update).unwrap(), json);
+        }
+        let old = json!({"kind":"error","data":{"message":"request timeout"}});
+        let AppEventKind::Error { message, code } = serde_json::from_value(old).unwrap() else {
+            panic!()
+        };
+        assert_eq!(Report::new(code, message).code(), Code::RequestTimeout);
+        let old: AgentError = serde_json::from_value(json!({"message":"legacy"})).unwrap();
+        assert_eq!(old.code, Code::Unknown);
+    }
+
+    #[test]
+    fn a_command_rejection_round_trips_without_parsing_its_reason() {
+        let report = Report::new(Code::SessionLocked, "arbitrary localized reason");
+        let mut bytes = Vec::new();
+        codec::encode_update(&mut bytes, Update::Rejected(report.clone())).unwrap();
+        let Update::Rejected(got) = codec::decode_update(&bytes).unwrap() else {
+            panic!()
+        };
+        assert_eq!(got, report);
+    }
 }

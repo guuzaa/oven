@@ -3,11 +3,14 @@ use thiserror::Error;
 use crate::core::config::ConfigError;
 use crate::core::session::SessionError;
 use crate::platform::trace::TraceError;
+use oven_errors::Report;
 use oven_llm::ProviderError;
 use oven_proto::AgentError;
 
 #[derive(Debug, Error)]
 pub enum AppError {
+    #[error(transparent)]
+    Reported(#[from] Report),
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
@@ -32,12 +35,7 @@ pub enum AppError {
 
 impl From<ProviderError> for AppError {
     fn from(err: ProviderError) -> Self {
-        match &err {
-            ProviderError::Auth(_) => Self::Provider(AgentError::API_KEY_REJECTED.into()),
-            ProviderError::InvalidRequest(reason) => {
-                Self::Provider(format!("invalid request: {reason}"))
-            }
-            _ => Self::Provider(err.to_string()),
-        }
+        let failure = AgentError::from(err);
+        Self::Reported(Report::new(failure.code, failure.message))
     }
 }

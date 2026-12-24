@@ -15,6 +15,7 @@ use lifecycle::Control;
 pub use lifecycle::serve;
 use oven_app::{App, AppBuilder};
 use oven_client::wire::{self, read, send};
+use oven_proto::Code;
 use oven_proto::local::{Action, Open, Update, VERSION};
 use session::Request;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -121,7 +122,7 @@ impl Server {
     ) -> Result<()> {
         send(&mut io, &VERSION).await?;
         let open = timeout(Duration::from_secs(5), read::<_, Open>(&mut io)).await??;
-        let (root, id, amnesia, paged, desktop) = match open {
+        let (root, id, amnesia, paged, desktop, structured_errors) = match open {
             Open::Schedules(op) => {
                 let (reply, response) = oneshot::channel();
                 self.schedule(schedule::Message::Manage(op, reply)).await?;
@@ -158,7 +159,8 @@ impl Server {
                 amnesia,
                 paged,
                 desktop,
-            } => (root, id, amnesia, paged, desktop),
+                structured_errors,
+            } => (root, id, amnesia, paged, desktop, structured_errors),
         };
         ensure!(root.is_absolute() && root.is_dir(), "invalid workspace");
         let (output, mut updates) = mpsc::channel(512);
@@ -167,7 +169,15 @@ impl Server {
             .await
         {
             Ok(tx) => tx,
-            Err(e) => return send(&mut io, &Update::Error(e.to_string())).await,
+            Err(e) => {
+                let report = oven_app::errors::report(e.as_ref(), Code::SessionOpenFailed);
+                let update = if structured_errors {
+                    Update::Rejected(report)
+                } else {
+                    Update::Error(report.to_string())
+                };
+                return send(&mut io, &update).await;
+            }
         };
         let (mut reader, mut writer) = tokio::io::split(io);
         let (viewport, mut requests) = watch::channel(0);
@@ -195,6 +205,9 @@ impl Server {
                     msg = updates.recv() => {
                         let Some(msg) = msg else { break };
                         let mut update = Arc::unwrap_or_clone(msg);
+                        if !structured_errors && let Update::Rejected(error) = &update {
+                            update = Update::Reply(Err(error.to_string()));
+                        }
                         if paged { window.project(&mut update); }
                         update
                     }

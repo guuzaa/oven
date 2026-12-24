@@ -1,3 +1,4 @@
+use oven_errors::Report;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -744,6 +745,20 @@ impl Transcript {
             body.collapse_tree();
         }
         self.rewrap_row(row);
+    }
+
+    fn finish_error(&mut self, report: Report) {
+        self.settle_pending();
+        self.push_report(&report);
+        self.push_separator();
+    }
+
+    pub(crate) fn push_report(&mut self, report: &Report) {
+        self.push_row_with_detail(
+            LineKind::Error,
+            crate::errors::message(report.code()).to_owned(),
+            report.diagnostic().map(Collapsible::collapsed),
+        );
     }
 
     pub(super) fn push_row(&mut self, kind: LineKind, text: &str) {
@@ -1934,7 +1949,7 @@ impl Transcript {
                     error, duration_ms, ..
                 }) => {
                     self.settle_pending();
-                    self.push_row(LineKind::Error, &error.message);
+                    self.push_report(&Report::new(error.code, &error.message));
                     self.push_outcome(Outcome::Failed, *duration_ms);
                 }
             },
@@ -1966,11 +1981,10 @@ impl Transcript {
             | AppEventKind::Notification { .. }
             | AppEventKind::InputStarted(_)
             | AppEventKind::RequestResolved { .. } => {}
-            AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
-                self.settle_pending();
-                self.push_row(LineKind::Error, message);
-                self.push_separator();
+            AppEventKind::ImagesRejected { code, message, .. } => {
+                self.finish_error(oven_app::errors::rejected_image(*code, message))
             }
+            AppEventKind::Error { code, message } => self.finish_error(Report::new(*code, message)),
         }
     }
 

@@ -5,7 +5,7 @@ use anyhow::{Error, Result};
 use oven_app::{AppEventKind, Command, CommandResult, Input, QueuedInput, images};
 use oven_llm::ImageRef;
 use oven_proto::{
-    codec,
+    Code, Report, codec,
     local::{Action, Update},
 };
 use std::sync::Arc;
@@ -85,12 +85,16 @@ pub(crate) struct Packet {
     data: Data,
 }
 
-pub(crate) fn prepare_action(action: &mut Action) -> Result<Packet, String> {
-    let data = prepare(action_images(action))?;
+pub(crate) fn prepare_action(action: &mut Action) -> Result<Packet, Report> {
+    let data = prepare(action_images(action)).map_err(|e| oven_app::errors::attachment(&e))?;
     let mut buf = frame();
-    serde_json::to_writer(&mut buf, action).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut buf, action)
+        .map_err(|e| Report::new(Code::RequestFailed, e.to_string()))?;
     if buf.len() - HEADER > LIMIT {
-        return Err("Message exceeds the local 64 MiB limit. Shorten or split the message.".into());
+        return Err(Report::new(
+            Code::MessageTooLong,
+            "Message exceeds the local 64 MiB limit. Shorten or split the message.",
+        ));
     }
     Ok(Packet { buf, data })
 }
@@ -191,12 +195,9 @@ mod tests {
         let mut action = Action::Apply(Command::Submit {
             input: Input::Chat("x".repeat(LIMIT)),
         });
-        assert!(
-            prepare_action(&mut action)
-                .err()
-                .unwrap()
-                .contains("64 MiB")
-        );
+        let report = prepare_action(&mut action).err().unwrap();
+        assert_eq!(report.code(), Code::MessageTooLong);
+        assert!(report.to_string().contains("64 MiB"));
         let mut short = Action::Apply(Command::Submit {
             input: Input::Chat("hi".into()),
         });
@@ -207,6 +208,7 @@ mod tests {
     async fn replay_and_rejection_carry_verified_drafts() {
         let image = images::from_rgba(1, 1, vec![10, 40, 20, 255]).unwrap();
         let event = AppEventKind::ImagesRejected {
+            code: oven_proto::Code::AttachmentFailed,
             text: "retry".into(),
             images: vec![image.clone()],
             message: "rejected".into(),

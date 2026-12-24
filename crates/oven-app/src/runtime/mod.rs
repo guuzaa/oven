@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use oven_agent::{Agent, CancellationToken, CompactStats, RunPolicy};
+use oven_errors::{Code, Report};
 use oven_llm::{ModelId, ModelInfo, Provider, ProviderError, ProviderName, ReasoningEffort};
 use oven_mem::MemoryStore;
 use oven_proto::{
@@ -271,11 +272,15 @@ impl Runtime {
             Input::Images { text, images } => {
                 match self.prepare_images(&text, images.clone()).await {
                     Ok(images) => self.start_turn(Some((text, images))).await,
-                    Err(message) => self.emit(AppEventKind::ImagesRejected {
-                        text,
-                        images,
-                        message,
-                    }),
+                    Err(report) => {
+                        let (code, message) = report.into_parts();
+                        self.emit(AppEventKind::ImagesRejected {
+                            text,
+                            images,
+                            code,
+                            message,
+                        });
+                    }
                 }
             }
         }
@@ -716,14 +721,20 @@ impl Runtime {
             overlay.fill_missing(&current);
             overlay.name = current.name;
         } else {
-            self.emit_error("no active provider configured");
+            self.shared.events.emit_report(Report::new(
+                Code::ModelUnavailable,
+                "no active provider configured",
+            ));
             return;
         }
         if overlay.reasoning_effort.is_none() {
             overlay.reasoning_effort = Some(ReasoningEffort::Medium);
         }
         if overlay.needs_setup() {
-            self.emit_error("api_key required; run /setup name=<provider> api_key=<key>");
+            self.shared.events.emit_report(Report::new(
+                Code::CredentialMissing,
+                "api_key required; run /setup to configure the provider",
+            ));
             return;
         }
         let candidate = match crate::core::provider::build_client(&overlay) {
@@ -743,7 +754,10 @@ impl Runtime {
         {
             Ok(models) => models,
             Err(()) => {
-                self.emit_error(AgentError::API_KEY_REJECTED);
+                self.shared.events.emit_report(Report::new(
+                    Code::CredentialRejected,
+                    AgentError::API_KEY_REJECTED,
+                ));
                 return;
             }
         };

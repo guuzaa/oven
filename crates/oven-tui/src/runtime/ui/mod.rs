@@ -20,6 +20,7 @@ use crate::widgets::input::{InputView, Overlay};
 use crate::widgets::status::StatusBar;
 use crate::widgets::todos::TodosWidget;
 use crate::widgets::transcript::Transcript;
+use oven_errors::{Code, Report};
 
 use crate::platform::terminal;
 
@@ -43,7 +44,7 @@ pub struct Ui {
     plugin_notice: Option<Arc<String>>,
     preview: Option<images::Preview>,
     preview_task: Option<tokio::task::JoinHandle<Result<images::Preview, String>>>,
-    importing: Option<tokio::task::JoinHandle<Result<Vec<oven_llm::ImageRef>, String>>>,
+    importing: Option<tokio::task::JoinHandle<Result<Vec<oven_llm::ImageRef>, Report>>>,
     app: App,
     events: mpsc::UnboundedReceiver<Arc<AppEvent>>,
     /// The app's levels — phase, mode, model, subagents — which the UI reads
@@ -138,8 +139,8 @@ impl Ui {
         if let Some(text) = &snapshot.plugin_notice {
             status.set_reply(text.as_ref().clone());
         }
-        if let Some(notice) = app.startup_notice() {
-            status.set_reply(notice.to_string());
+        if app.startup_notice().is_some() {
+            status.set_reply(crate::errors::message(Code::SessionElsewhere).into());
         }
         let mut ui = Self {
             bindings: Keymap::defaults(Client::Tui),
@@ -188,6 +189,14 @@ impl Ui {
         self.bindings = map;
     }
 
+    fn report(&mut self, report: Report) {
+        self.status
+            .set_reply(crate::errors::message(report.code()).into());
+        if report.diagnostic().is_some() {
+            self.transcript.push_report(&report);
+        }
+    }
+
     fn reload_keys(&mut self, notify: bool) {
         match Keymap::load(Client::Tui) {
             Ok(map) => {
@@ -196,7 +205,7 @@ impl Ui {
                     self.status.set_reply("Keyboard shortcuts reloaded.".into());
                 }
             }
-            Err(e) => self.status.set_reply(format!("keybindings.toml · {e}")),
+            Err(e) => self.report(Report::new(Code::ShortcutLoad, e)),
         }
     }
 
@@ -268,14 +277,14 @@ impl Ui {
                 }
                 result=async { self.importing.as_mut().unwrap().await }, if self.importing.is_some()=>{
                     self.importing=None;
-                    self.finish_images(result.map_err(|e|e.to_string()).and_then(|r|r));
+                    self.finish_images(result.map_err(|e|Report::new(Code::AttachmentFailed,e.to_string())).and_then(|r|r));
                     dirty=true;
                 }
                 result=async {self.preview_task.as_mut().unwrap().await}, if self.preview_task.is_some()=>{
                     self.preview_task=None;
                     match result.map_err(|e|e.to_string()).and_then(|r|r){
                         Ok(preview)=>self.preview=Some(preview),
-                        Err(error)=>self.status.set_reply(error),
+                        Err(error)=>self.report(Report::new(Code::ImageMissing,error)),
                     }
                     dirty=true;
                 }
@@ -407,7 +416,7 @@ impl Ui {
                 Ok(CommandResult::Withdrawn(input)) => self.restore_input(input),
                 Ok(_) => {}
                 Err(error) => {
-                    self.status.set_reply(error.to_string());
+                    self.report(oven_app::errors::report(&error, Code::RequestFailed));
                     match command {
                         Command::Rewind => self.rewinding = false,
                         Command::Submit { input } | Command::Schedule { input, .. }

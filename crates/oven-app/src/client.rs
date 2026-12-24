@@ -111,7 +111,8 @@ impl Headless {
                     }
                 },
                 AppEventKind::Notification { text: note } if !in_turn => return Ok(note.clone()),
-                AppEventKind::ImagesRejected { message, .. } | AppEventKind::Error { message } => {
+                AppEventKind::ImagesRejected { message, .. }
+                | AppEventKind::Error { message, .. } => {
                     return Err(AppError::Runtime(message.clone()));
                 }
                 AppEventKind::Exited if !in_turn => {

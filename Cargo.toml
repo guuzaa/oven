@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/oven-errors",
     "crates/oven-agent",
     "crates/oven-app",
     "crates/oven-cli",
@@ -20,6 +21,7 @@ members = [
 ]
 # Keep the default CLI build portable across all release targets.
 default-members = [
+    "crates/oven-errors",
     "crates/oven-agent",
     "crates/oven-app",
     "crates/oven-cli",
@@ -48,6 +50,7 @@ too_many_arguments = "warn"
 type_complexity = "warn"
 
 [workspace.dependencies]
+oven-errors = { path = "./crates/oven-errors" }
 oven-server = { path = "./crates/oven-server" }
 oven-client = { path = "./crates/oven-client" }
 oven-models = { path = "./crates/oven-models" }

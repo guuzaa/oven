@@ -1,5 +1,6 @@
 use super::*;
 use crate::desktop::preferences::shortcuts::{Change, Editor, group, label};
+use crate::i18n::error::diagnostic;
 use oven_app::keybindings::{Client, Keymap as UserMap, Shortcut as S};
 
 fn summary(map: &UserMap, id: S, lang: Locale) -> String {
@@ -129,8 +130,7 @@ impl Desktop {
         let client = e.map.client;
         let mut panel = column().gap_2();
 
-        panel = panel
-            .child(self.inline_error(&Caption::Diagnostic(Key::ShortcutLoad, error.into()), cx));
+        panel = panel.child(self.inline_error(&diagnostic(Key::ShortcutLoad, error), cx));
         if let Some(status) = e.status {
             panel = panel.child(t.muted(self.t(status)));
         }

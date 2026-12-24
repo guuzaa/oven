@@ -1,6 +1,6 @@
 //! Only object characters with an entry carry data. A literal U+FFFC is ordinary text.
 use super::Field;
-use crate::i18n::{Caption, error::attachment};
+use crate::i18n::{Caption, Key, error::caption};
 use gpui::{App, ClipboardItem, Context, Global, Window};
 use oven_llm::ImageRef;
 use std::{ops::Range, path::PathBuf, sync::Arc};
@@ -271,7 +271,8 @@ impl Field {
         if all.is_empty() {
             Ok(())
         } else {
-            oven_app::images::validate(&all).map_err(|e| attachment(&e))
+            oven_app::images::validate_attachments(&all)
+                .map_err(|e| caption(e, Key::AttachmentFailed))
         }
     }
 

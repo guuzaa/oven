@@ -8,6 +8,14 @@ and owns persistence.
 [oven-cli](oven-cli.md) opens the session and calls the library’s only public
 function, `oven_tui::run(app)`, to start the terminal event loop.
 
+## Error messages
+
+Shared error messages use the first nonempty locale in `LC_ALL`, `LC_MESSAGES`
+and `LANG`. Chinese, English, Japanese and Korean are supported. Other locales
+use English. Expand an error in the transcript to inspect available diagnostic
+details. If a connection drops, check whether the operation completed before
+sending it again.
+
 ## Keyboard shortcuts
 
 In Oven Desktop, go to **Settings → Keyboard shortcuts → TUI** to change

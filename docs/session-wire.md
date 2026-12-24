@@ -15,6 +15,30 @@ Desktop checks it on every connection, including a resume. A missing field
 disables browser messages for that connection. The server sends browser
 requests only after the controlling client opts in with `DesktopBrowser(true)`.
 
+## Error compatibility
+
+Each client that understands structured rejections sets `structured_errors: true`
+on every `Open::Session`, including resume. This adds 25 bytes to the compact
+JSON request and uses the existing handshake. Version 2 peers can upgrade in
+either order.
+
+| Failure | Client opted in | Missing or false flag |
+| --- | --- | --- |
+| Session attach before `Ready` | `Rejected({code, message})` | `Error(message)` |
+| Outstanding command | `Rejected({code, message})` | `Reply(Err(message))` |
+
+New clients accept both forms. A fatal transport failure can still arrive as
+`Error(message)`. If the connection breaks before acknowledgement, check the
+session for the result before submitting again. The client never replays the
+pending command on reconnect.
+
+`AgentError`, `Error` events and `ImagesRejected` events keep their message
+and add an optional snake_case `code`. Older readers ignore the field. New
+readers treat missing or unrecognized codes as `Unknown`, recognize known
+legacy messages and otherwise use a localized fallback for the operation.
+The diagnostic is separate from the localized copy. Authentication rejections
+discard the provider response body.
+
 ## Frame layout
 
 Every frame starts with a four-byte big-endian payload length. A single frame carries up to 64 MiB. An update starts with JSON or one of the following tags.

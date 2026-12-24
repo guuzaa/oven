@@ -1456,7 +1456,7 @@ async fn pasted_files_preview_and_delete_without_leaving_draft_files() {
     }
     let files = ClipboardImages::from_paths(paths.clone()).unwrap();
     ui.input.paste("比较");
-    ui.finish_images(files.load());
+    ui.finish_images(files.load().map_err(|e| oven_app::errors::attachment(&e)));
     assert!(ui.input.images().eq([&first, &second]));
     let draft = Arc::downgrade(&ui.input.images().next().unwrap().read().unwrap());
 

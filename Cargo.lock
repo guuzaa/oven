@@ -5123,6 +5123,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "oven-agent",
+ "oven-errors",
  "oven-host",
  "oven-js",
  "oven-llm",
@@ -5210,6 +5211,7 @@ dependencies = [
  "oven-app",
  "oven-client",
  "oven-editor",
+ "oven-errors",
  "oven-host",
  "oven-llm",
  "oven-mem",
@@ -5244,6 +5246,14 @@ name = "oven-editor"
 version = "0.4.2"
 dependencies = [
  "pulldown-cmark",
+]
+
+[[package]]
+name = "oven-errors"
+version = "0.4.2"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5355,6 +5365,7 @@ dependencies = [
 name = "oven-proto"
 version = "0.4.2"
 dependencies = [
+ "oven-errors",
  "oven-llm",
  "rkyv",
  "serde",
@@ -5391,6 +5402,7 @@ dependencies = [
  "futures",
  "icu_segmenter",
  "oven-app",
+ "oven-errors",
  "oven-host",
  "oven-llm",
  "oven-models",
@@ -5409,6 +5421,7 @@ version = "0.4.2"
 dependencies = [
  "gpui",
  "limn-hl",
+ "oven-errors",
  "oven-icons",
 ]
 

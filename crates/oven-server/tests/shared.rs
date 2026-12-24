@@ -220,6 +220,7 @@ async fn run() {
     );
     assert!(session::delete(&dir, "old-0").await.is_err());
     let id = a.session_id().unwrap();
+    legacy_read_only_client(&root, &id).await;
     let mut events = a.subscribe();
     a.submit(Input::Chat("ask".into())).await.unwrap();
     let request = loop {
@@ -229,7 +230,7 @@ async fn run() {
         {
             break request_id;
         }
-        if let oven_app::AppEventKind::Error { message } = &ev.kind {
+        if let oven_app::AppEventKind::Error { message, .. } = &ev.kind {
             panic!("{message}")
         }
     };
@@ -257,7 +258,13 @@ async fn run() {
     assert!(b.state().queued_inputs.iter().any(|row| row.id == queued));
     assert!(b.apply(Command::Rewind).await.is_err());
     // Rename travels through the transport even from a read-only client.
-    assert!(b.rename_session(&id, Some("denied".into())).await.is_err());
+    let error = b
+        .rename_session(&id, Some("denied".into()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, oven_app::AppError::Reported(ref report) if report.code()==oven_proto::Code::SessionLocked)
+    );
     let mut state = b.watch_state();
     a.shutdown().await;
     state
@@ -330,6 +337,42 @@ async fn run() {
     lost_receipt(&root, &id, x.state()).await;
     check_restored_session(&root, &dir, &id).await;
     background_schedule(&root).await;
+}
+
+// Exercise a v2 peer that sends neither the capability nor any new frame type.
+async fn legacy_read_only_client(root: &std::path::Path, id: &str) {
+    use oven_client::wire::{connect, read, send};
+    use oven_proto::local::{Action, VERSION};
+    use tokio::io::AsyncReadExt;
+    let mut socket = connect().await.unwrap();
+    assert_eq!(read::<_, u32>(&mut socket).await.unwrap(), VERSION);
+    send(
+        &mut socket,
+        &json!({"Session":{"root":root,"id":id,"amnesia":false}}),
+    )
+    .await
+    .unwrap();
+    // The existing session's Ready is a binary history snapshot.
+    let len = socket.read_u32().await.unwrap();
+    assert!(len <= 64 * 1024 * 1024);
+    let mut bytes = vec![0; len as usize];
+    socket.read_exact(&mut bytes).await.unwrap();
+    assert!(matches!(
+        oven_proto::codec::decode_update(&bytes).unwrap(),
+        oven_proto::local::Update::Ready { .. }
+    ));
+    send(
+        &mut socket,
+        &Action::Rename {
+            id: id.into(),
+            title: None,
+        },
+    )
+    .await
+    .unwrap();
+    let reply = read::<_, serde_json::Value>(&mut socket).await.unwrap();
+    assert_eq!(reply, json!({"Reply":{"Err":"read-only session"}}));
+    send(&mut socket, &Action::Detach).await.unwrap();
 }
 
 async fn check_restored_session(root: &std::path::Path, dir: &std::path::Path, id: &str) {
@@ -604,7 +647,9 @@ async fn rejected_image_ends_preparation(root: &std::path::Path) {
     .await
     .unwrap();
     loop {
-        if let AppEventKind::ImagesRejected { text, .. } = &events.recv().await.unwrap().kind {
+        if let AppEventKind::ImagesRejected { text, code, .. } = &events.recv().await.unwrap().kind
+        {
+            assert_eq!(*code, oven_proto::Code::AttachmentFailed);
             assert_eq!(text, "reject me");
             break;
         }

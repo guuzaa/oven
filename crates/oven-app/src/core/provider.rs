@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use oven_agent::{ModelCatalog, RouterHandle};
+use oven_errors::{Code, Report};
 use oven_llm::{
     CallOptions, ModelInfo, Provider, ProviderBuilder, ProviderName, Request, RetryPolicy, Router,
 };
@@ -82,7 +83,12 @@ pub async fn provider_models(
     let client = build_client(provider)?;
     tokio::time::timeout(timeout, client.list_models())
         .await
-        .map_err(|_| AppError::Provider(format!("no model list within {}s", timeout.as_secs())))?
+        .map_err(|_| {
+            Report::new(
+                Code::RequestTimeout,
+                format!("no model list within {}s", timeout.as_secs()),
+            )
+        })?
         .map_err(AppError::from)
 }
 
@@ -95,7 +101,12 @@ pub async fn verify(provider: &ProviderConfig, timeout: Duration) -> Result<Dura
     let started = Instant::now();
     tokio::time::timeout(timeout, client.complete(&request, &options))
         .await
-        .map_err(|_| AppError::Provider(format!("no response within {}s", timeout.as_secs())))??;
+        .map_err(|_| {
+            Report::new(
+                Code::RequestTimeout,
+                format!("no response within {}s", timeout.as_secs()),
+            )
+        })??;
     Ok(started.elapsed())
 }
 
@@ -298,10 +309,10 @@ mod tests {
             .mount(&server)
             .await;
         assert!(
-            matches!(provider_models(&provider, Duration::ZERO).await, Err(AppError::Provider(e)) if e.contains("no model list"))
+            matches!(provider_models(&provider, Duration::ZERO).await, Err(AppError::Reported(e)) if e.code()==Code::RequestTimeout && e.to_string().contains("no model list"))
         );
         assert!(
-            matches!(verify(&provider, Duration::ZERO).await, Err(AppError::Provider(e)) if e.contains("no response"))
+            matches!(verify(&provider, Duration::ZERO).await, Err(AppError::Reported(e)) if e.code()==Code::RequestTimeout && e.to_string().contains("no response"))
         );
     }
 
@@ -368,6 +379,9 @@ max_output_tokens = 4096
         let error = verify(&provider, Duration::from_secs(5))
             .await
             .expect_err("a closed port must not pass verification");
-        assert!(matches!(error, AppError::Provider(_)), "{error:?}");
+        assert!(
+            matches!(error, AppError::Reported(ref e) if e.code()==Code::ServiceUnreachable),
+            "{error:?}"
+        );
     }
 }

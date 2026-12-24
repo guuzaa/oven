@@ -1,0 +1,15 @@
+[package]
+name = "oven-errors"
+description = "User-facing Oven error codes, recovery guidance and safe diagnostics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

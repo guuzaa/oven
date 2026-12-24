@@ -1,10 +1,11 @@
 //! Adapter for a frontend that receives snapshots and events over a transport.
 //! The transport starts draining only after the first view subscribes.
 use super::*;
+use oven_errors::Report;
 use oven_proto::{AppEventKind, local::Action};
 use tokio::sync::{Notify, oneshot};
 
-pub type Call = (Action, oneshot::Sender<Result<CommandResult, String>>);
+pub type Call = (Action, oneshot::Sender<Result<CommandResult, Report>>);
 
 #[derive(Clone)]
 pub(super) struct Remote {
@@ -25,7 +26,7 @@ impl Remote {
             .map_err(|_| AppError::ChannelClosed)?;
         rx.await
             .map_err(|_| AppError::ChannelClosed)?
-            .map_err(AppError::Runtime)
+            .map_err(AppError::Reported)
     }
 }
 

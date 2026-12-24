@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::string::String;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use oven_errors::{Code, Report};
 use oven_llm::{InputEstimate, Usage};
 use oven_proto::{
     AgentId, AgentMode, AppEvent, AppId, AppState, Command, CommandResult, Input, NodeInfo,
@@ -391,9 +392,10 @@ impl App {
             };
             let estimated = InputEstimate::default().with_draft(text, images);
             if estimated > window {
-                return Err(AppError::Runtime(format!(
+                let message = format!(
                     "Message too long. Estimated input is {estimated} tokens, model window is {window}. Shorten or split the message."
-                )));
+                );
+                return Err(Report::new(Code::MessageTooLong, message).into());
             }
         }
         if let Some(remote) = &self.remote {

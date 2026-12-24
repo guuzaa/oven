@@ -2,9 +2,9 @@
 //!
 //! Everything a frontend can observe or request is named here — the events
 //! that report what happened, the state that says what the system is now,
-//! and the commands that ask for something to be done. The crate is a leaf:
-//! it uses `oven-llm` for messages and tokens, and serde and rkyv for the
-//! wire format. No runtime, no filesystem, no clock.
+//! and the commands that ask for something to be done. It uses `oven-llm` for
+//! messages and tokens, `oven-errors` for reports and serde and rkyv
+//! for the wire format. No runtime, no filesystem, no clock.
 //!
 //! That is the point. A frontend that speaks this crate — a terminal, a web
 //! page, a remote client — can be written without the agent runtime in its
@@ -42,6 +42,7 @@ pub use interaction::{
     AnswerResponse, ApprovalDecision, LoopLimitDecision, Question, QuestionOption, UserResponse,
 };
 pub use mode::{AgentMode, ToolAccess};
+pub use oven_errors::{Code, Report};
 pub use permission::ToolPermission;
 pub use record::{Record, SESSION_FORMAT_VERSION, SESSION_FORMAT_WITHOUT_VERSION, SessionMeta};
 pub use sink::{EventSink, NullSink, VecEventSink};

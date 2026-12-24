@@ -32,9 +32,9 @@ impl Fragment {
                 if batch.images().count() == images::MAX_IMAGES {
                     return Err(Key::ImageCountLimit.into());
                 }
-                batch.push(Item::Image(
-                    images::from_file(&path).map_err(|e| attachment_error(&e))?,
-                ));
+                batch.push(Item::Image(images::load_attachment(&path).map_err(
+                    |e| crate::i18n::error::caption(e, Key::AttachmentFailed),
+                )?));
             } else if path.to_str().is_none() {
                 return Err(Key::AttachmentName.into());
             } else {

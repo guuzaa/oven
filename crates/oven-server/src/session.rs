@@ -3,6 +3,7 @@
 use oven_app::browser::{BrowserCall, BrowserHost};
 use oven_app::{App, AppEventKind, AppState, CommandResult, Input, SessionEvent};
 use oven_proto::{
+    Code, Report,
     local::{Action, TurnEnd, Update},
     schedule::Outcome,
 };
@@ -77,16 +78,19 @@ fn snapshot(app: &App, observer: bool) -> AppState {
     state.levels.session.id = app.live_id();
     state
 }
-async fn execute(app: &App, action: Action) -> Result<CommandResult, String> {
+async fn execute(app: &App, action: Action) -> Result<CommandResult, Report> {
     match action {
-        Action::Apply(cmd) => app.apply(cmd).await.map_err(|e| e.to_string()),
+        Action::Apply(cmd) => app
+            .apply(cmd)
+            .await
+            .map_err(|e| oven_app::errors::report(&e, Code::RequestFailed)),
         Action::Rename { id, title } => app
             .rename_session(&id, title)
             .await
             .map(|_| CommandResult::Applied)
-            .map_err(|e| e.to_string()),
+            .map_err(|e| oven_app::errors::report(&e, Code::RenameFailed)),
         Action::DesktopBrowser(_) | Action::BrowserReply(..) | Action::HistoryPage(_) => {
-            Err("unexpected browser frame".into())
+            Err(Report::new(Code::RequestFailed, "unexpected browser frame"))
         }
         Action::Detach => Ok(CommandResult::Applied),
     }
@@ -118,7 +122,7 @@ impl Members {
             return;
         };
         let result = if self.controller() != Some(id) || app.is_read_only() {
-            Err("read-only session".into())
+            Err(Report::new(Code::SessionLocked, "read-only session"))
         } else {
             execute(app, action).await
         };
@@ -140,7 +144,11 @@ impl Members {
             self.peers
                 .retain(|(peer_id, peer)| *peer_id == id || peer.try_send(echo.clone()).is_ok());
         }
-        if out.try_send(Arc::new(Update::Reply(result))).is_err() {
+        let update = match result {
+            Ok(result) => Update::Reply(Ok(result)),
+            Err(error) => Update::Rejected(error),
+        };
+        if out.try_send(Arc::new(update)).is_err() {
             self.remove(id);
         }
     }
@@ -226,7 +234,7 @@ pub async fn run(
                         continue;
                     }
                     SessionEvent::Published(event) => {
-                        if scheduled.done.is_some() && let AppEventKind::Error { message } = &event.kind {
+                        if scheduled.done.is_some() && let AppEventKind::Error { message, .. } = &event.kind {
                             scheduled.error = Some(message.clone());
                         }
                         if let AppEventKind::Agent(a) = &event.kind

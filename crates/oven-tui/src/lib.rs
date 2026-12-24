@@ -1,6 +1,7 @@
 //! Interactive terminal interface for an open Oven session.
 
 mod core;
+mod errors;
 mod platform;
 mod runtime;
 mod widgets;

@@ -59,6 +59,7 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | Crate | Owns |
 | --- | --- |
 | `oven-llm` | `Message`, `Usage`, provider I/O, the retry policy and the report of what a call cost |
+| `oven-errors` | Shared error codes, recovery guidance, localized messages and diagnostic filtering |
 | `oven-proto` | Protocol vocabulary, including `Command`, `AppEvent`, `AppState` and `AgentEvent`, and local session update codecs |
 | `oven-agent` | `Agent`, `RouterHandle`, `TurnContext`, `RunPolicy`, turn execution, tool protocol, `Selection` (the mode and model the next step runs with), the `RequestSink` a turn asks the user on, the history buffer and its projection rules, the `SubagentSpawner` protocol |
 | `oven-host` | Workspace filesystem access, path confinement, process execution, command-output decoding, directory walking, size-based log rotation, line diffs |
@@ -73,9 +74,8 @@ documented in [`oven-proto.md`](./oven-proto.md).
 | `oven-tui` | Render events and state, handle terminal input and send commands |
 
 `oven-proto` defines the vocabulary a frontend and the app runtime share.
-It uses `oven-llm` for messages and tokens, serde for JSON and rkyv for
-stream deltas and history snapshots. A
-frontend that speaks it can be written without the agent runtime in its
+It uses `oven-llm` for messages and tokens, `oven-errors` for error reports,
+serde for JSON and rkyv for stream deltas and history snapshots. A frontend that speaks it can be written without the agent runtime in its
 dependency tree. It is documented in [`oven-proto.md`](./oven-proto.md).
 
 `oven-host` is infrastructure, not the app actor. The app runtime owns application state and command dispatch; `oven-host` only provides reusable capabilities with no dependency on Agent or App domain types.

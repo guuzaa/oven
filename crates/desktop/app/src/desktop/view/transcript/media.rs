@@ -2,7 +2,7 @@ use super::*;
 use crate::desktop::view::inline_error;
 use crate::i18n::{
     Caption,
-    error::{Localized, describe},
+    error::{Localized, describe, diagnostic},
 };
 use crate::{
     Desktop,
@@ -67,7 +67,7 @@ fn image_error(message: String) -> Caption {
         oven_app::images::UNSUPPORTED_FORMAT | oven_app::images::ANIMATED_PNG => {
             Key::ImageFormat.into()
         }
-        _ => Caption::Diagnostic(Key::ImageMissing, message.into()),
+        _ => diagnostic(Key::ImageMissing, message),
     }
 }
 

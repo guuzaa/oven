@@ -816,8 +816,14 @@ fn an_error_seals_the_activity_before_the_next_tool() {
     );
     assert_eq!(
         row_texts(&t),
-        vec!["Ran 1 command", "boom", "", "Ran 1 command"]
+        vec![
+            "Ran 1 command",
+            crate::errors::message(oven_errors::Code::RequestFailed),
+            "",
+            "Ran 1 command"
+        ]
     );
+    assert_eq!(t.rows[1].collapsible.as_ref().unwrap().body(), "boom");
 }
 
 #[test]
@@ -5077,8 +5083,38 @@ fn a_failed_turn_says_it_failed_and_how_long_it_ran() {
         kinds_of(&t),
         vec![LineKind::User, LineKind::Error, LineKind::Failed]
     );
-    assert_eq!(t.rows[1].text.as_str(), REASON);
+    assert_eq!(
+        t.rows[1].text.as_str(),
+        crate::errors::message(oven_errors::Code::ReplyEmpty)
+    );
+    let detail = t.rows[1].collapsible.as_ref().unwrap();
+    assert!(!detail.is_expanded());
+    assert_eq!(detail.body(), REASON);
     assert_eq!(t.rows[2].text.as_str(), FAILED_1_5S);
+}
+
+#[test]
+fn structured_errors_keep_safe_details_and_hide_authentication_bodies() {
+    use oven_errors::{Code, Report};
+    let mut t = Transcript::new();
+    t.on_event(&AppEvent::reported(Report::new(
+        Code::SessionLocked,
+        "opaque reason",
+    )));
+    assert_eq!(t.rows[0].text, crate::errors::message(Code::SessionLocked));
+    assert_eq!(
+        t.rows[0].collapsible.as_ref().unwrap().body(),
+        "opaque reason"
+    );
+    t.on_event(&AppEvent::error(
+        "provider: authentication failed: private-value",
+    ));
+    let auth = t
+        .rows
+        .iter()
+        .find(|r| r.text == crate::errors::message(Code::CredentialRejected))
+        .unwrap();
+    assert!(auth.collapsible.is_none());
 }
 
 #[test]
@@ -5811,7 +5847,11 @@ fn review_hook_separates_intermediate_and_discarded_answers() {
     t.on_event(&failed("stopped", 1));
     assert_eq!(t.rows[0].text, "committed");
     assert!(!t.rows.iter().any(|r| r.text.contains("discarded")));
-    assert!(t.rows.iter().any(|r| r.text == "stopped"));
+    assert!(t.rows.iter().any(|r| {
+        r.collapsible
+            .as_ref()
+            .is_some_and(|detail| detail.body() == "stopped")
+    }));
 }
 
 #[test]

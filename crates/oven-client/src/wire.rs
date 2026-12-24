@@ -295,6 +295,7 @@ mod tests {
             supports_browser: true,
             state: state([Message::user_text("question")]),
             live: vec![AppEventKind::ImagesRejected {
+                code: oven_proto::Code::AttachmentFailed,
                 text: "retry".into(),
                 images: vec![image.clone()],
                 message: "rejected".into(),
