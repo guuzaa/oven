@@ -15,6 +15,7 @@ pub const STRIP: &str = "↑↓ select · enter view";
 pub const STRIP_BUSY: &str = "↑↓ select · enter view · esc cancel";
 pub const STRIP_DONE: &str = "↑↓ select · enter view · esc close";
 pub const BUSY: &str = "esc cancel · enter queue";
+pub const QUEUED: &str = "esc edit last queued · enter queue";
 pub const ESC_ARMED: &str = "esc again to undo";
 pub const WITHDRAW: &str = "esc edit last queued";
 pub const WITHDRAW_ARMED: &str = "esc again to withdraw";
@@ -86,7 +87,7 @@ pub fn composer(keys: Keys) -> Option<&'static str> {
     Some(match (keys.strip, keys.action) {
         (Strip::Off, EscAction::Cancel) => BUSY,
         (Strip::Off, EscAction::Rewind) => REWIND,
-        (Strip::Off, EscAction::PopQueue(_)) => "esc edit last queued · enter queue",
+        (Strip::Off, EscAction::PopQueue(_)) => QUEUED,
         (Strip::Off, _) => IDLE,
         (Strip::Select, EscAction::Cancel) => STRIP_SELECT_BUSY,
         (Strip::Select, EscAction::Rewind) => "↑↓ select · esc undo",

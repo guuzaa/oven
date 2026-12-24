@@ -326,7 +326,11 @@ async fn escape_describes_the_action_and_only_confirms_the_same_queue_entry() {
     screen.shows("alt-enter newline");
     assert!(!screen.text().contains("esc undo"));
     screen.ui.state.busy = true;
-    for _ in 0..2 {
+    for (send, expected) in [("enter", "enter queue"), ("f7", "F7 queue")] {
+        let source = format!("[tui]\n'composer.send'=['{send}']");
+        screen
+            .ui
+            .apply_keymap(Keymap::parse(Client::Tui, &source).unwrap());
         let mut state = screen.ui.app.state();
         state.queued_inputs = Arc::new(vec![QueuedInputView {
             id: InputId::next(),
@@ -336,6 +340,7 @@ async fn escape_describes_the_action_and_only_confirms_the_same_queue_entry() {
         screen.ui.state_rx = watch::channel(state).1;
         screen.draw();
         screen.shows(hint::WITHDRAW);
+        screen.shows(expected);
         screen.press(Esc);
         screen.shows(hint::WITHDRAW_ARMED);
         assert!(screen.ui.outbox.is_empty());

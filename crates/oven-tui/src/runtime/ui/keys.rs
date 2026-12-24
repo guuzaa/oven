@@ -225,7 +225,6 @@ impl Ui {
             KeyResult::Action(Action::Queue(ref text) | Action::Submit(ref text))
                 if text.trim() == super::RELOAD_KEYS && !self.input.has_attachments() =>
             {
-                self.input.clear();
                 self.reload_keys(true);
                 false
             }
@@ -255,7 +254,6 @@ impl Ui {
                 if self.image_action(&text, false) {
                     return false;
                 }
-                self.input.clear();
                 let input = self.app.classify(&text);
                 self.outbox.push(Outbox::Command(Command::Submit { input }));
                 false

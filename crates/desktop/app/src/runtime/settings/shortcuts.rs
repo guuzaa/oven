@@ -23,7 +23,7 @@ pub fn save(path: &Path, old: &Keymap, new: &Keymap) -> Result<Keymap, Key> {
     let section = doc
         .entry(client.table())
         .or_insert(Item::Table(Table::new()))
-        .as_table_mut()
+        .as_table_like_mut()
         .ok_or(Key::ConfigFailed)?;
     for id in Shortcut::for_client(client) {
         if old.keys(id) == new.keys(id) {
@@ -36,12 +36,12 @@ pub fn save(path: &Path, old: &Keymap, new: &Keymap) -> Result<Keymap, Key> {
         if new.keys(id) == defaults.keys(id) {
             section.remove(id.id());
         } else {
-            let array: Array = new.keys(id).iter().map(ToString::to_string).collect();
-            let mut item = value(array);
-            if let Some(existing) = section.get(id.id()).and_then(Item::as_value) {
-                *item.as_value_mut().unwrap().decor_mut() = existing.decor().clone();
+            let mut array: Array = new.keys(id).iter().map(ToString::to_string).collect();
+            let item = section.entry(id.id()).or_insert(Item::None);
+            if let Some(existing) = item.as_value() {
+                *array.decor_mut() = existing.decor().clone();
             }
-            section[id.id()] = item;
+            *item = value(array);
         }
     }
     merged.validate().map_err(|_| Key::ConfigChanged)?;
@@ -102,6 +102,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inline_tables_support_editing_and_reset_without_losing_unknown_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keybindings.toml");
+        let source = "desktop = { 'future.action' = ['f2'] }\n";
+        std::fs::write(&path, source).unwrap();
+        let original = Keymap::parse(Client::Desktop, source).unwrap();
+        let mut edited = original.clone();
+        edited.set(Shortcut::New, vec![]);
+        save(&path, &original, &edited).unwrap();
+        assert_eq!(
+            Keymap::parse(Client::Desktop, &read(&path).unwrap()).unwrap(),
+            edited
+        );
+        save(&path, &edited, &original).unwrap();
+        let reset = read(&path).unwrap();
+        assert!(reset.contains("future.action") && !reset.contains("chat.new"));
+    }
+
+    #[test]
     fn overrides_keep_foreign_keys_and_detect_concurrent_changes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("keybindings.toml");
@@ -128,11 +147,7 @@ mod tests {
         assert!(save(&path, &default, &edited).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[broken");
     }
-}
 
-#[cfg(test)]
-mod recovery_tests {
-    use super::*;
     #[test]
     fn recovery_preserves_other_tables_and_rejects_future_files() {
         let dir = tempfile::tempdir().unwrap();

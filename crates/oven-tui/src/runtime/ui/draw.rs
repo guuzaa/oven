@@ -12,7 +12,7 @@ use super::prompt::OverlayPrompt;
 
 impl Ui {
     fn composer_keys(&self, armed: bool) -> Option<&'static str> {
-        let hint = composer_hint(
+        composer_hint(
             &self.input,
             self.prompt.as_ref(),
             hint::Keys::resting(
@@ -20,8 +20,7 @@ impl Ui {
                 armed,
                 self.views.strip_band(self.strip_nav()),
             ),
-        )?;
-        Some(hint)
+        )
     }
 
     pub(super) fn draw(&mut self, f: &mut Frame<'_>) {
@@ -196,10 +195,16 @@ pub(super) fn composer_hint(
 const PREVIEW_HINT: &str = "alt-p preview · enter send · alt-enter newline";
 
 pub(super) fn custom_hints(map: &Keymap) -> std::collections::BTreeMap<&'static str, String> {
-    [hint::IDLE, hint::REWIND, hint::BUSY, PREVIEW_HINT]
-        .into_iter()
-        .filter_map(|hint| bound_hint(map, hint).map(|text| (hint, text)))
-        .collect()
+    [
+        hint::IDLE,
+        hint::REWIND,
+        hint::BUSY,
+        hint::QUEUED,
+        PREVIEW_HINT,
+    ]
+    .into_iter()
+    .filter_map(|hint| bound_hint(map, hint).map(|text| (hint, text)))
+    .collect()
 }
 
 fn bound_hint(map: &Keymap, hint: &str) -> Option<String> {
