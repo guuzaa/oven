@@ -647,7 +647,8 @@ fn wide_table_keeps_columns_aligned_and_position_while_streaming(cx: &mut TestAp
         session.update(frame, cx);
         session.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
-            offset_in_item: px(140.),
+            // Keep just one continuation visible. All continuations share a selector.
+            offset_in_item: px(80.),
         });
         assert!(matches!(session.activity.item(1), Item::Slice(_, _)));
     });
@@ -1038,4 +1039,60 @@ fn resize_indicator_stays_on_hover_and_fades_after_leaving(cx: &mut TestAppConte
     ui.step(|_, _, cx| cx.set_reduce_motion(true));
     ui.cx.simulate_mouse_move(away, None, Default::default());
     assert!(ui.cx.debug_bounds("session-width-indicator").is_none());
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn transcript_extends_behind_usage_and_clears_the_draft_at_the_tail(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.step(|d, _, cx| {
+        d.git_branch = Some("meta".into());
+        cx.set_reduce_motion(true);
+    });
+    let list = ui.session(|session, _, cx| {
+        let mut frame = session.frame.clone();
+        let code = format!("```text\n{}```", "Scheduler._prepare_batch\n".repeat(80));
+        Arc::make_mut(&mut frame.history).blocks =
+            vec![Arc::new(Block::new(BlockKind::Assistant, code))];
+        session.update(frame, cx);
+        session.list.clone()
+    });
+    for size in [crate::minimum_size(), gpui::size(px(1440.), px(900.))] {
+        ui.cx.simulate_resize(size);
+        for (draft, expanded) in [
+            ("", false),
+            ("first\nsecond\nthird", false),
+            ("expanded", true),
+        ] {
+            ui.session(|session, _, cx| {
+                session.composer.expanded = expanded;
+                session
+                    .composer
+                    .draft
+                    .update(cx, |field, cx| field.set(draft.into(), cx));
+                list.scroll_to(gpui::ListOffset::default());
+            });
+            let usage = ui.cx.debug_bounds("composer-usage").unwrap();
+            let viewport = list.viewport_bounds();
+            assert_eq!(viewport.bottom(), size.height);
+            assert!(usage.bottom() < viewport.bottom());
+            // Sample the code background below the Git row, outside its rounded surface.
+            let sample = point(usage.center().x, usage.bottom() + px(3.));
+            ui.step(|d, w, _| {
+                let p = sample.scale(w.scale_factor());
+                let code = gpui::Background::from(gpui::rgb(d.theme.faint));
+                assert!(w.painted_quads().iter().any(|q| q.background == code
+                    && q.bounds.contains(&p)
+                    && q.content_mask.bounds.contains(&p)));
+                list.set_follow_mode(gpui::FollowMode::Tail);
+            });
+            if expanded {
+                assert!(ui.cx.debug_bounds("format-bar").is_some());
+                continue;
+            }
+            let card = ui.cx.debug_bounds("composer").unwrap();
+            let last = list.bounds_for_item(list.item_count() - 1).unwrap();
+            assert!((card.top() - last.bottom() - px(8.)).abs() <= px(1.));
+        }
+    }
 }

@@ -156,7 +156,7 @@ impl Render for Transcript {
         let can_branch = snapshot.can_branch;
         self.last = Some(snapshot);
         let width = desktop.session_width(w);
-        list(c.list.clone(), move |index, w, cx| {
+        let messages = list(c.list.clone(), move |index, w, cx| {
             let Some(entity) = view.upgrade() else {
                 return div().into_any_element();
             };
@@ -174,8 +174,19 @@ impl Render for Transcript {
                     c, index, &view, style, can_branch, w, width,
                 ))
                 .into_any_element()
-        })
-        .pb(px(super::composer::OVERLAP))
+        });
+        // Flex layout gives us the space above the composer. Paint to the panel edge,
+        // reserving the covered height as scroll padding so the last message clears it.
+        canvas(
+            move |bounds, w, cx| {
+                let overlap = (w.content_mask().bounds.bottom() - bounds.bottom()).max(px(0.));
+                let size = size(bounds.size.width, bounds.size.height + overlap);
+                let mut messages = messages.pb(overlap).size_full().into_any_element();
+                messages.prepaint_as_root(bounds.origin, size.into(), w, cx);
+                messages
+            },
+            |_, mut messages, w, cx| messages.paint(w, cx),
+        )
         .flex_1()
         .size_full()
     }

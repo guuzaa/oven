@@ -7,8 +7,6 @@ use super::*;
 mod inline;
 pub(in crate::desktop) use inline::TextPreview;
 
-// Give the last message the same clearance as the negative footer margin.
-pub(super) const OVERLAP: f32 = 112.;
 const USAGE_HEIGHT: f32 = 21.;
 const TOOLBAR_HEIGHT: f32 = 45.;
 const ACTION_SIZE: f32 = 32.;
@@ -737,7 +735,8 @@ impl Desktop {
             .flex_shrink_0()
             .px_6()
             .when(!workspace && c.background_panel() == Panel::Session, |b| {
-                b.mt(-px(OVERLAP) - growth)
+                // Expanding the editor overlays the session without moving the reading position.
+                b.mt(-growth)
             })
             .items_center()
             .child(content)
