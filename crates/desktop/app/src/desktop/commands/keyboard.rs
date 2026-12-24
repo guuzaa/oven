@@ -311,13 +311,6 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if !self.sidebar.open && self.preferences.section.is_none() {
-            match k.key.as_str() {
-                "up" | "down" | "tab" => self.show_section(Section::General, cx),
-                "enter" => return,
-                _ => {}
-            }
-        }
         let p = &self.preferences;
         let fields = p
             .config

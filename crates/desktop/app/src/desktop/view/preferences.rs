@@ -11,7 +11,6 @@ use runtime::preferences::{Appearance, General};
 
 impl Desktop {
     pub(super) fn settings_panel(&self, w: &Window, cx: &Context<Self>) -> Div {
-        let t = self.theme;
         let content = match self.preferences.section {
             None | Some(Section::General) if self.preferences.dropdown.is_none() => self
                 .regions
@@ -31,16 +30,6 @@ impl Desktop {
         let header = self
             .panel_header(w)
             .debug_selector(|| "settings-header".into())
-            .child(
-                t.icon_button(
-                    "settings-back",
-                    self.t(Key::BackToApp),
-                    Icon::Back.draw(18.),
-                )
-                .debug_selector(|| "settings-back".into())
-                .w(px(32.))
-                .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx))),
-            )
             .child(
                 self.header_space()
                     .font_weight(FontWeight::MEDIUM)

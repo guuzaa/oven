@@ -344,7 +344,7 @@ fn rapid_chat_switch(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn settings_sidebar_tracks_the_header_and_keeps_the_selected_section(cx: &mut TestAppContext) {
+fn settings_replaces_the_sidebar_toggle_with_back(cx: &mut TestAppContext) {
     let mut ui = active(cx);
     for appearance in [Appearance::Light, Appearance::Dark] {
         for window in [crate::minimum_size(), size(px(1080.), px(760.))] {
@@ -360,7 +360,8 @@ fn settings_sidebar_tracks_the_header_and_keeps_the_selected_section(cx: &mut Te
             let toggle = bounds(&mut ui.cx, "toggle-sidebar");
             ui.cx.simulate_keystrokes("secondary-,");
             assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
-            assert_eq!(bounds(&mut ui.cx, "toggle-sidebar"), toggle);
+            assert!(ui.cx.debug_bounds("toggle-sidebar").is_none());
+            assert_eq!(bounds(&mut ui.cx, "settings-back"), toggle);
             assert_eq!(
                 bounds(&mut ui.cx, "settings-header").left(),
                 sidebar.right()
@@ -368,20 +369,6 @@ fn settings_sidebar_tracks_the_header_and_keeps_the_selected_section(cx: &mut Te
             let about = bounds(&mut ui.cx, "settings-section-About");
             assert!(about.is_contained_within(&sidebar));
             ui.cx.simulate_click(about.center(), Default::default());
-            ui.cx.simulate_click(toggle.center(), Default::default());
-            ui.advance_frame(0);
-            ui.advance_frame(48);
-            let sliding = ui.cx.debug_bounds("sidebar").unwrap();
-            assert!(sliding.left() < px(0.) && sliding.right() > px(0.));
-            assert!(
-                (bounds(&mut ui.cx, "settings-header").left() - sliding.right()).abs() <= px(1.)
-            );
-            ui.advance_frame(300);
-            assert!(ui.cx.debug_bounds("sidebar").is_none());
-            assert_eq!(bounds(&mut ui.cx, "settings-header").left(), px(0.));
-            let button = bounds(&mut ui.cx, "toggle-sidebar");
-            let back = bounds(&mut ui.cx, "settings-back");
-            assert!(button.bottom() <= back.top() || button.right() <= back.left());
             ui.cx.simulate_keystrokes("secondary-b");
             ui.advance_frame(300);
             assert_eq!(bounds(&mut ui.cx, "settings-section-About"), about);
@@ -389,6 +376,8 @@ fn settings_sidebar_tracks_the_header_and_keeps_the_selected_section(cx: &mut Te
             let back = bounds(&mut ui.cx, "settings-back");
             ui.cx.simulate_click(back.center(), Default::default());
             assert_eq!(bounds(&mut ui.cx, "sidebar"), sidebar);
+            assert_eq!(bounds(&mut ui.cx, "toggle-sidebar"), toggle);
+            assert!(ui.cx.debug_bounds("settings-back").is_none());
         }
     }
 }

@@ -351,11 +351,9 @@ impl Desktop {
                         }
                     }))
             })
-            .when(project || (free && self.preferences.open), |r| {
-                r.on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
-            })
             .when(project, |r| {
-                r.on_action(cx.listener(|s, _: &ToggleWorkspace, w, cx| s.toggle_dock(w, cx)))
+                r.on_action(cx.listener(|s, _: &Sidebar, w, cx| s.toggle_sidebar(w, cx)))
+                    .on_action(cx.listener(|s, _: &ToggleWorkspace, w, cx| s.toggle_dock(w, cx)))
                     .on_action(cx.listener(|s, _: &NewChat, _, cx| {
                         if let Some(i) = s.active {
                             s.open(s.chats[&i].root.clone(), None, cx);

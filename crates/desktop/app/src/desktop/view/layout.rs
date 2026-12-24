@@ -132,7 +132,8 @@ impl Desktop {
         let now = cx.background_executor().now();
         let chat = self.active_chat();
         let snap = cx.reduce_motion() || chat.is_none_or(|c| c.pending().is_some());
-        let welcome = chat.is_none() && !self.navigation.loading() && !self.in_settings();
+        let settings = self.in_settings();
+        let welcome = chat.is_none() && !self.navigation.loading();
         let show_sidebar = self.sidebar.open || welcome;
         let dock = chat
             .filter(|c| c.background_panel() == Panel::Chat)
@@ -151,7 +152,9 @@ impl Desktop {
             layout.handles = hover::Fade::default();
             layout.hovered_edge = None;
         }
-        layout.sidebar.advance(show_sidebar, snap, now, w);
+        layout
+            .sidebar
+            .advance(show_sidebar, snap || settings, now, w);
         // A new chat or incoming question has its own field and layout.
         layout.editor.advance(
             expanded,
@@ -167,7 +170,12 @@ impl Desktop {
     }
 
     pub(super) fn visible_sidebar(&self, w: &Window) -> Pixels {
-        sidebar::width(w) * self.chat_layout.sidebar.fraction()
+        let width = sidebar::width(w);
+        if self.in_settings() {
+            width
+        } else {
+            width * self.chat_layout.sidebar.fraction()
+        }
     }
 
     fn available_width(&self, w: &Window) -> Pixels {

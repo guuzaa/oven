@@ -248,26 +248,44 @@ fn collapsed_sidebar_and_title_follow_fullscreen(cx: &mut TestAppContext) {
 
 #[cfg(debug_assertions)]
 #[gpui::test]
-fn settings_sidebar_can_collapse_before_opening_a_project(cx: &mut TestAppContext) {
+fn settings_navigation_is_visible_before_opening_a_workspace(cx: &mut TestAppContext) {
     let (desktop, mut cx) = desktop(cx);
     cx.simulate_keystrokes("secondary-, secondary-b");
-    assert!(cx.debug_bounds("sidebar").is_none());
+    assert!(cx.debug_bounds("settings-section-General").is_some());
+    assert!(cx.debug_bounds("settings-section-Memory").is_none());
+    assert!(cx.debug_bounds("toggle-sidebar").is_none());
     let back = cx.debug_bounds("settings-back").unwrap();
     cx.simulate_click(back.center(), Default::default());
     desktop.read_with(&cx, |d, _| assert!(!d.in_settings()));
     assert!(cx.debug_bounds("settings-nav").is_some());
-    cx.simulate_keystrokes("secondary-,");
-    assert!(cx.debug_bounds("sidebar").is_none());
-    cx.simulate_keystrokes("down enter");
-    desktop.read_with(&cx, |d, _| {
-        assert_eq!(d.preferences.dropdown, Some(Dropdown::Mode));
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn settings_navigation_ignores_the_collapsed_workspace_sidebar(cx: &mut TestAppContext) {
+    let mut ui = Ui::new(cx);
+    ui.cx.simulate_keystrokes("secondary-b secondary-,");
+    assert!(ui.cx.debug_bounds("settings-section-General").is_some());
+    ui.cx.simulate_keystrokes("secondary-b down enter");
+    ui.step(|d, w, cx| {
+        assert!(!w.is_action_available(&commands::Sidebar, cx));
         assert!(!d.sidebar.open);
+        assert!(!cx.global::<runtime::preferences::Layout>().sidebar_open);
+        assert_eq!(d.preferences.section, Some(Section::General));
+        assert_eq!(d.preferences.dropdown, None);
     });
-    cx.simulate_keystrokes("escape");
-    let toggle = cx.debug_bounds("toggle-sidebar").unwrap();
-    cx.simulate_click(toggle.center(), Default::default());
-    assert!(cx.debug_bounds("settings-section-General").is_some());
-    assert!(cx.debug_bounds("settings-section-Memory").is_none());
+    ui.cx.simulate_keystrokes("escape escape");
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    assert!(ui.cx.debug_bounds("toggle-sidebar").is_some());
+    ui.cx.simulate_keystrokes("secondary-,");
+    let back = ui.cx.debug_bounds("settings-back").unwrap();
+    ui.cx.simulate_click(back.center(), Default::default());
+    assert!(ui.cx.debug_bounds("sidebar").is_none());
+    ui.step(|d, w, cx| {
+        assert!(!d.in_settings());
+        assert!(w.is_action_available(&commands::Sidebar, cx));
+        assert!(!cx.global::<runtime::preferences::Layout>().sidebar_open);
+    });
 }
 
 #[gpui::test]
@@ -497,11 +515,11 @@ fn windows_shortcuts_only_show_bound_keys(cx: &mut TestAppContext) {
 
 #[cfg(all(windows, debug_assertions))]
 #[gpui::test]
-fn windows_settings_keeps_menus_beside_sidebar_toggle(cx: &mut TestAppContext) {
+fn windows_settings_keeps_menus_beside_back_button(cx: &mut TestAppContext) {
     let mut ui = Ui::new(cx);
     ui.step(|d, _, cx| d.show_settings(cx));
-    let toggle = ui.cx.debug_bounds("toggle-sidebar").unwrap();
-    assert!(toggle.right() <= ui.cx.debug_bounds("window-menu-0").unwrap().left());
+    let back = ui.cx.debug_bounds("settings-back").unwrap();
+    assert!(back.right() <= ui.cx.debug_bounds("window-menu-0").unwrap().left());
     for menu in [
         "window-menu-0",
         "window-menu-1",

@@ -382,7 +382,7 @@ impl Render for Desktop {
             };
             let root = root.when(
                 !cfg!(windows) && (settings || self.active.is_some()),
-                |root| root.child(self.sidebar_toggle(w, visible, cx)),
+                |root| root.child(self.sidebar_button(w, visible, cx)),
             );
             if settings {
                 root.children(self.settings_dialog(w, cx))
@@ -426,7 +426,7 @@ impl Render for Desktop {
                 .line_height(px(18.));
             if self.menus_available() {
                 title = title
-                    .child(self.sidebar_toggle(w, visible, cx))
+                    .child(self.sidebar_button(w, visible, cx))
                     .children(self.menu_buttons(px(40.), cx));
             }
             title = title

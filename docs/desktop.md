@@ -630,15 +630,15 @@ Older sessions without working directory metadata remain available via CLI.
 ## Settings
 
 Open **Settings** at the bottom of the sidebar or press **⌘,** (**Ctrl+,**
-on Windows and Linux). Settings and projects share the sidebar’s visibility.
-Use the sidebar button or **⌘B** (**Ctrl+B** on Windows and Linux) to
-show or hide it. The back arrow stays available when the sidebar is hidden.
+on Windows and Linux). Settings always shows its category list. The sidebar
+button becomes a back arrow, and **⌘B** (**Ctrl+B** on Windows and Linux)
+is disabled while Settings is open. Click the arrow to return to the app
+with the workspace sidebar as you left it.
 
 To change the language, choose **General → Language**. On the settings home and General pages,
 use ↑/↓, Tab or Shift+Tab to move and Enter to select. In General this
 includes appearance, font size, work steps and collapsed replies.
-With the sidebar hidden, navigation on the settings home page goes directly
-to the General controls. The back arrow returns to the app. Esc goes back one level.
+Esc goes back one level.
 
 You can change the language before opening a project. With a project open, expand a provider under
 **Model settings** to switch models. The current provider appears first.

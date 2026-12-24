@@ -90,20 +90,37 @@ impl Desktop {
         self.theme
     }
 
-    pub(super) fn sidebar_toggle(
+    pub(super) fn sidebar_button(
         &self,
         w: &Window,
         visible: Pixels,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let open = self.sidebar.open;
-        let (icon, label) = if open {
-            (Icon::SidebarOpen, Key::HideSidebar)
+        let t = self.theme;
+        let button = if self.in_settings() {
+            let label = if self.active.is_some() {
+                Key::Back
+            } else {
+                Key::BackToApp
+            };
+            t.icon_button(
+                "settings-back",
+                self.t(label),
+                Icon::Back.draw(18.).text_color(rgb(t.muted)),
+            )
+            .debug_selector(|| "settings-back".into())
+            .on_click(cx.listener(|s, _, _, cx| s.close_settings(cx)))
         } else {
-            (Icon::Sidebar, Key::ShowSidebar)
+            let open = self.sidebar.open;
+            let (icon, label) = if open {
+                (Icon::SidebarOpen, Key::HideSidebar)
+            } else {
+                (Icon::Sidebar, Key::ShowSidebar)
+            };
+            t.panel_toggle("toggle-sidebar", self.t(label), icon, open)
+                .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(w, cx)))
         };
-        self.theme
-            .panel_toggle("toggle-sidebar", self.t(label), icon, open)
+        button
             .when(!cfg!(windows), |b| {
                 b.absolute()
                     .left(toggle_left(w, visible))
@@ -112,7 +129,6 @@ impl Desktop {
             .when(cfg!(windows), |b| b.mx_1().h(px(28.)))
             .w(px(TOGGLE_WIDTH))
             .occlude()
-            .on_click(cx.listener(|s, _, w, cx| s.toggle_sidebar(w, cx)))
     }
 
     pub(super) fn sidebar_frame(&self, w: &Window, visible: Pixels, cx: &Context<Self>) -> Div {
