@@ -1,247 +1,176 @@
 ---
+import {
+  ArrowRight,
+  BookOpen,
+  Download,
+  GitFork,
+  Layers,
+  Monitor,
+  Notebook,
+  Plug,
+  Terminal,
+} from "@lucide/astro";
 import { typesafeI18nObject } from "typesafe-i18n";
 import { locale, localPath, localePaths } from "../i18n";
 import Benchmark from "../components/Benchmark.astro";
-import { chip, memory, startup } from "../lib/benchmark";
+import Install from "../components/Install.astro";
 import Phrases from "../components/Phrases.astro";
+import Preview from "../components/Preview.astro";
 import Rich from "../components/Rich.astro";
 import Layout from "../layouts/Layout.astro";
-import Preview from "../components/Preview.astro";
-import Install from "../components/Install.astro";
-import { ArrowDown, ArrowRight, Download, Monitor, Check, FileCode, BookOpen } from "@lucide/astro";
-import Terminal from "../../../crates/desktop/icons/icons/ui/terminal.svg";
+
 const { messages, lang, prefix } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.home);
-const benchmark = typesafeI18nObject(lang, messages.benchmark);
-const description = m.description();
 const features = [
-  [m.code(), m.codeTitle(), m.codeBody(), m.codeLink(), "trace"],
-  [m.models(), m.modelsTitle(), m.modelsBody(), m.modelsLink(), "model"],
-  [m.memory(), m.memoryTitle(), m.memoryBody(), m.memoryLink(), "memory"],
-  [m.plugins(), m.pluginsTitle(), m.pluginsBody(), m.pluginsLink(), "plugins"],
-];
+  [GitFork, m.agentsTitle(), m.agentsBody(), m.agentsLink(), "subagents"],
+  [Layers, m.modelsTitle(), m.modelsBody(), m.modelsLink(), "model"],
+  [Notebook, m.memoryTitle(), m.memoryBody(), m.memoryLink(), "memory"],
+  [Plug, m.pluginsTitle(), m.pluginsBody(), m.pluginsLink(), "plugins"],
+] as const;
 
 export function getStaticPaths() {
   return localePaths();
 }
 ---
 
-<Layout title={m.title()} description={description.replaceAll("\n", "")}>
-  <section class="relative isolate overflow-hidden pb-12 text-center lg:pb-20">
-    <div class="wrap pt-6 lg:pt-16">
+<Layout title={m.title()} description={m.description()}>
+  <section class="relative isolate overflow-hidden text-center">
+    <div class="wrap pt-8 pb-14 sm:pt-14 sm:pb-20 lg:pt-16 lg:pb-24">
       <a
         href={localPath(prefix, "/releases")}
-        class="inline-flex min-h-11 items-center gap-2 rounded-full border border-rule bg-surface/70 px-3 py-1.5 text-xs font-medium"
+        class="inline-flex min-h-11 items-center gap-2 rounded-full border border-rule bg-surface/70 px-4 text-sm font-medium text-secondary"
       >
         <span class="size-2 rounded-full bg-brand"></span>
         <span id="badge" data-prefix={prefix} data-messages={JSON.stringify(messages.live)}>
           {m.badge()}
         </span>
-        <ArrowRight size={13} />
+        <ArrowRight size={14} aria-hidden="true" />
       </a>
-      <h1 class="mt-6 text-[clamp(1.5rem,8.4vw,6.1rem)] font-semibold [&:lang(en)]:leading-[1.03] [&:lang(en)]:tracking-[-.065em]">
-        {m.light()}
-        <br />
-        <span class="text-[#d9511c] dark:text-brand">{m.fast()}</span>
+      <h1 class="mt-6 text-balance font-semibold">
+        {m.light()} <span class="block text-[#d9511c] dark:text-brand">{m.fast()}</span>
       </h1>
-      <p class="mx-auto mt-6 max-w-[36rem] text-base leading-relaxed text-balance text-secondary sm:text-lg">
-        <Phrases text={description} />
+      <p class="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-balance text-secondary sm:text-xl">
+        {m.description()}
       </p>
-      <a
-        href="#benchmark"
-        class="mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-balance text-accent hover:underline"
-      >
-        {benchmark.hero({ chip, ms: startup.rows[0].value, rss: memory.rows[0].value })}
-        <ArrowDown size={15} class="shrink-0" aria-hidden="true" />
-      </a>
-      <div class="mx-auto mt-3 flex flex-wrap justify-center gap-3 max-[420px]:max-w-60 max-[420px]:[&>a]:w-full">
+      <div class="mt-8 flex flex-wrap justify-center gap-3 max-[424px]:mx-auto max-[424px]:max-w-64 max-[424px]:[&>a]:w-full">
         <a class="action" id="primary" href={localPath(prefix, "/downloads#desktop")}>
-          <Download size={17} />
-          <span>{m.desktop()}</span>
+          <Download size={17} aria-hidden="true" />
+          {m.desktop()}
         </a>
         <a class="action outline-action" href="#install">
-          <Terminal width={17} height={17} stroke="currentColor" />
+          <Terminal size={17} aria-hidden="true" />
           {m.cli()}
         </a>
       </div>
-      <p class="mt-4 text-sm text-balance leading-6 text-secondary">
-        <Phrases text={m.platforms()} />
-        <br />
-        {m.systems()}
-      </p>
     </div>
-    <div
+    <svg
+      class="waves"
+      viewBox="0 0 1440 420"
+      preserveAspectRatio="none"
+      fill="none"
+      stroke="currentColor"
       aria-hidden="true"
-      class="absolute inset-x-0 bottom-0 -z-10 h-44 overflow-hidden opacity-55 max-lg:[mask-image:linear-gradient(to_right,black,transparent_32%,transparent_68%,black)] lg:bottom-20 lg:h-[620px] lg:opacity-85 dark:opacity-30"
     >
-      <svg class="h-full w-full" viewBox="0 0 1440 720" preserveAspectRatio="none" fill="none">
-        <defs>
-          <linearGradient id="heat" x2="0" y2="1">
-            <stop stop-color="#ffb260" />
-            <stop offset=".48" stop-color="#ff7844" />
-            <stop offset="1" stop-color="#ffaf6d" stop-opacity="0" />
-          </linearGradient>
-        </defs>
+      {Array.from({ length: 38 }, (_, i) => (
         <path
-          fill="url(#heat)"
-          opacity=".27"
-          d="M0 100 C350 55 510 560 1000 260 S1370 145 1440 10 V720 H0Z"
+          d={`M-10 ${135 + i * 6} C220 ${100 + i * 9} 270 ${455 - i * 4} 720 ${412 + i * 2} S1190 ${88 + i * 12} 1450 ${60 + i * 6}`}
+          opacity={0.58 - i * 0.012}
         />
-        {Array.from({ length: 58 }, (_, i) => (
-          <path
-            stroke="#f7884e"
-            stroke-width=".85"
-            opacity={0.65 - i * 0.011}
-            d={
-              "M-50 " +
-              (110 + i * 5) +
-              " C330 " +
-              (5 + i * 10) +
-              " 540 " +
-              (595 - i * 4) +
-              " 980 " +
-              (265 + i * 5) +
-              " S1330 " +
-              (175 + i * 7) +
-              " 1500 " +
-              (-60 + i * 10)
-            }
-          />
-        ))}
-      </svg>
-    </div>
-    <Preview />
+      ))}
+    </svg>
   </section>
   <Benchmark />
-  <div id="features" class="wrap max-w-5xl!">
-    {features.map(([title, headline, body, link, anchor], i) => (
-      <section class="grid items-center gap-6 border-t border-rule py-12 md:grid-cols-2 md:gap-10 md:py-20 lg:gap-20">
-        <div class:list={["@container", i % 2 === 1 && "md:order-last"]}>
-          <p class="eyebrow">
-            0{i + 1} / {title}
-          </p>
-          <h2 class="heading text-balance max-sm:text-[min(9vw,2.25rem)]">
-            <Phrases text={headline} />
+  <section id="features">
+    <div class="wrap py-12 sm:py-20">
+      <div class="grid gap-4 lg:grid-cols-2 lg:gap-16">
+        <div class="@container">
+          <p class="eyebrow">{messages.nav.features}</p>
+          <h2 class="heading">
+            <Phrases text={m.codeTitle()} />
           </h2>
-          <p class="intro">{body}</p>
-          <a
-            class="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold"
-            href={localPath(prefix, "/docs#" + anchor)}
-          >
-            {link}
-            <ArrowRight size={15} />
+        </div>
+        <div class="self-end">
+          <p class="text-lg leading-relaxed text-secondary">{m.codeBody()}</p>
+          <a class="guide" href={localPath(prefix, "/docs#trace")}>
+            {m.codeLink()} <ArrowRight size={15} aria-hidden="true" />
           </a>
         </div>
-        <div
-          class="flex min-h-72 items-center justify-center rounded-3xl border border-rule bg-linear-to-br from-brand/5 to-brand/15 p-5 lg:p-10"
-          role="group"
-          aria-label={headline.replaceAll("\n", "") + " " + m.example()}
-        >
-          {i === 0 && (
-            <div class="w-full overflow-hidden rounded-xl bg-[#222124] py-5 font-mono text-xs text-zinc-200 shadow-xl">
-              <div class="mb-4 flex items-center gap-2 px-5">
-                <FileCode size={15} />
-                src/cli.rs
-              </div>
-              <div class="px-5 py-1 text-zinc-400">struct Args &#123;</div>
-              <div class="bg-green-400/10 px-5 py-2 text-green-200">
-                + &nbsp; #[arg(long)]
-                <br />+ &nbsp; json: bool,
-              </div>
-              <div class="px-5 py-1 text-zinc-400">&#125;</div>
-              <div class="mt-4 flex items-center gap-2 px-5 text-green-300">
-                <Check size={15} />
-                {m.passed()}
-              </div>
-            </div>
-          )}
-          {i === 1 && (
-            <div class="w-full rounded-xl bg-surface p-5 text-sm shadow-lg">
-              <div class="mb-3 flex items-center justify-between border-b border-rule pb-3 text-secondary">
-                {m.providers()}
-              </div>
-              {["DeepSeek", "xAI", "Moonshot", "Zhipu", m.compatible()].map((provider) => (
-                <div class="flex justify-between py-2 font-medium">{provider}</div>
-              ))}
-            </div>
-          )}
-          {i === 2 && (
-            <div class="rotate-[-3deg] rounded-xl bg-surface p-7 shadow-lg">
-              <div class="mb-5 flex items-center gap-2 font-mono text-xs text-secondary">
-                <BookOpen size={16} />
-                {m.note()}
-              </div>
-              <p class="[&>code]:text-accent text-xl leading-snug font-medium tracking-tight">
-                <Rich text={m.noteBody()} />
-              </p>
-            </div>
-          )}
-          {i === 3 && (
-            <div class="w-full rounded-xl bg-surface p-6 shadow-lg">
-              <div class="flex items-center gap-2 border-b border-rule pb-4 font-mono text-sm">
-                <FileCode size={16} /> review.js
-              </div>
-              <p class="my-5 font-mono text-sm">
-                <span class="text-accent">/review</span> {m.focus()}
-              </p>
-              <p class="text-sm leading-relaxed text-secondary">{m.review()}</p>
-            </div>
-          )}
-        </div>
-      </section>
-    ))}
-  </div>
-  <section id="setup" class="border-y border-rule bg-surface">
-    <div class="wrap grid max-w-5xl! items-center gap-10 py-20 md:grid-cols-2">
+      </div>
+      <Preview />
+      <div class="mt-10 grid gap-x-16 gap-y-8 sm:grid-cols-2 sm:gap-y-12 lg:mt-20">
+        {features.map(([Icon, title, body, link, anchor]) => (
+          <article class="flex flex-col items-start border-t border-rule pt-6">
+            <Icon size={24} class="mb-4 text-accent" aria-hidden="true" />
+            <h3 class="text-2xl font-semibold tracking-tight">{title}</h3>
+            <p class="mt-3 mb-2 grow leading-7 text-secondary [&_code]:text-sm [&_code]:text-ink">
+              <Rich text={body} />
+            </p>
+            <a class="guide" href={localPath(prefix, "/docs#" + anchor)}>
+              {link} <ArrowRight size={15} aria-hidden="true" />
+            </a>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+  <section id="setup" class="border-t border-rule bg-surface">
+    <div class="wrap grid items-center gap-10 py-12 md:grid-cols-2 md:py-20 lg:gap-16">
       <div class="@container">
         <p class="eyebrow">{m.start()}</p>
         <h2 class="heading">
           <Phrases text={m.startTitle()} />
         </h2>
         <p class="intro">{m.startBody()}</p>
-        <a class="action mt-6" href={localPath(prefix, "/downloads")}>
-          <Monitor size={17} />
-          {m.downloads()}
-        </a>
+        <div class="mt-5 grid gap-2 text-sm leading-6 text-secondary">
+          <p class="flex items-start gap-2">
+            <Monitor size={17} class="mt-1 shrink-0" aria-hidden="true" />
+            {m.platforms()}
+          </p>
+          <p class="flex items-start gap-2">
+            <Terminal size={17} class="mt-1 shrink-0" aria-hidden="true" />
+            {m.systems()}
+          </p>
+        </div>
+        <div class="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+          <a class="action" href={localPath(prefix, "/downloads")}>
+            <Download size={17} aria-hidden="true" />
+            {m.downloads()}
+          </a>
+          <a class="guide" href={localPath(prefix, "/docs#start")}>
+            <BookOpen size={17} aria-hidden="true" />
+            {m.session()}
+          </a>
+        </div>
+        <p class="mt-4 text-sm text-secondary">{m.warning()}</p>
       </div>
       <Install />
     </div>
   </section>
-  <section class="wrap py-16 text-center">
-    <img
-      class="mx-auto mb-5 transition-transform hover:-rotate-12"
-      src="/icon.svg"
-      width="68"
-      height="68"
-      alt=""
-    />
-    <h2 class="heading">
-      <Phrases text={m.cta()} />
-    </h2>
-    <p class="mt-4 text-secondary">{m.warning()}</p>
-    <a class="action mt-6" href={localPath(prefix, "/docs#start")}>
-      <BookOpen size={17} />
-      {m.session()}
-    </a>
-  </section>
 </Layout>
 <style>
+  @reference "../styles/global.css";
+  .waves {
+    @apply pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-1/2 w-full text-brand sm:h-2/3 dark:opacity-60;
+    mask-image: linear-gradient(to right, black, transparent 30% 70%, black);
+  }
+  h1 {
+    font-size: clamp(1.75rem, 8.8vw, 6rem);
+    line-height: 1.03;
+    letter-spacing: -0.065em;
+  }
   h1:lang(zh) {
-    font-size: clamp(2rem, 12.8vw, 6.1rem);
+    font-size: clamp(2rem, 13vw, 6rem);
     line-height: 1.15;
   }
   h1:is(:lang(ja), :lang(ko)) {
-    font-size: clamp(2rem, 10.8vw, 6.1rem);
+    font-size: clamp(2rem, 10.8vw, 5rem);
     line-height: 1.15;
   }
-  @media (width < 40rem) {
-    h1:lang(zh) + p {
-      font-size: clamp(0.875rem, 4.4vw, 1rem);
-    }
-  }
-  /* Fit ten full-width characters even in the narrower two-column layout. */
   h2.heading:is(:lang(zh), :lang(ja), :lang(ko)) {
     font-size: min(9vw, 9.8cqi, 3rem);
+  }
+  .guide {
+    @apply inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-accent hover:underline;
   }
 </style>
 <script>

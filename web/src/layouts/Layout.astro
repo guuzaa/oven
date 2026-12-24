@@ -15,6 +15,7 @@ const page = pathname.slice(prefix ? prefix.length + 1 : 0) || "/";
 const home = page === "/";
 const label = home ? "Oven — " + title : title + " — Oven";
 const links = [
+  [m.performance(), "/#benchmark"],
   [m.features(), "/#features"],
   [m.docs(), "/docs"],
   [m.roadmap(), "/roadmap"],
@@ -87,7 +88,7 @@ const links = [
       <nav
         id="nav"
         aria-label={m.main()}
-        class="order-3 flex w-full flex-wrap gap-x-5 text-sm font-medium lg:order-none lg:mr-4 lg:w-auto lg:gap-x-8"
+        class="order-3 flex w-full flex-wrap gap-x-5 text-sm font-medium lg:order-none lg:mr-4 lg:w-auto lg:gap-x-5 xl:gap-x-8"
       >
         {links.map(([name, url]) => (
           <a

@@ -8,101 +8,125 @@ import script from "../../../scripts/benchmark-desktop.swift?url&no-inline";
 
 const { lang, messages } = locale(Astro.params.lang);
 const m = typesafeI18nObject(lang, messages.benchmark);
-const ratio = memory.ratio.toLocaleString(lang, { maximumFractionDigits: 1 });
 const columns = Math.ceil(memory.ratio);
-const percent = new Intl.NumberFormat(lang, { signDisplay: "exceptZero", style: "percent" });
+const metrics = [
+  [Timer, startup.rows[0].value, "ms", m.startup()],
+  [MemoryStick, memory.rows[0].value, "MiB", m.memory({ s: idleSeconds })],
+] as const;
 ---
 
-<section
-  id="benchmark"
-  aria-labelledby="benchmark-title"
-  class="wrap max-w-5xl! border-t border-rule py-12 md:py-20"
->
-  <div class="flex min-h-11 items-center justify-between gap-3">
-    <p class="eyebrow mb-0!">{m.title()}</p>
-    <button
-      type="button"
-      hidden
-      class="inline-flex min-h-11 items-center gap-2 rounded-full border border-rule bg-surface px-4 text-sm font-medium hover:text-accent motion-reduce:hidden"
-    >
-      <RotateCcw size={15} aria-hidden="true" /> {m.replay()}
-    </button>
-  </div>
-  <h2 id="benchmark-title" class="heading mt-3">
-    Oven <span class="text-secondary">vs.</span> <span class="inline-block">DeepSeek Harness</span>
-  </h2>
-  <p class="mt-4 text-balance text-secondary">{m.summary({ n: rounds, chip, ratio })}</p>
-  <div class="mt-8 grid gap-4 md:grid-cols-2 md:gap-6">
-    <figure>
-      <figcaption>
-        <Timer size={19} aria-hidden="true" /> {m.startup()}
-      </figcaption>
-      <p class="stat">{percent.format(startup.delta / 100)}</p>
-      <dl>
-        {startup.rows.map(({ app, value, fraction }) => (
-          <div>
-            <dt>{app}</dt>
-            <dd>{value} ms</dd>
-            <dd class="col-span-2 h-5 rounded-full bg-rule/60" aria-hidden="true">
-              <div
-                class="h-full rounded-full"
-                style={{ width: fraction * 100 + "%" }}
-                data-duration={value}
-              />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </figure>
-    <figure>
-      <figcaption>
-        <MemoryStick size={19} aria-hidden="true" /> {m.memory({ s: idleSeconds })}
-      </figcaption>
-      <p class="stat">{ratio}×</p>
-      <dl>
-        {memory.rows.map(({ app, value, blocks }) => (
-          <div>
-            <dt>{app}</dt>
-            <dd>{value} MiB</dd>
-            <dd
-              class="col-span-2 grid h-5 gap-1"
-              style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}
-              aria-hidden="true"
-            >
-              {blocks.map((fill, i) => (
-                <span class="overflow-hidden rounded-sm bg-rule/60">
-                  <span class="block h-full" style={{ width: fill * 100 + "%" }} data-delay={i * 80} />
-                </span>
-              ))}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </figure>
-  </div>
-  <details class="mt-4 text-sm leading-relaxed text-secondary">
-    <summary class="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-x-4 font-medium">
-      <span class="flex items-center gap-2 text-ink">
-        {m.method()} <ChevronDown size={16} aria-hidden="true" />
+<section id="benchmark" aria-labelledby="benchmark-title" class="relative border-y border-rule bg-surface">
+  <details class="group wrap">
+    <summary class="grid cursor-pointer list-none grid-cols-2 gap-x-4 gap-y-5 py-7 sm:gap-x-8 sm:grid-cols-[1fr_1fr_auto] sm:items-center lg:grid-cols-[1.4fr_1fr_1fr_auto] lg:py-8">
+      <span class="col-span-full lg:col-span-1">
+        <span
+          id="benchmark-title"
+          class="flex flex-wrap items-center gap-x-3 text-xl font-semibold tracking-tight xl:text-2xl"
+        >
+          {m.title()}
+          <span class="font-mono text-xs font-normal tracking-normal text-secondary">v{versions.Oven}</span>
+        </span>
+        <span class="mt-1 block text-sm text-secondary">{m.summary({ n: rounds, chip })}</span>
       </span>
-      <span class="py-1">
-        Oven v{versions.Oven} · DeepSeek Harness {versions["DeepSeek Harness"]}
+      {metrics.map(([Icon, value, unit, label]) => (
+        <span class="metric">
+          <span class="flex items-baseline gap-1.5 font-semibold text-ink">
+            <span class="text-4xl tracking-[-.06em] lg:text-5xl">{value}</span>
+            <span class="text-lg tracking-tight text-accent lg:text-xl">{unit}</span>
+          </span>
+          <span class="mt-2 flex items-center gap-2 text-sm text-secondary">
+            <Icon size={16} class="hidden shrink-0 xl:block" aria-hidden="true" />
+            {label}
+          </span>
+        </span>
+      ))}
+      <span class="col-span-2 inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-rule px-4 text-sm font-medium transition-colors group-hover:bg-paper group-hover:text-accent sm:col-span-1">
+        {m.compare()} <ChevronDown size={16} class="shrink-0 group-open:rotate-180" aria-hidden="true" />
       </span>
     </summary>
-    <div class="mt-3 grid max-w-3xl gap-3">
-      <p class="font-mono text-xs">
-        {date} · macOS {macOS} · {chip} · {ramGiB} GiB
+    <div class="flex min-h-11 flex-wrap items-center justify-between gap-3 border-t border-rule pt-7">
+      <h2 class="text-xl font-semibold tracking-tight sm:text-2xl">
+        Oven <span class="text-secondary">vs.</span> <span class="inline-block">DeepSeek Harness</span>
+      </h2>
+      <button
+        type="button"
+        hidden
+        class="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border border-rule bg-surface px-4 text-sm font-medium hover:text-accent motion-reduce:hidden"
+      >
+        <RotateCcw size={15} aria-hidden="true" /> {m.replay()}
+      </button>
+    </div>
+
+    <div class="mt-5 grid gap-4 md:grid-cols-2 md:gap-6">
+      <figure>
+        <figcaption>
+          <Timer size={19} aria-hidden="true" /> {m.startup()}
+        </figcaption>
+        <dl>
+          {startup.rows.map(({ app, value, fraction }) => (
+            <div>
+              <dt>{app}</dt>
+              <dd>{value} ms</dd>
+              <dd class="col-span-2 h-5 rounded-full bg-rule/60" aria-hidden="true">
+                <div
+                  class="h-full rounded-full"
+                  style={{ width: fraction * 100 + "%" }}
+                  data-duration={value}
+                />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </figure>
+      <figure>
+        <figcaption>
+          <MemoryStick size={19} aria-hidden="true" /> {m.memory({ s: idleSeconds })}
+        </figcaption>
+        <dl>
+          {memory.rows.map(({ app, value, blocks }) => (
+            <div>
+              <dt>{app}</dt>
+              <dd>{value} MiB</dd>
+              <dd
+                class="col-span-2 grid h-5 gap-1"
+                style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}
+                aria-hidden="true"
+              >
+                {blocks.map((fill, i) => (
+                  <span class="overflow-hidden rounded-sm bg-rule/60">
+                    <span class="block h-full" style={{ width: fill * 100 + "%" }} data-delay={i * 80} />
+                  </span>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </figure>
+    </div>
+    <div class="mt-7 pb-10 text-sm leading-relaxed text-secondary">
+      <h3 class="text-base font-semibold text-ink">{m.method()}</h3>
+      <p class="mt-2">
+        Oven v{versions.Oven} · DeepSeek Harness {versions["DeepSeek Harness"]}
       </p>
-      <p>{m.setup()}</p>
-      <p>{m.timing()}</p>
-      <p>{m.rss({ s: idleSeconds })}</p>
-      <div class="flex flex-wrap gap-x-6 font-medium text-accent">
-        <a class="inline-flex min-h-11 items-center gap-2" href={samples} download="desktop.json">
-          {m.raw()} <Download size={15} aria-hidden="true" />
-        </a>
-        <a class="inline-flex min-h-11 items-center gap-2" href={script} download="benchmark-desktop.swift">
-          {m.script()} <Download size={15} aria-hidden="true" />
-        </a>
+      <div class="mt-3 grid max-w-3xl gap-3">
+        <p class="font-mono text-xs">
+          {date} · macOS {macOS} · {chip} · {ramGiB} GiB
+        </p>
+        <p>{m.setup()}</p>
+        <p>{m.timing()}</p>
+        <p>{m.rss({ s: idleSeconds })}</p>
+        <div class="flex flex-wrap gap-x-6 font-medium text-accent">
+          <a class="inline-flex min-h-11 shrink-0 items-center gap-2" href={samples} download="desktop.json">
+            {m.raw()} <Download size={15} aria-hidden="true" />
+          </a>
+          <a
+            class="inline-flex min-h-11 shrink-0 items-center gap-2"
+            href={script}
+            download="benchmark-desktop.swift"
+          >
+            {m.script()} <Download size={15} aria-hidden="true" />
+          </a>
+        </div>
       </div>
     </div>
   </details>
@@ -111,13 +135,13 @@ const percent = new Intl.NumberFormat(lang, { signDisplay: "exceptZero", style: 
 <style>
   @reference "../styles/global.css";
   figure {
-    @apply rounded-3xl border border-rule bg-surface p-5 sm:p-8;
+    @apply rounded-3xl border border-rule bg-paper p-5 sm:p-8;
   }
   figcaption {
     @apply flex items-center gap-2 font-medium;
   }
-  .stat {
-    @apply mt-3 text-6xl font-semibold tracking-[-.065em] text-accent;
+  dl > div:first-child dd:first-of-type {
+    @apply font-sans text-3xl tracking-tight text-accent sm:text-4xl;
   }
   dl > div {
     @apply mt-6 grid grid-cols-[1fr_auto] items-baseline gap-2 text-sm font-medium;
@@ -141,8 +165,8 @@ const percent = new Intl.NumberFormat(lang, { signDisplay: "exceptZero", style: 
   summary::-webkit-details-marker {
     display: none;
   }
-  details[open] summary svg {
-    transform: rotate(180deg);
+  .metric {
+    @apply lg:border-l lg:border-rule lg:pl-5 xl:pl-9;
   }
 </style>
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { typesafeI18nObject } from "typesafe-i18n";
 import { locale, localePaths, locales, localPath } from "../src/i18n/index.ts";
@@ -60,12 +61,23 @@ test("dynamic text uses the selected language", () => {
   }
 });
 
-test("the Chinese Hero uses the brand wording and all Hero lines omit punctuation", () => {
+test("the homepage distinguishes the README slogan from the product description", () => {
+  const { title, light, fast, description } = locale().messages.home;
+  assert.equal(title, "Lightweight by design. Fast by default.");
+  assert.equal(light + " " + fast, title);
+  assert.equal(description, "A lightweight, open-source harness for the terminal and desktop.");
+  const readme = readFileSync(new URL("../../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(`**${title}**`));
+  assert.ok(readme.includes("Oven is " + description[0].toLowerCase() + description.slice(1)));
+});
+
+test("localized headlines retain the brand wording without punctuation", () => {
   assert.equal(locale("zh").messages.home.light, "轻量设计");
   assert.equal(locale("zh").messages.home.fast, "天生就快");
   for (const {
+    prefix,
     messages: { home },
   } of locales) {
-    assert.doesNotMatch(home.light + home.fast, /[。.,，]/);
+    if (prefix) assert.doesNotMatch(home.light + home.fast, /[。.,，]/);
   }
 });
